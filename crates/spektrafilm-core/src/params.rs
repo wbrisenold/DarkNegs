@@ -674,6 +674,9 @@ impl Default for CurvesMorphParams {
 #[serde(rename_all = "snake_case")]
 pub enum RenderLook {
     Off,
+    /// AgX Base tone mapping in the Rec.2020 working primaries.
+    #[serde(rename = "agx")]
+    Agx,
     ReferentColorOnly,
     ReferentOutput,
     #[serde(alias = "hasselblad_hncs_learned")]
@@ -787,6 +790,7 @@ impl IoParams {
     pub fn effective_render_look(&self) -> RenderLook {
         match self.render_look {
             Some(RenderLook::Off) => RenderLook::Off,
+            Some(RenderLook::Agx) => RenderLook::Agx,
             Some(RenderLook::ReferentColorOnly) => RenderLook::ReferentColorOnly,
             Some(RenderLook::ReferentColorHncs) => RenderLook::ReferentColorHncs,
             Some(RenderLook::HasselbladHncs) => RenderLook::HasselbladHncs,

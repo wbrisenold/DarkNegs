@@ -322,6 +322,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
     private(set) var backgroundMaskOverlay: CGImage?
     var visibleBackgroundMaskOverlay: CGImage? { backgroundMaskOverlayVisible ? backgroundMaskOverlay : nil }
+    var portraitRetouchBrushActive = false
+    var portraitRetouchBrushRegion = "face"
+    var portraitRetouchRepairKind = "fill"
+    var portraitRetouchRepairStrength = 0.75
+    private var portraitPatchOutline: [[Double]]?
+    private(set) var portraitFaceCount = 0
+    var portraitRetouchBrushSubtract = false
+    var portraitRetouchOverlayVisible = false
+    var portraitRetouchBrushSize = 42.0
+    private(set) var portraitRetouchMaskPreview: CGImage?
+    private(set) var portraitRetouchMaskGenerating = false
+    var portraitRetouchReady: Bool { portraitWorker != nil && portraitFrameKey != nil }
+    @ObservationIgnored private var portraitRetouchStroke: [[Double]] = []
     private(set) var backgroundMaskGenerating = false
     private(set) var backgroundMaskStatus = ""
     var depthMaskPreset: DepthMask.Preset = .near
@@ -550,6 +563,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @ObservationIgnored private var catalog: JSONValue = .null
     @ObservationIgnored private var catalogRequest: Task<(Int, JSONValue), Error>?
     @ObservationIgnored private var engine: EngineClient?
+    @ObservationIgnored private var portraitWorker: RapidRetouchWorker?
+    @ObservationIgnored private var portraitFrameKey: String?
+    @ObservationIgnored private var portraitFramePath: URL?
+    @ObservationIgnored private var portraitSessionKey: String?
+    @ObservationIgnored private var portraitReanalysisRequests: Set<String> = []
+    @ObservationIgnored private var portraitReanalysisOrder: [String] = []
     @ObservationIgnored private(set) lazy var filmCacheRelease = FilmCacheRelease { [weak self] in self?.engine }
     @ObservationIgnored private var exportJob: ExportJob?
     @ObservationIgnored private var revision = 0
@@ -1052,6 +1071,189 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func resetValue(_ path: String) { set(path, defaultValue(path)) }
     func number(_ path: String, range: ClosedRange<Double>, step: Double) -> Binding<Double> {
         Binding(get: { self.value(path).double }, set: { self.set(path, .number(Self.snap($0, to: range, step: step))) })
+    }
+    func portraitRetouchNumber(_ path: String, range: ClosedRange<Double>, step: Double) -> Binding<Double> {
+        Binding(get: { self.value("portrait_retouch.look.\(path)").double }, set: {
+            self.setInteractive("portrait_retouch.look.\(path)", .number(Self.snap($0, to: range, step: step)), action: "Portrait Retouch")
+        })
+    }
+    func selectPortraitPerson(_ index: Int?) {
+        setInteractive("portrait_retouch.look.person", index.map { .number(Double($0)) } ?? .null, action: "Select Person")
+        portraitRetouchMaskPreview = nil
+        portraitRetouchOverlayVisible = false
+    }
+    func applyPortraitRetouchPreset(_ preset: RapidRetouchPreset) {
+        var next = state
+        var look = next.params[RapidRetouchSettings.lookPath]
+        if look == .null { look = RapidRetouchSettings.identityLook }
+        for adjustment in preset.adjustments {
+            look[adjustment.path] = .number(adjustment.amount)
+        }
+        next.params[RapidRetouchSettings.lookPath] = look
+        var groups = next.params[RapidRetouchSettings.enabledGroupsPath]
+        if groups == .null { groups = RapidRetouchSettings.identityEnabledGroups }
+        for group in preset.enabledGroups { groups[group] = .bool(true) }
+        next.params[RapidRetouchSettings.enabledGroupsPath] = groups
+        next.params[RapidRetouchSettings.enabledPath] = .bool(true)
+        apply(next, action: "Add \(preset.title) Retouch")
+    }
+    func generatePortraitRetouchMask() {
+        guard !portraitRetouchMaskGenerating, value(RapidRetouchSettings.enabledPath).bool,
+              let worker = portraitWorker, portraitFramePath != nil, portraitFrameKey != nil else {
+            error = "Enable retouching and wait for its preview before generating a portrait mask."
+            return
+        }
+        portraitRetouchMaskGenerating = true
+        let area = portraitRetouchBrushRegion
+        guard area != "repair" else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                var params: [String: JSONValue] = [:]
+                let selectedPerson = self.value("portrait_retouch.look.person")
+                if selectedPerson != .null { params["person"] = selectedPerson }
+                if area != "subject" { params["region"] = .string(area) }
+                let result = try await worker.request(method: area == "subject" ? "mask" : "region_view", params: params)
+                guard let jpeg = Data(base64Encoded: result["preview"].string),
+                      let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                    throw EngineError(message: "RapidRetouch returned an invalid mask preview.")
+                }
+                self.portraitRetouchMaskPreview = image
+                self.portraitRetouchOverlayVisible = true
+                if result["faces"] != .null { self.portraitFaceCount = Int(result["faces"].double) }
+            } catch { self.error = error.localizedDescription }
+            self.portraitRetouchMaskGenerating = false
+        }
+    }
+    func beginPortraitRetouchBrush(at point: CGPoint) {
+        portraitRetouchStroke = [[point.x, point.y]]
+    }
+    func continuePortraitRetouchBrush(at point: CGPoint) {
+        guard !portraitRetouchStroke.isEmpty else { return }
+        portraitRetouchStroke.append([point.x, point.y])
+    }
+    func endPortraitRetouchBrush() {
+        guard !portraitRetouchStroke.isEmpty, let worker = portraitWorker else { return }
+        let points = portraitRetouchStroke
+        portraitRetouchStroke = []
+        let area = portraitRetouchBrushRegion
+        if area == "repair" {
+            if portraitRetouchRepairKind == "patch" {
+                guard let outline = portraitPatchOutline else {
+                    portraitPatchOutline = points
+                    error = "Patch outline set. Brush once more to choose the clean source texture."
+                    return
+                }
+                portraitPatchOutline = nil
+                performPortraitRemoval(worker: worker, points: outline, kind: "patch", offset: points[0])
+            } else {
+                performPortraitRemoval(worker: worker, points: points, kind: portraitRetouchRepairKind)
+            }
+            return
+        }
+        let mode = portraitRetouchBrushSubtract ? (area == "subject" ? "subtract" : "remove") : "add"
+        let radius = portraitRetouchBrushSize / max(1, max(imageSize.width, imageSize.height))
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let method = area == "subject" ? "mask_paint" : "region_paint"
+                var params: [String: JSONValue] = ["mode": .string(mode), "points": .array(points.map { .array($0.map(JSONValue.number)) }),
+                                                   "radius": .number(radius)]
+                if area != "subject" { params["region"] = .string(area) }
+                if self.value("portrait_retouch.look.person") != .null {
+                    params["person"] = self.value("portrait_retouch.look.person")
+                }
+                let result = try await worker.request(method: method, params: params)
+                if let jpeg = Data(base64Encoded: result["preview"].string),
+                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil) {
+                    self.portraitRetouchMaskPreview = CGImageSourceCreateImageAtIndex(source, 0, nil)
+                }
+                if result["faces"] != .null { self.portraitFaceCount = Int(result["faces"].double) }
+                let saved = try await worker.request(method: "session_state")
+                var next = self.state
+                next.params["portrait_retouch.session"] = saved
+                self.apply(next, action: "Refine Portrait Mask")
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+    private func performPortraitRemoval(worker: RapidRetouchWorker, points: [[Double]], kind: String, offset: [Double]? = nil) {
+        let radius = portraitRetouchBrushSize / max(1, max(imageSize.width, imageSize.height))
+        let look = RapidRetouchSettings.activeLook(in: state.params)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                var params = look
+                params["points"] = .array(points.map { .array($0.map(JSONValue.number)) })
+                params["radius"] = .number(radius)
+                params["kind"] = .string(kind)
+                params["strength"] = .number(self.portraitRetouchRepairStrength)
+                if let offset { params["offset"] = .array(offset.map(JSONValue.number)) }
+                let result = try await worker.request(method: "remove", params: params)
+                if let jpeg = Data(base64Encoded: result["preview"].string),
+                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil) {
+                    self.portraitRetouchMaskPreview = CGImageSourceCreateImageAtIndex(source, 0, nil)
+                    self.portraitRetouchOverlayVisible = true
+                }
+                let saved = try await worker.request(method: "session_state")
+                var next = self.state
+                next.params["portrait_retouch.session"] = saved
+                self.apply(next, action: "Portrait Repair")
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+    func undoPortraitRetouchMaskEdit() { editPortraitRetouchMask(clear: false) }
+    func clearPortraitRetouchMaskEdits() { editPortraitRetouchMask(clear: true) }
+    private func editPortraitRetouchMask(clear: Bool) {
+        guard let worker = portraitWorker else { return }
+        let area = portraitRetouchBrushRegion
+        let method: String
+        var params: [String: JSONValue] = [:]
+        if area == "repair" {
+            method = clear ? "clear_removals" : "undo_remove"
+            params.merge(RapidRetouchSettings.activeLook(in: state.params)) { _, new in new }
+        } else if area == "subject" { method = clear ? "clear_mask_edits" : "undo_mask_edit" }
+        else {
+            method = clear ? "clear_region_edits" : "undo_region_edit"
+            params["region"] = .string(area)
+            let person = value("portrait_retouch.look.person")
+            if person != .null { params["person"] = person }
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await worker.request(method: method, params: params)
+                if let jpeg = Data(base64Encoded: result["preview"].string),
+                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil) {
+                    self.portraitRetouchMaskPreview = CGImageSourceCreateImageAtIndex(source, 0, nil)
+                }
+                let saved = try await worker.request(method: "session_state")
+                var next = self.state
+                next.params["portrait_retouch.session"] = saved
+                self.apply(next, action: clear ? "Clear Portrait Mask Edits" : "Undo Portrait Mask Edit")
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+    func setPortraitRetouchEnabled(_ enabled: Bool) {
+        var next = state
+        if next.params[RapidRetouchSettings.lookPath] == .null {
+            next.params[RapidRetouchSettings.lookPath] = RapidRetouchSettings.identityLook
+        }
+        if next.params[RapidRetouchSettings.enabledGroupsPath] == .null {
+            next.params[RapidRetouchSettings.enabledGroupsPath] = RapidRetouchSettings.identityEnabledGroups
+        }
+        next.params[RapidRetouchSettings.enabledPath] = .bool(enabled)
+        apply(next, action: "Toggle Portrait Retouch")
+    }
+    func stopPortraitRetouchWorker() {
+        portraitWorker?.stop()
+        portraitWorker = nil
+        portraitFrameKey = nil
+        portraitSessionKey = nil
+        portraitFramePath = nil
+        portraitRetouchBrushActive = false
+        portraitRetouchMaskPreview = nil
+        portraitRetouchOverlayVisible = false
     }
     func whiteBalanceTemperature(linkTint: Bool) -> Binding<Double> {
         Binding(get: { self.value("io.raw_white_balance.temperature").double },
@@ -2104,6 +2306,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var restored = saved
         let lensCorrection = restored.params[Self.lensCorrectionPath]
         restored.params = defaults.restoring(restored.params, nullable: Set(catalog["nullable_paths"].array.map(\.string)))
+        // Portrait retouch settings belong to the Negs sidecar, not the Rust
+        // engine parameter schema. Preserve them through defaults upgrades.
+        if saved.params["portrait_retouch"] != .null {
+            restored.params["portrait_retouch"] = saved.params["portrait_retouch"]
+        }
         // Schema 2 sessions predate the Arctic default and stored the full
         // Hanatos-default parameter object instead of a diff. Bring that old
         // default forward just as the v1 sidecar migration does.
@@ -3198,11 +3405,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         onScreen.isEmpty ? open ?? 0 : onScreen[onScreen.count / 2]
     }
 
-    /// `items` nearest `centre` first; of two as near, the one before.
-    nonisolated static func outward<Item>(_ items: [(index: Int, item: Item)], from centre: Int) -> [Item] {
-        items.sorted { (abs($0.index - centre), $0.index) < (abs($1.index - centre), $1.index) }.map(\.item)
-    }
-
     /// A strip or grid cell came on screen or left it.
     func thumbnailShown(_ file: PhotoFile, _ visible: Bool) {
         prefetchThumbnails()
@@ -3267,8 +3469,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 if file.url == current { currentIndex = index }
             }
             let centre = Self.thumbnailCentre(onScreen: visible, open: currentIndex)
-            let reach = max(0, centre - Self.prefetchReach)...min(shown.count - 1, centre + Self.prefetchReach)
-            return Self.outward(reach.filter { !onScreen.contains(shown[$0].url) }.map { ($0, shown[$0]) }, from: centre)
+            let lower = max(0, centre - Self.prefetchReach)
+            let upper = min(shown.count - 1, centre + Self.prefetchReach)
+            var targets: [PhotoFile] = []
+            ThumbnailWorkOrder.visitIndicesOutward(count: upper - lower + 1, from: centre - lower) { offset in
+                let file = shown[lower + offset]
+                if !onScreen.contains(file.url) { targets.append(file) }
+                return false
+            }
+            return targets
         }.value
         return near.map { ($0, size, editedThumbnail(for: $0.url)) }
     }
@@ -3394,22 +3603,40 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // thumbnail on disk, one for each free helper. Those with one are
             // noted. In Low Power Mode, those on screen only.
             let found = await Task.detached(priority: .utility) { () -> (present: [(URL, String)], next: [(file: PhotoFile, look: String)]) in
-                var shown: [(file: PhotoFile, look: String)] = [], rest: [(index: Int, file: PhotoFile, look: String)] = []
                 var onScreenIndices: [Int] = [], openIndex: Int?
+                var screenTargets = onScreen
+                if let open { screenTargets.remove(open) }
+                var locatedOnScreen = Set<URL>()
                 for (index, file) in items.enumerated() {
                     if file.url == open { openIndex = index; continue }
-                    if onScreen.contains(file.url) { onScreenIndices.append(index) }
-                    guard !developing.contains(file.url), let look = looks.look(for: file.url), failures[file.url] != look else { continue }
-                    if let checked = checked[file.url], checked.look == look, checked.present { continue }
-                    if onScreen.contains(file.url) { shown.append((file, look)) } else if !onlyOnScreen { rest.append((index, file, look)) }
+                    let visible = onScreen.contains(file.url)
+                    if visible {
+                        onScreenIndices.append(index)
+                        locatedOnScreen.insert(file.url)
+                    }
+                    // The centre is known as soon as the open item and all
+                    // visible items have been located; don't scan the rest of
+                    // a large catalog just to compute thumbnail priority.
+                    if (open == nil || openIndex != nil), locatedOnScreen == screenTargets { break }
                 }
                 let centre = Self.thumbnailCentre(onScreen: onScreenIndices, open: openIndex)
-                let ordered = shown + Self.outward(rest.map { ($0.index, (file: $0.file, look: $0.look)) }, from: centre)
                 var present: [(URL, String)] = [], next: [(file: PhotoFile, look: String)] = []
-                for (file, look) in ordered {
-                    guard let key = store.key(for: file, look: look) else { continue }
+                func check(_ file: PhotoFile, look: String) -> Bool {
+                    guard let key = store.key(for: file, look: look) else { return false }
                     if store.contains(key) { present.append((file.url, look)) } else { next.append((file, look)) }
-                    if next.count == free.count { break }
+                    return next.count == free.count
+                }
+                ThumbnailWorkOrder.visitCandidates(
+                    count: items.count,
+                    visibleIndices: onScreenIndices,
+                    from: centre,
+                    onlyVisible: onlyOnScreen
+                ) { index in
+                    let file = items[index]
+                    guard file.url != open,
+                          !developing.contains(file.url), let look = looks.look(for: file.url), failures[file.url] != look,
+                          !(checked[file.url].map { $0.look == look && $0.present } ?? false) else { return false }
+                    return check(file, look: look)
                 }
                 return (present, next)
             }.value
@@ -4045,12 +4272,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             guard revision == currentRevision, generation == sourceGeneration else { return scheduleRender() }
         }
         let buffer = engine.directory.appendingPathComponent("preview.rgba")
+        let retouchActive = snapshot.params["portrait_retouch.enabled"].bool
+        let retouchFrame = engine.directory.appendingPathComponent("portrait-retouch-\(generation).tiff")
         var command: [String: JSONValue] = [
             "command": .string("render"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
-            "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": snapshot.params,
+            "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": Self.nativeParams(snapshot.params),
             "limit_preview": .bool(snapshot.limitPreview), "preview_path": .string(buffer.path)
         ]
+        if retouchActive { command["retouch_frame_path"] = .string(retouchFrame.path) }
         // The target describes the cropped photograph; the helper sizes the frame from the crop.
         if ImageSize.mode(of: snapshot.params) == .longestSide, let crop = Self.cropJSON(snapshot.crop) { command["crop"] = crop }
         let reuseKey = Self.reuseKey(command)
@@ -4133,13 +4363,58 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let quick = step.isQuick
             func showable() -> Bool { quick ? !closing && generation == sourceGeneration : shouldShow(currentRevision, generation) }
             guard showable() else { return }
-            let width = Int(result["width"].double), height = Int(result["height"].double)
+            var width = Int(result["width"].double), height = Int(result["height"].double)
             let display = result["display_color_space"].string
             let clippingBuffer = buffer.deletingPathExtension().appendingPathExtension("clip")
-            let developed = try await Task.detached(priority: .userInitiated) {
+            var developed = try await Task.detached(priority: .userInitiated) {
                 let surface = try Self.readPreview(buffer, width: width, height: height, displaySpace: display)
                 return (surface, try? Data(contentsOf: clippingBuffer))
             }.value
+            if retouchActive {
+                guard let paths = RapidRetouchWorkerPaths.installed() else {
+                    throw EngineError(message: "Install the optional RapidRetouch engine before enabling portrait retouching.")
+                }
+                let worker = portraitWorker ?? RapidRetouchWorker(paths: paths)
+                portraitWorker = worker
+                let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+                let frameKey = String(decoding: try encoder.encode(command), as: UTF8.self)
+                if portraitFrameKey != frameKey {
+                    _ = try await worker.request(method: "open", params: ["path": .string(retouchFrame.path)])
+                    try? FileManager.default.removeItem(at: retouchFrame)
+                    portraitFrameKey = frameKey
+                }
+                let savedSession = snapshot.params["portrait_retouch.session"].object ?? [:]
+                let sessionKey = String(decoding: try encoder.encode(JSONValue.object(savedSession)), as: UTF8.self)
+                if portraitSessionKey != sessionKey {
+                    _ = try await worker.request(method: "restore_session", params: ["state": .object(savedSession)])
+                    portraitSessionKey = sessionKey
+                }
+                let reanalysisToken = snapshot.params[RapidRetouchSettings.maskReanalysisPath].string
+                let reanalysisKey = "\(frameKey):\(reanalysisToken)"
+                if !reanalysisToken.isEmpty, !portraitReanalysisRequests.contains(reanalysisKey) {
+                    _ = try await worker.request(method: "reanalyze")
+                    portraitRetouchMaskPreview = nil
+                    portraitRetouchOverlayVisible = false
+                    portraitReanalysisRequests.insert(reanalysisKey)
+                    portraitReanalysisOrder.append(reanalysisKey)
+                    if portraitReanalysisOrder.count > 128 {
+                        let expired = portraitReanalysisOrder.removeFirst()
+                        portraitReanalysisRequests.remove(expired)
+                    }
+                }
+                let look = RapidRetouchSettings.activeLook(in: snapshot.params)
+                let retouched = try await worker.request(method: "render", params: look)
+                if retouched["faces"] != .null { portraitFaceCount = Int(retouched["faces"].double) }
+                guard let jpeg = Data(base64Encoded: retouched["preview"].string) else {
+                    throw EngineError(message: "RapidRetouch returned an invalid preview image.")
+                }
+                developed = try await Task.detached(priority: .userInitiated) {
+                    (try Self.readRetouchPreview(jpeg), nil)
+                }.value
+                portraitFramePath = retouchFrame
+                width = IOSurfaceGetWidth(developed.0)
+                height = IOSurfaceGetHeight(developed.0)
+            }
             let cacheKey = await cacheKeyTask?.value ?? nil
             guard showable() else { return }
             // The brightness match reads these; the rest waits for the frame.
@@ -4544,6 +4819,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskBrushActive = true
     }
     func beginBackgroundMaskStroke(at point: CGPoint) {
+        if portraitRetouchBrushActive { beginPortraitRetouchBrush(at: point); return }
         guard backgroundMaskBrushActive, !backgroundMaskGenerating,
               backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex) else { return }
         let layer = backgroundMaskLayers[selectedBackgroundMaskIndex]
@@ -4558,11 +4834,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskOverlay = painter.overlayImage()
     }
     func continueBackgroundMaskStroke(at point: CGPoint) {
+        if portraitRetouchBrushActive { continuePortraitRetouchBrush(at: point); return }
         guard let painter = backgroundMaskPainter else { return }
         painter.stroke(to: point, diameter: backgroundMaskBrushSize, subtract: backgroundMaskBrushSubtract)
         backgroundMaskOverlay = painter.overlayImage()
     }
     func endBackgroundMaskStroke() {
+        if portraitRetouchBrushActive { endPortraitRetouchBrush(); return }
         guard let painter = backgroundMaskPainter else { return }
         painter.endStroke()
         backgroundMaskPainter = nil
@@ -4963,6 +5241,30 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// directly, converting for the display, with nothing on the main thread.
     nonisolated static func readPreview(_ url: URL, width: Int, height: Int, displaySpace: String = "sRGB") throws -> IOSurface {
         try previewSurface(Data(contentsOf: url), width: width, height: height, displaySpace: displaySpace)
+    }
+
+    nonisolated static func readRetouchPreview(_ jpeg: Data) throws -> IOSurface {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width > 0, image.height > 0, image.width <= 8192, image.height <= 8192
+        else { throw EngineError(message: "RapidRetouch returned an invalid preview image.") }
+        var rgba = Data(count: image.width * image.height * 4)
+        let drawn = rgba.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(data: raw.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        guard drawn else { throw EngineError(message: "Could not decode the RapidRetouch preview.") }
+        return try previewSurface(rgba, width: image.width, height: image.height, displaySpace: "sRGB")
+    }
+
+    nonisolated private static func nativeParams(_ params: JSONValue) -> JSONValue {
+        guard case .object(var values) = params else { return params }
+        values.removeValue(forKey: "portrait_retouch")
+        return .object(values)
     }
 
     /// The helper's proxy spaces: sRGB for an sRGB preview, otherwise
@@ -5620,7 +5922,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let exportBorder = state.border.exported(for: photoSize)
         let rating = currentSummary.flatMap(ExportRating.value)
         // An edit made meanwhile makes the save fail; develop the photograph then.
-        if exportEngine == .fast, await exportPreview(to: url, size: size, save: save) {
+        let usesPortraitRetouch = exportState.params[RapidRetouchSettings.enabledPath].bool
+        if exportEngine == .fast, !usesPortraitRetouch, await exportPreview(to: url, size: size, save: save) {
             let elapsed = Date().timeIntervalSince(exportStarted)
             ExportTiming.record(engine: .fast, raw: rawInput, megapixels: timingMegapixels,
                                 duration: elapsed, cachedPreview: true)

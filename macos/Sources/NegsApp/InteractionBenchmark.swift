@@ -48,13 +48,17 @@ import AppKit
                     } else {
                         measuring = false; model.endInteraction(); released = Date(); phase = 3
                     }
-                case 3 where model.previewCurrent:
+                case 3 where model.previewCurrent && model.showsSettledFrame:
                     timer.invalidate()
                     busy.sort(); intervals.sort()
                     let pct = { (values: [Double], p: Int) in Int(values.isEmpty ? 0 : values[min(values.count - 1, values.count * p / 100)].rounded()) }
                     report("4 s slider drag: \(frames) live previews (\(String(format: "%.1f", Double(frames) / 4)) fps), frame interval p50 \(pct(intervals, 50)) ms, p95 \(pct(intervals, 95)) ms; main run-loop busy p50 \(pct(busy, 50)) ms, p95 \(pct(busy, 95)) ms, p99 \(pct(busy, 99)) ms, worst \(Int(busy.last ?? 0)) ms over \(busy.count) passes")
-                    report("released → full frame in \(Int(Date().timeIntervalSince(released) * 1000)) ms · \(model.status)")
+                    report("released → settled frame in \(Int(Date().timeIntervalSince(released) * 1000)) ms · \(model.status)")
                     if let shots { capture(shots.appendingPathComponent("released.png"), status: model.status) }
+                    NSApp.terminate(nil)
+                case 3 where Date().timeIntervalSince(released) > 120:
+                    timer.invalidate()
+                    report("settled-frame benchmark timed out after 120 s · \(model.status)")
                     NSApp.terminate(nil)
                 default: break
                 }

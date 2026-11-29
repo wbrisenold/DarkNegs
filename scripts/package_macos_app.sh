@@ -199,6 +199,12 @@ cp "$binary_dir/spektrafilm" "$APP_BUNDLE/Contents/MacOS/spektrafilm"
 cp "$binary_dir/spektrafilm-f64" "$APP_BUNDLE/Contents/MacOS/spektrafilm-f64"
 cp "$depth_cli" "$APP_BUNDLE/Contents/MacOS/da3-cli"
 cp -R data "$APP_BUNDLE/Contents/Resources/data"
+# Keep the AGPL component out of release packages until the required
+# compatibility, provenance, and source-distribution review is complete.
+# Local debug runs stage it through run_cached_debug_app.sh instead.
+if [[ ${INCLUDE_RAPIDRETOUCH_SOURCE:-0} == 1 ]]; then
+    cp -R vendor/rapidretouch-engine "$APP_BUNDLE/Contents/Resources/RapidRetouch"
+fi
 # Newsreader, subset by scripts/subset_newsreader.sh, with its licence (OFL 1.1).
 mkdir -p "$APP_BUNDLE/Contents/Resources/Fonts"
 cp macos/Fonts/Newsreader-Negs.ttf macos/Fonts/Newsreader-Negs-Italic.ttf macos/Fonts/OFL-Newsreader.txt \
@@ -210,6 +216,9 @@ cp macos/ThirdPartyLicenses/Hncs-MIT.txt "$APP_BUNDLE/Contents/Resources/ThirdPa
 cp macos/ThirdPartyLicenses/ComfyUI-ReLight-MIT.txt "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/"
 cp "$depth_source/LICENSE" "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/Depth-Anything.cpp-MIT.txt"
 cp "$depth_source/third_party/ggml/LICENSE" "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/ggml-MIT.txt"
+if [[ ${INCLUDE_RAPIDRETOUCH_SOURCE:-0} == 1 ]]; then
+    cp vendor/rapidretouch-engine/LICENSE.upstream "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/RapidRetouch-AGPL-3.0-only.txt"
+fi
 # Referent is free to download but carries no redistribution grant. Bundle a
 # copy only into a local package when the user has installed their LUT; never
 # add it to source archives or the public repository.

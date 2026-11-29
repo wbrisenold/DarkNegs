@@ -3,13 +3,14 @@ import Foundation
 /// The parts of a photograph's edits that Copy Edits… offers, and how a
 /// parameter path falls into them.
 enum EditGroup: String, CaseIterable, Codable, Sendable {
-    case filmAndPaper, prep, lab, border, output, cropAndRotation, file
+    case filmAndPaper, prep, lab, portraitRetouch, border, output, cropAndRotation, file
 
     var title: String {
         switch self {
         case .filmAndPaper: "Film and paper"
         case .prep: "Prep (white balance, exposure, Match camera brightness)"
         case .lab: "Lab"
+        case .portraitRetouch: "Portrait retouch settings (masks are re-detected per photo)"
         case .border: "Border"
         case .output: "Image size and output"
         case .cropAndRotation: "Crop and rotation"
@@ -19,7 +20,7 @@ enum EditGroup: String, CaseIterable, Codable, Sendable {
 
     /// What a plain Copy Edits copies: crop and rotation, and how the file
     /// was read, belong to each photograph.
-    static let standard: Set<EditGroup> = [.filmAndPaper, .prep, .lab, .border, .output]
+    static let standard: Set<EditGroup> = [.filmAndPaper, .prep, .lab, .portraitRetouch, .border, .output]
 
     private static let io: [String: EditGroup] = [
         "scan_film": .filmAndPaper,
@@ -52,6 +53,20 @@ enum EditGroup: String, CaseIterable, Codable, Sendable {
         if groups.contains(.prep) { merged.brightnessMatch = source.brightnessMatch.map { _ in BrightnessMatch() } }
         guard case .object(let sections) = source.params else { return merged }
         for (section, values) in sections {
+            if section == "portrait_retouch" {
+                guard groups.contains(.portraitRetouch), case .object(let keys) = values else { continue }
+                for (key, value) in keys where key != "session" {
+                    merged.params["portrait_retouch.\(key)"] = value
+                }
+                // The selected person index and AI masks belong to the source
+                // photograph. Re-detect on this destination while preserving
+                // its own hand-authored strokes and area corrections.
+                merged.params["portrait_retouch.look.person"] = .null
+                var session = merged.params["portrait_retouch.session"].object ?? [:]
+                session["reanalyze_masks"] = .string(UUID().uuidString)
+                merged.params["portrait_retouch.session"] = .object(session)
+                continue
+            }
             if case .object(let keys) = values, section == "io" || section == "prep" {
                 for (key, value) in keys where groups.contains(of(section: section, key: key)) {
                     merged.params["\(section).\(key)"] = value

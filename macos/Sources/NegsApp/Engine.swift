@@ -1,5 +1,7 @@
 import Foundation
 import Darwin
+import ImageIO
+import UniformTypeIdentifiers
 
 struct EngineError: LocalizedError {
     let message: String
@@ -439,6 +441,7 @@ final class EngineClient: @unchecked Sendable {
 /// destination untouched; a successful render is committed with an atomic rename.
 @MainActor final class ExportJob {
     private var process: Process?
+    private var retouchWorker: RapidRetouchWorker?
     private var cancelled = false
     private var temporaryFiles: [URL] = []
 
@@ -456,16 +459,24 @@ final class EngineClient: @unchecked Sendable {
         temporaryFiles = [work, staging]
         var record = ExportRecord(staging: staging.path, exporter: ExportRecord.resolvedPath(executable))
         try record.write(to: work)
-        defer { try? fm.removeItem(at: work); try? fm.removeItem(at: staging); process = nil; temporaryFiles = [] }
+        defer { try? fm.removeItem(at: work); try? fm.removeItem(at: staging); process = nil; retouchWorker = nil; temporaryFiles = [] }
+        let retouch = state.params[RapidRetouchSettings.enabledPath].bool
+        var engineParams = state.params
+        if case .object(var values) = engineParams {
+            values.removeValue(forKey: "portrait_retouch")
+            engineParams = .object(values)
+        }
         let params = work.appendingPathComponent("params.json")
-        try JSONEncoder().encode(state.params).write(to: params)
+        try JSONEncoder().encode(engineParams).write(to: params)
+        let developed = work.appendingPathComponent("developed.tiff")
+        let engineOutput = retouch ? developed : staging
         let logURL = work.appendingPathComponent("export.log")
         fm.createFile(atPath: logURL.path, contents: nil)
         let log = try FileHandle(forWritingTo: logURL)
         defer { try? log.close() }
         let child = Process()
         child.executableURL = executable
-        child.arguments = ["process", source.path, "-o", staging.path, "--film", state.film, "--paper", state.paper, "--params", params.path, "--data-dir", paths.data.path]
+        child.arguments = ["process", source.path, "-o", engineOutput.path, "--film", state.film, "--paper", state.paper, "--params", params.path, "--data-dir", paths.data.path]
         if state.params["io.scan_film"].bool { child.arguments!.append("--scan-film") }
         if let crop {
             let r = crop.rect
@@ -473,7 +484,7 @@ final class EngineClient: @unchecked Sendable {
         }
         if let border { child.arguments! += border.arguments }
         child.arguments! += size.arguments
-        child.arguments! += save.arguments
+        child.arguments! += retouch ? ["--bit-depth", "16", "--color-space", save.spaceName] : save.arguments
         var environment = ProcessInfo.processInfo.environment
         environment["SPEKTRAFILM_BACKEND"] = engine.backend; child.environment = environment
         child.standardOutput = log; child.standardError = log
@@ -491,14 +502,47 @@ final class EngineClient: @unchecked Sendable {
             let hint = engine == .fast ? " If the GPU ran out of memory, export with Reference (CPU, 64-bit) instead." : ""
             throw EngineError(message: "Export failed.\(hint)\n\(diagnostic.isEmpty ? "Unknown exporter error" : String(diagnostic.suffix(4000)))")
         }
+        if retouch {
+            guard let workerPaths = RapidRetouchWorkerPaths.installed() else {
+                throw EngineError(message: "Install the optional RapidRetouch runtime before exporting portrait retouch edits.")
+            }
+            let worker = RapidRetouchWorker(paths: workerPaths)
+            retouchWorker = worker
+            defer { worker.stop() }
+            _ = try await worker.request(method: "open", params: ["path": .string(developed.path)])
+            let retouchSession = state.params["portrait_retouch.session"].object ?? [:]
+            _ = try await worker.request(method: "restore_session", params: ["state": .object(retouchSession)])
+            let look = RapidRetouchSettings.activeLook(in: state.params)
+            let isPNG = destination.pathExtension.lowercased() == "png"
+            let retouchedPath = isPNG ? work.appendingPathComponent("retouched.tiff") : staging
+            var exportParams = look
+            exportParams["path"] = .string(retouchedPath.path)
+            exportParams["bit_depth"] = .number(Double(isPNG ? 16 : (save.bitDepth ?? (destination.pathExtension.lowercased() == "jpeg" || destination.pathExtension.lowercased() == "jpg" ? 8 : 16))))
+            exportParams["jpeg_quality"] = .number(Double(save.jpegQuality))
+            _ = try await worker.request(method: "export", params: exportParams)
+            if isPNG { try Self.convertRetouchedTIFF(retouchedPath, toPNG: staging) }
+        }
         if let rating { try await ExportRating.embedOffMain(rating, in: staging) }
         if cancelled { throw CancellationError() }
         guard rename(staging.path, destination.path) == 0 else { throw EngineError(message: "Could not move the completed export to \(destination.path): \(String(cString: strerror(errno)))") }
         return ExportOutcome(fellBackToCPU: engine == .fast && !ExportEngine.ranOnGPU(log: diagnostic))
     }
 
+    private static func convertRetouchedTIFF(_ source: URL, toPNG destination: URL) throws {
+        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
+              let imageDestination = CGImageDestinationCreateWithURL(destination as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { throw EngineError(message: "Could not encode the retouched image as PNG.") }
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) ?? [:] as CFDictionary
+        CGImageDestinationAddImage(imageDestination, image, properties)
+        guard CGImageDestinationFinalize(imageDestination) else {
+            throw EngineError(message: "Could not finish writing the retouched PNG.")
+        }
+    }
+
     func cancel() {
         cancelled = true
+        retouchWorker?.cancelActiveRequest()
         // No waitUntilExit: it spins the run loop and can hang the main thread.
         // run() removes the files again once the termination handler fires.
         if let process, process.isRunning {

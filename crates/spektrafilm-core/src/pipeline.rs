@@ -935,6 +935,7 @@ impl Pipeline {
         print_stage_timing(stage_timings, "rescale", t);
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
+        let agx_output = render_look == crate::params::RenderLook::Agx;
         let referent_color_only = matches!(
             render_look,
             crate::params::RenderLook::ReferentColorOnly
@@ -946,12 +947,17 @@ impl Pipeline {
                 | crate::params::RenderLook::ReferentOutputHncsTone
                 | crate::params::RenderLook::ReferentOutputHncsSmoothTone
         );
-        if referent_output {
-            // The LUT replaces the scan's output rendering transform. Keep the
-            // scan linear until the full Referent display transform is applied.
+        if referent_output || agx_output {
+            // The selected look replaces the scan's output rendering
+            // transform. Keep the scan linear until Referent or AgX is applied.
             render_params.io.output_cctf_encoding = false;
             render_params.io.output_gamut_compress.algorithm = "off".into();
         }
+        let output_gamut = if agx_output {
+            crate::gamut_compression::OutputGamutCompress::identity()
+        } else {
+            self.output_gamut.clone()
+        };
         let color_ref = crate::color_reference::ColorReference::compute(
             &self.film,
             &self.print,
@@ -991,7 +997,7 @@ impl Pipeline {
         // extended resident chain, including camera/scanner lens blur,
         // highlight boost, and enlarger diffusion. Backends that do not
         // implement the resident chain return `None` and fall through.
-        if self.tc_lut.is_some() && !referent_color_only && !referent_output {
+        if self.tc_lut.is_some() && !referent_color_only && !referent_output && !agx_output {
             let run =
                 |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
             match self.try_gpu_resident(
@@ -1044,7 +1050,7 @@ impl Pipeline {
                 &render_params,
                 backend,
                 &color_ref,
-                &self.output_gamut,
+                &output_gamut,
             );
             print_stage_timing(stage_timings, "scanning", t);
             tracing::info!("pipeline: scanning complete (film scan)");
@@ -1072,7 +1078,7 @@ impl Pipeline {
                 &render_params,
                 backend,
                 &color_ref,
-                &self.output_gamut,
+                &output_gamut,
             );
             print_stage_timing(stage_timings, "scanning", t);
             tracing::info!("pipeline: scanning complete");
@@ -1088,6 +1094,9 @@ impl Pipeline {
                 &lut,
                 &render_params.io.output_color_space,
             );
+            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
+        } else if agx_output {
+            crate::agx::apply(&mut result, &render_params.io.output_color_space);
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         }
         Ok((result, backend.name()))
@@ -1112,15 +1121,22 @@ impl Pipeline {
         );
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
+        let agx_output = render_look == crate::params::RenderLook::Agx;
         if matches!(
             render_look,
-            crate::params::RenderLook::ReferentOutput
+            crate::params::RenderLook::Agx
+                | crate::params::RenderLook::ReferentOutput
                 | crate::params::RenderLook::ReferentOutputHncsTone
                 | crate::params::RenderLook::ReferentOutputHncsSmoothTone
         ) {
             render_params.io.output_cctf_encoding = false;
             render_params.io.output_gamut_compress.algorithm = "off".into();
         }
+        let output_gamut = if agx_output {
+            crate::gamut_compression::OutputGamutCompress::identity()
+        } else {
+            self.output_gamut.clone()
+        };
         let finish_scan = |mut scan: ImageBuf| {
             if matches!(
                 render_look,
@@ -1141,6 +1157,10 @@ impl Pipeline {
                         &render_params.io.output_color_space,
                     );
                 }
+            }
+            if render_look == crate::params::RenderLook::Agx {
+                crate::agx::apply(&mut scan, &render_params.io.output_color_space);
+                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
             }
             if matches!(
                 render_look,
@@ -1222,7 +1242,7 @@ impl Pipeline {
                 &render_params,
                 backend,
                 &color_ref,
-                &self.output_gamut,
+                &output_gamut,
             );
             return (log_film, None, finish_scan(scan));
         }
@@ -1244,7 +1264,7 @@ impl Pipeline {
             &render_params,
             backend,
             &color_ref,
-            &self.output_gamut,
+            &output_gamut,
         );
         (log_film, Some(log_paper), finish_scan(scan))
     }
@@ -1309,6 +1329,9 @@ impl Pipeline {
         image: &ImageBuf,
         backend: &dyn ComputeBackend,
     ) -> Option<ImageBuf> {
+        if self.params.io.effective_render_look() == crate::params::RenderLook::Agx {
+            return None;
+        }
         let run =
             |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
         let out = self.borrowed_resident(image, None, self.film_cache.is_some(), backend, run)?;
@@ -1330,6 +1353,9 @@ impl Pipeline {
         output: spektrafilm_gpu::ChainOutput,
         on_mapped: Box<dyn FnOnce() + Send>,
     ) -> Option<Box<dyn spektrafilm_gpu::PendingFilmChain>> {
+        if self.params.io.effective_render_look() == crate::params::RenderLook::Agx {
+            return None;
+        }
         let submit = |params: &spektrafilm_gpu::FilmChainParams<'_>| {
             backend.submit_film_chain(params, output, on_mapped)
         };
@@ -1363,6 +1389,7 @@ impl Pipeline {
             && !matches!(
                 self.params.io.effective_render_look(),
                 crate::params::RenderLook::ReferentOutput
+                    | crate::params::RenderLook::Agx
                     | crate::params::RenderLook::HasselbladHncs
                     | crate::params::RenderLook::HasselbladHncsSmooth
                     | crate::params::RenderLook::ReferentColorHncs

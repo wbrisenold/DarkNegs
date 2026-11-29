@@ -631,7 +631,10 @@ struct CanvasArea: View {
                           scale: model.canvasScale, geometry: geometry, upsideDown: model.upsideDown,
                           doubleClick: { [model] in model.doubleClickPhotograph(zoomed: $0) })
         } else if let image = model.image {
-            canvas(model.original ?? image, size: model.imageSize, rotation: model.imageRotation)
+            let frame: AnyObject = model.portraitRetouchOverlayVisible
+                ? (model.portraitRetouchMaskPreview.map { $0 as AnyObject } ?? model.original ?? image)
+                : (model.original ?? image)
+            canvas(frame, size: model.imageSize, rotation: model.imageRotation)
         } else if let standIn = model.standIn {
             // Finished already: drawn as it is, the size the photograph will be.
             PreviewCanvas(image: standIn, size: Self.standInSize(standIn, photo: model.placeholderSize), rotation: 0, crop: CropSettings(),
@@ -696,8 +699,10 @@ struct CanvasArea: View {
                       doubleClick: { [model] in model.doubleClickPhotograph(zoomed: $0) },
                       colorPickTapEnabled: model.scopeMode == .picker,
                       colorPicked: { [model] point in model.pickColor(at: point) },
-                      maskPaintingEnabled: model.backgroundMaskBrushActive && !model.backgroundMaskGenerating,
-                      maskBrushSubtract: model.backgroundMaskBrushSubtract,
+                      maskPaintingEnabled: (model.backgroundMaskBrushActive && !model.backgroundMaskGenerating)
+                          || model.portraitRetouchBrushActive && !model.portraitRetouchMaskGenerating,
+                      maskBrushSubtract: model.portraitRetouchBrushActive
+                          ? model.portraitRetouchBrushSubtract : model.backgroundMaskBrushSubtract,
                       maskStrokeBegan: { [model] point in model.beginBackgroundMaskStroke(at: point) },
                       maskStrokeChanged: { [model] point in model.continueBackgroundMaskStroke(at: point) },
                       maskStrokeEnded: { [model] in model.endBackgroundMaskStroke() })

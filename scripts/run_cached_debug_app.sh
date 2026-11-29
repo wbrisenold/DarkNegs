@@ -61,6 +61,11 @@ trap cleanup EXIT
 
 ditto "$canonical_app" "$staged_app"
 cp "$build_bin" "$staged_app/Contents/MacOS/NegsApp"
+mkdir -p "$staged_app/Contents/Resources/ThirdPartyLicenses"
+rm -rf "$staged_app/Contents/Resources/RapidRetouch"
+ditto vendor/rapidretouch-engine "$staged_app/Contents/Resources/RapidRetouch"
+cp vendor/rapidretouch-engine/LICENSE.upstream \
+    "$staged_app/Contents/Resources/ThirdPartyLicenses/RapidRetouch-AGPL-3.0-only.txt"
 python3 scripts/verify_macos_app.py stamp --app "$staged_app" \
     --build-mode debug --architectures "$arch"
 codesign --force --deep --sign - "$staged_app"

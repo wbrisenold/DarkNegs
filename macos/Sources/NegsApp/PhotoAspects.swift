@@ -74,14 +74,11 @@ import ImageIO
     /// Indices `0..<count` nearest `centre` first, alternating after, before.
     nonisolated static func outward(_ count: Int, from centre: Int) -> [Int] {
         guard count > 0 else { return [] }
-        let centre = min(max(centre, 0), count - 1)
-        var order = [centre]
+        var order: [Int] = []
         order.reserveCapacity(count)
-        var step = 1
-        while order.count < count {
-            if centre + step < count { order.append(centre + step) }
-            if centre - step >= 0 { order.append(centre - step) }
-            step += 1
+        ThumbnailWorkOrder.visitIndicesOutward(count: count, from: centre, preferBeforeFirst: false) { index in
+            order.append(index)
+            return false
         }
         return order
     }

@@ -733,6 +733,9 @@ extension AdjustmentInspector {
         if model.backgroundMaskLabels.isEmpty {
             total += fields.filter { model.isModified("post.background_\($0)") }.count
         }
+        if model.value(RapidRetouchSettings.enabledPath).bool {
+            total += 1 + (model.value(RapidRetouchSettings.lookPath).object?.count ?? 0)
+        }
         return total
     }
     static func outputTabCount(_ model: EditorModel) -> Int {
@@ -966,6 +969,10 @@ struct TabWord: View {
 
 struct AdjustmentInspector: View {
     let model: EditorModel
+    @State private var retouchInstalling = false
+    @State private var retouchInstallMessage = ""
+    @State private var retouchModels: [JSONValue] = []
+    @State private var retouchModelOperation = ""
     @AppStorage("expandedAdjustments") private var expanded = "Enlarger"
     @AppStorage("inspectorTab") private var tab = InspectorTab.exposure
     @AppStorage("negs.whiteBalance.linkTemperatureTint") private var linkTemperatureTint = false
@@ -1301,6 +1308,7 @@ struct AdjustmentInspector: View {
 
     @ViewBuilder private var mask: some View {
         VStack(alignment: .leading, spacing: 0) {
+            portraitRetouch
             InkSection(title: "Selection", edited: model.hasBackgroundMask) {
                 HStack(spacing: 7) {
                     Menu {
@@ -1538,6 +1546,298 @@ struct AdjustmentInspector: View {
             }
             .disabled(!model.hasBackgroundMask)
         }
+    }
+
+    private var portraitRetouch: some View {
+        InkSection(title: "Portrait Retouch", edited: model.value(RapidRetouchSettings.enabledPath).bool) {
+            TickRow(title: "Enable RapidRetouch", isOn: Binding(
+                get: { model.value(RapidRetouchSettings.enabledPath).bool },
+                set: { model.setPortraitRetouchEnabled($0) }),
+                    help: "Apply the open source portrait retouch engine after Negs develops the photo.")
+            HStack(spacing: 8) {
+                Menu("Add Preset") {
+                    ForEach(RapidRetouchPreset.allCases) { preset in
+                        Button(preset.title) { model.applyPortraitRetouchPreset(preset) }
+                    }
+                }
+                .disabled(model.image == nil)
+            }
+            .padding(.top, 5)
+            if !RapidRetouchWorkerPaths.isInstalled {
+                Label("Retouch runtime is not installed", systemImage: "exclamationmark.triangle")
+                    .font(Theme.ui(10)).foregroundStyle(Theme.dim).padding(.top, 5)
+                Button {
+                    guard !retouchInstalling else { return }
+                    retouchInstalling = true
+                    retouchInstallMessage = "Installing the Intel CPU runtime…"
+                    Task {
+                        do {
+                            try await RapidRetouchInstaller.install()
+                            retouchInstallMessage = "Runtime installed. Portrait model weights download from their publishers when the engine first needs them."
+                        } catch { retouchInstallMessage = error.localizedDescription }
+                        retouchInstalling = false
+                    }
+                } label: {
+                    if retouchInstalling { ProgressView().controlSize(.small) }
+                    else { Label("Install Runtime", systemImage: "arrow.down.circle") }
+                }
+                .disabled(retouchInstalling)
+                .padding(.top, 4)
+                Text(retouchInstallMessage.isEmpty
+                     ? "Installs the isolated Python 3.12 CPU environment. Model weights download from their publishers on first use and are never bundled."
+                     : retouchInstallMessage)
+                    .font(Theme.ui(9)).foregroundStyle(Theme.dim)
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Button("Show Models and Licences") { loadRapidRetouchModels() }
+                            .disabled(!retouchModelOperation.isEmpty)
+                        Button("Remove Runtime and Weights", role: .destructive) {
+                            model.stopPortraitRetouchWorker()
+                            do { try RapidRetouchInstaller.removeRuntime(); retouchModels = []; retouchInstallMessage = "Runtime and downloaded weights removed." }
+                            catch { retouchInstallMessage = error.localizedDescription }
+                        }
+                    }
+                    Text("CPU runtime is approximately 1 GB. Model sizes vary; weights are optional, downloaded from the listed source, and stored separately from Negs.")
+                        .font(Theme.ui(9)).foregroundStyle(Theme.dim)
+                    if !retouchModelOperation.isEmpty {
+                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text(retouchModelOperation).font(Theme.ui(9)).lineLimit(2) }
+                    }
+                    if !retouchInstallMessage.isEmpty {
+                        Text(retouchInstallMessage).font(Theme.ui(9)).foregroundStyle(Theme.dim)
+                    }
+                    ForEach(retouchModels.indices, id: \.self) { index in
+                        let manifest = retouchModels[index]
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(manifest["name"].string).font(Theme.ui(10, weight: .semibold))
+                                Spacer()
+                                Text(manifest["licence"].string).font(Theme.metadata(9)).foregroundStyle(Theme.dim)
+                            }
+                            Text("\(manifest["task"].string) · \(modelDownloadSize(manifest))")
+                                .font(Theme.metadata(8)).foregroundStyle(Theme.dim)
+                            HStack(spacing: 10) {
+                                if let url = URL(string: manifest["licence_url"].string), !manifest["licence_url"].string.isEmpty {
+                                    Link("Licence", destination: url).font(Theme.ui(9))
+                                }
+                                if let url = rapidRetouchModelSource(manifest) {
+                                    Link("Pinned model source", destination: url).font(Theme.ui(9))
+                                }
+                                Button(manifest["accepted"].bool ? "Download Model" : "Accept Licence & Download") {
+                                    prepareRapidRetouchModel(manifest)
+                                }
+                                .disabled(!retouchModelOperation.isEmpty)
+                            }
+                        }
+                        .padding(.vertical, 5)
+                    }
+                }
+                .padding(.bottom, 5)
+                HStack(spacing: 7) {
+                    Picker("Mask", selection: Binding(get: { model.portraitRetouchBrushRegion }, set: {
+                        model.portraitRetouchBrushRegion = $0
+                        model.portraitRetouchOverlayVisible = false
+                        model.generatePortraitRetouchMask()
+                    })) {
+                        Text("Face").tag("face")
+                        Text("Neck").tag("neck")
+                        Text("Body skin").tag("body")
+                        Text("Clothing").tag("clothes")
+                        Text("Dodge & burn").tag("dodge_burn")
+                        Text("Person / backdrop").tag("subject")
+                        Text("Local repair").tag("repair")
+                    }
+                    .labelsHidden().pickerStyle(.menu)
+                    Button {
+                        model.generatePortraitRetouchMask()
+                    } label: {
+                        if model.portraitRetouchMaskGenerating { ProgressView().controlSize(.small) }
+                        else { Label("Show Mask", systemImage: "person.crop.rectangle") }
+                    }
+                    .disabled(model.portraitRetouchMaskGenerating || !model.portraitRetouchReady || model.portraitRetouchBrushRegion == "repair")
+                    Button {
+                        model.portraitRetouchBrushActive.toggle()
+                        model.backgroundMaskBrushActive = false
+                    } label: {
+                        Label(model.portraitRetouchBrushActive ? "Done" : "Brush",
+                              systemImage: model.portraitRetouchBrushActive ? "checkmark" : "paintbrush.pointed")
+                    }
+                    .disabled(!model.portraitRetouchReady || (model.portraitRetouchBrushRegion != "repair" && model.portraitRetouchMaskPreview == nil))
+                }
+                .disabled(!model.value(RapidRetouchSettings.enabledPath).bool || !model.portraitRetouchReady)
+                HStack(spacing: 7) {
+                    Text("People").font(Theme.ui(9)).foregroundStyle(Theme.dim)
+                    Picker("People", selection: Binding(get: {
+                        let selected = model.value("portrait_retouch.look.person")
+                        return selected == .null ? "all" : String(Int(selected.double))
+                    }, set: { value in
+                        model.selectPortraitPerson(Int(value))
+                        model.generatePortraitRetouchMask()
+                    })) {
+                        Text("All people").tag("all")
+                        ForEach(0..<model.portraitFaceCount, id: \.self) { index in
+                            Text("Person \(index + 1)").tag(String(index))
+                        }
+                    }
+                    .labelsHidden().pickerStyle(.menu)
+                    .disabled(model.portraitFaceCount == 0)
+                }
+                .disabled(!model.value(RapidRetouchSettings.enabledPath).bool || !model.portraitRetouchReady
+                          || model.portraitRetouchBrushRegion == "repair")
+                HStack(spacing: 8) {
+                    TickRow(title: model.portraitRetouchBrushRegion == "subject" ? "Erase" : "Remove from mask",
+                            isOn: Binding(get: { model.portraitRetouchBrushSubtract },
+                                          set: { model.portraitRetouchBrushSubtract = $0 }))
+                        .disabled(model.portraitRetouchBrushRegion == "repair")
+                    Slider(value: Binding(get: { model.portraitRetouchBrushSize },
+                                          set: { model.portraitRetouchBrushSize = $0 }), in: 8...180, step: 1)
+                        .disabled(!model.portraitRetouchBrushActive)
+                    Text("\(Int(model.portraitRetouchBrushSize)) px").font(Theme.metadata(9)).foregroundStyle(Theme.dim)
+                    Button { model.undoPortraitRetouchMaskEdit() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(model.portraitRetouchMaskPreview == nil && model.portraitRetouchBrushRegion != "repair")
+                        .help("Undo the last portrait mask correction or repair")
+                    Button(role: .destructive) { model.clearPortraitRetouchMaskEdits() } label: { Image(systemName: "trash") }
+                        .disabled(model.portraitRetouchMaskPreview == nil && model.portraitRetouchBrushRegion != "repair")
+                        .help("Clear corrections or local repairs")
+                }
+                .padding(.top, 4)
+                .disabled(!model.value(RapidRetouchSettings.enabledPath).bool || !model.portraitRetouchReady)
+                if model.portraitRetouchBrushRegion == "repair" {
+                    Picker("Repair", selection: Binding(get: { model.portraitRetouchRepairKind }, set: { model.portraitRetouchRepairKind = $0 })) {
+                        Text("LaMa Remove").tag("fill")
+                        Text("Glasses Reflection").tag("reflection")
+                        Text("Patch Heal").tag("patch")
+                    }
+                    .pickerStyle(.menu)
+                    if model.portraitRetouchRepairKind == "reflection" {
+                        Slider(value: Binding(get: { model.portraitRetouchRepairStrength },
+                                              set: { model.portraitRetouchRepairStrength = $0 }), in: 0...1)
+                        Text("Reflection strength · \(Int(model.portraitRetouchRepairStrength * 100))%")
+                            .font(Theme.metadata(9)).foregroundStyle(Theme.dim)
+                    }
+                    if model.portraitRetouchRepairKind == "patch" {
+                        Text("Brush an outline, then brush the clean source point.")
+                            .font(Theme.ui(9)).foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+            DisclosureGroup("Face skin") { retouchGroupToggle("skin", title: "Enable skin retouch"); retouchControls(RapidRetouchSettings.faceSkinControls, group: "skin") }
+                .padding(.top, 7)
+            DisclosureGroup("Neck and body") { retouchGroupToggle("skin", title: "Enable skin retouch"); retouchControls(RapidRetouchSettings.neckBodyControls, group: "skin") }
+            DisclosureGroup("Eyes") { retouchGroupToggle("eyes", title: "Enable eye retouch"); retouchControls(RapidRetouchSettings.eyeControls, group: "eyes") }
+            DisclosureGroup("Mouth") { retouchGroupToggle("mouth", title: "Enable mouth retouch"); retouchControls(RapidRetouchSettings.mouthControls, group: "mouth") }
+            DisclosureGroup("Backdrop") { retouchGroupToggle("backdrop", title: "Enable backdrop retouch"); retouchControls(RapidRetouchSettings.backdropControls, group: "backdrop") }
+            DisclosureGroup("Dodge and burn") {
+                retouchGroupToggle("dodge_burn", title: "Enable dodge and burn")
+                retouchControls([
+                    RapidRetouchControl(title: "Contour", path: "dodge_burn.contour", range: 0...1),
+                    RapidRetouchControl(title: "Highlights", path: "dodge_burn.highlights", range: 0...1),
+                    RapidRetouchControl(title: "Shadows", path: "dodge_burn.shadows", range: 0...1)
+                ], group: "dodge_burn")
+            }
+            DisclosureGroup("Clothing") {
+                retouchGroupToggle("clothes", title: "Enable clothing retouch")
+                retouchControls([RapidRetouchControl(title: "Reduce creases", path: "clothes.creases", range: 0...1)], group: "clothes")
+            }
+            DisclosureGroup("Relight") {
+                retouchGroupToggle("relight", title: "Enable relight")
+                TickRow(title: "Invert ellipse", isOn: Binding(
+                    get: { model.value("portrait_retouch.look.relight.invert").bool },
+                    set: { model.setInteractive("portrait_retouch.look.relight.invert", .bool($0), action: "Portrait Retouch") }))
+                    .disabled(!model.value("portrait_retouch.enabled_groups.relight").bool)
+                retouchControls(RapidRetouchSettings.relightControls, group: "relight")
+            }
+            DisclosureGroup("Tone and finish") {
+                retouchGroupToggle("tone", title: "Enable tone")
+                Menu("Luminosity Curve") {
+                    ForEach(RapidRetouchToneCurve.allCases) { curve in
+                        Button(curve.title) {
+                            model.setInteractive("portrait_retouch.look.tone.curve", curve.points, action: "Portrait Retouch Tone")
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                .disabled(!model.value("portrait_retouch.enabled_groups.tone").bool)
+                retouchControls(RapidRetouchSettings.toneControls + [
+                    RapidRetouchControl(title: "Skin opacity", path: "opacity.skin", range: 0...1, initial: 1),
+                    RapidRetouchControl(title: "Eye opacity", path: "opacity.eyes", range: 0...1, initial: 1),
+                    RapidRetouchControl(title: "Mouth opacity", path: "opacity.mouth", range: 0...1, initial: 1),
+                    RapidRetouchControl(title: "Dodge/burn opacity", path: "opacity.dodge_burn", range: 0...1, initial: 1)
+                ], group: "tone")
+            }
+            .disabled(!model.value(RapidRetouchSettings.enabledPath).bool || model.image == nil)
+        }
+    }
+
+    private func loadRapidRetouchModels() {
+        guard let paths = RapidRetouchWorkerPaths.installed() else { return }
+        retouchModelOperation = "Reading pinned model manifests…"
+        Task {
+            defer { retouchModelOperation = "" }
+            let worker = RapidRetouchWorker(paths: paths)
+            defer { worker.stop() }
+            do {
+                let result = try await worker.request(method: "models")
+                retouchModels = result.array
+            } catch { retouchInstallMessage = error.localizedDescription }
+        }
+    }
+
+    private func prepareRapidRetouchModel(_ manifest: JSONValue) {
+        guard let paths = RapidRetouchWorkerPaths.installed() else { return }
+        let id = manifest["id"].string
+        retouchModelOperation = "Preparing \(manifest["name"].string)…"
+        Task {
+            defer { retouchModelOperation = "" }
+            let worker = RapidRetouchWorker(paths: paths)
+            defer { worker.stop() }
+            do {
+                if !manifest["accepted"].bool {
+                    _ = try await worker.request(method: "accept_licence", params: ["model_id": .string(id)])
+                }
+                let result = try await worker.request(method: "prepare_model", params: ["model_id": .string(id)])
+                retouchInstallMessage = "\(result["name"].string) is ready. \(result["verification"].string)"
+                let updated = try await worker.request(method: "models")
+                retouchModels = updated.array
+            } catch { retouchInstallMessage = error.localizedDescription }
+        }
+    }
+
+    private func modelDownloadSize(_ manifest: JSONValue) -> String {
+        let bytes = manifest["download_size_bytes"].double
+        return bytes > 0 ? String(format: "%.1f GB", bytes / 1_000_000_000) : "publisher size unavailable"
+    }
+
+    private func rapidRetouchModelSource(_ manifest: JSONValue) -> URL? {
+        let source = manifest["source"]
+        if source["kind"].string == "url" { return URL(string: source["url"].string) }
+        if source["kind"].string == "huggingface" {
+            let repo = source["repo"].string
+            let revision = source["revision"].string
+            return URL(string: "https://huggingface.co/\(repo)/tree/\(revision)")
+        }
+        return nil
+    }
+
+    @ViewBuilder private func retouchControls(_ controls: [RapidRetouchControl], group: String? = nil) -> some View {
+        VStack(spacing: 3) {
+            ForEach(controls) { control in
+                LabeledSlider(title: control.title,
+                              value: model.portraitRetouchNumber(control.path, range: control.range, step: control.step),
+                              range: control.range, step: control.step, defaultValue: control.initial,
+                              modified: model.value("portrait_retouch.look.\(control.path)").double != control.initial,
+                              reset: { model.setInteractive("portrait_retouch.look.\(control.path)", .number(control.initial), action: "Portrait Retouch") },
+                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Portrait Retouch") })
+            }
+        }
+        .padding(.vertical, 4)
+        .disabled(!model.value(RapidRetouchSettings.enabledPath).bool || model.image == nil
+                  || group.map { !model.value("portrait_retouch.enabled_groups.\($0)").bool } == true)
+    }
+
+    private func retouchGroupToggle(_ group: String, title: String) -> some View {
+        TickRow(title: title, isOn: model.toggle("portrait_retouch.enabled_groups.\(group)"))
+            .disabled(!model.value(RapidRetouchSettings.enabledPath).bool || model.image == nil)
     }
 
     // MARK: White Balance
@@ -1812,7 +2112,7 @@ struct AdjustmentInspector: View {
         let renderLookPath = "io.render_look"
         let legacyReferentEnabled = "io.referent_logc3_enabled"
         let renderLookValue = model.value(renderLookPath).string
-        let renderLook = ["off", "hasselblad_hncs", "hasselblad_hncs_smooth", "referent_output", "referent_output_hncs_tone", "referent_output_hncs_smooth_tone"].contains(renderLookValue)
+        let renderLook = ["off", "agx", "hasselblad_hncs", "hasselblad_hncs_smooth", "referent_output", "referent_output_hncs_tone", "referent_output_hncs_smooth_tone"].contains(renderLookValue)
             ? renderLookValue
             : "referent_output"
         let referentPath = model.value("io.referent_logc3_path").string
@@ -1822,6 +2122,7 @@ struct AdjustmentInspector: View {
             ChoiceRow(title: "Output look",
                       items: [
                         .option("Original Tone Mapper", tag: "off"),
+                        .option("AgX", tag: "agx"),
                         .option("HNCS Reference", tag: "hasselblad_hncs"),
                         .option("HNCS Smooth", tag: "hasselblad_hncs_smooth"),
                         .option("Full Output Transform", tag: "referent_output"),
@@ -1847,6 +2148,8 @@ struct AdjustmentInspector: View {
                 }
             } else if renderLook == "off" {
                 HintText("Uses Negs’ original output path without the Referent transform or HNCS tone mapping.")
+            } else if renderLook == "agx" {
+                HintText("Replaces the original output tone with AgX Base tone mapping. Film, print, and scan stages remain active.")
             } else if renderLook == "hasselblad_hncs" || renderLook == "hasselblad_hncs_smooth" {
                 HintText(renderLook == "hasselblad_hncs"
                          ? "Applies the reference HNCS-style gamma lift, local CLAHE contrast, and film curve to finished-image luminance."

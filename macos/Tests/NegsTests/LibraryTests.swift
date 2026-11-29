@@ -146,8 +146,65 @@ final class LibraryFormatTests: XCTestCase {
         XCTAssertEqual(EditorModel.thumbnailCentre(onScreen: [], open: 7), 7)
         XCTAssertEqual(EditorModel.thumbnailCentre(onScreen: [], open: nil), 0)
         let items = [0, 1, 2, 4, 5, 6, 9].map { (index: $0, item: "p\($0)") }
-        XCTAssertEqual(EditorModel.outward(items, from: 4), ["p4", "p5", "p2", "p6", "p1", "p0", "p9"])
-        XCTAssertEqual(EditorModel.outward(items, from: 3), ["p2", "p4", "p1", "p5", "p0", "p6", "p9"])
+        let byIndex = Dictionary(uniqueKeysWithValues: items.map { ($0.index, $0.item) })
+        func ordered(_ centre: Int) -> [String] {
+            var result: [String] = []
+            ThumbnailWorkOrder.visitIndicesOutward(count: 10, from: centre) { index in
+                if let item = byIndex[index] { result.append(item) }
+                return false
+            }
+            return result
+        }
+        XCTAssertEqual(ordered(4), ["p4", "p5", "p2", "p6", "p1", "p0", "p9"])
+        XCTAssertEqual(ordered(3), ["p2", "p4", "p1", "p5", "p0", "p6", "p9"])
+    }
+
+    func testThumbnailWorkOrderStreamsTheCurrentOutwardPriorityAndCanStopEarly() {
+        var all: [Int] = []
+        ThumbnailWorkOrder.visitIndicesOutward(count: 7, from: 3) { index in
+            all.append(index)
+            return false
+        }
+        XCTAssertEqual(all, [3, 2, 4, 1, 5, 0, 6])
+
+        var afterFirst: [Int] = []
+        ThumbnailWorkOrder.visitIndicesOutward(count: 7, from: 3, preferBeforeFirst: false) { index in
+            afterFirst.append(index)
+            return false
+        }
+        XCTAssertEqual(afterFirst, [3, 4, 2, 5, 1, 6, 0])
+
+        var firstFour: [Int] = []
+        ThumbnailWorkOrder.visitIndicesOutward(count: 7, from: 3) { index in
+            firstFour.append(index)
+            return firstFour.count == 4
+        }
+        XCTAssertEqual(firstFour, [3, 2, 4, 1])
+    }
+
+    func testThumbnailCandidatesKeepVisibleFirstEligibilityAndStopAtFreeSlots() {
+        let eligible: Set<Int> = [1, 2, 3, 4]
+        let alreadyCached: Set<Int> = [3]
+        var visited: [Int] = []
+        var selected: [Int] = []
+        let freeSlots = 2
+
+        ThumbnailWorkOrder.visitCandidates(count: 8, visibleIndices: [3, 5], from: 4) { index in
+            guard eligible.contains(index) else { return false }
+            visited.append(index)
+            if !alreadyCached.contains(index) { selected.append(index) }
+            return selected.count == freeSlots
+        }
+
+        XCTAssertEqual(visited, [3, 4, 2])
+        XCTAssertEqual(selected, [4, 2])
+
+        var visibleOnly: [Int] = []
+        ThumbnailWorkOrder.visitCandidates(count: 8, visibleIndices: [3, 5], from: 4, onlyVisible: true) { index in
+            visibleOnly.append(index)
+            return false
+        }
+        XCTAssertEqual(visibleOnly, [3, 5])
     }
 
     private func waitUntil(_ message: String = "", _ predicate: () -> Bool) async throws {

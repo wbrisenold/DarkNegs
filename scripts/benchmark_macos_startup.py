@@ -35,7 +35,7 @@ def main():
                 env["SPEKTRAFILM_BENCHMARK_SESSION"] = str(session.resolve())
             started = time.perf_counter()
             process = subprocess.Popen([str(executable.resolve())], env=env, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-            timeout = threading.Timer(90, process.kill)
+            timeout = threading.Timer(180, process.kill)
             timeout.daemon = True
             timeout.start()
             record = dict(variant=name, run=run + 1)
@@ -50,13 +50,15 @@ def main():
                     record.update(preview_after_launch_ms=int(match[1]), preview_from_process_ms=round(elapsed, 1))
                 if "slider drag:" in line:
                     record["interaction"] = line.strip()
-            code = process.wait(timeout=90)
+                if match := re.search(r"released → settled frame in (\d+) ms", line):
+                    record["settled_frame_ms"] = int(match[1])
+            code = process.wait(timeout=180)
             timeout.cancel()
-            if code != 0 or "preview_from_process_ms" not in record:
+            if code != 0 or "preview_from_process_ms" not in record or "settled_frame_ms" not in record:
                 raise RuntimeError(f"Benchmark did not complete: {record}")
             results.append(record)
     summary = {name: {metric: statistics.median(row[metric] for row in results if row["variant"] == name)
-                      for metric in ["ready_from_process_ms", "preview_from_process_ms", "ready_after_launch_ms", "preview_after_launch_ms"]}
+                      for metric in ["ready_from_process_ms", "preview_from_process_ms", "ready_after_launch_ms", "preview_after_launch_ms", "settled_frame_ms"]}
                for name, _, _ in variants}
     args.output.write_text(json.dumps(dict(summary=summary, runs=results), indent=2) + "\n")
     print(json.dumps(summary, indent=2))

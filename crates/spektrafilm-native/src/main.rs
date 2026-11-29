@@ -22,7 +22,7 @@ use spektrafilm_io::{
 };
 use spektrafilm_math::{colorspace::RgbColourspace, image::ImageBuf};
 use std::{
-    io::{BufRead, Write},
+    io::{BufRead, BufWriter, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -135,6 +135,10 @@ enum Command {
         /// render itself is never cropped.
         #[serde(default)]
         crop: Option<Crop>,
+        /// Optional full-resolution float TIFF frame for portrait-retouch
+        /// processing. The sidecar receives the post-finished output in sRGB.
+        #[serde(default)]
+        retouch_frame_path: Option<PathBuf>,
     },
     /// A small render of the current source with another film/paper or a
     /// preset, for the stock and preset previews. Independent of the main render: it never replaces the
@@ -1083,6 +1087,7 @@ impl Session {
                 preview_path,
                 interactive_scale,
                 crop,
+                retouch_frame_path,
             } => {
                 let started = Instant::now();
                 ensure!(
@@ -1172,6 +1177,9 @@ impl Session {
                 let reused = self.output.take().filter(|last| last.key == render_key);
                 if let Some(last) = reused {
                     write_display(&last.image, last.encoding, &post, &preview_path)?;
+                    if let Some(path) = &retouch_frame_path {
+                        write_rapidretouch_frame(&last.image, last.encoding, &post, path)?;
+                    }
                     let mut response = last.response.clone();
                     // Edge rounding moves the crop's pixels with its position.
                     response["photo_crop_width"] = json!(size.photo.0);
@@ -1293,8 +1301,11 @@ impl Session {
                         pipeline.params.io.effective_render_look(),
                         spektrafilm_core::params::RenderLook::ReferentOutputHncsTone
                     );
+                let requires_agx_output = pipeline.params.io.effective_render_look()
+                    == spektrafilm_core::params::RenderLook::Agx;
                 let (output, used_backend) = if requires_pre_film_cpu_stage
                     || requires_referent_output
+                    || requires_agx_output
                     || (pipeline.params.io.scan_film && pipeline.film.is_positive())
                 {
                     pipeline.process_with_backend(working.clone(), backend.as_ref())
@@ -1318,6 +1329,9 @@ impl Session {
                     params.io.output_cctf_encoding,
                 );
                 let (width, height) = write_display(&output, encoding, &post, &preview_path)?;
+                if let Some(path) = &retouch_frame_path {
+                    write_rapidretouch_frame(&output, encoding, &post, path)?;
+                }
                 if stage_timings {
                     eprintln!(
                         "native display encode: {} ms",
@@ -1422,6 +1436,46 @@ fn write_display(
     Ok((width, height))
 }
 
+/// Stream the developed frame to a float TIFF in sRGB for the optional
+/// RapidRetouch worker. Keep the buffer to a small strip so 45+ MP scans do
+/// not require another full-frame allocation on Intel machines.
+fn write_rapidretouch_frame(
+    image: &ImageBuf,
+    encoding: Encoding,
+    post: &PostParams,
+    path: &Path,
+) -> Result<()> {
+    use tiff::encoder::{TiffEncoder, colortype::RGB32Float};
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).context("Creating portrait retouch staging folder")?;
+    }
+    let file = std::fs::File::create(path).context("Creating portrait retouch frame")?;
+    let mut encoder = TiffEncoder::new(BufWriter::new(file))?;
+    let mut tiff = encoder.new_image::<RGB32Float>(image.width, image.height)?;
+    let row_samples = image.width as usize * 3;
+    let rows_per_strip = (1_000_000usize / (row_samples * std::mem::size_of::<f32>())).max(1);
+    tiff.rows_per_strip(rows_per_strip as u32)?;
+    let post_process = (!post.is_identity())
+        .then(|| PostProcess::new(post, encoding.encoded, encoding.space.name));
+    let mut y = 0;
+    while tiff.next_strip_sample_count() > 0 {
+        let samples = tiff.next_strip_sample_count() as usize;
+        let rows = samples / row_samples;
+        let values = rapidretouch_input_rgb32f_rows(
+            image,
+            encoding,
+            post_process.as_ref(),
+            y,
+            y + rows as u32,
+        );
+        tiff.write_strip(&values)?;
+        y += rows as u32;
+    }
+    tiff.finish()?;
+    Ok(())
+}
+
 /// A calibrated pipeline for `film` printed on `paper` (or scanned).
 fn build_pipeline(
     data: &Path,
@@ -1497,6 +1551,36 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rapidretouch_frame_is_float_tiff_in_srgb_without_full_frame_byte_quantization() {
+        use tiff::decoder::{Decoder, DecodingResult};
+
+        let dir = std::env::temp_dir().join(format!("negs-retouch-frame-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("frame.tiff");
+        let source = ImageBuf::from_data(
+            3,
+            2,
+            [0.123_456, 0.25, 0.75, 0.9, 0.01, 0.5, 0.3, 0.4, 0.6, 0.7, 0.8, 0.2, 0.6, 0.1, 0.9, 0.2, 0.3, 0.4]
+                .into_iter()
+                .map(spektrafilm_math::precision::from_f32)
+                .collect(),
+        );
+        write_rapidretouch_frame(&source, Encoding::from(true), &PostParams::default(), &path)
+            .unwrap();
+
+        let file = std::fs::File::open(&path).unwrap();
+        let mut decoder = Decoder::new(std::io::BufReader::new(file)).unwrap();
+        assert_eq!(decoder.dimensions().unwrap(), (3, 2));
+        let decoded = decoder.read_image().unwrap();
+        let DecodingResult::F32(decoded) = decoded else { panic!("expected float RGB samples") };
+        assert_eq!(decoded.len(), source.data.len());
+        for (actual, expected) in decoded.iter().zip(&source.data) {
+            assert!((actual - spektrafilm_math::precision::to_f32(*expected)).abs() < 2e-6);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn display_post_keeps_hncs_settings_in_pipeline_parameters() {
@@ -2101,6 +2185,7 @@ mod tests {
                                     preview_path: dir.join("render.rgba"),
                                     interactive_scale: None,
                                     crop: None,
+                                    retouch_frame_path: None,
                                 },
                             },
                             &data,
@@ -2377,6 +2462,7 @@ mod tests {
             preview_path: preview.clone(),
             interactive_scale: None,
             crop: None,
+            retouch_frame_path: None,
         };
         let response = session
             .handle(
@@ -2478,6 +2564,7 @@ mod tests {
             preview_path: preview.into(),
             interactive_scale,
             crop,
+            retouch_frame_path: None,
         }
     }
 
@@ -2511,6 +2598,7 @@ mod tests {
                 preview_path: preview.clone(),
                 interactive_scale,
                 crop: None,
+                retouch_frame_path: None,
             }
         };
         let settled = |quick_first: bool| {
@@ -2597,6 +2685,7 @@ mod tests {
                 preview_path: preview.clone(),
                 interactive_scale,
                 crop: None,
+                retouch_frame_path: None,
             }
         };
         let settled = |decode_first: bool| {
@@ -2780,6 +2869,7 @@ mod tests {
                 preview_path: preview.clone(),
                 interactive_scale: None,
                 crop: None,
+                retouch_frame_path: None,
             }
         };
         assert!(

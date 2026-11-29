@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use spektrafilm_io::encoding::Encoding;
 use spektrafilm_math::colorspace::{self, RgbColourspace, SRGB};
 use spektrafilm_math::image::ImageBuf;
-use spektrafilm_math::precision::{from_f32, to_f32};
+use spektrafilm_math::precision::{from_f32, from_f64, srgb_encode, to_f32};
 
 /// Largest exact CPU diffusion FFT buffer required by this edit. The camera
 /// and print filters run in sequence. Query the model's PSF so this follows
@@ -476,6 +476,63 @@ pub fn display_rgba_with_post(
     (w, h, rgba)
 }
 
+/// Full-resolution, high-precision sRGB input for the optional portrait
+/// retouch worker. Unlike a screen preview this does not resize or quantize to
+/// 8-bit; it applies the same display finishing controls and colour conversion
+/// before handing the frame across the process boundary.
+pub fn rapidretouch_input_rgb32f(
+    image: &ImageBuf,
+    encoding: Encoding,
+    post: Option<&crate::post::PostProcess>,
+) -> Vec<f32> {
+    rapidretouch_input_rgb32f_rows(image, encoding, post, 0, image.height)
+}
+
+/// Convert a row range for strip-based TIFF writing, avoiding a second
+/// full-frame allocation when handing a large negative to the worker.
+pub fn rapidretouch_input_rgb32f_rows(
+    image: &ImageBuf,
+    encoding: Encoding,
+    post: Option<&crate::post::PostProcess>,
+    start_y: u32,
+    end_y: u32,
+) -> Vec<f32> {
+    let start_y = start_y.min(image.height);
+    let end_y = end_y.min(image.height).max(start_y);
+    let (lo, hi) = crate::pipeline::display_range(encoding.encoded);
+    let to_srgb = (encoding.space.name != SRGB.name)
+        .then(|| colorspace::icc_rgb_to_rgb(encoding.space, &SRGB));
+    let width = image.width as usize;
+    let mut output = vec![0.0; (end_y - start_y) as usize * width * 3];
+    output
+        .par_chunks_exact_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let y = y + start_y as usize;
+            for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                let i = (y * width + x) * 3;
+                let mut rgb = [0, 1, 2].map(|c| to_f32(image.data[i + c].clamp(lo, hi)));
+                if let Some(post) = post {
+                    rgb = post.apply_rgb_at(rgb, x, y, width, image.height as usize);
+                }
+                let linear = rgb.map(|v| {
+                    if encoding.encoded {
+                        encoding.space.cctf.decode(f64::from(v))
+                    } else {
+                        f64::from(v)
+                    }
+                });
+                let srgb_linear = to_srgb
+                    .as_ref()
+                    .map_or(linear, |matrix| colorspace::mat3_vec_f64(matrix, linear));
+                for (channel, value) in pixel.iter_mut().zip(srgb_linear) {
+                    *channel = to_f32(srgb_encode(from_f64(value.clamp(0.0, 1.0))));
+                }
+            }
+        });
+    output
+}
+
 /// How the original view shows the source, before any film: the encoding to
 /// display it in and, when the source must be converted for that, the
 /// converted copy. A decoded source, linear sRGB that may lie outside sRGB's
@@ -541,6 +598,27 @@ mod tests {
         let flat = ImageBuf::from_data(7, 5, vec![from_f32(0.25); 7 * 5 * 3]);
         let out = downsample_area(&flat, (3, 2));
         assert!(out.data.iter().all(|&v| (to_f32(v) - 0.25).abs() < 1e-6));
+    }
+
+    #[test]
+    fn rapidretouch_input_is_lossless_srgb_and_supports_bounded_row_ranges() {
+        let image = ImageBuf::from_data(
+            2,
+            2,
+            [0.0, 0.25, 0.5, 0.75, 0.9, 1.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+                .into_iter()
+                .map(from_f32)
+                .collect(),
+        );
+        let whole = rapidretouch_input_rgb32f(&image, Encoding::from(true), None);
+        assert_eq!(whole.len(), image.data.len());
+        for (out, input) in whole.iter().zip(&image.data) {
+            assert!((out - to_f32(*input)).abs() < 2e-6);
+        }
+        let lower = rapidretouch_input_rgb32f_rows(&image, Encoding::from(true), None, 0, 1);
+        let upper = rapidretouch_input_rgb32f_rows(&image, Encoding::from(true), None, 1, 2);
+        assert_eq!([lower.as_slice(), upper.as_slice()].concat(), whole);
+        assert!(rapidretouch_input_rgb32f_rows(&image, Encoding::from(true), None, 2, 1).is_empty());
     }
 
     #[test]

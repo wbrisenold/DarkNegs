@@ -94,6 +94,7 @@ struct PrintLabel: View {
 
 private enum RenderLook: String, CaseIterable, Identifiable {
     case original = "off"
+    case agx = "agx"
     case hncs = "hasselblad_hncs"
     case hncsSmooth = "hasselblad_hncs_smooth"
     case referentOutput = "referent_output"
@@ -104,6 +105,7 @@ private enum RenderLook: String, CaseIterable, Identifiable {
     var compactTitle: String {
         switch self {
         case .original: "Original Tone"
+        case .agx: "AgX"
         case .hncs: "HNCS · Reference"
         case .hncsSmooth: "HNCS · Smooth"
         case .referentOutput: "Full Output"
@@ -114,6 +116,7 @@ private enum RenderLook: String, CaseIterable, Identifiable {
     var menuTitle: String {
         switch self {
         case .original: "Original Tone Mapper"
+        case .agx: "AgX · Rec.2020 Base"
         case .hncs: "HNCS Lightness Look · Reference (CLAHE)"
         case .hncsSmooth: "HNCS Lightness Look · Smooth (no local contrast)"
         case .referentOutput: "Referent Full Output Transform"

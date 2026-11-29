@@ -641,6 +641,32 @@ mod raw_wb_tests {
     use super::*;
     use spektrafilm_io::{RawWhiteBalance, RawWhiteBalanceMode};
 
+    struct RemoveParamsFile(std::path::PathBuf);
+
+    impl Drop for RemoveParamsFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_params_accepts_agx_output_look() {
+        let path = std::env::temp_dir().join(format!(
+            "negs-agx-params-{}-{}.json",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _cleanup = RemoveParamsFile(path.clone());
+        std::fs::write(&path, r#"{"io":{"render_look":"agx"}}"#).unwrap();
+
+        let params = read_params(&path).expect("AgX params file should deserialize");
+
+        assert_eq!(
+            params.io.effective_render_look(),
+            spektrafilm_core::params::RenderLook::Agx
+        );
+    }
+
     #[test]
     fn old_params_default_to_as_shot_and_export_json_preserves_selection() {
         for json in ["{}", r#"{"io":{}}"#] {
