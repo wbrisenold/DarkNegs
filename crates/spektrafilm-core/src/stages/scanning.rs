@@ -201,13 +201,13 @@ pub(crate) fn scan_normalization_and_white(illuminant: &[f64], n_wl: usize) -> (
         .map(|i| illuminant[i] * spectral::CMF_Y_F64[i])
         .sum();
     let mut illu_xyz_runtime = [0.0f64; 3];
-    for i in 0..n_wl {
-        illu_xyz_runtime[0] += illuminant[i] * spectral::CMF_X_F64[i];
-        illu_xyz_runtime[1] += illuminant[i] * spectral::CMF_Y_F64[i];
-        illu_xyz_runtime[2] += illuminant[i] * spectral::CMF_Z_F64[i];
+    for (i, &illumination) in illuminant.iter().take(n_wl).enumerate() {
+        illu_xyz_runtime[0] += illumination * spectral::CMF_X_F64[i];
+        illu_xyz_runtime[1] += illumination * spectral::CMF_Y_F64[i];
+        illu_xyz_runtime[2] += illumination * spectral::CMF_Z_F64[i];
     }
-    for c in 0..3 {
-        illu_xyz_runtime[c] /= normalization;
+    for component in &mut illu_xyz_runtime {
+        *component /= normalization;
     }
     // XYZ_to_xy then xy_to_xyz roundtrip (renormalizes Y to exactly 1).
     let sum_xyz = illu_xyz_runtime[0] + illu_xyz_runtime[1] + illu_xyz_runtime[2];
@@ -231,7 +231,7 @@ pub fn scan(
         .iter()
         .map(|row| {
             [
-                row.get(0).copied().unwrap_or(0.0),
+                row.first().copied().unwrap_or(0.0),
                 row.get(1).copied().unwrap_or(0.0),
                 row.get(2).copied().unwrap_or(0.0),
             ]
@@ -293,15 +293,15 @@ pub fn scan(
             color_ref,
         )
     } else {
-        let rgb = backend.scan_spectral(
-            &density_cmy,
-            &channel_density,
-            &base_density,
-            &illuminant,
+        let rgb = backend.scan_spectral(spektrafilm_gpu::SpectralScanInput {
+            density_cmy: &density_cmy,
+            channel_density: &channel_density,
+            base_density: &base_density,
+            illuminant: &illuminant,
             normalization,
-            &adapt,
-            &base_xyz_to_rgb,
-        );
+            cat: &adapt,
+            xyz_to_rgb: &base_xyz_to_rgb,
+        });
         drop(density_cmy);
         rgb
     };
@@ -328,13 +328,13 @@ pub fn scan(
         // Illuminant XYZ (Y=1) from the SPD (matches Python `contract('k,kl->l', illu, CMFs)/norm`).
         // Use the unnormalized integration here — the scaling cancels because we apply M next.
         let mut illu_xyz = [0.0f64; 3];
-        for i in 0..n_wl {
-            illu_xyz[0] += illuminant[i] * spectral::CMF_X_F64[i];
-            illu_xyz[1] += illuminant[i] * spectral::CMF_Y_F64[i];
-            illu_xyz[2] += illuminant[i] * spectral::CMF_Z_F64[i];
+        for (i, &illumination) in illuminant.iter().take(n_wl).enumerate() {
+            illu_xyz[0] += illumination * spectral::CMF_X_F64[i];
+            illu_xyz[1] += illumination * spectral::CMF_Y_F64[i];
+            illu_xyz[2] += illumination * spectral::CMF_Z_F64[i];
         }
-        for c in 0..3 {
-            illu_xyz[c] /= normalization;
+        for component in &mut illu_xyz {
+            *component /= normalization;
         }
         // Two-step: M_base @ M_cat @ illu_xyz — same order as the
         // per-pixel scan path so the glare offset stays consistent.

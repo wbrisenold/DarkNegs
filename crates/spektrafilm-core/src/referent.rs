@@ -28,10 +28,11 @@ const SRGB_TO_AWG3: [[f32; 3]; 3] = [
     [0.036_753_58, 0.793_071_75, 0.170_135_22],
     [0.017_339_19, 0.148_795_57, 0.833_812_4],
 ];
-static CUBE_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, u128, Arc<Lut3D>)>>> = OnceLock::new();
 type NeutralToneCurve = Vec<(f32, f32)>; // (scene-linear neutral Y, BT.1886-linear output Y)
-static TONE_CACHE: OnceLock<Mutex<HashMap<usize, (Arc<Lut3D>, Arc<NeutralToneCurve>)>>> =
-    OnceLock::new();
+type CubeCacheEntry = (u64, u128, Arc<Lut3D>);
+type ToneCacheEntry = (Arc<Lut3D>, Arc<NeutralToneCurve>);
+static CUBE_CACHE: OnceLock<Mutex<HashMap<PathBuf, CubeCacheEntry>>> = OnceLock::new();
+static TONE_CACHE: OnceLock<Mutex<HashMap<usize, ToneCacheEntry>>> = OnceLock::new();
 
 /// Parse a .cube file, normalizing its conventional red-fastest row order to
 /// the core interpolator's red-major layout. Domain remaps are deliberately

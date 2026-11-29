@@ -166,9 +166,9 @@ pub fn apply_halation_um(
 
         if halation_renormalize {
             let one = from_f64(1.0);
-            for c in 0..3 {
+            for (c, channel) in channels.iter_mut().enumerate() {
                 let denom = one + from_f64(a_tot[c]);
-                for v in channels[c].iter_mut() {
+                for v in channel {
                     *v /= denom;
                 }
             }
@@ -177,8 +177,8 @@ pub fn apply_halation_um(
 
     // Pack channels back into a single interleaved ImageBuf.
     let mut out = ImageBuf::new(w, h);
-    for c in 0..3 {
-        out.write_channel(c, &channels[c]);
+    for (c, channel) in channels.iter().enumerate() {
+        out.write_channel(c, channel);
     }
     out
 }
@@ -603,10 +603,10 @@ pub fn apply_diffusion_filter_um(
     let psf = diffusion_filter_psf(k, &cfg, df.spatial_scale, pixel_size_um, df.halo_warmth);
 
     let mut out = ImageBuf::new(image.width, image.height);
-    for c in 0..3 {
+    for (c, kernel) in psf.iter().enumerate() {
         let chan_s = image.extract_channel(c);
         let chan: Vec<f64> = chan_s.iter().map(|&v| v as f64).collect();
-        let blurred = convolve2d_reflect(&chan, h, w, &psf[c], k);
+        let blurred = convolve2d_reflect(&chan, h, w, kernel, k);
         let mixed: Vec<Scalar> = (0..h * w)
             .map(|i| from_f64((1.0 - p_s) * chan[i] + p_s * blurred[i]))
             .collect();
@@ -1016,7 +1016,7 @@ mod psf_spec_tests {
             );
             let k = 2 * spec.radius + 1;
             let psf = diffusion_filter_psf(k, &cfg, df.spatial_scale, pix, df.halo_warmth);
-            for c in 0..3 {
+            for (c, components) in psf.iter().enumerate() {
                 let raw: Vec<f64> = (0..k * k)
                     .map(|p| {
                         let (dx, dy) = (
@@ -1033,11 +1033,11 @@ mod psf_spec_tests {
                 let sum: f64 = raw.iter().sum();
                 let err = raw
                     .iter()
-                    .zip(&psf[c])
+                    .zip(components)
                     .map(|(a, b)| (a / sum - b).abs())
                     .fold(0.0, f64::max);
                 assert!(
-                    err < 1e-12 * psf[c].iter().cloned().fold(0.0, f64::max).max(1.0),
+                    err < 1e-12 * components.iter().cloned().fold(0.0, f64::max).max(1.0),
                     "{family} channel {c}: {err}"
                 );
             }

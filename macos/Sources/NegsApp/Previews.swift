@@ -27,7 +27,9 @@ enum PreviewRules {
         next.film = id
         next.params["film_render.development_time"] = .null
         // A new film brings its own grain, DIR and halation presets, as upstream applies them.
-        for path in Stock.presetPaths { next.params[path] = .null }
+        for path in Stock.presetPaths {
+            next.params[path] = .null
+        }
         pairFilm(in: &next, stocks: stocks, paper: !keepPaper)
         return next
     }
@@ -46,15 +48,19 @@ enum PreviewRules {
     /// render setting with the stock chosen, and the crop and straighten.
     /// `state` is the edit as rendered (`EditorModel.renderState`); `keepPaper`
     /// as for `choosing`, so a film's tile shows what a click would develop.
-    static func request(for stock: Stock, keepPaper: Bool, state: EditState, stocks: [Stock], source: URL, generation: Int) -> [String: JSONValue] {
+    static func request(for stock: Stock, keepPaper: Bool, state: EditState, stocks: [Stock], source: URL,
+                        generation: Int) -> [String: JSONValue]
+    {
         let chosen = choosing(stock.id, paper: stock.paper, keepPaper: keepPaper, in: state, stocks: stocks)
         var command: [String: JSONValue] = [
             "command": .string("thumbnail"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
             "film": .string(chosen.film), "paper": .string(chosen.paper), "params": chosen.params,
-            "long_side": .number(Double(longSide))
+            "long_side": .number(Double(longSide)),
         ]
-        if let crop = EditorModel.cropJSON(chosen.crop) { command["crop"] = crop }
+        if let crop = EditorModel.cropJSON(chosen.crop) {
+            command["crop"] = crop
+        }
         return command
     }
 
@@ -65,9 +71,11 @@ enum PreviewRules {
             "command": .string("thumbnail"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
             "film": .string(state.film), "paper": .string(state.paper), "params": state.params,
-            "long_side": .number(Double(longSide)), "preset": .string(text)
+            "long_side": .number(Double(longSide)), "preset": .string(text),
         ]
-        if let crop = EditorModel.cropJSON(state.crop) { command["crop"] = crop }
+        if let crop = EditorModel.cropJSON(state.crop) {
+            command["crop"] = crop
+        }
         return command
     }
 
@@ -80,7 +88,9 @@ enum PreviewRules {
         var request = command
         let params = command["params"] ?? .null
         var subset = JSONValue.object([:])
-        for path in kept { subset[path] = params[path] }
+        for path in kept {
+            subset[path] = params[path]
+        }
         request["params"] = subset
         // The preset brings its own film and paper.
         request["film"] = nil; request["paper"] = nil
@@ -94,15 +104,21 @@ enum PreviewRules {
         var params = state.params
         if let kept {
             params = .object([:])
-            for path in kept { params[path] = state.params[path] }
+            for path in kept {
+                params[path] = state.params[path]
+            }
         }
         var request: [String: JSONValue] = [
             "command": .string("thumbnail"), "input": .string(source.path),
             "source_generation": .number(Double(generation)), "params": params,
-            "long_side": .number(Double(longSide)), "preset": .string(text)
+            "long_side": .number(Double(longSide)), "preset": .string(text),
         ]
-        if kept == nil { request["film"] = .string(state.film); request["paper"] = .string(state.paper) }
-        if let crop = EditorModel.cropJSON(state.crop) { request["crop"] = crop }
+        if kept == nil {
+            request["film"] = .string(state.film); request["paper"] = .string(state.paper)
+        }
+        if let crop = EditorModel.cropJSON(state.crop) {
+            request["crop"] = crop
+        }
         return PreviewTile.Key(generation: generation, request: request)
     }
 
@@ -111,7 +127,7 @@ enum PreviewRules {
     static func effectiveWhiteBalance(_ wb: JSONValue) -> JSONValue {
         let mode = wb["mode"].string.isEmpty ? "as_shot" : wb["mode"].string
         return mode == "custom" ? .object(["mode": .string(mode), "temperature": wb["temperature"], "tint": wb["tint"]])
-                                : .object(["mode": .string(mode)])
+            : .object(["mode": .string(mode)])
     }
 
     /// Whether a preset's RAW white balance makes the helper decode the RAW
@@ -129,7 +145,9 @@ enum PreviewRules {
         let ranked = presets.enumerated().map { index, preset -> (rank: Int, index: Int, preset: P) in
             guard let wb = whiteBalance(preset), needsOwnDecode(preset: wb, photo: photo) else { return (0, index, preset) }
             let effective = effectiveWhiteBalance(wb)
-            if !groups.contains(effective) { groups.append(effective) }
+            if !groups.contains(effective) {
+                groups.append(effective)
+            }
             return (1 + groups.firstIndex(of: effective)!, index, preset)
         }
         return ranked.sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }.map(\.preset)
@@ -142,7 +160,9 @@ enum PreviewRules {
     /// the previous photograph's picture).
     static func display(shown: PreviewTile.Key?, wanted: PreviewTile.Key) -> Display {
         guard let shown else { return .placeholder }
-        if shown == wanted { return .current }
+        if shown == wanted {
+            return .current
+        }
         return shown.generation == wanted.generation ? .dimmed : .placeholder
     }
 }
@@ -154,6 +174,7 @@ enum PreviewRules {
         let generation: Int
         let request: [String: JSONValue]
     }
+
     private(set) var image: CGImage?
     private(set) var dimmed = false
     /// What the image (or the failure that left it blank) was made for.
@@ -164,17 +185,31 @@ enum PreviewRules {
     /// Updates the look for `wanted`; true when the tile needs a new thumbnail.
     func mark(wanted: Key) -> Bool {
         switch PreviewRules.display(shown: shown, wanted: wanted) {
-        case .current: if dimmed { dimmed = false }; return false
-        case .dimmed: if !dimmed { dimmed = true }
+        case .current: if dimmed {
+                dimmed = false
+            }; return false
+        case .dimmed: if !dimmed {
+                dimmed = true
+            }
         case .placeholder:
-            if image != nil { image = nil }
-            if dimmed { dimmed = false }
+            if image != nil {
+                image = nil
+            }
+            if dimmed {
+                dimmed = false
+            }
         }
         return true
     }
+
     /// A finished thumbnail, or nil when it failed (blank until the next edit).
-    func show(_ image: CGImage?, for key: Key) { self.image = image; shown = key; dimmed = false }
-    func clear() { image = nil; shown = nil; dimmed = false }
+    func show(_ image: CGImage?, for key: Key) {
+        self.image = image; shown = key; dimmed = false
+    }
+
+    func clear() {
+        image = nil; shown = nil; dimmed = false
+    }
 }
 
 /// A stock and its tile.
@@ -188,10 +223,16 @@ struct StockEntry {
     static let defaultsKey = "previews"
     static let keepPaperKey = "keep_paper"
     /// Settings › Film, paper and preset previews; a missing value means on.
-    var enabled: Bool { didSet { defaults.set(enabled, forKey: Self.defaultsKey) } }
+    var enabled: Bool {
+        didSet { defaults.set(enabled, forKey: Self.defaultsKey) }
+    }
+
     /// Settings › Keep paper when changing film; a missing value means off.
     /// Here because the film tiles follow it too.
-    var keepPaper: Bool { didSet { defaults.set(keepPaper, forKey: Self.keepPaperKey) } }
+    var keepPaper: Bool {
+        didSet { defaults.set(keepPaper, forKey: Self.keepPaperKey) }
+    }
+
     static let favoriteFilmsKey = "favoriteFilms"
     static let favoritePapersKey = "favoritePapers"
     /// Starred for new users, as on the web; once they change the list,
@@ -199,8 +240,14 @@ struct StockEntry {
     static let defaultFavoriteFilms = ["kodak_gold_200", "kodak_portra_400", "kodak_ektar_100", "fujifilm_c200"]
     /// Starred stock ids, in the order starred. Ids the catalog no longer
     /// has are kept, in case it brings them back.
-    private(set) var favoriteFilms: [String] { didSet { defaults.set(favoriteFilms, forKey: Self.favoriteFilmsKey) } }
-    private(set) var favoritePapers: [String] { didSet { defaults.set(favoritePapers, forKey: Self.favoritePapersKey) } }
+    private(set) var favoriteFilms: [String] {
+        didSet { defaults.set(favoriteFilms, forKey: Self.favoriteFilmsKey) }
+    }
+
+    private(set) var favoritePapers: [String] {
+        didSet { defaults.set(favoritePapers, forKey: Self.favoritePapersKey) }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
     /// Which tray is open (`EditorModel.tray`): its tiles develop.
     var filmOpen = false
@@ -224,20 +271,39 @@ struct StockEntry {
         favoritePapers = defaults.stringArray(forKey: Self.favoritePapersKey) ?? []
     }
 
-    func isFavorite(_ id: String, paper: Bool) -> Bool { (paper ? favoritePapers : favoriteFilms).contains(id) }
+    func isFavorite(_ id: String, paper: Bool) -> Bool {
+        (paper ? favoritePapers : favoriteFilms).contains(id)
+    }
+
     /// Stars `id` (last among the favourites) or unstars it.
     func toggleFavorite(_ id: String, paper: Bool) {
         var ids = paper ? favoritePapers : favoriteFilms
-        if let index = ids.firstIndex(of: id) { ids.remove(at: index) } else { ids.append(id) }
-        if paper { favoritePapers = ids } else { favoriteFilms = ids }
+        if let index = ids.firstIndex(of: id) {
+            ids.remove(at: index)
+        } else {
+            ids.append(id)
+        }
+        if paper {
+            favoritePapers = ids
+        } else {
+            favoriteFilms = ids
+        }
     }
+
     /// The starred stocks among `stocks`, in the order starred.
     func favorites(in stocks: [Stock], paper: Bool) -> [Stock] {
         (paper ? favoritePapers : favoriteFilms).compactMap { id in stocks.first { $0.paper == paper && $0.id == id } }
     }
+
     /// The tiles of one kind, favourites first, so their thumbnails come first.
-    var filmsFavoritesFirst: [StockEntry] { favoritesFirst(films, paper: false) }
-    var papersFavoritesFirst: [StockEntry] { favoritesFirst(papers, paper: true) }
+    var filmsFavoritesFirst: [StockEntry] {
+        favoritesFirst(films, paper: false)
+    }
+
+    var papersFavoritesFirst: [StockEntry] {
+        favoritesFirst(papers, paper: true)
+    }
+
     private func favoritesFirst(_ entries: [StockEntry], paper: Bool) -> [StockEntry] {
         let ids = paper ? favoritePapers : favoriteFilms
         let starred = ids.compactMap { id in entries.first { $0.stock.id == id } }
@@ -252,16 +318,25 @@ struct StockEntry {
         }
         films = entries(false); papers = entries(true)
     }
-    func tile(_ id: String, paper: Bool) -> PreviewTile? { (paper ? papers : films).first { $0.stock.id == id }?.tile }
+
+    func tile(_ id: String, paper: Bool) -> PreviewTile? {
+        (paper ? papers : films).first { $0.stock.id == id }?.tile
+    }
 
     /// Tiles for the listed presets, kept by file.
     func update(presets files: [PresetFile]) {
         presets = Dictionary(files.map { ($0.url, presets[$0.url] ?? PreviewTile()) }, uniquingKeysWith: { a, _ in a })
     }
-    func tile(preset: URL) -> PreviewTile? { presets[preset] }
+
+    func tile(preset: URL) -> PreviewTile? {
+        presets[preset]
+    }
+
     /// A renamed preset keeps its thumbnail.
     func moveTile(preset old: URL, to new: URL) {
-        if let tile = presets.removeValue(forKey: old) { presets[new] = tile }
+        if let tile = presets.removeValue(forKey: old) {
+            presets[new] = tile
+        }
     }
 
     /// Drops every thumbnail; true if there were any.
@@ -277,7 +352,12 @@ struct StockEntry {
 /// The plain menu's tags, with the previews off in Settings: a favourite
 /// is listed twice, so its copy among the favourites has its own tag.
 enum StockMenu {
-    static func favoriteID(_ id: String) -> String { "favorite:\(id)" }
+    static func favoriteID(_ id: String) -> String {
+        "favorite:\(id)"
+    }
+
     /// The stock a menu tag stands for.
-    static func stockID(tag: String) -> String { tag.hasPrefix("favorite:") ? String(tag.dropFirst("favorite:".count)) : tag }
+    static func stockID(tag: String) -> String {
+        tag.hasPrefix("favorite:") ? String(tag.dropFirst("favorite:".count)) : tag
+    }
 }

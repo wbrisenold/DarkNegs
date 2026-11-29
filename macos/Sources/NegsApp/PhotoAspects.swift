@@ -17,14 +17,18 @@ import ImageIO
     @ObservationIgnored private var seen: Set<URL> = []
     @ObservationIgnored private var reading: Task<Void, Never>?
 
-    func ratio(of item: URL) -> CGFloat { ratios[item] ?? Self.fallback }
+    func ratio(of item: URL) -> CGFloat {
+        ratios[item] ?? Self.fallback
+    }
 
     /// A thumbnail of `item` was decoded: its shape is what's shown.
     func note(_ item: URL, image: CGImage) {
         guard image.width > 0, image.height > 0 else { return }
         let ratio = CGFloat(image.width) / CGFloat(image.height)
         seen.insert(item)
-        if let known = ratios[item], abs(known - ratio) < 0.005 { return }
+        if let known = ratios[item], abs(known - ratio) < 0.005 {
+            return
+        }
         ratios[item] = ratio
     }
 
@@ -37,9 +41,13 @@ import ImageIO
         // Nearest the current photograph: the first missing at or after it.
         var centre: Int?, passed = false
         for file in items {
-            if file.url == current { passed = true }
+            if file.url == current {
+                passed = true
+            }
             guard ratios[file.url] == nil else { continue }
-            if passed, centre == nil { centre = missing.count }
+            if passed, centre == nil {
+                centre = missing.count
+            }
             missing.append(file)
         }
         guard !missing.isEmpty else { reading = nil; return }
@@ -47,7 +55,7 @@ import ImageIO
         reading = Task { [weak self] in
             var start = 0
             while start < order.count {
-                let batch = Array(order[start..<min(start + Self.batch, order.count)])
+                let batch = Array(order[start ..< min(start + Self.batch, order.count)])
                 start += Self.batch
                 let request = Task.detached(priority: .utility) { () -> [(URL, CGFloat)] in
                     batch.compactMap { file in
@@ -61,9 +69,13 @@ import ImageIO
                     request.cancel()
                 }
                 guard let self, !Task.isCancelled else { return }
-                var ratios = self.ratios
-                for (url, ratio) in read where !self.seen.contains(url) { ratios[url] = ratio }
-                if ratios != self.ratios { self.ratios = ratios }
+                var ratios = ratios
+                for (url, ratio) in read where !seen.contains(url) {
+                    ratios[url] = ratio
+                }
+                if ratios != self.ratios {
+                    self.ratios = ratios
+                }
             }
             self?.reading = nil
         }
@@ -93,6 +105,6 @@ import ImageIO
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
               width > 0, height > 0 else { return nil }
         let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        return CGFloat((5...8).contains(orientation) ? height / width : width / height)
+        return CGFloat((5 ... 8).contains(orientation) ? height / width : width / height)
     }
 }

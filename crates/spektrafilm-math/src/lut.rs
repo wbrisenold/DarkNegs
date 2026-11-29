@@ -123,21 +123,21 @@ fn bicubic_2d_widened<T: Copy + Into<f64>>(
     ];
     let mut result = vec![0.0f64; channels];
     let mut weight_sum = 0.0f64;
-    for i in 0..4usize {
+    for (i, &wx_i) in wx.iter().enumerate() {
         let xi_idx = reflect_index(xi as isize + i as isize - 1, first_dim);
-        for j in 0..4usize {
+        for (j, &wy_j) in wy.iter().enumerate() {
             let yj_idx = reflect_index(yi as isize + j as isize - 1, second_dim);
-            let weight = wx[i] * wy[j];
+            let weight = wx_i * wy_j;
             weight_sum += weight;
             let base = (xi_idx * second_dim + yj_idx) * channels;
-            for c in 0..channels {
-                result[c] += weight * data[base + c].into();
+            for (output, input) in result.iter_mut().zip(&data[base..base + channels]) {
+                *output += weight * (*input).into();
             }
         }
     }
     if weight_sum != 0.0 {
-        for c in 0..channels {
-            result[c] /= weight_sum;
+        for output in &mut result {
+            *output /= weight_sum;
         }
     }
     result
@@ -184,19 +184,19 @@ pub fn bicubic_2d(
 
     let mut result = vec![0.0f32; channels];
 
-    for c in 0..channels {
+    for (c, output) in result.iter_mut().enumerate() {
         let mut sum = 0.0f64;
         let mut weight_sum = 0.0f64;
-        for dy in 0..4usize {
+        for (dy, &wy_dy) in wy.iter().enumerate() {
             let sy = reflect_index(yi as isize + dy as isize - 1, height);
-            for dx in 0..4usize {
+            for (dx, &wx_dx) in wx.iter().enumerate() {
                 let sx = reflect_index(xi as isize + dx as isize - 1, width);
-                let w = wx[dx] * wy[dy];
+                let w = wx_dx * wy_dy;
                 weight_sum += w;
                 sum += w * data[(sy * width + sx) * channels + c] as f64;
             }
         }
-        result[c] = if weight_sum != 0.0 {
+        *output = if weight_sum != 0.0 {
             (sum / weight_sum) as f32
         } else {
             0.0

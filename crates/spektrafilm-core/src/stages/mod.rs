@@ -43,9 +43,9 @@ mod integration_tests {
         assert_eq!(result.width, 8);
         assert_eq!(result.height, 8);
         let px = result.get(4, 4);
-        for c in 0..3 {
+        for (c, &value) in px.iter().enumerate() {
             assert!(
-                px[c] >= from_f64(0.0) && px[c] <= from_f64(1.0),
+                value >= from_f64(0.0) && value <= from_f64(1.0),
                 "channel {c} out of range: {}",
                 px[c]
             );
@@ -134,13 +134,13 @@ mod integration_tests {
         let img = ImageBuf::from_data(1, 1, vec![from_f64(0.184); 3]);
         let out = pipeline.process(img, &backend);
         let want = [0.18168434872454148, 0.1816510949027062, 0.18153344933652843];
-        for c in 0..3 {
+        for (c, &expected) in want.iter().enumerate() {
             let got = out.get(0, 0)[c] as f64;
             assert!(
-                (got - want[c]).abs() < TOL,
+                (got - expected).abs() < TOL,
                 "midgray ch {c}: {got} vs {} (diff {:.3e})",
-                want[c],
-                (got - want[c]).abs()
+                expected,
+                (got - expected).abs()
             );
         }
 
@@ -273,15 +273,89 @@ mod integration_tests {
         built.enlarger.m_filter_shift = 7.3;
         built.enlarger.preflash_exposure = 0.04;
         let cached = Pipeline::new_with_spectral(film.clone(), print.clone(), built, &dir).unwrap();
-        let cases: [(f32, f32, f32, f32, f32, bool, bool, f32); 6] = [
-            (0.0, 0.0, 0.0, 0.0, 0.0, true, true, 0.0),
-            (12.3, -4.7, 0.0, 0.0, 0.0, true, true, 0.0),
-            (-0.1, 33.3, 0.05, 0.0, 0.0, true, true, 0.0),
-            (5.0, 5.0, 0.12, -11.0, 44.0, true, true, 1.3),
-            (-21.9, 8.8, 0.3, 17.5, -2.2, true, false, -0.7),
-            (3.3, -3.3, 0.02, 1.0, 1.0, false, true, 0.4),
+        struct ExposureCase {
+            m: f32,
+            y: f32,
+            preflash: f32,
+            preflash_m: f32,
+            preflash_y: f32,
+            normalize: bool,
+            compensation: bool,
+            ev: f32,
+        }
+        let cases = [
+            ExposureCase {
+                m: 0.0,
+                y: 0.0,
+                preflash: 0.0,
+                preflash_m: 0.0,
+                preflash_y: 0.0,
+                normalize: true,
+                compensation: true,
+                ev: 0.0,
+            },
+            ExposureCase {
+                m: 12.3,
+                y: -4.7,
+                preflash: 0.0,
+                preflash_m: 0.0,
+                preflash_y: 0.0,
+                normalize: true,
+                compensation: true,
+                ev: 0.0,
+            },
+            ExposureCase {
+                m: -0.1,
+                y: 33.3,
+                preflash: 0.05,
+                preflash_m: 0.0,
+                preflash_y: 0.0,
+                normalize: true,
+                compensation: true,
+                ev: 0.0,
+            },
+            ExposureCase {
+                m: 5.0,
+                y: 5.0,
+                preflash: 0.12,
+                preflash_m: -11.0,
+                preflash_y: 44.0,
+                normalize: true,
+                compensation: true,
+                ev: 1.3,
+            },
+            ExposureCase {
+                m: -21.9,
+                y: 8.8,
+                preflash: 0.3,
+                preflash_m: 17.5,
+                preflash_y: -2.2,
+                normalize: true,
+                compensation: false,
+                ev: -0.7,
+            },
+            ExposureCase {
+                m: 3.3,
+                y: -3.3,
+                preflash: 0.02,
+                preflash_m: 1.0,
+                preflash_y: 1.0,
+                normalize: false,
+                compensation: true,
+                ev: 0.4,
+            },
         ];
-        for (m, y, preflash, preflash_m, preflash_y, normalize, compensation, ev) in cases {
+        for ExposureCase {
+            m,
+            y,
+            preflash,
+            preflash_m,
+            preflash_y,
+            normalize,
+            compensation,
+            ev,
+        } in cases
+        {
             let mut params = RuntimeParams::default();
             params.enlarger.m_filter_shift = m;
             params.enlarger.y_filter_shift = y;

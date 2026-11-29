@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// Enlarger › Shifts move: the other shift follows by the same change, so
 /// nothing jumps on switching, and both stop at either end.
@@ -47,7 +47,8 @@ final class FilterLinkTests: XCTestCase {
 @MainActor final class FilterLinkResetTests: XCTestCase {
     func testLinkedShiftsResetTogether() async throws {
         _ = NSApplication.shared
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let paths = EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
                                 exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
                                 data: root.appendingPathComponent("data"))
@@ -71,7 +72,9 @@ final class FilterLinkTests: XCTestCase {
             XCTAssertEqual(undo.groupingLevel, 0)
         }
         let (m, y) = (FilterLink.magenta, FilterLink.yellow)
-        func shifts() -> [Double] { [model.value(m).double, model.value(y).double] }
+        func shifts() -> [Double] {
+            [model.value(m).double, model.value(y).double]
+        }
 
         let zero = [model.defaultValue(m).double, model.defaultValue(y).double]
         model.filterLink = .together

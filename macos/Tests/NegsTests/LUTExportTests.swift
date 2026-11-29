@@ -1,9 +1,10 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 @MainActor final class LUTExportTests: XCTestCase {
     func testLUTExportWithoutPhotographUsesSettingsAndReplacesDestination() async throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let helper = root.appendingPathComponent("target/release/spektrafilm-native")
         guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw XCTSkip("Build the release helper first") }
         let model = EditorModel()

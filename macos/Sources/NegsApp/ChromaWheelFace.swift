@@ -18,10 +18,12 @@ struct ChromaWheelFace: View {
         Circle()
             .fill(AngularGradient(
                 colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red],
-                center: .center))
+                center: .center
+            ))
             .overlay(Circle().fill(RadialGradient(
                 colors: [.white, .clear], center: .center,
-                startRadius: 0, endRadius: radius)))
+                startRadius: 0, endRadius: radius
+            )))
     }
 
     private var ringGuides: some View {

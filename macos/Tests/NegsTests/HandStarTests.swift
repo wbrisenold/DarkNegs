@@ -1,6 +1,6 @@
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 /// Rating stars drawn by hand (round 22, A · asterisk): three strokes each,
 /// seeded from the photograph's name and the star's place, as
@@ -83,7 +83,7 @@ final class HandStarTests: XCTestCase {
         let first = HandStar.path(name: "DSC_6435.NEF", index: 2).description
         XCTAssertEqual(first, HandStar.path(name: "DSC_6435.NEF", index: 2).description)
         // Another place in the row, or another photograph, draws another star.
-        let row = (0..<5).map { HandStar.path(name: "DSC_6435.NEF", index: $0).description }
+        let row = (0 ..< 5).map { HandStar.path(name: "DSC_6435.NEF", index: $0).description }
         XCTAssertEqual(Set(row).count, 5)
         XCTAssertNotEqual(first, HandStar.path(name: "DSC_6436.NEF", index: 2).description)
     }
@@ -93,8 +93,8 @@ final class HandStarTests: XCTestCase {
         // reach a little past it, as on the page (the page lets it), but never
         // as far as the next star's middle, 14.5 pt along.
         let box = CGRect(x: -6, y: -6, width: 12, height: 12)
-        for name in (0..<200).map({ "DSC_\(7000 + $0).NEF" }) {
-            for index in 0..<5 {
+        for name in (0 ..< 200).map({ "DSC_\(7000 + $0).NEF" }) {
+            for index in 0 ..< 5 {
                 let bounds = HandStar.path(name: name, index: index).boundingRect
                 XCTAssertFalse(bounds.isNull || bounds.minX.isNaN, name)
                 XCTAssert(box.insetBy(dx: -2, dy: -2).contains(bounds), "\(name) #\(index) \(bounds)")
@@ -130,9 +130,9 @@ final class HandStarTests: XCTestCase {
     /// The outline's points, in order.
     private func outline(_ path: Path) -> [CGPoint] {
         var points: [CGPoint] = []
-        path.forEach { element in
+        for element in path {
             switch element {
-            case .move(let point), .line(let point): points.append(point)
+            case let .move(point), let .line(point): points.append(point)
             default: break
             }
         }

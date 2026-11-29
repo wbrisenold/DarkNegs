@@ -1,12 +1,13 @@
 //! The GPU diffusion FFT's memory by frame size, for the default filter and
 //! the extremes test's: `cargo run --release -p spektrafilm-core --example diffusion_grid`.
 use spektrafilm_core::params::RuntimeParams;
+type Preset = (&'static str, fn(&mut RuntimeParams));
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("terms") {
         return print_terms();
     }
-    let cases: [(&str, fn(&mut RuntimeParams)); 3] = [
+    let cases: [Preset; 3] = [
         ("pro_mist default", |p| {
             p.camera.diffusion_filter.active = true
         }),

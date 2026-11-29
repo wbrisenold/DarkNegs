@@ -14,8 +14,10 @@ use image::{Rgb, RgbImage};
 fn read_f64(path: &str) -> Vec<f64> {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     bytes
-        .chunks_exact(8)
-        .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
         .collect()
 }
 
@@ -26,8 +28,10 @@ fn main() {
     let (w, h): (usize, usize) = (w.parse().unwrap(), h.parse().unwrap());
     let (a, b) = (read_f64(&a), read_f64(&b));
     let de: Vec<f64> = a
-        .chunks_exact(3)
-        .zip(b.chunks_exact(3))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<3>().0.iter())
         .map(|(p, q)| {
             if p == q {
                 0.0

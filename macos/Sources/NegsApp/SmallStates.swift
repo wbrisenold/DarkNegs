@@ -33,9 +33,11 @@ struct TrimMarks: Shape {
         }
     }
 
-    func path(in rect: CGRect) -> Path {
+    func path(in _: CGRect) -> Path {
         var path = Path()
-        for mark in Self.marks(beside: print) { path.addRect(mark) }
+        for mark in Self.marks(beside: print) {
+            path.addRect(mark)
+        }
         return path
     }
 }
@@ -127,7 +129,7 @@ private struct RecentFiles: View {
         let recent = Array(model.recentFiles.prefix(5))
         if !recent.isEmpty {
             ViewThatFits(in: .horizontal) {
-                ForEach((1...recent.count).reversed(), id: \.self) { count in
+                ForEach((1 ... recent.count).reversed(), id: \.self) { count in
                     row(Array(recent.prefix(count)))
                 }
             }
@@ -156,7 +158,9 @@ private struct RecentFile: View {
                 .font(Theme.text(17.5))
                 .foregroundStyle(hovered ? ink.paper : ink.label)
                 .overlay(alignment: .bottom) {
-                    if hovered { Rectangle().fill(ink.track).frame(height: 1).offset(y: 1) }
+                    if hovered {
+                        Rectangle().fill(ink.track).frame(height: 1).offset(y: 1)
+                    }
                 }
         }
         .buttonStyle(InkPressStyle())
@@ -194,7 +198,9 @@ struct DevelopTag: View {
 enum DevelopTagTitle {
     static func title(source: Bool, failed: Bool, developed: Bool, slow: Bool) -> String? {
         guard source, !failed else { return nil }
-        if !developed { return "Developing" }
+        if !developed {
+            return "Developing"
+        }
         return slow ? "Updating" : nil
     }
 }
@@ -280,11 +286,15 @@ private struct TrimMark: View {
                 .onChanged { value in
                     // Inward: towards the print's centre from this corner.
                     let inward = -value.translation.width * CGFloat(handle.x) - value.translation.height * CGFloat(handle.y)
-                    if !started, inward > 4 { started = true; crop() }
+                    if !started, inward > 4 {
+                        started = true; crop()
+                    }
                 }
                 .onEnded { value in
                     defer { started = false }
-                    if !started, hypot(value.translation.width, value.translation.height) < 4 { crop() }
+                    if !started, hypot(value.translation.width, value.translation.height) < 4 {
+                        crop()
+                    }
                 })
             .help("Crop (⌘K)")
     }

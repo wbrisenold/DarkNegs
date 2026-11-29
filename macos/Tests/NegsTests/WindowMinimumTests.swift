@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The window can't be narrower than its columns' minimums: the canvas and
 /// inspector together, or the canvas alone while the inspector is hidden.
@@ -24,7 +24,9 @@ import XCTest
         let window = try XCTUnwrap(controller.window)
         let split = try XCTUnwrap((window.contentViewController as? EditorFrame)?.split)
         let columns = split.splitViewItems.map(\.minimumThickness).reduce(0, +) + split.splitView.dividerThickness
-        func content() -> NSSize { window.contentRect(forFrameRect: window.frame).size }
+        func content() -> NSSize {
+            window.contentRect(forFrameRect: window.frame).size
+        }
 
         XCTAssertEqual(window.contentMinSize, NSSize(width: columns, height: 560))
         XCTAssertGreaterThanOrEqual(content().width, columns, "A too-small saved frame grows to fit both columns")
@@ -40,7 +42,9 @@ import XCTest
     }
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
-        for _ in 0..<100 where !predicate() { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0 ..< 100 where !predicate() {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate())
     }
 }

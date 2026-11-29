@@ -305,7 +305,7 @@ fn overlay_strip(out: &mut ImageBuf, renderer: &Renderer, encoding: Encoding) {
         .for_each(|(y, row)| {
             let mut strip = vec![[0.0; 4]; width];
             renderer.row(y as u32, &mut strip);
-            for (pixel, &[r, g, b, alpha]) in row.chunks_exact_mut(3).zip(&strip) {
+            for (pixel, &[r, g, b, alpha]) in row.as_chunks_mut::<3>().0.iter_mut().zip(&strip) {
                 if alpha <= 0.0 {
                     continue;
                 }
@@ -348,8 +348,9 @@ fn framed(
         .enumerate()
         .for_each(|(y, row)| {
             if line > 0 && ring.contains(&y) {
-                for pixel in
-                    row[margin as usize * 3..(cw - margin as usize) * 3].chunks_exact_mut(3)
+                for pixel in row[margin as usize * 3..(cw - margin as usize) * 3]
+                    .as_chunks_mut::<3>()
+                    .0
                 {
                     pixel.copy_from_slice(&line_color);
                 }
@@ -393,7 +394,7 @@ fn overlay_nine_patch(out: &mut ImageBuf, mut texture: RgbaImage, pad: u32, enco
         .par_chunks_exact_mut(dw as usize * 3)
         .zip(ys.par_iter())
         .for_each(|(row, &(y0, y1, fy))| {
-            for (pixel, &(x0, x1, fx)) in row.chunks_exact_mut(3).zip(&xs) {
+            for (pixel, &(x0, x1, fx)) in row.as_chunks_mut::<3>().0.iter_mut().zip(&xs) {
                 let taps = [
                     ((y0 * tw + x0) * 4, (1.0 - fx) * (1.0 - fy)),
                     ((y0 * tw + x1) * 4, fx * (1.0 - fy)),

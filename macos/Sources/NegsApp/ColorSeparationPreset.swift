@@ -11,7 +11,9 @@ enum ColorSeparationPreset: String, CaseIterable, Identifiable {
     case tetradic
     case square
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
     var title: String {
         switch self {
@@ -61,7 +63,7 @@ enum ColorSeparationPreset: String, CaseIterable, Identifiable {
 
     private static func interpolate(_ value: Double, x: [Double], y: [Double]) -> Double {
         let wrapped = value - floor(value)
-        for index in 0..<(x.count - 1) where wrapped <= x[index + 1] {
+        for index in 0 ..< (x.count - 1) where wrapped <= x[index + 1] {
             let t = (wrapped - x[index]) / (x[index + 1] - x[index])
             return y[index] + t * (y[index + 1] - y[index])
         }

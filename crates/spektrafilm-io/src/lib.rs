@@ -630,7 +630,7 @@ fn calibrate(
             .to_vec()
     };
     let mut xyz2cam = [[0.0f32; 3]; 4];
-    for (i, row) in matrix.chunks_exact(3).take(4).enumerate() {
+    for (i, row) in matrix.as_chunks::<3>().0.iter().take(4).enumerate() {
         xyz2cam[i].copy_from_slice(row);
     }
     let wb = if raw.wb_coeffs[0].is_nan() {

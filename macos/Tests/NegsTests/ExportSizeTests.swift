@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class ExportSizeTests: XCTestCase {
     func testPixelsAreReadFromDigits() {

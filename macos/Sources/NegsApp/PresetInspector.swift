@@ -63,7 +63,8 @@ struct PresetInspector: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: PresetTileRules.columnGap, alignment: .top), count: 2),
-                          alignment: .leading, spacing: PresetTileRules.rowGap) {
+                          alignment: .leading, spacing: PresetTileRules.rowGap)
+                {
                     ForEach(shown) { preset in
                         PresetTile(model: model, preset: preset, status: model.presetStatus[preset],
                                    tile: model.previews.enabled ? model.previews.tile(preset: preset.url) : nil,
@@ -83,7 +84,9 @@ struct PresetInspector: View {
             }
             .scrollIndicators(.never)
             .onChange(of: model.renamingPreset) { _, url in
-                if let url { withAnimation { scroller.scrollTo(url) } }
+                if let url {
+                    withAnimation { scroller.scrollTo(url) }
+                }
             }
         }
         .onAppear { setShown(true) }
@@ -103,15 +106,17 @@ enum PresetTileRules {
 
     /// The film's line under the name, in the label's words.
     static func film(_ status: PresetStatus?, films: [Stock]) -> String? {
-        guard case .valid(let film, _, _) = status else { return nil }
+        guard case let .valid(film, _, _) = status else { return nil }
         return films.first { $0.id == film }?.name ?? film
     }
 
     /// The paper's line: "printed on" and the paper, or that the film is
     /// scanned. The first part is italic.
     static func paper(_ status: PresetStatus?, papers: [Stock]) -> (lead: String, name: String)? {
-        guard case .valid(_, let paper, let scan) = status else { return nil }
-        if scan { return ("not printed · film scan", "") }
+        guard case let .valid(_, paper, scan) = status else { return nil }
+        if scan {
+            return ("not printed · film scan", "")
+        }
         return ("printed on", papers.first { $0.id == paper }?.name ?? paper)
     }
 
@@ -141,13 +146,18 @@ struct PresetsDrop: DropDelegate {
     @Binding var dragged: URL?
 
     /// What a dragged tile carries: its file, marked as this pane's own.
-    static func marker(_ preset: URL) -> String { "negs-preset:" + preset.absoluteString }
+    static func marker(_ preset: URL) -> String {
+        "negs-preset:" + preset.absoluteString
+    }
+
     static func preset(in marker: String) -> URL? {
         guard marker.hasPrefix("negs-preset:") else { return nil }
         return URL(string: String(marker.dropFirst("negs-preset:".count)))
     }
 
-    private func files(_ info: DropInfo) -> Bool { info.hasItemsConforming(to: [.fileURL]) }
+    private func files(_ info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.fileURL])
+    }
 
     /// The tile under `point`, if any.
     static func tile(at point: CGPoint, in frames: [URL: CGRect]) -> URL? {
@@ -159,26 +169,33 @@ struct PresetsDrop: DropDelegate {
     }
 
     func dropEntered(info: DropInfo) {
-        if files(info) { targeted = true }
+        if files(info) {
+            targeted = true
+        }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         guard model.canChangePresets else { return DropProposal(operation: .forbidden) }
-        if files(info) { targeted = true; return DropProposal(operation: .copy) }
+        if files(info) {
+            targeted = true; return DropProposal(operation: .copy)
+        }
         guard let dragged else { return DropProposal(operation: .forbidden) }
         var next = order ?? model.presets.map(\.url)
         if let over = Self.tile(at: info.location, in: frames), over != dragged,
-           let from = next.firstIndex(of: dragged), let to = next.firstIndex(of: over) {
+           let from = next.firstIndex(of: dragged), let to = next.firstIndex(of: over)
+        {
             next.move(fromOffsets: [from], toOffset: to > from ? to + 1 : to)
             withAnimation(.easeOut(duration: 0.15)) { order = next }
         }
         return DropProposal(operation: .move)
     }
 
-    func dropExited(info: DropInfo) {
+    func dropExited(info _: DropInfo) {
         targeted = false
         // A tile taken out of the pane goes back where it was.
-        if order != nil { withAnimation(.easeOut(duration: 0.15)) { order = nil } }
+        if order != nil {
+            withAnimation(.easeOut(duration: 0.15)) { order = nil }
+        }
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -205,7 +222,9 @@ struct PresetsDrop: DropDelegate {
             let url: URL? = await withCheckedContinuation { continuation in
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
             }
-            if let url, url.isFileURL { urls.append(url) }
+            if let url, url.isFileURL {
+                urls.append(url)
+            }
         }
         return urls
     }
@@ -229,18 +248,33 @@ private struct PresetTile: View {
     @State private var draft = ""
 
     private var invalid: String? {
-        if case .invalid(let reason) = status { return reason }
+        if case let .invalid(reason) = status {
+            return reason
+        }
         return nil
     }
-    private var valid: Bool { if case .valid = status { true } else { false } }
+
+    private var valid: Bool {
+        if case .valid = status {
+            true
+        } else {
+            false
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if pictures { picture }
+            if pictures {
+                picture
+            }
             caption.padding(.top, pictures ? 6 : 0)
         }
         .contentShape(Rectangle())
-        .onTapGesture { if !renaming { apply() } }
+        .onTapGesture {
+            if !renaming {
+                apply()
+            }
+        }
         .onHover { hovering = $0 }
         .inkFocus(activate: apply, delete: { model.deletePreset(preset) })
         .contextMenu {
@@ -290,7 +324,8 @@ private struct PresetTile: View {
     private var caption: some View {
         VStack(alignment: .leading, spacing: 1) {
             if renaming {
-                NameField(name: preset.name, draft: $draft) { model.renamePreset(preset, to: $0) } cancel: { model.cancelRename(preset) } refuse: { name, problem in
+                NameField(name: preset.name, draft: $draft) { model.renamePreset(preset, to: $0) } cancel: { model.cancelRename(preset)
+                } refuse: { name, problem in
                     model.tell(AppAlert(title: "“\(name)” can’t be used as a preset name.", detail: problem))
                 }
                 .namingUnderline()
@@ -304,7 +339,8 @@ private struct PresetTile: View {
                 if let invalid {
                     Text(invalid).fixedSize(horizontal: false, vertical: true)
                 } else if let film = PresetTileRules.film(status, films: model.films),
-                          let paper = PresetTileRules.paper(status, papers: model.papers) {
+                          let paper = PresetTileRules.paper(status, papers: model.papers)
+                {
                     Text(film).lineLimit(1).truncationMode(.tail)
                     (Text(paper.lead).font(Theme.text(12.5, italic: true)) + Text(paper.name.isEmpty ? "" : " " + paper.name))
                         .lineLimit(1).truncationMode(.tail)
@@ -322,7 +358,9 @@ private struct PresetTile: View {
     }
 
     private var accessibilityValue: String {
-        if let invalid { return "Can’t be read. " + invalid }
+        if let invalid {
+            return "Can’t be read. " + invalid
+        }
         guard let film = PresetTileRules.film(status, films: model.films), let paper = PresetTileRules.paper(status, papers: model.papers)
         else { return "" }
         let print = paper.name.isEmpty ? paper.lead : "\(paper.lead) \(paper.name)"
@@ -342,8 +380,8 @@ private struct PresetsEmpty: View {
                 .font(Theme.text(21, weight: 500)).foregroundStyle(Theme.paper)
             // The bundled serif has no synthetic italic: each part takes its own font.
             (Text("Save this photograph’s film, paper and Lab settings with ").font(Theme.text(14, italic: true))
-             + Text("New").font(Theme.text(14)).foregroundColor(Theme.label)
-             + Text(", or import presets made in Negs or spektrafilm. You can also drop them here.").font(Theme.text(14, italic: true)))
+                + Text("New").font(Theme.text(14)).foregroundColor(Theme.label)
+                + Text(", or import presets made in Negs or spektrafilm. You can also drop them here.").font(Theme.text(14, italic: true)))
                 .foregroundStyle(Theme.dim)
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
@@ -401,11 +439,16 @@ private struct NameField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) { context.coordinator.parent = self }
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func updateNSView(_: NSTextField, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
 
     /// As wide as the name, so the pencil runs under it alone, up to the tile's width.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context _: Context) -> CGSize? {
         let text = (draft.isEmpty ? name : draft) as NSString
         let width = ceil(text.size(withAttributes: [.font: nsView.font as Any]).width) + 8
         return CGSize(width: min(width, proposal.width ?? width), height: ceil(nsView.intrinsicContentSize.height))
@@ -414,14 +457,16 @@ private struct NameField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: NameField
         private var finished = false
-        init(_ parent: NameField) { self.parent = parent }
+        init(_ parent: NameField) {
+            self.parent = parent
+        }
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
             parent.draft = field.stringValue
         }
 
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
             finished = true
             parent.cancel()
@@ -435,7 +480,9 @@ private struct NameField: NSViewRepresentable {
             if let problem = PresetName.problem(name) {
                 NSSound.beep()
                 parent.commit(parent.name)
-                if !name.isEmpty { parent.refuse(name, problem) }
+                if !name.isEmpty {
+                    parent.refuse(name, problem)
+                }
             } else {
                 parent.commit(name)
             }
@@ -443,9 +490,9 @@ private struct NameField: NSViewRepresentable {
     }
 }
 
-extension View {
+private extension View {
     /// The pencil under a field being named, 5 pt tall, 3 pt under the text.
-    fileprivate func namingUnderline() -> some View {
+    func namingUnderline() -> some View {
         padding(.bottom, 3).overlay(alignment: .bottom) {
             PencilStroke().pencil().frame(height: 5).offset(y: 2).allowsHitTesting(false)
         }

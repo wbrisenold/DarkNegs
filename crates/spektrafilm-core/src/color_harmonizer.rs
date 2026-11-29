@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 const TAU: f32 = std::f32::consts::TAU;
 const PI: f32 = std::f32::consts::PI;
-const L_STAR_RANGE: f32 = 2.098883786377;
+const L_STAR_RANGE: f32 = 2.098_883_9;
 const L_STAR_UPPER_LIMIT: f32 = 2.09885;
 const Y_HUE_KNOTS: [f32; 7] = [0.0, 1.0 / 3.0, 0.472, 0.611, 0.715, 5.0 / 6.0, 1.0];
 const X_HUE_KNOTS: [f32; 7] = [
@@ -289,7 +289,7 @@ fn xyz_d65_to_jch(mut xyz: [f32; 3]) -> [f32; 3] {
     let m2 = u_prime * u_prime + v_prime * v_prime;
     [
         l_star / l_white,
-        15.932994 * l_star.powf(0.65239975) * m2.powf(0.6007557) / l_white,
+        15.932994 * l_star.powf(0.652_399_8) * m2.powf(0.6007557) / l_white,
         v_prime.atan2(u_prime),
     ]
 }
@@ -298,7 +298,7 @@ fn jch_to_xyz_d65(jch: [f32; 3]) -> [f32; 3] {
     let l_white = y_to_l_star(1.0);
     let l_star = (jch[0] * l_white).clamp(0.0, L_STAR_UPPER_LIMIT);
     let m = if l_star != 0.0 {
-        (jch[1] * l_white / (15.932994 * l_star.powf(0.65239975))).powf(0.83228505)
+        (jch[1] * l_white / (15.932994 * l_star.powf(0.652_399_8))).powf(0.83228505)
     } else {
         0.0
     };

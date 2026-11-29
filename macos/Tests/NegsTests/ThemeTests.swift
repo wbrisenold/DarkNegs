@@ -1,7 +1,7 @@
 import AppKit
 import CoreText
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The T2 · Label tokens (Theme.swift): the bundled Newsreader loads and
 /// keeps its axes, every text colour meets the contrast rules, and the pencil
@@ -43,7 +43,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertTrue(Theme.Fonts.loaded)
     }
 
-    func testSubsetCoversEuropeanFileNames() throws {
+    func testSubsetCoversEuropeanFileNames() {
         XCTAssertTrue(Theme.Fonts.load())
         let font = Theme.serifFont(15)
         for text in ["Łódź", "Ağrı", "Říčany", "Ærøskøbing", "f/2,8 · 1/1250 · −0,65 € …", "“Istanbul 2026”"] {
@@ -53,15 +53,18 @@ final class ThemeTests: XCTestCase {
         }
     }
 
-    func testFiguresAreTabular() throws {
+    func testFiguresAreTabular() {
         XCTAssertTrue(Theme.Fonts.load())
         let font = Theme.serifFont(14.5)
-        let settings = CTFontDescriptorCopyAttribute(CTFontCopyFontDescriptor(font), kCTFontFeatureSettingsAttribute) as? [[String: Any]] ?? []
+        let settings = CTFontDescriptorCopyAttribute(CTFontCopyFontDescriptor(font), kCTFontFeatureSettingsAttribute) as? [[String: Any]] ??
+            []
         let tags = settings.compactMap { $0[kCTFontOpenTypeFeatureTag as String] as? String }
         // Newsreader's figures are lining only, so Core Text drops `lnum`
         // (and would drop `onum`) as a feature the face doesn't have.
         XCTAssertTrue(tags.contains("tnum"), "\(tags)")
-        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font as NSFont]).width }
+        func width(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font as NSFont]).width
+        }
         XCTAssertEqual(width("1111"), width("0000"), accuracy: 0.01)
         XCTAssertEqual(width("1984"), width("3656"), accuracy: 0.01)
     }

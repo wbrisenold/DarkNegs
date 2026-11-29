@@ -197,11 +197,11 @@ enum Decode {
     Passthrough,
     /// Per-channel tone curves, then a matrix to linear sRGB (`None`: none needed).
     Rgb {
-        curves: [Trc; 3],
+        curves: Box<[Trc; 3]>,
         matrix: Option<[[f64; 3]; 3]>,
     },
     /// A grey tone curve into all three channels (a neutral).
-    Gray(Trc),
+    Gray(Box<Trc>),
     /// A lookup-table profile to PCS XYZ, then to linear sRGB.
     Lut(icc::Lut),
     /// ARRI LogC3 EI 800 in AWG3, decoded to scene-linear sRGB.
@@ -229,7 +229,7 @@ impl Decode {
         let trc = Trc::Cctf(if linear { Cctf::Linear } else { space.cctf });
         let matrix = (space.name != SRGB.name).then(|| colorspace::icc_rgb_to_rgb(space, &SRGB));
         Decode::Rgb {
-            curves: [trc.clone(), trc.clone(), trc],
+            curves: Box::new([trc.clone(), trc.clone(), trc]),
             matrix,
         }
     }
@@ -332,7 +332,7 @@ fn cicp(code: [u8; 4]) -> Result<Option<(Decode, String)>, String> {
     };
     Ok(Some((
         Decode::Rgb {
-            curves: [t.clone(), t.clone(), t],
+            curves: Box::new([t.clone(), t.clone(), t]),
             matrix,
         },
         name,
@@ -371,11 +371,11 @@ fn embedded(data: &[u8], gray: bool) -> Result<(Decode, String), String> {
         icc::Kind::RgbMatrix { colorants, curves } => {
             let [r, g, b] = curves.map(Trc::Icc);
             Decode::Rgb {
-                curves: [r, g, b],
+                curves: Box::new([r, g, b]),
                 matrix: Some(colorspace::mat3_mul3_f64(&pcs_to_srgb(), &colorants)),
             }
         }
-        icc::Kind::GrayTrc(curve) => Decode::Gray(Trc::Icc(curve)),
+        icc::Kind::GrayTrc(curve) => Decode::Gray(Box::new(Trc::Icc(curve))),
         icc::Kind::Lut(lut) => Decode::Lut(lut),
     };
     Ok((decode, name))
@@ -444,10 +444,10 @@ fn automatic(info: &FileColour) -> Result<Decision> {
                 warning = Some("Ignored invalid cHRM chromaticities.".into());
             }
             let decode = if info.gray {
-                Decode::Gray(curve)
+                Decode::Gray(Box::new(curve))
             } else {
                 Decode::Rgb {
-                    curves: [curve.clone(), curve.clone(), curve],
+                    curves: Box::new([curve.clone(), curve.clone(), curve]),
                     matrix,
                 }
             };
@@ -522,12 +522,7 @@ pub fn convert(
             let (cs, linear) = (space(&interpretation.color_space), interpretation.linear);
             let decode = Decode::named(cs, linear);
             let decode = match (info.gray, decode) {
-                (
-                    true,
-                    Decode::Rgb {
-                        curves: [c, ..], ..
-                    },
-                ) => Decode::Gray(c),
+                (true, Decode::Rgb { curves, .. }) => Decode::Gray(Box::new(curves[0].clone())),
                 (_, d) => d,
             };
             Decision {

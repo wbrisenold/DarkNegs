@@ -11,7 +11,9 @@ enum ViewerSheet: String, CaseIterable, Identifiable, Sendable {
     /// The choice in the user defaults.
     static let key = "viewerSheet"
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
     var title: String {
         switch self {
@@ -37,15 +39,20 @@ enum ViewerSheet: String, CaseIterable, Identifiable, Sendable {
         // The 18% grey card, L* 50: ISO 3664's surround for judging prints.
         case .middleGrey: 0x777777
         // Lightroom's Light Gray, about.
-        case .lightGrey: 0xb4b4b4
+        case .lightGrey: 0xB4B4B4
         case .paper: Theme.Hex.paper
         }
     }
 
-    var color: Color { Theme.color(hex) }
+    var color: Color {
+        Theme.color(hex)
+    }
 
     /// The canvas's inks on this sheet, worked out once.
-    var ink: SheetInk { Self.inks[self] ?? .darkroom }
+    var ink: SheetInk {
+        Self.inks[self] ?? .darkroom
+    }
+
     private static let inks = Dictionary(uniqueKeysWithValues: allCases.map { ($0, SheetInk(sheet: $0.hex)) })
 }
 
@@ -72,13 +79,33 @@ struct SheetInk: Equatable, Sendable {
     /// Light ink, on a dark sheet.
     let light: Bool
 
-    var sheet: Color { Theme.color(hex.sheet) }
-    var paper: Color { Theme.color(hex.paper) }
-    var label: Color { Theme.color(hex.label) }
-    var dim: Color { Theme.color(hex.dim) }
-    var track: Color { Theme.color(hex.track) }
-    var line: Color { Theme.color(hex.line) }
-    var accent: Color { Theme.color(hex.accent) }
+    var sheet: Color {
+        Theme.color(hex.sheet)
+    }
+
+    var paper: Color {
+        Theme.color(hex.paper)
+    }
+
+    var label: Color {
+        Theme.color(hex.label)
+    }
+
+    var dim: Color {
+        Theme.color(hex.dim)
+    }
+
+    var track: Color {
+        Theme.color(hex.track)
+    }
+
+    var line: Color {
+        Theme.color(hex.line)
+    }
+
+    var accent: Color {
+        Theme.color(hex.accent)
+    }
 
     static let darkroom = SheetInk(sheet: Theme.Hex.bg)
 
@@ -91,7 +118,7 @@ struct SheetInk: Equatable, Sendable {
         (\.line, 1.35, 0.008, 85, false),
     ]
     /// The grease pencil's red.
-    static let grease: UInt32 = 0xc83122
+    static let grease: UInt32 = 0xC83122
     /// Words must reach this contrast where the sheet allows it; marks this.
     static let wordsFloor = 4.5, markFloor = 3.0
 
@@ -102,13 +129,15 @@ struct SheetInk: Equatable, Sendable {
             light = true
             return
         }
-        let light = Theme.contrast(sheet, 0xffffff) >= Theme.contrast(sheet, 0x000000)
-        let reach = Theme.contrast(sheet, light ? 0xffffff : 0x000000)
+        let light = Theme.contrast(sheet, 0xFFFFFF) >= Theme.contrast(sheet, 0x000000)
+        let reach = Theme.contrast(sheet, light ? 0xFFFFFF : 0x000000)
         let squeeze = min(1, log(reach) / log(Self.roles[0].contrast))
         var hex = Hex(sheet: sheet, paper: 0, label: 0, dim: 0, track: 0, line: 0, accent: 0)
         for role in Self.roles {
             var target = exp(log(role.contrast) * squeeze)
-            if role.words { target = max(target, min(Self.wordsFloor, reach * 0.995)) }
+            if role.words {
+                target = max(target, min(Self.wordsFloor, reach * 0.995))
+            }
             hex[keyPath: role.ink] = OKLCH.solve(sheet: sheet, contrast: target, chroma: role.chroma, hue: role.hue, light: light)
         }
         if Theme.contrast(sheet, Theme.Hex.accent) >= Self.markFloor {
@@ -138,8 +167,13 @@ extension EnvironmentValues {
 
 /// Björn Ottosson's OKLab in polar form, for inks that keep their hue.
 enum OKLCH {
-    static func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    static func encoded(_ c: Double) -> Double { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
+    static func linear(_ c: Double) -> Double {
+        c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+
+    static func encoded(_ c: Double) -> Double {
+        c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055
+    }
 
     /// OKLab's lightness of an sRGB colour, 0…1.
     static func lightness(_ hex: UInt32) -> Double {
@@ -154,7 +188,9 @@ enum OKLCH {
     /// Linear sRGB, or nil outside its gamut.
     static func linearRGB(lightness: Double, chroma: Double, hue: Double) -> (Double, Double, Double)? {
         let a = chroma * cos(hue * .pi / 180), b = chroma * sin(hue * .pi / 180)
-        func cube(_ x: Double) -> Double { x * x * x }
+        func cube(_ x: Double) -> Double {
+            x * x * x
+        }
         let l = cube(lightness + 0.3963377774 * a + 0.2158037573 * b)
         let m = cube(lightness - 0.1055613458 * a - 0.0638541728 * b)
         let s = cube(lightness - 0.0894841775 * a - 1.2914855480 * b)
@@ -167,10 +203,14 @@ enum OKLCH {
 
     /// The colour at `lightness` and `hue`, with `chroma` or as much of it as sRGB holds.
     static func color(lightness: Double, chroma: Double, hue: Double) -> UInt32 {
-        func byte(_ c: Double) -> UInt32 { UInt32((min(1, max(0, encoded(c))) * 255).rounded()) }
+        func byte(_ c: Double) -> UInt32 {
+            UInt32((min(1, max(0, encoded(c))) * 255).rounded())
+        }
         var c = chroma
         while true {
-            if let (r, g, b) = linearRGB(lightness: lightness, chroma: c, hue: hue) { return byte(r) << 16 | byte(g) << 8 | byte(b) }
+            if let (r, g, b) = linearRGB(lightness: lightness, chroma: c, hue: hue) {
+                return byte(r) << 16 | byte(g) << 8 | byte(b)
+            }
             if c < 1e-4 {
                 let grey = byte(lightness * lightness * lightness)
                 return grey << 16 | grey << 8 | grey
@@ -183,10 +223,22 @@ enum OKLCH {
     /// reaches `contrast` with it.
     static func solve(sheet: UInt32, contrast target: Double, chroma: Double, hue: Double, light: Bool) -> UInt32 {
         var (low, high) = light ? (lightness(sheet), 1.0) : (0.0, lightness(sheet))
-        for _ in 0..<40 {
+        for _ in 0 ..< 40 {
             let mid = (low + high) / 2
             let reaches = Theme.contrast(sheet, color(lightness: mid, chroma: chroma, hue: hue)) >= target
-            if light { if reaches { high = mid } else { low = mid } } else { if reaches { low = mid } else { high = mid } }
+            if light {
+                if reaches {
+                    high = mid
+                } else {
+                    low = mid
+                }
+            } else {
+                if reaches {
+                    low = mid
+                } else {
+                    high = mid
+                }
+            }
         }
         return color(lightness: light ? high : low, chroma: chroma, hue: hue)
     }

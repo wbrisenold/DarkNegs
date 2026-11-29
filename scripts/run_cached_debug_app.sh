@@ -27,6 +27,8 @@ arch="x86_64"
 triple="x86_64-apple-macosx14.0"
 scratch="$repo_root/target/macos-app/swift-$triple"
 build_bin="$scratch/x86_64-apple-macosx/debug/NegsApp"
+rust_target="x86_64-apple-darwin"
+native_helper="$repo_root/target/macos-app/$rust_target/release/spektrafilm-native"
 canonical_app="$repo_root/dist/negs-macos/Negs.app"
 dist_root="$repo_root/dist"
 running_app="$canonical_app"
@@ -37,6 +39,13 @@ mkdir -p "$(dirname "$canonical_app")" "$repo_root/target/macos-app"
 }
 
 echo "Building local $source_branch source $source_revision for Intel (dirty=$source_tree_dirty)..."
+cargo build --locked --release -p spektrafilm-native --target "$rust_target" --target-dir "$repo_root/target/macos-app"
+[[ -x "$native_helper" ]] || { echo "Rust build did not produce $native_helper" >&2; exit 2; }
+helper_architectures="$(lipo -archs "$native_helper")"
+[[ " $helper_architectures " == *" $arch "* ]] || {
+    echo "Native helper has unexpected architectures: $helper_architectures" >&2
+    exit 2
+}
 swift build --package-path macos --scratch-path "$scratch" -c debug --triple "$triple"
 [[ -x "$build_bin" ]] || { echo "Swift build did not produce $build_bin" >&2; exit 2; }
 architectures="$(lipo -archs "$build_bin")"
@@ -61,11 +70,9 @@ trap cleanup EXIT
 
 ditto "$canonical_app" "$staged_app"
 cp "$build_bin" "$staged_app/Contents/MacOS/NegsApp"
+cp "$native_helper" "$staged_app/Contents/MacOS/spektrafilm-native"
 mkdir -p "$staged_app/Contents/Resources/ThirdPartyLicenses"
 rm -rf "$staged_app/Contents/Resources/RapidRetouch"
-ditto vendor/rapidretouch-engine "$staged_app/Contents/Resources/RapidRetouch"
-cp vendor/rapidretouch-engine/LICENSE.upstream \
-    "$staged_app/Contents/Resources/ThirdPartyLicenses/RapidRetouch-AGPL-3.0-only.txt"
 python3 scripts/verify_macos_app.py stamp --app "$staged_app" \
     --build-mode debug --architectures "$arch"
 codesign --force --deep --sign - "$staged_app"

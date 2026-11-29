@@ -63,8 +63,8 @@ pub fn gaussian_blur(img: &ImageBuf, sigma: f32) -> ImageBuf {
 
     let channels = blurred_channels(img, sigma);
     let mut out = ImageBuf::new(img.width, img.height);
-    for c in 0..3 {
-        out.write_channel(c, &channels[c]);
+    for (channel_index, channel) in channels.iter().enumerate() {
+        out.write_channel(channel_index, channel);
     }
     out
 }
@@ -76,8 +76,8 @@ pub fn gaussian_blur_owned(mut img: ImageBuf, sigma: f32) -> ImageBuf {
     }
 
     let channels = blurred_channels(&img, sigma);
-    for c in 0..3 {
-        img.write_channel(c, &channels[c]);
+    for (channel_index, channel) in channels.iter().enumerate() {
+        img.write_channel(channel_index, channel);
     }
     img
 }

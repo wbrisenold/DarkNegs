@@ -626,7 +626,7 @@ mod tests {
 
         let (width, height) = (4000, 3000);
         let mut image = ImageBuf::new(width, height);
-        for (index, pixel) in image.data.chunks_exact_mut(3).enumerate() {
+        for (index, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let value = from_f32((index % 251) as f32 / 250.0);
             pixel.fill(value);
         }

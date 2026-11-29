@@ -85,7 +85,7 @@ fn main() -> Result<()> {
     let mut maximum = [f32::NEG_INFINITY; 3];
     let mut sum = [0f64; 3];
     let (mut zero, mut above_one, mut nonfinite) = (0usize, 0usize, 0usize);
-    for pixel in data.chunks_exact(3) {
+    for pixel in data.as_chunks::<3>().0 {
         for c in 0..3 {
             let v = pixel[c];
             minimum[c] = minimum[c].min(v);

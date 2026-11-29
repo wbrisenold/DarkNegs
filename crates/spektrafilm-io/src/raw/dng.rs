@@ -36,7 +36,7 @@ pub fn is_dng(bytes: &[u8]) -> bool {
         let count = usize::from(u16_at(ifd)?);
         let start = ifd.checked_add(2)?;
         let entries = bytes.get(start..start.checked_add(count.checked_mul(12)?)?)?;
-        Some(entries.chunks_exact(12).any(|e| {
+        Some(entries.as_chunks::<12>().0.iter().any(|e| {
             let tag = [e[0], e[1]];
             (if little {
                 u16::from_le_bytes(tag)

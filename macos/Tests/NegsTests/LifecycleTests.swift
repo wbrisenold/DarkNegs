@@ -1,34 +1,9 @@
 import AppKit
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 @MainActor final class LifecycleTests: XCTestCase {
-    func testRelightSwitchesEnableAnEffectiveDefaultLight() {
-        let model = EditorModel(sidecars: nil)
-        defer { model.shutdown() }
-
-        model.setRelightEnabled(true)
-        XCTAssertTrue(model.value("post.relight.enabled").bool)
-        XCTAssertTrue(model.value("post.relight.lights.0.enabled").bool)
-        XCTAssertGreaterThan(model.value("post.relight.lights.0.intensity").double, 0)
-
-        let intensity = model.value("post.relight.lights.0.intensity")
-        model.setRelightEnabled(false)
-        XCTAssertFalse(model.value("post.relight.enabled").bool)
-        XCTAssertEqual(model.value("post.relight.lights.0.intensity"), intensity)
-    }
-
-    func testEnablingAnIndividualRelightLightSuppliesVisibleIntensity() {
-        let model = EditorModel(sidecars: nil)
-        defer { model.shutdown() }
-
-        model.setRelightLightEnabled(index: 1, enabled: true)
-
-        XCTAssertTrue(model.value("post.relight.lights.1.enabled").bool)
-        XCTAssertGreaterThan(model.value("post.relight.lights.1.intensity").double, 0)
-    }
-
     func testRawWhiteBalancePadUsesIndependentTemperatureAndTintAxes() {
         let model = EditorModel(sidecars: nil)
         defer { model.shutdown() }
@@ -73,7 +48,14 @@ import XCTest
         XCTAssertEqual(model.value("prep.highlights"), .number(-80))
 
         model.open(second)
-        for path in ["prep.highlights", "prep.color_boost", "camera.exposure_compensation_ev", "post.contrast", "io.raw_white_balance.temperature", "io.raw_white_balance.mode"] {
+        for path in [
+            "prep.highlights",
+            "prep.color_boost",
+            "camera.exposure_compensation_ev",
+            "post.contrast",
+            "io.raw_white_balance.temperature",
+            "io.raw_white_balance.mode",
+        ] {
             XCTAssertEqual(model.value(path), model.defaultValue(path), path)
         }
         // Settings › New photographs' film and paper, not the last photograph's.
@@ -88,8 +70,13 @@ import XCTest
     }
 
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     func testLatestEditWinsAndUndoRestoresParameters() async throws {
@@ -163,7 +150,9 @@ import XCTest
         await model.start(paths: paths())
         // Each edit is its own undo group, as one event would make it.
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
-        func step() { undo.endUndoGrouping(); undo.beginUndoGrouping() }
+        func step() {
+            undo.endUndoGrouping(); undo.beginUndoGrouping()
+        }
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture) }
         model.open(fixture)
@@ -265,11 +254,20 @@ import XCTest
         let job = ExportJob()
         let scratch = try ScratchSpace(root: directory.appendingPathComponent("scratch"))
         let task = Task {
-            try await job.run(paths: EnginePaths(helper: fake, exporter: fake, data: directory), scratch: scratch, source: directory.appendingPathComponent("source.png"), destination: destination, state: EditState(), border: nil)
+            try await job.run(
+                paths: EnginePaths(helper: fake, exporter: fake, data: directory),
+                scratch: scratch,
+                source: directory.appendingPathComponent("source.png"),
+                destination: destination,
+                state: EditState(),
+                border: nil
+            )
         }
         try await Task.sleep(nanoseconds: 100_000_000)
         job.cancel()
-        do { try await task.value; XCTFail("Expected cancellation") } catch is CancellationError {} catch { XCTFail(error.localizedDescription) }
+        do { try await task.value; XCTFail("Expected cancellation") } catch is CancellationError {} catch {
+            XCTFail(error.localizedDescription)
+        }
         XCTAssertEqual(try Data(contentsOf: destination), original)
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: directory.path).contains { $0.hasPrefix(".negs-") })
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.directory.path), [])
@@ -300,9 +298,17 @@ import XCTest
         func export(_ engine: ExportEngine, fast: URL?) async throws -> (ExportOutcome, String) {
             let destination = directory.appendingPathComponent("out-\(UUID().uuidString).png")
             let paths = EnginePaths(helper: reference, exporter: reference, data: directory, fastExporter: fast)
-            let outcome = try await ExportJob().run(paths: paths, scratch: scratch, source: source, destination: destination, state: EditState(), border: nil, engine: engine)
+            let outcome = try await ExportJob().run(
+                paths: paths,
+                scratch: scratch,
+                source: source,
+                destination: destination,
+                state: EditState(),
+                border: nil,
+                engine: engine
+            )
             XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "out\n")
-            return (outcome, try String(contentsOf: directory.appendingPathComponent("called"), encoding: .utf8))
+            return try (outcome, String(contentsOf: directory.appendingPathComponent("called"), encoding: .utf8))
         }
         var (outcome, called) = try await export(.reference, fast: gpu)
         XCTAssertEqual(called, "reference cpu process\n")
@@ -326,24 +332,35 @@ import XCTest
     /// params (a params JSON file), film, paper (omit to scan the film), and
     /// engine (reference or fast). Uses the release tools in target/release.
     func testRealExportsFromJobList() async throws {
-        guard let list = ProcessInfo.processInfo.environment["SPEKTRAFILM_EXPORT_JOBS"] else { throw XCTSkip("Set SPEKTRAFILM_EXPORT_JOBS to run real exports") }
+        guard let list = ProcessInfo.processInfo.environment["SPEKTRAFILM_EXPORT_JOBS"]
+        else { throw XCTSkip("Set SPEKTRAFILM_EXPORT_JOBS to run real exports") }
         struct Job: Decodable { let source, destination, params, film, engine: String; let paper: String? }
         let jobs = try JSONDecoder().decode([Job].self, from: Data(contentsOf: URL(fileURLWithPath: list)))
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let release = root.appendingPathComponent("target/release")
-        let paths = EnginePaths(helper: release.appendingPathComponent("spektrafilm-native"), exporter: release.appendingPathComponent("spektrafilm-f64"),
-                                data: root.appendingPathComponent("data"), fastExporter: release.appendingPathComponent("spektrafilm"))
+        let paths = EnginePaths(
+            helper: release.appendingPathComponent("spektrafilm-native"),
+            exporter: release.appendingPathComponent("spektrafilm-f64"),
+            data: root.appendingPathComponent("data"),
+            fastExporter: release.appendingPathComponent("spektrafilm")
+        )
         let scratch = try ScratchSpace(root: FileManager.default.temporaryDirectory.appendingPathComponent("negs-export-jobs"))
         defer { scratch.remove() }
         for job in jobs {
             var state = EditState()
             state.params = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: URL(fileURLWithPath: job.params)))
             state.film = job.film
-            if let paper = job.paper { state.paper = paper } else { state.params["io.scan_film"] = .bool(true) }
+            if let paper = job.paper {
+                state.paper = paper
+            } else {
+                state.params["io.scan_film"] = .bool(true)
+            }
             let engine = try XCTUnwrap(ExportEngine(rawValue: job.engine))
             let started = Date()
             let outcome = try await ExportJob().run(paths: paths, scratch: scratch, source: URL(fileURLWithPath: job.source),
-                                                    destination: URL(fileURLWithPath: job.destination), state: state, border: nil, engine: engine)
+                                                    destination: URL(fileURLWithPath: job.destination), state: state, border: nil,
+                                                    engine: engine)
             XCTAssertFalse(outcome.fellBackToCPU, job.destination)
             print("exported \(job.destination) with \(engine.title) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         }
@@ -370,8 +387,16 @@ import XCTest
         let exporter = Process()
         exporter.executableURL = URL(fileURLWithPath: "/bin/sleep"); exporter.arguments = ["30"]
         try exporter.run()
-        defer { if exporter.isRunning { exporter.terminate() } }
-        try ExportRecord(staging: staging.path, exporter: ExportRecord.resolvedPath(exporter.executableURL!), pid: exporter.processIdentifier).write(to: job)
+        defer {
+            if exporter.isRunning {
+                exporter.terminate()
+            }
+        }
+        try ExportRecord(
+            staging: staging.path,
+            exporter: ExportRecord.resolvedPath(XCTUnwrap(exporter.executableURL)),
+            pid: exporter.processIdentifier
+        ).write(to: job)
         let other = crashed.appendingPathComponent("export-2")
         try fm.createDirectory(at: other, withIntermediateDirectories: true)
         try ExportRecord(staging: unrelated.path, exporter: "/bin/sleep").write(to: other)
@@ -388,7 +413,8 @@ import XCTest
     }
 
     func testNativeWindowSnapshot() async throws {
-        guard let folder = ProcessInfo.processInfo.environment["SPEKTRAFILM_UI_SNAPSHOTS"] else { throw XCTSkip("Set SPEKTRAFILM_UI_SNAPSHOTS for the window smoke test") }
+        guard let folder = ProcessInfo.processInfo.environment["SPEKTRAFILM_UI_SNAPSHOTS"]
+        else { throw XCTSkip("Set SPEKTRAFILM_UI_SNAPSHOTS for the window smoke test") }
         _ = NSApplication.shared
         let model = EditorModel()
         await model.start(paths: paths())
@@ -403,15 +429,22 @@ import XCTest
         controller.showWindow(nil)
         defer { window.orderOut(nil); model.shutdown(); try? FileManager.default.removeItem(at: fixture) }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        for (name, appearance, crop) in [("light", NSAppearance.Name.aqua, false), ("dark", NSAppearance.Name.darkAqua, false), ("crop", NSAppearance.Name.darkAqua, true)] {
+        for (name, appearance, crop) in [
+            ("light", NSAppearance.Name.aqua, false),
+            ("dark", NSAppearance.Name.darkAqua, false),
+            ("crop", NSAppearance.Name.darkAqua, true),
+        ] {
             window.appearance = NSAppearance(named: appearance)
-            if crop { model.beginCrop() }
+            if crop {
+                model.beginCrop()
+            }
             try await Task.sleep(nanoseconds: 400_000_000)
-            let view = window.contentView!
+            let view = try XCTUnwrap(window.contentView)
             view.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
             // Layer-backed system materials don't rasterize through cacheDisplay.
             // Opt in to a window-only capture when screen recording is available.
             if ProcessInfo.processInfo.environment["SPEKTRAFILM_CAPTURE_WINDOW"] == "1" {
@@ -438,7 +471,9 @@ import XCTest
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
         undo.beginUndoGrouping()
         model.beginInteraction()
-        for value in [1.1, 1.37, 2.05] { model.set("enlarger.print_exposure", .number(value)) }
+        for value in [1.1, 1.37, 2.05] {
+            model.set("enlarger.print_exposure", .number(value))
+        }
         model.endInteraction()
         undo.endUndoGrouping()
         XCTAssertEqual(model.value("enlarger.print_exposure"), .number(2.05))
@@ -447,15 +482,23 @@ import XCTest
         XCTAssertFalse(model.isModified("enlarger.print_exposure"), "One undo reverts the whole drag")
         XCTAssertFalse(undo.canUndo)
         // Continuous sliders snap to the engine's steps; integer fields stay integral.
-        XCTAssertEqual(EditorModel.snap(2.6, to: 1...5, step: 1), 3)
-        XCTAssertEqual(EditorModel.snap(0.30000001, to: 0...1, step: 0.01), 0.3)
-        XCTAssertEqual(EditorModel.snap(9, to: 0.1...5, step: 0.01), 5)
-        XCTAssertEqual(EditorModel.snap(-1, to: 0.1...5, step: 0.01), 0.1)
-        XCTAssertEqual(EditorModel.snap(1667.4, to: 1667...25000, step: 1), 1667)
+        XCTAssertEqual(EditorModel.snap(2.6, to: 1 ... 5, step: 1), 3)
+        XCTAssertEqual(EditorModel.snap(0.30000001, to: 0 ... 1, step: 0.01), 0.3)
+        XCTAssertEqual(EditorModel.snap(9, to: 0.1 ... 5, step: 0.01), 5)
+        XCTAssertEqual(EditorModel.snap(-1, to: 0.1 ... 5, step: 0.01), 0.1)
+        XCTAssertEqual(EditorModel.snap(1667.4, to: 1667 ... 25000, step: 1), 1667)
     }
 
     func testCanvasRotatesClockwiseAndFillsItsFrame() throws {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 3, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue))
+        let context = try XCTUnwrap(try CGContext(
+            data: nil,
+            width: 3,
+            height: 2,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+        ))
         let image = try XCTUnwrap(context.makeImage())
         let view = PhotographView(frame: .zero)
         view.show(image, size: CGSize(width: 300, height: 200), rotation: 1)
@@ -480,14 +523,27 @@ import XCTest
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(20)
-        while !predicate(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertTrue(predicate(), "Timed out waiting for image engine")
     }
 
     private func makeFixture() throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for y in 0..<64 {
-            for x in 0..<96 {
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
+        for y in 0 ..< 64 {
+            for x in 0 ..< 96 {
                 let index = y * bitmap.bytesPerRow + x * 3
                 bitmap.bitmapData![index] = UInt8(x * 255 / 96)
                 bitmap.bitmapData![index + 1] = UInt8(y * 255 / 64)

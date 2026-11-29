@@ -603,7 +603,7 @@ impl Default for FilmRenderingParams {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PrintRenderingParams {
     /// Development time (minutes) for B&W print stocks (e.g. kodak_2302) —
     /// same semantics as `FilmRenderingParams::development_time`.
@@ -615,17 +615,6 @@ pub struct PrintRenderingParams {
     pub density_curves_morph: CurvesMorphParams,
     #[serde(default)]
     pub base: PrintBaseParams,
-}
-
-impl Default for PrintRenderingParams {
-    fn default() -> Self {
-        Self {
-            development_time: None,
-            glare: GlareParams::default(),
-            density_curves_morph: CurvesMorphParams::default(),
-            base: PrintBaseParams::default(),
-        }
-    }
 }
 
 /// User-facing controls for the s023 density-curve morph (see
@@ -673,10 +662,14 @@ impl Default for CurvesMorphParams {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RenderLook {
+    #[serde(rename = "off", alias = "3dcf")]
     Off,
     /// AgX Base tone mapping in the Rec.2020 working primaries.
     #[serde(rename = "agx")]
     Agx,
+    /// Native darktable-inspired AgX tone mapping.
+    #[serde(rename = "darktable_agx", alias = "blender_agx")]
+    DarktableAgx,
     ReferentColorOnly,
     ReferentOutput,
     #[serde(alias = "hasselblad_hncs_learned")]
@@ -719,6 +712,9 @@ pub struct IoParams {
     /// legacy Referent toggle until the user chooses a mode.
     #[serde(default)]
     pub render_look: Option<RenderLook>,
+    /// Desaturates only deep shadows after the darktable AgX tone curve.
+    #[serde(default)]
+    pub darktable_agx_shadow_desaturation: f64,
     #[serde(default = "default_referent_path")]
     pub referent_logc3_path: String,
     /// Set by the loader; rendered JPEG/PNG sources must not be treated as
@@ -769,6 +765,7 @@ impl Default for IoParams {
             input_cctf_decoding: false,
             referent_logc3_enabled: true,
             render_look: None,
+            darktable_agx_shadow_desaturation: 0.0,
             referent_logc3_path: default_referent_path(),
             input_scene_referred: false,
             output_color_space: "sRGB".into(),
@@ -791,6 +788,7 @@ impl IoParams {
         match self.render_look {
             Some(RenderLook::Off) => RenderLook::Off,
             Some(RenderLook::Agx) => RenderLook::Agx,
+            Some(RenderLook::DarktableAgx) => RenderLook::DarktableAgx,
             Some(RenderLook::ReferentColorOnly) => RenderLook::ReferentColorOnly,
             Some(RenderLook::ReferentColorHncs) => RenderLook::ReferentColorHncs,
             Some(RenderLook::HasselbladHncs) => RenderLook::HasselbladHncs,
@@ -822,12 +820,12 @@ fn default_referent_path() -> String {
     // A locally built macOS app may bundle the user's licensed LUT beside its
     // resources. Resolve that before the standard Resolve installation path;
     // source and CI builds remain usable without shipping this third-party LUT.
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(contents) = executable.parent().and_then(std::path::Path::parent) {
-            let bundled = contents.join("Resources/LUTs").join(LUT_NAME);
-            if bundled.is_file() {
-                return bundled.to_string_lossy().into_owned();
-            }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(contents) = executable.parent().and_then(std::path::Path::parent)
+    {
+        let bundled = contents.join("Resources/LUTs").join(LUT_NAME);
+        if bundled.is_file() {
+            return bundled.to_string_lossy().into_owned();
         }
     }
 
@@ -1046,7 +1044,7 @@ impl Default for SettingsParams {
 }
 
 /// Top-level runtime parameters. Combines all sub-parameter groups.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RuntimeParams {
     /// Scene preparation before the film model; see [`crate::prep`].
     #[serde(default)]
@@ -1068,22 +1066,6 @@ pub struct RuntimeParams {
     /// Finishing edits on the scan; see [`crate::post`].
     #[serde(default)]
     pub post: crate::post::PostParams,
-}
-
-impl Default for RuntimeParams {
-    fn default() -> Self {
-        Self {
-            prep: crate::prep::PrepParams::default(),
-            camera: CameraParams::default(),
-            enlarger: EnlargerParams::default(),
-            scanner: ScannerParams::default(),
-            film_render: FilmRenderingParams::default(),
-            print_render: PrintRenderingParams::default(),
-            io: IoParams::default(),
-            settings: SettingsParams::default(),
-            post: crate::post::PostParams::default(),
-        }
-    }
 }
 
 /// Fields that hold `null` but default to a value, so the dotted paths
@@ -1209,6 +1191,22 @@ mod input_interpretation_tests {
     use super::*;
     use serde_json::json;
     use spektrafilm_io::InputMode;
+
+    #[test]
+    fn removed_3dcf_sidecars_fall_back_to_original_output() {
+        let params: RuntimeParams = serde_json::from_value(json!({
+            "io": {
+                "render_look": "3dcf",
+                "three_dcf": {"abney_rotation": 0.4}
+            }
+        }))
+        .unwrap();
+        assert_eq!(params.io.effective_render_look(), RenderLook::Off);
+
+        let saved = serde_json::to_value(params).unwrap();
+        assert_eq!(saved["io"]["render_look"], "off");
+        assert!(saved["io"].get("three_dcf").is_none());
+    }
 
     fn parse(mut value: serde_json::Value) -> RuntimeParams {
         infer_input_interpretation(&mut value);

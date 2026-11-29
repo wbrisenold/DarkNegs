@@ -14,9 +14,12 @@ struct EditorSession: Codable, Equatable, Sendable {
 
     mutating func migrate() {
         guard schema == 1 else { return }
-        for path in Stock.dirHalationPaths { state?.params[path] = .null }
+        for path in Stock.dirHalationPaths {
+            state?.params[path] = .null
+        }
         schema = 2
     }
+
     var source: URL
     /// The duplicate open, if one was; nil for the photograph itself.
     var variant: String?
@@ -42,11 +45,11 @@ struct EditorSession: Codable, Equatable, Sendable {
     }
 
     func validate() throws {
-        guard (2...3).contains(schema), source.isFileURL, schema == 2 || state == nil else {
+        guard (2 ... 3).contains(schema), source.isFileURL, schema == 2 || state == nil else {
             throw EngineError(message: "The previous editing session could not be restored.")
         }
         try state?.validate()
-        if let match, !match.ev.isFinite || !(-3...3).contains(match.ev) {
+        if let match, !match.ev.isFinite || !(-3 ... 3).contains(match.ev) {
             throw EngineError(message: "The previous editing session could not be restored.")
         }
     }
@@ -69,12 +72,15 @@ struct SessionMatch: Codable, Equatable, Sendable {
     }
 
     /// Whether this was solved on `file` as it is now.
-    func solved(on file: URL) -> Bool { Self.identity(of: file).map { $0 == (size, modified) } ?? false }
+    func solved(on file: URL) -> Bool {
+        Self.identity(of: file).map { $0 == (size, modified) } ?? false
+    }
 
     /// Read afresh: a URL's resource values are cached with it.
     private static func identity(of file: URL) -> (Int, Double)? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
-              let size = (attributes[.size] as? NSNumber)?.intValue, let modified = attributes[.modificationDate] as? Date else { return nil }
+              let size = (attributes[.size] as? NSNumber)?.intValue,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
         return (size, modified.timeIntervalSince1970)
     }
 }
@@ -90,7 +96,7 @@ extension EditState {
               crop.rect.maxX <= 1.000001, crop.rect.maxY <= 1.000001,
               abs(crop.angle) <= CropSettings.maxAngle, crop.custom.width > 0, crop.custom.height > 0,
               case .object = params,
-              (0...3).contains(params["io.rotate_cw"].double),
+              (0 ... 3).contains(params["io.rotate_cw"].double),
               params["io.rotate_cw"].double.rounded() == params["io.rotate_cw"].double
         else { throw EngineError(message: "The previous editing session could not be restored.") }
     }
@@ -114,7 +120,9 @@ struct SidecarRestore: Equatable, Sendable {
     /// Why the sidecar isn't used; it is then never written over.
     var problem: String?
 
-    static func newVariantID() -> String { String(UUID().uuidString.lowercased().prefix(8)) }
+    static func newVariantID() -> String {
+        String(UUID().uuidString.lowercased().prefix(8))
+    }
 
     /// Reads `photo`'s sidecar through `store`, merged over its defaults
     /// table in `data`. Small: a few kilobytes, as at launch. `variant`
@@ -129,7 +137,9 @@ struct SidecarRestore: Equatable, Sendable {
             if variant.edits != nil || variant.versions != nil {
                 let table = try SidecarDefaults.load(version: sidecar.defaultsVersion, data: data)
                 restore.versions = try PhotoSidecar.decodeVersions(variant.versions, table: table)
-                if let edits = variant.edits { restore.edits = try PhotoSidecar.decodeEdits(edits, table: table) }
+                if let edits = variant.edits {
+                    restore.edits = try PhotoSidecar.decodeEdits(edits, table: table)
+                }
             }
             return restore
         } catch let problem as PhotoSidecar.Problem {
@@ -156,7 +166,9 @@ actor SessionStore {
         self.file = file
     }
 
-    func load(sidecars: SidecarLookup? = nil) throws -> EditorSession? { try read(sidecars: sidecars) }
+    func load(sidecars: SidecarLookup? = nil) throws -> EditorSession? {
+        try read(sidecars: sidecars)
+    }
 
     /// `load()` without the actor, for launch, before the window is built: a
     /// file of a few kilobytes, the photograph's sidecar of a few more, and a
@@ -174,7 +186,8 @@ actor SessionStore {
             var stale = false
             // Do not mount an offline volume or display access dialogs at launch.
             if let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
-                                       relativeTo: nil, bookmarkDataIsStale: &stale) {
+                                       relativeTo: nil, bookmarkDataIsStale: &stale)
+            {
                 session.source = resolved
             }
         }
@@ -182,7 +195,12 @@ actor SessionStore {
             throw EngineError(message: "The previous photograph is unavailable. Open a photograph to continue.")
         }
         if session.state == nil, let sidecars {
-            session.sidecar = SidecarRestore.read(photo: session.source, variant: session.variant, store: sidecars.store, data: sidecars.data)
+            session.sidecar = SidecarRestore.read(
+                photo: session.source,
+                variant: session.variant,
+                store: sidecars.store,
+                data: sidecars.data
+            )
         }
         return session
     }

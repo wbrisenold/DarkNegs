@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// View › Image Only (F) hides the strip, the status line and the inspector
 /// without changing their own settings, and Esc leaves it before opening the
@@ -9,7 +9,9 @@ import XCTest
 extension CALayer {
     /// Every layer under this one, however deep: the photograph sits under
     /// the turn layer and the crop.
-    var descendants: [CALayer] { (sublayers ?? []).flatMap { [$0] + $0.descendants } }
+    var descendants: [CALayer] {
+        (sublayers ?? []).flatMap { [$0] + $0.descendants }
+    }
 }
 
 @MainActor final class ImageOnlyTests: XCTestCase {
@@ -21,8 +23,18 @@ extension CALayer {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         for name in ["DSC_0001.png", "DSC_0002.png"] {
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 48, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 3,
-                                                        hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 48 * 3, bitsPerPixel: 24))
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 48,
+                pixelsHigh: 32,
+                bitsPerSample: 8,
+                samplesPerPixel: 3,
+                hasAlpha: false,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 48 * 3,
+                bitsPerPixel: 24
+            ))
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name))
         }
         let model = EditorModel(sidecars: SidecarStore())
@@ -52,9 +64,20 @@ extension CALayer {
     }
 
     private func key(_ type: NSEvent.EventType, _ characters: String, _ code: UInt16, in window: NSWindow,
-                     modifiers: NSEvent.ModifierFlags = [], repeating: Bool = false) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
-                                       context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeating, keyCode: code))
+                     modifiers: NSEvent.ModifierFlags = [], repeating: Bool = false) throws -> NSEvent
+    {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: type,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: repeating,
+            keyCode: code
+        ))
     }
 
     func testImageOnlyHidesThePanelsAndRestoresThem() throws {
@@ -105,7 +128,7 @@ extension CALayer {
         XCTAssertEqual(model.mode, .photo)
         XCTAssertTrue(model.imageOnly)
         // Stepping to another photograph keeps it.
-        model.open(try XCTUnwrap(model.source).deletingLastPathComponent().appendingPathComponent("DSC_0002.png"))
+        try model.open(XCTUnwrap(model.source).deletingLastPathComponent().appendingPathComponent("DSC_0002.png"))
         XCTAssertTrue(model.imageOnly)
     }
 
@@ -131,54 +154,54 @@ extension CALayer {
         let model = try model()
         let (controller, window) = try window(model)
         model.toggleImageOnly()
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "\u{1b}", 53, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "\u{1b}", 53, in: window)))
         XCTAssertFalse(model.imageOnly)
         XCTAssertEqual(model.mode, .photo)
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "\u{1b}", 53, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "\u{1b}", 53, in: window)))
         XCTAssertEqual(model.mode, .grid)
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "\u{1b}", 53, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "\u{1b}", 53, in: window)))
         XCTAssertEqual(model.mode, .photo)
     }
 
     func testHoldingTTurnsThePhotographUntilLetGo() throws {
         let model = try model()
         let (controller, window) = try window(model)
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "t", 17, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "t", 17, in: window)))
         XCTAssertTrue(model.upsideDown)
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "t", 17, in: window, repeating: true)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "t", 17, in: window, repeating: true)))
         XCTAssertTrue(model.upsideDown)
-        XCTAssertTrue(controller.handleKey(try key(.keyUp, "t", 17, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyUp, "t", 17, in: window)))
         XCTAssertFalse(model.upsideDown)
 
         // With \ held too, and in Image Only.
         model.toggleImageOnly()
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "\\", 42, in: window)))
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "t", 17, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "\\", 42, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "t", 17, in: window)))
         XCTAssertTrue(model.upsideDown)
-        XCTAssertTrue(controller.handleKey(try key(.keyUp, "\\", 42, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyUp, "\\", 42, in: window)))
         XCTAssertTrue(model.upsideDown, "letting go of \\ keeps it turned")
-        XCTAssertTrue(controller.handleKey(try key(.keyUp, "t", 17, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyUp, "t", 17, in: window)))
         XCTAssertFalse(model.upsideDown)
 
         // A key-up missed in another window: losing the keys turns it back.
-        XCTAssertTrue(controller.handleKey(try key(.keyDown, "t", 17, in: window)))
+        XCTAssertTrue(try controller.handleKey(key(.keyDown, "t", 17, in: window)))
         controller.releaseHeldKeys()
         XCTAssertFalse(model.upsideDown)
-        XCTAssertFalse(controller.handleKey(try key(.keyUp, "t", 17, in: window)), "nothing left held")
+        XCTAssertFalse(try controller.handleKey(key(.keyUp, "t", 17, in: window)), "nothing left held")
 
         // ⌘T and the grid leave T alone; so does typing.
-        XCTAssertFalse(controller.handleKey(try key(.keyDown, "t", 17, in: window, modifiers: .command)))
+        XCTAssertFalse(try controller.handleKey(key(.keyDown, "t", 17, in: window, modifiers: .command)))
         XCTAssertFalse(model.upsideDown)
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
         window.contentView?.addSubview(field)
         defer { field.removeFromSuperview() }
         XCTAssertTrue(window.makeFirstResponder(field))
-        XCTAssertFalse(controller.handleKey(try key(.keyDown, "t", 17, in: window)))
+        XCTAssertFalse(try controller.handleKey(key(.keyDown, "t", 17, in: window)))
         XCTAssertFalse(model.upsideDown)
         window.makeFirstResponder(nil)
         model.leaveImageOnly()
         model.showGrid()
-        XCTAssertFalse(controller.handleKey(try key(.keyDown, "t", 17, in: window)))
+        XCTAssertFalse(try controller.handleKey(key(.keyDown, "t", 17, in: window)))
         XCTAssertFalse(model.upsideDown)
         model.holdUpsideDown(true)
         XCTAssertFalse(model.upsideDown, "photograph view only")

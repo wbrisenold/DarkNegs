@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 @MainActor final class EditorWorkflowRegressionTests: XCTestCase {
     func testRawScaleRejectsInvalidGeometryAndRequests() {
@@ -53,10 +53,10 @@ import XCTest
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let photo = root.appendingPathComponent("first.png")
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64,
-            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24))
-        for y in 0..<64 {
-            for x in 0..<96 {
+                                                    bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24))
+        for y in 0 ..< 64 {
+            for x in 0 ..< 96 {
                 let offset = y * bitmap.bytesPerRow + x * 3
                 bitmap.bitmapData![offset] = UInt8(x * 255 / 96)
                 bitmap.bitmapData![offset + 1] = UInt8(y * 255 / 64)
@@ -66,7 +66,7 @@ import XCTest
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: photo)
         let model = EditorModel(sidecars: SidecarStore(writes: false))
         await model.start(paths: EnginePaths(helper: helper, exporter: binaries.appendingPathComponent("spektrafilm-f64"),
-                                          data: repo.appendingPathComponent("data")), restoration: Task { nil })
+                                             data: repo.appendingPathComponent("data")), restoration: Task { nil })
         model.open(photo)
         do { try await waitUntil { model.previewCurrent || model.error != nil } }
         catch { model.shutdown(); try? FileManager.default.removeItem(at: root); throw error }
@@ -76,7 +76,9 @@ import XCTest
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertTrue(predicate(), "Timed out waiting for the preview")
     }
 }

@@ -32,7 +32,14 @@ pub fn from_f32(v: f32) -> Scalar {
 /// Convert Scalar to f32.
 #[inline(always)]
 pub fn to_f32(v: Scalar) -> f32 {
-    v as f32
+    #[cfg(feature = "precision-f64")]
+    {
+        v as f32
+    }
+    #[cfg(not(feature = "precision-f64"))]
+    {
+        v
+    }
 }
 
 /// Zero constant.

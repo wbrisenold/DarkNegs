@@ -23,9 +23,6 @@ struct Post {
     film_expand: vec4<f32>,
     skin: vec4<f32>,
     skin_flags: vec4<f32>,
-    relight_flags: vec4<f32>,
-    relight_positions: array<vec4<f32>, 3>,
-    relight_colors: array<vec4<f32>, 3>,
 }
 
 fn post_rgb_to_hsv(c: vec3<f32>) -> vec3<f32> {
@@ -280,36 +277,7 @@ fn post_lookup(t: u32, x: f32) -> f32 {
 
 // A scan pixel, NaN-free and clipped to [0, 1], adjusted; in the scan's
 // encoding, clipped too.
-fn post_relight(rgb: vec3<f32>, pixel: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
-    if post.relight_flags.x < 0.5 || post.relight_flags.y <= 0.0 { return rgb; }
-    let min_dim = max(min(size.x, size.y), 1.0);
-    var out = rgb;
-    if post.encoded == 1u {
-        out = vec3<f32>(post_lookup(0u, rgb.r), post_lookup(0u, rgb.g), post_lookup(0u, rgb.b));
-    }
-    for (var i = 0u; i < 3u; i++) {
-        let p = post.relight_positions[i];
-        let c = post.relight_colors[i];
-        if c.w < 0.5 || p.w == 0.0 { continue; }
-        let d = (pixel / size - p.xy) * size / min_dim;
-        let falloff = clamp(1.0 - length(d) / clamp(p.z, 0.02, 1.5), 0.0, 1.0);
-        let amount = falloff * falloff * clamp(p.w, -1.0, 1.0) * clamp(post.relight_flags.y, 0.0, 1.0);
-        for (var channel = 0u; channel < 3u; channel++) {
-            if amount >= 0.0 {
-                out[channel] = out[channel] + (1.0 - out[channel]) * c[channel] * amount;
-            } else {
-                out[channel] = out[channel] * (1.0 + amount * c[channel]);
-            }
-        }
-    }
-    out = clamp(out, vec3<f32>(0.0), vec3<f32>(1.0));
-    if post.encoded == 1u {
-        out = vec3<f32>(post_lookup(1u, sqrt(out.r)), post_lookup(1u, sqrt(out.g)), post_lookup(1u, sqrt(out.b)));
-    }
-    return out;
-}
-
-fn post_rgb(rgb: vec3<f32>, pixel: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
+fn post_rgb(rgb: vec3<f32>) -> vec3<f32> {
     if post.on == 0u {
         return rgb;
     }
@@ -361,5 +329,5 @@ fn post_rgb(rgb: vec3<f32>, pixel: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
     if post.encoded == 1u {
         c = vec3<f32>(post_lookup(1u, sqrt(c.r)), post_lookup(1u, sqrt(c.g)), post_lookup(1u, sqrt(c.b)));
     }
-    return post_relight(c, pixel + vec2<f32>(0.5), size);
+    return c;
 }

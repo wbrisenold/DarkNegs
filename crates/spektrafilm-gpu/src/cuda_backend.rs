@@ -15,7 +15,10 @@ use cudarc::nvrtc::compile_ptx;
 use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::Scalar;
 
-use crate::{ComputeBackend, FilmChainParams, FrontPass, Lut3D, cpu_backend};
+use crate::{
+    ComputeBackend, FilmChainParams, FrontPass, Lut3D, SpectralPrintInput, SpectralScanInput,
+    cpu_backend,
+};
 
 #[cfg(not(feature = "precision-f64"))]
 fn scalars_to_f32(v: &[Scalar]) -> std::borrow::Cow<'_, [f32]> {
@@ -2774,16 +2777,16 @@ impl ComputeBackend for CudaBackend {
         cpu_backend::CpuBackend.lut3d_interp(img, lut)
     }
 
-    fn scan_spectral(
-        &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        normalization: f64,
-        cat: &[[f64; 3]; 3],
-        xyz_to_rgb: &[[f64; 3]; 3],
-    ) -> ImageBuf {
+    fn scan_spectral(&self, input: SpectralScanInput<'_>) -> ImageBuf {
+        let SpectralScanInput {
+            density_cmy,
+            channel_density,
+            base_density,
+            illuminant,
+            normalization,
+            cat,
+            xyz_to_rgb,
+        } = input;
         match self.run_scan_spectral(
             density_cmy,
             channel_density,
@@ -2813,16 +2816,16 @@ impl ComputeBackend for CudaBackend {
         }
     }
 
-    fn print_spectral(
-        &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        sensitivity: &[[f64; 3]],
-        normalization_factor: f64,
-        preflash: [f64; 3],
-    ) -> ImageBuf {
+    fn print_spectral(&self, input: SpectralPrintInput<'_>) -> ImageBuf {
+        let SpectralPrintInput {
+            density_cmy,
+            channel_density,
+            base_density,
+            illuminant,
+            sensitivity,
+            normalization_factor,
+            preflash,
+        } = input;
         match self.run_print_spectral(
             density_cmy,
             channel_density,

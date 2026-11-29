@@ -22,7 +22,7 @@ use spektrafilm_io::{
 };
 use spektrafilm_math::{colorspace::RgbColourspace, image::ImageBuf};
 use std::{
-    io::{BufRead, BufWriter, Write},
+    io::{BufRead, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -37,6 +37,21 @@ struct Request {
     id: u64,
     #[serde(flatten)]
     command: Command,
+}
+
+struct ThumbnailRequest {
+    input: PathBuf,
+    source_generation: u64,
+    film: String,
+    paper: String,
+    params: Box<RuntimeParams>,
+    long_side: u32,
+    preview_path: PathBuf,
+    crop: Option<Crop>,
+    preset: Option<String>,
+    reduced_decode: bool,
+    decode_only: bool,
+    colour_space: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,10 +150,6 @@ enum Command {
         /// render itself is never cropped.
         #[serde(default)]
         crop: Option<Crop>,
-        /// Optional full-resolution float TIFF frame for portrait-retouch
-        /// processing. The sidecar receives the post-finished output in sRGB.
-        #[serde(default)]
-        retouch_frame_path: Option<PathBuf>,
     },
     /// A small render of the current source with another film/paper or a
     /// preset, for the stock and preset previews. Independent of the main render: it never replaces the
@@ -219,8 +230,18 @@ enum Command {
 
 #[derive(Default)]
 struct Session {
-    source_generation: u64,
     backend: Option<Box<dyn ComputeBackend>>,
+    source_cache: SourceCache,
+    /// Calibration is keyed by stock and pipeline inputs, independent of source.
+    pipelines: pipelines::Pipelines,
+}
+
+#[derive(Default)]
+struct SourceCache {
+    /// Native owner of source identity and source-dependent cache invalidation.
+    /// Swift owns which completed editor request may be published; this serial
+    /// cache owns decoded frames and render reuse.
+    generation: u64,
     source: Option<Source>,
     /// The source resized to the working/preview dimensions, so edits that
     /// don't change the size skip a full-resolution resample.
@@ -237,8 +258,6 @@ struct Session {
     /// at any preview or working size, meters it, as the exporter does, so
     /// the preview's exposure is the export's.
     metering: Option<ImageBuf>,
-    /// Calibrated pipelines for every command that renders (ticket 29).
-    pipelines: pipelines::Pipelines,
     output: Option<Rendered>,
     /// The source reduced for stock and preset thumbnails.
     thumbnail_source: Option<((u32, u32), ImageBuf)>,
@@ -251,6 +270,23 @@ struct Session {
     /// Counts the sources decoded: with a slot and a size it names a working
     /// frame's pixels for the backend's film-side cache (ticket 41).
     source_loads: u64,
+}
+
+impl SourceCache {
+    /// Drops every value derived from a different source or generation.
+    fn transition(&mut self, generation: u64) {
+        self.generation = generation;
+        self.source = None;
+        self.scaled = None;
+        self.interactive = None;
+        self.prepared_photo = Default::default();
+        self.prepared_interactive = Default::default();
+        self.metering = None;
+        self.output = None;
+        self.thumbnail_source = None;
+        self.thumbnail_wb_sources.clear();
+        self.film_stops = None;
+    }
 }
 
 /// The source decoded with another RAW white balance, reduced to the largest
@@ -420,21 +456,12 @@ impl Session {
         interpretation: spektrafilm_io::InputInterpretation,
         decode_scale: f32,
     ) -> Result<()> {
-        let reload = self.source_generation != source_generation
-            || self.source.as_ref().is_none_or(|source| {
+        let reload = self.source_cache.generation != source_generation
+            || self.source_cache.source.as_ref().is_none_or(|source| {
                 !source.current(input, wb, lens, &interpretation, decode_scale)
             });
         if reload {
-            // Release the last source's caches before decoding the next.
-            self.source = None;
-            self.scaled = None;
-            self.interactive = None;
-            self.prepared_photo = Default::default();
-            self.prepared_interactive = Default::default();
-            self.metering = None;
-            self.thumbnail_source = None;
-            self.thumbnail_wb_sources = Vec::new();
-            self.film_stops = None;
+            self.source_cache.transition(source_generation);
             let loaded = spektrafilm_io::load_image_colour_scaled(
                 input,
                 spektrafilm_io::Formats::Any,
@@ -445,7 +472,7 @@ impl Session {
             )?;
             let reduced = loaded.full_size != (loaded.image.width, loaded.image.height);
             let reduced_to = reduced.then_some(loaded.image.width.max(loaded.image.height));
-            self.source = Some(Source {
+            self.source_cache.source = Some(Source {
                 path: input.to_path_buf(),
                 full: loaded.full_size,
                 reduced_to,
@@ -458,27 +485,26 @@ impl Session {
                 image: loaded.image,
                 decode_scale,
             });
-            self.source_generation = source_generation;
+            self.source_cache.source_loads = self.source_cache.source_loads.wrapping_add(1);
         }
         Ok(())
     }
 
-    fn thumbnail(
-        &mut self,
-        input: PathBuf,
-        source_generation: u64,
-        mut film: String,
-        mut paper: String,
-        mut params: Box<RuntimeParams>,
-        long_side: u32,
-        preview_path: PathBuf,
-        crop: Option<Crop>,
-        preset: Option<String>,
-        reduced_decode: bool,
-        decode_only: bool,
-        colour_space: bool,
-        data: &Path,
-    ) -> Result<Value> {
+    fn thumbnail(&mut self, request: ThumbnailRequest, data: &Path) -> Result<Value> {
+        let ThumbnailRequest {
+            input,
+            source_generation,
+            mut film,
+            mut paper,
+            mut params,
+            long_side,
+            preview_path,
+            crop,
+            preset,
+            reduced_decode,
+            decode_only,
+            colour_space,
+        } = request;
         let started = Instant::now();
         let declared = colour_space
             .then(|| declared_preview_colour_space(&input))
@@ -487,7 +513,7 @@ impl Session {
         let preset_applied = preset.is_some();
         if let Some(text) = preset {
             let preset = presets::import(&text, data).map_err(anyhow::Error::msg)?;
-            params = Box::new(presets::apply(&preset.params, &params));
+            *params = presets::apply(&preset.params, &params);
             (film, paper) = (preset.film, preset.paper);
         }
         if let Some(crop) = &crop {
@@ -510,8 +536,9 @@ impl Session {
         // the interpretation, so only the white balance can differ.)
         let own_decode = preset_applied
             && spektrafilm_io::is_raw(&input)
-            && self.source_generation == source_generation
+            && self.source_cache.generation == source_generation
             && self
+                .source_cache
                 .source
                 .as_ref()
                 .is_some_and(|s| s.path == input && s.wb.effective() != wb.effective());
@@ -528,13 +555,14 @@ impl Session {
         let decoded = started.elapsed();
         let Source {
             full, reduced_to, ..
-        } = self.source.as_ref().unwrap();
+        } = self.source_cache.source.as_ref().unwrap();
         let (full, mut reduced) = (*full, reduced_to.is_some());
         // The thumbnail is the whole frame; Image Size describes the export.
         image_size::clear(&mut params);
         let dimensions = thumbnail_dimensions(full, long_side, crop.as_ref());
         let (working, metering) = if own_decode {
             let found = self
+                .source_cache
                 .thumbnail_wb_sources
                 .iter()
                 .position(|s| s.wb == wb.effective() && s.reduced == reduced_decode);
@@ -567,20 +595,20 @@ impl Session {
                     } else {
                         downsample_area(&loaded.image, largest)
                     };
-                    if self.thumbnail_wb_sources.len() >= THUMBNAIL_WB_SOURCES {
-                        self.thumbnail_wb_sources.remove(0);
+                    if self.source_cache.thumbnail_wb_sources.len() >= THUMBNAIL_WB_SOURCES {
+                        self.source_cache.thumbnail_wb_sources.remove(0);
                     }
-                    self.thumbnail_wb_sources.push(WbSource {
+                    self.source_cache.thumbnail_wb_sources.push(WbSource {
                         wb: wb.effective(),
                         colour: loaded.colour,
                         image,
                         metering,
                         reduced: reduced_decode,
                     });
-                    self.thumbnail_wb_sources.len() - 1
+                    self.source_cache.thumbnail_wb_sources.len() - 1
                 }
             };
-            let entry = self.thumbnail_wb_sources.remove(index);
+            let entry = self.source_cache.thumbnail_wb_sources.remove(index);
             params.io.apply_input_colour(&entry.colour);
             reduced = entry.reduced;
             let dimensions = within(dimensions, &entry.image);
@@ -590,17 +618,18 @@ impl Session {
                 downsample_area(&entry.image, dimensions)
             };
             let metering = Some(entry.metering.clone());
-            self.thumbnail_wb_sources.push(entry);
+            self.source_cache.thumbnail_wb_sources.push(entry);
             (working, metering)
         } else {
             let Source {
                 image: source,
                 colour,
                 ..
-            } = self.source.as_ref().unwrap();
+            } = self.source_cache.source.as_ref().unwrap();
             params.io.apply_input_colour(colour);
-            if params.camera.auto_exposure && self.metering.is_none() {
-                self.metering = Some(spektrafilm_core::stages::filming::metering_preview(source));
+            if params.camera.auto_exposure && self.source_cache.metering.is_none() {
+                self.source_cache.metering =
+                    Some(spektrafilm_core::stages::filming::metering_preview(source));
             }
             // A decode alone develops nothing, so it has no frame to shrink.
             let working = if decode_only {
@@ -609,13 +638,13 @@ impl Session {
                 let dimensions = within(dimensions, source);
                 working_source(
                     source,
-                    &mut self.thumbnail_source,
+                    &mut self.source_cache.thumbnail_source,
                     dimensions,
                     downsample_area,
                 )
                 .clone()
             };
-            (working, self.metering.clone())
+            (working, self.source_cache.metering.clone())
         };
         let resampled = started.elapsed();
         let key = preview_pipeline_cache_key(&film, &paper, &params);
@@ -802,18 +831,20 @@ impl Session {
                 decode_only,
                 preview_colour_space,
             } => self.thumbnail(
-                input,
-                source_generation,
-                film,
-                paper,
-                params,
-                long_side,
-                preview_path,
-                crop,
-                preset,
-                reduced_decode,
-                decode_only,
-                preview_colour_space,
+                ThumbnailRequest {
+                    input,
+                    source_generation,
+                    film,
+                    paper,
+                    params,
+                    long_side,
+                    preview_path,
+                    crop,
+                    preset,
+                    reduced_decode,
+                    decode_only,
+                    colour_space: preview_colour_space,
+                },
                 data,
             ),
             Command::ToneCurve {
@@ -842,9 +873,9 @@ impl Session {
                 }))
             }
             Command::ReleaseThumbnails => {
-                self.thumbnail_source = None;
+                self.source_cache.thumbnail_source = None;
                 self.pipelines.release_unpinned();
-                self.thumbnail_wb_sources = Vec::new();
+                self.source_cache.thumbnail_wb_sources = Vec::new();
                 Ok(json!({}))
             }
             Command::ReleaseFilmCache => {
@@ -940,11 +971,11 @@ impl Session {
                     "Unknown output colour space: {}",
                     params.io.output_color_space
                 );
-                let source = self.source.as_ref().context(
+                let source = self.source_cache.source.as_ref().context(
                     "Open a photograph and wait for its preview before placing exposure",
                 )?;
                 ensure!(
-                    self.source_generation == source_generation
+                    self.source_cache.generation == source_generation
                         && source.current(
                             &input,
                             params.io.raw_white_balance,
@@ -969,7 +1000,7 @@ impl Session {
                     Some(pipeline) => pipeline.clone().with_params((*params).clone()),
                     None => build_pipeline(data, &film, &paper, &params)?,
                 };
-                if let Some(metering) = &self.metering {
+                if let Some(metering) = &self.source_cache.metering {
                     pipeline = pipeline.with_metering_preview(metering.clone());
                 }
                 let backend = self
@@ -1006,7 +1037,11 @@ impl Session {
                     post,
                     image,
                     ..
-                } = self.output.as_mut().context("No preview to save")?;
+                } = self
+                    .source_cache
+                    .output
+                    .as_mut()
+                    .context("No preview to save")?;
                 let (encoding, encoded) = (*encoding, encoding.encoded);
                 ensure!(
                     *id == render_id,
@@ -1087,7 +1122,6 @@ impl Session {
                 preview_path,
                 interactive_scale,
                 crop,
-                retouch_frame_path,
             } => {
                 let started = Instant::now();
                 ensure!(
@@ -1135,12 +1169,12 @@ impl Session {
                     lens_correction_supported,
                     as_shot_white_balance,
                     ..
-                } = self.source.as_ref().unwrap();
+                } = self.source_cache.source.as_ref().unwrap();
                 // RAW and decoded files are the engine's linear sRGB; manual
                 // pass-through keeps the params' input fields, as 0.8 did.
                 params.io.apply_input_colour(input_colour);
-                if params.camera.auto_exposure && self.metering.is_none() {
-                    self.metering =
+                if params.camera.auto_exposure && self.source_cache.metering.is_none() {
+                    self.source_cache.metering =
                         Some(spektrafilm_core::stages::filming::metering_preview(source));
                 }
                 if stage_timings {
@@ -1174,18 +1208,19 @@ impl Session {
                     "paper": paper, "params": params, "limit_preview": limit_preview,
                     "interactive_scale": interactive_scale, "working": size.working,
                 });
-                let reused = self.output.take().filter(|last| last.key == render_key);
+                let reused = self
+                    .source_cache
+                    .output
+                    .take()
+                    .filter(|last| last.key == render_key);
                 if let Some(last) = reused {
                     write_display(&last.image, last.encoding, &post, &preview_path)?;
-                    if let Some(path) = &retouch_frame_path {
-                        write_rapidretouch_frame(&last.image, last.encoding, &post, path)?;
-                    }
                     let mut response = last.response.clone();
                     // Edge rounding moves the crop's pixels with its position.
                     response["photo_crop_width"] = json!(size.photo.0);
                     response["photo_crop_height"] = json!(size.photo.1);
                     response["elapsed_ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
-                    self.output = Some(Rendered {
+                    self.source_cache.output = Some(Rendered {
                         id: request.id,
                         post,
                         ..last
@@ -1200,7 +1235,7 @@ impl Session {
                     })?;
                 let mut pipeline = calibrated.clone().with_params((*params).clone());
                 let pipeline_ms = (started.elapsed() - before_build).as_secs_f64() * 1000.0;
-                if let Some(metering) = &self.metering {
+                if let Some(metering) = &self.source_cache.metering {
                     pipeline = pipeline.with_metering_preview(metering.clone());
                 }
                 // The tone graph's histogram: the photograph's film exposure,
@@ -1209,7 +1244,7 @@ impl Session {
                 // the camera's; its other controls reshape them, so then the
                 // frame goes through Prep and is counted as exposed.
                 let histogram = {
-                    let metering = self.metering.get_or_insert_with(|| {
+                    let metering = self.source_cache.metering.get_or_insert_with(|| {
                         spektrafilm_core::stages::filming::metering_preview(source)
                     });
                     let ae = if params.camera.auto_exposure {
@@ -1230,6 +1265,7 @@ impl Session {
                         );
                     }
                     if self
+                        .source_cache
                         .film_stops
                         .as_ref()
                         .is_none_or(|(old, _)| old != &stops_key)
@@ -1241,7 +1277,7 @@ impl Session {
                         } else {
                             pipeline.metering_film_raw(metering).0
                         };
-                        self.film_stops =
+                        self.source_cache.film_stops =
                             Some((stops_key, spektrafilm_core::tone_curve::raw_stops(&raw)));
                     }
                     let ev = if reshaped {
@@ -1251,7 +1287,7 @@ impl Session {
                             + params.prep.exposure_ev as f64
                     };
                     let counts = spektrafilm_core::tone_curve::film_histogram(
-                        &self.film_stops.as_ref().unwrap().1,
+                        &self.source_cache.film_stops.as_ref().unwrap().1,
                         ev,
                         128,
                     );
@@ -1266,19 +1302,24 @@ impl Session {
                 }
                 let working = if dimensions == photo_dimensions {
                     pipeline = pipeline
-                        .with_prepared_frame(self.prepared_photo.clone())
-                        .with_film_cache(0, self.source_loads);
+                        .with_prepared_frame(self.source_cache.prepared_photo.clone())
+                        .with_film_cache(0, self.source_cache.source_loads);
                     working_source(
                         source,
-                        &mut self.scaled,
+                        &mut self.source_cache.scaled,
                         dimensions,
                         rescale_preview_input_fast,
                     )
                 } else {
                     pipeline = pipeline
-                        .with_prepared_frame(self.prepared_interactive.clone())
-                        .with_film_cache(1, self.source_loads);
-                    working_source(source, &mut self.interactive, dimensions, downsample_area)
+                        .with_prepared_frame(self.source_cache.prepared_interactive.clone())
+                        .with_film_cache(1, self.source_cache.source_loads);
+                    working_source(
+                        source,
+                        &mut self.source_cache.interactive,
+                        dimensions,
+                        downsample_area,
+                    )
                 };
                 if stage_timings {
                     eprintln!(
@@ -1301,8 +1342,11 @@ impl Session {
                         pipeline.params.io.effective_render_look(),
                         spektrafilm_core::params::RenderLook::ReferentOutputHncsTone
                     );
-                let requires_agx_output = pipeline.params.io.effective_render_look()
-                    == spektrafilm_core::params::RenderLook::Agx;
+                let requires_agx_output = matches!(
+                    pipeline.params.io.effective_render_look(),
+                    spektrafilm_core::params::RenderLook::Agx
+                        | spektrafilm_core::params::RenderLook::DarktableAgx
+                );
                 let (output, used_backend) = if requires_pre_film_cpu_stage
                     || requires_referent_output
                     || requires_agx_output
@@ -1329,9 +1373,6 @@ impl Session {
                     params.io.output_cctf_encoding,
                 );
                 let (width, height) = write_display(&output, encoding, &post, &preview_path)?;
-                if let Some(path) = &retouch_frame_path {
-                    write_rapidretouch_frame(&output, encoding, &post, path)?;
-                }
                 if stage_timings {
                     eprintln!(
                         "native display encode: {} ms",
@@ -1360,7 +1401,7 @@ impl Session {
                     "film_histogram": histogram,
                     "cached_pipeline": cached_pipeline, "pipeline_ms": pipeline_ms,
                 });
-                self.output = Some(Rendered {
+                self.source_cache.output = Some(Rendered {
                     id: request.id,
                     key: render_key,
                     response: response.clone(),
@@ -1434,46 +1475,6 @@ fn write_display(
         display_rgba_with_post(image, DISPLAY_MAX_DIM, encoding, post.as_ref());
     std::fs::write(path, bytes).context("Writing preview buffer")?;
     Ok((width, height))
-}
-
-/// Stream the developed frame to a float TIFF in sRGB for the optional
-/// RapidRetouch worker. Keep the buffer to a small strip so 45+ MP scans do
-/// not require another full-frame allocation on Intel machines.
-fn write_rapidretouch_frame(
-    image: &ImageBuf,
-    encoding: Encoding,
-    post: &PostParams,
-    path: &Path,
-) -> Result<()> {
-    use tiff::encoder::{TiffEncoder, colortype::RGB32Float};
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).context("Creating portrait retouch staging folder")?;
-    }
-    let file = std::fs::File::create(path).context("Creating portrait retouch frame")?;
-    let mut encoder = TiffEncoder::new(BufWriter::new(file))?;
-    let mut tiff = encoder.new_image::<RGB32Float>(image.width, image.height)?;
-    let row_samples = image.width as usize * 3;
-    let rows_per_strip = (1_000_000usize / (row_samples * std::mem::size_of::<f32>())).max(1);
-    tiff.rows_per_strip(rows_per_strip as u32)?;
-    let post_process = (!post.is_identity())
-        .then(|| PostProcess::new(post, encoding.encoded, encoding.space.name));
-    let mut y = 0;
-    while tiff.next_strip_sample_count() > 0 {
-        let samples = tiff.next_strip_sample_count() as usize;
-        let rows = samples / row_samples;
-        let values = rapidretouch_input_rgb32f_rows(
-            image,
-            encoding,
-            post_process.as_ref(),
-            y,
-            y + rows as u32,
-        );
-        tiff.write_strip(&values)?;
-        y += rows as u32;
-    }
-    tiff.finish()?;
-    Ok(())
 }
 
 /// A calibrated pipeline for `film` printed on `paper` (or scanned).
@@ -1553,36 +1554,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rapidretouch_frame_is_float_tiff_in_srgb_without_full_frame_byte_quantization() {
-        use tiff::decoder::{Decoder, DecodingResult};
-
-        let dir = std::env::temp_dir().join(format!("negs-retouch-frame-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("frame.tiff");
-        let source = ImageBuf::from_data(
-            3,
-            2,
-            [0.123_456, 0.25, 0.75, 0.9, 0.01, 0.5, 0.3, 0.4, 0.6, 0.7, 0.8, 0.2, 0.6, 0.1, 0.9, 0.2, 0.3, 0.4]
-                .into_iter()
-                .map(spektrafilm_math::precision::from_f32)
-                .collect(),
-        );
-        write_rapidretouch_frame(&source, Encoding::from(true), &PostParams::default(), &path)
-            .unwrap();
-
-        let file = std::fs::File::open(&path).unwrap();
-        let mut decoder = Decoder::new(std::io::BufReader::new(file)).unwrap();
-        assert_eq!(decoder.dimensions().unwrap(), (3, 2));
-        let decoded = decoder.read_image().unwrap();
-        let DecodingResult::F32(decoded) = decoded else { panic!("expected float RGB samples") };
-        assert_eq!(decoded.len(), source.data.len());
-        for (actual, expected) in decoded.iter().zip(&source.data) {
-            assert!((actual - spektrafilm_math::precision::to_f32(*expected)).abs() < 2e-6);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn display_post_keeps_hncs_settings_in_pipeline_parameters() {
         let mut params = RuntimeParams::default();
         params.post.hncs.clahe_strength = 17.0;
@@ -1607,17 +1578,20 @@ mod tests {
         spektrafilm_io::save_image(&source, &input, None).unwrap();
         let before = std::fs::read(&input).unwrap();
         let mut session = Session {
-            source_generation: 31,
-            output: Some(Rendered {
-                id: 7,
-                key: Value::Null,
-                response: Value::Null,
-                source: input.clone(),
-                film: "kodak_gold_200".into(),
-                encoding: Encoding::from(true),
-                post: PostParams::default(),
-                image: source.clone(),
-            }),
+            source_cache: SourceCache {
+                generation: 31,
+                output: Some(Rendered {
+                    id: 7,
+                    key: Value::Null,
+                    response: Value::Null,
+                    source: input.clone(),
+                    film: "kodak_gold_200".into(),
+                    encoding: Encoding::from(true),
+                    post: PostParams::default(),
+                    image: source.clone(),
+                }),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let output = dir.join("reference.png");
@@ -1644,9 +1618,9 @@ mod tests {
             ),
             (Some(true), Some(4), Some(2))
         );
-        assert!(session.source.is_none() && !session.pipelines.has_main());
-        assert_eq!(session.source_generation, 31);
-        let retained = session.output.as_ref().unwrap();
+        assert!(session.source_cache.source.is_none() && !session.pipelines.has_main());
+        assert_eq!(session.source_cache.generation, 31);
+        let retained = session.source_cache.output.as_ref().unwrap();
         assert_eq!(retained.id, 7);
         assert_eq!(retained.image.data, source.data);
         let reference = placement_reference(&output, &source).unwrap();
@@ -1888,7 +1862,7 @@ mod tests {
             "plain.rgba",
         );
         assert_ne!(with_preset, plain);
-        assert!(session.output.is_none() && !session.pipelines.has_main());
+        assert!(session.source_cache.output.is_none() && !session.pipelines.has_main());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2185,7 +2159,6 @@ mod tests {
                                     preview_path: dir.join("render.rgba"),
                                     interactive_scale: None,
                                     crop: None,
-                                    retouch_frame_path: None,
                                 },
                             },
                             &data,
@@ -2332,16 +2305,19 @@ mod tests {
         let source = ImageBuf::from_data(2, 1, vec![0.0, 0.5, 1.0, 1.0, 0.5, 0.0]);
         spektrafilm_io::save_image(&source, &input, None).unwrap();
         let mut session = Session {
-            output: Some(Rendered {
-                id: 7,
-                key: Value::Null,
-                response: Value::Null,
-                source: input.clone(),
-                film: "kodak_gold_200".into(),
-                encoding: Encoding::from(true),
-                post: PostParams::default(),
-                image: source.clone(),
-            }),
+            source_cache: SourceCache {
+                output: Some(Rendered {
+                    id: 7,
+                    key: Value::Null,
+                    response: Value::Null,
+                    source: input.clone(),
+                    film: "kodak_gold_200".into(),
+                    encoding: Encoding::from(true),
+                    post: PostParams::default(),
+                    image: source.clone(),
+                }),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let params = Box::new(RuntimeParams::default());
@@ -2362,7 +2338,7 @@ mod tests {
         assert_eq!(response["width"], 2);
         assert_eq!(response["height"], 1);
         assert_eq!(std::fs::read(preview).unwrap().len(), 8);
-        let retained = session.output.as_ref().unwrap();
+        let retained = session.source_cache.output.as_ref().unwrap();
         assert_eq!(retained.id, 7);
         assert_eq!(retained.image.data, source.data);
         let saved = dir.join("saved.png");
@@ -2462,7 +2438,6 @@ mod tests {
             preview_path: preview.clone(),
             interactive_scale: None,
             crop: None,
-            retouch_frame_path: None,
         };
         let response = session
             .handle(
@@ -2478,7 +2453,7 @@ mod tests {
             response["display_color_space"],
             DisplaySpace::Rec2020SrgbTransfer.name()
         );
-        let rendered = session.output.as_ref().unwrap();
+        let rendered = session.source_cache.output.as_ref().unwrap();
         assert_eq!(rendered.encoding, Encoding::new("Display P3", true));
         let mut clipped = rendered.image.clone();
         spektrafilm_core::pipeline::clip_to_display(&mut clipped, true);
@@ -2564,7 +2539,6 @@ mod tests {
             preview_path: preview.into(),
             interactive_scale,
             crop,
-            retouch_frame_path: None,
         }
     }
 
@@ -2598,7 +2572,6 @@ mod tests {
                 preview_path: preview.clone(),
                 interactive_scale,
                 crop: None,
-                retouch_frame_path: None,
             }
         };
         let settled = |quick_first: bool| {
@@ -2636,7 +2609,7 @@ mod tests {
                 .unwrap();
             assert_eq!(response["export_resolution"].as_bool(), Some(true));
             (
-                session.output.unwrap().image.data,
+                session.source_cache.output.unwrap().image.data,
                 std::fs::read(&preview).unwrap(),
             )
         };
@@ -2685,7 +2658,6 @@ mod tests {
                 preview_path: preview.clone(),
                 interactive_scale,
                 crop: None,
-                retouch_frame_path: None,
             }
         };
         let settled = |decode_first: bool| {
@@ -2725,7 +2697,7 @@ mod tests {
                 );
                 assert_eq!(decoded["raw"].as_bool(), Some(false));
                 assert!(
-                    session.thumbnail_source.is_none(),
+                    session.source_cache.thumbnail_source.is_none(),
                     "a decode alone shrinks nothing"
                 );
                 session
@@ -2750,7 +2722,7 @@ mod tests {
             assert_eq!(response["export_resolution"].as_bool(), Some(true));
             assert_eq!(response["raw"].as_bool(), Some(false));
             (
-                session.output.unwrap().image.data,
+                session.source_cache.output.unwrap().image.data,
                 std::fs::read(&preview).unwrap(),
                 response["film_histogram"].clone(),
             )
@@ -2811,7 +2783,14 @@ mod tests {
         );
         assert_eq!(full["export_resolution"], true);
         drop(send);
-        let image = session.output.as_ref().unwrap().image.data.as_ptr();
+        let image = session
+            .source_cache
+            .output
+            .as_ref()
+            .unwrap()
+            .image
+            .data
+            .as_ptr();
 
         // Panning the crop reuses the simulation and reports its own pixels.
         let mut send = |id, command| session.handle(Request { id, command }, &data);
@@ -2824,7 +2803,7 @@ mod tests {
         assert_eq!(reused["photo_crop_width"].as_u64(), Some(60));
         assert_eq!(reused["output_width"].as_u64(), Some(120));
         drop(send);
-        let retained = session.output.as_ref().unwrap();
+        let retained = session.source_cache.output.as_ref().unwrap();
         assert_eq!((retained.id, retained.image.data.as_ptr()), (2, image));
 
         // Zoomed past fit on a 3x enlargement, a drag frame stays inside the
@@ -2869,7 +2848,6 @@ mod tests {
                 preview_path: preview.clone(),
                 interactive_scale: None,
                 crop: None,
-                retouch_frame_path: None,
             }
         };
         assert!(
@@ -2898,8 +2876,18 @@ mod tests {
             (Some(40), Some(30))
         );
         drop(send);
-        assert_eq!(session.output.as_ref().unwrap().id, 3);
-        assert_ne!(session.output.as_ref().unwrap().image.data.as_ptr(), image);
+        assert_eq!(session.source_cache.output.as_ref().unwrap().id, 3);
+        assert_ne!(
+            session
+                .source_cache
+                .output
+                .as_ref()
+                .unwrap()
+                .image
+                .data
+                .as_ptr(),
+            image
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2968,16 +2956,19 @@ mod tests {
     #[test]
     fn stale_preview_cannot_be_saved() {
         let mut session = Session {
-            output: Some(Rendered {
-                id: 2,
-                key: Value::Null,
-                response: Value::Null,
-                source: "source.png".into(),
-                film: "kodak_gold_200".into(),
-                encoding: Encoding::from(true),
-                post: PostParams::default(),
-                image: ImageBuf::from_data(1, 1, vec![0.0; 3]),
-            }),
+            source_cache: SourceCache {
+                output: Some(Rendered {
+                    id: 2,
+                    key: Value::Null,
+                    response: Value::Null,
+                    source: "source.png".into(),
+                    film: "kodak_gold_200".into(),
+                    encoding: Encoding::from(true),
+                    post: PostParams::default(),
+                    image: ImageBuf::from_data(1, 1, vec![0.0; 3]),
+                }),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let request = Request {
@@ -3002,5 +2993,95 @@ mod tests {
                 .to_string()
                 .contains("preview changed")
         );
+    }
+
+    #[test]
+    fn changing_source_clears_source_cache_but_keeps_calibrated_pipelines() {
+        let dir = std::env::temp_dir().join(format!("negs-source-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("input.png");
+        let image = ImageBuf::from_data(2, 1, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+        spektrafilm_io::save_image(&image, &input, None).unwrap();
+
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let film = profile::load_profile_by_name(&data, "kodak_gold_200").unwrap();
+        let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+        let mut session = Session::default();
+        session
+            .pipelines
+            .get_or_build("source-independent", true, || {
+                Ok(Pipeline::new(film, paper, RuntimeParams::default()))
+            })
+            .unwrap();
+
+        let wb = spektrafilm_io::RawWhiteBalance::default();
+        let lens = spektrafilm_io::LensCorrection::default();
+        let interpretation = spektrafilm_io::InputInterpretation::default();
+        session
+            .load_source(&input, 1, wb, lens, interpretation.clone(), 1.0)
+            .unwrap();
+        let source = session.source_cache.source.as_ref().unwrap();
+        session.source_cache.scaled = Some(((1, 1), image.clone()));
+        session.source_cache.interactive = Some(((1, 1), image.clone()));
+        session.source_cache.metering = Some(image.clone());
+        session.source_cache.thumbnail_source = Some(((1, 1), image.clone()));
+        session.source_cache.thumbnail_wb_sources.push(WbSource {
+            wb,
+            colour: source.colour.clone(),
+            image: image.clone(),
+            metering: image.clone(),
+            reduced: false,
+        });
+        session.source_cache.film_stops = Some(("old source".into(), vec![[0.0; 3]]));
+        session.source_cache.output = Some(Rendered {
+            id: 7,
+            key: Value::Null,
+            response: Value::Null,
+            source: input.clone(),
+            film: "kodak_gold_200".into(),
+            encoding: Encoding::from(true),
+            post: PostParams::default(),
+            image: image.clone(),
+        });
+
+        session
+            .load_source(&input, 2, wb, lens, interpretation, 1.0)
+            .unwrap();
+
+        assert_eq!(session.source_cache.generation, 2);
+        assert_eq!(session.source_cache.source_loads, 2);
+        assert!(session.source_cache.source.is_some());
+        assert!(session.source_cache.scaled.is_none());
+        assert!(session.source_cache.interactive.is_none());
+        assert!(session.source_cache.metering.is_none());
+        assert!(session.source_cache.thumbnail_source.is_none());
+        assert!(session.source_cache.thumbnail_wb_sources.is_empty());
+        assert!(session.source_cache.film_stops.is_none());
+        assert!(session.source_cache.output.is_none());
+        assert!(session.pipelines.peek("source-independent").is_some());
+
+        let save = Request {
+            id: 8,
+            command: Command::Save {
+                render_id: 7,
+                output: dir.join("saved.png"),
+                save_options: Default::default(),
+                crop_after_post: false,
+                border: None,
+                border_options: BorderOptions::default(),
+                instagram: false,
+                crop: None,
+                rotate_cw: 0,
+                fit: None,
+            },
+        };
+        assert!(
+            session
+                .handle(save, &data)
+                .unwrap_err()
+                .to_string()
+                .contains("No preview to save")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

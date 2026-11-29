@@ -28,7 +28,7 @@ enum LightTable {
         switch border.style {
         case .solid, .keyline: return border.color.hex24
         // Instagram's extension puts the film borders on white.
-        case .film, .film35: return border.instagram ? 0xffffff : 0x000000
+        case .film, .film35: return border.instagram ? 0xFFFFFF : 0x000000
         }
     }
 
@@ -43,7 +43,9 @@ enum LightTable {
 
     static func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
         let (a0, a1, a2) = Theme.components(a), (b0, b1, b2) = Theme.components(b)
-        func byte(_ x: Double, _ y: Double) -> UInt32 { UInt32(((x + (y - x) * t) * 255).rounded()) }
+        func byte(_ x: Double, _ y: Double) -> UInt32 {
+            UInt32(((x + (y - x) * t) * 255).rounded())
+        }
         return byte(a0, b0) << 16 | byte(a1, b1) << 8 | byte(a2, b2)
     }
 }
@@ -65,5 +67,7 @@ struct LightTableGlow: View {
 }
 
 extension BorderColor {
-    var hex24: UInt32 { UInt32(red) << 16 | UInt32(green) << 8 | UInt32(blue) }
+    var hex24: UInt32 {
+        UInt32(red) << 16 | UInt32(green) << 8 | UInt32(blue)
+    }
 }

@@ -9,7 +9,8 @@ import SwiftUI
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
            let editor = firstResponder as? NSTextView, editor.isFieldEditor,
            let field = editor.delegate as? NSTextField,
-           !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
+           !field.bounds.contains(field.convert(event.locationInWindow, from: nil))
+        {
             // Commit before dispatch so the clicked control sees the typed value.
             makeFirstResponder(nil)
         }
@@ -27,9 +28,14 @@ final class EdgeSplitView: NSSplitView {
         dividerStyle = .thin
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
-    override var dividerColor: NSColor { Theme.NS.line }
+    override var dividerColor: NSColor {
+        Theme.NS.line
+    }
 }
 
 /// The editing window: the title band over the canvas and a trailing
@@ -119,7 +125,8 @@ final class EdgeSplitView: NSSplitView {
         columnsMinimum = canvasItem.minimumThickness + inspector.minimumThickness + split.splitView.dividerThickness
 
         let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered,
+                                  defer: true)
         window.title = "Negs"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -128,32 +135,39 @@ final class EdgeSplitView: NSSplitView {
         // traffic lights sit in the middle of the 38 pt band (§3).
         let toolbar = NSToolbar(identifier: "editor-title")
         toolbar.allowsUserCustomization = false
-        if #available(macOS 15, *) { toolbar.allowsDisplayModeCustomization = false }
+        if #available(macOS 15, *) {
+            toolbar.allowsDisplayModeCustomization = false
+        }
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
         window.backgroundColor = Theme.NS.bg
         window.isRestorable = false
         // Place the window before adding its content, so the first layout is at the final size.
-        if !window.setFrameUsingName("editor") { window.center() }
+        if !window.setFrameUsingName("editor") {
+            window.center()
+        }
         // A saved frame from before the minimum, or from a smaller screen,
         // grows to it.
         Self.fitMinimum(of: window, width: inspector.isCollapsed ? canvasMinimum : columnsMinimum)
         editorFrame = EditorFrame(split: split, size: window.contentRect(forFrameRect: window.frame).size,
                                   onSelectWorkspace: { [weak model] workspace in
-            guard let model else { return false }
-            if workspace == .library { model.showLibrary() }
-            else { Self.editFromCurrentWorkspace(model) }
-            return model.workspace == workspace
-        }, onExport: { [weak model] anchor in
-            guard let model else { return }
-            if model.batch != nil {
-                model.presentBatch(anchor)
-                return
-            }
-            Self.exportFromCurrentWorkspace(model)
-        }, onShowAdjustments: { [weak model] in
-            model?.showPane(.adjustments)
-        })
+                                      guard let model else { return false }
+                                      if workspace == .library {
+                                          model.showLibrary()
+                                      } else {
+                                          Self.editFromCurrentWorkspace(model)
+                                      }
+                                      return model.workspace == workspace
+                                  }, onExport: { [weak model] anchor in
+                                      guard let model else { return }
+                                      if model.batch != nil {
+                                          model.presentBatch(anchor)
+                                          return
+                                      }
+                                      Self.exportFromCurrentWorkspace(model)
+                                  }, onShowAdjustments: { [weak model] in
+                                      model?.showPane(.adjustments)
+                                  })
         window.contentViewController = editorFrame
         window.setFrameAutosaveName("editor")
         super.init(window: window)
@@ -174,11 +188,17 @@ final class EdgeSplitView: NSSplitView {
                 // Image Only without changing them.
                 guard self.model.mode == .photo, self.model.inspectorShown == item.isCollapsed else { return }
                 // Dragged open in Image Only, which ends it.
-                if !item.isCollapsed { self.model.leaveImageOnly() }
+                if !item.isCollapsed {
+                    self.model.leaveImageOnly()
+                }
                 self.model.inspectorVisible = !item.isCollapsed
             }
         }
-        appearing = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+        appearing = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.windowChangedOcclusion() }
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
@@ -186,25 +206,31 @@ final class EdgeSplitView: NSSplitView {
         }
         // A click outside the tray keeps the stock being tried (§5.1); so
         // does opening a menu, so Edit › Undo undoes the whole visit.
-        menuTracking = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.endTray(keep: true) }
-        }
+        menuTracking = NotificationCenter.default
+            .addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model.endTray(keep: true) }
+            }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.clickOutsideTray(event) }
             return event
         }
-        resigning = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.releaseHeldKeys() }
-        }
+        resigning = NotificationCenter.default
+            .addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseHeldKeys() }
+            }
         // File events on network shares get lost, so the folder is listed
         // again whenever the window comes back.
-        becomingKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.library.refreshNow() }
-        }
+        becomingKey = NotificationCenter.default
+            .addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model.library.refreshNow() }
+            }
         observe()
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
     /// Prevent window closure during data removal from restoring preferences.
     func prepareForAppDataRemoval() {
@@ -227,8 +253,8 @@ final class EdgeSplitView: NSSplitView {
     /// (§5.2). Tab and Space move and press within it; the window's other
     /// keys wait, and its menus are off (`MainMenu.validateMenuItem`).
     private func alertKeys(_ event: NSEvent) -> Bool {
-        guard event.window === window, model.alert != nil, alertPresenter?.onWindow == true else { return false }
-        guard event.type == .keyDown, !event.modifierFlags.contains(.command) else { return false }
+        guard event.window === window, model.alert != nil, alertPresenter?.onWindow == true, event.type == .keyDown,
+              !event.modifierFlags.contains(.command) else { return false }
         switch event.keyCode {
         case 36, 76: model.confirmAlert(); return true
         case 53: model.dismissAlert(); return true
@@ -247,8 +273,12 @@ final class EdgeSplitView: NSSplitView {
     /// A key let go in another window never reaches this one, so held keys
     /// end when it stops being the key window.
     func releaseHeldKeys() {
-        if originalKey != nil { originalKey = nil; model.holdOriginal(false) }
-        if turnKey != nil { turnKey = nil; model.holdUpsideDown(false) }
+        if originalKey != nil {
+            originalKey = nil; model.holdOriginal(false)
+        }
+        if turnKey != nil {
+            turnKey = nil; model.holdUpsideDown(false)
+        }
     }
 
     /// Holding \ shows the original, as in Lightroom, unless text is being
@@ -262,7 +292,9 @@ final class EdgeSplitView: NSSplitView {
         guard event.window === window, model.workspace == .editor, model.mode == .photo, event.characters == "\\",
               event.modifierFlags.isDisjoint(with: [.command, .control]),
               !(window?.firstResponder is NSText) else { return false }
-        if !event.isARepeat { originalKey = event.keyCode; model.holdOriginal(true) }
+        if !event.isARepeat {
+            originalKey = event.keyCode; model.holdOriginal(true)
+        }
         return true
     }
 
@@ -279,7 +311,9 @@ final class EdgeSplitView: NSSplitView {
               event.charactersIgnoringModifiers?.lowercased() == "t",
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               !(window?.firstResponder is NSText) else { return false }
-        if !event.isARepeat { turnKey = event.keyCode; model.holdUpsideDown(true) }
+        if !event.isARepeat {
+            turnKey = event.keyCode; model.holdUpsideDown(true)
+        }
         return true
     }
 
@@ -291,7 +325,9 @@ final class EdgeSplitView: NSSplitView {
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               !inspector.isCollapsed, !(window?.firstResponder is NSText) else { return false }
         let root = panel.view
-        if let current = window?.firstResponder as? NSView, InkKeyLoop.root(of: current) != nil { return false }
+        if let current = window?.firstResponder as? NSView, InkKeyLoop.root(of: current) != nil {
+            return false
+        }
         return InkKeyLoop.advance(in: root, from: nil, forward: !event.modifierFlags.contains(.shift))
     }
 
@@ -336,7 +372,9 @@ final class EdgeSplitView: NSSplitView {
     private func clickOutsideTray(_ event: NSEvent) {
         guard model.tray != nil, event.window === window else { return }
         for view in model.trayHitAreas.allObjects where view.window === window && !view.isHiddenOrHasHiddenAncestor {
-            if view.bounds.contains(view.convert(event.locationInWindow, from: nil)) { return }
+            if view.bounds.contains(view.convert(event.locationInWindow, from: nil)) {
+                return
+            }
         }
         model.endTray(keep: true)
     }
@@ -349,7 +387,13 @@ final class EdgeSplitView: NSSplitView {
         guard event.type == .keyDown, event.keyCode == 53, event.window === window, model.workspace == .editor,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
               model.source != nil, !model.cropping, MainMenu.takesRatingKeys(window) else { return false }
-        if model.mode == .grid { model.editCurrent() } else if model.imageOnly { model.leaveImageOnly() } else { model.showLibrary() }
+        if model.mode == .grid {
+            model.editCurrent()
+        } else if model.imageOnly {
+            model.leaveImageOnly()
+        } else {
+            model.showLibrary()
+        }
         return true
     }
 
@@ -362,7 +406,9 @@ final class EdgeSplitView: NSSplitView {
               model.workspace == .editor, model.mode == .photo, model.source != nil, !model.cropping,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               !(window?.firstResponder is NSText) else { return false }
-        if let focused = window?.firstResponder as? NSView, InkKeyLoop.root(of: focused) != nil { return false }
+        if let focused = window?.firstResponder as? NSView, InkKeyLoop.root(of: focused) != nil {
+            return false
+        }
         model.move(by: event.keyCode == 123 ? -1 : 1, extending: event.modifierFlags.contains(.shift))
         return true
     }
@@ -387,7 +433,9 @@ final class EdgeSplitView: NSSplitView {
         let grid = model.mode == .grid
         // The file name, in the grid too; "Negs" with no photograph (§3).
         let title = model.sourceItem.map { model.library.name(of: $0) } ?? "Negs"
-        if window.title != title { window.title = title }
+        if window.title != title {
+            window.title = title
+        }
         editorFrame.band.title = title
         editorFrame.band.showingLibrary = model.workspace == .library
         editorFrame.band.showsAdjustmentReopen = model.workspace == .editor && !model.inspectorShown
@@ -404,7 +452,9 @@ final class EdgeSplitView: NSSplitView {
         showSheet(grid && model.workspace != .library)
         showLibraryWorkspace(model.workspace == .library)
         let alert = model.alert
-        if alert != nil, alertPresenter == nil { alertPresenter = AlertPresenter(model: model, window: window, root: root) }
+        if alert != nil, alertPresenter == nil {
+            alertPresenter = AlertPresenter(model: model, window: window, root: root)
+        }
         alertPresenter?.show(alert)
         // The grid's sheet covers the inspector, which stays as it was under
         // it; Image Only hides it.
@@ -412,7 +462,9 @@ final class EdgeSplitView: NSSplitView {
         if inspector.isCollapsed == inspectorShown {
             // Make room before the inspector slides in, so neither column is
             // squeezed below its minimum.
-            if inspectorShown { Self.fitMinimum(of: window, width: columnsMinimum) }
+            if inspectorShown {
+                Self.fitMinimum(of: window, width: columnsMinimum)
+            }
             inspector.animator().isCollapsed = !inspectorShown
         }
     }
@@ -423,7 +475,7 @@ final class EdgeSplitView: NSSplitView {
         let library = model.photoLibrary
         let selected = library.gridSelection.selected.union(library.selectedPhotoURL.map { Set([$0]) } ?? [])
         guard !selected.isEmpty else { return [] }
-        return library.filteredPhotos().filter { !$0.missing && selected.contains($0.file.url) }.map { $0.file.url }
+        return library.filteredPhotos().filter { !$0.missing && selected.contains($0.file.url) }.map(\.file.url)
     }
 
     static func hasLibraryExportSelection(_ model: EditorModel) -> Bool {
@@ -445,11 +497,15 @@ final class EdgeSplitView: NSSplitView {
     static func editFromCurrentWorkspace(_ model: EditorModel) {
         if model.workspace == .library {
             let targets = libraryExportTargets(for: model)
-            if !targets.isEmpty { model.editLibrarySelection(targets); return }
+            if !targets.isEmpty {
+                model.editLibrarySelection(targets); return
+            }
             guard model.source != nil else { return }
             model.workspace = .editor
         }
-        if model.mode == .grid { model.editCurrent() }
+        if model.mode == .grid {
+            model.editCurrent()
+        }
     }
 
     private func showLibraryWorkspace(_ show: Bool) {
@@ -466,9 +522,11 @@ final class EdgeSplitView: NSSplitView {
             libraryWorkspace = host
         }
         libraryWorkspace?.isHidden = !show
-        if show, let host = libraryWorkspace { window?.makeFirstResponder(host) }
-        else if let host = libraryWorkspace, let responder = window?.firstResponder as? NSView,
-                responder === host || responder.isDescendant(of: host) {
+        if show, let host = libraryWorkspace {
+            window?.makeFirstResponder(host)
+        } else if let host = libraryWorkspace, let responder = window?.firstResponder as? NSView,
+                  responder === host || responder.isDescendant(of: host)
+        {
             window?.makeFirstResponder(canvasView)
         }
     }
@@ -479,7 +537,7 @@ final class EdgeSplitView: NSSplitView {
     private func showSheet(_ grid: Bool) {
         guard grid != sheetShown else { return }
         sheetShown = grid
-        guard let sheet = grid ? makeSheet() : self.sheet else { model.sheetFolding = false; return }
+        guard let sheet = grid ? makeSheet() : sheet else { model.sheetFolding = false; return }
         if grid {
             sheet.flight.open()
             window?.makeFirstResponder(sheet.host)
@@ -492,7 +550,9 @@ final class EdgeSplitView: NSSplitView {
     }
 
     private func makeSheet() -> (host: NSHostingView<GridSheet>, container: SheetContainer, flight: SheetFlight) {
-        if let sheet { return sheet }
+        if let sheet {
+            return sheet
+        }
         let container = SheetContainer(frame: root.bounds)
         container.autoresizingMask = [.width, .height]
         container.wantsLayer = true
@@ -513,7 +573,9 @@ final class EdgeSplitView: NSSplitView {
     /// and comes down with it. Left showing, it was a grey bar across the
     /// top: the system draws a full-screen toolbar on its own material,
     /// whatever the window's title bar looks like.
-    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
+    func window(_: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication
+        .PresentationOptions
+    {
         proposedOptions.union(.autoHideToolbar)
     }
 
@@ -542,7 +604,9 @@ final class EdgeSplitView: NSSplitView {
     /// The batch's popover over a view: the status line's Show.
     private func showBatchPopover(below view: NSView) {
         guard let run = model.batch else { return }
-        if let batchPopover, batchPopover.isShown { return batchPopover.performClose(nil) }
+        if let batchPopover, batchPopover.isShown {
+            return batchPopover.performClose(nil)
+        }
         showBatchPopover(run) { $0.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY) }
     }
 
@@ -573,6 +637,7 @@ final class EdgeSplitView: NSSplitView {
         fill.autoresizingMask = [.width, .height]
         frame.addSubview(fill, positioned: .below, relativeTo: nil)
     }
+
     static let panelFill = NSUserInterfaceItemIdentifier("negs.popover.panel")
 
     func popoverDidClose(_ notification: Notification) {
@@ -584,18 +649,24 @@ final class EdgeSplitView: NSSplitView {
 
     // MARK: Selection
 
-    // Edit › Select All and Deselect All reach here through the responder
-    // chain only when no text field takes them first.
-    override func selectAll(_ sender: Any?) {
+    /// Edit › Select All and Deselect All reach here through the responder
+    /// chain only when no text field takes them first.
+    override func selectAll(_: Any?) {
         if model.workspace == .library {
             let library = model.photoLibrary
             library.gridSelection.selectAll(library.filteredPhotos().map(\.file.url))
             library.selectedPhotoURL = library.gridSelection.current
-        } else { model.selectAll() }
+        } else {
+            model.selectAll()
+        }
     }
-    @objc func deselectAll(_ sender: Any?) {
-        if model.workspace == .library { model.photoLibrary.gridSelection.deselectAll() }
-        else { model.deselectAll() }
+
+    @objc func deselectAll(_: Any?) {
+        if model.workspace == .library {
+            model.photoLibrary.gridSelection.deselectAll()
+        } else {
+            model.deselectAll()
+        }
     }
 
     /// The photographs are selected where they're shown: the grid, or the strip.
@@ -606,12 +677,17 @@ final class EdgeSplitView: NSSplitView {
 
     // MARK: Edits
 
-    // Edit › Copy and Paste (⌘C, ⌘V) copy and paste the photograph's edits,
-    // like Photo › Copy Edits and Paste Edits (⇧⌘C, ⇧⌘V). They reach here,
-    // the end of the responder chain, only when no text field or view takes
-    // them first, so typed text keeps its own copy and paste.
-    @objc func copy(_ sender: Any?) { model.copyEdits() }
-    @objc func paste(_ sender: Any?) { model.pasteEdits() }
+    /// Edit › Copy and Paste (⌘C, ⌘V) copy and paste the photograph's edits,
+    /// like Photo › Copy Edits and Paste Edits (⇧⌘C, ⇧⌘V). They reach here,
+    /// the end of the responder chain, only when no text field or view takes
+    /// them first, so typed text keeps its own copy and paste.
+    @objc func copy(_: Any?) {
+        model.copyEdits()
+    }
+
+    @objc func paste(_: Any?) {
+        model.pasteEdits()
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {

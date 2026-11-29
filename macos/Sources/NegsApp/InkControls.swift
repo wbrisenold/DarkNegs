@@ -17,9 +17,13 @@ import SwiftUI
         switch event.type {
         case .keyDown:
             // Tab, ⇧Tab and the arrows move focus; other keys don't.
-            if [48, 123, 124, 125, 126].contains(event.keyCode), !keyboard { keyboard = true }
+            if [48, 123, 124, 125, 126].contains(event.keyCode), !keyboard {
+                keyboard = true
+            }
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            if keyboard { keyboard = false }
+            if keyboard {
+                keyboard = false
+            }
         default: break
         }
     }
@@ -69,9 +73,11 @@ struct FocusBox: View {
         let all = targets(in: root)
         guard !all.isEmpty, let window = root.window else { return false }
         let index = view.flatMap { current in all.firstIndex { $0 === current } }
-        let next: NSView
-        if let index { next = all[(index + (forward ? 1 : all.count - 1)) % all.count] }
-        else { next = forward ? all[0] : all[all.count - 1] }
+        let next: NSView = if let index {
+            all[(index + (forward ? 1 : all.count - 1)) % all.count]
+        } else {
+            forward ? all[0] : all[all.count - 1]
+        }
         window.makeFirstResponder(next)
         next.scrollToVisible(next.bounds.insetBy(dx: 0, dy: -24))
         return true
@@ -81,11 +87,14 @@ struct FocusBox: View {
     static func root(of view: NSView) -> NSView? {
         var current: NSView? = view
         while let next = current {
-            if next.identifier == inspectorIdentifier { return next }
+            if next.identifier == inspectorIdentifier {
+                return next
+            }
             current = next.superview
         }
         return nil
     }
+
     static let inspectorIdentifier = NSUserInterfaceItemIdentifier("inspector")
 }
 
@@ -96,7 +105,10 @@ final class FocusAnchorView: NSView, InkFocusTarget {
     var activate: (() -> Void)?
     var delete: (() -> Void)?
     var enabled = true
-    var takesKeyboardFocus: Bool { enabled }
+    var takesKeyboardFocus: Bool {
+        enabled
+    }
+
     private let box = CAShapeLayer()
 
     override init(frame: NSRect) {
@@ -112,26 +124,53 @@ final class FocusAnchorView: NSView, InkFocusTarget {
         focusRingType = .none
         setAccessibilityElement(false)
     }
-    required init?(coder: NSCoder) { fatalError() }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError()
+    }
 
     override func layout() {
         super.layout()
         let rect = bounds.insetBy(dx: -Theme.Size.focusOutset + 4, dy: -2)
         box.path = CGPath(roundedRect: rect, cornerWidth: Theme.Size.focusRadius, cornerHeight: Theme.Size.focusRadius, transform: nil)
     }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override var acceptsFirstResponder: Bool { enabled }
+
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
+
+    override var acceptsFirstResponder: Bool {
+        enabled
+    }
+
     /// The box only for the keyboard: a window can hand its first control the
     /// keys when it opens (a popover does), and that is no reason to draw it.
-    override func becomeFirstResponder() -> Bool { box.isHidden = !InputMode.shared.keyboard; return true }
-    override func resignFirstResponder() -> Bool { box.isHidden = true; return true }
+    override func becomeFirstResponder() -> Bool {
+        box.isHidden = !InputMode.shared.keyboard; return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        box.isHidden = true; return true
+    }
+
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 49, 36, 76: activate?()
         case 51 where delete != nil, 117 where delete != nil: delete?()
-        case 48: if let root = InkKeyLoop.root(of: self) { InkKeyLoop.advance(in: root, from: self, forward: !event.modifierFlags.contains(.shift)) }
-        case 125: if let root = InkKeyLoop.root(of: self) { InkKeyLoop.advance(in: root, from: self, forward: true) }
-        case 126: if let root = InkKeyLoop.root(of: self) { InkKeyLoop.advance(in: root, from: self, forward: false) }
+        case 48: if let root = InkKeyLoop.root(of: self) {
+                InkKeyLoop.advance(
+                    in: root,
+                    from: self,
+                    forward: !event.modifierFlags.contains(.shift)
+                )
+            }
+        case 125: if let root = InkKeyLoop.root(of: self) {
+                InkKeyLoop.advance(in: root, from: self, forward: true)
+            }
+        case 126: if let root = InkKeyLoop.root(of: self) {
+                InkKeyLoop.advance(in: root, from: self, forward: false)
+            }
         default: super.keyDown(with: event)
         }
     }
@@ -140,7 +179,10 @@ final class FocusAnchorView: NSView, InkFocusTarget {
 private struct FocusAnchor: NSViewRepresentable {
     let activate: (() -> Void)?
     var delete: (() -> Void)?
-    func makeNSView(context: Context) -> FocusAnchorView { FocusAnchorView() }
+    func makeNSView(context _: Context) -> FocusAnchorView {
+        FocusAnchorView()
+    }
+
     func updateNSView(_ view: FocusAnchorView, context: Context) {
         view.activate = activate
         view.delete = delete
@@ -222,7 +264,7 @@ struct TickRow: View {
     let title: String
     @Binding var isOn: Bool
     var changed = false
-    var help: String? = nil
+    var help: String?
     @State private var hovered = false
 
     var body: some View {
@@ -245,6 +287,7 @@ struct TickRow: View {
 /// One item of a choice's menu.
 enum ChoiceItem: Hashable {
     case option(String, tag: String)
+    case optionHelp(String, tag: String, help: String)
     /// A stock choice with hover help describing its character and common use.
     case stock(String, tag: String, help: String)
     /// A section title in the menu.
@@ -259,12 +302,15 @@ enum ChoiceItem: Hashable {
 
 struct AnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context _: Context) -> NSView {
         let view = NSView()
         anchor.view = view
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+
+    func updateNSView(_ view: NSView, context _: Context) {
+        anchor.view = view
+    }
 }
 
 /// A menu item that runs a closure.
@@ -277,8 +323,15 @@ final class ClosureMenuItem: NSMenuItem {
         state = checked ? .on : .off
         self.toolTip = toolTip
     }
-    required init(coder: NSCoder) { fatalError() }
-    @objc private func fire() { handler() }
+
+    @available(*, unavailable)
+    required init(coder _: NSCoder) {
+        fatalError()
+    }
+
+    @objc private func fire() {
+        handler()
+    }
 }
 
 /// Pops a native menu of `items` just under `view`, with a tick by `selected`.
@@ -289,10 +342,14 @@ final class ClosureMenuItem: NSMenuItem {
     menu.autoenablesItems = false
     for item in items {
         switch item {
-        case .option(let title, let tag): menu.addItem(ClosureMenuItem(title, checked: tag == selected) { choose(tag) })
-        case .stock(let title, let tag, let help): menu.addItem(ClosureMenuItem(title, checked: tag == selected, toolTip: help) { choose(tag) })
-        case .header(let title):
-            if #available(macOS 14, *) { menu.addItem(.sectionHeader(title: title)) }
+        case let .option(title, tag): menu.addItem(ClosureMenuItem(title, checked: tag == selected) { choose(tag) })
+        case let .optionHelp(title, tag, help): menu
+            .addItem(ClosureMenuItem(title, checked: tag == selected, toolTip: help) { choose(tag) })
+        case let .stock(title, tag, help): menu.addItem(ClosureMenuItem(title, checked: tag == selected, toolTip: help) { choose(tag) })
+        case let .header(title):
+            if #available(macOS 14, *) {
+                menu.addItem(.sectionHeader(title: title))
+            }
         case .divider: menu.addItem(.separator())
         }
     }
@@ -306,7 +363,7 @@ struct ChoiceRow: View {
     let items: [ChoiceItem]
     let selection: String
     var changed = false
-    var help: String? = nil
+    var help: String?
     let choose: (String) -> Void
     @State private var hovered = false
     @State private var anchor = MenuAnchor()
@@ -314,8 +371,9 @@ struct ChoiceRow: View {
     private var current: String {
         for item in items {
             switch item {
-            case .option(let title, let tag) where tag == selection: return title
-            case .stock(let title, let tag, _) where tag == selection: return title
+            case let .option(title, tag) where tag == selection: return title
+            case let .optionHelp(title, tag, _) where tag == selection: return title
+            case let .stock(title, tag, _) where tag == selection: return title
             default: continue
             }
         }
@@ -347,7 +405,9 @@ struct ChoiceRow: View {
         .accessibilityAction(.default, open)
     }
 
-    private func open() { popUpChoiceMenu(items, selected: selection, under: anchor.view, choose: choose) }
+    private func open() {
+        popUpChoiceMenu(items, selected: selection, under: anchor.view, choose: choose)
+    }
 }
 
 /// A label and a value to read, not change: "Reads *Display P3, from its profile*".
@@ -355,7 +415,7 @@ struct ReadoutRow: View {
     let title: String
     let value: String
     var italic = false
-    var help: String? = nil
+    var help: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -402,11 +462,18 @@ struct OutlinedButtonStyle: ButtonStyle {
     var prominent = false
 
     /// The word's weight: 500, or 650 on Return's button.
-    var weight: CGFloat { prominent ? 650 : 500 }
-    /// What follows Return's word, so it says which button Return presses.
-    var mark: String? { prominent ? "↩" : nil }
+    var weight: CGFloat {
+        prominent ? 650 : 500
+    }
 
-    func makeBody(configuration: Configuration) -> some View { Outlined(configuration: configuration, style: self) }
+    /// What follows Return's word, so it says which button Return presses.
+    var mark: String? {
+        prominent ? "↩" : nil
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        Outlined(configuration: configuration, style: self)
+    }
 
     private struct Outlined: View {
         let configuration: Configuration
@@ -432,7 +499,10 @@ struct OutlinedButtonStyle: ButtonStyle {
             .padding(.horizontal, 12).padding(.top, 2)
             .frame(height: 23)
             .background(Capsule().fill(ink.paper.opacity(configuration.isPressed ? 0.09 : hovered ? 0.04 : 0)))
-            .overlay(Capsule().strokeBorder(hovered || configuration.isPressed ? (prominent ? ink.label : ink.dim) : prominent ? ink.dim : ink.track, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(
+                hovered || configuration.isPressed ? (prominent ? ink.label : ink.dim) : prominent ? ink.dim : ink.track,
+                lineWidth: 1
+            ))
             .contentShape(Capsule())
             .opacity(enabled ? 1 : Theme.disabledOpacity)
             .onHover { hovered = $0 && enabled }
@@ -445,7 +515,9 @@ struct OutlinedButtonStyle: ButtonStyle {
 struct PencilButtonStyle: ButtonStyle {
     var height: CGFloat = 36
 
-    func makeBody(configuration: Configuration) -> some View { Filled(configuration: configuration, height: height) }
+    func makeBody(configuration: Configuration) -> some View {
+        Filled(configuration: configuration, height: height)
+    }
 
     private struct Filled: View {
         let configuration: Configuration
@@ -473,7 +545,7 @@ struct PencilButtonStyle: ButtonStyle {
 struct WordButton: View {
     let title: String
     var size: CGFloat = 14
-    var help: String? = nil
+    var help: String?
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
@@ -505,7 +577,9 @@ struct InkPressStyle: ButtonStyle {
 
 /// A rule between sections and modules, in `line`.
 struct InkRule: View {
-    var body: some View { Rectangle().fill(Theme.line).frame(height: 1).accessibilityHidden(true) }
+    var body: some View {
+        Rectangle().fill(Theme.line).frame(height: 1).accessibilityHidden(true)
+    }
 }
 
 /// A section of the panel: a head in small bold caps (with the dot when
@@ -514,7 +588,7 @@ struct InkSection<Content: View>: View {
     let title: String?
     var edited = false
     /// Struck through in pencil with "— skipped" after it (scanning the film).
-    var skipped: String? = nil
+    var skipped: String?
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -528,7 +602,11 @@ struct InkSection<Content: View>: View {
                     Text(title.uppercased())
                         .font(Theme.text(10, weight: 700)).tracking(0.7)
                         .foregroundStyle(skipped == nil ? (edited ? Theme.label : Theme.dim) : Theme.dim)
-                        .overlay { if skipped != nil { PencilStroke().pencil().frame(height: 5).offset(y: 1) } }
+                        .overlay {
+                            if skipped != nil {
+                                PencilStroke().pencil().frame(height: 5).offset(y: 1)
+                            }
+                        }
                     if let skipped {
                         Text("— \(skipped)").font(Theme.text(13, italic: true)).foregroundStyle(Theme.dim).padding(.leading, 10)
                     }
@@ -562,9 +640,9 @@ struct InkSection<Content: View>: View {
 /// still opens, its rows faded and unusable (§4.9).
 struct InkModule<Content: View>: View {
     let title: String
-    var help: String? = nil
+    var help: String?
     /// The module's on/off switch, if it has one.
-    var enabled: Binding<Bool>? = nil
+    var enabled: Binding<Bool>?
     let summary: String?
     var edited = false
     /// Scanning the film skips it: struck through, its body hidden.
@@ -581,17 +659,28 @@ struct InkModule<Content: View>: View {
     @ViewBuilder let content: Content
     @State private var hovered = false
 
-    private var off: Bool { enabled.map { !$0.wrappedValue } ?? false }
+    private var off: Bool {
+        enabled.map { !$0.wrappedValue } ?? false
+    }
 
     /// What VoiceOver says for the module's name: the dot and the strike
     /// in words.
     static func spoken(_ title: String, edited: Bool, skipped: Bool) -> String {
-        [title, edited ? "edited" : nil, skipped ? "skipped while scanning the film" : nil].compactMap { $0 }.joined(separator: ", ")
+        var parts = [title]
+        if edited {
+            parts.append("edited")
+        }
+        if skipped {
+            parts.append("skipped while scanning the film")
+        }
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if ruled { InkRule() }
+            if ruled {
+                InkRule()
+            }
             HStack(spacing: 0) {
                 Text("›").font(Theme.ui(17, weight: .regular)).foregroundStyle(hovered ? Theme.label : Theme.dim)
                     .rotationEffect(.degrees(open && !skipped ? 90 : 0)).offset(x: open && !skipped ? 2 : 0)
@@ -601,16 +690,26 @@ struct InkModule<Content: View>: View {
                 Text(title)
                     .font(Theme.ui(14, weight: off || skipped ? .regular : .medium))
                     .foregroundStyle(off || skipped ? Theme.dim : Theme.paper)
-                    .overlay { if skipped { PencilStroke().pencil().frame(height: 5).offset(y: 1) } }
+                    .overlay {
+                        if skipped {
+                            PencilStroke().pencil().frame(height: 5).offset(y: 1)
+                        }
+                    }
                     .tooltip(help)
                     // The chevron's turn and the dot, in words: VoiceOver
                     // opens and closes the module from its name.
                     .accessibilityLabel(Self.spoken(title, edited: edited, skipped: skipped))
                     .accessibilityValue(skipped ? "" : open ? "Open" : "Closed")
                     .accessibilityAddTraits(skipped ? [] : .isButton)
-                    .accessibilityAction { if !skipped { open.toggle() } }
+                    .accessibilityAction {
+                        if !skipped {
+                            open.toggle()
+                        }
+                    }
                 Spacer(minLength: 8)
-                if edited { EditDot().padding(.trailing, 8) }
+                if edited {
+                    EditDot().padding(.trailing, 8)
+                }
                 if let summary, !open || skipped {
                     Text(off ? "Off" : summary)
                         .font(off ? Theme.ui(12).italic() : Theme.ui(12))
@@ -630,16 +729,31 @@ struct InkModule<Content: View>: View {
             .frame(height: Theme.Size.moduleRow)
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
-            .onTapGesture { if !skipped { open.toggle() } }
-            .inkFocus(activate: { if !skipped { open.toggle() } })
+            .onTapGesture {
+                if !skipped {
+                    open.toggle()
+                }
+            }
+            .inkFocus(activate: {
+                if !skipped {
+                    open.toggle()
+                }
+            })
             .accessibilityElement(children: .contain)
             .accessibilityLabel(title)
-            if open && !skipped {
+            if open, !skipped {
                 VStack(alignment: .leading, spacing: 0) {
                     content.inkDisabled(off)
-                    if more > 0 { MoreLine(text: "\(more) more control\(more == 1 ? "" : "s")", action: showMore) }
+                    if more > 0 {
+                        MoreLine(text: "\(more) more control\(more == 1 ? "" : "s")", action: showMore)
+                    }
                     if fewer > 0 {
-                        MoreLine(text: "Hide \(fewer) control\(fewer == 1 ? "" : "s")", ellipsis: false, help: MoreLine.hideHelp, action: showFewer)
+                        MoreLine(
+                            text: "Hide \(fewer) control\(fewer == 1 ? "" : "s")",
+                            ellipsis: false,
+                            help: MoreLine.hideHelp,
+                            action: showFewer
+                        )
                     }
                 }
                 .padding(.bottom, 4)
@@ -661,7 +775,8 @@ struct MoreLine: View {
 
     var body: some View {
         Button(action: action) {
-            Text(ellipsis ? text + "…" : text).font(Theme.ui(12, weight: .regular).italic()).foregroundStyle(hovered ? Theme.label : Theme.dim)
+            Text(ellipsis ? text + "…" : text).font(Theme.ui(12, weight: .regular).italic())
+                .foregroundStyle(hovered ? Theme.label : Theme.dim)
         }
         .buttonStyle(InkPressStyle())
         .onHover { hovered = $0 }

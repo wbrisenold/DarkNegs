@@ -1,6 +1,6 @@
 import IOSurface
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class HistogramTests: XCTestCase {
     /// A BGRA surface whose left half is black and right half is white, with
@@ -9,13 +9,13 @@ final class HistogramTests: XCTestCase {
         let surface = try XCTUnwrap(IOSurface(properties: [
             .width: width, .height: height, .bytesPerElement: 4,
             .bytesPerRow: IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4),
-            .pixelFormat: kCVPixelFormatType_32BGRA
+            .pixelFormat: kCVPixelFormatType_32BGRA,
         ]))
         surface.lock(options: [], seed: nil)
         defer { surface.unlock(options: [], seed: nil) }
         let base = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
-        for y in 0..<height {
-            for x in 0..<width {
+        for y in 0 ..< height {
+            for x in 0 ..< width {
                 let pixel = base + y * surface.bytesPerRow + x * 4
                 let (b, g, r): (UInt8, UInt8, UInt8) = x == width / 2 ? (0, 0, 200) : x < width / 2 ? (0, 0, 0) : (255, 255, 255)
                 pixel[0] = b; pixel[1] = g; pixel[2] = r; pixel[3] = 255
@@ -36,7 +36,7 @@ final class HistogramTests: XCTestCase {
     }
 
     func testSamplesLargeCropsEvenly() throws {
-        let sampled = Histogram.of(try surface(), crop: CropSettings(), maxSamples: 1500)
+        let sampled = try Histogram.of(surface(), crop: CropSettings(), maxSamples: 1500)
         let total = Double(sampled.red.reduce(0, +))
         XCTAssertLessThanOrEqual(total, 1500)
         XCTAssertEqual(Double(sampled.red[0]) / total, 0.5, accuracy: 0.05)
@@ -63,7 +63,7 @@ final class HistogramTests: XCTestCase {
     }
 
     func testWaveformPreservesHorizontalPositionAndRGBLevels() throws {
-        let scopes = ImageScopes.of(try surface(), crop: CropSettings())
+        let scopes = try ImageScopes.of(surface(), crop: CropSettings())
         let waveform = scopes.waveform
         XCTAssertEqual(waveform.width, 100)
         XCTAssertEqual(waveform.sampleCount, 6000)
@@ -91,7 +91,7 @@ final class HistogramTests: XCTestCase {
 
     func testSampleBudgetAlsoBoundsThinPanoramas() throws {
         for (width, height) in [(10000, 1), (1, 10000), (101, 61)] {
-            let scopes = ImageScopes.of(try surface(width: width, height: height), crop: CropSettings(), maxSamples: 127)
+            let scopes = try ImageScopes.of(surface(width: width, height: height), crop: CropSettings(), maxSamples: 127)
             XCTAssertLessThanOrEqual(scopes.waveform.sampleCount, 127)
             XCTAssertGreaterThan(scopes.waveform.sampleCount, 0)
             XCTAssertEqual(Int(scopes.histogram.red.reduce(0, +)), scopes.waveform.sampleCount)
@@ -107,7 +107,7 @@ final class HistogramTests: XCTestCase {
         for rotation in [1, 3, -1] {
             let waveform = ImageScopes.of(image, crop: CropSettings(), rotation: rotation).waveform
             XCTAssertEqual(waveform.width, 60)
-            for x in 0..<60 {
+            for x in 0 ..< 60 {
                 XCTAssertEqual(waveform.red[x], 50, "Every rotated column spans the original black half")
                 XCTAssertEqual(waveform.red[200 * 60 + x], 1)
                 XCTAssertEqual(waveform.red[255 * 60 + x], 49)
@@ -116,7 +116,7 @@ final class HistogramTests: XCTestCase {
     }
 
     func testEmptySamplingProducesAnEmptyScopeWithoutAnImage() throws {
-        let scopes = ImageScopes.of(try surface(), crop: CropSettings(), maxSamples: 0)
+        let scopes = try ImageScopes.of(surface(), crop: CropSettings(), maxSamples: 0)
         XCTAssertEqual(scopes.histogram.peak, 0)
         XCTAssertEqual(scopes.waveform.sampleCount, 0)
         XCTAssertNil(scopes.waveform.image)

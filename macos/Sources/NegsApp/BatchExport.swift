@@ -45,11 +45,25 @@ struct BatchOptions: Codable, Equatable, Sendable {
     var existing = BatchExisting.number
     var lowMemory = false
 
-    var outputFormat: OutputFormat { OutputFormat(rawValue: format) ?? .jpeg }
-    var exportEngine: ExportEngine { ExportEngine(rawValue: engine) ?? .reference }
-    var size: ExportSize { ExportSize(edge: ExportSize.Edge(rawValue: edge) ?? .full, pixels: pixels) }
-    var save: SaveSettings { SaveSettings(bitDepth: bitDepth, colorSpace: colorSpace, jpegQuality: jpegQuality) }
-    var fileExtension: String { outputFormat.type.preferredFilenameExtension ?? format }
+    var outputFormat: OutputFormat {
+        OutputFormat(rawValue: format) ?? .jpeg
+    }
+
+    var exportEngine: ExportEngine {
+        ExportEngine(rawValue: engine) ?? .reference
+    }
+
+    var size: ExportSize {
+        ExportSize(edge: ExportSize.Edge(rawValue: edge) ?? .full, pixels: pixels)
+    }
+
+    var save: SaveSettings {
+        SaveSettings(bitDepth: bitDepth, colorSpace: colorSpace, jpegQuality: jpegQuality)
+    }
+
+    var fileExtension: String {
+        outputFormat.type.preferredFilenameExtension ?? format
+    }
 
     /// The file name for a photograph named `name` (without its extension,
     /// a duplicate's number included) developed with `film`.
@@ -62,7 +76,9 @@ struct BatchOptions: Codable, Equatable, Sendable {
         var base = template.replacingOccurrences(of: "{name}", with: name).replacingOccurrences(of: "{film}", with: film)
         // A file name, never a path.
         base = base.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        if base.trimmingCharacters(in: .whitespaces).isEmpty || base.hasPrefix(".") { base = name + base }
+        if base.trimmingCharacters(in: .whitespaces).isEmpty || base.hasPrefix(".") {
+            base = name + base
+        }
         return base + "." + fileExtension
     }
 }
@@ -95,7 +111,9 @@ struct BatchItem: Codable, Equatable, Identifiable, Sendable {
     /// Where it was written.
     var written: URL?
 
-    var id: URL { item }
+    var id: URL {
+        item
+    }
 }
 
 /// An unfinished batch, so the next launch can resume it. Written
@@ -113,7 +131,9 @@ struct BatchJournal: Codable, Equatable, Sendable {
         : AppDataLocations.supportDirectory.appendingPathComponent("active-export.json")
 
     /// Photographs still to export.
-    var remaining: Int { items.filter { $0.status == .waiting }.count }
+    var remaining: Int {
+        items.filter { $0.status == .waiting }.count
+    }
 
     func write(to url: URL = BatchJournal.url) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -121,15 +141,21 @@ struct BatchJournal: Codable, Equatable, Sendable {
     }
 
     static func read(from url: URL = BatchJournal.url) -> BatchJournal? {
-        guard let data = try? Data(contentsOf: url), var journal = try? JSONDecoder().decode(BatchJournal.self, from: data), journal.schema == 1 else { return nil }
+        guard let data = try? Data(contentsOf: url), var journal = try? JSONDecoder().decode(BatchJournal.self, from: data),
+              journal.schema == 1 else { return nil }
         // A folder that moved is found through its bookmark.
         var stale = false
         if !FileManager.default.fileExists(atPath: journal.destination.path), let bookmark = journal.bookmark,
-           let moved = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) { journal.destination = moved }
+           let moved = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
+        {
+            journal.destination = moved
+        }
         return journal
     }
 
-    static func remove(at url: URL = BatchJournal.url) { try? FileManager.default.removeItem(at: url) }
+    static func remove(at url: URL = BatchJournal.url) {
+        try? FileManager.default.removeItem(at: url)
+    }
 }
 
 /// Names in a batch: those that two photographs would share (a RAW+JPEG
@@ -142,7 +168,9 @@ enum BatchNames {
         let url = URL(fileURLWithPath: fileName)
         let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
         var n = 2
-        while taken("\(base) \(n).\(ext)") { n += 1 }
+        while taken("\(base) \(n).\(ext)") {
+            n += 1
+        }
         return "\(base) \(n).\(ext)"
     }
 
@@ -161,7 +189,9 @@ enum BatchNames {
 /// for a reject. Nil (no packet at all) for an unrated, unrejected photo.
 enum ExportRating {
     static func value(_ summary: LibrarySummary) -> Int? {
-        if summary.flag == .reject { return -1 }
+        if summary.flag == .reject {
+            return -1
+        }
         return summary.rating > 0 ? summary.rating : nil
     }
 
@@ -179,7 +209,9 @@ enum ExportRating {
     static func embed(_ rating: Int, in file: URL) throws {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let type = CGImageSourceGetType(source) else { return }
         // ImageIO can't add XMP to a PNG without encoding it again.
-        if type as String == UTType.png.identifier { return try embedInPNG(rating, file: file) }
+        if type as String == UTType.png.identifier {
+            return try embedInPNG(rating, file: file)
+        }
         let metadata = CGImageMetadataCreateMutable()
         guard CGImageMetadataSetValueWithPath(metadata, nil, "xmp:Rating" as CFString, "\(rating)" as CFString) else { return }
         let staging = file.deletingLastPathComponent().appendingPathComponent(".negs-rating-\(UUID().uuidString).\(file.pathExtension)")
@@ -188,7 +220,8 @@ enum ExportRating {
         let options: [CFString: Any] = [kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: true]
         var error: Unmanaged<CFError>?
         guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &error) else { return }
-        guard rename(staging.path, file.path) == 0 else { throw EngineError(message: "Could not add the rating: \(String(cString: strerror(errno)))") }
+        guard rename(staging.path, file.path) == 0
+        else { throw EngineError(message: "Could not add the rating: \(String(cString: strerror(errno)))") }
     }
 
     /// The XMP packet with only the rating.
@@ -207,9 +240,9 @@ enum ExportRating {
         var chunks: [(type: Data, range: Range<Int>)] = []
         var at = 8
         while at + 12 <= data.count {
-            let length = data[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+            let length = data[at ..< at + 4].reduce(0) { $0 << 8 | Int($1) }
             guard at + 12 + length <= data.count else { return }
-            chunks.append((data[at + 4..<at + 8], at..<at + 12 + length))
+            chunks.append((data[at + 4 ..< at + 8], at ..< at + 12 + length))
             at += 12 + length
         }
         guard let image = chunks.firstIndex(where: { $0.type == Data("IDAT".utf8) }) else { return }
@@ -222,25 +255,37 @@ enum ExportRating {
         chunk += withUnsafeBytes(of: crc32(body).bigEndian) { Data($0) }
         var out = Data(signature)
         for (index, piece) in chunks.enumerated() {
-            if index == image { out += chunk }
-            let isXMP = piece.type == Data("iTXt".utf8) && data[piece.range.lowerBound + 8..<min(piece.range.upperBound, piece.range.lowerBound + 8 + keyword.count)] == keyword
-            if !isXMP { out += data[piece.range] }
+            if index == image {
+                out += chunk
+            }
+            let isXMP = piece.type == Data("iTXt".utf8) && data[piece.range.lowerBound + 8 ..< min(
+                piece.range.upperBound,
+                piece.range.lowerBound + 8 + keyword.count
+            )] == keyword
+            if !isXMP {
+                out += data[piece.range]
+            }
         }
         let staging = file.deletingLastPathComponent().appendingPathComponent(".negs-rating-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: staging) }
         try out.write(to: staging)
-        guard rename(staging.path, file.path) == 0 else { throw EngineError(message: "Could not add the rating: \(String(cString: strerror(errno)))") }
+        guard rename(staging.path, file.path) == 0
+        else { throw EngineError(message: "Could not add the rating: \(String(cString: strerror(errno)))") }
     }
 
-    private static let crcTable: [UInt32] = (0..<256).map { n -> UInt32 in
+    private static let crcTable: [UInt32] = (0 ..< 256).map { n -> UInt32 in
         var c = UInt32(n)
-        for _ in 0..<8 { c = c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+        for _ in 0 ..< 8 {
+            c = c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1
+        }
         return c
     }
 
     static func crc32(_ data: Data) -> UInt32 {
         var c: UInt32 = 0xFFFF_FFFF
-        for byte in data { c = crcTable[Int((c ^ UInt32(byte)) & 0xFF)] ^ (c >> 8) }
+        for byte in data {
+            c = crcTable[Int((c ^ UInt32(byte)) & 0xFF)] ^ (c >> 8)
+        }
         return c ^ 0xFFFF_FFFF
     }
 
@@ -277,15 +322,38 @@ enum ExportRating {
         timingEngine = journal.options.exportEngine
     }
 
-    var items: [BatchItem] { journal.items }
-    var total: Int { items.count }
+    var items: [BatchItem] {
+        journal.items
+    }
+
+    var total: Int {
+        items.count
+    }
+
     /// Exported, failed or skipped.
-    var finished: Int { items.count - journal.remaining }
-    var exported: [BatchItem] { items.filter { $0.status == .done } }
-    var failures: [BatchItem] { items.filter { $0.status == .failed } }
-    var skipped: [BatchItem] { items.filter { $0.status == .skipped } }
-    var fraction: Double { total == 0 ? 1 : Double(finished) / Double(total) }
-    var currentTitle: String? { current.flatMap { items.indices.contains($0) ? items[$0].title : nil } }
+    var finished: Int {
+        items.count - journal.remaining
+    }
+
+    var exported: [BatchItem] {
+        items.filter { $0.status == .done }
+    }
+
+    var failures: [BatchItem] {
+        items.filter { $0.status == .failed }
+    }
+
+    var skipped: [BatchItem] {
+        items.filter { $0.status == .skipped }
+    }
+
+    var fraction: Double {
+        total == 0 ? 1 : Double(finished) / Double(total)
+    }
+
+    var currentTitle: String? {
+        current.flatMap { items.indices.contains($0) ? items[$0].title : nil }
+    }
 
     func prepareTimeEstimates() {
         let engine = timingEngine
@@ -309,7 +377,9 @@ enum ExportRating {
             let megapixels = Double(size.width * size.height) / 1_000_000
             currentExpectedDuration = ExportTiming.estimate(engine: timingEngine,
                                                             raw: raw, megapixels: megapixels)
-            if let currentExpectedDuration { expectedDurationByItem[item.item] = currentExpectedDuration }
+            if let currentExpectedDuration {
+                expectedDurationByItem[item.item] = currentExpectedDuration
+            }
         }
     }
 
@@ -336,8 +406,8 @@ enum ExportRating {
 
     func progress(at date: Date) -> Double {
         guard total > 0, let current, items.indices.contains(current),
-              let expected = currentExpectedDuration, let currentStartedAt else { return fraction }
-        guard items[current].status == .waiting else { return fraction }
+              let expected = currentExpectedDuration, let currentStartedAt,
+              items[current].status == .waiting else { return fraction }
         let elapsed = max(0, date.timeIntervalSince(currentStartedAt))
         let withinImage = min(0.99, elapsed / max(expected, 0.01))
         return min(0.999, (Double(finished) + withinImage) / Double(total))
@@ -350,14 +420,21 @@ enum ExportRating {
         let exported = Double(exported.count) / Double(total)
         return (exported, max(0, fraction - exported))
     }
+
     /// Ended with something to look at: failures, or a cancel.
-    var needsAttention: Bool { !running && (!failures.isEmpty || cancelled) }
+    var needsAttention: Bool {
+        !running && (!failures.isEmpty || cancelled)
+    }
 
     /// "7 of 12", as the popover's title.
     var title: String {
-        if running { return "Exporting \(min(finished + 1, total)) of \(total)" }
+        if running {
+            return "Exporting \(min(finished + 1, total)) of \(total)"
+        }
         let exported = exported.count
-        if cancelled { return "Cancelled after \(exported) of \(total)" }
+        if cancelled {
+            return "Cancelled after \(exported) of \(total)"
+        }
         return total == 1 && exported == 1 ? "Exported 1 photograph" : "Exported \(exported) of \(total)"
     }
 
@@ -378,23 +455,35 @@ enum ExportRating {
     var changed: () -> Void = {}
     let views: [NSView]
 
-    var naming: BatchNaming { BatchNaming.allCases[max(namingPopup.indexOfSelectedItem, 0)] }
-    var custom: String { customField.stringValue }
-    var existing: BatchExisting { BatchExisting.allCases[max(existingPopup.indexOfSelectedItem, 0)] }
+    var naming: BatchNaming {
+        BatchNaming.allCases[max(namingPopup.indexOfSelectedItem, 0)]
+    }
+
+    var custom: String {
+        customField.stringValue
+    }
+
+    var existing: BatchExisting {
+        BatchExisting.allCases[max(existingPopup.indexOfSelectedItem, 0)]
+    }
 
     /// `example` names the first photograph with a naming and custom text.
     init(example: @escaping (BatchNaming, String) -> String) {
         self.example = example
         let defaults = UserDefaults.standard
         namingPopup.addItems(withTitles: BatchNaming.allCases.map(\.title))
-        namingPopup.selectItem(at: BatchNaming.allCases.firstIndex(of: defaults.string(forKey: "batchNaming").flatMap(BatchNaming.init) ?? .nameFilm) ?? 0)
+        namingPopup
+            .selectItem(at: BatchNaming.allCases
+                .firstIndex(of: defaults.string(forKey: "batchNaming").flatMap(BatchNaming.init) ?? .nameFilm) ?? 0)
         customField.stringValue = defaults.string(forKey: "batchCustomName") ?? "{name}_{film}"
         customField.placeholderString = "{name}_{film}"
         customField.toolTip = "{name} is the photograph’s name, {film} the film’s."
         customField.setAccessibilityLabel("Custom file name")
         customField.widthAnchor.constraint(equalToConstant: 180).isActive = true
         existingPopup.addItems(withTitles: BatchExisting.allCases.map(\.title))
-        existingPopup.selectItem(at: BatchExisting.allCases.firstIndex(of: defaults.string(forKey: "batchExisting").flatMap(BatchExisting.init) ?? .number) ?? 0)
+        existingPopup
+            .selectItem(at: BatchExisting.allCases
+                .firstIndex(of: defaults.string(forKey: "batchExisting").flatMap(BatchExisting.init) ?? .number) ?? 0)
         exampleLabel.textColor = .secondaryLabelColor
         exampleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         exampleLabel.lineBreakMode = .byTruncatingMiddle
@@ -415,17 +504,25 @@ enum ExportRating {
     }
 
     /// The example again, after the format changed.
-    func refresh() { sync() }
+    func refresh() {
+        sync()
+    }
 
     private func sync() {
         customField.isHidden = naming != .custom
         exampleLabel.stringValue = "For example: " + example(naming, custom)
     }
+
     @objc private func namingChanged() {
         sync(); changed()
-        if naming == .custom { customField.window?.makeFirstResponder(customField) }
+        if naming == .custom {
+            customField.window?.makeFirstResponder(customField)
+        }
     }
-    func controlTextDidChange(_ notification: Notification) { sync() }
+
+    func controlTextDidChange(_: Notification) {
+        sync()
+    }
 }
 
 /// The popover over the status line's Show, in ink (round 16, A): how far
@@ -485,7 +582,8 @@ struct BatchProgressView: View {
                         ForEach(run.failures) { item in
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.title).font(Theme.ui(12.5)).foregroundStyle(Theme.label).lineLimit(1).truncationMode(.middle)
-                                Text(item.reason ?? "Unknown error").font(Theme.text(13.5, italic: true)).foregroundStyle(Theme.dim).lineLimit(3)
+                                Text(item.reason ?? "Unknown error").font(Theme.text(13.5, italic: true)).foregroundStyle(Theme.dim)
+                                    .lineLimit(3)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityElement(children: .combine)
@@ -498,7 +596,8 @@ struct BatchProgressView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             if !run.skipped.isEmpty {
-                Text(run.skipped.count == 1 ? "1 skipped: a file of its name exists." : "\(run.skipped.count) skipped: files of their names exist.")
+                Text(run.skipped
+                    .count == 1 ? "1 skipped: a file of its name exists." : "\(run.skipped.count) skipped: files of their names exist.")
                     .font(Theme.text(13.5, italic: true)).foregroundStyle(Theme.dim)
                     .padding(.top, 8)
             }

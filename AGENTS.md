@@ -11,6 +11,26 @@
 - The Referent LogC3 LUT is third-party material. Local packaging may bundle the copy installed by the developer, but source archives and public GitHub releases must not redistribute it without permission. The app can use a bundled local copy or the user's Resolve-installed/custom LUT.
 - When creating, updating, or reporting GitHub issues, follow [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md) so completion reflects merged PRs and their target branch.
 
+## Always-on working skills
+
+- Skill provenance: Read the full `SKILL.md` before applying a skill. Follow only instructions present in that file; if it is unavailable, state that and do not claim to have used the skill.
+- For every coding task, load and follow the installed Ponytail skill at `/Users/A1990/.codex/skills/ponytail/SKILL.md` in full mode unless the user selects another intensity. Apply its minimal-solution ladder throughout investigation, implementation, and review; user-requested completeness and quality remain binding.
+- For every response, use the Caveman skill for concise, plain language when installed. The Codex-adapted source is [Radzievskyi/caveman-codex](https://github.com/Radzievskyi/caveman-codex); check configured skill directories if missing, and report the blocker rather than inventing skill rules.
+- When editing agent guidance or skills, run `cclint` on the changed files if installed (`cclint AGENTS.md` for this file). It is an optional MIT-licensed Claude Code component linter; install outside the checkout with `go install github.com/dotcommander/cclint@latest`.
+
+## Task subagent routing
+
+- Assign one fresh-context subagent to every distinct actionable user task, including research and implementation. Treat a clarification, retry, or new request about the same outcome as a follow-up: route it to that task's existing subagent with `followup_task`. Start a new subagent for each new outcome; do not carry one task's context into another.
+- Keep the parent agent responsible for scope, user updates, integration, final review, and the repository's serialized build. Because subagents share this checkout, assign only one source-writing task at a time and pass the build-serialization rule to any worker.
+- Keep each subagent assigned until its task is complete. If its thread is unavailable, start a fresh-context replacement with a concise evidence-based handoff. This routing applies within the active conversation; a new conversation starts with new subagent handles.
+
+## Repository cleanup review
+
+- `repoclean` is an optional free MIT-licensed GitHub CLI for surfacing repository housekeeping candidates: https://github.com/dotcommander/repoclean. Install with `go install github.com/dotcommander/repoclean@latest` (Go 1.25+), or build it outside this checkout.
+- Start with `repoclean --path "$PWD" --report --findings` and inspect its proposed actions with `repoclean --path "$PWD" --apply` (dry-run). Do not use `--confirm` on this repository: its generic rules can archive required scientific CSV data and active specs, rename linked docs, or untrack Linux launchers. Apply only individually verified housekeeping changes.
+- Treat `target/`, `macos/.build/`, `dist/`, fixtures, licensed assets, and user files as protected. Preserve the canonical app and build caches. `repoclean`'s Go Git reader may report incomplete repository metadata for this checkout's Git extensions; verify tracked status with Git itself before acting on findings.
+- After implementing each feature, run the full report and dry-run review above. Inspect the complete findings list, verify tracked status and feature/build dependencies for each proposed action, and apply only individually verified housekeeping changes. Record any remaining candidates and why they stay.
+
 ## Preview performance contract
 
 - Keep interactive RAW previews at or below 38% of the source dimensions. `EditorModel.rawPreviewScale(requested:)` is the single clamp: requested quality may be lower, never higher. Full-resolution export remains separate from the interactive preview path.

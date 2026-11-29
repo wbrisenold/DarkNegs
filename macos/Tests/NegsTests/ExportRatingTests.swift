@@ -1,27 +1,41 @@
 import CoreGraphics
 import ImageIO
+@testable import NegsApp
 import UniformTypeIdentifiers
 import XCTest
-@testable import NegsApp
 
 /// `xmp:Rating` goes into an export without touching its pixels.
 final class ExportRatingTests: XCTestCase {
     private func image(bits: Int) throws -> CGImage {
         let space = CGColorSpace(name: CGColorSpace.displayP3)!
         let (width, height) = (64, 48)
-        let info = bits == 16 ? CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
-        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: 0, space: space, bitmapInfo: info))
-        for y in 0..<height { for x in 0..<width {
-            context.setFillColor(CGColor(colorSpace: space, components: [CGFloat(x) / 64, CGFloat(y) / 48, CGFloat((x * y) % 97) / 97, 1])!)
-            context.fill(CGRect(x: x, y: y, width: 1, height: 1))
-        } }
+        let info = bits == 16 ? CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue : CGImageAlphaInfo
+            .noneSkipLast.rawValue
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: bits,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: info
+        ))
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                context.setFillColor(CGColor(
+                    colorSpace: space,
+                    components: [CGFloat(x) / 64, CGFloat(y) / 48, CGFloat((x * y) % 97) / 97, 1]
+                )!)
+                context.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
         return try XCTUnwrap(context.makeImage())
     }
 
     private func pixels(_ url: URL) throws -> (Data, Data?) {
         let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        return (try XCTUnwrap(image.dataProvider?.data as Data?), image.colorSpace?.copyICCData() as Data?)
+        return try (XCTUnwrap(image.dataProvider?.data as Data?), image.colorSpace?.copyICCData() as Data?)
     }
 
     func testRatingIsAddedWithoutChangingPixels() throws {
@@ -31,7 +45,7 @@ final class ExportRatingTests: XCTestCase {
         for (type, bits, ext) in [(UTType.jpeg, 8, "jpg"), (.png, 8, "png"), (.png, 16, "png"), (.tiff, 16, "tif"), (.tiff, 8, "tif")] {
             let url = dir.appendingPathComponent("\(bits)-\(UUID().uuidString).\(ext)")
             let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
-            CGImageDestinationAddImage(destination, try image(bits: bits), nil)
+            try CGImageDestinationAddImage(destination, image(bits: bits), nil)
             XCTAssertTrue(CGImageDestinationFinalize(destination))
             let before = try pixels(url)
             XCTAssertNil(ExportRating.read(url))

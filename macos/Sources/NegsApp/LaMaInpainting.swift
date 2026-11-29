@@ -59,7 +59,9 @@ enum LaMaInpainting {
     }
 
     private static func loadModel() async throws -> MLModel {
-        if let model = modelLock.withLock({ cachedModel }) { return model }
+        if let model = modelLock.withLock({ cachedModel }) {
+            return model
+        }
         let package = try await ensureModelPackage()
         let model = try await Task.detached(priority: .utility) {
             let compiled = package.deletingLastPathComponent().appendingPathComponent("LaMa.mlmodelc", isDirectory: true)
@@ -73,7 +75,9 @@ enum LaMaInpainting {
             return try MLModel(contentsOf: compiled, configuration: configuration)
         }.value
         return modelLock.withLock {
-            if let cachedModel { return cachedModel }
+            if let cachedModel {
+                return cachedModel
+            }
             cachedModel = model
             return model
         }
@@ -88,7 +92,10 @@ enum LaMaInpainting {
         let model = package.appendingPathComponent("Data/com.apple.CoreML/model.mlmodel")
         let weights = package.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
         if fm.fileExists(atPath: manifest.path), fm.fileExists(atPath: model.path),
-           try verifiedWeights(at: weights) { return package }
+           try verifiedWeights(at: weights)
+        {
+            return package
+        }
 
         try? fm.removeItem(at: package)
         try fm.createDirectory(at: weights.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -143,7 +150,7 @@ enum LaMaInpainting {
         let maskInput = try pixelBuffer(from: maskCrop, gray: true)
         let features = try MLDictionaryFeatureProvider(dictionary: [
             "image": MLFeatureValue(pixelBuffer: imageInput),
-            "mask": MLFeatureValue(pixelBuffer: maskInput)
+            "mask": MLFeatureValue(pixelBuffer: maskInput),
         ])
         let prediction = try model.prediction(from: features)
         guard let output = prediction.featureValue(for: "output")?.imageBufferValue else {
@@ -151,7 +158,8 @@ enum LaMaInpainting {
         }
 
         let filled = CIImage(cvPixelBuffer: output).transformed(
-            by: CGAffineTransform(scaleX: crop.width / CGFloat(side), y: crop.height / CGFloat(side)))
+            by: CGAffineTransform(scaleX: crop.width / CGFloat(side), y: crop.height / CGFloat(side))
+        )
         let original = CIImage(cgImage: imageCrop)
         let blur = CIFilter(name: "CIGaussianBlur")!
         blur.setValue(CIImage(cgImage: maskCrop).clampedToExtent(), forKey: kCIInputImageKey)
@@ -173,9 +181,9 @@ enum LaMaInpainting {
         guard let data = mask.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
         let bpp = max(1, mask.bitsPerPixel / 8), rowBytes = mask.bytesPerRow
         var minX = mask.width, minY = mask.height, maxX = -1, maxY = -1
-        for y in 0..<mask.height {
+        for y in 0 ..< mask.height {
             let row = bytes.advanced(by: y * rowBytes)
-            for x in 0..<mask.width where row[x * bpp] > 8 {
+            for x in 0 ..< mask.width where row[x * bpp] > 8 {
                 minX = min(minX, x); minY = min(minY, y)
                 maxX = max(maxX, x); maxY = max(maxY, y)
             }
@@ -200,7 +208,7 @@ enum LaMaInpainting {
         var buffer: CVPixelBuffer?
         let attributes: [String: Any] = [
             kCVPixelBufferCGImageCompatibilityKey as String: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
         ]
         let format = gray ? kCVPixelFormatType_OneComponent8 : kCVPixelFormatType_32BGRA
         guard CVPixelBufferCreate(nil, side, side, format, attributes as CFDictionary, &buffer) == kCVReturnSuccess,

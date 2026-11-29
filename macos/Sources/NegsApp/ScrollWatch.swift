@@ -24,7 +24,9 @@ import SwiftUI
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     /// The visible content's rect, exactly; nil until the scroll view is found.
-    var visible: CGRect? { scrollView?.contentView.bounds }
+    var visible: CGRect? {
+        scrollView?.contentView.bounds
+    }
 
     func attach(_ scrollView: NSScrollView?) {
         guard scrollView !== self.scrollView else { return }
@@ -34,20 +36,24 @@ import SwiftUI
         guard let scrollView else { return }
         let clip = scrollView.contentView
         clip.postsBoundsChangedNotifications = true
-        observers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.read() }
-        })
+        observers
+            .append(NotificationCenter.default
+                .addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.read() }
+                })
         // The content growing lets a scroll asked for too soon through.
         clip.postsFrameChangedNotifications = true
         scrollView.documentView?.postsFrameChangedNotifications = true
-        for view in [clip, scrollView.documentView].compactMap({ $0 }) {
-            observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let pending = self.pending else { return }
-                    self.pending = nil
-                    self.scroll(to: pending)
-                }
-            })
+        for view in [clip, scrollView.documentView].compactMap(\.self) {
+            observers
+                .append(NotificationCenter.default
+                    .addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard let self, let pending = self.pending else { return }
+                            self.pending = nil
+                            self.scroll(to: pending)
+                        }
+                    })
         }
         if let pending {
             self.pending = nil
@@ -65,7 +71,9 @@ import SwiftUI
     private func publish(_ point: CGPoint) {
         let step = Self.step
         let rounded = CGPoint(x: (point.x / step).rounded(.down) * step, y: (point.y / step).rounded(.down) * step)
-        if rounded != origin { origin = rounded }
+        if rounded != origin {
+            origin = rounded
+        }
     }
 
     /// Scrolls so `point` of the content is at the top left (the caller
@@ -78,7 +86,8 @@ import SwiftUI
         let clip = scrollView.contentView
         // Too far for the content as it's laid out now: once it has grown.
         if let document = scrollView.documentView?.frame.size,
-           point.x + clip.bounds.width > document.width + 0.5 || point.y + clip.bounds.height > document.height + 0.5 {
+           point.x + clip.bounds.width > document.width + 0.5 || point.y + clip.bounds.height > document.height + 0.5
+        {
             pending = point
         }
         guard clip.bounds.origin != point else { return }
@@ -87,8 +96,13 @@ import SwiftUI
     }
 
     /// Scrolls across only, or up and down only.
-    func scroll(x: CGFloat) { scroll(to: CGPoint(x: x, y: visible?.minY ?? pending?.y ?? 0)) }
-    func scroll(y: CGFloat) { scroll(to: CGPoint(x: visible?.minX ?? pending?.x ?? 0, y: y)) }
+    func scroll(x: CGFloat) {
+        scroll(to: CGPoint(x: x, y: visible?.minY ?? pending?.y ?? 0))
+    }
+
+    func scroll(y: CGFloat) {
+        scroll(to: CGPoint(x: visible?.minX ?? pending?.x ?? 0, y: y))
+    }
 }
 
 /// The film strip's frames laid out: each one's left edge and width, edge to
@@ -111,16 +125,20 @@ struct StripLayout: Equatable {
         width = PhotoBrowser.rowWidth(widths)
     }
 
-    var count: Int { xs.count }
+    var count: Int {
+        xs.count
+    }
 
-    func middle(of index: Int) -> CGFloat { xs[index] + widths[index] / 2 }
+    func middle(of index: Int) -> CGFloat {
+        xs[index] + widths[index] / 2
+    }
 
     /// The frames reaching into `minX...maxX`.
     func indices(from minX: CGFloat, to maxX: CGFloat) -> Range<Int> {
         // The first frame ending at or after minX, then the first starting after maxX.
         let start = partition { xs[$0] + widths[$0] >= minX }
         let end = partition { xs[$0] > maxX }
-        return start..<max(start, end)
+        return start ..< max(start, end)
     }
 
     /// The frame at `x`, or the nearest one; nil without frames.
@@ -135,7 +153,11 @@ struct StripLayout: Equatable {
         var low = 0, high = count
         while low < high {
             let middle = (low + high) / 2
-            if test(middle) { high = middle } else { low = middle + 1 }
+            if test(middle) {
+                high = middle
+            } else {
+                low = middle + 1
+            }
         }
         return low
     }
@@ -148,13 +170,17 @@ extension SheetLayout {
             var low = 0, high = rows.count
             while low < high {
                 let middle = (low + high) / 2
-                if test(rows[middle]) { high = middle } else { low = middle + 1 }
+                if test(rows[middle]) {
+                    high = middle
+                } else {
+                    low = middle + 1
+                }
             }
             return low
         }
         let first = partition { $0.y + $0.height >= minY }
         let last = partition { $0.y > maxY }
-        guard first < last else { return 0..<0 }
-        return rows[first].range.lowerBound..<rows[last - 1].range.upperBound
+        guard first < last else { return 0 ..< 0 }
+        return rows[first].range.lowerBound ..< rows[last - 1].range.upperBound
     }
 }

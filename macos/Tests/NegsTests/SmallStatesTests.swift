@@ -1,8 +1,9 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
-private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
 
 /// The small states (§4.14) and the behaviour they bring (§6.1, §6.10):
 /// folders open, and a photograph that can't be developed says so on the
@@ -16,9 +17,21 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
     }
 
     private func photo(in dir: URL, _ name: String) throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for i in 0..<(96 * 64 * 3) { bitmap.bitmapData![i] = UInt8(i % 251) }
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
+        for i in 0 ..< (96 * 64 * 3) {
+            bitmap.bitmapData![i] = UInt8(i % 251)
+        }
         let url = dir.appendingPathComponent(name)
         try bitmap.representation(using: .png, properties: [:])!.write(to: url)
         return url
@@ -26,17 +39,22 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate() && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate())
     }
 
     private func model() async throws -> EditorModel {
         let paths = EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
-                                exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+                                exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+                                data: root.appendingPathComponent("data"))
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages", "sidecars"].map { ($0, defaults.object(forKey: $0)) }
-        addTeardownBlock { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        addTeardownBlock { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         defaults.set(false, forKey: "autoPlaceNewImages")
         defaults.set(false, forKey: "sidecars")
         let model = EditorModel(sidecars: SidecarStore())
@@ -60,7 +78,11 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
         let first = try photo(in: dir, "img_2.png")
         try Data("not a photograph".utf8).write(to: dir.appendingPathComponent("a-notes.txt"))
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("a-subfolder"), withIntermediateDirectories: true)
-        XCTAssertEqual(EditorModel.firstPhotograph(in: dir)?.lastPathComponent, first.lastPathComponent, "names sort as Finder does; other files and folders don't count")
+        XCTAssertEqual(
+            EditorModel.firstPhotograph(in: dir)?.lastPathComponent,
+            first.lastPathComponent,
+            "names sort as Finder does; other files and folders don't count"
+        )
         XCTAssertNil(EditorModel.firstPhotograph(in: dir.appendingPathComponent("a-subfolder")))
     }
 
@@ -88,14 +110,19 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
     func testAPhotographThatCantBeDevelopedSaysSoWithoutAnAlert() async throws {
         let dir = try folder()
         let broken = dir.appendingPathComponent("DSC_0001.NEF")
-        try Data((0..<200_000).map { UInt8(truncatingIfNeeded: $0 &* 2_654_435_761 >> 13) }).write(to: broken)
+        try Data((0 ..< 200_000).map { UInt8(truncatingIfNeeded: $0 &* 2_654_435_761 >> 13) }).write(to: broken)
         let good = try photo(in: dir, "good.png")
         let model = try await model()
         model.open(broken)
         try await waitUntil { model.renderFailed }
         XCTAssertNil(model.error, "said on the canvas, not in an alert")
         XCTAssertFalse(model.developFailure?.isEmpty ?? true, "with the app's reason")
-        XCTAssertNil(DevelopTagTitle.title(source: true, failed: model.renderFailed, developed: model.image != nil, slow: model.showsActivity))
+        XCTAssertNil(DevelopTagTitle.title(
+            source: true,
+            failed: model.renderFailed,
+            developed: model.image != nil,
+            slow: model.showsActivity
+        ))
 
         // Try Again develops it again, and it fails again the same way.
         model.retryDevelop()

@@ -491,12 +491,11 @@ mod parity_tests {
             ),
         ];
         for (i, want) in expect {
-            for c in 0..3 {
-                let got = morphed[i][c];
+            for (c, (&got, expected)) in morphed[i].iter().zip(want).enumerate() {
                 assert!(
-                    (got - want[c]).abs() <= 1e-9 + 1e-9 * want[c].abs(),
+                    (got - expected).abs() <= 1e-9 + 1e-9 * expected.abs(),
                     "row {i} ch {c}: {got} vs {}",
-                    want[c]
+                    expected
                 );
             }
         }
@@ -520,13 +519,13 @@ mod parity_tests {
 
         // Direct evaluation of the unmorphed model.
         for (i, &x) in log_exposure.iter().enumerate() {
-            for c in 0..3 {
+            for (c, &morphed_value) in morphed[i].iter().enumerate() {
                 let mut d = 0.0;
                 for l in 0..model.n_layers() {
                     let z = (x - model.centers[c][l]) / model.sigmas[c][l];
                     d += model.amplitudes[c][l] * norm_cdf(signed_z(z, positive));
                 }
-                assert!((morphed[i][c] - d).abs() < 1e-15, "row {i} ch {c}");
+                assert!((morphed_value - d).abs() < 1e-15, "row {i} ch {c}");
             }
         }
     }

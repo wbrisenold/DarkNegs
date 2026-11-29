@@ -793,7 +793,7 @@ mod tests {
             |path: &str, prefix: &str| path == prefix || path.starts_with(&format!("{prefix}."));
         for (path, _) in negs {
             let homes = [
-                mapped.iter().any(|m| *m == path),
+                mapped.contains(&path),
                 KEPT.iter().any(|k| under(&path, k)),
                 NEGS_DEFAULTS.iter().any(|d| under(&path, d)),
             ];

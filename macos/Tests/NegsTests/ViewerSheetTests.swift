@@ -1,6 +1,6 @@
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 final class ViewerSheetTests: XCTestCase {
     /// Darkroom is today's sheet: the canvas draws with `Theme`'s tokens, to the byte.
@@ -17,12 +17,12 @@ final class ViewerSheetTests: XCTestCase {
     /// The inks design/proposals/r27-sheets.html shows (its `inksFor`).
     func testInksMatchTheProposal() {
         let expected: [ViewerSheet: (light: Bool, inks: [UInt32])] = [
-            .black: (true, [0xebe4d6, 0xb9b0a1, 0x8c8578, 0x424039, 0x25241f, 0xffd23f]),
-            .charcoal: (true, [0xffffff, 0xd0c7b8, 0xa09a8b, 0x55524a, 0x3b3934, 0xffd23f]),
-            .grey22: (true, [0xffffff, 0xd5cdbd, 0xaaa294, 0x636058, 0x4b4944, 0xffd23f]),
-            .middleGrey: (false, [0x000000, 0x0b0601, 0x0b0601, 0x605c55, 0x6e6b67, 0xffd23f]),
-            .lightGrey: (false, [0x000000, 0x342d21, 0x4c463a, 0x88847d, 0xa19e99, 0xbb2214]),
-            .paper: (false, [0x0f0a03, 0x3e382b, 0x615a4d, 0xaba79f, 0xcfccc6, 0xc83122]),
+            .black: (true, [0xEBE4D6, 0xB9B0A1, 0x8C8578, 0x424039, 0x25241F, 0xFFD23F]),
+            .charcoal: (true, [0xFFFFFF, 0xD0C7B8, 0xA09A8B, 0x55524A, 0x3B3934, 0xFFD23F]),
+            .grey22: (true, [0xFFFFFF, 0xD5CDBD, 0xAAA294, 0x636058, 0x4B4944, 0xFFD23F]),
+            .middleGrey: (false, [0x000000, 0x0B0601, 0x0B0601, 0x605C55, 0x6E6B67, 0xFFD23F]),
+            .lightGrey: (false, [0x000000, 0x342D21, 0x4C463A, 0x88847D, 0xA19E99, 0xBB2214]),
+            .paper: (false, [0x0F0A03, 0x3E382B, 0x615A4D, 0xABA79F, 0xCFCCC6, 0xC83122]),
         ]
         for (sheet, want) in expected {
             let ink = sheet.ink.hex
@@ -49,14 +49,16 @@ final class ViewerSheetTests: XCTestCase {
     }
 
     func testStoredChoiceRoundTrips() {
-        for sheet in ViewerSheet.allCases { XCTAssertEqual(ViewerSheet(rawValue: sheet.rawValue), sheet) }
+        for sheet in ViewerSheet.allCases {
+            XCTAssertEqual(ViewerSheet(rawValue: sheet.rawValue), sheet)
+        }
         XCTAssertEqual(Set(ViewerSheet.allCases.map(\.title)).count, ViewerSheet.allCases.count)
     }
 
     func testOKLCHLightness() {
         XCTAssertEqual(OKLCH.lightness(0x000000), 0, accuracy: 1e-6)
-        XCTAssertEqual(OKLCH.lightness(0xffffff), 1, accuracy: 1e-4)
-        XCTAssertEqual(OKLCH.color(lightness: 1, chroma: 0, hue: 0), 0xffffff)
+        XCTAssertEqual(OKLCH.lightness(0xFFFFFF), 1, accuracy: 1e-4)
+        XCTAssertEqual(OKLCH.color(lightness: 1, chroma: 0, hue: 0), 0xFFFFFF)
         XCTAssertEqual(OKLCH.color(lightness: 0, chroma: 0.1, hue: 85), 0x000000)
     }
 }

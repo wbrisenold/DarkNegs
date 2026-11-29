@@ -22,9 +22,14 @@ import SwiftUI
     }
 
     /// The app's undo names for a stock change.
-    var action: String { paper ? "Change Paper" : "Change Film" }
+    var action: String {
+        paper ? "Change Paper" : "Change Film"
+    }
+
     /// The stock the tray opened on.
-    var beforeID: String { paper ? before.paper : before.film }
+    var beforeID: String {
+        paper ? before.paper : before.film
+    }
 }
 
 /// The tray's order, sizes and words, kept apart from the views so they can
@@ -38,7 +43,10 @@ import SwiftUI
     static let inset: CGFloat = 8
     static let favouritesTitle = "Favourites"
     /// The star's tooltip, and what VoiceOver hears, in the heading's spelling.
-    static func starHelp(favourite: Bool) -> String { favourite ? "Remove from favourites" : "Add to favourites" }
+    static func starHelp(favourite: Bool) -> String {
+        favourite ? "Remove from favourites" : "Add to favourites"
+    }
+
     static func starLabel(_ name: String, favourite: Bool) -> String {
         favourite ? "Remove \(name) from favourites" : "Add \(name) to favourites"
     }
@@ -47,7 +55,9 @@ import SwiftUI
         let title: String
         let stocks: [Stock]
         let favorites: Bool
-        var id: String { title }
+        var id: String {
+            title
+        }
     }
 
     /// The groups as shown: the favourites first under their own title
@@ -77,12 +87,15 @@ import SwiftUI
     /// tries another stock.
     static func step(from current: String, inFavourites: Bool, by offset: Int, in places: [Place]) -> Place? {
         guard !places.isEmpty else { return nil }
-        guard var index = places.firstIndex(of: Place(stock: current, favourite: inFavourites)) ?? places.firstIndex(where: { $0.stock == current })
+        guard var index = places.firstIndex(of: Place(stock: current, favourite: inFavourites)) ?? places
+            .firstIndex(where: { $0.stock == current })
         else { return places.first }
         let direction = offset < 0 ? -1 : 1
-        for _ in 0..<abs(offset) {
+        for _ in 0 ..< abs(offset) {
             var next = index + direction
-            while places.indices.contains(next), places[next].stock == places[index].stock { next += direction }
+            while places.indices.contains(next), places[next].stock == places[index].stock {
+                next += direction
+            }
             guard places.indices.contains(next) else { break }
             index = next
         }
@@ -94,6 +107,7 @@ import SwiftUI
         let tiles: CGFloat = count * tile + max(count - 1, 0) * tileGap
         return title + titleGap + tiles
     }
+
     /// Where each section starts in the row.
     static func starts(_ sections: [Section]) -> [CGFloat] {
         var x = inset, starts: [CGFloat] = []
@@ -103,36 +117,46 @@ import SwiftUI
         }
         return starts
     }
+
     /// The row's whole width.
     static func contentWidth(_ sections: [Section]) -> CGFloat {
         sections.reduce(2 * inset) { $0 + width(of: $1) } + CGFloat(max(sections.count - 1, 0)) * groupGap
     }
+
     /// The left edge of `stock`'s tile in `section`.
     static func tileX(_ stock: String, in section: Int, of sections: [Section]) -> CGFloat? {
-        guard sections.indices.contains(section), let index = sections[section].stocks.firstIndex(where: { $0.id == stock }) else { return nil }
+        guard sections.indices.contains(section),
+              let index = sections[section].stocks.firstIndex(where: { $0.id == stock }) else { return nil }
         return starts(sections)[section] + title + titleGap + CGFloat(index) * (tile + tileGap)
     }
+
     /// The section a stock's tile is shown in: with `favoritesFirst` (as the
     /// tray opens, or once stepped or clicked to among the favourites) the
     /// favourites' copy of a favourite, else its group.
     static func section(of stock: String, in sections: [Section], favoritesFirst: Bool = true) -> Int? {
         let has = { (section: Section) in section.stocks.contains { $0.id == stock } }
-        if favoritesFirst, let index = sections.firstIndex(where: { $0.favorites && has($0) }) { return index }
+        if favoritesFirst, let index = sections.firstIndex(where: { $0.favorites && has($0) }) {
+            return index
+        }
         return sections.firstIndex { !$0.favorites && has($0) }
     }
+
     /// The group in view, underlined in the foot: the last one starting
     /// within 40 pt of the row's left edge.
     static func current(scrolledTo x: CGFloat, starts: [CGFloat]) -> Int {
         starts.lastIndex { $0 <= x + 40 } ?? 0
     }
+
     /// The scroll offset that centres a tile at `tileX` in a row `visible` wide.
     static func centring(_ tileX: CGFloat, visible: CGFloat, content: CGFloat) -> CGFloat {
         clamp(tileX - (visible - tile) / 2, visible: visible, content: content)
     }
+
     /// The scroll offset that puts a group 30 pt in from the left, as the foot's index jumps.
     static func jump(to start: CGFloat, visible: CGFloat, content: CGFloat) -> CGFloat {
         clamp(start - 30, visible: visible, content: content)
     }
+
     static func clamp(_ x: CGFloat, visible: CGFloat, content: CGFloat) -> CGFloat {
         min(max(x, 0), max(content - visible, 0))
     }
@@ -142,10 +166,12 @@ import SwiftUI
         guard let before else { return "click to try · ← → to step" }
         return "return keeps · esc goes back to \(before)"
     }
+
     /// While searching the index gives way to the count.
     static func matches(_ count: Int) -> String {
         count == 0 ? "" : "\(count) \(count == 1 ? "match" : "matches") · return tries the first"
     }
+
     static func noMatch(_ query: String, paper: Bool) -> String {
         "No \(paper ? "papers" : "films") match “\(query.trimmingCharacters(in: .whitespaces))”"
     }
@@ -213,8 +239,14 @@ struct StockTray: View {
         }
         view.reflectScrolledClipView(clip)
     }
-    var offset: CGFloat { view?.contentView.bounds.origin.x ?? 0 }
-    var visible: CGFloat { view?.contentView.bounds.width ?? 0 }
+
+    var offset: CGFloat {
+        view?.contentView.bounds.origin.x ?? 0
+    }
+
+    var visible: CGFloat {
+        view?.contentView.bounds.width ?? 0
+    }
 }
 
 /// The tiles in an AppKit scroll view, so a vertical wheel scrolls them
@@ -255,7 +287,9 @@ private struct TrayRow: NSViewRepresentable {
         context.coordinator.update(self)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     @MainActor final class Coordinator: NSObject {
         private var row: TrayRow?
@@ -264,11 +298,17 @@ private struct TrayRow: NSViewRepresentable {
         private var observer: NSObjectProtocol?
 
         func observe(_ clip: NSClipView) {
-            observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.follow() }
+            observer = NotificationCenter.default
+                .addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.follow() }
+                }
+        }
+
+        deinit {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
             }
         }
-        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
         func update(_ row: TrayRow) {
             self.row = row
@@ -277,8 +317,11 @@ private struct TrayRow: NSViewRepresentable {
             guard let stock, let query else { return }
             if query != row.visit.query {
                 // Each search starts at the first match; clearing it goes back to the stock.
-                if row.visit.query.isEmpty { DispatchQueue.main.async { self.reveal(centring: true, animated: false) } }
-                else { row.scroll.scroll(to: 0, animated: false) }
+                if row.visit.query.isEmpty {
+                    DispatchQueue.main.async { self.reveal(centring: true, animated: false) }
+                } else {
+                    row.scroll.scroll(to: 0, animated: false)
+                }
             } else if stock != current {
                 // Stepped to (or tried from the search's first match): shown if out of view.
                 DispatchQueue.main.async { self.reveal(centring: false, animated: true) }
@@ -294,14 +337,18 @@ private struct TrayRow: NSViewRepresentable {
             let content = StockTrayRules.contentWidth(sections), visible = scroll.visible
             guard let section = StockTrayRules.section(of: current, in: sections, favoritesFirst: row.visit.inFavourites),
                   let x = StockTrayRules.tileX(current, in: section, of: sections) else { return }
-            if !centring, x >= scroll.offset, x + StockTrayRules.tile <= scroll.offset + visible { return }
+            if !centring, x >= scroll.offset, x + StockTrayRules.tile <= scroll.offset + visible {
+                return
+            }
             scroll.scroll(to: StockTrayRules.centring(x, visible: visible, content: content), animated: animated)
         }
 
         private func follow() {
             guard let row else { return }
             let group = StockTrayRules.current(scrolledTo: row.scroll.offset, starts: StockTrayRules.starts(row.sections))
-            if row.scroll.group != group { row.scroll.group = group }
+            if row.scroll.group != group {
+                row.scroll.group = group
+            }
         }
     }
 }
@@ -343,10 +390,15 @@ struct TrayTiles: View {
                     HStack(alignment: .top, spacing: StockTrayRules.tileGap) {
                         ForEach(section.stocks) { stock in
                             if let tile = previews.tile(stock.id, paper: paper) {
-                                TrayTile(stock: stock, tile: tile, selected: stock.id == current, before: tried && stock.id == visit.beforeID,
-                                         favorite: previews.isFavorite(stock.id, paper: paper),
-                                         toggleFavorite: { previews.toggleFavorite(stock.id, paper: paper) },
-                                         choose: { visit.inFavourites = section.favorites; model.tryStock(stock.id) })
+                                TrayTile(
+                                    stock: stock,
+                                    tile: tile,
+                                    selected: stock.id == current,
+                                    before: tried && stock.id == visit.beforeID,
+                                    favorite: previews.isFavorite(stock.id, paper: paper),
+                                    toggleFavorite: { previews.toggleFavorite(stock.id, paper: paper) },
+                                    choose: { visit.inFavourites = section.favorites; model.tryStock(stock.id) }
+                                )
                             }
                         }
                     }
@@ -363,7 +415,11 @@ struct TrayTiles: View {
     }
 
     private func setShown(_ shown: Bool) {
-        if visit.paper { model.previews.paperShown = shown } else { model.previews.filmShown = shown }
+        if visit.paper {
+            model.previews.paperShown = shown
+        } else {
+            model.previews.filmShown = shown
+        }
         model.pumpPreviews()
     }
 }
@@ -460,7 +516,11 @@ struct StarShape: Shape {
         var path = Path()
         for (index, point) in points.enumerated() {
             let p = CGPoint(x: rect.minX + (point.0 - 2.6) * scale, y: rect.minY + (point.1 - 2.6) * scale)
-            if index == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            if index == 0 {
+                path.move(to: p)
+            } else {
+                path.addLine(to: p)
+            }
         }
         path.closeSubpath()
         return path
@@ -533,11 +593,18 @@ private struct TrayFoot: View {
     /// Return in Search tries the first match; with nothing typed it keeps.
     private func submit() {
         guard !visit.query.trimmingCharacters(in: .whitespaces).isEmpty else { return model.endTray(keep: true) }
-        if let first = StockGroup.matching(visit.query, in: model.filmGroups).first?.stocks.first { model.tryStock(first.id) }
+        if let first = StockGroup.matching(visit.query, in: model.filmGroups).first?.stocks.first {
+            model.tryStock(first.id)
+        }
     }
+
     /// Esc in Search clears it; in an empty Search it goes back, as anywhere in the tray.
     private func cancel() {
-        if visit.query.isEmpty { model.endTray(keep: false) } else { visit.query = "" }
+        if visit.query.isEmpty {
+            model.endTray(keep: false)
+        } else {
+            visit.query = ""
+        }
     }
 }
 
@@ -554,7 +621,9 @@ private struct IndexWord: View {
                 .foregroundStyle(selected ? Theme.paper : hovering ? Theme.label : Theme.dim)
                 .padding(.bottom, 3)
                 .overlay(alignment: .bottom) {
-                    if selected { PencilStroke().pencil().frame(height: 5).allowsHitTesting(false) }
+                    if selected {
+                        PencilStroke().pencil().frame(height: 5).allowsHitTesting(false)
+                    }
                 }
         }
         .buttonStyle(.plain)
@@ -583,7 +652,10 @@ private struct TraySearchField: NSViewRepresentable {
         let font = Theme.textFont(13.5, italic: true) as NSFont
         field.font = font
         field.textColor = Theme.NS.paper
-        field.placeholderAttributedString = NSAttributedString(string: "Search films", attributes: [.font: font, .foregroundColor: Theme.NS.dim])
+        field.placeholderAttributedString = NSAttributedString(
+            string: "Search films",
+            attributes: [.font: font, .foregroundColor: Theme.NS.dim]
+        )
         field.setAccessibilityLabel("Search films")
         field.delegate = context.coordinator
         field.stringValue = visit.query
@@ -592,26 +664,40 @@ private struct TraySearchField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        if field.stringValue != visit.query { field.stringValue = visit.query }
+        if field.stringValue != visit.query {
+            field.stringValue = visit.query
+        }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
 
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: TraySearchField
-        init(_ parent: TraySearchField) { self.parent = parent }
+        init(_ parent: TraySearchField) {
+            self.parent = parent
+        }
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            if parent.visit.query != field.stringValue { parent.visit.query = field.stringValue }
+            if parent.visit.query != field.stringValue {
+                parent.visit.query = field.stringValue
+            }
         }
+
         func controlTextDidBeginEditing(_ notification: Notification) {
-            if let editor = (notification.object as? NSTextField)?.currentEditor() as? NSTextView { InkTextField.style(editor) }
+            if let editor = (notification.object as? NSTextField)?.currentEditor() as? NSTextView {
+                InkTextField.style(editor)
+            }
             parent.editing = true
         }
-        func controlTextDidEndEditing(_ notification: Notification) { parent.editing = false }
 
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        func controlTextDidEndEditing(_: Notification) {
+            parent.editing = false
+        }
+
+        func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)): parent.submit(); return true
             case #selector(NSResponder.cancelOperation(_:)): parent.cancel(); return true
@@ -625,10 +711,13 @@ private struct TraySearchField: NSViewRepresentable {
 /// inside doesn't close the tray (`EditorModel.trayHitAreas`).
 struct TrayHitArea: NSViewRepresentable {
     let model: EditorModel
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context _: Context) -> NSView {
         let view = NSView()
         model.trayHitAreas.add(view)
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) { model.trayHitAreas.add(view) }
+
+    func updateNSView(_ view: NSView, context _: Context) {
+        model.trayHitAreas.add(view)
+    }
 }

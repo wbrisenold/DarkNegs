@@ -1,24 +1,43 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The Presets pane as tiles (§4.12): what each tile says, the ring on the
 /// preset applied last, sorting by drag, and the delete key on a tile.
 @MainActor final class PresetPaneTests: XCTestCase {
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 500 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertTrue(condition(), "Timed out")
     }
 
     private func photo(_ name: String, in folder: URL) throws -> URL {
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 48, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 3,
-                                                    hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 48 * 3, bitsPerPixel: 24))
-        for i in 0..<(48 * 32 * 3) { bitmap.bitmapData![i] = UInt8(i % 251) }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 48,
+            pixelsHigh: 32,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 48 * 3,
+            bitsPerPixel: 24
+        ))
+        for i in 0 ..< (48 * 32 * 3) {
+            bitmap.bitmapData![i] = UInt8(i % 251)
+        }
         let url = folder.appendingPathComponent(name)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
         return url
@@ -28,7 +47,11 @@ import XCTest
     /// the film is scanned, in the label's words.
     func testWhatATileSays() {
         let film = Stock(.object(["id": .string("kodak_gold_200"), "name": .string("Kodak Gold 200"), "paper": .bool(false)]))
-        let paper = Stock(.object(["id": .string("kodak_portra_endura"), "name": .string("Kodak Professional Portra Endura"), "paper": .bool(true)]))
+        let paper = Stock(.object([
+            "id": .string("kodak_portra_endura"),
+            "name": .string("Kodak Professional Portra Endura"),
+            "paper": .bool(true),
+        ]))
         let printed = PresetStatus.valid(film: "kodak_gold_200", paper: "kodak_portra_endura", scan: false)
         XCTAssertEqual(PresetTileRules.film(printed, films: [film]), "Kodak Gold 200")
         XCTAssertEqual(PresetTileRules.paper(printed, papers: [paper])?.lead, "printed on")
@@ -47,7 +70,7 @@ import XCTest
 
     /// A dragged tile carries its own file, marked as the pane's, and lands
     /// on the tile it's over, gaps included.
-    func testDraggingFindsTheTileUnderThePointer() throws {
+    func testDraggingFindsTheTileUnderThePointer() {
         let file = URL(fileURLWithPath: "/tmp/Presets/Warm Portra.json")
         XCTAssertEqual(PresetsDrop.preset(in: PresetsDrop.marker(file)), file)
         XCTAssertNil(PresetsDrop.preset(in: "/tmp/Presets/Warm Portra.json"), "plain text isn't a dragged tile")
@@ -64,7 +87,12 @@ import XCTest
     /// menu's Move to Trash steps aside, as it does for a list.
     func testTheDeleteKeyOnATileIsTheTiles() throws {
         _ = NSApplication.shared
-        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = EditorWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let content = NSView(frame: window.contentLayoutRect)
         window.contentView = content
         var deleted = 0
@@ -75,8 +103,18 @@ import XCTest
 
         XCTAssertTrue(window.makeFirstResponder(tile))
         XCTAssertFalse(MainMenu.takesDeleteKey(window), "Move to Trash leaves ⌫ to the tile")
-        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                 context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51))
+        let key = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\u{7f}",
+            charactersIgnoringModifiers: "\u{7f}",
+            isARepeat: false,
+            keyCode: 51
+        ))
         tile.keyDown(with: key)
         XCTAssertEqual(deleted, 1)
 
@@ -89,7 +127,10 @@ import XCTest
     /// rename and goes with a delete.
     func testTheRingIsOnThePresetAppliedLastToThisPhotograph() async throws {
         guard FileManager.default.isExecutableFile(atPath: paths().helper.path) else { throw XCTSkip("Build the release helper first") }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("negs-preset-pane-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "negs-preset-pane-\(UUID().uuidString)",
+            isDirectory: true
+        )
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let photos = folder.appendingPathComponent("photos", isDirectory: true)

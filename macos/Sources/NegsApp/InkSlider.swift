@@ -10,17 +10,57 @@ import SwiftUI
 /// keyboard focus, ← → step it (⇧ for ten steps), ↑ ↓ and Tab move to the
 /// next control, and Return starts typing.
 final class InkSliderView: NSView, InkFocusTarget {
-    var range: ClosedRange<Double> = 0...1 { didSet { if range != oldValue { needsLayout = true } } }
+    var range: ClosedRange<Double> = 0 ... 1 {
+        didSet {
+            if range != oldValue {
+                needsLayout = true
+            }
+        }
+    }
+
     var step = 0.01
-    var neutral = 0.0 { didSet { if neutral != oldValue { needsLayout = true } } }
+    var neutral = 0.0 {
+        didSet {
+            if neutral != oldValue {
+                needsLayout = true
+            }
+        }
+    }
+
     /// The tick at the neutral value; a slider without a default has none.
-    var showsNeutral = true { didSet { tick.isHidden = !showsNeutral } }
+    var showsNeutral = true {
+        didSet { tick.isHidden = !showsNeutral }
+    }
+
     /// The model's value, which the knob shows (snapped by the model).
-    var value = 0.0 { didSet { if value != oldValue { needsLayout = true } } }
-    var changed = false { didSet { if changed != oldValue { restyle() } } }
+    var value = 0.0 {
+        didSet {
+            if value != oldValue {
+                needsLayout = true
+            }
+        }
+    }
+
+    var changed = false {
+        didSet {
+            if changed != oldValue {
+                restyle()
+            }
+        }
+    }
+
     /// The row is pointed at: the knob turns `paper` and grows.
-    var rowHovered = false { didSet { if rowHovered != oldValue { restyle() } } }
-    var title = "" { didSet { setAccessibilityLabel(title) } }
+    var rowHovered = false {
+        didSet {
+            if rowHovered != oldValue {
+                restyle()
+            }
+        }
+    }
+
+    var title = "" {
+        didSet { setAccessibilityLabel(title) }
+    }
 
     var onChange: (Double) -> Void = { _ in }
     var onEditing: (Bool) -> Void = { _ in }
@@ -31,10 +71,15 @@ final class InkSliderView: NSView, InkFocusTarget {
     /// Return with keyboard focus: type a value.
     var onType: () -> Void = {}
     var enabled = true
-    var takesKeyboardFocus: Bool { enabled }
+    var takesKeyboardFocus: Bool {
+        enabled
+    }
 
     private let track = CALayer(), tick = CALayer(), fill = CALayer(), knob = CAShapeLayer(), focus = CAShapeLayer()
-    private var dragging = false { didSet { restyle() } }
+    private var dragging = false {
+        didSet { restyle() }
+    }
+
     private static let knobSize: CGFloat = 9
     private static let inset: CGFloat = 5
 
@@ -43,39 +88,66 @@ final class InkSliderView: NSView, InkFocusTarget {
         wantsLayer = true
         layer?.masksToBounds = false
         focusRingType = .none
-        for sublayer in [track, tick, fill, knob, focus] { layer?.addSublayer(sublayer) }
+        for sublayer in [track, tick, fill, knob, focus] {
+            layer?.addSublayer(sublayer)
+        }
         track.backgroundColor = Theme.NS.track.cgColor
         tick.backgroundColor = Theme.NS.dim.cgColor
         fill.backgroundColor = Theme.NS.accent.cgColor
         knob.lineWidth = 1.5
-        knob.path = CGPath(ellipseIn: CGRect(x: -Self.knobSize / 2, y: -Self.knobSize / 2, width: Self.knobSize, height: Self.knobSize), transform: nil)
+        knob.path = CGPath(
+            ellipseIn: CGRect(x: -Self.knobSize / 2, y: -Self.knobSize / 2, width: Self.knobSize, height: Self.knobSize),
+            transform: nil
+        )
         focus.fillColor = nil
         focus.strokeColor = Theme.NS.paper.cgColor
         focus.lineWidth = Theme.Size.focusLine
         focus.isHidden = true
-        for sublayer in [track, tick, fill, knob, focus] { sublayer.actions = Self.noAnimation }
+        for sublayer in [track, tick, fill, knob, focus] {
+            sublayer.actions = Self.noAnimation
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
         restyle()
     }
-    required init?(coder: NSCoder) { fatalError() }
 
-    private static let noAnimation: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "transform": NSNull(),
-                                                          "backgroundColor": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull(), "path": NSNull()]
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError()
+    }
 
-    override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Theme.Size.row) }
+    private static let noAnimation: [String: CAAction] = [
+        "position": NSNull(),
+        "bounds": NSNull(),
+        "frame": NSNull(),
+        "transform": NSNull(),
+        "backgroundColor": NSNull(),
+        "fillColor": NSNull(),
+        "strokeColor": NSNull(),
+        "hidden": NSNull(),
+        "path": NSNull(),
+    ]
+
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: Theme.Size.row)
+    }
 
     // MARK: Geometry
 
     private var trackRect: CGRect {
         CGRect(x: Self.inset, y: (bounds.height / 2).rounded(.down), width: max(bounds.width - Self.inset * 2, 1), height: 1)
     }
+
     private func x(for value: Double) -> CGFloat {
         let span = range.upperBound - range.lowerBound
         let t = span > 0 ? (min(max(value, range.lowerBound), range.upperBound) - range.lowerBound) / span : 0
         return trackRect.minX + CGFloat(t) * trackRect.width
     }
+
     private func value(at x: CGFloat) -> Double {
         let t = Double((x - trackRect.minX) / trackRect.width)
         return range.lowerBound + min(max(t, 0), 1) * (range.upperBound - range.lowerBound)
@@ -103,13 +175,17 @@ final class InkSliderView: NSView, InkFocusTarget {
         fill.isHidden = !changed
         updateFocus()
     }
+
     private func updateFocus() {
         focus.isHidden = !(window?.firstResponder === self && InputMode.shared.keyboard)
     }
 
     // MARK: Mouse
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        true
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
         if event.clickCount == 2 {
@@ -124,11 +200,13 @@ final class InkSliderView: NSView, InkFocusTarget {
         onEditing(true)
         onChange(value(at: convert(event.locationInWindow, from: nil).x))
     }
+
     override func mouseDragged(with event: NSEvent) {
         guard dragging else { return }
         onChange(value(at: convert(event.locationInWindow, from: nil).x))
     }
-    override func mouseUp(with event: NSEvent) {
+
+    override func mouseUp(with _: NSEvent) {
         guard dragging else { return }
         dragging = false
         onEditing(false)
@@ -136,20 +214,41 @@ final class InkSliderView: NSView, InkFocusTarget {
 
     // MARK: Keyboard
 
-    override var acceptsFirstResponder: Bool { enabled }
-    override var canBecomeKeyView: Bool { true }
-    override func becomeFirstResponder() -> Bool { defer { DispatchQueue.main.async { [weak self] in self?.updateFocus() } }; return true }
-    override func resignFirstResponder() -> Bool { defer { DispatchQueue.main.async { [weak self] in self?.updateFocus() } }; return true }
+    override var acceptsFirstResponder: Bool {
+        enabled
+    }
+
+    override var canBecomeKeyView: Bool {
+        true
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        defer { DispatchQueue.main.async { [weak self] in self?.updateFocus() } }; return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        defer { DispatchQueue.main.async { [weak self] in self?.updateFocus() } }; return true
+    }
+
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 123: nudge(-1, event)
         case 124: nudge(1, event)
-        case 125, 126: if let root = InkKeyLoop.root(of: self) { InkKeyLoop.advance(in: root, from: self, forward: event.keyCode == 125) }
+        case 125, 126: if let root = InkKeyLoop.root(of: self) {
+                InkKeyLoop.advance(in: root, from: self, forward: event.keyCode == 125)
+            }
         case 36, 76: onType()
-        case 48: if let root = InkKeyLoop.root(of: self) { InkKeyLoop.advance(in: root, from: self, forward: !event.modifierFlags.contains(.shift)) }
+        case 48: if let root = InkKeyLoop.root(of: self) {
+                InkKeyLoop.advance(
+                    in: root,
+                    from: self,
+                    forward: !event.modifierFlags.contains(.shift)
+                )
+            }
         default: super.keyDown(with: event)
         }
     }
+
     private func nudge(_ direction: Double, _ event: NSEvent) {
         let steps = event.modifierFlags.contains(.shift) ? 10.0 : 1.0
         onChange(value + direction * steps * step)
@@ -158,10 +257,21 @@ final class InkSliderView: NSView, InkFocusTarget {
 
     // MARK: Accessibility
 
-    override func accessibilityPerformIncrement() -> Bool { onChange(value + step); return true }
-    override func accessibilityPerformDecrement() -> Bool { onChange(value - step); return true }
-    override func accessibilityMinValue() -> Any? { range.lowerBound }
-    override func accessibilityMaxValue() -> Any? { range.upperBound }
+    override func accessibilityPerformIncrement() -> Bool {
+        onChange(value + step); return true
+    }
+
+    override func accessibilityPerformDecrement() -> Bool {
+        onChange(value - step); return true
+    }
+
+    override func accessibilityMinValue() -> Any? {
+        range.lowerBound
+    }
+
+    override func accessibilityMaxValue() -> Any? {
+        range.upperBound
+    }
 }
 
 /// SwiftUI's handle on `InkSliderView`.
@@ -176,11 +286,11 @@ struct InkSlider: NSViewRepresentable {
     let editing: (Bool) -> Void
     let reset: () -> Void
     var type: () -> Void = {}
-    var toolTip: String? = nil
+    var toolTip: String?
     var showsNeutral = true
-    var resetAfterClick: (() -> Void)? = nil
+    var resetAfterClick: (() -> Void)?
 
-    func makeNSView(context: Context) -> InkSliderView {
+    func makeNSView(context _: Context) -> InkSliderView {
         let slider = InkSliderView()
         slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
         slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -192,12 +302,16 @@ struct InkSlider: NSViewRepresentable {
         slider.range = range
         slider.step = step
         slider.neutral = min(max(neutral, range.lowerBound), range.upperBound)
-        if slider.showsNeutral != showsNeutral { slider.showsNeutral = showsNeutral }
+        if slider.showsNeutral != showsNeutral {
+            slider.showsNeutral = showsNeutral
+        }
         slider.value = value.wrappedValue
         slider.changed = changed
         slider.rowHovered = hovered
         slider.enabled = context.environment.isEnabled
-        if slider.toolTip != toolTip { slider.toolTip = toolTip }
+        if slider.toolTip != toolTip {
+            slider.toolTip = toolTip
+        }
         let value = value
         slider.onChange = { [weak slider] newValue in
             value.wrappedValue = newValue
@@ -226,39 +340,46 @@ struct LabeledSlider: View {
     let reset: () -> Void
     let editing: (Bool) -> Void
     /// The tooltip of the title and the slider.
-    var help: String? = nil
+    var help: String?
     /// A double-click on the track's reset, when it differs from `reset`.
-    var resetAfterClick: (() -> Void)? = nil
+    var resetAfterClick: (() -> Void)?
     /// Labels at the low and high ends of a directional control.
-    var endLabels: (String, String)? = nil
+    var endLabels: (String, String)?
     /// Reverses drag direction while keeping the displayed and typed value semantic.
     var reversed: Bool = false
     /// Optional track-space mapping. The displayed and typed value remain `value`;
     /// this lets a perceptually balanced slider use its own symmetric track.
-    var trackValue: Binding<Double>? = nil
-    var trackRange: ClosedRange<Double>? = nil
-    var trackStep: Double? = nil
+    var trackValue: Binding<Double>?
+    var trackRange: ClosedRange<Double>?
+    var trackStep: Double?
     /// Multiplies track travel while leaving the displayed and typed value unchanged.
     var trackScale: Double = 1
-    var trackNeutral: Double? = nil
-    var trackDefault: Double? = nil
+    var trackNeutral: Double?
+    var trackDefault: Double?
 
     @State private var typing = false
     @State private var hovered = false
     @State private var note: ClampNote?
-    private var decimals: Int { Self.decimals(step) }
-    private var format: FloatingPointFormatStyle<Double> { .number.precision(.fractionLength(0...decimals)) }
+    private var decimals: Int {
+        Self.decimals(step)
+    }
+
+    private var format: FloatingPointFormatStyle<Double> {
+        .number.precision(.fractionLength(0 ... decimals))
+    }
 
     struct ClampNote: Equatable {
         let text: String
         let serial = UUID()
     }
 
-    static func decimals(_ step: Double) -> Int { max(0, Int(-log10(step).rounded(.down))) }
+    static func decimals(_ step: Double) -> Int {
+        max(0, Int(-log10(step).rounded(.down)))
+    }
 
     /// "3 is the most; it was set to 3." for a typed number past the end.
     static func clampNote(typed: Double, range: ClosedRange<Double>, step: Double, unit: String = "") -> String? {
-        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...decimals(step)))
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0 ... decimals(step)))
         if typed > range.upperBound {
             let end = "\(range.upperBound.formatted(format))\(unit)"
             return "\(end) is the most; it was set to \(end)."
@@ -316,26 +437,30 @@ struct LabeledSlider: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var effectiveSliderRange: ClosedRange<Double> { trackRange ?? range }
+    private var effectiveSliderRange: ClosedRange<Double> {
+        trackRange ?? range
+    }
 
     private var effectiveSliderNeutral: Double {
-        if trackValue != nil { return trackNeutral ?? trackDefault ?? 0 }
+        if trackValue != nil {
+            return trackNeutral ?? trackDefault ?? 0
+        }
         return reversed ? range.lowerBound + range.upperBound - defaultValue : defaultValue
     }
 
     private var effectiveSliderValue: Binding<Double> {
-        let source: Binding<Double>
-        if let trackValue, trackScale != 1 {
-            source = Binding(get: { trackValue.wrappedValue * trackScale },
-                             set: { trackValue.wrappedValue = $0 / trackScale })
+        let source: Binding<Double> = if let trackValue, trackScale != 1 {
+            Binding(get: { trackValue.wrappedValue * trackScale },
+                    set: { trackValue.wrappedValue = $0 / trackScale })
         } else {
-            source = trackValue ?? value
+            trackValue ?? value
         }
         guard reversed else { return source }
         let sliderRange = effectiveSliderRange
         return Binding(
             get: { sliderRange.lowerBound + sliderRange.upperBound - source.wrappedValue },
-            set: { source.wrappedValue = sliderRange.lowerBound + sliderRange.upperBound - $0 })
+            set: { source.wrappedValue = sliderRange.lowerBound + sliderRange.upperBound - $0 }
+        )
     }
 
     @ViewBuilder private var valueView: some View {
@@ -343,7 +468,9 @@ struct LabeledSlider: View {
         if typing {
             ValueField(title: title, value: value, range: range, decimals: decimals) { typed in
                 typing = false
-                if let typed, let text = Self.clampNote(typed: typed, range: range, step: step, unit: unit) { note = ClampNote(text: text) }
+                if let typed, let text = Self.clampNote(typed: typed, range: range, step: step, unit: unit) {
+                    note = ClampNote(text: text)
+                }
             }
             .frame(width: Theme.Size.valueWidth, height: 20)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.paper).frame(height: 1) }
@@ -354,7 +481,7 @@ struct LabeledSlider: View {
 
     @ViewBuilder private var resetButton: some View {
         // Hidden until the value changes, and while typing.
-        if modified && !typing {
+        if modified, !typing {
             Button(action: reset) {
                 Text("↺").font(Theme.ui(12)).foregroundStyle(Theme.dim).frame(width: 18, height: 18)
             }
@@ -384,8 +511,11 @@ private struct ValueText: View {
             .fixedSize()
             .padding(.bottom, 2)
             .overlay(alignment: .bottom) {
-                if changed { PencilStroke().pencil().frame(height: 5).offset(y: 3) }
-                else if pointed { Rectangle().fill(Theme.dim).frame(height: 1) }
+                if changed {
+                    PencilStroke().pencil().frame(height: 5).offset(y: 3)
+                } else if pointed {
+                    Rectangle().fill(Theme.dim).frame(height: 1)
+                }
             }
             .contentShape(Rectangle())
             .onHover { pointed = $0 }
@@ -434,17 +564,23 @@ struct ValueField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        if field.currentEditor() == nil { field.stringValue = formatter.string(from: value as NSNumber) ?? "" }
+        if field.currentEditor() == nil {
+            field.stringValue = formatter.string(from: value as NSNumber) ?? ""
+        }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: ValueField
         private var cancelled = false
-        init(_ parent: ValueField) { self.parent = parent }
+        init(_ parent: ValueField) {
+            self.parent = parent
+        }
 
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        func control(_ control: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
             cancelled = true
             control.window?.makeFirstResponder(nil)
@@ -470,9 +606,12 @@ struct ValueField: NSViewRepresentable {
 final class InkTextField: FocusingTextField {
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became, let editor = currentEditor() as? NSTextView { InkTextField.style(editor) }
+        if became, let editor = currentEditor() as? NSTextView {
+            InkTextField.style(editor)
+        }
         return became
     }
+
     static func style(_ editor: NSTextView) {
         editor.insertionPointColor = Theme.NS.paper
         editor.selectedTextAttributes = [.backgroundColor: Theme.NS.accent.withAlphaComponent(0.32), .foregroundColor: Theme.NS.paper]

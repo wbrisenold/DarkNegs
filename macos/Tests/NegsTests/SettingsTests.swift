@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// Settings as "B · Index" (design/proposals/r19-settings.html): the title
 /// band, three tabs, and a window that fits the open page from its top edge.

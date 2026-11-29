@@ -292,11 +292,11 @@ struct DarktableCameraWhiteBalanceTuningRow {
 
 fn darktable_wb_database() -> &'static DarktableWbDatabase {
     static DATA: OnceLock<DarktableWbDatabase> = OnceLock::new();
-    let data = DATA.get_or_init(|| {
+
+    (DATA.get_or_init(|| {
         serde_json::from_str(include_str!("darktable_wb_presets.json"))
             .expect("bundled Darktable camera WB data is valid")
-    });
-    data
+    })) as _
 }
 
 /// Darktable camera WB entries matched from the RAW's TIFF make/model tags.
@@ -479,7 +479,7 @@ fn daylight_coefficients(matrix: &[f32]) -> Result<[f32; 4]> {
     );
     let white = whitepoint(6504.0);
     let mut response = [0.0; 4];
-    for (i, row) in matrix.chunks_exact(3).enumerate() {
+    for (i, row) in matrix.as_chunks::<3>().0.iter().enumerate() {
         response[i] = row
             .iter()
             .zip(white)
@@ -654,7 +654,7 @@ pub fn estimate_itcwb_with_method(
     );
     let stride = ((image.pixel_count() / 256).max(1)) * 3;
     let mut samples = Vec::with_capacity(256);
-    for pixel in image.data.chunks_exact(3).step_by(stride / 3) {
+    for pixel in image.data.as_chunks::<3>().0.iter().step_by(stride / 3) {
         let rgb = [pixel[0] as f64, pixel[1] as f64, pixel[2] as f64];
         let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         if !y.is_finite() || !(0.015..0.95).contains(&y) {
@@ -823,9 +823,9 @@ mod tests {
         let matrix = adaptation(source, target, RawWhiteBalanceMethod::XyzScaling);
         for channel in 0..3 {
             assert!((matrix[channel][channel] - target[channel] / source[channel]).abs() < 1e-12);
-            for other in 0..3 {
+            for (other, value) in matrix[channel].iter().enumerate() {
                 if other != channel {
-                    assert_eq!(matrix[channel][other], 0.0);
+                    assert_eq!(*value, 0.0);
                 }
             }
         }

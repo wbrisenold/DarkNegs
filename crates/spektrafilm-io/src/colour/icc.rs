@@ -316,7 +316,9 @@ impl<'a> Profile<'a> {
                 let (len, offset) = (be32(t, 20)? as usize, be32(t, 24)? as usize);
                 let units: Vec<u16> = t
                     .get(offset..offset + len)?
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| u16::from_be_bytes([c[0], c[1]]))
                     .collect();
                 String::from_utf16_lossy(&units)
@@ -485,8 +487,8 @@ fn parse_lut(t: &[u8], inputs: usize, lab: bool) -> Option<Lut> {
     let (i, o) = (*t.get(8)? as usize, *t.get(9)? as usize);
     (i == inputs && o == 3).then_some(())?;
     let mut stages = Vec::new();
-    let pcs;
-    match t.get(0..4)? {
+
+    let pcs = match t.get(0..4)? {
         kind @ (b"mft1" | b"mft2") => {
             // The 3x3 matrix applies only to XYZ input, never to device data.
             let wide = kind == b"mft2";
@@ -526,11 +528,11 @@ fn parse_lut(t: &[u8], inputs: usize, lab: bool) -> Option<Lut> {
                     .map(|k| table(at + k * m * bytes, m))
                     .collect::<Option<_>>()?,
             ));
-            pcs = match (lab, wide) {
+            match (lab, wide) {
                 (false, _) => Pcs::Xyz,
                 (true, true) => Pcs::LabLegacy,
                 (true, false) => Pcs::Lab,
-            };
+            }
         }
         b"mAB " => {
             let offset = |k: usize| be32(t, 12 + 4 * k).map(|v| v as usize);
@@ -564,10 +566,10 @@ fn parse_lut(t: &[u8], inputs: usize, lab: bool) -> Option<Lut> {
                 });
             }
             stages.push(Stage::Curves(parse_curves(t, b, o)?));
-            pcs = if lab { Pcs::Lab } else { Pcs::Xyz };
+            if lab { Pcs::Lab } else { Pcs::Xyz }
         }
         _ => return None,
-    }
+    };
     Some(Lut {
         inputs,
         stages,

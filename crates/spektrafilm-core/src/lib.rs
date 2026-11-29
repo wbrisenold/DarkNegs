@@ -5,6 +5,7 @@ pub mod color_filters;
 mod color_harmonizer;
 pub mod color_reference;
 pub mod couplers_presets;
+pub mod darktable_agx;
 pub mod data;
 pub mod data_fs;
 pub mod enlarger;

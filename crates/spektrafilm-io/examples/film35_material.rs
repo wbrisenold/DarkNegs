@@ -33,6 +33,8 @@ const VARIATION: f32 = 0.02;
 const PRINT_STROKE: f32 = 0.09;
 /// Density that maps to full-strength dust.
 const DUST_FULL: f32 = 0.6;
+type PerfSample = (f32, (f32, f32), (f32, f32));
+type PerfMetric = dyn Fn(&PerfSample) -> f32;
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -164,7 +166,7 @@ impl Registration {
         let perfs = (0..n)
             .map(|i| (offset + pitch * i as f32) / along)
             .collect();
-        let mean = |f: &dyn Fn(&(f32, (f32, f32), (f32, f32))) -> f32| {
+        let mean = |f: &PerfMetric| {
             let all: Vec<f32> = rows.iter().flatten().map(f).collect();
             all.iter().sum::<f32>() / all.len() as f32
         };

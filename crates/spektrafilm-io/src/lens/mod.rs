@@ -138,7 +138,7 @@ pub fn apply(image: &mut ImageBuf, profile: &Profile, area: Option<Area>) {
     if profile.vignettes() {
         image.par_rows_mut().enumerate().for_each(|(y, row)| {
             let yc = y as f64 + 0.5;
-            for (x, px) in row.chunks_exact_mut(3).enumerate() {
+            for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let g = lens.gain(x as f64 + 0.5, yc) as f32;
                 for v in px {
                     *v = from_f32(to_f32(*v) * g);
@@ -344,7 +344,7 @@ fn resample(data: &[Scalar], w: usize, h: usize, lens: &Prepared, zoom: f64) -> 
         .enumerate()
         .for_each(|(y, row)| {
             let yq = cy + (y as f64 + 0.5 - cy) / zoom;
-            for (x, px) in row.chunks_exact_mut(3).enumerate() {
+            for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let xq = cx + (x as f64 + 0.5 - cx) / zoom;
                 if shared {
                     let (sx, sy) = lens.source(1, xq, yq);

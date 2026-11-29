@@ -95,11 +95,11 @@ fn exported_cube_matches_spectral_render_of_independent_pixels() {
             );
             let expected = pipeline.process(input, &CpuBackend);
             let got = values[b * 33 * 33 + g * 33 + r];
-            for c in 0..3 {
+            for (c, &actual) in got.iter().enumerate() {
                 assert!(
-                    (got[c] - expected.data[c] as f64).abs() < 2e-6,
+                    (actual - expected.data[c] as f64).abs() < 2e-6,
                     "{film}, [{r}, {g}, {b}], channel {c}: {} vs {}",
-                    got[c],
+                    actual,
                     expected.data[c]
                 );
             }

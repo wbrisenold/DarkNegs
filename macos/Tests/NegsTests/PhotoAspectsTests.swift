@@ -1,7 +1,7 @@
 import ImageIO
+@testable import NegsApp
 import UniformTypeIdentifiers
 import XCTest
-@testable import NegsApp
 
 /// Each photograph's shape for the strip's frames and the grid's rows
 /// (§4.4, §4.6): read from the header, turned by its orientation, and
@@ -14,7 +14,9 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
 
     private func image(width: Int, height: Int) -> CGImage {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -53,13 +55,17 @@ import XCTest
         // An edited thumbnail, cropped square, shown before the header is read.
         aspects.note(tall, image: image(width: 50, height: 50))
         aspects.read([PhotoFile(url: wide), PhotoFile(url: tall)], around: tall)
-        for _ in 0..<200 where aspects.ratios.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 200 where aspects.ratios.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(aspects.ratio(of: wide), 2, accuracy: 0.001)
         XCTAssertEqual(aspects.ratio(of: tall), 1, accuracy: 0.001, "the header doesn't undo what's shown")
         // A duplicate is read from its photograph's file.
         let duplicate = PhotoFile(url: wide).duplicate("v2", number: 2)
         aspects.read([duplicate], around: nil)
-        for _ in 0..<200 where aspects.ratios[duplicate.url] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 200 where aspects.ratios[duplicate.url] == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(aspects.ratio(of: duplicate.url), 2, accuracy: 0.001)
     }
 }

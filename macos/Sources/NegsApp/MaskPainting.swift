@@ -11,7 +11,7 @@ final class MaskPainter {
     private var previous: CGPoint?
 
     init?(width: Int, height: Int, pngBase64: String? = nil) {
-        guard width > 0, height > 0, width <= 16_384, height <= 16_384,
+        guard width > 0, height > 0, width <= 16384, height <= 16384,
               width * height <= 16_777_216 else { return nil }
         self.width = width
         self.height = height
@@ -40,18 +40,22 @@ final class MaskPainter {
         let dx = current.x - start.x, dy = current.y - start.y
         let distance = hypot(dx, dy)
         let steps = max(1, Int(ceil(distance / max(radius * 0.35, 1))))
-        for step in 0...steps {
+        for step in 0 ... steps {
             let t = CGFloat(step) / CGFloat(steps)
             dab(at: CGPoint(x: start.x + dx * t, y: start.y + dy * t), radius: radius, subtract: subtract)
         }
         previous = current
     }
 
-    func endStroke() { previous = nil }
+    func endStroke() {
+        previous = nil
+    }
 
     /// Swaps selected and unselected pixels without changing the source photo.
     func invert() {
-        for index in pixels.indices { pixels[index] = 255 - pixels[index] }
+        for index in pixels.indices {
+            pixels[index] = 255 - pixels[index]
+        }
     }
 
     func makeResult() -> BackgroundMask.Result? {
@@ -73,9 +77,9 @@ final class MaskPainter {
         let outWidth = max(1, Int((Double(width) * scale).rounded()))
         let outHeight = max(1, Int((Double(height) * scale).rounded()))
         var rgba = [UInt8](repeating: 0, count: outWidth * outHeight * 4)
-        for y in 0..<outHeight {
+        for y in 0 ..< outHeight {
             let sy = min(height - 1, Int((Double(y) + 0.5) * Double(height) / Double(outHeight)))
-            for x in 0..<outWidth {
+            for x in 0 ..< outWidth {
                 let sx = min(width - 1, Int((Double(x) + 0.5) * Double(width) / Double(outWidth)))
                 let alpha = UInt8((Double(pixels[sy * width + sx]) * 150 / 255).rounded())
                 let a = Double(alpha) / 255
@@ -99,8 +103,8 @@ final class MaskPainter {
         let minY = max(0, Int(floor(center.y - radius)))
         let maxY = min(height - 1, Int(ceil(center.y + radius)))
         guard minX <= maxX, minY <= maxY else { return }
-        for y in minY...maxY {
-            for x in minX...maxX {
+        for y in minY ... maxY {
+            for x in minX ... maxX {
                 let distance = hypot(CGFloat(x) + 0.5 - center.x, CGFloat(y) + 0.5 - center.y)
                 guard distance < radius else { continue }
                 let coverage = distance <= innerRadius ? 1 : (radius - distance) / feather

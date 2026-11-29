@@ -7,22 +7,29 @@ enum JSONValue: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if c.decodeNil() { self = .null }
-        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
-        else if let v = try? c.decode(Double.self) { self = .number(v) }
-        else if let v = try? c.decode(String.self) { self = .string(v) }
-        else if let v = try? c.decode([String: JSONValue].self) { self = .object(v) }
-        else { self = .array(try c.decode([JSONValue].self)) }
+        if c.decodeNil() {
+            self = .null
+        } else if let v = try? c.decode(Bool.self) {
+            self = .bool(v)
+        } else if let v = try? c.decode(Double.self) {
+            self = .number(v)
+        } else if let v = try? c.decode(String.self) {
+            self = .string(v)
+        } else if let v = try? c.decode([String: JSONValue].self) {
+            self = .object(v)
+        } else {
+            self = try .array(c.decode([JSONValue].self))
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         switch self {
-        case .object(let v): try c.encode(v)
-        case .array(let v): try c.encode(v)
-        case .string(let v): try c.encode(v)
-        case .number(let v): try c.encode(v)
-        case .bool(let v): try c.encode(v)
+        case let .object(v): try c.encode(v)
+        case let .array(v): try c.encode(v)
+        case let .string(v): try c.encode(v)
+        case let .number(v): try c.encode(v)
+        case let .bool(v): try c.encode(v)
         case .null: try c.encodeNil()
         }
     }
@@ -35,8 +42,8 @@ enum JSONValue: Codable, Equatable, Sendable {
     private func value(at path: ArraySlice<String>) -> JSONValue {
         guard let key = path.first else { return self }
         switch self {
-        case .object(let values): return values[key]?.value(at: path.dropFirst()) ?? .null
-        case .array(let values):
+        case let .object(values): return values[key]?.value(at: path.dropFirst()) ?? .null
+        case let .array(values):
             guard let i = Int(key), values.indices.contains(i) else { return .null }
             return values[i].value(at: path.dropFirst())
         default: return .null
@@ -46,20 +53,72 @@ enum JSONValue: Codable, Equatable, Sendable {
     private mutating func set(_ value: JSONValue, at path: ArraySlice<String>) {
         guard let key = path.first else { self = value; return }
         switch self {
-        case .object(var values):
+        case var .object(values):
             var child = values[key] ?? .object([:])
             child.set(value, at: path.dropFirst()); values[key] = child; self = .object(values)
-        case .array(var values):
+        case var .array(values):
             guard let i = Int(key), values.indices.contains(i) else { return }
             values[i].set(value, at: path.dropFirst()); self = .array(values)
         default: break
         }
     }
 
-    var double: Double { if case .number(let v) = self { return v }; return 0 }
-    var bool: Bool { if case .bool(let v) = self { return v }; return false }
-    var string: String { if case .string(let v) = self { return v }; return "" }
-    var array: [JSONValue] { if case .array(let v) = self { return v }; return [] }
+    /// Set an existing parameter path without creating keys or array entries.
+    @discardableResult
+    mutating func setParameter(_ value: JSONValue, at path: ParameterPath) -> Bool {
+        setExisting(value, at: path.rawValue.split(separator: ".").map(String.init)[...])
+    }
+
+    private mutating func setExisting(_ value: JSONValue, at path: ArraySlice<String>) -> Bool {
+        guard let key = path.first else { return false }
+        switch self {
+        case var .object(fields):
+            guard var child = fields[key] else { return false }
+            if path.count == 1 {
+                child = value
+            } else if !child.setExisting(value, at: path.dropFirst()) {
+                return false
+            }
+            fields[key] = child
+            self = .object(fields)
+            return true
+        case var .array(values):
+            guard let index = Int(key), values.indices.contains(index) else { return false }
+            if path.count == 1 {
+                values[index] = value
+            } else if !values[index].setExisting(value, at: path.dropFirst()) {
+                return false
+            }
+            self = .array(values)
+            return true
+        default:
+            return false
+        }
+    }
+
+    var double: Double {
+        if case let .number(v) = self {
+            return v
+        }; return 0
+    }
+
+    var bool: Bool {
+        if case let .bool(v) = self {
+            return v
+        }; return false
+    }
+
+    var string: String {
+        if case let .string(v) = self {
+            return v
+        }; return ""
+    }
+
+    var array: [JSONValue] {
+        if case let .array(v) = self {
+            return v
+        }; return []
+    }
 
     /// Keep new engine defaults, restore known fields, and discard removed fields.
     /// A saved `null` stays where `nullable` (the catalog's `nullable_paths`,
@@ -68,17 +127,118 @@ enum JSONValue: Codable, Equatable, Sendable {
     func restoring(_ saved: JSONValue, nullable: Set<String> = [], at path: String = "") -> JSONValue {
         switch (self, saved) {
         case (_, .null) where nullable.contains(path): return saved
-        case (.object(let defaults), .object(let values)):
+        case let (.object(defaults), .object(values)):
             var result = defaults
             for (key, value) in values {
                 guard let fallback = defaults[key] else { continue }
                 result[key] = fallback.restoring(value, nullable: nullable, at: path.isEmpty ? key : "\(path).\(key)")
             }
             return .object(result)
-        case (.array(let defaults), .array(let values)) where defaults.count == values.count:
+        case let (.array(defaults), .array(values)) where defaults.count == values.count:
             return .array(zip(defaults, values).map { $0.restoring($1, nullable: nullable, at: "\(path)[*]") })
         case (.number, .number), (.bool, .bool), (.string, .string), (.null, _): return saved
         default: return self
+        }
+    }
+}
+
+/// Stable dotted identity for one runtime parameter. Construct through the
+/// Rust catalog-backed schema before using it to mutate editor state.
+struct ParameterPath: Hashable, Sendable {
+    let rawValue: String
+    fileprivate init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
+
+/// Runtime parameter names and value kinds exported by `RuntimeParams`.
+struct ParameterSchema: Sendable {
+    private let kinds: [String: String]
+
+    init(catalog: JSONValue) {
+        var kinds: [String: String] = [:]
+        for item in catalog["parameter_schema"].array {
+            let path = item["path"].string
+            let kind = item["kind"].string
+            if !path.isEmpty, !kind.isEmpty {
+                kinds[path] = kind
+            }
+        }
+        self.kinds = kinds
+    }
+
+    func path(_ rawValue: String, accepts value: JSONValue) -> ParameterPath? {
+        guard !rawValue.isEmpty, !rawValue.split(separator: ".", omittingEmptySubsequences: false).contains(where: \.isEmpty),
+              let kind = kinds[rawValue], Self.accepts(kind, value) else { return nil }
+        return ParameterPath(rawValue: rawValue)
+    }
+
+    private static func accepts(_ kind: String, _ value: JSONValue) -> Bool {
+        switch kind {
+        case "number":
+            if case let .number(number) = value {
+                return number.isFinite
+            }
+            return false
+        case "number_or_null":
+            if case .null = value {
+                return true
+            }
+            if case let .number(number) = value {
+                return number.isFinite
+            }
+            return false
+        case "number_array_or_null":
+            if case .null = value {
+                return true
+            }
+            guard case let .array(values) = value else { return false }
+            return values.allSatisfy {
+                if case let .number(number) = $0 {
+                    return number.isFinite
+                }; return false
+            }
+        case "boolean":
+            if case .bool = value {
+                return true
+            }
+            return false
+        case "string":
+            if case .string = value {
+                return true
+            }
+            return false
+        case "string_or_null":
+            if case .null = value {
+                return true
+            }
+            if case .string = value {
+                return true
+            }
+            return false
+        case "number_array":
+            guard case let .array(values) = value else { return false }
+            return values.allSatisfy {
+                if case let .number(number) = $0 {
+                    return number.isFinite
+                }; return false
+            }
+        case "array":
+            if case .array = value {
+                return true
+            }
+            return false
+        case "object":
+            if case .object = value {
+                return true
+            }
+            return false
+        case "null":
+            if case .null = value {
+                return true
+            }
+            return false
+        default: return false
         }
     }
 }
@@ -103,7 +263,7 @@ struct Stock: Identifiable, Sendable {
     static let dirHalationPaths = [
         "film_render.dir_couplers.gamma_samelayer_rgb", "film_render.dir_couplers.gamma_interlayer_r_to_gb",
         "film_render.dir_couplers.gamma_interlayer_g_to_rb", "film_render.dir_couplers.gamma_interlayer_b_to_rg",
-        "film_render.halation.halation_strength", "film_render.halation.halation_first_sigma_um"
+        "film_render.halation.halation_strength", "film_render.halation.halation_first_sigma_um",
     ]
     /// Every value a film's presets fill. Choosing a film resets them, as
     /// upstream re-applies its presets on a stock change.
@@ -130,7 +290,7 @@ enum FilterLink: String, CaseIterable {
     static let key = "filterShiftLink"
     static let magenta = "enlarger.m_filter_shift"
     static let yellow = "enlarger.y_filter_shift"
-    static let range: ClosedRange<Double> = -50...50
+    static let range: ClosedRange<Double> = -50 ... 50
 
     var title: String {
         switch self {
@@ -151,7 +311,7 @@ enum FilterLink: String, CaseIterable {
         let sign: Double = self == .together ? 1 : -1
         // The other's room to move, in the moving slider's direction.
         let (low, high) = sign > 0 ? (Self.range.lowerBound - other, Self.range.upperBound - other)
-                                   : (other - Self.range.upperBound, other - Self.range.lowerBound)
+            : (other - Self.range.upperBound, other - Self.range.lowerBound)
         let delta = min(max(value - current, min(low, 0)), max(high, 0))
         let (moved, followed) = (current + delta, other + sign * delta)
         return movingMagenta ? (moved, followed) : (followed, moved)
@@ -186,7 +346,9 @@ enum FotufilmFilms: String, CaseIterable {
 struct StockGroup: Identifiable {
     let title: String
     let stocks: [Stock]
-    var id: String { title }
+    var id: String {
+        title
+    }
 
     static func films(_ films: [Stock], papers: [Stock]) -> [StockGroup] {
         let cinemaPrints = Set(papers.filter(\.isMotionPicturePrint).map(\.id))
@@ -223,7 +385,9 @@ struct StockGroup: Identifiable {
 }
 
 extension Stock {
-    var isMotionPicturePrint: Bool { paper && (name.contains("Vision") || name.contains("Print Film")) }
+    var isMotionPicturePrint: Bool {
+        paper && (name.contains("Vision") || name.contains("Print Film"))
+    }
 
     /// Short, photography-focused hover help for stock pickers and preview tiles.
     /// Specific notes are limited to well-documented stocks; the category
@@ -253,7 +417,9 @@ extension Stock {
             "fujifilm_crystal_archive_typeii": "A color photographic-paper profile for finishing color-negative images. A general-purpose choice for portraits, events, and everyday prints.",
             "ilford_mgrc_deluxe_grade2": "A grade 2 black-and-white enlarging-paper profile for silver-gelatin-style monochrome prints with moderate contrast.",
         ]
-        if let text = known[id] { return text }
+        if let text = known[id] {
+            return text
+        }
         if paper {
             if isMotionPicturePrint {
                 return "A motion-picture print-stock profile for making positive copies from cinema negatives. Typically used in film-printing and projection workflows."
@@ -284,7 +450,7 @@ func optionTitle(_ option: String) -> String {
         "as_shot": "As Shot", "daylight": "Daylight", "tungsten": "Tungsten", "custom": "Custom",
         "black_pro_mist": "Black Pro-Mist", "glimmerglass": "Glimmerglass", "pro_mist": "Pro-Mist", "cinebloom": "CineBloom",
         "off": "Off", "oklch": "OKLCh", "oklrab": "OKLrab", "cam16ucs": "CAM16-UCS", "aces_rgc": "ACES RGC", "xy": "xy Chromaticity",
-        "hanatos2025": "Hanatos 2025", "arctic2026beta04": "Arctic 2026 (Beta 04)", "mallett2019": "Mallett 2019"
+        "hanatos2025": "Hanatos 2025", "arctic2026beta04": "Arctic 2026 (Beta 04)", "mallett2019": "Mallett 2019",
     ]
     return titles[option] ?? option.replacingOccurrences(of: "_", with: " ").capitalized
 }
@@ -333,6 +499,11 @@ struct EditState: Codable, Equatable, Sendable {
 struct SavedEditVersion: Equatable, Sendable, Identifiable {
     var slot: Int
     var state: EditState
-    var id: Int { slot }
-    var name: String { "Version \(slot)" }
+    var id: Int {
+        slot
+    }
+
+    var name: String {
+        "Version \(slot)"
+    }
 }

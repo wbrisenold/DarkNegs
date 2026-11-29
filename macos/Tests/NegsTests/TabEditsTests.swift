@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The list under a tab's count lists what the count counts, and Reset on the
 /// tab clears both in one undo step.

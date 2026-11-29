@@ -19,6 +19,28 @@ pub mod wgpu_backend;
 use spektrafilm_math::image::ImageBuf;
 use std::sync::Arc;
 
+/// Inputs shared by CPU and GPU spectral scanning implementations.
+pub struct SpectralScanInput<'a> {
+    pub density_cmy: &'a ImageBuf,
+    pub channel_density: &'a [[f64; 3]],
+    pub base_density: &'a [f64],
+    pub illuminant: &'a [f64],
+    pub normalization: f64,
+    pub cat: &'a [[f64; 3]; 3],
+    pub xyz_to_rgb: &'a [[f64; 3]; 3],
+}
+
+/// Inputs shared by CPU and GPU spectral printing implementations.
+pub struct SpectralPrintInput<'a> {
+    pub density_cmy: &'a ImageBuf,
+    pub channel_density: &'a [[f64; 3]],
+    pub base_density: &'a [f64],
+    pub illuminant: &'a [f64],
+    pub sensitivity: &'a [[f64; 3]],
+    pub normalization_factor: f64,
+    pub preflash: [f64; 3],
+}
+
 /// `Send + Sync`, except in browsers: there WebGPU objects belong to the
 /// thread that made them, so a backend stays on one thread (wgpu's
 /// `WasmNotSendSync`).
@@ -77,47 +99,29 @@ pub trait ComputeBackend: MaybeSendSync {
     /// `colour.XYZ_to_RGB` step-by-step). Pre-combining loses ~1 ULP per
     /// output channel which compounds to ~5e-6 of drift in the bare
     /// chain. GPU may collapse for performance.
-    fn scan_spectral(
-        &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        normalization: f64,
-        cat: &[[f64; 3]; 3],
-        xyz_to_rgb: &[[f64; 3]; 3],
-    ) -> ImageBuf {
+    fn scan_spectral(&self, input: SpectralScanInput<'_>) -> ImageBuf {
         cpu_backend::scan_spectral_cpu(
-            density_cmy,
-            channel_density,
-            base_density,
-            illuminant,
-            normalization,
-            cat,
-            xyz_to_rgb,
+            input.density_cmy,
+            input.channel_density,
+            input.base_density,
+            input.illuminant,
+            input.normalization,
+            input.cat,
+            input.xyz_to_rgb,
         )
     }
 
     /// Spectral printing: film density CMY → print log-exposure via spectral integration.
     /// GPU backends override this with a compute shader.
-    fn print_spectral(
-        &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        sensitivity: &[[f64; 3]],
-        normalization_factor: f64,
-        preflash: [f64; 3],
-    ) -> ImageBuf {
+    fn print_spectral(&self, input: SpectralPrintInput<'_>) -> ImageBuf {
         cpu_backend::print_spectral_cpu(
-            density_cmy,
-            channel_density,
-            base_density,
-            illuminant,
-            sensitivity,
-            normalization_factor,
-            preflash,
+            input.density_cmy,
+            input.channel_density,
+            input.base_density,
+            input.illuminant,
+            input.sensitivity,
+            input.normalization_factor,
+            input.preflash,
         )
     }
 
@@ -264,19 +268,6 @@ pub struct DisplayPost {
     pub skin_shaper: DisplaySkinShaper,
     pub film_compression: DisplayFilmCompression,
     pub film_expand: DisplayFilmExpand,
-    pub relight_enabled: bool,
-    pub relight_strength: f32,
-    pub relight_lights: [DisplayRelightLight; 3],
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct DisplayRelightLight {
-    pub enabled: bool,
-    pub x: f32,
-    pub y: f32,
-    pub radius: f32,
-    pub intensity: f32,
-    pub color: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

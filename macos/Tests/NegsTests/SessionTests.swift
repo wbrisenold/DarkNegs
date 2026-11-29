@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class SessionTests: XCTestCase {
     func testRoundTripAndMovedPhotographBookmark() async throws {
@@ -70,12 +70,15 @@ final class SessionTests: XCTestCase {
     func testSavedNullsSurviveWhereTheyAreValues() {
         let defaults: JSONValue = .object([
             "dir": .object(["langmuir": .array([.number(1), .number(1), .number(1)]), "gamma": .null]),
-            "gamut": .object(["lightness": .array([.number(0.95), .number(1), .number(1.6)]), "knee": .number(1)])
+            "gamut": .object(["lightness": .array([.number(0.95), .number(1), .number(1.6)]), "knee": .number(1)]),
         ])
         let nullable: Set = ["dir.langmuir[*]", "dir.gamma", "gamut.lightness"]
         let saved: JSONValue = .object([
-            "dir": .object(["langmuir": .array([.null, .number(0.5), .null]), "gamma": .array([.number(0.52), .number(0.51), .number(0.26)])]),
-            "gamut": .object(["lightness": .null, "knee": .null])
+            "dir": .object([
+                "langmuir": .array([.null, .number(0.5), .null]),
+                "gamma": .array([.number(0.52), .number(0.51), .number(0.26)]),
+            ]),
+            "gamut": .object(["lightness": .null, "knee": .null]),
         ])
         let merged = defaults.restoring(saved, nullable: nullable)
         // An infinite Langmuir knee and disabled lightness compression stay as saved.
@@ -100,7 +103,7 @@ final class SessionTests: XCTestCase {
             "dir_couplers": .object(["gamma_samelayer_rgb": .array([.number(0.341), .number(0.324), .number(0.273)]),
                                      "amount": .number(0.8)]),
             "halation": .object(["halation_strength": .array([.number(0.05), .number(0.015), .number(0)])]),
-            "grain": .object(["rms_granularity": .array([.number(12), .number(13), .number(12)])])
+            "grain": .object(["rms_granularity": .array([.number(12), .number(13), .number(12)])]),
         ])])
         var old = EditorSession(source: photo, state: state)
         old.schema = 1
@@ -137,9 +140,11 @@ final class SessionTests: XCTestCase {
 
 @MainActor final class SessionLifecycleTests: XCTestCase {
     private var paths: EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
-                           exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+                           exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+                           data: root.appendingPathComponent("data"))
     }
 
     private func fixture() throws -> URL {
@@ -169,7 +174,9 @@ final class SessionTests: XCTestCase {
         defer { model.shutdown() }
         await model.start(paths: paths, restoration: Task { session })
         let deadline = Date().addingTimeInterval(30)
-        while !model.previewCurrent && model.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !model.previewCurrent, model.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertNil(model.error)
         XCTAssertTrue(model.previewCurrent)
         XCTAssertEqual(model.imageSize, CGSize(width: 96, height: 64))
@@ -200,7 +207,9 @@ final class SessionTests: XCTestCase {
         model.open(next)
         XCTAssertEqual(model.value(EditorModel.lensCorrectionPath), .bool(true))
         let deadline = Date().addingTimeInterval(30)
-        while !model.previewCurrent && model.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !model.previewCurrent, model.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(model.previewCurrent)
         XCTAssertFalse(model.lensCorrectionSupported, "a PNG has no RAW lens data")
     }
@@ -209,13 +218,16 @@ final class SessionTests: XCTestCase {
     /// re-develops the photograph at the same size.
     func testRAWReportsLensCorrectionSupport() async throws {
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build release helper first") }
-        guard let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_RAW_SAMPLE"] else { throw XCTSkip("Set SPEKTRAFILM_RAW_SAMPLE to a RAW file Apple can lens-correct") }
+        guard let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_RAW_SAMPLE"]
+        else { throw XCTSkip("Set SPEKTRAFILM_RAW_SAMPLE to a RAW file Apple can lens-correct") }
         let model = EditorModel()
         defer { model.shutdown() }
         await model.start(paths: paths, restoration: Task { nil })
         func developed() async throws {
             let deadline = Date().addingTimeInterval(60)
-            while !model.previewCurrent && model.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            while !model.previewCurrent, model.error == nil, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             XCTAssertNil(model.error)
             XCTAssertTrue(model.previewCurrent)
         }
@@ -261,7 +273,9 @@ final class SessionTests: XCTestCase {
         defer { model.shutdown() }
         await model.start(paths: paths, restoration: Task { session })
         let deadline = Date().addingTimeInterval(30)
-        while session != nil && !model.previewCurrent && model.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while session != nil, !model.previewCurrent, model.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertNil(model.error)
         XCTAssertNotNil(CatalogCache.load(for: paths))
         await model.flushPreviewCache()
@@ -286,17 +300,29 @@ final class SessionTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let photo = dir.appendingPathComponent("photo.png")
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for i in 0..<(96 * 64 * 3) { bitmap.bitmapData![i] = UInt8(i % 251) }
-        try bitmap.representation(using: .png, properties: [:])!.write(to: photo)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        ))
+        for i in 0 ..< (96 * 64 * 3) {
+            bitmap.bitmapData?[i] = UInt8(i % 251)
+        }
+        try bitmap.representation(using: .png, properties: [:])?.write(to: photo)
 
         let first = EditorModel(previewCache: scratchCache())
         first.autoPlaceNewImages = true
         await first.start(paths: paths)
         first.open(photo)
         let deadline = Date().addingTimeInterval(30)
-        while !(first.previewCurrent && !first.brightnessMatchPending && !first.matchingBrightness) && first.error == nil && Date() < deadline {
+        while !(first.previewCurrent && !first.brightnessMatchPending && !first.matchingBrightness), first.error == nil, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNil(first.error)
@@ -349,7 +375,9 @@ final class SessionTests: XCTestCase {
         model.finishLaunching(waitingUpTo: 0)
         await model.start(paths: paths)
         let deadline = Date().addingTimeInterval(30)
-        while !model.previewCurrent && model.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !model.previewCurrent, model.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertNil(model.error)
         XCTAssertTrue(model.previewCurrent)
         XCTAssertEqual(model.film, session.state?.film)
@@ -542,7 +570,9 @@ final class SessionTests: XCTestCase {
         let output = dir.appendingPathComponent("export.png")
         let export = Task { await model.export(to: output, engine: .reference) }
         let deadline = Date().addingTimeInterval(5)
-        while !model.exporting && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while !model.exporting, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertTrue(model.exporting)
         var restarted = false
         let installed = expectation(description: "Restart allowed after export")

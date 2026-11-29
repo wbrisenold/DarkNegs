@@ -58,12 +58,14 @@ enum Theme {
         let (r, g, b) = components(hex)
         return Color(.sRGB, red: r, green: g, blue: b, opacity: opacity)
     }
+
     static func nsColor(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
         let (r, g, b) = components(hex)
         return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
+
     static func components(_ hex: UInt32) -> (Double, Double, Double) {
-        (Double((hex >> 16) & 0xff) / 255, Double((hex >> 8) & 0xff) / 255, Double(hex & 0xff) / 255)
+        (Double((hex >> 16) & 0xFF) / 255, Double((hex >> 8) & 0xFF) / 255, Double(hex & 0xFF) / 255)
     }
 
     /// The WCAG 2 contrast ratio between two sRGB colours, 1…21.
@@ -71,10 +73,13 @@ enum Theme {
         let (hi, lo) = (max(luminance(a), luminance(b)), min(luminance(a), luminance(b)))
         return (hi + 0.05) / (lo + 0.05)
     }
+
     /// The WCAG 2 relative luminance of an sRGB colour, 0…1.
     static func luminance(_ hex: UInt32) -> Double {
         let (r, g, b) = components(hex)
-        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        func linear(_ c: Double) -> Double {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
         return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
 
@@ -125,10 +130,13 @@ enum Theme {
         let name = italic ? "JetBrainsMono-Italic" : "JetBrainsMono-Regular"
         return Font.custom(name, size: size, relativeTo: .body).weight(swiftWeight(weight)).monospacedDigit()
     }
+
     /// The same system face as a Core Text font, for AppKit controls.
     static func textFont(_ size: CGFloat, weight: CGFloat = 400, italic: Bool = false) -> CTFont {
         let key = FontKey(size: size, weight: weight, italic: italic)
-        if let font = fontCache.withLock({ $0[key] }) { return font }
+        if let font = fontCache.withLock({ $0[key] }) {
+            return font
+        }
         ensureJetBrainsMonoRegistered()
         let name = italic ? "JetBrainsMono-Italic" : "JetBrainsMono-Regular"
         let font = NSFont(name: name, size: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: nsWeight(weight))
@@ -136,24 +144,30 @@ enum Theme {
         fontCache.withLock { $0[key] = result }
         return result
     }
+
     /// Compatibility for stored tests and older call sites during migration.
     static func serif(_ size: CGFloat, weight: CGFloat = 400, italic: Bool = false) -> Font {
         text(size, weight: weight, italic: italic)
     }
+
     static func serifFont(_ size: CGFloat, weight: CGFloat = 400, italic: Bool = false) -> CTFont {
         textFont(size, weight: weight, italic: italic)
     }
+
     /// Compact technical values such as dimensions, paths and render timings.
     static func metadata(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         ensureJetBrainsMonoRegistered()
         return Font.custom("JetBrainsMono-Regular", size: size, relativeTo: .body).weight(weight).monospacedDigit()
     }
+
     private static func swiftWeight(_ value: CGFloat) -> Font.Weight {
         value >= 700 ? .bold : value >= 600 ? .semibold : value >= 500 ? .medium : .regular
     }
+
     private static func nsWeight(_ value: CGFloat) -> NSFont.Weight {
         value >= 700 ? .bold : value >= 600 ? .semibold : value >= 500 ? .medium : .regular
     }
+
     /// Proportional UI copy keeps controls and help readable; section heads
     /// and technical values use JetBrains Mono for the Omarchy character.
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
@@ -168,7 +182,10 @@ enum Theme {
             CTFontManagerRegisterFontsForURL(fontURL as CFURL, .process, nil)
         }
     }()
-    private static func ensureJetBrainsMonoRegistered() { _ = jetBrainsMonoRegistration }
+
+    private static func ensureJetBrainsMonoRegistered() {
+        _ = jetBrainsMonoRegistration
+    }
 
     struct FontKey: Hashable { let size: CGFloat, weight: CGFloat, italic: Bool }
     private static let fontCache = OSAllocatedUnfairLock(initialState: [FontKey: CTFont]())
@@ -182,11 +199,13 @@ enum Theme {
         /// (`swift run`), else beside this source file (tests).
         static func directory(environment env: [String: String] = ProcessInfo.processInfo.environment,
                               resourceDir: URL? = Bundle.main.resourceURL,
-                              workingDir: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) -> URL? {
+                              workingDir: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) -> URL?
+        {
             let root = env["SPEKTRAFILM_ROOT"].map { URL(fileURLWithPath: $0) } ?? workingDir
-            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Fonts").standardizedFileURL
+            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Fonts")
+                .standardizedFileURL
             let candidates = [resourceDir?.appendingPathComponent("Fonts"), root.appendingPathComponent("macos/Fonts"),
-                              root.appendingPathComponent("Fonts"), source].compactMap { $0 }
+                              root.appendingPathComponent("Fonts"), source].compactMap(\.self)
             return candidates.first {
                 FileManager.default.fileExists(atPath: $0.appendingPathComponent("JetBrainsMono-Negs.ttf").path)
                     || FileManager.default.fileExists(atPath: $0.appendingPathComponent(upright).path)
@@ -225,12 +244,17 @@ enum Theme {
             descriptors.withLock { $0 = pair }
             return true
         }
-        static var loaded: Bool { descriptors.withLock { $0 != nil } }
+
+        static var loaded: Bool {
+            descriptors.withLock { $0 != nil }
+        }
 
         static func make(_ key: FontKey) -> CTFont {
             // A slow disk never holds a view up for long: past 0.2 s the
             // fallback draws, and later fonts are Newsreader once it's read.
-            if started.withLock({ $0 }), !loaded { _ = loading.wait(timeout: .now() + 0.2) }
+            if started.withLock({ $0 }), !loaded {
+                _ = loading.wait(timeout: .now() + 0.2)
+            }
             let base = descriptors.withLock { $0.map { key.italic ? $0.italic : $0.upright } }
             guard let base else { return fallback(key) }
             let variation: [NSNumber: NSNumber] = [
@@ -244,14 +268,20 @@ enum Theme {
             ] as CFDictionary)
             return CTFontCreateWithFontDescriptor(descriptor, key.size, nil)
         }
+
         private static func fallback(_ key: FontKey) -> CTFont {
             let weight: NSFont.Weight = key.weight >= 650 ? .bold : key.weight >= 550 ? .semibold : key.weight >= 450 ? .medium : .regular
             var descriptor = NSFont.systemFont(ofSize: key.size, weight: weight).fontDescriptor
             descriptor = descriptor.withDesign(.serif) ?? descriptor
-            if key.italic { descriptor = descriptor.withSymbolicTraits(.italic) }
+            if key.italic {
+                descriptor = descriptor.withSymbolicTraits(.italic)
+            }
             return (NSFont(descriptor: descriptor, size: key.size) ?? .systemFont(ofSize: key.size)) as CTFont
         }
-        static func axis(_ tag: String) -> UInt32 { tag.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+
+        static func axis(_ tag: String) -> UInt32 {
+            tag.utf8.reduce(0) { $0 << 8 | UInt32($1) }
+        }
     }
 
     // MARK: Marks (§2.1)
@@ -267,12 +297,16 @@ enum Theme {
 /// stretched to the rect. Stroke it with `Theme.pencilWidth`, round caps,
 /// in `accent` (`.pencil()` below).
 struct PencilStroke: Shape {
-    func path(in rect: CGRect) -> Path { Path(Self.cgPath(in: rect)) }
+    func path(in rect: CGRect) -> Path {
+        Path(Self.cgPath(in: rect))
+    }
 
     /// For `CAShapeLayer`s: the same path, stretched to `rect`.
     static func cgPath(in rect: CGRect) -> CGPath {
         let sx = rect.width / 100, sy = rect.height / 6
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
         let path = CGMutablePath()
         path.move(to: p(1, 3.6))
         path.addCurve(to: p(70, 2.6), control1: p(22, 1.2), control2: p(47, 5.2))
@@ -306,12 +340,14 @@ struct PencilRing: Shape {
         static func == (a: Radii, b: Radii) -> Bool {
             a.horizontal == b.horizontal && a.vertical == b.vertical && a.relative == b.relative
         }
+
         /// Round a picked frame, tile or thumbnail, 6–7 pt outside the
         /// picture: `30 40 28 44 / 34 26 40 28`.
         static let box = Radii(horizontal: (30, 40, 28, 44), vertical: (34, 26, 40, 28))
         /// Round a number: `47% 53% 50% 50% / 56% 44% 58% 42%`.
         static let number = Radii(horizontal: (0.47, 0.53, 0.50, 0.50), vertical: (0.56, 0.44, 0.58, 0.42), relative: true)
     }
+
     var radii: Radii = .box
 
     /// The rotation a ring is drawn at: −0.8° round thumbnails, −1° round tiles.
@@ -320,7 +356,9 @@ struct PencilRing: Shape {
     /// How far a ring sits outside the picture it rings.
     static let outset = CGSize(width: 7, height: 6)
 
-    func path(in rect: CGRect) -> Path { Path(Self.cgPath(in: rect, radii: radii)) }
+    func path(in rect: CGRect) -> Path {
+        Path(Self.cgPath(in: rect, radii: radii))
+    }
 
     static func cgPath(in rect: CGRect, radii: Radii = .box) -> CGPath {
         let (w, h) = (rect.width, rect.height)
@@ -341,13 +379,29 @@ struct PencilRing: Shape {
         let (x0, y0, x1, y1) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
         path.move(to: CGPoint(x: x0 + rx[0], y: y0))
         path.addLine(to: CGPoint(x: x1 - rx[1], y: y0))
-        path.addCurve(to: CGPoint(x: x1, y: y0 + ry[1]), control1: CGPoint(x: x1 - rx[1] * (1 - k), y: y0), control2: CGPoint(x: x1, y: y0 + ry[1] * (1 - k)))
+        path.addCurve(
+            to: CGPoint(x: x1, y: y0 + ry[1]),
+            control1: CGPoint(x: x1 - rx[1] * (1 - k), y: y0),
+            control2: CGPoint(x: x1, y: y0 + ry[1] * (1 - k))
+        )
         path.addLine(to: CGPoint(x: x1, y: y1 - ry[2]))
-        path.addCurve(to: CGPoint(x: x1 - rx[2], y: y1), control1: CGPoint(x: x1, y: y1 - ry[2] * (1 - k)), control2: CGPoint(x: x1 - rx[2] * (1 - k), y: y1))
+        path.addCurve(
+            to: CGPoint(x: x1 - rx[2], y: y1),
+            control1: CGPoint(x: x1, y: y1 - ry[2] * (1 - k)),
+            control2: CGPoint(x: x1 - rx[2] * (1 - k), y: y1)
+        )
         path.addLine(to: CGPoint(x: x0 + rx[3], y: y1))
-        path.addCurve(to: CGPoint(x: x0, y: y1 - ry[3]), control1: CGPoint(x: x0 + rx[3] * (1 - k), y: y1), control2: CGPoint(x: x0, y: y1 - ry[3] * (1 - k)))
+        path.addCurve(
+            to: CGPoint(x: x0, y: y1 - ry[3]),
+            control1: CGPoint(x: x0 + rx[3] * (1 - k), y: y1),
+            control2: CGPoint(x: x0, y: y1 - ry[3] * (1 - k))
+        )
         path.addLine(to: CGPoint(x: x0, y: y0 + ry[0]))
-        path.addCurve(to: CGPoint(x: x0 + rx[0], y: y0), control1: CGPoint(x: x0, y: y0 + ry[0] * (1 - k)), control2: CGPoint(x: x0 + rx[0] * (1 - k), y: y0))
+        path.addCurve(
+            to: CGPoint(x: x0 + rx[0], y: y0),
+            control1: CGPoint(x: x0, y: y0 + ry[0] * (1 - k)),
+            control2: CGPoint(x: x0 + rx[0] * (1 - k), y: y0)
+        )
         path.closeSubpath()
         return path
     }

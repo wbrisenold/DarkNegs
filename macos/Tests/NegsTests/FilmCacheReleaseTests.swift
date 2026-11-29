@@ -1,8 +1,9 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
-private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
 private let data = root.appendingPathComponent("data")
 
 /// Ticket 41: the helper frees its kept film side when the editor goes back
@@ -14,9 +15,21 @@ private let data = root.appendingPathComponent("data")
     }
 
     private func fixture(in dir: URL, _ name: String, seed: Int) throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for i in 0..<(96 * 64 * 3) { bitmap.bitmapData![i] = UInt8((i + seed) % 251) }
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
+        for i in 0 ..< (96 * 64 * 3) {
+            bitmap.bitmapData![i] = UInt8((i + seed) % 251)
+        }
         let url = dir.appendingPathComponent(name)
         try bitmap.representation(using: .png, properties: [:])!.write(to: url)
         return url
@@ -24,7 +37,9 @@ private let data = root.appendingPathComponent("data")
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate() && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate())
     }
 
@@ -32,7 +47,9 @@ private let data = root.appendingPathComponent("data")
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages", "sidecars"].map { ($0, defaults.object(forKey: $0)) }
-        addTeardownBlock { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        addTeardownBlock { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         defaults.set(false, forKey: "autoPlaceNewImages")
         defaults.set(false, forKey: "sidecars")
         let model = EditorModel(sidecars: nil)

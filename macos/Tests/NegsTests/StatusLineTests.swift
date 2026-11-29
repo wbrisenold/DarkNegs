@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The status line's words (§4.7).
 @MainActor final class StatusLineTests: XCTestCase {

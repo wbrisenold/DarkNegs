@@ -35,14 +35,19 @@ enum RejectCross {
     /// FNV-1a over the name's UTF-16 units, as the page hashes it.
     static func hash(_ name: String) -> UInt32 {
         var h: UInt32 = 2_166_136_261
-        for unit in name.utf16 { h = (h ^ UInt32(unit)) &* 16_777_619 }
+        for unit in name.utf16 {
+            h = (h ^ UInt32(unit)) &* 16_777_619
+        }
         return h
     }
 
     /// mulberry32, as the page's `rng`.
     struct Random {
         var state: UInt32
-        init(seed: UInt32) { state = seed }
+        init(seed: UInt32) {
+            state = seed
+        }
+
         mutating func next() -> CGFloat {
             state = state &+ 0x6D2B_79F5
             var t = (state ^ (state >> 15)) &* (1 | state)
@@ -55,7 +60,7 @@ enum RejectCross {
     struct Profile {
         let keys: [(CGFloat, CGFloat)]
         func width(_ t: CGFloat) -> CGFloat {
-            for i in 1..<keys.count where t <= keys[i].0 {
+            for i in 1 ..< keys.count where t <= keys[i].0 {
                 let (t0, w0) = keys[i - 1], (t1, w1) = keys[i]
                 return lerp(w0, w1, smooth((t - t0) / (t1 - t0)))
             }
@@ -92,7 +97,7 @@ enum RejectCross {
                              profile: Profile(keys: [(0, 0.7), (0.12, 1.7), (0.8, 1.5), (1, 0.4)]), opacity: 0.95)
 
     /// The style a name draws, with its own spread (the page's `mixed`).
-    static func style(for name: String, random: inout Random) -> (Kind, Style) {
+    static func style(for _: String, random: inout Random) -> (Kind, Style) {
         if random.next() < 0.5 {
             var style = loose
             style.scale = lerp(0.85, 1.15, random.next())
@@ -120,7 +125,9 @@ enum RejectCross {
         var random = Random(seed: hash(name))
         let style = style(for: name, random: &random).1
         let m = style.inset, w = size.width, h = size.height
-        func jitter() -> CGFloat { (random.next() - 0.5) * 2 * style.jitter }
+        func jitter() -> CGFloat {
+            (random.next() - 0.5) * 2 * style.jitter
+        }
         let corners = [(CGPoint(x: m, y: m), CGPoint(x: w - m, y: h - m)), (CGPoint(x: w - m, y: m), CGPoint(x: m, y: h - m))]
         var strokes: [Stroke] = []
         for (k, (a, b)) in corners.enumerated() {
@@ -132,8 +139,10 @@ enum RejectCross {
             let ax = a.x + ux * s + jitter(), ay = a.y + uy * s + jitter()
             let bx = b.x - ux * e + jitter(), by = b.y - uy * e + jitter()
             var scale = style.scale, opacity = style.opacity
-            if k == 1, let second = style.second { (scale, opacity) = second }
-            for pass in 0..<style.passes {
+            if k == 1, let second = style.second {
+                (scale, opacity) = second
+            }
+            for pass in 0 ..< style.passes {
                 let off = pass > 0 ? style.retrace * (random.next() < 0.5 ? -1 : 1) : 0
                 let nx = -uy * off, ny = ux * off
                 let from = CGPoint(x: ax + nx + jitter() * 0.4, y: ay + ny)
@@ -158,7 +167,7 @@ enum RejectCross {
         let phase = random.next() * 6.28
         let n = 56
         var centre: [(CGPoint, CGFloat)] = []
-        for i in 0...n {
+        for i in 0 ... n {
             let t = CGFloat(i) / CGFloat(n), u = 1 - t
             let wave = sin(.pi * t) * amp * sin(6.283 * frequency * t + phase)
             let x = u * u * a.x + 2 * u * t * cx + t * t * b.x + nx * wave
@@ -166,20 +175,24 @@ enum RejectCross {
             centre.append((CGPoint(x: x, y: y), style.profile.width(t) * scale))
         }
         var left: [CGPoint] = [], right: [CGPoint] = []
-        for i in 0...n {
+        for i in 0 ... n {
             let (p, width) = centre[i], q = centre[max(0, i - 1)].0, s = centre[min(n, i + 1)].0
             let tx = s.x - q.x, ty = s.y - q.y, tl = hypot(tx, ty) == 0 ? 1 : hypot(tx, ty)
             let half = width / 2
             left.append(CGPoint(x: p.x - ty / tl * half, y: p.y + tx / tl * half))
             right.append(CGPoint(x: p.x + ty / tl * half, y: p.y - tx / tl * half))
         }
-        /// Half a circle round `p`, from one side of the stroke to the other.
+        // Half a circle round `p`, from one side of the stroke to the other.
         func cap(_ p: (CGPoint, CGFloat), from: CGPoint, to: CGPoint) -> [CGPoint] {
             let a0 = atan2(from.y - p.0.y, from.x - p.0.x), half = p.1 / 2
             var a1 = atan2(to.y - p.0.y, to.x - p.0.x)
-            while a1 < a0 { a1 += 6.283 }
-            if a1 - a0 > 3.3 { a1 -= 6.283 }
-            return (1..<6).map { k in
+            while a1 < a0 {
+                a1 += 6.283
+            }
+            if a1 - a0 > 3.3 {
+                a1 -= 6.283
+            }
+            return (1 ..< 6).map { k in
                 let angle = lerp(a0, a1, CGFloat(k) / 6)
                 return CGPoint(x: p.0.x + cos(angle) * half, y: p.0.y + sin(angle) * half)
             }
@@ -191,6 +204,11 @@ enum RejectCross {
         return path
     }
 
-    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
-    static func smooth(_ t: CGFloat) -> CGFloat { t * t * (3 - 2 * t) }
+    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    static func smooth(_ t: CGFloat) -> CGFloat {
+        t * t * (3 - 2 * t)
+    }
 }

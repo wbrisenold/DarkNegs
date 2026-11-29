@@ -62,7 +62,7 @@ import SwiftUI
             },
             updater.observe(\.lastUpdateCheckDate, options: [.initial, .new]) { [weak self] updater, _ in
                 MainActor.assumeIsolated { self?.lastCheck = updater.lastUpdateCheckDate }
-            }
+            },
         ]
         do { try updater.start() }
         catch { configurationError = error.localizedDescription }
@@ -70,7 +70,9 @@ import SwiftUI
 
     func check() {
         start()
-        if canCheck { controller?.checkForUpdates(nil) }
+        if canCheck {
+            controller?.checkForUpdates(nil)
+        }
     }
 
     func setAutomaticChecks(_ enabled: Bool) {
@@ -78,8 +80,9 @@ import SwiftUI
         controller?.updater.automaticallyChecksForUpdates = enabled
     }
 
-    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
-                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+    func updater(_: SPUUpdater, shouldPostponeRelaunchForUpdate _: SUAppcastItem,
+                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool
+    {
         postponeRestart(until: installHandler)
     }
 
@@ -99,9 +102,11 @@ import SwiftUI
         return true
     }
 
-    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) { installing = true }
+    func updater(_: SPUUpdater, willInstallUpdate _: SUAppcastItem) {
+        installing = true
+    }
 
-    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+    func updater(_: SPUUpdater, didAbortWithError _: Error) {
         installing = false
         installTask?.cancel(); installTask = nil
     }

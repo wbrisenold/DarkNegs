@@ -1,18 +1,23 @@
 import AppKit
 import IOSurface
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// Ticket 39: solved brightness matches kept across photographs and launches.
 final class BrightnessMatchCacheTests: XCTestCase {
     private var directory: URL!
 
     override func setUp() {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("negs-match-cache-test-\(UUID().uuidString)", isDirectory: true)
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "negs-match-cache-test-\(UUID().uuidString)",
+            isDirectory: true
+        )
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    override func tearDown() { try? FileManager.default.removeItem(at: directory) }
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+    }
 
     private func file(_ name: String, bytes: Int = 64) throws -> URL {
         let url = directory.appendingPathComponent(name)
@@ -35,7 +40,7 @@ final class BrightnessMatchCacheTests: XCTestCase {
         XCTAssertNotEqual(BrightnessMatchCache.key(file: photo, request: request(film: "kodak_gold_200"), engine: "1"), key, "Another film")
         XCTAssertNotEqual(BrightnessMatchCache.key(file: photo, request: request(exposure: 0.5), engine: "1"), key, "Another parameter")
         XCTAssertNotEqual(BrightnessMatchCache.key(file: photo, request: request(), engine: "2"), key, "Another engine")
-        XCTAssertNotEqual(BrightnessMatchCache.key(file: try file("b.nef"), request: request(), engine: "1"), key, "Another file")
+        XCTAssertNotEqual(try BrightnessMatchCache.key(file: file("b.nef"), request: request(), engine: "1"), key, "Another file")
         // The same path, rewritten or touched: solved again.
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: photo.path)
         XCTAssertNotEqual(BrightnessMatchCache.key(file: photo, request: request(), engine: "1"), key, "Modified")
@@ -47,7 +52,7 @@ final class BrightnessMatchCacheTests: XCTestCase {
         XCTAssertNil(BrightnessMatchCache.key(file: directory.appendingPathComponent("gone.nef"), request: request(), engine: "1"))
     }
 
-    func testSolvesAreKeptOnDiskAndTheLeastRecentlyUsedGo() throws {
+    func testSolvesAreKeptOnDiskAndTheLeastRecentlyUsedGo() {
         let url = directory.appendingPathComponent("matches/BrightnessMatches.json")
         let cache = BrightnessMatchCache(url: url, limit: 20)
         cache.store("a", ev: 0.37, limited: true)
@@ -58,7 +63,7 @@ final class BrightnessMatchCacheTests: XCTestCase {
         let reread = BrightnessMatchCache(url: url, limit: 20)
         XCTAssertEqual(reread.solved("a")?.ev, 0.37, "Kept across launches")
         XCTAssertEqual(reread.solved("a")?.limited, true)
-        for i in 0..<40 {
+        for i in 0 ..< 40 {
             reread.store("k\(i)", ev: Double(i), limited: false)
             // Used, so it outlives the others.
             _ = reread.solved("a")
@@ -79,31 +84,53 @@ final class BrightnessMatchCacheTests: XCTestCase {
     private var directory: URL!
 
     override func setUp() async throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("negs-match-cache-model-\(UUID().uuidString)", isDirectory: true)
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "negs-match-cache-model-\(UUID().uuidString)",
+            isDirectory: true
+        )
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     override func tearDown() async throws {
-        for model in models { model.shutdown() }
+        for model in models {
+            model.shutdown()
+        }
         models = []
-        for restore in restoreDefaults { restore() }
+        for restore in restoreDefaults {
+            restore()
+        }
         restoreDefaults = []
         try? FileManager.default.removeItem(at: directory)
     }
 
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     /// A textured 1200 × 800 photograph; `seed` makes it another one.
     private func photo(_ name: String, seed: Int) throws -> URL {
         let (width, height) = (1200, 800)
         let url = directory.appendingPathComponent(name)
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: width * 3, bitsPerPixel: 24)!
-        for y in 0..<height {
-            for x in 0..<width {
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: width * 3,
+            bitsPerPixel: 24
+        )!
+        for y in 0 ..< height {
+            for x in 0 ..< width {
                 let i = (y * width + x) * 3
                 bitmap.bitmapData![i] = UInt8((x * 255) / width)
                 bitmap.bitmapData![i + 1] = UInt8(((y + seed * 40) * 255 / (height + seed * 40)) % 256)
@@ -119,7 +146,9 @@ final class BrightnessMatchCacheTests: XCTestCase {
         models.append(model)
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages"].map { ($0, defaults.object(forKey: $0)) }
-        restoreDefaults.append { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        restoreDefaults.append { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         model.autoPlaceNewImages = true
         model.matchCache = cache
         await model.start(paths: paths(), restoration: Task { nil })
@@ -133,7 +162,9 @@ final class BrightnessMatchCacheTests: XCTestCase {
 
     private func settle(_ model: EditorModel) async throws {
         let deadline = Date().addingTimeInterval(60)
-        while !(model.error != nil || model.previewCurrent && !model.matchingBrightness && !model.brightnessMatchPending), Date() < deadline {
+        while !(model.error != nil || model.previewCurrent && !model.matchingBrightness && !model.brightnessMatchPending),
+              Date() < deadline
+        {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertNil(model.error)

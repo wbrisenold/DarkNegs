@@ -1,8 +1,8 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
-private let photos = (0..<6).map { URL(fileURLWithPath: "/photos/\($0).png") }
+private let photos = (0 ..< 6).map { URL(fileURLWithPath: "/photos/\($0).png") }
 
 /// The selection's rules: plain, ⌘ and ⇧ clicks, the keys, and the filter.
 final class SelectionTests: XCTestCase {
@@ -110,7 +110,7 @@ final class SelectionTests: XCTestCase {
         let layout = SheetLayout(ratios: [1.5, 1.5, 1.5, 1.5, 0.75], width: 1000, target: 176)
         // 968 pt across: three at 176 leave a gap, four overfill; four at
         // 158 is nearer 176 than three at 212, so the row takes four.
-        XCTAssertEqual(layout.rows.map(\.range), [0..<4, 4..<5])
+        XCTAssertEqual(layout.rows.map(\.range), [0 ..< 4, 4 ..< 5])
         XCTAssertEqual(layout.rows[0].height, 158)
         XCTAssertEqual(layout.frames[0].minX, SheetLayout.side)
         XCTAssertEqual(layout.frames[1].minX, layout.frames[0].maxX + SheetLayout.gap)
@@ -135,17 +135,17 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(layout.indices(in: layout.frames[1].union(layout.frames[2]).insetBy(dx: 10, dy: 10)), [1, 2])
         let gap = CGRect(x: 0, y: layout.frames[0].maxY + 2, width: 1000, height: 2)
         XCTAssertEqual(layout.indices(in: gap), [], "between rows touches none")
-        XCTAssertEqual(layout.indices(in: CGRect(x: 0, y: 0, width: 1000, height: 2000)), Array(0..<5))
+        XCTAssertEqual(layout.indices(in: CGRect(x: 0, y: 0, width: 1000, height: 2000)), Array(0 ..< 5))
         // The grid builds the photographs of the rows reaching into its view.
-        XCTAssertEqual(layout.indices(from: 0, to: 10), 0..<0, "above the first row")
+        XCTAssertEqual(layout.indices(from: 0, to: 10), 0 ..< 0, "above the first row")
         XCTAssertEqual(layout.indices(from: 0, to: 30), layout.rows[0].range)
-        XCTAssertEqual(layout.indices(from: 0, to: layout.rows[1].y), 0..<5)
+        XCTAssertEqual(layout.indices(from: 0, to: layout.rows[1].y), 0 ..< 5)
         XCTAssertEqual(layout.indices(from: layout.rows[1].y, to: 5000), layout.rows[1].range)
-        XCTAssertEqual(layout.indices(from: 5000, to: 6000), 0..<0)
+        XCTAssertEqual(layout.indices(from: 5000, to: 6000), 0 ..< 0)
 
         // A panorama wider than the sheet has a row to itself, shrunk to fit.
         let wide = SheetLayout(ratios: [10, 1.5], width: 500, target: 176)
-        XCTAssertEqual(wide.rows.map(\.range), [0..<1, 1..<2])
+        XCTAssertEqual(wide.rows.map(\.range), [0 ..< 1, 1 ..< 2])
         XCTAssertEqual(wide.frames[0].width, 468)
         XCTAssertEqual(wide.rows[0].height, 47)
         let empty = SheetLayout(ratios: [], width: 500, target: 176)
@@ -231,7 +231,7 @@ final class SelectionTests: XCTestCase {
     }
 
     /// What a delete does, and the alert before it.
-    func testDeletePlanAndQuestion() throws {
+    func testDeletePlanAndQuestion() {
         let a = URL(fileURLWithPath: "/photos/a.CR3"), b = URL(fileURLWithPath: "/photos/b.CR3")
         let duplicates = { (photo: URL) in photo == a ? ["a2", "a3"] : ["b2"] }
         let name = { (item: URL) in item.variantID.map { "\(item.lastPathComponent) (\($0))" } ?? item.lastPathComponent }
@@ -241,7 +241,8 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(one.question(name: name, permanent: false), .init(
             message: "Move “a.CR3” to the Trash?",
             information: "The photograph’s file and its Negs rating and edits are moved to the Trash, with its 2 duplicates. You can put it back with Undo or from the Trash.",
-            button: "Move to Trash"))
+            button: "Move to Trash"
+        ))
         // A chosen duplicate of a photograph that goes is counted with it.
         let both = DeletePlan([a, a.variant("a2"), b], duplicates: duplicates)
         XCTAssertEqual(both.items, [a, b])
@@ -261,18 +262,25 @@ final class SelectionTests: XCTestCase {
     }
 
     func testRemovingADuplicate() throws {
-        let raw = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a"}, {"id": "b", "rating": 2}]}"#.utf8))
+        let raw = try JSONDecoder().decode(
+            JSONValue.self,
+            from: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a"}, {"id": "b", "rating": 2}]}"#.utf8)
+        )
         XCTAssertNil(try PhotoSidecar.removing(variant: "b", from: raw), "nothing left: the file goes")
-        let rated = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "rating": 1}, {"id": "b"}]}"#.utf8))
+        let rated = try JSONDecoder().decode(
+            JSONValue.self,
+            from: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "rating": 1}, {"id": "b"}]}"#.utf8)
+        )
         XCTAssertEqual(try PhotoSidecar.removing(variant: "b", from: rated)?["variants"].array.count, 1)
     }
 
     /// Edited thumbnails are drawn like the canvas: cropped, turned, inside
     /// the border, 512 px on the long side.
     @MainActor func testThumbnailComposer() throws {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                               bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little
+                                                  .rawValue))
         context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
         let red = try XCTUnwrap(context.makeImage())
         let plain = try XCTUnwrap(ThumbnailComposer.compose(red, size: CGSize(width: 2000, height: 1000), crop: CropSettings(), cut: false,
@@ -314,7 +322,10 @@ final class SelectionTests: XCTestCase {
         XCTAssertNotEqual(store.key(for: dated, look: "x"), key, "a new engine draws them again")
         XCTAssertEqual(PhotoSidecar.look(of: nil, defaultsVersion: 1), nil)
         let edits = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"film": "a", "params": {"prep": {"lift": 1, "gain": 2}}}"#.utf8))
-        let reordered = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"params": {"prep": {"gain": 2, "lift": 1}}, "film": "a"}"#.utf8))
+        let reordered = try JSONDecoder().decode(
+            JSONValue.self,
+            from: Data(#"{"params": {"prep": {"gain": 2, "lift": 1}}, "film": "a"}"#.utf8)
+        )
         XCTAssertEqual(PhotoSidecar.look(of: edits, defaultsVersion: 1), PhotoSidecar.look(of: reordered, defaultsVersion: 1))
         XCTAssertNotEqual(PhotoSidecar.look(of: edits, defaultsVersion: 1), PhotoSidecar.look(of: edits, defaultsVersion: 2))
     }
@@ -325,26 +336,35 @@ final class SelectionTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("negs-thumbs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = EditedThumbnailStore(directory: dir)
-        let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let context = try XCTUnwrap(try CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.setFillColor(red: 0.8, green: 0.3, blue: 0.1, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
         let image = try XCTUnwrap(context.makeImage())
-        let before = Date(timeIntervalSinceNow: -3 * 86_400)
+        let before = Date(timeIntervalSinceNow: -3 * 86400)
         // Before the default changed: two unedited and two edited photographs.
         for key in ["old-film-1", "old-film-2", "edited-1", "edited-2"] {
             try store.save(image, as: key)
             try FileManager.default.setAttributes([.modificationDate: before], ofItemAtPath: store.url(for: key).path)
         }
         // Since: the unedited ones developed again, and the edited ones shown.
-        for key in ["new-film-1", "new-film-2"] { try store.save(image, as: key) }
-        for key in ["edited-1", "edited-2"] { XCTAssertNotNil(store.image(key, maxPixels: 64)) }
+        for key in ["new-film-1", "new-film-2"] {
+            try store.save(image, as: key)
+        }
+        for key in ["edited-1", "edited-2"] {
+            XCTAssertNotNil(store.image(key, maxPixels: 64))
+        }
         let size = try XCTUnwrap(store.url(for: "edited-1").resourceValues(forKeys: [.fileSizeKey]).fileSize)
         store.prune(limit: size * 6 + 1)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 6, "nothing under the limit")
         // Just under six: down to three quarters, which two make room for.
         store.prune(limit: size * 16 / 3 + 4)
-        for key in ["old-film-1", "old-film-2"] { XCTAssertFalse(store.contains(key), key) }
-        for key in ["edited-1", "edited-2", "new-film-1", "new-film-2"] { XCTAssertTrue(store.contains(key), key) }
+        for key in ["old-film-1", "old-film-2"] {
+            XCTAssertFalse(store.contains(key), key)
+        }
+        for key in ["edited-1", "edited-2", "new-film-1", "new-film-2"] {
+            XCTAssertTrue(store.contains(key), key)
+        }
 
         // Emptied, but for one being written.
         let writing = dir.appendingPathComponent(".new-film-3-temporary.jpg")
@@ -367,17 +387,19 @@ final class SelectionTests: XCTestCase {
         let photo = PhotoFile(url: photoURL)
         let store = EditedThumbnailStore(directory: dir.appendingPathComponent("thumbnails"))
         func image(_ red: CGFloat) throws -> CGImage {
-            let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
-                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            let context = try XCTUnwrap(try CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+                                                      space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
             context.setFillColor(red: red, green: 0.3, blue: 0.1, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
             return try XCTUnwrap(context.makeImage())
         }
         func red(_ image: CGImage?) throws -> Int {
             let image = try XCTUnwrap(image)
-            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            let context = try XCTUnwrap(try CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                      space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
             context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return Int(try XCTUnwrap(context.data).load(as: UInt8.self))
+            return try Int(XCTUnwrap(context.data).load(as: UInt8.self))
         }
         store.engineStamp = "old"
         XCTAssertNil(store.previousKey(for: photo, look: "edits"), "nothing saved yet")
@@ -410,7 +432,10 @@ final class SelectionTests: XCTestCase {
 
     /// A match solved in the background lands only on the edits it was solved for.
     func testPatchOnlyIfEdits() throws {
-        let raw = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "edits": {"film": "x"}}]}"#.utf8))
+        let raw = try JSONDecoder().decode(
+            JSONValue.self,
+            from: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "edits": {"film": "x"}}]}"#.utf8)
+        )
         let old = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"film": "x"}"#.utf8))
         let new = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"film": "y"}"#.utf8))
         let stale = SidecarPatch(variant: "a", edits: .some(new), onlyIfEdits: .some(new), defaultsVersion: 1, app: "t")

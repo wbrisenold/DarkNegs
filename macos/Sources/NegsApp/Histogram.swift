@@ -1,5 +1,5 @@
-import Foundation
 import CoreImage
+import Foundation
 import IOSurface
 import SwiftUI
 import Vision
@@ -23,7 +23,9 @@ struct Histogram: Equatable, Sendable {
     }
 
     /// Each channel counts the same sampled preview pixels.
-    var sampleCount: Int { red.reduce(0) { $0 + Int($1) } }
+    var sampleCount: Int {
+        red.reduce(0) { $0 + Int($1) }
+    }
 }
 
 /// RGB signal level against horizontal position in the displayed crop.
@@ -39,7 +41,8 @@ struct Waveform: Equatable, Sendable {
     let sampleCount: Int
 
     init(width: Int = 1, red: [UInt32] = Array(repeating: 0, count: 256),
-         green: [UInt32] = Array(repeating: 0, count: 256), blue: [UInt32] = Array(repeating: 0, count: 256)) {
+         green: [UInt32] = Array(repeating: 0, count: 256), blue: [UInt32] = Array(repeating: 0, count: 256))
+    {
         self.width = width; self.red = red; self.green = green; self.blue = blue
         sampleCount = Int(red.reduce(0, +))
         let peak = max(red.max() ?? 0, green.max() ?? 0, blue.max() ?? 0)
@@ -56,8 +59,8 @@ struct Waveform: Equatable, Sendable {
             // Keep the channel list out of the per-bin loop: constructing it
             // for all 65,536 bins creates needless arrays on Intel.
             for (channel, counts) in [red, green, blue].enumerated() {
-                for level in 0..<256 {
-                    for x in 0..<width {
+                for level in 0 ..< 256 {
+                    for x in 0 ..< width {
                         let source = level * width + x
                         let row = (255 - level) * paradeWidth
                         let value = intensity(counts[source])
@@ -86,12 +89,16 @@ struct ColorSample: Equatable, Sendable {
         let (r, g, b) = (Double(red) / 255, Double(green) / 255, Double(blue) / 255)
         let high = max(r, g, b), low = min(r, g, b), delta = high - low
         guard delta > 0 else { return nil }
-        let hue: Double
-        if high == r { hue = 60 * ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
-        else if high == g { hue = 60 * ((b - r) / delta + 2) }
-        else { hue = 60 * ((r - g) / delta + 4) }
+        let hue: Double = if high == r {
+            60 * ((g - b) / delta).truncatingRemainder(dividingBy: 6)
+        } else if high == g {
+            60 * ((b - r) / delta + 2)
+        } else {
+            60 * ((r - g) / delta + 4)
+        }
         return hue < 0 ? hue + 360 : hue
     }
+
     var xy: (Double, Double) {
         let r = Self.linear(Double(red) / 255), g = Self.linear(Double(green) / 255), b = Self.linear(Double(blue) / 255)
         let x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
@@ -100,8 +107,14 @@ struct ColorSample: Equatable, Sendable {
         let sum = x + y + z
         return sum > 0 ? (x / sum, y / sum) : (0, 0)
     }
-    static func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
-    var hex: String { String(format: "#%02X%02X%02X", red, green, blue) }
+
+    static func linear(_ value: Double) -> Double {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    var hex: String {
+        String(format: "#%02X%02X%02X", red, green, blue)
+    }
 }
 
 /// Both scopes are derived from the same bounded grid and crop transform.
@@ -117,15 +130,18 @@ struct ImageScopes: Equatable, Sendable {
     private static func displayLuma(red: UInt8, green: UInt8, blue: UInt8) -> UInt8 {
         UInt8((54 * Int(red) + 183 * Int(green) + 19 * Int(blue)) >> 8)
     }
+
     private static func encodeSRGB(_ value: Double) -> Double {
         let index = Int((max(0, min(1, value)) * 4096).rounded())
         return linearSRGBTable[index]
     }
-    private static let srgbLinearByteTable = (0...255).map { ColorSample.linear(Double($0) / 255) }
-    private static let linearSRGBTable = (0...4096).map { index -> Double in
+
+    private static let srgbLinearByteTable = (0 ... 255).map { ColorSample.linear(Double($0) / 255) }
+    private static let linearSRGBTable = (0 ... 4096).map { index -> Double in
         let value = Double(index) / 4096
         return value <= 0.0031308 ? 12.92 * value : 1.055 * pow(value, 1 / 2.4) - 0.055
     }
+
     private static func saturationFalseColor(_ s: Double) -> (Double, Double, Double) {
         switch s {
         case ..<0.01: (0.00, 0.04, 0.04)
@@ -168,7 +184,8 @@ struct ImageScopes: Equatable, Sendable {
     /// visible even when the weighted luma remains below white. Generated
     /// only when the viewer overlay is on.
     static func clippingOverlay(_ surface: IOSurface, low: Double, high: Double,
-                                clippedHighlights: Data? = nil) -> CGImage? {
+                                clippedHighlights: Data? = nil) -> CGImage?
+    {
         guard surface.width > 0, surface.height > 0, surface.bytesPerElement == 4,
               surface.planeCount <= 1, !Task.isCancelled else { return nil }
         surface.lock(options: .readOnly, seed: nil)
@@ -182,10 +199,12 @@ struct ImageScopes: Equatable, Sendable {
         let source = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
         let rowBytes = surface.bytesPerRow
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            if Task.isCancelled { return nil }
+        for y in 0 ..< height {
+            if Task.isCancelled {
+                return nil
+            }
             let sy = min(sourceHeight - 1, Int((Double(y) + 0.5) * Double(sourceHeight) / Double(height)))
-            for x in 0..<width {
+            for x in 0 ..< width {
                 let sx = min(sourceWidth - 1, Int((Double(x) + 0.5) * Double(sourceWidth) / Double(width)))
                 let src = sy * rowBytes + sx * surface.bytesPerElement
                 let r = source[src + 2], g = source[src + 1], b = source[src]
@@ -228,10 +247,12 @@ struct ImageScopes: Equatable, Sendable {
         let source = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
         let rowBytes = surface.bytesPerRow
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            if Task.isCancelled { return nil }
+        for y in 0 ..< height {
+            if Task.isCancelled {
+                return nil
+            }
             let sy = min(sourceHeight - 1, Int((Double(y) + 0.5) * Double(sourceHeight) / Double(height)))
-            for x in 0..<width {
+            for x in 0 ..< width {
                 let sx = min(sourceWidth - 1, Int((Double(x) + 0.5) * Double(sourceWidth) / Double(width)))
                 let src = sy * rowBytes + sx * surface.bytesPerElement
                 var r = Double(source[src + 2]) / 255
@@ -280,10 +301,12 @@ struct ImageScopes: Equatable, Sendable {
         let height = max(1, Int((Double(sourceHeight) * scale).rounded()))
         let source = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            if Task.isCancelled { return nil }
+        for y in 0 ..< height {
+            if Task.isCancelled {
+                return nil
+            }
             let sy = min(sourceHeight - 1, Int((Double(y) + 0.5) * Double(sourceHeight) / Double(height)))
-            for x in 0..<width {
+            for x in 0 ..< width {
                 let sx = min(sourceWidth - 1, Int((Double(x) + 0.5) * Double(sourceWidth) / Double(width)))
                 let src = sy * surface.bytesPerRow + sx * surface.bytesPerElement
                 let encodedR = Double(source[src + 2]) / 255
@@ -345,10 +368,12 @@ struct ImageScopes: Equatable, Sendable {
         let height = max(1, Int((Double(sourceHeight) * scale).rounded()))
         let source = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            if Task.isCancelled { return nil }
+        for y in 0 ..< height {
+            if Task.isCancelled {
+                return nil
+            }
             let sy = min(sourceHeight - 1, Int((Double(y) + 0.5) * Double(sourceHeight) / Double(height)))
-            for x in 0..<width {
+            for x in 0 ..< width {
                 let sx = min(sourceWidth - 1, Int((Double(x) + 0.5) * Double(sourceWidth) / Double(width)))
                 let src = sy * surface.bytesPerRow + sx * surface.bytesPerElement
                 var r = Double(source[src + 2]) / 255
@@ -369,12 +394,17 @@ struct ImageScopes: Equatable, Sendable {
                 let deltaRGB = maximum - minimum
                 guard deltaRGB > 0.0001 else { continue }
                 let lightness = (maximum + minimum) / 2
-                var hue: Double
-                if maximum == r { hue = ((g - b) / deltaRGB).truncatingRemainder(dividingBy: 6) }
-                else if maximum == g { hue = (b - r) / deltaRGB + 2 }
-                else { hue = (r - g) / deltaRGB + 4 }
+                var hue: Double = if maximum == r {
+                    ((g - b) / deltaRGB).truncatingRemainder(dividingBy: 6)
+                } else if maximum == g {
+                    (b - r) / deltaRGB + 2
+                } else {
+                    (r - g) / deltaRGB + 4
+                }
                 hue *= 60
-                if hue < 0 { hue += 360 }
+                if hue < 0 {
+                    hue += 360
+                }
 
                 // MONO-Balance defaults: target hue 18.7°, skin range 5.74°,
                 // and magenta/green deviation range 18.53°. Outside that
@@ -389,20 +419,21 @@ struct ImageScopes: Equatable, Sendable {
                     (mappedHue, mappedSaturation) = (140, 0.6)
                 } else if hueDelta < 0, abs(hueDelta) < deviationRange {
                     (mappedHue, mappedSaturation) = (300, 0.7)
-                } else { continue }
+                } else {
+                    continue
+                }
 
                 let chroma = (1 - abs(2 * lightness - 1)) * mappedSaturation
                 let sector = mappedHue / 60
                 let xComponent = chroma * (1 - abs(sector.truncatingRemainder(dividingBy: 2) - 1))
                 let match = lightness - chroma / 2
-                let vivid: (Double, Double, Double)
-                switch sector {
-                case ..<1: vivid = (chroma, xComponent, 0)
-                case ..<2: vivid = (xComponent, chroma, 0)
-                case ..<3: vivid = (0, chroma, xComponent)
-                case ..<4: vivid = (0, xComponent, chroma)
-                case ..<5: vivid = (xComponent, 0, chroma)
-                default: vivid = (chroma, 0, xComponent)
+                let vivid: (Double, Double, Double) = switch sector {
+                case ..<1: (chroma, xComponent, 0)
+                case ..<2: (xComponent, chroma, 0)
+                case ..<3: (0, chroma, xComponent)
+                case ..<4: (0, xComponent, chroma)
+                case ..<5: (xComponent, 0, chroma)
+                default: (chroma, 0, xComponent)
                 }
                 let color = (vivid.0 + match, vivid.1 + match, vivid.2 + match)
                 let offset = (y * width + x) * 4
@@ -433,10 +464,12 @@ struct ImageScopes: Equatable, Sendable {
         let height = max(1, Int((Double(sourceHeight) * scale).rounded()))
         let source = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            if Task.isCancelled { return nil }
+        for y in 0 ..< height {
+            if Task.isCancelled {
+                return nil
+            }
             let sy = min(sourceHeight - 1, Int((Double(y) + 0.5) * Double(sourceHeight) / Double(height)))
-            for x in 0..<width {
+            for x in 0 ..< width {
                 let sx = min(sourceWidth - 1, Int((Double(x) + 0.5) * Double(sourceWidth) / Double(width)))
                 let src = sy * surface.bytesPerRow + sx * surface.bytesPerElement
                 var red = Double(source[src + 2]) / 255
@@ -471,7 +504,8 @@ struct ImageScopes: Equatable, Sendable {
     }
 
     static func of(_ surface: IOSurface, crop: CropSettings, rotation: Int = 0, maxSamples: Int = 1 << 20,
-                   mode: ScopeMode? = nil) -> ImageScopes {
+                   mode: ScopeMode? = nil) -> ImageScopes
+    {
         guard surface.width > 0, surface.height > 0, surface.bytesPerElement == 4,
               surface.planeCount <= 1, !Task.isCancelled else { return ImageScopes() }
         let size = CGSize(width: surface.width, height: surface.height)
@@ -499,7 +533,9 @@ struct ImageScopes: Equatable, Sendable {
         var skinSamples = 0
         var onTarget = 0, tooMagenta = 0, tooGreen = 0
         let sampleCount = columns * rows
-        if Task.isCancelled { return ImageScopes() }
+        if Task.isCancelled {
+            return ImageScopes()
+        }
         let faceBoxes: [CGRect] = wantsSkin ? autoreleasepool {
             let request = VNDetectFaceRectanglesRequest()
             do {
@@ -515,9 +551,11 @@ struct ImageScopes: Equatable, Sendable {
         // to the photograph, as CropGeometry.turn(_:by: -angle, about:).
         let (sin, cos) = (Foundation.sin(-crop.angle * .pi / 180), Foundation.cos(-crop.angle * .pi / 180))
         let (cx, cy) = (size.width / 2, size.height / 2)
-        for row in 0..<rows {
-            if Task.isCancelled { return ImageScopes() }
-            for column in 0..<columns {
+        for row in 0 ..< rows {
+            if Task.isCancelled {
+                return ImageScopes()
+            }
+            for column in 0 ..< columns {
                 let dx = area.minX + (Double(column) + 0.5) * area.width / Double(columns) - cx
                 let dy = area.minY + (Double(row) + 0.5) * area.height / Double(rows) - cy
                 let x = Int((cx + dx * cos - dy * sin).rounded(.down))
@@ -551,39 +589,43 @@ struct ImageScopes: Equatable, Sendable {
                         let angle = atan2(cr, cb) * 180 / .pi
                         let delta = wrappedDegrees(angle - 123)
                         skinAngles += delta
-                        if abs(delta) <= 12 { onTarget += 1 }
-                        else if delta < 0 { tooMagenta += 1 }
-                        else { tooGreen += 1 }
+                        if abs(delta) <= 12 {
+                            onTarget += 1
+                        } else if delta < 0 {
+                            tooMagenta += 1
+                        } else {
+                            tooGreen += 1
+                        }
                         let bin = vy * vectorSize + vx
                         skinBins[bin] += 1
                     }
                 }
                 guard wantsWaveform else { continue }
-                let shownColumn: Int
-                switch turn {
-                case 1: shownColumn = rows - 1 - row
-                case 2: shownColumn = columns - 1 - column
-                case 3: shownColumn = row
-                default: shownColumn = column
+                let shownColumn: Int = switch turn {
+                case 1: rows - 1 - row
+                case 2: columns - 1 - column
+                case 3: row
+                default: column
                 }
                 let waveX = shownColumn * waveWidth / shownColumns
                 red[r * waveWidth + waveX] += 1; green[g * waveWidth + waveX] += 1; blue[b * waveWidth + waveX] += 1
             }
         }
         let analysis = SkinAnalysis(sampledPixels: sampleCount, candidatePixels: skinSamples,
-            meanDeviationDegrees: skinSamples > 0 ? skinAngles / Double(skinSamples) : nil,
-            withinTolerancePercent: skinSamples > 0 ? 100 * Double(onTarget) / Double(skinSamples) : 0,
-            tooMagentaPercent: skinSamples > 0 ? 100 * Double(tooMagenta) / Double(skinSamples) : 0,
-            tooGreenPercent: skinSamples > 0 ? 100 * Double(tooGreen) / Double(skinSamples) : 0)
+                                    meanDeviationDegrees: skinSamples > 0 ? skinAngles / Double(skinSamples) : nil,
+                                    withinTolerancePercent: skinSamples > 0 ? 100 * Double(onTarget) / Double(skinSamples) : 0,
+                                    tooMagentaPercent: skinSamples > 0 ? 100 * Double(tooMagenta) / Double(skinSamples) : 0,
+                                    tooGreenPercent: skinSamples > 0 ? 100 * Double(tooGreen) / Double(skinSamples) : 0)
         return ImageScopes(histogram: histogram,
-            waveform: wantsWaveform ? Waveform(width: waveWidth, red: red, green: green, blue: blue) : Waveform(),
-            vectorscope: wantsVectorscope ? Vectorscope(size: vectorSize, bins: vectorBins, skinBins: skinBins) : Vectorscope(),
-            skinAnalysis: wantsSkin ? analysis : SkinAnalysis())
+                           waveform: wantsWaveform ? Waveform(width: waveWidth, red: red, green: green, blue: blue) : Waveform(),
+                           vectorscope: wantsVectorscope ? Vectorscope(size: vectorSize, bins: vectorBins, skinBins: skinBins) :
+                               Vectorscope(),
+                           skinAnalysis: wantsSkin ? analysis : SkinAnalysis())
     }
 
     static func sample(_ surface: IOSurface, sourcePoint: CGPoint) -> ColorSample? {
         guard surface.width > 0, surface.height > 0, surface.bytesPerElement == 4,
-              (0...1).contains(sourcePoint.x), (0...1).contains(sourcePoint.y) else { return nil }
+              (0 ... 1).contains(sourcePoint.x), (0 ... 1).contains(sourcePoint.y) else { return nil }
         let x = min(Int(sourcePoint.x * CGFloat(surface.width)), surface.width - 1)
         let y = min(Int(sourcePoint.y * CGFloat(surface.height)), surface.height - 1)
         surface.lock(options: .readOnly, seed: nil)
@@ -595,8 +637,12 @@ struct ImageScopes: Equatable, Sendable {
 
 private func wrappedDegrees(_ angle: Double) -> Double {
     var value = angle
-    while value > 180 { value -= 360 }
-    while value < -180 { value += 360 }
+    while value > 180 {
+        value -= 360
+    }
+    while value < -180 {
+        value += 360
+    }
     return value
 }
 
@@ -607,12 +653,22 @@ struct SkinAnalysis: Equatable, Sendable {
     var withinTolerancePercent = 0.0
     var tooMagentaPercent = 0.0
     var tooGreenPercent = 0.0
-    var candidatePercent: Double { sampledPixels > 0 ? 100 * Double(candidatePixels) / Double(sampledPixels) : 0 }
-    var coveragePercent: Double { min(100, candidatePercent / 6 * 100) }
+    var candidatePercent: Double {
+        sampledPixels > 0 ? 100 * Double(candidatePixels) / Double(sampledPixels) : 0
+    }
+
+    var coveragePercent: Double {
+        min(100, candidatePercent / 6 * 100)
+    }
+
     var status: String {
         guard let meanDeviationDegrees, coveragePercent > 4 else { return "No reliable skin sample" }
-        if meanDeviationDegrees < -12 { return "Too magenta" }
-        if meanDeviationDegrees > 12 { return "Too green" }
+        if meanDeviationDegrees < -12 {
+            return "Too magenta"
+        }
+        if meanDeviationDegrees > 12 {
+            return "Too green"
+        }
         return "Near skin-tone line"
     }
 }
@@ -628,8 +684,13 @@ struct Vectorscope: Equatable, Sendable {
         self.skinBins = skinBins
     }
 
-    var sampleCount: Int { bins.reduce(0) { $0 + Int($1) } }
-    var skinSampleCount: Int { skinBins.reduce(0) { $0 + Int($1) } }
+    var sampleCount: Int {
+        bins.reduce(0) { $0 + Int($1) }
+    }
+
+    var skinSampleCount: Int {
+        skinBins.reduce(0) { $0 + Int($1) }
+    }
 }
 
 /// Filled channels and fine outlines echo Sawmill's histogram.
@@ -643,13 +704,18 @@ struct HistogramView: View {
             let peak = log1p(Double(histogram.peak))
             for (bins, color) in [(histogram.red, Color(red: 1, green: 0.42, blue: 0.42)),
                                   (histogram.green, Color(red: 0.42, green: 0.8, blue: 0.47)),
-                                  (histogram.blue, Color(red: 0.3, green: 0.59, blue: 1))] {
+                                  (histogram.blue, Color(red: 0.3, green: 0.59, blue: 1))]
+            {
                 var line = Path()
                 for (index, count) in bins.enumerated() {
                     let density = peak > 0 ? log1p(Double(count)) / peak : 0
                     let point = CGPoint(x: size.width * CGFloat(index) / CGFloat(bins.count - 1),
                                         y: size.height * (1 - min(density, 1)))
-                    if index == 0 { line.move(to: point) } else { line.addLine(to: point) }
+                    if index == 0 {
+                        line.move(to: point)
+                    } else {
+                        line.addLine(to: point)
+                    }
                 }
                 var fill = line
                 fill.addLine(to: CGPoint(x: size.width, y: size.height))
@@ -671,7 +737,9 @@ struct HistogramView: View {
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 3))
         .accessibilityElement()
         .accessibilityLabel("Histogram")
-        .accessibilityValue(histogram.map { "Red, green, and blue tones of the developed preview; logarithmic vertical scale; \($0.sampleCount) pixels counted" } ?? "No developed photograph")
+        .accessibilityValue(histogram
+            .map { "Red, green, and blue tones of the developed preview; logarithmic vertical scale; \($0.sampleCount) pixels counted" } ??
+            "No developed photograph")
     }
 }
 
@@ -683,7 +751,9 @@ struct WaveformView: View {
             VStack {
                 ForEach([100, 75, 50, 25, 0], id: \.self) { level in
                     Text("\(level)").font(.system(size: 9, design: .monospaced)).foregroundStyle(Theme.dim)
-                    if level != 0 { Spacer(minLength: 0) }
+                    if level != 0 {
+                        Spacer(minLength: 0)
+                    }
                 }
             }
             .frame(width: 22)
@@ -723,7 +793,8 @@ struct WaveformView: View {
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 3))
         .accessibilityElement()
         .accessibilityLabel("RGB waveform")
-        .accessibilityValue(waveform == nil ? "No developed photograph" : "Red, green, and blue signal levels from zero to one hundred percent across the developed photograph")
+        .accessibilityValue(waveform == nil ? "No developed photograph" :
+            "Red, green, and blue signal levels from zero to one hundred percent across the developed photograph")
     }
 }
 
@@ -785,7 +856,7 @@ struct ScopePanelView: View {
     @State private var dragHeight: Double?
     /// Compact dock leaves room for adjustments; expanded is available for
     /// judging scope detail. The grabber still allows any intermediate size.
-    static let heights = 72.0...360.0
+    static let heights = 72.0 ... 360.0
     static let compactHeight = 88.0
     static let expandedHeight = 200.0
     static let defaultHeight = compactHeight
@@ -795,10 +866,18 @@ struct ScopePanelView: View {
             scopeToolbar
             Group {
                 VStack(spacing: StudioStyle.Space.compact) {
-                    if falseColorEnabled { FalseColorLegend().padding(.horizontal, 3) }
-                    if saturationOverlayEnabled { SaturationOverlayLegend().padding(.horizontal, 3) }
-                    if skinToneOverlayEnabled { SkinToneOverlayLegend().padding(.horizontal, 3) }
-                    if neutralCandidatesEnabled { NeutralCandidateLegend().padding(.horizontal, 3) }
+                    if falseColorEnabled {
+                        FalseColorLegend().padding(.horizontal, 3)
+                    }
+                    if saturationOverlayEnabled {
+                        SaturationOverlayLegend().padding(.horizontal, 3)
+                    }
+                    if skinToneOverlayEnabled {
+                        SkinToneOverlayLegend().padding(.horizontal, 3)
+                    }
+                    if neutralCandidatesEnabled {
+                        NeutralCandidateLegend().padding(.horizontal, 3)
+                    }
                     switch mode {
                     case .histogram: HistogramView(histogram: histogram)
                     case .waveform: WaveformView(waveform: waveform)
@@ -824,82 +903,85 @@ struct ScopePanelView: View {
 
     private var scopeToolbar: some View {
         HStack {
-                Menu {
-                    ForEach(ScopeMode.allCases, id: \.self) { option in
-                        Button {
-                            mode = option
-                        } label: {
-                            if mode == option { Label(option.rawValue, systemImage: "checkmark") }
-                            else { Text(option.rawValue) }
+            Menu {
+                ForEach(ScopeMode.allCases, id: \.self) { option in
+                    Button {
+                        mode = option
+                    } label: {
+                        if mode == option {
+                            Label(option.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(option.rawValue)
                         }
                     }
-                } label: {
-                    Label(mode.rawValue, systemImage: mode.symbol).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .controlSize(.small)
-                .accessibilityLabel("Scope view")
-                if isUpdating {
-                    ProgressView().controlSize(.mini).help("Updating scope for the current preview")
-                }
-                Button {
-                    setClippingEnabled(!clippingEnabled)
-                } label: {
-                    Image(systemName: clippingEnabled ? "exclamationmark.triangle.fill" : "exclamationmark.triangle")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(clippingEnabled ? Color.blue : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Clipping indicators")
-                .help("Toggle clipping colors on the photograph. Red marks clipped highlights; blue marks near-black or crushed shadows.")
-                Button {
-                    setFalseColorEnabled(!falseColorEnabled)
-                } label: {
-                    Image(systemName: "camera.filters")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(falseColorEnabled ? Color.yellow : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("False Color")
-                .help("Show a false-colour exposure map over the developed photograph.")
-                Button {
-                    setSaturationOverlayEnabled(!saturationOverlayEnabled)
-                } label: {
-                    Image(systemName: "circle.lefthalf.filled")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(saturationOverlayEnabled ? Color.green : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Saturation overlay")
-                .help("Show the color-space-aware saturation map over the developed photograph.")
-                Button {
-                    setSkinToneOverlayEnabled(!skinToneOverlayEnabled)
-                } label: {
-                    Image(systemName: skinToneOverlayEnabled ? "person.crop.circle.fill" : "person.crop.circle")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(skinToneOverlayEnabled ? Color.yellow : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Skin tone overlay")
-                .help("Mark skin-hue pixels by their position relative to the vectorscope skin-tone line.")
-                Button {
-                    setNeutralCandidatesEnabled(!neutralCandidatesEnabled)
-                } label: {
-                    Image(systemName: neutralCandidatesEnabled ? "circle.lefthalf.filled" : "circle.lefthalf.striped.horizontal")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(neutralCandidatesEnabled ? Color.green : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Highlight neutrals")
-                .help("Highlight pixels whose RGB channels are each within 2% and whose mean brightness exceeds 10%.")
-                Spacer()
-                Text(mode.signalLabel)
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .tracking(0.5)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            } label: {
+                Label(mode.rawValue, systemImage: mode.symbol).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .controlSize(.small)
+            .accessibilityLabel("Scope view")
+            if isUpdating {
+                ProgressView().controlSize(.mini).help("Updating scope for the current preview")
+            }
+            Button {
+                setClippingEnabled(!clippingEnabled)
+            } label: {
+                Image(systemName: clippingEnabled ? "exclamationmark.triangle.fill" : "exclamationmark.triangle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(clippingEnabled ? Color.blue : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Clipping indicators")
+            .help("Toggle clipping colors on the photograph. Red marks clipped highlights; blue marks near-black or crushed shadows.")
+            Button {
+                setFalseColorEnabled(!falseColorEnabled)
+            } label: {
+                Image(systemName: "camera.filters")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(falseColorEnabled ? Color.yellow : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("False Color")
+            .help("Show a false-colour exposure map over the developed photograph.")
+            Button {
+                setSaturationOverlayEnabled(!saturationOverlayEnabled)
+            } label: {
+                Image(systemName: "circle.lefthalf.filled")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(saturationOverlayEnabled ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Saturation overlay")
+            .help("Show the color-space-aware saturation map over the developed photograph.")
+            Button {
+                setSkinToneOverlayEnabled(!skinToneOverlayEnabled)
+            } label: {
+                Image(systemName: skinToneOverlayEnabled ? "person.crop.circle.fill" : "person.crop.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(skinToneOverlayEnabled ? Color.yellow : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Skin tone overlay")
+            .help("Mark skin-hue pixels by their position relative to the vectorscope skin-tone line.")
+            Button {
+                setNeutralCandidatesEnabled(!neutralCandidatesEnabled)
+            } label: {
+                Image(systemName: neutralCandidatesEnabled ? "circle.lefthalf.filled" : "circle.lefthalf.striped.horizontal")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(neutralCandidatesEnabled ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Highlight neutrals")
+            .help("Highlight pixels whose RGB channels are each within 2% and whose mean brightness exceeds 10%.")
+            Spacer()
+            Text(mode.signalLabel)
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .tracking(0.5)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         .controlSize(.small)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -910,7 +992,13 @@ struct ScopePanelView: View {
         Capsule().fill(Theme.track).frame(width: 32, height: 3)
             .frame(maxWidth: .infinity, minHeight: 8)
             .contentShape(Rectangle())
-            .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+            .onHover {
+                inside in if inside {
+                    NSCursor.resizeUpDown.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
             // Measured in the window: the handle moves with the height, so in its own
             // coordinates the translation shrank as the scope grew (half speed, jitter).
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -956,7 +1044,7 @@ private struct FalseColorLegend: View {
         (".14", Color(red: 0.05, green: 0.17, blue: 0.28)), (".22", Color(red: 0.13, green: 0.29, blue: 0.21)),
         (".33", Color(red: 0.18, green: 0.40, blue: 0.27)), (".46", Color(red: 0.46, green: 0.46, blue: 0.46)),
         (".60", Color(red: 0.67, green: 0.65, blue: 0.22)), (".73", Color(red: 0.62, green: 0.39, blue: 0.18)),
-        (".91", Color(red: 0.33, green: 0.15, blue: 0.07)), (".96+", Color(red: 0.26, green: 0.05, blue: 0.05))
+        (".91", Color(red: 0.33, green: 0.15, blue: 0.07)), (".96+", Color(red: 0.26, green: 0.05, blue: 0.05)),
     ]
 
     var body: some View {
@@ -1014,7 +1102,9 @@ private struct SaturationOverlayLegend: View {
             .lineLimit(1)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("DCTL saturation bands from near neutral to high saturation. No fixed saturation level is an ideal for every image.")
+        .accessibilityLabel(
+            "DCTL saturation bands from near neutral to high saturation. No fixed saturation level is an ideal for every image."
+        )
     }
 }
 
@@ -1036,7 +1126,9 @@ private struct SkinToneOverlayLegend: View {
         .lineLimit(1)
         .minimumScaleFactor(0.72)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Skin hue guide: yellow is near the skin-tone line, magenta indicates magenta deviation, and green indicates green deviation. This is not a skin mask.")
+        .accessibilityLabel(
+            "Skin hue guide: yellow is near the skin-tone line, magenta indicates magenta deviation, and green indicates green deviation. This is not a skin mask."
+        )
     }
 }
 
@@ -1047,6 +1139,7 @@ private struct ColorPickerScopeView: View {
         return Color(.sRGB, red: Double(sample.red) / 255, green: Double(sample.green) / 255,
                      blue: Double(sample.blue) / 255, opacity: 1)
     }
+
     var body: some View {
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 6).fill(swatchColor)
@@ -1057,7 +1150,10 @@ private struct ColorPickerScopeView: View {
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
         .background(StudioStyle.panel, in: RoundedRectangle(cornerRadius: StudioStyle.Radius.panel))
         .overlay(RoundedRectangle(cornerRadius: StudioStyle.Radius.panel).strokeBorder(StudioStyle.outline, lineWidth: 0.8))
-        .accessibilityElement(children: .combine).accessibilityLabel(sample.map { "Color sample \($0.hex), red \($0.red), green \($0.green), blue \($0.blue)" } ?? "Color picker. Click the photo to sample a color")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(sample
+            .map { "Color sample \($0.hex), red \($0.red), green \($0.green), blue \($0.blue)" } ??
+            "Color picker. Click the photo to sample a color")
     }
 
     @ViewBuilder private var sampleDetails: some View {
@@ -1079,7 +1175,7 @@ private struct ColorPickerScopeView: View {
 private struct VectorscopeView: View {
     let vectorscope: Vectorscope?
     let skinOnly: Bool
-    var skinAnalysis: SkinAnalysis? = nil
+    var skinAnalysis: SkinAnalysis?
 
     var body: some View {
         VStack(spacing: StudioStyle.Space.compact) {
@@ -1096,7 +1192,7 @@ private struct VectorscopeView: View {
 
                 let targets: [(String, Double, Double)] = [
                     ("R", 103, 0), ("Y", 167, 1.0 / 6), ("G", 241, 2.0 / 6),
-                    ("C", 283, 3.0 / 6), ("B", 347, 4.0 / 6), ("M", 61, 5.0 / 6)
+                    ("C", 283, 3.0 / 6), ("B", 347, 4.0 / 6), ("M", 61, 5.0 / 6),
                 ]
                 for fraction in [0.25, 0.5, 0.75, 1.0] {
                     let rect = CGRect(x: center.x - radius * fraction, y: center.y - radius * fraction,
@@ -1106,7 +1202,7 @@ private struct VectorscopeView: View {
                                    lineWidth: fraction == 1 ? 0.9 : 0.65)
                 }
                 var ticks = Path()
-                for index in 0..<72 {
+                for index in 0 ..< 72 {
                     let angle = Double(index) * .pi / 36
                     let major = index % 6 == 0
                     let inner = radius - (major ? 7.0 : 3.5)
@@ -1148,7 +1244,8 @@ private struct VectorscopeView: View {
                 guard let vectorscope else { return }
                 let counts = skinOnly ? vectorscope.skinBins : vectorscope.bins
                 guard counts.count == vectorscope.size * vectorscope.size,
-                      (skinOnly ? vectorscope.skinSampleCount : vectorscope.sampleCount) > 0 else {
+                      (skinOnly ? vectorscope.skinSampleCount : vectorscope.sampleCount) > 0
+                else {
                     context.draw(Text("No chroma samples")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundColor(.secondary), at: center)
@@ -1156,8 +1253,8 @@ private struct VectorscopeView: View {
                 }
                 let occupied = counts.filter { $0 > 0 }.sorted()
                 let reference = Double(occupied.isEmpty ? 1 : occupied[min(occupied.count - 1, Int(Double(occupied.count - 1) * 0.98))])
-                for y in 0..<vectorscope.size {
-                    for x in 0..<vectorscope.size {
+                for y in 0 ..< vectorscope.size {
+                    for x in 0 ..< vectorscope.size {
                         let count = counts[y * vectorscope.size + x]
                         guard count > 0 else { continue }
                         let nx = Double(x) / Double(vectorscope.size - 1) * 2 - 1
@@ -1204,6 +1301,7 @@ private struct VectorscopeView: View {
                 .strokeBorder(StudioStyle.outline, lineWidth: 0.8)
         }
         .accessibilityElement().accessibilityLabel(skinOnly ? "Skin tone vectorscope" : "Vectorscope")
-        .accessibilityValue(skinOnly ? skinAnalysis?.status ?? "No developed photograph" : "Chroma distribution of the developed photograph")
+        .accessibilityValue(skinOnly ? skinAnalysis?
+            .status ?? "No developed photograph" : "Chroma distribution of the developed photograph")
     }
 }

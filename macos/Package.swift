@@ -10,6 +10,6 @@ let package = Package(
         .executableTarget(name: "NegsApp", dependencies: ["Sparkle"],
                           linkerSettings: [.linkedFramework("CoreML"), .linkedFramework("CoreImage"),
                                            .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
-        .testTarget(name: "NegsTests", dependencies: ["NegsApp"])
+        .testTarget(name: "NegsTests", dependencies: ["NegsApp"]),
     ]
 )

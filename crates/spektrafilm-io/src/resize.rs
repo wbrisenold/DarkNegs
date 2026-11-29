@@ -253,7 +253,7 @@ mod tests {
                 .collect(),
         );
         let small = fit(&img, Fit::LongEdge(16), encoding).unwrap();
-        for px in small.data.chunks_exact(3) {
+        for px in small.data.as_chunks::<3>().0 {
             for (v, want) in px.iter().zip([0.3, 0.6, 0.15]) {
                 assert!((to_f64(*v) - want).abs() < 1e-5, "{px:?}");
             }
@@ -374,7 +374,7 @@ mod tests {
         let flat: Vec<Scalar> = (0..9 * 7).flat_map(|_| p3_green).collect();
         let flat = ImageBuf::from_data(9, 7, flat);
         for size in [(27, 21), (4, 3)] {
-            for px in catmull_rom(&flat, size).data.chunks_exact(3) {
+            for px in catmull_rom(&flat, size).data.as_chunks::<3>().0 {
                 for (a, b) in px.iter().zip(p3_green) {
                     assert!((to_f64(*a) - to_f64(b)).abs() < 1e-6, "{px:?} at {size:?}");
                 }

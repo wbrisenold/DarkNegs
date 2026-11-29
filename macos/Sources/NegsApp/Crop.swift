@@ -19,7 +19,9 @@ struct CropSettings: Codable, Equatable, Sendable {
     var custom = CGSize(width: 5, height: 4)
     var angle = 0.0
 
-    var cropped: Bool { rect != Self.full || angle != 0 }
+    var cropped: Bool {
+        rect != Self.full || angle != 0
+    }
 
     /// The pixel rectangle in a `size` photograph, rounded like the exporter:
     /// edges round to the nearest pixel, and at least one pixel remains. A
@@ -28,30 +30,41 @@ struct CropSettings: Codable, Equatable, Sendable {
         guard cropped else { return CGRect(origin: .zero, size: size) }
         let (w, h) = (size.width.rounded(), size.height.rounded())
         if angle != 0 {
-            return CGRect(x: rect.minX * w, y: rect.minY * h, width: max((rect.width * w).rounded(), 1), height: max((rect.height * h).rounded(), 1))
+            return CGRect(
+                x: rect.minX * w,
+                y: rect.minY * h,
+                width: max((rect.width * w).rounded(), 1),
+                height: max((rect.height * h).rounded(), 1)
+            )
         }
-        func edge(_ fraction: CGFloat, _ size: CGFloat) -> CGFloat { min(max((fraction * size).rounded(), 0), size) }
+        func edge(_ fraction: CGFloat, _ size: CGFloat) -> CGFloat {
+            min(max((fraction * size).rounded(), 0), size)
+        }
         let x1 = min(max(edge(rect.maxX, w), edge(rect.minX, w) + 1), w)
         let y1 = min(max(edge(rect.maxY, h), edge(rect.minY, h) + 1), h)
         let x0 = min(edge(rect.minX, w), x1 - 1), y0 = min(edge(rect.minY, h), y1 - 1)
         return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
+
     /// The cropped photograph's size, before rotation.
-    func size(of size: CGSize) -> CGSize { size == .zero ? .zero : pixels(in: size).size }
+    func size(of size: CGSize) -> CGSize {
+        size == .zero ? .zero : pixels(in: size).size
+    }
 
     /// The rectangle as the photograph is shown, after `rotation` clockwise
     /// quarter turns, like `ImageBuf::rotated_cw`.
     static func shown(_ rect: CGRect, rotation: Int) -> CGRect {
         var r = rect
-        for _ in 0..<((rotation % 4 + 4) % 4) {
+        for _ in 0 ..< ((rotation % 4 + 4) % 4) {
             r = CGRect(x: 1 - r.minY - r.height, y: r.minX, width: r.height, height: r.width)
         }
         return r
     }
+
     /// The inverse of `shown`.
     static func unrotated(_ rect: CGRect, rotation: Int) -> CGRect {
         var r = rect
-        for _ in 0..<((rotation % 4 + 4) % 4) {
+        for _ in 0 ..< ((rotation % 4 + 4) % 4) {
             r = CGRect(x: r.minY, y: 1 - r.minX - r.width, width: r.height, height: r.width)
         }
         return r
@@ -63,7 +76,10 @@ enum CropAspect: String, Codable, Sendable, CaseIterable, Identifiable {
     case sixteenNine = "16:9", threeTwo = "3:2", fourThree = "4:3", fiveFour = "5:4", sevenFive = "7:5"
     case custom
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .freeform: "Freeform"
@@ -73,6 +89,7 @@ enum CropAspect: String, Codable, Sendable, CaseIterable, Identifiable {
         default: rawValue
         }
     }
+
     /// The film or print format with that shape.
     var format: String? {
         switch self {
@@ -84,6 +101,7 @@ enum CropAspect: String, Codable, Sendable, CaseIterable, Identifiable {
         default: nil
         }
     }
+
     /// The long side over the short side, for a photograph shown at `photo`.
     func ratio(photo: CGSize) -> CGFloat? {
         switch self {
@@ -97,14 +115,20 @@ enum CropAspect: String, Codable, Sendable, CaseIterable, Identifiable {
         case .sevenFive: 1.4
         }
     }
+
     /// Whether the ratio has a landscape and a portrait orientation.
-    var turns: Bool { self != .freeform && self != .square }
+    var turns: Bool {
+        self != .freeform && self != .square
+    }
 }
 
 /// Composition guides shown in the crop editor; they never affect saved pixels.
 enum CropGuide: String, CaseIterable, Identifiable {
     case thirds, golden, fifths, diagonals, center, none
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .thirds: "Rule of thirds"
@@ -127,7 +151,9 @@ enum CropGeometry {
     struct Handle: Equatable {
         var x = 0, y = 0
         static let move = Handle()
-        var corner: Bool { x != 0 && y != 0 }
+        var corner: Bool {
+            x != 0 && y != 0
+        }
     }
 
     /// The largest `ratio` (width over height) rectangle in `bounds`,
@@ -137,6 +163,7 @@ enum CropGeometry {
         return CGRect(x: clamp(center.x - width / 2, bounds.minX, bounds.maxX - width),
                       y: clamp(center.y - height / 2, bounds.minY, bounds.maxY - height), width: width, height: height)
     }
+
     static func fit(ratio: CGFloat, around center: CGPoint, in bounds: CGSize) -> CGRect {
         fit(ratio: ratio, around: center, in: CGRect(origin: .zero, size: bounds))
     }
@@ -145,6 +172,7 @@ enum CropGeometry {
         CGRect(x: clamp(rect.minX + offset.width, bounds.minX, bounds.maxX - rect.width),
                y: clamp(rect.minY + offset.height, bounds.minY, bounds.maxY - rect.height), width: rect.width, height: rect.height)
     }
+
     static func move(_ rect: CGRect, by offset: CGSize, in bounds: CGSize) -> CGRect {
         move(rect, by: offset, in: CGRect(origin: .zero, size: bounds))
     }
@@ -161,20 +189,28 @@ enum CropGeometry {
         var size = rect.size
         if let ratio {
             var width = handle.x != 0 ? pulled.width : 0
-            if handle.y != 0 { width = max(width, pulled.height * ratio) }
+            if handle.y != 0 {
+                width = max(width, pulled.height * ratio)
+            }
             let smallest = max(minimum, minimum * ratio)
             width = min(max(width, smallest), min(room.width, room.height * ratio))
             size = CGSize(width: width, height: width / ratio)
         } else {
-            if handle.x != 0 { size.width = min(max(pulled.width, min(minimum, room.width)), room.width) }
-            if handle.y != 0 { size.height = min(max(pulled.height, min(minimum, room.height)), room.height) }
+            if handle.x != 0 {
+                size.width = min(max(pulled.width, min(minimum, room.width)), room.width)
+            }
+            if handle.y != 0 {
+                size.height = min(max(pulled.height, min(minimum, room.height)), room.height)
+            }
         }
         func origin(_ side: Int, _ anchor: CGFloat, _ length: CGFloat, _ mid: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
             side > 0 ? anchor : side < 0 ? anchor - length : clamp(mid - length / 2, low, high - length)
         }
         return CGRect(x: origin(handle.x, anchor.x, size.width, rect.midX, bounds.minX, bounds.maxX),
-                      y: origin(handle.y, anchor.y, size.height, rect.midY, bounds.minY, bounds.maxY), width: size.width, height: size.height)
+                      y: origin(handle.y, anchor.y, size.height, rect.midY, bounds.minY, bounds.maxY), width: size.width,
+                      height: size.height)
     }
+
     static func resize(_ rect: CGRect, handle: Handle, to point: CGPoint, ratio: CGFloat?, in bounds: CGSize, minimum: CGFloat) -> CGRect {
         resize(rect, handle: handle, to: point, ratio: ratio, in: CGRect(origin: .zero, size: bounds), minimum: minimum)
     }
@@ -190,8 +226,12 @@ enum CropGeometry {
         if let x = side(point.x, frame.minX, frame.maxX, reach), let y = side(point.y, frame.minY, frame.maxY, reach) {
             return Handle(x: x, y: y)
         }
-        if let x = side(point.x, frame.minX, frame.maxX, edge) { return Handle(x: x, y: 0) }
-        if let y = side(point.y, frame.minY, frame.maxY, edge) { return Handle(x: 0, y: y) }
+        if let x = side(point.x, frame.minX, frame.maxX, edge) {
+            return Handle(x: x, y: 0)
+        }
+        if let y = side(point.y, frame.minY, frame.maxY, edge) {
+            return Handle(x: 0, y: y)
+        }
         return .move
     }
 
@@ -203,42 +243,58 @@ enum CropGeometry {
         let (dx, dy) = (point.x - center.x, point.y - center.y)
         return CGPoint(x: center.x + dx * cos - dy * sin, y: center.y + dx * sin + dy * cos)
     }
+
     /// The corners of a `photo` turned by `angle`, clockwise from top left.
     static func corners(of photo: CGSize, angle: Double) -> [CGPoint] {
         let center = CGPoint(x: photo.width / 2, y: photo.height / 2)
         return [CGPoint.zero, CGPoint(x: photo.width, y: 0), CGPoint(x: photo.width, y: photo.height), CGPoint(x: 0, y: photo.height)]
             .map { turn($0, by: angle, about: center) }
     }
+
     /// The turned photograph's bounding box.
     static func bounds(of photo: CGSize, angle: Double) -> CGRect {
         let points = corners(of: photo, angle: angle)
         let xs = points.map(\.x), ys = points.map(\.y)
         return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
+
     /// Whether `rect` lies on the photograph turned by `angle`.
     static func fits(_ rect: CGRect, angle: Double, photo: CGSize) -> Bool {
         let center = CGPoint(x: photo.width / 2, y: photo.height / 2)
         let tolerance = 1e-6 * max(photo.width, photo.height, 1)
-        return [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)].allSatisfy {
+        return [
+            CGPoint(x: rect.minX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.maxY),
+            CGPoint(x: rect.minX, y: rect.maxY),
+        ].allSatisfy {
             let p = turn($0, by: -angle, about: center)
             return p.x >= -tolerance && p.y >= -tolerance && p.x <= photo.width + tolerance && p.y <= photo.height + tolerance
         }
     }
+
     /// The furthest step from `start` towards `target` that stays on the turned photograph.
     static func constrain(from start: CGRect, to target: CGRect, angle: Double, photo: CGSize) -> CGRect {
-        if fits(target, angle: angle, photo: photo) { return target }
+        if fits(target, angle: angle, photo: photo) {
+            return target
+        }
         guard fits(start, angle: angle, photo: photo) else { return start }
         func lerp(_ t: CGFloat) -> CGRect {
             CGRect(x: start.minX + (target.minX - start.minX) * t, y: start.minY + (target.minY - start.minY) * t,
                    width: start.width + (target.width - start.width) * t, height: start.height + (target.height - start.height) * t)
         }
         var (low, high): (CGFloat, CGFloat) = (0, 1)
-        for _ in 0..<24 {
+        for _ in 0 ..< 24 {
             let mid = (low + high) / 2
-            if fits(lerp(mid), angle: angle, photo: photo) { low = mid } else { high = mid }
+            if fits(lerp(mid), angle: angle, photo: photo) {
+                low = mid
+            } else {
+                high = mid
+            }
         }
         return lerp(low)
     }
+
     /// `rect` shrunk about its centre, never grown, until it lies on the
     /// photograph turned by `angle`, like the iPhone's automatic zoom while
     /// straightening. A centre off the turned photograph moves towards its
@@ -248,18 +304,26 @@ enum CropGeometry {
         let half = [CGPoint(x: -rect.width / 2, y: -rect.height / 2), CGPoint(x: rect.width / 2, y: -rect.height / 2),
                     CGPoint(x: rect.width / 2, y: rect.height / 2), CGPoint(x: -rect.width / 2, y: rect.height / 2)]
             .map { turn($0, by: -angle, about: .zero) }
-        /// The largest scale about `middle`, or nil if `middle` is off the photograph.
+        // The largest scale about `middle`, or nil if `middle` is off the photograph.
         func scale(about middle: CGPoint) -> CGFloat? {
             let q = turn(middle, by: -angle, about: center)
             guard q.x >= 0, q.y >= 0, q.x <= photo.width, q.y <= photo.height else { return nil }
             var s: CGFloat = 1
             for v in half {
-                if v.x > 0 { s = min(s, (photo.width - q.x) / v.x) } else if v.x < 0 { s = min(s, q.x / -v.x) }
-                if v.y > 0 { s = min(s, (photo.height - q.y) / v.y) } else if v.y < 0 { s = min(s, q.y / -v.y) }
+                if v.x > 0 {
+                    s = min(s, (photo.width - q.x) / v.x)
+                } else if v.x < 0 {
+                    s = min(s, q.x / -v.x)
+                }
+                if v.y > 0 {
+                    s = min(s, (photo.height - q.y) / v.y)
+                } else if v.y < 0 {
+                    s = min(s, q.y / -v.y)
+                }
             }
             return max(s, 0)
         }
-        let candidates = (0...20).map { i -> (CGPoint, CGFloat) in
+        let candidates = (0 ... 20).map { i -> (CGPoint, CGFloat) in
             let t = CGFloat(i) / 20
             let middle = CGPoint(x: rect.midX + (center.x - rect.midX) * t, y: rect.midY + (center.y - rect.midY) * t)
             return (middle, scale(about: middle) ?? 0)
@@ -270,7 +334,9 @@ enum CropGeometry {
         return CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
     }
 
-    private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(value, low), max(low, high)) }
+    private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+        min(max(value, low), max(low, high))
+    }
 }
 
 /// The crop being drawn. Nothing changes the edit until Done.
@@ -306,13 +372,15 @@ enum CropGeometry {
 
     init(start: EditState, photo: CGSize, rotation: Int, source: CGSize = .zero) {
         self.start = start; self.source = source
-        self.border = start.border
+        border = start.border
         let settings = start.crop
         rect = settings.rect; aspect = settings.aspect; custom = settings.custom; angle = settings.angle
         self.photo = photo; self.rotation = rotation
         let shown = CropSettings.shown(settings.rect, rotation: rotation)
         portrait = shown.height * photo.height > shown.width * photo.width
-        if aspect == .custom, (custom.height > custom.width) != portrait { custom = CGSize(width: custom.height, height: custom.width) }
+        if aspect == .custom, (custom.height > custom.width) != portrait {
+            custom = CGSize(width: custom.height, height: custom.width)
+        }
     }
 
     var settings: CropSettings {
@@ -322,7 +390,10 @@ enum CropGeometry {
         let whole = abs(unit.minX) < 1e-3 && abs(unit.minY) < 1e-3 && abs(unit.maxX - 1) < 1e-3 && abs(unit.maxY - 1) < 1e-3
         return CropSettings(rect: whole ? CropSettings.full : unit, aspect: aspect, custom: custom)
     }
-    var modified: Bool { rect != CropSettings.full || aspect != .original || angle != 0 }
+
+    var modified: Bool {
+        rect != CropSettings.full || aspect != .original || angle != 0
+    }
 
     /// With an Image Size target, the frame this draft would develop: the
     /// smaller the crop, the larger the frame. Nil without a target.
@@ -330,12 +401,16 @@ enum CropGeometry {
         guard source != .zero, let target = ImageSize.target(of: start.params) else { return nil }
         return ImageSize.working(source: source, target: target, crop: settings)
     }
+
     /// The draft needs more working pixels than the helper develops; Done keeps the draft.
     var sizeError: String? {
         guard let working = projectedWorking, ImageSize.exceedsLimit(working: working, source: source) else { return nil }
         return ImageSize.limitMessage(working: working)
     }
-    var orientationPortrait: Bool { aspect == .custom ? custom.height > custom.width : portrait }
+
+    var orientationPortrait: Bool {
+        aspect == .custom ? custom.height > custom.width : portrait
+    }
 
     /// Width over height of the locked ratio, as shown; nil for freeform.
     var ratio: CGFloat? {
@@ -360,12 +435,20 @@ enum CropGeometry {
         }
         set {
             guard photo.width > 0, photo.height > 0 else { return }
-            let r = CGRect(x: newValue.minX / photo.width, y: newValue.minY / photo.height, width: newValue.width / photo.width, height: newValue.height / photo.height)
+            let r = CGRect(
+                x: newValue.minX / photo.width,
+                y: newValue.minY / photo.height,
+                width: newValue.width / photo.width,
+                height: newValue.height / photo.height
+            )
             rect = CropSettings.unrotated(r, rotation: rotation)
         }
     }
+
     /// Where the rectangle can go: the turned photograph's bounding box.
-    var bounds: CGRect { CropGeometry.bounds(of: photo, angle: angle) }
+    var bounds: CGRect {
+        CropGeometry.bounds(of: photo, angle: angle)
+    }
 
     /// A newer render: a quarter turn swaps the locked ratio's orientation,
     /// as the rectangle turns with the photograph.
@@ -378,40 +461,58 @@ enum CropGeometry {
 
     func choose(_ aspect: CropAspect) {
         self.aspect = aspect
-        if aspect == .original { portrait = photo.height > photo.width }
+        if aspect == .original {
+            portrait = photo.height > photo.width
+        }
         refit()
     }
+
     func setIncludeBorderInAspect(_ include: Bool) {
         guard includeBorderInAspect != include else { return }
         includeBorderInAspect = include
         refit()
     }
+
     func orient(portrait: Bool) {
         if aspect == .custom {
-            if (custom.height > custom.width) != portrait { custom = CGSize(width: custom.height, height: custom.width) }
-        } else { self.portrait = portrait }
+            if (custom.height > custom.width) != portrait {
+                custom = CGSize(width: custom.height, height: custom.width)
+            }
+        } else {
+            self.portrait = portrait
+        }
         refit()
     }
+
     func setCustom(width: CGFloat? = nil, height: CGFloat? = nil) {
-        if let width { custom.width = min(max(width, 0.1), 1000) }
-        if let height { custom.height = min(max(height, 0.1), 1000) }
+        if let width {
+            custom.width = min(max(width, 0.1), 1000)
+        }
+        if let height {
+            custom.height = min(max(height, 0.1), 1000)
+        }
         refit()
     }
+
     func reset() {
         rect = CropSettings.full; aspect = .original; angle = 0
         portrait = photo.height > photo.width
     }
 
     func beginStraightening() {
-        if intended == nil { intended = shown }
+        if intended == nil {
+            intended = shown
+        }
         straightening = true
     }
+
     /// Turns the photograph, shrinking the crop as needed to stay on it.
     func straighten(to degrees: Double) {
         let base = intended ?? shown
         angle = min(max((degrees * 10).rounded() / 10, -CropSettings.maxAngle), CropSettings.maxAngle)
         shown = CropGeometry.inscribe(base, angle: angle, photo: photo)
     }
+
     func endStraightening() {
         intended = nil
         withAnimation(.easeOut(duration: 0.2)) { straightening = false }
@@ -430,15 +531,19 @@ enum CropGeometry {
     private func photographRatio(forCanvas target: CGFloat) -> CGFloat {
         guard target.isFinite, target >= 1 else { return target }
         func outputRatio(_ photoRatio: CGFloat) -> CGFloat {
-            let long: CGFloat = 10_000
+            let long: CGFloat = 10000
             let photo = CGSize(width: long, height: long / photoRatio)
             let canvas = border.canvas(for: photo)
             return max(canvas.width, canvas.height) / min(canvas.width, canvas.height)
         }
         var low: CGFloat = 1, high = max(target * 2, target + 1)
-        for _ in 0..<36 {
+        for _ in 0 ..< 36 {
             let mid = (low + high) / 2
-            if outputRatio(mid) < target { low = mid } else { high = mid }
+            if outputRatio(mid) < target {
+                low = mid
+            } else {
+                high = mid
+            }
         }
         return (low + high) / 2
     }
@@ -475,8 +580,15 @@ struct CropEditor: View {
                               width: shown.width * scale, height: shown.height * scale)
             ZStack(alignment: .topLeading) {
                 CropPhoto(image: image, frame: frame, rotation: session.rotation, angle: session.angle)
-                CropOverlay(photo: CropGeometry.corners(of: frame.size, angle: session.angle).map { CGPoint(x: $0.x + frame.minX, y: $0.y + frame.minY) },
-                            crop: crop, guide: session.guide, fine: session.straightening)
+                CropOverlay(
+                    photo: CropGeometry.corners(of: frame.size, angle: session.angle).map { CGPoint(
+                        x: $0.x + frame.minX,
+                        y: $0.y + frame.minY
+                    ) },
+                    crop: crop,
+                    guide: session.guide,
+                    fine: session.straightening
+                )
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
@@ -484,7 +596,7 @@ struct CropEditor: View {
             .onContinuousHover { phase in
                 guard drag == nil else { return }
                 switch phase {
-                case .active(let point): Self.cursor(for: CropGeometry.handle(at: point, frame: crop)).set()
+                case let .active(point): Self.cursor(for: CropGeometry.handle(at: point, frame: crop)).set()
                 case .ended: NSCursor.arrow.set()
                 }
             }
@@ -492,7 +604,11 @@ struct CropEditor: View {
                 let left = max(frame.minX, ImageScrollView.fitInset)
                 PhotoCaption(facts: model.photoFacts, fileName: model.sourceItem.map { model.library.name(of: $0) } ?? "",
                              portrait: frame.height > frame.width)
-                    .frame(width: max(min(frame.maxX, geometry.size.width - ImageScrollView.fitInset) - left, 1), height: 40, alignment: .bottom)
+                    .frame(
+                        width: max(min(frame.maxX, geometry.size.width - ImageScrollView.fitInset) - left, 1),
+                        height: 40,
+                        alignment: .bottom
+                    )
                     .offset(x: left, y: frame.minY - 10 - 40)
                     .allowsHitTesting(false)
                 StraightenDial(angle: session.angle, began: session.beginStraightening, changed: session.straighten,
@@ -511,25 +627,45 @@ struct CropEditor: View {
                     guard let handle = CropGeometry.handle(at: value.startLocation, frame: crop) else { return }
                     drag = (handle, session.shown)
                     session.adjusting = true
-                    if handle == .move { NSCursor.closedHand.set() }
+                    if handle == .move {
+                        NSCursor.closedHand.set()
+                    }
                 }
                 guard let (handle, start) = drag else { return }
                 let offset = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
                 let (photo, angle, bounds) = (session.photo, session.angle, session.bounds)
                 if handle == .move {
                     // One axis at a time, so the crop slides along the turned photograph's edges.
-                    let across = CropGeometry.constrain(from: start, to: CropGeometry.move(start, by: CGSize(width: offset.width, height: 0), in: bounds), angle: angle, photo: photo)
-                    session.shown = CropGeometry.constrain(from: across, to: CropGeometry.move(across, by: CGSize(width: 0, height: offset.height), in: bounds), angle: angle, photo: photo)
+                    let across = CropGeometry.constrain(
+                        from: start,
+                        to: CropGeometry.move(start, by: CGSize(width: offset.width, height: 0), in: bounds),
+                        angle: angle,
+                        photo: photo
+                    )
+                    session.shown = CropGeometry.constrain(
+                        from: across,
+                        to: CropGeometry.move(across, by: CGSize(width: 0, height: offset.height), in: bounds),
+                        angle: angle,
+                        photo: photo
+                    )
                 } else {
                     // Follow the edge being dragged, not the pointer's distance from it.
                     let edge = CGPoint(x: handle.x < 0 ? start.minX : start.maxX, y: handle.y < 0 ? start.minY : start.maxY)
-                    let resized = CropGeometry.resize(start, handle: handle, to: CGPoint(x: edge.x + offset.width, y: edge.y + offset.height),
-                                                      ratio: session.ratio, in: bounds, minimum: 40 / scale)
+                    let resized = CropGeometry.resize(
+                        start,
+                        handle: handle,
+                        to: CGPoint(x: edge.x + offset.width, y: edge.y + offset.height),
+                        ratio: session.ratio,
+                        in: bounds,
+                        minimum: 40 / scale
+                    )
                     session.shown = CropGeometry.constrain(from: start, to: resized, angle: angle, photo: photo)
                 }
             }
             .onEnded { _ in
-                if drag?.handle == .move { NSCursor.openHand.set() }
+                if drag?.handle == .move {
+                    NSCursor.openHand.set()
+                }
                 drag = nil
                 withAnimation(.easeOut(duration: 0.2)) { session.adjusting = false }
             }
@@ -537,7 +673,9 @@ struct CropEditor: View {
 
     static func cursor(for handle: CropGeometry.Handle?) -> NSCursor {
         guard let handle else { return .arrow }
-        if handle == .move { return .openHand }
+        if handle == .move {
+            return .openHand
+        }
         if #available(macOS 15, *) {
             let position: NSCursor.FrameResizePosition = switch (handle.x, handle.y) {
             case (-1, -1): .topLeft
@@ -576,13 +714,13 @@ private struct CropOverlay: View {
             context.fill(outside, with: .color(Self.shade), style: FillStyle(eoFill: true))
             var grid = Path()
             if fine || guide == .thirds || guide == .fifths || guide == .golden {
-                let fractions: [CGFloat]
-                if fine { fractions = (1..<10).map { CGFloat($0) / 10 } }
-                else {
+                let fractions: [CGFloat] = if fine {
+                    (1 ..< 10).map { CGFloat($0) / 10 }
+                } else {
                     switch guide {
-                    case .fifths: fractions = (1..<5).map { CGFloat($0) / 5 }
-                    case .golden: fractions = [0.382, 0.618]
-                    default: fractions = [1.0 / 3, 2.0 / 3]
+                    case .fifths: (1 ..< 5).map { CGFloat($0) / 5 }
+                    case .golden: [0.382, 0.618]
+                    default: [1.0 / 3, 2.0 / 3]
                     }
                 }
                 for fraction in fractions {
@@ -605,7 +743,12 @@ private struct CropOverlay: View {
             let length = min(20, crop.width / 2, crop.height / 2), width: CGFloat = 3
             let outer = crop.insetBy(dx: -width / 2, dy: -width / 2)
             var corners = Path()
-            for (x, y, dx, dy) in [(outer.minX, outer.minY, 1.0, 1.0), (outer.maxX, outer.minY, -1, 1), (outer.minX, outer.maxY, 1, -1), (outer.maxX, outer.maxY, -1, -1)] {
+            for (x, y, dx, dy) in [
+                (outer.minX, outer.minY, 1.0, 1.0),
+                (outer.maxX, outer.minY, -1, 1),
+                (outer.minX, outer.maxY, 1, -1),
+                (outer.maxX, outer.maxY, -1, -1),
+            ] {
                 corners.move(to: CGPoint(x: x + dx * length, y: y))
                 corners.addLine(to: CGPoint(x: x, y: y))
                 corners.addLine(to: CGPoint(x: x, y: y + dy * length))
@@ -640,13 +783,15 @@ struct StraightenDial: View {
     static let spacing = (width - 2) / 60
 
     /// "0,0°", in the reader's own decimal mark.
-    static func degrees(_ angle: Double) -> String { "\((angle == 0 ? 0 : angle).formatted(.number.precision(.fractionLength(1))))°" }
+    static func degrees(_ angle: Double) -> String {
+        "\((angle == 0 ? 0 : angle).formatted(.number.precision(.fractionLength(1))))°"
+    }
 
     /// The ticks to draw for `angle`: each degree's x across the dial, and
     /// whether it's a fifth's or zero's.
     static func ticks(angle: Double) -> [(degree: Int, x: CGFloat)] {
         let mid = width / 2
-        return (-Int(CropSettings.maxAngle) - 30...Int(CropSettings.maxAngle) + 30).compactMap { degree in
+        return (-Int(CropSettings.maxAngle) - 30 ... Int(CropSettings.maxAngle) + 30).compactMap { degree in
             let x = mid + (CGFloat(degree) - CGFloat(angle)) * spacing
             return x >= 0 && x <= width ? (degree: degree, x: x) : nil
         }
@@ -658,7 +803,7 @@ struct StraightenDial: View {
                 .font(Theme.text(15)).monospacedDigit()
                 .foregroundStyle(ink.paper)
                 .accessibilityHidden(true)
-            Canvas { context, size in
+            Canvas { context, _ in
                 for (degree, x) in Self.ticks(angle: angle) {
                     let zero = degree == 0, major = degree % 5 == 0
                     let rect = zero ? CGRect(x: x - 1, y: 0, width: 2, height: 17)
@@ -672,11 +817,15 @@ struct StraightenDial: View {
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
-                        if start == nil { start = angle; began() }
+                        if start == nil {
+                            start = angle; began()
+                        }
                         var next = (start ?? 0) - value.translation.width / Self.spacing
                         // Catch at zero, with a tap on a Force Touch trackpad.
                         if abs(next) < 0.4 {
-                            if angle != 0 { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+                            if angle != 0 {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            }
                             next = 0
                         }
                         changed(next)
@@ -689,7 +838,7 @@ struct StraightenDial: View {
             // A slider to VoiceOver, in half degrees.
             .accessibilityRepresentation {
                 Slider(value: Binding(get: { angle }, set: { began(); changed($0); ended() }),
-                       in: -CropSettings.maxAngle...CropSettings.maxAngle, step: 0.5) { Text("Straighten") }
+                       in: -CropSettings.maxAngle ... CropSettings.maxAngle, step: 0.5) { Text("Straighten") }
                     .accessibilityValue("\(Self.degrees(angle).dropLast()) degrees")
             }
             .overlay(alignment: .topLeading) {
@@ -733,8 +882,13 @@ private struct CropPhoto: NSViewRepresentable {
     let rotation: Int
     let angle: Double
 
-    func makeNSView(context: Context) -> CropPhotoView { CropPhotoView() }
-    func updateNSView(_ view: CropPhotoView, context: Context) { view.show(image, frame: frame, rotation: rotation, angle: angle) }
+    func makeNSView(context _: Context) -> CropPhotoView {
+        CropPhotoView()
+    }
+
+    func updateNSView(_ view: CropPhotoView, context _: Context) {
+        view.show(image, frame: frame, rotation: rotation, angle: angle)
+    }
 }
 
 final class CropPhotoView: NSView {
@@ -742,7 +896,9 @@ final class CropPhotoView: NSView {
     private var frameRect = CGRect.zero
     private var rotation = 0
     private var angle = 0.0
-    override var wantsUpdateLayer: Bool { true }
+    override var wantsUpdateLayer: Bool {
+        true
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -755,11 +911,16 @@ final class CropPhotoView: NSView {
         photo.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
         layer?.addSublayer(photo)
     }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
     /// `frame` is in SwiftUI's top-left coordinates.
     func show(_ image: AnyObject, frame: CGRect, rotation: Int, angle: Double) {
-        guard image !== photo.contents as AnyObject? || frame != frameRect || rotation != self.rotation || angle != self.angle else { return }
+        guard image !== photo.contents as AnyObject? || frame != frameRect || rotation != self.rotation || angle != self.angle
+        else { return }
         photo.contents = image; frameRect = frame; self.rotation = rotation; self.angle = angle
         needsLayout = true
     }
@@ -802,19 +963,23 @@ struct CropInspector: View {
                         ForEach(CropAspect.allCases) { aspect in
                             AspectRow(aspect: aspect, chosen: session.aspect == aspect) { session.choose(aspect) }
                         }
-                        if model.border.enabled && model.border.style != .film35 {
+                        if model.border.enabled, model.border.style != .film35 {
                             Toggle("Include border in preset", isOn: Binding(
                                 get: { session.includeBorderInAspect }, set: session.setIncludeBorderInAspect
                             ))
-                            .help("The selected ratio describes the finished image including its border. The photo is cropped to fit inside it.")
+                            .help(
+                                "The selected ratio describes the finished image including its border. The photo is cropped to fit inside it."
+                            )
                         }
-                        if session.aspect == .custom { CustomRatioRow(session: session) }
+                        if session.aspect == .custom {
+                            CustomRatioRow(session: session)
+                        }
                         OrientationRow(portrait: session.orientationPortrait) { session.orient(portrait: $0) }
                             .inkDisabled(!session.aspect.turns)
                     }
                     InkSection(title: "Straighten") {
                         LabeledSlider(title: "Angle", value: Binding(get: { session.angle }, set: session.straighten),
-                                      range: -CropSettings.maxAngle...CropSettings.maxAngle, step: 0.1, unit: "°", defaultValue: 0,
+                                      range: -CropSettings.maxAngle ... CropSettings.maxAngle, step: 0.1, unit: "°", defaultValue: 0,
                                       modified: session.angle != 0,
                                       reset: { session.beginStraightening(); session.straighten(to: 0); session.endStraightening() },
                                       editing: { $0 ? session.beginStraightening() : session.endStraightening() },
@@ -829,8 +994,11 @@ struct CropInspector: View {
                                     Button {
                                         session.guide = guide
                                     } label: {
-                                        if session.guide == guide { Label(guide.title, systemImage: "checkmark") }
-                                        else { Text(guide.title) }
+                                        if session.guide == guide {
+                                            Label(guide.title, systemImage: "checkmark")
+                                        } else {
+                                            Text(guide.title)
+                                        }
                                     }
                                 }
                             } label: {
@@ -853,10 +1021,16 @@ struct CropInspector: View {
                         HintText("The exported photograph’s size, before the border.")
                         if let working = session.projectedWorking, session.source.width > 0 {
                             let scale = working.width / session.source.width
-                            HintText(scale >= 1 ? "Image Size develops the whole frame \(scale.formatted(FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))))× the source." : "Image Size develops the whole frame at \(EditorModel.percent(scale)) of the source.")
+                            HintText(scale >= 1 ?
+                                "Image Size develops the whole frame \(scale.formatted(FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))))× the source." :
+                                "Image Size develops the whole frame at \(EditorModel.percent(scale)) of the source.")
                         }
-                        if let error = session.sizeError { HintText(error, warning: true) }
-                        HintText("Drag the corners or edges to crop, or inside to move it. Drag the dial under the photograph to straighten it; the arrows at its ends turn it a quarter. The border is added after cropping.")
+                        if let error = session.sizeError {
+                            HintText(error, warning: true)
+                        }
+                        HintText(
+                            "Drag the corners or edges to crop, or inside to move it. Drag the dial under the photograph to straighten it; the arrows at its ends turn it a quarter. The border is added after cropping."
+                        )
                     }
                 }
             }
@@ -918,7 +1092,7 @@ private struct AspectRow: View {
         .onTapGesture(perform: choose)
         .inkFocus(activate: choose)
         .accessibilityElement()
-        .accessibilityLabel([aspect.title, aspect.format].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([aspect.title, aspect.format].compactMap(\.self).joined(separator: ", "))
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, choose)
     }
@@ -983,13 +1157,18 @@ private struct RatioSide: View {
 
     var body: some View {
         if editing {
-            ValueField(title: "\(title) ratio", value: Binding(get: { Double(value) }, set: { set(CGFloat($0)) }), range: 0.1...1000, decimals: 2) { _ in
+            ValueField(
+                title: "\(title) ratio",
+                value: Binding(get: { Double(value) }, set: { set(CGFloat($0)) }),
+                range: 0.1 ... 1000,
+                decimals: 2
+            ) { _ in
                 editing = false; typing(false)
             }
             .frame(width: 44, height: 20)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.paper).frame(height: 1) }
         } else {
-            Text(Double(value).formatted(.number.precision(.fractionLength(0...2))))
+            Text(Double(value).formatted(.number.precision(.fractionLength(0 ... 2))))
                 .font(Theme.text(14.5)).foregroundStyle(Theme.paper).monospacedDigit()
                 .overlay(alignment: .bottom) { Rectangle().fill(pointed ? Theme.dim : Theme.track).frame(height: 1).offset(y: 2) }
                 .contentShape(Rectangle())
@@ -1008,7 +1187,9 @@ private struct RatioSide: View {
 /// 36 tall beside Done.
 struct SquareOutlinedButtonStyle: ButtonStyle {
     var height: CGFloat = 36
-    func makeBody(configuration: Configuration) -> some View { Outlined(configuration: configuration, height: height) }
+    func makeBody(configuration: Configuration) -> some View {
+        Outlined(configuration: configuration, height: height)
+    }
 
     private struct Outlined: View {
         let configuration: Configuration
@@ -1022,8 +1203,12 @@ struct SquareOutlinedButtonStyle: ButtonStyle {
                 .foregroundStyle(Theme.paper)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
                 .padding(.bottom, 1)
-                .background(RoundedRectangle(cornerRadius: 3).fill(Theme.paper.opacity(configuration.isPressed ? 0.09 : hovered ? 0.04 : 0)))
-                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(hovered || configuration.isPressed ? Theme.dim : Theme.track, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 3)
+                    .fill(Theme.paper.opacity(configuration.isPressed ? 0.09 : hovered ? 0.04 : 0)))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(
+                    hovered || configuration.isPressed ? Theme.dim : Theme.track,
+                    lineWidth: 1
+                ))
                 .contentShape(Rectangle())
                 .opacity(enabled ? 1 : Theme.disabledOpacity)
                 .onHover { hovered = $0 && enabled }

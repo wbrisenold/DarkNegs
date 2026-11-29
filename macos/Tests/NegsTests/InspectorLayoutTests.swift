@@ -1,7 +1,7 @@
 import AppKit
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 @MainActor final class InspectorLayoutTests: XCTestCase {
     func testInspectorDoesNotMoveWhenInteractivePreviewFinishes() async throws {
@@ -25,7 +25,11 @@ import XCTest
             let title = tab.rawValue, plain = size(title, chosen: false, count: 0)
             XCTAssertGreaterThan(plain.width, 0)
             for count in [0, 1, 12] {
-                XCTAssertEqual(size(title, chosen: true, count: count), size(title, chosen: false, count: count), "\(title), \(count) edits")
+                XCTAssertEqual(
+                    size(title, chosen: true, count: count),
+                    size(title, chosen: false, count: count),
+                    "\(title), \(count) edits"
+                )
                 XCTAssertEqual(size(title, chosen: false, count: count).height, plain.height, "\(title), \(count) edits")
             }
             XCTAssertGreaterThan(size(title, chosen: false, count: 1).width, plain.width, "\(title): the count is in the flow")
@@ -62,7 +66,13 @@ import XCTest
                 lefts.append(row.words.map(\.title.lowerBound))
             }
             for other in lefts.dropFirst() {
-                for (a, b) in zip(lefts[0], other) { XCTAssertLessThanOrEqual(abs(a - b), 1, "\(counts): titles move when another is chosen, \(lefts)") }
+                for (a, b) in zip(lefts[0], other) {
+                    XCTAssertLessThanOrEqual(
+                        abs(a - b),
+                        1,
+                        "\(counts): titles move when another is chosen, \(lefts)"
+                    )
+                }
             }
         }
     }
@@ -78,26 +88,28 @@ import XCTest
         let controls = prepToneControls + prepColorControls + prepDetailControls + adjustmentGroups.flatMap(\.controls)
         var specs: [Spec] = controls.flatMap { control -> [Spec] in
             switch control {
-            case .slider(let title, _, let range, let step): return [Spec(title: title, range: range, step: step)]
-            case .stockSlider(let title, _, _, let range, let step, let bw):
-                return [title, bw].compactMap { $0 }.map { Spec(title: $0, range: range, step: step) }
-            default: return []
+            case let .slider(title, _, range, step): [Spec(title: title, range: range, step: step)]
+            case let .stockSlider(title, _, _, range, step, bw):
+                [title, bw].compactMap(\.self).map { Spec(title: $0, range: range, step: step) }
+            default: []
             }
         }
         // The rows built by hand. Exposure's offset range moves with the matched EV,
         // within ±6, so ±12 covers the most extreme offset readout.
-        specs += [Spec(title: "Exposure (EV)", range: -12...12, step: 0.05),
-                  Spec(title: "Angle", range: -CropSettings.maxAngle...CropSettings.maxAngle, step: 0.1, unit: "°"),
-                  Spec(title: "Width", range: 0...15, step: 0.1, unit: "%"),
-                  Spec(title: "Line width", range: 0.05...2, step: 0.05, unit: "%")]
+        specs += [Spec(title: "Exposure (EV)", range: -12 ... 12, step: 0.05),
+                  Spec(title: "Angle", range: -CropSettings.maxAngle ... CropSettings.maxAngle, step: 0.1, unit: "°"),
+                  Spec(title: "Width", range: 0 ... 15, step: 0.1, unit: "%"),
+                  Spec(title: "Line width", range: 0.05 ... 2, step: 0.05, unit: "%")]
         XCTAssertGreaterThan(specs.count, 60)
 
         let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let valueFont = Theme.serifFont(14.5, weight: 700) as NSFont
-        func width(_ text: String, _ font: NSFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        func width(_ text: String, _ font: NSFont) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
         for spec in specs {
             XCTAssertLessThanOrEqual(width(spec.title, labelFont) + 8, Theme.Size.sliderLabel, spec.title)
-            let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...LabeledSlider.decimals(spec.step)))
+            let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0 ... LabeledSlider.decimals(spec.step)))
             let (low, high) = (spec.range.lowerBound, spec.range.upperBound)
             for value in [low, low + spec.step, high - spec.step, high] {
                 let text = "\(value.formatted(format))\(spec.unit)"
@@ -110,18 +122,24 @@ import XCTest
     /// the settled render.
     private func checkInspectorLayout(limited: Bool) async throws {
         _ = NSApplication.shared
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let paths = EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
                                 exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
                                 data: root.appendingPathComponent("data"))
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let defaults = UserDefaults.standard
-        let saved = ["expandedAdjustments", "inspectorTab", "inspectorPane", "imageSizeLongestSide", "limitPreview"].map { ($0, defaults.object(forKey: $0)) }
+        let saved = ["expandedAdjustments", "inspectorTab", "inspectorPane", "imageSizeLongestSide", "limitPreview"].map { (
+            $0,
+            defaults.object(forKey: $0)
+        ) }
         defaults.set("Enlarger", forKey: "expandedAdjustments")
         defaults.set("Lab", forKey: "inspectorTab")
         // The Presets pane, if a run left it chosen, has no form to scroll.
         defaults.set(InspectorPane.adjustments.rawValue, forKey: "inspectorPane")
-        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        defer { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("negs-layout-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -135,8 +153,8 @@ import XCTest
         model.limitsPreview = limited
         model.setLongestSide(limited ? 4800 : 2400)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64,
-            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24))
+                                                    bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24))
         memset(bitmap.bitmapData!, 120, bitmap.bytesPerRow * bitmap.pixelsHigh)
         let fixture = directory.appendingPathComponent("fixture.png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: fixture)
@@ -144,7 +162,11 @@ import XCTest
         try await waitUntil { model.previewCurrent || model.error != nil }
         XCTAssertNil(model.error)
         let settledScale = model.previewScale
-        if limited { XCTAssertLessThan(settledScale, 1) } else { XCTAssertEqual(settledScale, 1) }
+        if limited {
+            XCTAssertLessThan(settledScale, 1)
+        } else {
+            XCTAssertEqual(settledScale, 1)
+        }
 
         let controller = EditorWindowController(model: model)
         let window = try XCTUnwrap(controller.window)
@@ -157,13 +179,17 @@ import XCTest
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(700))
         let inspector = split.splitViewItems[1].viewController.view
-        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
         // The tab's scrolling sections, below the pinned scope, stocks and tabs.
         let scroll = try XCTUnwrap(descendants(inspector).compactMap { $0 as? NSScrollView }.max { $0.frame.height < $1.frame.height })
         let document = try XCTUnwrap(scroll.documentView)
         // Only Enlarger is expanded; its last slider is Preflash yellow.
         let slider = try XCTUnwrap(descendants(inspector).compactMap { $0 as? InkSliderView }.last)
-        func sliderY() -> CGFloat { slider.convert(slider.bounds, to: inspector).midY }
+        func sliderY() -> CGFloat {
+            slider.convert(slider.bounds, to: inspector).midY
+        }
         func capture(_ name: String) throws {
             guard let folder = ProcessInfo.processInfo.environment["NEGS_INSPECTOR_LAYOUT_SNAPSHOTS"] else { return }
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -199,13 +225,20 @@ import XCTest
         try capture("release")
         XCTAssertEqual(model.previewScale, settledScale)
         XCTAssertEqual(document.frame.height, initialHeight, accuracy: 1)
-        XCTAssertEqual(scroll.contentView.bounds.origin.y, initialOrigin, accuracy: 1, "Releasing a slider must keep the inspector's scroll position")
+        XCTAssertEqual(
+            scroll.contentView.bounds.origin.y,
+            initialOrigin,
+            accuracy: 1,
+            "Releasing a slider must keep the inspector's scroll position"
+        )
         XCTAssertEqual(sliderY(), interactiveY, accuracy: 1, "Releasing a slider must keep the slider in place")
     }
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertTrue(predicate(), "Timed out waiting for image engine")
     }
 }
@@ -227,9 +260,11 @@ import XCTest
         host.cacheDisplay(in: host.bounds, to: bitmap)
         scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
         let width = bitmap.pixelsWide, height = bitmap.pixelsHigh
-        func color(_ x: Int, _ y: Int) -> NSColor? { bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) }
+        func color(_ x: Int, _ y: Int) -> NSColor? {
+            bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
+        }
         // The rules: what's drawn at the right end, past the words.
-        let ruled = (0..<height).filter { (color(width - 2, $0)?.alphaComponent ?? 0) > 0.2 }
+        let ruled = (0 ..< height).filter { (color(width - 2, $0)?.alphaComponent ?? 0) > 0.2 }
         let top = try XCTUnwrap(ruled.filter { $0 < height / 2 }.max()), bottom = try XCTUnwrap(ruled.filter { $0 > height / 2 }.min())
         func ink(_ x: Int, _ y: Int) -> Bool {
             guard let c = color(x, y), c.alphaComponent > 0.5 else { return false }
@@ -239,28 +274,40 @@ import XCTest
         // under the chosen tab and the p's descender.
         let font = Theme.serifFont(TabWord.size, weight: 700)
         let limit = Int(((TabWord.topInset(row: Theme.Size.tabRow) + CTFontGetAscent(font) + 2) * scale).rounded())
-        let rows = (top + 1)..<min(limit, bottom)
-        let columns = (0..<(width - 4)).map { x in rows.contains { ink(x, $0) } }
+        let rows = (top + 1) ..< min(limit, bottom)
+        let columns = (0 ..< (width - 4)).map { x in rows.contains { ink(x, $0) } }
         func runs(_ range: Range<Int>, gap: Int) -> [ClosedRange<Int>] {
             var out: [ClosedRange<Int>] = [], x = range.lowerBound
             while x < range.upperBound {
                 guard columns[x] else { x += 1; continue }
                 var end = x, y = x + 1
-                while y < range.upperBound, y - end <= gap { if columns[y] { end = y }; y += 1 }
-                out.append(x...end); x = end + 1
+                while y < range.upperBound, y - end <= gap {
+                    if columns[y] {
+                        end = y
+                    }; y += 1
+                }
+                out.append(x ... end); x = end + 1
             }
             return out
         }
         // Words are 24 pt apart; a title's letters, and its dot, lie closer.
-        for word in runs(0..<(width - 4), gap: Int(15 * scale)) {
-            let title = runs(word.lowerBound..<(word.upperBound + 1), gap: Int(4 * scale))[0]
+        for word in runs(0 ..< (width - 4), gap: Int(15 * scale)) {
+            let title = runs(word.lowerBound ..< (word.upperBound + 1), gap: Int(4 * scale))[0]
             var bottoms: [Int: Int] = [:]
-            for x in title { if let b = rows.last(where: { ink(x, $0) }) { bottoms[b, default: 0] += 1 } }
+            for x in title {
+                if let b = rows.last(where: { ink(x, $0) }) {
+                    bottoms[b, default: 0] += 1
+                }
+            }
             let baseline = bottoms.max { $0.value < $1.value }?.key ?? 0
-            let capTop = (title.lowerBound + 1...title.lowerBound + Int(1.5 * scale)).compactMap { x in rows.first { ink(x, $0) } }.min() ?? 0
+            let capTop = (title.lowerBound + 1 ... title.lowerBound + Int(1.5 * scale)).compactMap { x in rows.first { ink(x, $0) } }
+                .min() ?? 0
             words.append(Word(title: title, end: word.upperBound, baseline: baseline, room: (capTop - top - 1, bottom - baseline - 1)))
         }
     }
+
     /// A tolerance in points, as whole pixels (one at least).
-    func pixels(_ points: CGFloat) -> Int { max(1, Int((points * scale).rounded())) }
+    func pixels(_ points: CGFloat) -> Int {
+        max(1, Int((points * scale).rounded()))
+    }
 }

@@ -124,9 +124,7 @@ fn nullable_paths_accept_null() {
             .pointer_mut(&pointer)
             .unwrap_or_else(|| panic!("{path} not in the schema"));
         if all {
-            for element in slot.as_array_mut().unwrap() {
-                *element = serde_json::Value::Null;
-            }
+            slot.as_array_mut().unwrap().fill(serde_json::Value::Null);
         } else {
             *slot = serde_json::Value::Null;
         }

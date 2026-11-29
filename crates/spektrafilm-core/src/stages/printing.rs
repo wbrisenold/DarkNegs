@@ -60,15 +60,15 @@ fn print_spectral_via_lut(
     steps: usize,
 ) -> ImageBuf {
     let grid = build_lut_grid(steps, data_min, data_max);
-    let lut_image = backend.print_spectral(
-        &grid,
+    let lut_image = backend.print_spectral(spektrafilm_gpu::SpectralPrintInput {
+        density_cmy: &grid,
         channel_density,
         base_density,
-        print_illuminant,
-        print_sensitivity,
-        exposure_factor,
+        illuminant: print_illuminant,
+        sensitivity: print_sensitivity,
+        normalization_factor: exposure_factor,
         preflash,
-    );
+    });
     // Convert Scalar storage to f64 — no-op cast in precision-f64 mode,
     // a widening in f32 mode. The interpolation runs in f64 regardless to
     // match Python's f64 LUT type.
@@ -166,7 +166,7 @@ pub fn expose_calibrated(
         .iter()
         .map(|row| {
             [
-                row.get(0).copied().unwrap_or(0.0),
+                row.first().copied().unwrap_or(0.0),
                 row.get(1).copied().unwrap_or(0.0),
                 row.get(2).copied().unwrap_or(0.0),
             ]
@@ -211,15 +211,15 @@ pub fn expose_calibrated(
             params.settings.lut_resolution as usize,
         )
     } else {
-        let log_raw = backend.print_spectral(
-            &cmy_film,
-            &channel_density,
-            &base_density,
-            print_illuminant,
-            &print_sensitivity,
-            exposure_factor,
+        let log_raw = backend.print_spectral(spektrafilm_gpu::SpectralPrintInput {
+            density_cmy: &cmy_film,
+            channel_density: &channel_density,
+            base_density: &base_density,
+            illuminant: print_illuminant,
+            sensitivity: &print_sensitivity,
+            normalization_factor: exposure_factor,
             preflash,
-        );
+        });
         drop(cmy_film);
         log_raw
     };
@@ -380,7 +380,7 @@ pub fn process(
         .iter()
         .map(|row| {
             [
-                row.get(0).copied().unwrap_or(0.0),
+                row.first().copied().unwrap_or(0.0),
                 row.get(1).copied().unwrap_or(0.0),
                 row.get(2).copied().unwrap_or(0.0),
             ]
@@ -420,16 +420,16 @@ pub fn process(
         .max(1e-10);
     let normalization_factor = params.enlarger.print_exposure as f64 / midgray_geomean;
 
-    let log_raw = backend.print_spectral(
-        cmy_film,
-        &channel_density,
-        &base_density,
-        &illuminant,
-        &print_sensitivity,
+    let log_raw = backend.print_spectral(spektrafilm_gpu::SpectralPrintInput {
+        density_cmy: cmy_film,
+        channel_density: &channel_density,
+        base_density: &base_density,
+        illuminant: &illuminant,
+        sensitivity: &print_sensitivity,
         normalization_factor,
         // The simplified path predates calibration and has no preflash plumbing.
-        [0.0; 3],
-    );
+        preflash: [0.0; 3],
+    });
     develop(&log_raw, print, params, backend)
 }
 

@@ -1,7 +1,7 @@
 import AppKit
 import ImageIO
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The caption over the photograph and the label under it (IMPLEMENTATION.md
 /// §4.1, §4.2): the camera's facts as written, the label's one-or-two-rows
@@ -26,23 +26,28 @@ import XCTest
         XCTAssertEqual(PhotoFacts.shutter(1.0 / 1250), "1/1250")
         XCTAssertEqual(PhotoFacts.shutter(1.0 / 640), "1/640")
         XCTAssertEqual(PhotoFacts.shutter(0.5), "1/2", "A whole fraction stays a fraction")
-        let decimal = 1.3.formatted(.number.precision(.fractionLength(0...1)))
+        let decimal = 1.3.formatted(.number.precision(.fractionLength(0 ... 1)))
         XCTAssertEqual(PhotoFacts.shutter(1.3), "\(decimal) s")
         XCTAssertEqual(PhotoFacts.shutter(2), "2 s")
         XCTAssertEqual(PhotoFacts.shutter(30), "30 s")
     }
 
     func testCaptionItemsInOrderSkippingWhatsMissing() {
-        let aperture = 2.8.formatted(.number.precision(.fractionLength(0...1)))
+        let aperture = 2.8.formatted(.number.precision(.fractionLength(0 ... 1)))
         let facts = PhotoFacts(properties: [
-            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "NIKON CORPORATION", kCGImagePropertyTIFFModel: "NIKON Z f"] as [CFString: Any],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "NIKON CORPORATION",
+                                             kCGImagePropertyTIFFModel: "NIKON Z f"] as [CFString: Any],
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [160], kCGImagePropertyExifExposureTime: 0.0008,
-                                             kCGImagePropertyExifFNumber: 2.8, kCGImagePropertyExifFocalLength: 28] as [CFString: Any]
+                                             kCGImagePropertyExifFNumber: 2.8, kCGImagePropertyExifFocalLength: 28] as [CFString: Any],
         ])
         XCTAssertEqual(facts.items, ["Nikon Z f", "ISO 160", "1/1250", "f/\(aperture)", "28 mm"])
         XCTAssertEqual(PhotoFacts(properties: [:]).items, [], "A PNG without EXIF has only its file name")
-        XCTAssertEqual(PhotoFacts(properties: [kCGImagePropertyExifDictionary: [kCGImagePropertyExifFNumber: 8, kCGImagePropertyExifFocalLength: 0]
-                                               as [CFString: Any]]).items, ["f/8"], "A zero focal length is missing, not 0 mm")
+        XCTAssertEqual(
+            PhotoFacts(properties: [kCGImagePropertyExifDictionary: [kCGImagePropertyExifFNumber: 8, kCGImagePropertyExifFocalLength: 0]
+                    as [CFString: Any]]).items,
+            ["f/8"],
+            "A zero focal length is missing, not 0 mm"
+        )
     }
 
     func testFactsAreReadFromTheFile() throws {
@@ -56,7 +61,7 @@ import XCTest
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, [
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "FUJIFILM", kCGImagePropertyTIFFModel: "X100V"],
-            kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifExposureTime: 0.004]
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifExposureTime: 0.004],
         ] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let facts = try XCTUnwrap(PhotoFacts.read(url))
@@ -86,7 +91,11 @@ import XCTest
         let photo = canvas - ImageScrollView.fitInset * 2
         XCTAssertFalse(PrintLabelLayout.fitsOneRow(film: doubleX, paper: grade2, kind: kind, width: photo))
         XCTAssertLessThan(PrintLabelLayout.filmWidth(doubleX), photo, "The film's row fits under the photograph")
-        XCTAssertLessThan(PrintLabelLayout.paperWidth(grade2, kind: kind), canvas - ImageScrollView.fitInset * 2, "So does the paper's, uncut")
+        XCTAssertLessThan(
+            PrintLabelLayout.paperWidth(grade2, kind: kind),
+            canvas - ImageScrollView.fitInset * 2,
+            "So does the paper's, uncut"
+        )
 
         // Scanning swaps "printed on" for the longer reason.
         let scanning = PrintLabelLayout.kind(scanning: true)
@@ -118,8 +127,13 @@ import XCTest
         XCTAssertEqual(wide * 6000, 904, accuracy: 0.5, "Width-limited: 48 pt each side")
     }
 
-    func testGeometryReportsThePrintOnScreen() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    func testGeometryReportsThePrintOnScreen() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let scroll = ImageScrollView(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
         scroll.contentView = CenteringClipView()
         scroll.allowsMagnification = true; scroll.minMagnification = 0.005; scroll.maxMagnification = 16
@@ -160,7 +174,14 @@ import XCTest
         XCTAssertEqual(InspectorEdits.developmentTag(.null), "", "Unset is the profile's default")
         XCTAssertEqual(InspectorEdits.developmentTag(.number(0)), "")
         let tag = InspectorEdits.developmentTag(.number(4))
-        XCTAssertTrue(items.contains { if case .option(_, let t) = $0 { return t == tag }; return false }, "A chosen time is ticked in the menu")
+        XCTAssertTrue(
+            items.contains {
+                if case let .option(_, t) = $0 {
+                    return t == tag
+                }; return false
+            },
+            "A chosen time is ticked in the menu"
+        )
         XCTAssertEqual(Double(tag), 4)
     }
 }

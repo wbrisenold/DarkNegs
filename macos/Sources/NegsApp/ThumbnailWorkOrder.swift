@@ -12,7 +12,9 @@ enum ThumbnailWorkOrder {
         visit: (Int) -> Bool
     ) {
         for index in visibleIndices where index >= 0 && index < count {
-            if visit(index) { return }
+            if visit(index) {
+                return
+            }
         }
         guard !onlyVisible else { return }
 
@@ -32,13 +34,17 @@ enum ThumbnailWorkOrder {
         guard count > 0 else { return }
         let middle = min(max(centre, 0), count - 1)
         let radius = max(middle, count - middle - 1)
-        for distance in 0...radius {
+        for distance in 0 ... radius {
             let before = middle - distance
             let after = middle + distance
             let first = preferBeforeFirst ? before : after
             let second = preferBeforeFirst ? after : before
-            if (preferBeforeFirst ? first >= 0 : first < count), visit(first) { return }
-            if distance > 0, (preferBeforeFirst ? second < count : second >= 0), visit(second) { return }
+            if preferBeforeFirst ? first >= 0 : first < count, visit(first) {
+                return
+            }
+            if distance > 0, preferBeforeFirst ? second < count : second >= 0, visit(second) {
+                return
+            }
         }
     }
 }

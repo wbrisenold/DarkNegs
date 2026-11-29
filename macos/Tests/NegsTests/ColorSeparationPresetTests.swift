@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 @MainActor final class ColorSeparationPresetTests: XCTestCase {
     func testToneStylesAreStableIdentifiersAndRYBPresetsWrapAround() {

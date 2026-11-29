@@ -1,0 +1,44 @@
+name: Metal shader checks
+
+on:
+  push:
+    paths:
+      - "crates/spektrafilm-shaders/metal/**"
+      - ".github/workflows/metal-shaders.yml"
+  pull_request:
+    paths:
+      - "crates/spektrafilm-shaders/metal/**"
+      - ".github/workflows/metal-shaders.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metal-compiler:
+    name: Compile Metal shaders
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Metal toolchain
+        run: |
+          xcrun -sdk macosx metal --version
+
+      - name: Compile shader sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="$RUNNER_TEMP/negs-metal-air"
+          mkdir -p "$output_dir"
+          shopt -s nullglob
+          shaders=(crates/spektrafilm-shaders/metal/*.metal)
+          if (( ${#shaders[@]} == 0 )); then
+            echo "No Metal shader sources found" >&2
+            exit 1
+          fi
+          for shader in "${shaders[@]}"; do
+            output="$output_dir/$(basename "${shader%.metal}").air"
+            echo "Checking $shader"
+            xcrun -sdk macosx metal -c "$shader" -o "$output"
+          done

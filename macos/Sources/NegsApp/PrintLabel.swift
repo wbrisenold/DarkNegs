@@ -49,7 +49,7 @@ struct PrintLabel: View {
         .accessibilityLabel("Film, paper, and output")
     }
 
-    private func controlRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func controlRow(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(Theme.ui(8.5, weight: .bold)).tracking(0.7).foregroundStyle(ink.dim)
             content().frame(maxWidth: .infinity, alignment: .leading)
@@ -65,23 +65,33 @@ struct PrintLabel: View {
     /// The space under the photograph: always two rows (§2.3).
     static let band: CGFloat = 68
 
-    static func kind(scanning: Bool) -> String { scanning ? "not printed — scanning the film" : "printed on" }
+    static func kind(scanning: Bool) -> String {
+        scanning ? "not printed — scanning the film" : "printed on"
+    }
 
     static func width(_ text: String, font: CTFont, tracking: CGFloat = 0) -> CGFloat {
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
-        if tracking != 0 { attributes[.kern] = tracking }
+        if tracking != 0 {
+            attributes[.kern] = tracking
+        }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         return ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
     }
-    static var chevron: CGFloat { width("⌄", font: NSFont.systemFont(ofSize: 13)) + 1 }
+
+    static var chevron: CGFloat {
+        width("⌄", font: NSFont.systemFont(ofSize: 13)) + 1
+    }
+
     /// The film's name at 24 pt, 600, with its `⌄`.
     static func filmWidth(_ name: String) -> CGFloat {
         width(name, font: Theme.textFont(24, weight: 600), tracking: -0.24) + inner + chevron
     }
+
     /// "printed on", the paper's name at 17.5 pt and its `⌄`.
     static func paperWidth(_ name: String, kind: String) -> CGFloat {
         width(kind, font: Theme.textFont(14, italic: true)) + inner + width(name, font: Theme.textFont(17.5)) + inner + chevron
     }
+
     static func fitsOneRow(film: String, paper: String, kind: String, output: String? = nil, width: CGFloat) -> Bool {
         let outputWidth = output.map { gap + widthForOutput($0) } ?? 0
         return filmWidth(film) + gap + paperWidth(paper, kind: kind) + outputWidth <= width
@@ -94,18 +104,23 @@ struct PrintLabel: View {
 
 private enum RenderLook: String, CaseIterable, Identifiable {
     case original = "off"
-    case agx = "agx"
+    case agx
+    case darktableAgx = "darktable_agx"
     case hncs = "hasselblad_hncs"
     case hncsSmooth = "hasselblad_hncs_smooth"
     case referentOutput = "referent_output"
     case referentOutputHNCS = "referent_output_hncs_tone"
     case referentOutputHNCSSmooth = "referent_output_hncs_smooth_tone"
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var compactTitle: String {
         switch self {
         case .original: "Original Tone"
-        case .agx: "AgX"
+        case .agx: "AgX · Negs Fit"
+        case .darktableAgx: "AgX · darktable"
         case .hncs: "HNCS · Reference"
         case .hncsSmooth: "HNCS · Smooth"
         case .referentOutput: "Full Output"
@@ -113,10 +128,12 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         case .referentOutputHNCSSmooth: "Full Output + HNCS · Smooth"
         }
     }
+
     var menuTitle: String {
         switch self {
         case .original: "Original Tone Mapper"
-        case .agx: "AgX · Rec.2020 Base"
+        case .agx: "AgX · Negs Fit · Rec.2020 Base"
+        case .darktableAgx: "AgX · darktable · Rec.2020 Base"
         case .hncs: "HNCS Lightness Look · Reference (CLAHE)"
         case .hncsSmooth: "HNCS Lightness Look · Smooth (no local contrast)"
         case .referentOutput: "Referent Full Output Transform"
@@ -157,8 +174,16 @@ private struct OutputLookMenu: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, compact ? 8 : 0)
             .padding(.vertical, compact ? 7 : 0)
-            .background { if compact { RoundedRectangle(cornerRadius: 6).fill(Theme.card) } }
-            .overlay { if compact { RoundedRectangle(cornerRadius: 6).stroke(Theme.line, lineWidth: 1) } }
+            .background {
+                if compact {
+                    RoundedRectangle(cornerRadius: 6).fill(Theme.card)
+                }
+            }
+            .overlay {
+                if compact {
+                    RoundedRectangle(cornerRadius: 6).stroke(Theme.line, lineWidth: 1)
+                }
+            }
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -176,8 +201,13 @@ private struct StockName: View {
         case scanning
         /// Holding Original: both names are struck, higher up.
         case original
-        var height: CGFloat { self == .scanning ? 0.54 : 0.34 }
-        var width: CGFloat { self == .scanning ? 0.88 : 1 }
+        var height: CGFloat {
+            self == .scanning ? 0.54 : 0.34
+        }
+
+        var width: CGFloat {
+            self == .scanning ? 0.88 : 1
+        }
     }
 
     let model: EditorModel
@@ -194,7 +224,10 @@ private struct StockName: View {
     @Environment(\.sheetInk) private var ink
 
     /// Its tray is open.
-    private var open: Bool { model.tray?.paper == paper }
+    private var open: Bool {
+        model.tray?.paper == paper
+    }
+
     private var guidance: String {
         (paper ? model.papers : model.films).first { $0.name == name }?.guidance
             ?? "Choose a \(paper ? "paper" : "film") stock."
@@ -212,8 +245,16 @@ private struct StockName: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, compact ? 8 : 0)
                     .padding(.vertical, compact ? 6 : 0)
-                    .background { if compact { RoundedRectangle(cornerRadius: 6).fill(Theme.card) } }
-                    .overlay { if compact { RoundedRectangle(cornerRadius: 6).stroke(Theme.line, lineWidth: 1) } }
+                    .background {
+                        if compact {
+                            RoundedRectangle(cornerRadius: 6).fill(Theme.card)
+                        }
+                    }
+                    .overlay {
+                        if compact {
+                            RoundedRectangle(cornerRadius: 6).stroke(Theme.line, lineWidth: 1)
+                        }
+                    }
                     .contentShape(Rectangle())
                     .background(AnchorView(anchor: anchor))
                 }
@@ -243,7 +284,8 @@ private struct StockName: View {
         .contentShape(Rectangle())
         // Clicks on the two stock controls stay inside the tray's focus scope.
         .background(TrayHitArea(model: model))
-        .help(strike == .scanning ? "Not printed while scanning the film" : strike == .original ? "Showing the original" : "\(name). \(guidance)")
+        .help(strike == .scanning ? "Not printed while scanning the film" : strike == .original ? "Showing the original" :
+            "\(name). \(guidance)")
     }
 
     private var stockName: some View {
@@ -254,7 +296,11 @@ private struct StockName: View {
             .lineLimit(1).truncationMode(.tail)
             .padding(.bottom, compact ? 0 : 5)
             .overlay(alignment: .bottom) { underline }
-            .overlay { if !compact { struck } }
+            .overlay {
+                if !compact {
+                    struck
+                }
+            }
     }
 
     @ViewBuilder private var underline: some View {
@@ -295,7 +341,11 @@ private struct StockName: View {
         }
         popUpChoiceMenu(items, selected: paper ? model.paper : model.film, under: anchor.view) { tag in
             let id = StockMenu.stockID(tag: tag)
-            if paper { model.choosePaper(id) } else { model.chooseFilm(id) }
+            if paper {
+                model.choosePaper(id)
+            } else {
+                model.chooseFilm(id)
+            }
         }
     }
 }

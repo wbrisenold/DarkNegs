@@ -1,15 +1,16 @@
 import AppKit
 import ImageIO
 import IOSurface
+@testable import NegsApp
 import UniformTypeIdentifiers
 import XCTest
-@testable import NegsApp
 
 /// Ticket 28: a discrete edit shows a canvas-size frame first, then the
 /// export-size one.
 final class QuickFrameStepTests: XCTestCase {
     private func step(interacting: Bool = false, scale: CGFloat? = 0.25, pixels: Double = 24e6, finished: Bool = false,
-                      done: Bool = false, reuses: Bool = false) -> EditorModel.RenderStep {
+                      done: Bool = false, reuses: Bool = false) -> EditorModel.RenderStep
+    {
         EditorModel.renderStep(interacting: interacting, screenScale: scale, framePixels: pixels,
                                showsFinishedFrame: finished, quickFrameDone: done, reusesHelperOutput: reuses)
     }
@@ -39,7 +40,11 @@ final class QuickFrameStepTests: XCTestCase {
         XCTAssertEqual(EditorModel.rawPreviewScale(requested: 0.8), 0.27, accuracy: 0.0001)
         XCTAssertEqual(EditorModel.rawPreviewScale(requested: 0.25), 0.25, accuracy: 0.0001)
         XCTAssertEqual(EditorModel.rawPreviewScale(requested: nil, photoSize: CGSize(width: 6000, height: 4000)), 0.27, accuracy: 0.0001)
-        XCTAssertEqual(EditorModel.rawPreviewScale(requested: nil, photoSize: CGSize(width: 8256, height: 5504)), 1080.0 / 5504.0, accuracy: 0.0001)
+        XCTAssertEqual(
+            EditorModel.rawPreviewScale(requested: nil, photoSize: CGSize(width: 8256, height: 5504)),
+            1080.0 / 5504.0,
+            accuracy: 0.0001
+        )
         XCTAssertEqual(EditorModel.rawPreviewScale(requested: 0.9, photoSize: CGSize(width: 4000, height: 2200)), 0.38, accuracy: 0.0001)
         XCTAssertEqual(step(interacting: true, scale: EditorModel.rawPreviewScale(requested: 1)), .drag(0.27))
     }
@@ -47,7 +52,7 @@ final class QuickFrameStepTests: XCTestCase {
     func testReuseKeyIgnoresOnlyPostAndThePreviewPath() {
         let command: [String: JSONValue] = [
             "command": .string("render"), "film": .string("a"), "preview_path": .string("/x"),
-            "params": .object(["post": .object(["contrast": .number(0)]), "camera": .object(["exposure_compensation_ev": .number(0)])])
+            "params": .object(["post": .object(["contrast": .number(0)]), "camera": .object(["exposure_compensation_ev": .number(0)])]),
         ]
         var post = command
         post["params"]?["post.contrast"] = .number(20); post["preview_path"] = .string("/y")
@@ -67,27 +72,38 @@ final class QuickFrameStepTests: XCTestCase {
     private var restoreDefaults: [() -> Void] = []
 
     override func tearDown() async throws {
-        for model in models { model.shutdown() }
+        for model in models {
+            model.shutdown()
+        }
         models = []
-        for restore in restoreDefaults { restore() }
+        for restore in restoreDefaults {
+            restore()
+        }
         restoreDefaults = []
     }
 
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     /// A 6 MP textured photograph: above the quick frame's minimum size.
     private func testPhoto() throws -> URL {
-        if let photo = Self.photo { return photo }
+        if let photo = Self.photo {
+            return photo
+        }
         let (width, height) = (3000, 2000)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("negs-quick-frame-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("photo.png")
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
+        for y in 0 ..< height {
+            for x in 0 ..< width {
                 let i = (y * width + x) * 4
                 pixels[i] = UInt8((x * 255) / width)
                 pixels[i + 1] = UInt8((y * 255) / height)
@@ -95,9 +111,10 @@ final class QuickFrameStepTests: XCTestCase {
             }
         }
         let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        try CGImageDestinationAddImage(destination, XCTUnwrap(context.makeImage()), nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         Self.photo = url
         return url
@@ -111,11 +128,13 @@ final class QuickFrameStepTests: XCTestCase {
         models.append(model)
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages"].map { ($0, defaults.object(forKey: $0)) }
-        restoreDefaults.append { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        restoreDefaults.append { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         model.autoPlaceNewImages = match
         model.canvasScale.fixed = scale
         await model.start(paths: paths(), restoration: Task { nil })
-        model.open(try testPhoto())
+        try model.open(testPhoto())
         try await settled(model)
         return model
     }
@@ -127,7 +146,9 @@ final class QuickFrameStepTests: XCTestCase {
 
     private func waitUntil(timeout: TimeInterval = 60, _ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
-        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(2)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
         XCTAssertTrue(predicate(), "Timed out")
     }
 
@@ -157,19 +178,23 @@ final class QuickFrameStepTests: XCTestCase {
         let quick = try await openModel(scale: scale, match: match), direct = try await openModel(scale: nil, match: match)
         let films = ["kodak_portra_400", "kodak_ektar_100", "kodak_portra_160", "kodak_ultramax_400"]
         var results: [String: [(first: Double, settled: Double)]] = [:]
-        for round in 0..<6 {
+        for round in 0 ..< 6 {
             for (name, model) in [("quick", quick), ("direct", direct)] {
                 let film = films.filter { $0 != model.film }[round % 3]
                 let before = model.image, clock = ContinuousClock.now
                 model.chooseFilm(film)
                 var first: Duration?
                 while !(model.previewCurrent && !model.brightnessMatchPending && !model.matchingBrightness) {
-                    if first == nil, model.image !== before { first = ContinuousClock.now - clock }
+                    if first == nil, model.image !== before {
+                        first = ContinuousClock.now - clock
+                    }
                     try await Task.sleep(for: .milliseconds(1))
                 }
                 let settled = ContinuousClock.now - clock
                 // The first round warms up the film's profile.
-                if round > 0 { results[name, default: []].append(((first ?? settled) / .milliseconds(1), settled / .milliseconds(1))) }
+                if round > 0 {
+                    results[name, default: []].append(((first ?? settled) / .milliseconds(1), settled / .milliseconds(1)))
+                }
                 try await Task.sleep(for: .milliseconds(300))
             }
         }
@@ -180,7 +205,9 @@ final class QuickFrameStepTests: XCTestCase {
         }
         for (name, runs) in results.sorted(by: { $0.key < $1.key }) {
             let median = { (values: [Double]) in values.sorted()[values.count / 2] }
-            print("QUICK-FRAME \(name) \(Int(longEdge)) px scale \(String(format: "%.3f", scale)) match \(match): first \(Int(median(runs.map(\.first)))) ms, settled \(Int(median(runs.map(\.settled)))) ms; runs \(runs.map { "\(Int($0.first))/\(Int($0.settled))" })")
+            print(
+                "QUICK-FRAME \(name) \(Int(longEdge)) px scale \(String(format: "%.3f", scale)) match \(match): first \(Int(median(runs.map(\.first)))) ms, settled \(Int(median(runs.map(\.settled)))) ms; runs \(runs.map { "\(Int($0.first))/\(Int($0.settled))" })"
+            )
         }
     }
 
@@ -368,17 +395,23 @@ final class QuickFrameStepTests: XCTestCase {
         models.append(quick)
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages"].map { ($0, defaults.object(forKey: $0)) }
-        restoreDefaults.append { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        restoreDefaults.append { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         quick.autoPlaceNewImages = false
         quick.canvasScale.fixed = 0.25
         await quick.start(paths: paths(), restoration: Task { nil })
         var firstStatus: String?
-        quick.open(try testPhoto())
+        try quick.open(testPhoto())
         try await waitUntil { quick.image != nil }
-        if !quick.previewCurrent { firstStatus = quick.status }
+        if !quick.previewCurrent {
+            firstStatus = quick.status
+        }
         try await settled(quick)
         XCTAssertEqual(quick.renderLog, [.quick(0.25), .settled])
-        if let firstStatus { XCTAssertTrue(firstStatus.hasPrefix("Preview"), firstStatus) }
+        if let firstStatus {
+            XCTAssertTrue(firstStatus.hasPrefix("Preview"), firstStatus)
+        }
         XCTAssertEqual(try XCTUnwrap(quick.image).width, 3000)
         let direct = try await openModel(scale: nil)
         XCTAssertEqual(direct.renderLog, [.settled])
@@ -393,14 +426,16 @@ final class QuickFrameStepTests: XCTestCase {
         models.append(model)
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages"].map { ($0, defaults.object(forKey: $0)) }
-        restoreDefaults.append { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        restoreDefaults.append { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         model.autoPlaceNewImages = true
         model.canvasScale.fixed = 0.25
         // Each render call: whether the match was pending, and the renders so far.
         var calls: [(pending: Bool, rendered: Int)] = []
         model.willRender = { [unowned model] in calls.append((model.brightnessMatchPending, model.renderLog.count)) }
         await model.start(paths: paths(), restoration: Task { nil })
-        model.open(try testPhoto())
+        try model.open(testPhoto())
         try await settled(model)
         guard model.brightnessMatchActive else { throw XCTSkip("The test photo can't be matched: \(model.brightnessMatchNote ?? "")") }
         XCTAssertEqual(model.state.brightnessMatch?.inputs, model.matchInputs(model.state))

@@ -6,8 +6,13 @@ import Security
 enum BackgroundMaskRemovalProvider: String, CaseIterable, Identifiable {
     case openAI, localLaMa
 
-    var id: String { rawValue }
-    var title: String { self == .openAI ? "GPT Image" : "Local LaMa" }
+    var id: String {
+        rawValue
+    }
+
+    var title: String {
+        self == .openAI ? "GPT Image" : "Local LaMa"
+    }
 }
 
 /// Mask-guided object removal through the OpenAI Images edit API. The result
@@ -39,13 +44,15 @@ enum OpenAIImageInpainting {
             case .invalidImage: "Could not prepare the selected photo area for GPT Image."
             case .emptyMask: "The selected mask is empty. Create or refine a mask first."
             case .maskEncoding: "Could not prepare the erase mask for GPT Image."
-            case .api(let message): "OpenAI image erase failed: \(message)"
+            case let .api(message): "OpenAI image erase failed: \(message)"
             case .invalidResponse: "OpenAI did not return a repaired image."
             }
         }
     }
 
-    static var hasAPIKey: Bool { (try? apiKey()) != nil }
+    static var hasAPIKey: Bool {
+        (try? apiKey()) != nil
+    }
 
     static func apiKey() throws -> String? {
         var query = keychainQuery
@@ -53,9 +60,12 @@ enum OpenAIImageInpainting {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
+        if status == errSecItemNotFound {
+            return nil
+        }
         guard status == errSecSuccess, let data = result as? Data,
-              let key = String(data: data, encoding: .utf8), !key.isEmpty else {
+              let key = String(data: data, encoding: .utf8), !key.isEmpty
+        else {
             throw Failure.api("Could not read the saved API key from Keychain.")
         }
         return key
@@ -114,13 +124,18 @@ enum OpenAIImageInpainting {
         appendField("output_format", value: "png", boundary: boundary, to: &body)
         appendFile("image[]", filename: "photo.png", mime: "image/png", data: imageData, boundary: boundary, to: &body)
         appendFile("mask", filename: "mask.png", mime: "image/png", data: maskData, boundary: boundary, to: &body)
-        appendField("prompt", value: "Remove the object inside the transparent mask. Reconstruct the natural scene behind it using the surrounding visual context. Preserve everything outside the selected object, including the original composition, lighting, colors, and texture. Do not add objects or stylize the photograph.", boundary: boundary, to: &body)
+        appendField(
+            "prompt",
+            value: "Remove the object inside the transparent mask. Reconstruct the natural scene behind it using the surrounding visual context. Preserve everything outside the selected object, including the original composition, lighting, colors, and texture. Do not add objects or stylize the photograph.",
+            boundary: boundary,
+            to: &body
+        )
         body.append(Data("--\(boundary)--\r\n".utf8))
         request.httpBody = body
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else {
+        guard (200 ..< 300).contains(http.statusCode) else {
             let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let error = parsed?["error"] as? [String: Any]
             let message = error?["message"] as? String ?? "HTTP \(http.statusCode). Check the API key, organization access, and API billing."
@@ -131,7 +146,8 @@ enum OpenAIImageInpainting {
               let encoded = items.first?["b64_json"] as? String,
               let outputData = Data(base64Encoded: encoded),
               let source = CGImageSourceCreateWithData(outputData as CFData, nil),
-              let output = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let output = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else {
             throw Failure.invalidResponse
         }
         return Patch(image: output,
@@ -145,9 +161,9 @@ enum OpenAIImageInpainting {
         guard let provider = mask.dataProvider?.data, let bytes = CFDataGetBytePtr(provider) else { return nil }
         let bytesPerPixel = max(1, mask.bitsPerPixel / 8)
         var minX = mask.width, minY = mask.height, maxX = -1, maxY = -1
-        for y in 0..<mask.height {
+        for y in 0 ..< mask.height {
             let row = bytes.advanced(by: y * mask.bytesPerRow)
-            for x in 0..<mask.width where row[x * bytesPerPixel] > 8 {
+            for x in 0 ..< mask.width where row[x * bytesPerPixel] > 8 {
                 minX = min(minX, x); minY = min(minY, y)
                 maxX = max(maxX, x); maxY = max(maxY, y)
             }
@@ -203,8 +219,13 @@ enum OpenAIImageInpainting {
     }
 
     private static func appendFile(_ name: String, filename: String, mime: String, data fileData: Data,
-                                   boundary: String, to data: inout Data) {
-        data.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8))
+                                   boundary: String, to data: inout Data)
+    {
+        data
+            .append(
+                Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n"
+                    .utf8)
+            )
         data.append(fileData)
         data.append(Data("\r\n".utf8))
     }

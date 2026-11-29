@@ -13,10 +13,10 @@ struct PreviewCanvas: NSViewRepresentable {
     let border: BorderSettings?
     let filmTexture: CGImage?
     let filmStrip: FilmStrip?
-    var diagnosticOverlay: CGImage? = nil
-    var backgroundMaskOverlay: CGImage? = nil
+    var diagnosticOverlay: CGImage?
+    var backgroundMaskOverlay: CGImage?
     var backgroundMaskOverlayOpacity: CGFloat = 0.55
-    var comparisonImage: AnyObject? = nil
+    var comparisonImage: AnyObject?
     var wipeFraction: CGFloat = 0.5
     let zoomCommand: UUID
     let fit: Bool
@@ -30,8 +30,8 @@ struct PreviewCanvas: NSViewRepresentable {
     /// it's shown resampled to the screen's pixels (`FitDownscale`).
     var settled = true
     /// Shares navigation between the two version panels in three-up compare.
-    var navigation: CanvasNavigation? = nil
-    var navigationSlot: Int? = nil
+    var navigation: CanvasNavigation?
+    var navigationSlot: Int?
     /// A double-click on the photograph; true if it's zoomed from fitting.
     var doubleClick: ((_ zoomed: Bool) -> Void)?
     var colorPickTapEnabled = false
@@ -42,7 +42,7 @@ struct PreviewCanvas: NSViewRepresentable {
     var maskStrokeChanged: ((CGPoint) -> Void)?
     var maskStrokeEnded: (() -> Void)?
 
-    func makeNSView(context: Context) -> ImageScrollView {
+    func makeNSView(context _: Context) -> ImageScrollView {
         let scroll = ImageScrollView()
         scroll.contentView = CenteringClipView()
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
@@ -51,14 +51,19 @@ struct PreviewCanvas: NSViewRepresentable {
         scroll.allowsMagnification = true; scroll.minMagnification = 0.005; scroll.maxMagnification = 16
         scroll.documentView = PhotographView()
         scroll.setAccessibilityLabel("Photograph preview")
-        scroll.setAccessibilityHelp("Pinch to zoom, scroll or drag to pan, double-click to fit or, when fitted, to show the grid. Hold T to turn it upside down.")
+        scroll
+            .setAccessibilityHelp(
+                "Pinch to zoom, scroll or drag to pan, double-click to fit or, when fitted, to show the grid. Hold T to turn it upside down."
+            )
         return scroll
     }
 
-    func updateNSView(_ scroll: ImageScrollView, context: Context) {
+    func updateNSView(_ scroll: ImageScrollView, context _: Context) {
         scale?.view = scroll
         scroll.navigation = navigation
-        if let navigationSlot { navigation?.register(scroll, slot: navigationSlot) }
+        if let navigationSlot {
+            navigation?.register(scroll, slot: navigationSlot)
+        }
         scroll.geometry = geometry
         scroll.doubleClick = doubleClick
         let photo = scroll.documentView as! PhotographView
@@ -79,7 +84,9 @@ struct PreviewCanvas: NSViewRepresentable {
         let commanded = scroll.lastCommand != zoomCommand
         // A different crop (such as an undone one) is a new picture: fit it.
         let recropped = photo.crop != crop && oldSize.width != 0
-        if recropped { scroll.fitting = true }
+        if recropped {
+            scroll.fitting = true
+        }
         photo.show(image, size: size, rotation: rotation, crop: crop, border: border, filmTexture: filmTexture, filmStrip: filmStrip,
                    diagnosticOverlay: diagnosticOverlay, backgroundMaskOverlay: backgroundMaskOverlay,
                    backgroundMaskOverlayOpacity: backgroundMaskOverlayOpacity,
@@ -99,7 +106,9 @@ struct PreviewCanvas: NSViewRepresentable {
         if commanded {
             scroll.lastCommand = zoomCommand; scroll.fitting = fit
             scroll.applyZoom()
-        } else if oldSize != documentSize || recropped, scroll.fitting { scroll.applyZoom() }
+        } else if oldSize != documentSize || recropped, scroll.fitting {
+            scroll.applyZoom()
+        }
     }
 }
 
@@ -110,24 +119,32 @@ struct PreviewCanvas: NSViewRepresentable {
     /// Stands in for the canvas in tests, which have no window.
     var fixed: CGFloat?
     var screenPixelsPerPhotoPixel: CGFloat? {
-        if let fixed { return fixed }
+        if let fixed {
+            return fixed
+        }
         guard let view, let window = view.window, view.magnification > 0 else { return nil }
         return view.magnification * window.backingScaleFactor
     }
-    func zoom(by factor: CGFloat) { view?.zoom(by: factor) }
+
+    func zoom(by factor: CGFloat) {
+        view?.zoom(by: factor)
+    }
 }
 
 /// Keeps Version 1 and Version 2 on the same zoom and image location.
 @MainActor final class CanvasNavigation {
     private final class WeakScroll {
         weak var view: ImageScrollView?
-        init(_ view: ImageScrollView) { self.view = view }
+        init(_ view: ImageScrollView) {
+            self.view = view
+        }
     }
+
     private var views: [Int: WeakScroll] = [:]
     private var isSynchronizing = false
 
     func register(_ view: ImageScrollView, slot: Int) {
-        guard (1...2).contains(slot) else { return }
+        guard (1 ... 2).contains(slot) else { return }
         views[slot] = WeakScroll(view)
         view.navigation = self
     }
@@ -155,8 +172,12 @@ final class CenteringClipView: NSClipView {
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var bounds = super.constrainBoundsRect(proposedBounds)
         guard let documentView else { return bounds }
-        if bounds.width > documentView.frame.width { bounds.origin.x = (documentView.frame.width - bounds.width) / 2 }
-        if bounds.height > documentView.frame.height { bounds.origin.y = (documentView.frame.height - bounds.height) / 2 }
+        if bounds.width > documentView.frame.width {
+            bounds.origin.x = (documentView.frame.width - bounds.width) / 2
+        }
+        if bounds.height > documentView.frame.height {
+            bounds.origin.y = (documentView.frame.height - bounds.height) / 2
+        }
         return bounds
     }
 }
@@ -173,19 +194,42 @@ final class CenteringClipView: NSClipView {
     func update(print: CGRect, viewport: CGSize, zoomed: Bool) {
         // Whole points: sub-point scroll jitter never reaches SwiftUI.
         let print = print.integral
-        if print != self.print { self.print = print }
-        if viewport != self.viewport { self.viewport = viewport }
-        if zoomed != self.zoomed { self.zoomed = zoomed }
+        if print != self.print {
+            self.print = print
+        }
+        if viewport != self.viewport {
+            self.viewport = viewport
+        }
+        if zoomed != self.zoomed {
+            self.zoomed = zoomed
+        }
     }
 }
 
 final class ImageScrollView: NSScrollView {
     var lastCommand: UUID?
-    var fitting = true { didSet { if fitting != oldValue { photograph?.refreshSharp() } } }
+    var fitting = true {
+        didSet {
+            if fitting != oldValue {
+                photograph?.refreshSharp()
+            }
+        }
+    }
+
     weak var navigation: CanvasNavigation?
-    private var photograph: PhotographView? { documentView as? PhotographView }
+    private var photograph: PhotographView? {
+        documentView as? PhotographView
+    }
+
     var doubleClick: ((_ zoomed: Bool) -> Void)?
-    var geometry: CanvasGeometry? { didSet { if geometry !== oldValue { observeBounds(); reportGeometry() } } }
+    var geometry: CanvasGeometry? {
+        didSet {
+            if geometry !== oldValue {
+                observeBounds(); reportGeometry()
+            }
+        }
+    }
+
     /// Space left and right of a fitted photograph (§2.3). The caption and
     /// label bands above and below are outside the scroll view.
     static let fitInset: CGFloat = 48
@@ -194,21 +238,36 @@ final class ImageScrollView: NSScrollView {
         super.layout()
         if lastViewport != contentSize {
             lastViewport = contentSize
-            if fitting { applyZoom() }
+            if fitting {
+                applyZoom()
+            }
         }
         reportGeometry()
     }
+
     /// The viewport a fitted photograph fills.
-    var fitViewport: CGSize { Self.fitViewport(contentSize) }
-    static func fitViewport(_ size: CGSize) -> CGSize { CGSize(width: max(size.width - fitInset * 2, 1), height: size.height) }
+    var fitViewport: CGSize {
+        Self.fitViewport(contentSize)
+    }
+
+    static func fitViewport(_ size: CGSize) -> CGSize {
+        CGSize(width: max(size.width - fitInset * 2, 1), height: size.height)
+    }
+
     func applyZoom() {
         guard let documentView, documentView.frame.width > 0, contentSize.width > 0 else { return }
         let size = documentView.frame.size
-        let amount = Self.magnification(fitting: fitting, document: size, viewport: fitViewport, backingScale: window?.backingScaleFactor ?? 2)
+        let amount = Self.magnification(
+            fitting: fitting,
+            document: size,
+            viewport: fitViewport,
+            backingScale: window?.backingScaleFactor ?? 2
+        )
         setMagnification(min(max(amount, minMagnification), maxMagnification), centeredAt: NSPoint(x: size.width / 2, y: size.height / 2))
         reportGeometry()
         photograph?.refreshSharp()
     }
+
     func zoom(by factor: CGFloat) {
         guard factor.isFinite, factor > 0, documentView != nil else { return }
         fitting = false
@@ -217,6 +276,7 @@ final class ImageScrollView: NSScrollView {
         reportGeometry()
         photograph?.refreshSharp()
     }
+
     func matchNavigation(magnification amount: CGFloat, center: CGPoint) {
         guard documentView != nil, contentSize.width > 0 else { return }
         fitting = false
@@ -229,6 +289,7 @@ final class ImageScrollView: NSScrollView {
         reportGeometry()
         photograph?.refreshSharp()
     }
+
     /// Every scroll and zoom, gestures included, moves the clip view's bounds.
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
@@ -238,22 +299,36 @@ final class ImageScrollView: NSScrollView {
 
     private var boundsObserver: NSObjectProtocol?
     private func observeBounds() {
-        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
         boundsObserver = nil
         guard geometry != nil else { return }
         contentView.postsBoundsChangedNotifications = true
-        boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: contentView, queue: .main) { [weak self] _ in
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: contentView,
+            queue: .main
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reportGeometry() }
         }
     }
-    deinit { if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) } }
+
+    deinit {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
+    }
 
     func reportGeometry() {
         guard let geometry, let documentView, documentView.frame.width > 0 else { return }
         var print = documentView.convert(documentView.bounds, to: self)
-        if !isFlipped { print.origin.y = bounds.height - print.maxY }
+        if !isFlipped {
+            print.origin.y = bounds.height - print.maxY
+        }
         geometry.update(print: print.intersection(CGRect(origin: .zero, size: bounds.size)), viewport: bounds.size, zoomed: zoomedFromFit)
     }
+
     /// 1:1 is one photograph pixel per screen pixel. Fitting shows the whole
     /// photograph, but never enlarges a small one past 1:1.
     static func magnification(fitting: Bool, document: CGSize, viewport: CGSize, backingScale: CGFloat) -> CGFloat {
@@ -261,6 +336,7 @@ final class ImageScrollView: NSScrollView {
         guard fitting else { return oneToOne }
         return min(viewport.width / document.width, viewport.height / document.height, oneToOne)
     }
+
     /// Zoomed in or out from fitting the window. A zoom that happens to
     /// match the fit, such as 1:1 on a small photograph, isn't.
     var zoomedFromFit: Bool {
@@ -268,14 +344,31 @@ final class ImageScrollView: NSScrollView {
         return Self.zoomed(magnification, minimum: minMagnification, maximum: maxMagnification, document: documentView.frame.size,
                            viewport: fitViewport, backingScale: window?.backingScaleFactor ?? 2)
     }
-    static func zoomed(_ magnification: CGFloat, minimum: CGFloat, maximum: CGFloat, document: CGSize, viewport: CGSize, backingScale: CGFloat) -> Bool {
+
+    static func zoomed(
+        _ magnification: CGFloat,
+        minimum: CGFloat,
+        maximum: CGFloat,
+        document: CGSize,
+        viewport: CGSize,
+        backingScale: CGFloat
+    ) -> Bool {
         guard document.width > 0, document.height > 0, viewport.width > 0, viewport.height > 0 else { return false }
-        let fit = min(max(Self.magnification(fitting: true, document: document, viewport: viewport, backingScale: backingScale), minimum), maximum)
+        let fit = min(
+            max(Self.magnification(fitting: true, document: document, viewport: viewport, backingScale: backingScale), minimum),
+            maximum
+        )
         return abs(magnification / fit - 1) > 0.005
     }
+
     func doubleClicked() {
-        if let doubleClick { doubleClick(zoomedFromFit) } else { fitting = true; applyZoom() }
+        if let doubleClick {
+            doubleClick(zoomedFromFit)
+        } else {
+            fitting = true; applyZoom()
+        }
     }
+
     /// A higher-resolution render of the same photograph replaces the shown
     /// one; keep the same region on screen at the same apparent scale.
     func keepVisibleContent(resizingDocumentFrom old: CGSize, to new: CGSize) {
@@ -289,6 +382,7 @@ final class ImageScrollView: NSScrollView {
         contentView.scroll(to: CGPoint(x: center.x * new.width - bounds.width / 2, y: center.y * new.height - bounds.height / 2))
         reflectScrolledClipView(contentView)
     }
+
     func keepPhotographInPlace(resizingDocumentFrom old: CGSize, to new: CGSize) {
         guard let documentView else { return }
         let origin = contentView.bounds.origin
@@ -296,20 +390,34 @@ final class ImageScrollView: NSScrollView {
         contentView.scroll(to: CGPoint(x: origin.x + (new.width - old.width) / 2, y: origin.y + (new.height - old.height) / 2))
         reflectScrolledClipView(contentView)
     }
-    override func magnify(with event: NSEvent) { fitting = false; super.magnify(with: event) }
+
+    override func magnify(with event: NSEvent) {
+        fitting = false; super.magnify(with: event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         if event.modifierFlags.contains(.option) {
             fitting = false
             let center = documentView?.convert(event.locationInWindow, from: nil) ?? .zero
-            setMagnification(min(max(magnification * exp(-event.scrollingDeltaY * 0.01), minMagnification), maxMagnification), centeredAt: center)
-        } else { super.scrollWheel(with: event) }
+            setMagnification(
+                min(max(magnification * exp(-event.scrollingDeltaY * 0.01), minMagnification), maxMagnification),
+                centeredAt: center
+            )
+        } else {
+            super.scrollWheel(with: event)
+        }
     }
 }
 
 extension NSWindow {
     /// A point in the window's coordinates, in its backing pixels.
-    func backingPoint(_ point: CGPoint) -> CGPoint { convertToBacking(CGRect(origin: point, size: .zero)).origin }
-    func pointFromBacking(_ point: CGPoint) -> CGPoint { convertFromBacking(CGRect(origin: point, size: .zero)).origin }
+    func backingPoint(_ point: CGPoint) -> CGPoint {
+        convertToBacking(CGRect(origin: point, size: .zero)).origin
+    }
+
+    func pointFromBacking(_ point: CGPoint) -> CGPoint {
+        convertFromBacking(CGRect(origin: point, size: .zero)).origin
+    }
 }
 
 final class PhotographView: NSView {
@@ -339,7 +447,14 @@ final class PhotographView: NSView {
     private var filmStrip: FilmStrip?
     private var diagnosticOverlay: CGImage?
     private var backgroundMaskOverlay: CGImage?
-    var turned = false { didSet { if turned != oldValue { placeTurn() } } }
+    var turned = false {
+        didSet {
+            if turned != oldValue {
+                placeTurn()
+            }
+        }
+    }
+
     var colorPickTapEnabled = false
     var colorPicked: ((CGPoint) -> Void)?
     var maskPaintingEnabled = false
@@ -353,8 +468,14 @@ final class PhotographView: NSView {
         let cropped = crop.size(of: size)
         return rotation % 2 != 0 ? CGSize(width: cropped.height, height: cropped.width) : cropped
     }
-    override var acceptsFirstResponder: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
+
+    override var acceptsFirstResponder: Bool {
+        true
+    }
+
+    override var wantsUpdateLayer: Bool {
+        true
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -374,7 +495,8 @@ final class PhotographView: NSView {
         sharp.isOpaque = true
         sharp.isHidden = true
         let none = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "hidden": NSNull()]
-        photo.actions = none; comparisonPhoto.actions = none; comparisonMask.actions = none; clip.actions = none; turn.actions = none; sharp.actions = none
+        photo.actions = none; comparisonPhoto.actions = none; comparisonMask.actions = none; clip.actions = none; turn.actions = none; sharp
+            .actions = none
         comparisonMask.backgroundColor = NSColor.white.cgColor
         comparisonPhoto.mask = comparisonMask
         clipping.contentsGravity = .resize
@@ -394,11 +516,29 @@ final class PhotographView: NSView {
         layer?.addSublayer(turn)
         borderLayers = BorderLayers(in: turn, around: clip)
     }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ image: AnyObject, size: CGSize, rotation: Int, crop: CropSettings = CropSettings(), border: BorderSettings? = nil, filmTexture: CGImage? = nil, filmStrip: FilmStrip? = nil, diagnosticOverlay: CGImage? = nil, backgroundMaskOverlay: CGImage? = nil, backgroundMaskOverlayOpacity: CGFloat = 0.55, comparisonImage: AnyObject? = nil, wipeFraction: CGFloat = 0.5) {
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func show(
+        _ image: AnyObject,
+        size: CGSize,
+        rotation: Int,
+        crop: CropSettings = CropSettings(),
+        border: BorderSettings? = nil,
+        filmTexture: CGImage? = nil,
+        filmStrip: FilmStrip? = nil,
+        diagnosticOverlay: CGImage? = nil,
+        backgroundMaskOverlay: CGImage? = nil,
+        backgroundMaskOverlayOpacity: CGFloat = 0.55,
+        comparisonImage: AnyObject? = nil,
+        wipeFraction: CGFloat = 0.5
+    ) {
         guard image !== self.image || size != self.size || rotation != self.rotation || crop != self.crop
-            || border != self.border || filmTexture !== self.filmTexture || filmStrip != self.filmStrip || diagnosticOverlay !== self.diagnosticOverlay
+            || border != self.border || filmTexture !== self.filmTexture || filmStrip != self.filmStrip || diagnosticOverlay !== self
+            .diagnosticOverlay
             || backgroundMaskOverlay !== self.backgroundMaskOverlay || backgroundMaskOverlayOpacity != maskOverlayOpacity
             || comparisonImage !== self.comparisonImage || wipeFraction != self.wipeFraction else { return }
         self.image = image; self.size = size; self.rotation = rotation; self.crop = crop
@@ -425,12 +565,38 @@ final class PhotographView: NSView {
         turn.bounds = CGRect(origin: .zero, size: bounds.size)
         placeTurn()
         Self.layout(clip: clip, photo: photo, size: size, crop: crop, rotation: rotation, center: CGPoint(x: bounds.midX, y: bounds.midY))
-        Self.layout(clip: clip, photo: comparisonPhoto, size: size, crop: crop, rotation: rotation, center: CGPoint(x: bounds.midX, y: bounds.midY))
+        Self.layout(
+            clip: clip,
+            photo: comparisonPhoto,
+            size: size,
+            crop: crop,
+            rotation: rotation,
+            center: CGPoint(x: bounds.midX, y: bounds.midY)
+        )
         comparisonMask.anchorPoint = .zero
         comparisonMask.position = .zero
-        comparisonMask.bounds = CGRect(x: 0, y: 0, width: comparisonPhoto.bounds.width * wipeFraction, height: comparisonPhoto.bounds.height)
-        Self.layout(clip: clip, photo: clipping, size: size, crop: crop, rotation: rotation, center: CGPoint(x: bounds.midX, y: bounds.midY))
-        Self.layout(clip: clip, photo: backgroundMask, size: size, crop: crop, rotation: rotation, center: CGPoint(x: bounds.midX, y: bounds.midY))
+        comparisonMask.bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: comparisonPhoto.bounds.width * wipeFraction,
+            height: comparisonPhoto.bounds.height
+        )
+        Self.layout(
+            clip: clip,
+            photo: clipping,
+            size: size,
+            crop: crop,
+            rotation: rotation,
+            center: CGPoint(x: bounds.midX, y: bounds.midY)
+        )
+        Self.layout(
+            clip: clip,
+            photo: backgroundMask,
+            size: size,
+            crop: crop,
+            rotation: rotation,
+            center: CGPoint(x: bounds.midX, y: bounds.midY)
+        )
         borderLayers.layout(border, photo: displaySize, host: turn, texture: filmTexture, filmStrip: filmStrip)
         CATransaction.commit()
     }
@@ -438,15 +604,24 @@ final class PhotographView: NSView {
     // MARK: The fitted photograph, resampled
 
     /// Set by the canvas: false for frames rendered at canvas size.
-    var settled = true { didSet { if settled != oldValue { refreshSharp() } } }
+    var settled = true {
+        didSet {
+            if settled != oldValue {
+                refreshSharp()
+            }
+        }
+    }
+
     private struct SharpKey: Equatable {
         let source: ObjectIdentifier, seed: UInt32, width: Int, height: Int
     }
+
     private struct Resampled {
         weak var source: IOSurface?
         let key: SharpKey
         let surface: IOSurface
     }
+
     /// The last two resamples (the developed photograph's and the original's,
     /// for Before and After), dropped with their sources.
     private var resampled: [Resampled] = []
@@ -469,10 +644,13 @@ final class PhotographView: NSView {
     private func wantedSharp() -> (source: IOSurface, key: SharpKey, scale: CGFloat)? {
         guard settled, crop.angle == 0, let source = image as? IOSurface, let window, !inLiveResize,
               let scroll = enclosingScrollView as? ImageScrollView, scroll.fitting, scroll.magnification > 0 else { return nil }
-        if checkedSource !== source { checkedSource = source; checkedResamples = FitDownscale.canResample(source) }
+        if checkedSource !== source {
+            checkedSource = source; checkedResamples = FitDownscale.canResample(source)
+        }
         guard checkedResamples else { return nil }
         let scale = scroll.magnification * window.backingScaleFactor
-        guard let target = FitDownscale.targetSize(photo: size, scale: scale), source.width > target.width, source.height > target.height else { return nil }
+        guard let target = FitDownscale.targetSize(photo: size, scale: scale), source.width > target.width,
+              source.height > target.height else { return nil }
         return (source, SharpKey(source: ObjectIdentifier(source), seed: source.seed, width: target.width, height: target.height), scale)
     }
 
@@ -522,12 +700,20 @@ final class PhotographView: NSView {
                 self.resampling = key
                 FitResampler.shared.resample(source, width: key.width, height: key.height) { [weak self, weak source] surface in
                     guard let self else { return }
-                    if self.resampling == key { self.resampling = nil }
-                    guard let surface, let source else { if surface == nil { self.failedSharp = key }; return }
-                    self.resampled.removeAll { $0.key == key || $0.source == nil }
-                    self.resampled.append(Resampled(source: source, key: key, surface: surface))
-                    if self.resampled.count > 2 { self.resampled.removeFirst(self.resampled.count - 2) }
-                    self.refreshSharp()
+                    if resampling == key {
+                        resampling = nil
+                    }
+                    guard let surface, let source else {
+                        if surface == nil {
+                            failedSharp = key
+                        }; return
+                    }
+                    resampled.removeAll { $0.key == key || $0.source == nil }
+                    resampled.append(Resampled(source: source, key: key, surface: surface))
+                    if resampled.count > 2 {
+                        resampled.removeFirst(resampled.count - 2)
+                    }
+                    refreshSharp()
                 }
             }
         }
@@ -544,8 +730,11 @@ final class PhotographView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let extent = CGSize(width: CGFloat(shownSharp.width) / scale, height: CGFloat(shownSharp.height) / scale)
         let corner = CGPoint(x: photo.position.x - photo.bounds.width / 2, y: photo.position.y - photo.bounds.height / 2)
-        let snapped = FitDownscale.snapped(corner, toBacking: { window.backingPoint(self.convert(self.turn.convert($0, from: self.clip), to: nil)) },
-                                           fromBacking: { self.clip.convert(self.convert(window.pointFromBacking($0), from: nil), from: self.turn) })
+        let snapped = FitDownscale.snapped(
+            corner,
+            toBacking: { window.backingPoint(self.convert(self.turn.convert($0, from: self.clip), to: nil)) },
+            fromBacking: { self.clip.convert(self.convert(window.pointFromBacking($0), from: nil), from: self.turn) }
+        )
         sharp.bounds = CGRect(origin: .zero, size: extent)
         sharp.position = CGPoint(x: snapped.x + extent.width / 2, y: snapped.y + extent.height / 2)
         sharp.isHidden = false
@@ -556,14 +745,17 @@ final class PhotographView: NSView {
         super.viewDidEndLiveResize()
         refreshSharp()
     }
+
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
         refreshSharp()
     }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         refreshSharp()
     }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         refreshSharp()
@@ -582,11 +774,16 @@ final class PhotographView: NSView {
             centre = FitDownscale.snappedHalf(centre, toBacking: { window.backingPoint(self.convert($0, to: nil)) },
                                               fromBacking: { self.convert(window.pointFromBacking($0), from: nil) })
         }
-        turn.anchorPoint = bounds.width > 0 && bounds.height > 0 ? CGPoint(x: centre.x / bounds.width, y: centre.y / bounds.height) : CGPoint(x: 0.5, y: 0.5)
+        turn.anchorPoint = bounds.width > 0 && bounds
+            .height > 0 ? CGPoint(x: centre.x / bounds.width, y: centre.y / bounds.height) : CGPoint(
+                x: 0.5,
+                y: 0.5
+            )
         turn.position = centre
         turn.setAffineTransform(turned ? CGAffineTransform(rotationAngle: .pi) : .identity)
         CATransaction.commit()
     }
+
     /// The middle of the photograph's part on screen: all of it when fitted.
     static func turnCentre(visible: CGRect?, bounds: CGRect) -> CGPoint {
         let shown = visible.map { $0.intersection(bounds) } ?? bounds
@@ -618,7 +815,10 @@ final class PhotographView: NSView {
 
     private var grabbing = false
     private var paintingMask = false
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
     override func mouseDown(with event: NSEvent) {
         if maskPaintingEnabled, let maskStrokeBegan, let point = normalizedPhotoPoint(event) {
             paintingMask = true
@@ -630,11 +830,16 @@ final class PhotographView: NSView {
             colorPicked(point)
         } else if event.clickCount == 2, let scroll = enclosingScrollView as? ImageScrollView {
             scroll.doubleClicked()
-        } else if !grabbing { grabbing = true; NSCursor.closedHand.push() }
+        } else if !grabbing {
+            grabbing = true; NSCursor.closedHand.push()
+        }
     }
+
     override func mouseDragged(with event: NSEvent) {
         if paintingMask {
-            if let point = normalizedPhotoPoint(event) { maskStrokeChanged?(point) }
+            if let point = normalizedPhotoPoint(event) {
+                maskStrokeChanged?(point)
+            }
             return
         }
         guard let scroll = enclosingScrollView else { return }
@@ -643,9 +848,14 @@ final class PhotographView: NSView {
         point.y += event.deltaY / scroll.magnification
         scroll.contentView.scroll(to: point); scroll.reflectScrolledClipView(scroll.contentView)
     }
-    override func mouseUp(with event: NSEvent) {
-        if paintingMask { paintingMask = false; maskStrokeEnded?() }
-        if grabbing { grabbing = false; NSCursor.pop() }
+
+    override func mouseUp(with _: NSEvent) {
+        if paintingMask {
+            paintingMask = false; maskStrokeEnded?()
+        }
+        if grabbing {
+            grabbing = false; NSCursor.pop()
+        }
     }
 
     private func normalizedPhotoPoint(_ event: NSEvent) -> CGPoint? {

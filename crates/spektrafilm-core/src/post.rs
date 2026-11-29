@@ -72,79 +72,6 @@ pub struct PostParams {
     pub film_compression: FilmCompressionParams,
     #[serde(default)]
     pub film_expand: FilmExpandParams,
-    /// Three editable soft lights in the developed image. Positions are normalized.
-    #[serde(default)]
-    pub relight: RelightParams,
-}
-
-/// Deterministic, model-free soft-light controls, ported from the MIT
-/// ComfyUI-ReLight radial falloff/compositing approach.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RelightParams {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_relight_strength")]
-    pub strength: f32,
-    #[serde(default = "default_relight_lights")]
-    pub lights: [RelightLight; 3],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct RelightLight {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_light_x")]
-    pub x: f32,
-    #[serde(default = "default_light_y")]
-    pub y: f32,
-    #[serde(default = "default_light_radius")]
-    pub radius: f32,
-    #[serde(default)]
-    pub intensity: f32,
-    #[serde(default = "default_light_color")]
-    pub color: [f32; 3],
-}
-
-fn default_light_x() -> f32 {
-    0.5
-}
-fn default_light_y() -> f32 {
-    0.5
-}
-fn default_light_radius() -> f32 {
-    0.45
-}
-fn default_light_color() -> [f32; 3] {
-    [1.0, 0.82, 0.66]
-}
-fn default_relight_strength() -> f32 {
-    1.0
-}
-fn default_relight_lights() -> [RelightLight; 3] {
-    [RelightLight::default(); 3]
-}
-
-impl Default for RelightLight {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            x: 0.5,
-            y: 0.5,
-            radius: 0.45,
-            intensity: 0.0,
-            color: default_light_color(),
-        }
-    }
-}
-
-impl Default for RelightParams {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            strength: 1.0,
-            lights: default_relight_lights(),
-        }
-    }
 }
 
 fn default_background_mask_selection() -> String {
@@ -419,12 +346,12 @@ fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] 
     const TAU: f32 = std::f32::consts::TAU;
     const HUE_RADIUS: f32 = 0.1666;
     let rtr = rgb[0] * 0.81649658 - rgb[1] * 0.40824829 - rgb[2] * 0.40824829;
-    let rtg = rgb[1] * 0.70710678 - rgb[2] * 0.70710678;
+    let rtg = (rgb[1] - rgb[2]) * std::f32::consts::FRAC_1_SQRT_2;
     let rtb = (rgb[0] + rgb[1] + rgb[2]) * 0.57735027;
     let theta = rtg.atan2(rtr).rem_euclid(TAU);
     let phi = (rtr.hypot(rtg)).atan2(rtb);
     let hue = theta / TAU;
-    let polar = phi * 1.0467733744265997;
+    let polar = phi * 1.046_773_4;
     let mut factor = 1.0 + density_control(settings.master) * polar;
     for (center, raw) in [
         (0.0, settings.red),
@@ -445,12 +372,12 @@ fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] 
         }
     }
     let sat_magnitude = |theta: f32, phi: f32| {
-        let base_phi = 0.61547971_f32;
-        let corner_phi = 0.78539816_f32;
+        let base_phi = 0.615_479_7_f32;
+        let corner_phi = std::f32::consts::FRAC_PI_4;
         let hue_coef1 = 1.0 / (2.0 - corner_phi / base_phi);
         let sector = theta.rem_euclid(std::f32::consts::FRAC_PI_3);
         let hue_coef2 =
-            2.0 * phi * ((2.0 * std::f32::consts::PI / 3.0) - sector).sin() / 1.7320508075688;
+            2.0 * phi * ((2.0 * std::f32::consts::PI / 3.0) - sector).sin() / 1.732_050_8;
         let hue_magnitude = ((3.0 * theta + std::f32::consts::PI).cos().acos()
             / (std::f32::consts::PI * hue_coef1)
             + (corner_phi / base_phi - 1.0))
@@ -458,7 +385,7 @@ fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] 
         (hue_magnitude + base_phi).sin()
     };
     let radius = rtr.hypot(rtg).hypot(rtb) * sat_magnitude(theta, phi) * factor;
-    let phi = polar / 1.0467733744265997;
+    let phi = polar / 1.046_773_4;
     let spherical_radius =
         radius / sat_magnitude(theta, phi).abs().max(1.0e-12) * sat_magnitude(theta, phi).signum();
     let sin_phi = phi.sin();
@@ -467,8 +394,8 @@ fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] 
     let z = spherical_radius * phi.cos();
     [
         x * 0.81649658 + z * 0.57735027,
-        x * -0.40824829 + y * 0.70710678 + z * 0.57735027,
-        x * -0.40824829 - y * 0.70710678 + z * 0.57735027,
+        x * -0.40824829 + y * std::f32::consts::FRAC_1_SQRT_2 + z * 0.57735027,
+        x * -0.40824829 - y * std::f32::consts::FRAC_1_SQRT_2 + z * 0.57735027,
     ]
     .map(|v| v.clamp(0.0, 1.0))
 }
@@ -511,7 +438,6 @@ impl PostParams {
                     && mask.saturation == 0.0
                     && mask.inpaint_patch_png_base64.is_empty()
             })
-            && !self.relight.enabled
             && !self.film_compression.enabled
             && !self.film_expand.enabled
     }
@@ -756,7 +682,6 @@ pub struct PostProcess {
     film_compression: FilmCompressionParams,
     film_expand: FilmExpandParams,
     background_masks: Vec<BackgroundMaskData>,
-    relight: RelightParams,
 }
 
 struct BackgroundMaskData {
@@ -905,19 +830,19 @@ impl PostProcess {
             })
             .collect();
         // Read pre-layer sidecars without changing their established behavior.
-        if background_masks.is_empty() {
-            if let Some(mask) = decode_mask(&params.background_mask_png_base64) {
-                background_masks.push(BackgroundMaskData {
-                    mask,
-                    adjustment: [
-                        params.background_exposure_ev,
-                        params.background_temperature,
-                        params.background_tint,
-                        params.background_saturation,
-                    ],
-                    inpaint: None,
-                });
-            }
+        if background_masks.is_empty()
+            && let Some(mask) = decode_mask(&params.background_mask_png_base64)
+        {
+            background_masks.push(BackgroundMaskData {
+                mask,
+                adjustment: [
+                    params.background_exposure_ev,
+                    params.background_temperature,
+                    params.background_tint,
+                    params.background_saturation,
+                ],
+                inpaint: None,
+            });
         }
         let decode = samples(&|v| space.decode(v));
         let encode = samples(&|s| space.encode(s * s));
@@ -936,7 +861,6 @@ impl PostProcess {
             film_compression: params.film_compression,
             film_expand: params.film_expand,
             background_masks,
-            relight: params.relight.clone(),
         }
     }
 
@@ -946,57 +870,6 @@ impl PostProcess {
         self.apply_rgb_without_position(rgb)
     }
 
-    fn apply_relight(
-        &self,
-        rgb: [f32; 3],
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-    ) -> [f32; 3] {
-        if !self.relight.enabled || self.relight.strength <= 0.0 {
-            return rgb;
-        }
-        let mut out = if self.encoded {
-            rgb.map(|v| lookup(&self.decode, v))
-        } else {
-            rgb
-        };
-        let min_dim = width.min(height).max(1) as f32;
-        let point = [
-            (x as f32 + 0.5) / width.max(1) as f32,
-            (y as f32 + 0.5) / height.max(1) as f32,
-        ];
-        for light in self.relight.lights {
-            if !light.enabled || light.intensity == 0.0 {
-                continue;
-            }
-            let dx = (point[0] - light.x.clamp(0.0, 1.0)) * width as f32 / min_dim;
-            let dy = (point[1] - light.y.clamp(0.0, 1.0)) * height as f32 / min_dim;
-            let r = (dx * dx + dy * dy).sqrt() / light.radius.clamp(0.02, 1.5);
-            let falloff = (1.0 - r).clamp(0.0, 1.0);
-            let amount = falloff
-                * falloff
-                * light.intensity.clamp(-1.0, 1.0)
-                * self.relight.strength.clamp(0.0, 1.0);
-            for c in 0..3 {
-                let color = light.color[c].clamp(0.0, 1.0);
-                out[c] = if amount >= 0.0 {
-                    out[c] + (1.0 - out[c]) * color * amount
-                } else {
-                    out[c] * (1.0 + amount * color)
-                }
-                .clamp(0.0, 1.0);
-            }
-        }
-        if self.encoded {
-            out.map(|v| lookup(&self.encode, v.sqrt()))
-        } else {
-            out
-        }
-    }
-
-    /// Applies the finishing adjustments in the output color space.
     fn apply_rgb_without_position(&self, rgb: [f32; 3]) -> [f32; 3] {
         let mut c = if self.encoded {
             rgb.map(|v| lookup(&self.decode, v))
@@ -1116,22 +989,17 @@ impl PostProcess {
         height: usize,
     ) -> [f32; 3] {
         let mut out = self.apply_rgb_without_position(rgb);
-        out = self.apply_relight(out, x, y, width, height);
         for layer in &self.background_masks {
             let mx = (x * layer.mask.width() as usize / width.max(1))
                 .min(layer.mask.width() as usize - 1);
             let my = (y * layer.mask.height() as usize / height.max(1))
                 .min(layer.mask.height() as usize - 1);
             let amount = layer.mask.get_pixel(mx as u32, my as u32)[0] as f32 / 255.0;
-            if let Some(inpaint) = &layer.inpaint {
-                if amount > 0.0 {
-                    if let Some(repaired) =
-                        sample_inpaint(inpaint, x, y, width, height, self.encoded)
-                    {
-                        out =
-                            std::array::from_fn(|c| out[c] * (1.0 - amount) + repaired[c] * amount);
-                    }
-                }
+            if let Some(inpaint) = &layer.inpaint
+                && amount > 0.0
+                && let Some(repaired) = sample_inpaint(inpaint, x, y, width, height, self.encoded)
+            {
+                out = std::array::from_fn(|c| out[c] * (1.0 - amount) + repaired[c] * amount);
             }
             if layer.adjustment.iter().any(|value| *value != 0.0) {
                 out = self.apply_background(out, amount, layer.adjustment);
@@ -1196,19 +1064,6 @@ impl PostProcess {
                     0.0
                 },
             },
-            relight_enabled: self.relight.enabled,
-            relight_strength: self.relight.strength,
-            relight_lights: self
-                .relight
-                .lights
-                .map(|light| spektrafilm_gpu::DisplayRelightLight {
-                    enabled: light.enabled,
-                    x: light.x,
-                    y: light.y,
-                    radius: light.radius,
-                    intensity: light.intensity,
-                    color: light.color,
-                }),
         }
     }
 
@@ -1386,17 +1241,19 @@ mod tests {
 
     #[test]
     fn split_toning_visibly_moves_toward_the_highlight_tone_and_keeps_jch_chroma() {
-        let mut edit = PostParams::default();
-        edit.color_separation = ColorSeparationParams {
-            strength: 100.0,
-            target_hue: 30.0,
-            complementary_hue: 210.0,
-            target_saturation: 0.0,
-            luminance_mask: 0.0,
-            neutral_protection: 0.0,
-            method: 100.0,
-            color_wash: true,
-            harmony_rule: ColorHarmonyRule::Manual,
+        let edit = PostParams {
+            color_separation: ColorSeparationParams {
+                strength: 100.0,
+                target_hue: 30.0,
+                complementary_hue: 210.0,
+                target_saturation: 0.0,
+                luminance_mask: 0.0,
+                neutral_protection: 0.0,
+                method: 100.0,
+                color_wash: true,
+                harmony_rule: ColorHarmonyRule::Manual,
+            },
+            ..Default::default()
         };
         let process = PostProcess::new(&edit, true, "sRGB");
         let original = test_hsv_to_rgb(48.0, 0.72, 0.68);
@@ -1430,17 +1287,19 @@ mod tests {
 
     #[test]
     fn split_toning_keeps_a_matching_tone_and_neutrals_stable() {
-        let mut edit = PostParams::default();
-        edit.color_separation = ColorSeparationParams {
-            strength: 100.0,
-            target_hue: 30.0,
-            complementary_hue: 210.0,
-            target_saturation: 0.0,
-            luminance_mask: 0.0,
-            neutral_protection: 100.0,
-            method: 100.0,
-            color_wash: true,
-            harmony_rule: ColorHarmonyRule::Manual,
+        let edit = PostParams {
+            color_separation: ColorSeparationParams {
+                strength: 100.0,
+                target_hue: 30.0,
+                complementary_hue: 210.0,
+                target_saturation: 0.0,
+                luminance_mask: 0.0,
+                neutral_protection: 100.0,
+                method: 100.0,
+                color_wash: true,
+                harmony_rule: ColorHarmonyRule::Manual,
+            },
+            ..Default::default()
         };
         let process = PostProcess::new(&edit, true, "sRGB");
         let anchor = test_hsv_to_rgb(30.0, 0.8, 0.72);
@@ -1486,7 +1345,8 @@ mod tests {
             colours.map(|colour| process.apply_rgb(colour))
         };
         let baseline = render(&base, "sRGB");
-        let changes: [(&str, fn(&mut PostParams)); 8] = [
+        type ParamChange = (&'static str, fn(&mut PostParams));
+        let changes: [ParamChange; 8] = [
             ("strength", |p| p.color_separation.strength = 28.0),
             ("target hue", |p| p.color_separation.target_hue = 75.0),
             ("complementary hue", |p| {
@@ -1572,7 +1432,7 @@ mod tests {
         let xyz = [
             0.4124564 * linear[0] + 0.3575761 * linear[1] + 0.1804375 * linear[2],
             0.2126729 * linear[0] + 0.7151522 * linear[1] + 0.0721750 * linear[2],
-            0.0193339 * linear[0] + 0.1191920 * linear[1] + 0.9503041 * linear[2],
+            0.0193339 * linear[0] + 0.119_192 * linear[1] + 0.9503041 * linear[2],
         ];
         let sum = xyz[0] + xyz[1] + xyz[2];
         let x = xyz[0] / sum;
@@ -1594,31 +1454,9 @@ mod tests {
         let m2 = up * up + vp * vp;
         [
             ls / lw,
-            15.932994 * ls.powf(0.65239975) * m2.powf(0.6007557) / lw,
+            15.932994 * ls.powf(0.652_399_8) * m2.powf(0.6007557) / lw,
             vp.atan2(up),
         ]
-    }
-
-    #[test]
-    fn relight_only_changes_enabled_light_regions() {
-        let baseline = PostProcess::new(&PostParams::default(), false, "sRGB");
-        let mut edit = PostParams::default();
-        edit.relight.enabled = true;
-        edit.relight.lights[0] = RelightLight {
-            enabled: true,
-            x: 0.25,
-            y: 0.5,
-            radius: 0.5,
-            intensity: 0.8,
-            color: [1.0, 0.5, 0.25],
-        };
-        let relight = PostProcess::new(&edit, false, "sRGB");
-        let pixel = [0.2, 0.3, 0.4];
-        let center = relight.apply_rgb_at(pixel, 0, 0, 2, 1);
-        let outside = relight.apply_rgb_at(pixel, 1, 0, 2, 1);
-        let unchanged = baseline.apply_rgb_at(pixel, 0, 0, 2, 1);
-        assert_ne!(center, unchanged);
-        assert_eq!(outside, unchanged);
     }
 
     #[test]

@@ -9,8 +9,13 @@ struct PresetFile: Identifiable, Equatable, Hashable, Sendable {
     let url: URL
     let size: Int
     let modified: Date
-    var name: String { url.deletingPathExtension().lastPathComponent }
-    var id: URL { url }
+    var name: String {
+        url.deletingPathExtension().lastPathComponent
+    }
+
+    var id: URL {
+        url
+    }
 }
 
 /// One naming policy on every platform: names Windows, macOS and Linux all
@@ -21,16 +26,30 @@ enum PresetName {
     /// Why `name` can't name a preset, or nil.
     static func problem(_ name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return "Enter a name." }
-        if name.count > maxLength { return "Use at most \(maxLength) characters." }
-        if name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) || name.contains(where: { "/\\:*?\"<>|".contains($0) }) {
+        if trimmed.isEmpty {
+            return "Enter a name."
+        }
+        if name.count > maxLength {
+            return "Use at most \(maxLength) characters."
+        }
+        if name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) || name
+            .contains(where: { "/\\:*?\"<>|".contains($0) })
+        {
             return "A name can’t contain / \\ : * ? \" < > or |."
         }
-        if name.hasPrefix(".") { return "A name can’t start with a period." }
-        if name.hasSuffix(".") || name.hasSuffix(" ") || name.hasPrefix(" ") { return "A name can’t start with a space or end with a space or period." }
+        if name.hasPrefix(".") {
+            return "A name can’t start with a period."
+        }
+        if name.hasSuffix(".") || name.hasSuffix(" ") || name
+            .hasPrefix(" ")
+        {
+            return "A name can’t start with a space or end with a space or period."
+        }
         let stem = name.split(separator: ".", maxSplits: 1).first.map { String($0).uppercased() } ?? ""
-        let reserved = ["CON", "PRN", "AUX", "NUL"] + (1...9).flatMap { ["COM\($0)", "LPT\($0)"] }
-        if reserved.contains(stem.trimmingCharacters(in: .whitespaces)) { return "“\(name)” is reserved on Windows." }
+        let reserved = ["CON", "PRN", "AUX", "NUL"] + (1 ... 9).flatMap { ["COM\($0)", "LPT\($0)"] }
+        if reserved.contains(stem.trimmingCharacters(in: .whitespaces)) {
+            return "“\(name)” is reserved on Windows."
+        }
         return nil
     }
 
@@ -41,9 +60,13 @@ enum PresetName {
 
     /// `name`, or "name 2", "name 3"… the first not in `taken` (keys).
     static func unique(_ name: String, taken: Set<String>) -> String {
-        if !taken.contains(key(name)) { return name }
+        if !taken.contains(key(name)) {
+            return name
+        }
         var n = 2
-        while taken.contains(key("\(name) \(n)")) { n += 1 }
+        while taken.contains(key("\(name) \(n)")) {
+            n += 1
+        }
         return "\(name) \(n)"
     }
 
@@ -51,7 +74,9 @@ enum PresetName {
     static func from(fileName: String) -> String {
         var name = String(fileName.map { "/\\:*?\"<>|".contains($0) || $0.isNewline ? " " : $0 })
         name = name.trimmingCharacters(in: CharacterSet(charactersIn: " .")).replacingOccurrences(of: "  ", with: " ")
-        if name.count > maxLength { name = String(name.prefix(maxLength)).trimmingCharacters(in: CharacterSet(charactersIn: " .")) }
+        if name.count > maxLength {
+            name = String(name.prefix(maxLength)).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        }
         return problem(name) == nil ? name : "Preset"
     }
 }
@@ -65,7 +90,10 @@ enum PresetName {
 /// order; added presets go to the end.
 actor PresetLibrary {
     let folder: URL
-    var orderFile: URL { folder.appendingPathComponent(".order.json") }
+    var orderFile: URL {
+        folder.appendingPathComponent(".order.json")
+    }
+
     /// Larger files aren't GUI states.
     static let maxFileSize = 1_048_576
 
@@ -97,18 +125,20 @@ actor PresetLibrary {
 
     /// Writes `data` as a new preset named `name`, or "name 2"… if taken.
     func add(_ data: Data, name: String) throws -> PresetFile {
-        if let problem = PresetName.problem(name) { throw EngineError(message: problem) }
+        if let problem = PresetName.problem(name) {
+            throw EngineError(message: problem)
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let temporary = folder.appendingPathComponent(".\(UUID().uuidString).tmp")
         try data.write(to: temporary, options: .withoutOverwriting)
         defer { unlink(temporary.path) }
-        var taken = Set(try list().map { PresetName.key($0.name) })
-        for _ in 0..<1000 {
+        var taken = try Set(list().map { PresetName.key($0.name) })
+        for _ in 0 ..< 1000 {
             let candidate = PresetName.unique(name, taken: taken)
             let url = folder.appendingPathComponent(candidate).appendingPathExtension("json")
             // A hard link never replaces: a file created meanwhile fails it.
             if link(temporary.path, url.path) == 0 {
-                try writeOrder(try list().map(\.name).filter { PresetName.key($0) != PresetName.key(candidate) } + [candidate])
+                try writeOrder(list().map(\.name).filter { PresetName.key($0) != PresetName.key(candidate) } + [candidate])
                 return try file(at: url)
             }
             guard errno == EEXIST else { throw posixError("Couldn’t save the preset") }
@@ -118,7 +148,9 @@ actor PresetLibrary {
     }
 
     func rename(_ preset: PresetFile, to name: String) throws -> PresetFile {
-        if let problem = PresetName.problem(name) { throw EngineError(message: problem) }
+        if let problem = PresetName.problem(name) {
+            throw EngineError(message: problem)
+        }
         try verify(preset)
         let url = folder.appendingPathComponent(name).appendingPathExtension("json")
         if PresetName.key(name) == PresetName.key(preset.name) {
@@ -129,7 +161,9 @@ actor PresetLibrary {
                 throw EngineError(message: "A preset named “\(name)” already exists.")
             }
             guard renamex_np(preset.url.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
-                if errno == EEXIST { throw EngineError(message: "A preset named “\(name)” already exists.") }
+                if errno == EEXIST {
+                    throw EngineError(message: "A preset named “\(name)” already exists.")
+                }
                 throw posixError("Couldn’t rename the preset")
             }
         }
@@ -167,7 +201,7 @@ actor PresetLibrary {
 
     /// A file's bytes, within the size limit.
     static func read(_ url: URL) throws -> Data {
-        let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        let size = try (FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         guard size <= maxFileSize else { throw EngineError(message: "The file is too large to be a preset.") }
         return try Data(contentsOf: url)
     }
@@ -183,8 +217,13 @@ actor PresetLibrary {
     /// `URL.resourceValues`, which caches them per URL instance.
     private func file(at url: URL) throws -> PresetFile {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard attributes[.type] as? FileAttributeType == .typeRegular else { throw EngineError(message: "“\(url.lastPathComponent)” isn’t a file.") }
-        return PresetFile(url: url, size: (attributes[.size] as? Int) ?? 0, modified: (attributes[.modificationDate] as? Date) ?? .distantPast)
+        guard attributes[.type] as? FileAttributeType == .typeRegular
+        else { throw EngineError(message: "“\(url.lastPathComponent)” isn’t a file.") }
+        return PresetFile(
+            url: url,
+            size: (attributes[.size] as? Int) ?? 0,
+            modified: (attributes[.modificationDate] as? Date) ?? .distantPast
+        )
     }
 
     private func posixError(_ what: String) -> EngineError {

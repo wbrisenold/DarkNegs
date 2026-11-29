@@ -12,8 +12,8 @@ enum ToneGraphPaths {
     static let gamma = "\(morph).gamma_factor"
     static let fast = "\(morph).gamma_factor_fast"
     static let slow = "\(morph).gamma_factor_slow"
-    static let exposureRange = 0.1...5.0
-    static let gammaRange = 0.5...2.0
+    static let exposureRange = 0.1 ... 5.0
+    static let gammaRange = 0.5 ... 2.0
 }
 
 /// The controls the graph moves, as they act: the gammas are 1 while the
@@ -26,7 +26,9 @@ struct ToneControls: Equatable {
     }
 
     init(_ value: (String) -> JSONValue) {
-        func positive(_ path: String) -> Double { let v = value(path).double; return v > 0 ? v : 1 }
+        func positive(_ path: String) -> Double {
+            let v = value(path).double; return v > 0 ? v : 1
+        }
         printExposure = positive(ToneGraphPaths.printExposure)
         if value(ToneGraphPaths.active).bool {
             gamma = positive(ToneGraphPaths.gamma); fast = positive(ToneGraphPaths.fast); slow = positive(ToneGraphPaths.slow)
@@ -49,27 +51,34 @@ struct ToneCurveData: Equatable {
     init?(_ result: JSONValue, request: JSONValue, controls: ToneControls) {
         let film = result["film"].array.map { $0.array.map(\.double) }
         let rgb = result["rgb"].array.map { $0.array.map(\.double) }
-        guard film.count >= 2, film.count == rgb.count, film.allSatisfy({ $0.count == 3 }), rgb.allSatisfy({ $0.count == 3 }) else { return nil }
+        guard film.count >= 2, film.count == rgb.count, film.allSatisfy({ $0.count == 3 }),
+              rgb.allSatisfy({ $0.count == 3 }) else { return nil }
         self.request = request
         self.controls = controls
         stops = film.map { ($0[0] + $0[1] + $0[2]) / 3 }
-        self.rgb = (0..<3).map { c in rgb.map { $0[c] } }
+        self.rgb = (0 ..< 3).map { c in rgb.map { $0[c] } }
         let paper = result["paper"].array.map { $0.array.map(\.double) }
-        self.paper = paper.count == film.count && paper.allSatisfy({ $0.count == 3 }) ? (0..<3).map { c in paper.map { $0[c] } } : nil
+        self.paper = paper.count == film.count && paper.allSatisfy { $0.count == 3 } ? (0 ..< 3).map { c in paper.map { $0[c] } } : nil
     }
 
-    static func luma(_ r: Double, _ g: Double, _ b: Double) -> Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    static func luma(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
 
     /// The curve's brightness per grey for `channel` (nil: neutral, the luma).
     func brightness(_ channel: Int?) -> [Double] {
-        if let channel { return rgb[channel] }
+        if let channel {
+            return rgb[channel]
+        }
         return stops.indices.map { Self.luma(rgb[0][$0], rgb[1][$0], rgb[2][$0]) }
     }
 
     /// Paper exposure per grey for `channel` (nil: the layers' mean).
     func paperExposure(_ channel: Int?) -> [Double]? {
         guard let paper else { return nil }
-        if let channel { return paper[channel] }
+        if let channel {
+            return paper[channel]
+        }
         return stops.indices.map { (paper[0][$0] + paper[1][$0] + paper[2][$0]) / 3 }
     }
 
@@ -81,13 +90,13 @@ struct ToneCurveData: Equatable {
     /// corrects it.
     func predicted(_ next: ToneControls) -> ToneDisplay {
         guard let paper, next != controls else {
-            return ToneDisplay(stops: stops, rgb: rgb, paper: self.paper)
+            return ToneDisplay(stops: stops, rgb: rgb, paper: paper)
         }
         let shift = log10(next.printExposure / controls.printExposure)
         let gamma = next.gamma / controls.gamma
         let (slow, fast) = (next.slow / controls.slow, next.fast / controls.fast)
         var outRGB = rgb, outPaper = paper
-        for c in 0..<3 {
+        for c in 0 ..< 3 {
             for i in stops.indices {
                 let x = paper[c][i] + shift
                 let k = gamma * (x >= 0 ? slow : fast)
@@ -101,12 +110,20 @@ struct ToneCurveData: Equatable {
     /// The fractional index where a decreasing series reaches `value`, clamped to the ends.
     static func index(ofDecreasing series: [Double], _ value: Double) -> Double {
         guard let first = series.first, let last = series.last else { return 0 }
-        if value >= first { return 0 }
-        if value <= last { return Double(series.count - 1) }
+        if value >= first {
+            return 0
+        }
+        if value <= last {
+            return Double(series.count - 1)
+        }
         var (lo, hi) = (0, series.count - 1)
         while hi - lo > 1 {
             let mid = (lo + hi) / 2
-            if series[mid] > value { lo = mid } else { hi = mid }
+            if series[mid] > value {
+                lo = mid
+            } else {
+                hi = mid
+            }
         }
         let span = series[lo] - series[hi]
         return Double(lo) + (span > 0 ? (series[lo] - value) / span : 0)
@@ -131,7 +148,9 @@ struct ToneDisplay {
     var paper: [[Double]]?
 
     func brightness(_ channel: Int?) -> [Double] {
-        if let channel { return rgb[channel] }
+        if let channel {
+            return rgb[channel]
+        }
         return stops.indices.map { ToneCurveData.luma(rgb[0][$0], rgb[1][$0], rgb[2][$0]) }
     }
 
@@ -160,12 +179,14 @@ struct FilmHistogram: Equatable {
         let stops = value["stops"].array.map(\.double)
         guard counts.count == 3, stops.count == 2, stops[1] > stops[0], let bins = counts.first?.count, bins > 1,
               counts.allSatisfy({ $0.count == bins }) else { return nil }
-        range = stops[0]...stops[1]
+        range = stops[0] ... stops[1]
         self.counts = counts
     }
 
     func bins(_ channel: Int?) -> [Double] {
-        if let channel { return counts[channel] }
+        if let channel {
+            return counts[channel]
+        }
         return counts[0].indices.map { (counts[0][$0] + counts[1][$0] + counts[2][$0]) / 3 }
     }
 }
@@ -183,6 +204,7 @@ enum ToneHandle: Equatable {
         case .curve: "Contrast"
         }
     }
+
     var path: String {
         switch self {
         case .middle: ToneGraphPaths.printExposure
@@ -191,6 +213,7 @@ enum ToneHandle: Equatable {
         case .curve: ToneGraphPaths.gamma
         }
     }
+
     var hint: String {
         switch self {
         case .middle: "drag sideways"
@@ -217,9 +240,14 @@ struct ToneGraphView: View {
         var started = false
     }
 
-    private static let shown = -6.0...6.0
-    private var channel: Int? { ["r": 0, "g": 1, "b": 2][channelTag] }
-    private var controls: ToneControls { ToneControls { model.value($0) } }
+    private static let shown = -6.0 ... 6.0
+    private var channel: Int? {
+        ["r": 0, "g": 1, "b": 2][channelTag]
+    }
+
+    private var controls: ToneControls {
+        ToneControls { model.value($0) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -227,7 +255,9 @@ struct ToneGraphView: View {
             HStack(spacing: 0) {
                 Spacer()
                 ForEach(Array(["rgb", "r", "g", "b"].enumerated()), id: \.element) { index, tag in
-                    if index > 0 { Text(" · ").font(Theme.ui(11)).foregroundStyle(Theme.track).accessibilityHidden(true) }
+                    if index > 0 {
+                        Text(" · ").font(Theme.ui(11)).foregroundStyle(Theme.track).accessibilityHidden(true)
+                    }
                     let chosen = channelTag == tag
                     Button { channelTag = tag } label: {
                         Text(tag.uppercased()).font(Theme.ui(11, weight: chosen ? .semibold : .regular))
@@ -246,7 +276,8 @@ struct ToneGraphView: View {
             }
             .font(Theme.text(12, italic: true)).foregroundStyle(Theme.dim)
             .accessibilityHidden(true)
-            Text(label).font(Theme.text(13, italic: true)).foregroundStyle(drag == nil && hovered == nil ? Theme.dim : Theme.paper).lineLimit(1)
+            Text(label).font(Theme.text(13, italic: true)).foregroundStyle(drag == nil && hovered == nil ? Theme.dim : Theme.paper)
+                .lineLimit(1)
         }
         .onAppear { model.toneGraphAppeared(true) }
         .onDisappear { model.toneGraphAppeared(false) }
@@ -261,7 +292,9 @@ struct ToneGraphView: View {
         return "\(active.title) \(value.formatted(.number.precision(.fractionLength(2))))\(drag == nil ? " · \(active.hint)" : "")"
     }
 
-    private var display: ToneDisplay? { model.toneCurve?.predicted(controls) }
+    private var display: ToneDisplay? {
+        model.toneCurve?.predicted(controls)
+    }
 
     private var graph: some View {
         let display = display, channel = channel, histogram = model.filmHistogram
@@ -275,7 +308,7 @@ struct ToneGraphView: View {
             .onContinuousHover { phase in
                 guard drag == nil else { return }
                 switch phase {
-                case .active(let point): hovered = hit(point, display: display)
+                case let .active(point): hovered = hit(point, display: display)
                 case .ended: hovered = nil
                 }
             }
@@ -288,7 +321,9 @@ struct ToneGraphView: View {
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 3))
         .accessibilityElement()
         .accessibilityLabel("Tone graph")
-        .accessibilityValue("The print's brightness for each film exposure. Drag the middle handle sideways for print exposure, the side handles or the curve up or down for contrast.")
+        .accessibilityValue(
+            "The print's brightness for each film exposure. Drag the middle handle sideways for print exposure, the side handles or the curve up or down for contrast."
+        )
     }
 
     // MARK: Geometry
@@ -296,13 +331,16 @@ struct ToneGraphView: View {
     private func x(_ stops: Double, _ size: CGSize) -> CGFloat {
         CGFloat((stops - Self.shown.lowerBound) / (Self.shown.upperBound - Self.shown.lowerBound)) * size.width
     }
+
     private func stops(_ x: CGFloat, _ size: CGSize) -> Double {
         Self.shown.lowerBound + Double(x / max(size.width, 1)) * (Self.shown.upperBound - Self.shown.lowerBound)
     }
+
     private static let inset: CGFloat = 8
     private func y(_ brightness: Double, _ size: CGSize) -> CGFloat {
         Self.inset + CGFloat(1 - min(max(brightness, 0), 1)) * (size.height - 2 * Self.inset)
     }
+
     private func brightness(_ y: CGFloat, _ size: CGSize) -> Double {
         min(max(1 - Double((y - Self.inset) / max(size.height - 2 * Self.inset, 1)), 0.001), 0.999)
     }
@@ -319,7 +357,8 @@ struct ToneGraphView: View {
         guard let display else { return nil }
         if let (handle, _) = handlePoints(display, channel: channel)
             .map({ ($0.0, hypot($0.1.x - point.x, $0.1.y - point.y)) })
-            .filter({ $0.1 < 10 }).min(by: { $0.1 < $1.1 }) {
+            .filter({ $0.1 < 10 }).min(by: { $0.1 < $1.1 })
+        {
             return handle
         }
         guard display.paper != nil else { return nil }
@@ -335,7 +374,7 @@ struct ToneGraphView: View {
             guard let base = model.toneCurve, let handle = hit(value.startLocation, display: display) else { return }
             let tone: Double
             switch handle {
-            case .curve(let t): tone = t
+            case let .curve(t): tone = t
             default:
                 guard let handles = display?.handles(channel) else { return }
                 tone = handle == .shadows ? handles.shadows : handle == .highlights ? handles.highlights : handles.middle
@@ -392,7 +431,11 @@ struct ToneGraphView: View {
     // MARK: Drawing
 
     private func draw(_ context: inout GraphicsContext, size: CGSize, display: ToneDisplay?, histogram: FilmHistogram?, channel: Int?) {
-        let colors: [Color] = [Color(red: 1, green: 0.35, blue: 0.35), Color(red: 0.35, green: 0.9, blue: 0.35), Color(red: 0.4, green: 0.55, blue: 1)]
+        let colors: [Color] = [
+            Color(red: 1, green: 0.35, blue: 0.35),
+            Color(red: 0.35, green: 0.9, blue: 0.35),
+            Color(red: 0.4, green: 0.55, blue: 1),
+        ]
         // Grid in `line`: every 2 stops (0 stronger), brightness quarters;
         // a dashed `track` diagonal for reference (§4.9).
         for stop in stride(from: -4.0, through: 4.0, by: 2.0) {
@@ -426,20 +469,27 @@ struct ToneGraphView: View {
             var path = Path()
             for (i, t) in display.stops.enumerated() {
                 let point = CGPoint(x: x(t, size), y: y(series[i], size))
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                if i == 0 {
+                    path.move(to: point)
+                } else {
+                    path.addLine(to: point)
+                }
             }
             return path
         }
-        for c in 0..<3 {
+        for c in 0 ..< 3 {
             let strong = channel == c
             context.stroke(path(display.rgb[c]), with: .color(colors[c].opacity(strong ? 1 : 0.3)), lineWidth: strong ? 1.6 : 1)
         }
         if channel == nil {
             context.stroke(path(display.brightness(nil)), with: .color(Theme.paper), lineWidth: 1.6)
         }
-        if case .curve(let t) = drag?.handle ?? hovered {
+        if case let .curve(t) = drag?.handle ?? hovered {
             let point = CGPoint(x: x(t, size), y: y(display.value(display.brightness(channel), atStops: drag?.tone ?? t), size))
-            context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(Theme.paper.opacity(0.6)))
+            context.fill(
+                Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)),
+                with: .color(Theme.paper.opacity(0.6))
+            )
         }
         for (handle, point) in handlePoints(display, channel: channel) {
             // Drawn as the sliders' knobs: a moved one fills yellow, the one

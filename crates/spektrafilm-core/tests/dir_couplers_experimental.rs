@@ -170,10 +170,10 @@ fn dir_couplers_model_matches_python() {
             dir.inhibition_samelayer,
             dir.inhibition_interlayer,
         );
-        for k in 0..case.n_ch {
-            for m in 0..case.n_ch {
+        for (k, row) in matrix.iter().take(case.n_ch).enumerate() {
+            for (m, &value) in row.iter().take(case.n_ch).enumerate() {
                 assert!(
-                    close(matrix[k][m], case.matrix_unit[k][m], 1e-12),
+                    close(value, case.matrix_unit[k][m], 1e-12),
                     "{}: matrix",
                     case.name
                 );

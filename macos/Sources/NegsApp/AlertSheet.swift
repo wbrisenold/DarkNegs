@@ -29,7 +29,10 @@ struct AppAlert: Equatable {
     var choices: [Choice] = []
 
     /// Return's button.
-    var defaultIndex: Int { 0 }
+    var defaultIndex: Int {
+        0
+    }
+
     /// Esc's button: the Cancel one, or the only one there is. A question
     /// with neither stays until it's answered.
     var cancelIndex: Int? {
@@ -44,7 +47,9 @@ struct AppAlert: Equatable {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if let end = text.range(of: ". ") {
             let rest = text[end.upperBound...].trimmingCharacters(in: .whitespaces)
-            if !rest.isEmpty { return AppAlert(title: String(text[..<end.lowerBound]), detail: rest) }
+            if !rest.isEmpty {
+                return AppAlert(title: String(text[..<end.lowerBound]), detail: rest)
+            }
         }
         return AppAlert(title: text)
     }
@@ -64,12 +69,12 @@ struct AlertAnswer: Equatable {
 
     init(alert: AppAlert, finish: @escaping (AlertAnswer) -> Void) {
         self.alert = alert
-        self.choices = alert.choices
+        choices = alert.choices
         self.finish = finish
     }
 
     fileprivate func answer(_ button: Int) {
-        let finish = self.finish
+        let finish = finish
         self.finish = nil
         finish?(AlertAnswer(button: button, choices: choices.map(\.on)))
     }
@@ -83,7 +88,11 @@ struct AlertAnswer: Equatable {
     func ask(_ alert: AppAlert) async -> AlertAnswer {
         await withCheckedContinuation { continuation in
             let request = AlertRequest(alert: alert) { continuation.resume(returning: $0) }
-            if shown == nil { shown = request } else { waiting.append(request) }
+            if shown == nil {
+                shown = request
+            } else {
+                waiting.append(request)
+            }
         }
     }
 
@@ -97,21 +106,35 @@ struct AlertAnswer: Equatable {
 
 extension EditorModel {
     /// Asks in the alert sheet, after any alert already waiting.
-    func ask(_ alert: AppAlert) async -> AlertAnswer { await alerts.ask(alert) }
+    func ask(_ alert: AppAlert) async -> AlertAnswer {
+        await alerts.ask(alert)
+    }
 
     /// Says something in the alert sheet; there's nothing to choose.
-    func tell(_ alert: AppAlert) { Task { _ = await alerts.ask(alert) } }
+    func tell(_ alert: AppAlert) {
+        Task { _ = await alerts.ask(alert) }
+    }
 
     /// The alert on screen: a question first, then an error.
-    var alert: AlertRequest? { alerts.shown ?? errorAlert }
+    var alert: AlertRequest? {
+        alerts.shown ?? errorAlert
+    }
 
     /// Answers the alert on screen, as its buttons and keys do.
     func answerAlert(_ button: Int) {
-        if alerts.shown != nil { alerts.answer(button) } else if errorAlert != nil { error = nil }
+        if alerts.shown != nil {
+            alerts.answer(button)
+        } else if errorAlert != nil {
+            error = nil
+        }
     }
 
     /// Return: the default button.
-    func confirmAlert() { if let alert { answerAlert(alert.alert.defaultIndex) } }
+    func confirmAlert() {
+        if let alert {
+            answerAlert(alert.alert.defaultIndex)
+        }
+    }
 
     /// Esc: the Cancel button, if there is one to take. False if not.
     @discardableResult func dismissAlert() -> Bool {
@@ -222,18 +245,23 @@ final class AlertCover: NSView {
         setAccessibilityElement(false)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === dim ? self : hit
     }
 
-    override func mouseDown(with event: NSEvent) {}
-    override func rightMouseDown(with event: NSEvent) {}
-    override func otherMouseDown(with event: NSEvent) {}
-    override func scrollWheel(with event: NSEvent) {}
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+    override func mouseDown(with _: NSEvent) {}
+    override func rightMouseDown(with _: NSEvent) {}
+    override func otherMouseDown(with _: NSEvent) {}
+    override func scrollWheel(with _: NSEvent) {}
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+    }
 }
 
 /// The sheet's window when the editing window is hidden (removing the app
@@ -250,12 +278,20 @@ final class AlertPanel: NSPanel {
         appearance = NSAppearance(named: .darkAqua)
     }
 
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool {
+        true
+    }
+
+    override var canBecomeMain: Bool {
+        false
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-           [36, 76, 53].contains(event.keyCode), keys(event.keyCode) { return }
+           [36, 76, 53].contains(event.keyCode), keys(event.keyCode)
+        {
+            return
+        }
         super.sendEvent(event)
     }
 }
@@ -286,7 +322,9 @@ final class AlertPanel: NSPanel {
     }
 
     /// The sheet, if it's on the window now; for tests and the key monitor.
-    var onWindow: Bool { cover?.superview != nil }
+    var onWindow: Bool {
+        cover?.superview != nil
+    }
 
     func show(_ request: AlertRequest?) {
         guard request !== shown else { return }
@@ -294,7 +332,7 @@ final class AlertPanel: NSPanel {
         shown = request
         guard let request else { return close() }
         let view = AlertSheet(request: request) { [weak model] in model?.answerAlert($0) }
-        let host = self.host ?? NSHostingView(rootView: view)
+        let host = host ?? NSHostingView(rootView: view)
         host.rootView = view
         self.host = host
         let size = host.fittingSize
@@ -305,13 +343,13 @@ final class AlertPanel: NSPanel {
             showAlone(host: host, size: size)
         }
         NSAccessibility.post(element: host, notification: .layoutChanged)
-        let words = [request.alert.title, request.alert.detail].compactMap { $0 }.joined(separator: ". ")
+        let words = [request.alert.title, request.alert.detail].compactMap(\.self).joined(separator: ". ")
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: "Alert. " + words, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     private func showOnWindow(_ window: NSWindow, host: NSHostingView<AlertSheet>, size: NSSize, sliding: Bool) {
-        let cover = self.cover ?? {
+        let cover = cover ?? {
             let cover = AlertCover(frame: root.bounds)
             cover.autoresizingMask = [.width, .height]
             // The sheet slides out from under the title band, not over it.
@@ -327,13 +365,17 @@ final class AlertPanel: NSPanel {
             returnFocus = window.firstResponder
             // Asked from another window (Settings' Remove All App Data):
             // this one takes the keys, so Return and Esc answer the sheet.
-            if !window.isKeyWindow { takeKeys(window) }
+            if !window.isKeyWindow {
+                takeKeys(window)
+            }
         }
         // The cover is the columns' container, which starts under the title band.
         let below = cover.bounds
         cover.dim.frame = below
         cover.dim.autoresizingMask = [.width, .height]
-        if host.superview !== cover { cover.addSubview(host) }
+        if host.superview !== cover {
+            cover.addSubview(host)
+        }
         host.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         let frame = NSRect(x: ((cover.bounds.width - size.width) / 2).rounded(), y: below.maxY - size.height,
                            width: size.width, height: size.height)
@@ -354,11 +396,13 @@ final class AlertPanel: NSPanel {
     }
 
     private func showAlone(host: NSHostingView<AlertSheet>, size: NSSize) {
-        let panel = self.panel ?? {
+        let panel = panel ?? {
             let panel = AlertPanel()
             panel.keys = { [weak model] key in
                 guard let model else { return false }
-                if key == 53 { return model.dismissAlert() }
+                if key == 53 {
+                    return model.dismissAlert()
+                }
                 model.confirmAlert()
                 return true
             }
@@ -370,7 +414,9 @@ final class AlertPanel: NSPanel {
         host.alphaValue = 1
         panel.contentView = host
         panel.setContentSize(size)
-        if !panel.isVisible { panel.center() }
+        if !panel.isVisible {
+            panel.center()
+        }
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
     }
@@ -385,7 +431,11 @@ final class AlertPanel: NSPanel {
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.15
-            if still { host.animator().alphaValue = 0 } else { host.animator().frame = host.frame.offsetBy(dx: 0, dy: host.frame.height) }
+            if still {
+                host.animator().alphaValue = 0
+            } else {
+                host.animator().frame = host.frame.offsetBy(dx: 0, dy: host.frame.height)
+            }
             cover.dim.animator().alphaValue = 0
         }) { [weak self] in
             MainActor.assumeIsolated {

@@ -43,7 +43,8 @@ unsafe impl GlobalAlloc for Counting {
 }
 #[global_allocator]
 static ALLOC: Counting = Counting;
-fn decode(bytes: &[u8], mode: &str) -> (ImageBuf, (u32, u32), bool, Option<(f64, f64)>) {
+type DecodeResult = (ImageBuf, (u32, u32), bool, Option<(f64, f64)>);
+fn decode(bytes: &[u8], mode: &str) -> DecodeResult {
     if mode == "legacy" {
         let (full, rotation) = load_raw_bytes_unoriented(bytes, Default::default()).unwrap();
         let size = (full.width, full.height);

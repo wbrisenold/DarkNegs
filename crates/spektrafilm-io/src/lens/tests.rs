@@ -118,7 +118,7 @@ fn warps_keep_a_flat_field_flat_and_fill_the_frame() {
     let p = dng_profile(&opcode_list(&[(1, warp_body(&planes, (0.5, 0.5)))]));
     let mut img = constant(64, 48, [0.2, 1.5, -0.1]);
     apply(&mut img, &p, None);
-    for px in img.data.chunks_exact(3) {
+    for px in img.data.as_chunks::<3>().0 {
         for (v, want) in px.iter().zip([0.2, 1.5, -0.1]) {
             assert!((to_f32(*v) - want).abs() < 1e-5, "{v} vs {want}");
         }

@@ -15,7 +15,10 @@ final class EditedThumbnailStore: @unchecked Sendable {
     static let limit = 1024 * 1024 * 1024
     /// The app's; under XCTest a temporary folder, never the user's Caches.
     static let shared = NSClassFromString("XCTestCase") != nil
-        ? EditedThumbnailStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("negs-thumbnails-\(UUID().uuidString)", isDirectory: true))
+        ? EditedThumbnailStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+            "negs-thumbnails-\(UUID().uuidString)",
+            isDirectory: true
+        ))
         : EditedThumbnailStore()
 
     /// Each photograph's last develop, screen-sized (`renderLongSide`) and
@@ -24,9 +27,17 @@ final class EditedThumbnailStore: @unchecked Sendable {
     /// as the thumbnails are. From ctruett's fork, which keeps every settled
     /// render; ours are JPEGs, as a full frame is ~100 MB.
     static let renders = NSClassFromString("XCTestCase") != nil
-        ? EditedThumbnailStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("negs-renders-\(UUID().uuidString)", isDirectory: true),
-                               limit: 2 * 1024 * 1024 * 1024)
-        : EditedThumbnailStore(directory: AppDataLocations.cachesDirectory.appendingPathComponent("Renders", isDirectory: true), limit: 2 * 1024 * 1024 * 1024)
+        ? EditedThumbnailStore(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                "negs-renders-\(UUID().uuidString)",
+                isDirectory: true
+            ),
+            limit: 2 * 1024 * 1024 * 1024
+        )
+        : EditedThumbnailStore(
+            directory: AppDataLocations.cachesDirectory.appendingPathComponent("Renders", isDirectory: true),
+            limit: 2 * 1024 * 1024 * 1024
+        )
     static let renderLongSide = 2560
 
     let directory: URL
@@ -36,7 +47,10 @@ final class EditedThumbnailStore: @unchecked Sendable {
     private var engine: String?
     private var writes = 0
 
-    init(directory: URL = AppDataLocations.cachesDirectory.appendingPathComponent("Thumbnails", isDirectory: true), limit: Int = EditedThumbnailStore.limit) {
+    init(
+        directory: URL = AppDataLocations.cachesDirectory.appendingPathComponent("Thumbnails", isDirectory: true),
+        limit: Int = EditedThumbnailStore.limit
+    ) {
         self.directory = directory
         self.limit = limit
     }
@@ -58,9 +72,10 @@ final class EditedThumbnailStore: @unchecked Sendable {
         }
         do {
             var files = try [stamp(paths.helper)]
-            guard let items = FileManager.default.enumerator(at: paths.data, includingPropertiesForKeys: [.isRegularFileKey]) else { return nil }
+            guard let items = FileManager.default.enumerator(at: paths.data, includingPropertiesForKeys: [.isRegularFileKey])
+            else { return nil }
             for case let url as URL in items where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
-                files.append(try stamp(url))
+                try files.append(stamp(url))
             }
             return digest(Data(files.sorted().joined(separator: "\n").utf8))
         } catch { return nil }
@@ -75,7 +90,9 @@ final class EditedThumbnailStore: @unchecked Sendable {
     func key(for file: PhotoFile, look: String) -> String? {
         guard let engine = engineStamp, let modified = file.modified else { return nil }
         let photo = file.url.photoFile.standardizedFileURL.path
-        return Self.digest(Data("1|\(photo)|\(file.size ?? -1)|\(modified.timeIntervalSince1970)|\(file.url.variantID ?? "")|\(look)|\(engine)".utf8))
+        return Self
+            .digest(Data("1|\(photo)|\(file.size ?? -1)|\(modified.timeIntervalSince1970)|\(file.url.variantID ?? "")|\(look)|\(engine)"
+                    .utf8))
     }
 
     /// The name of `item`'s thumbnail with stored edits `look` under any
@@ -85,7 +102,8 @@ final class EditedThumbnailStore: @unchecked Sendable {
     func looseKey(for file: PhotoFile, look: String) -> String? {
         guard let modified = file.modified else { return nil }
         let photo = file.url.photoFile.standardizedFileURL.path
-        return Self.digest(Data("loose|1|\(photo)|\(file.size ?? -1)|\(modified.timeIntervalSince1970)|\(file.url.variantID ?? "")|\(look)".utf8))
+        return Self
+            .digest(Data("loose|1|\(photo)|\(file.size ?? -1)|\(modified.timeIntervalSince1970)|\(file.url.variantID ?? "")|\(look)".utf8))
     }
 
     /// The last thumbnail saved for `file` and `look`, made by another engine;
@@ -97,10 +115,17 @@ final class EditedThumbnailStore: @unchecked Sendable {
         return contains(key) ? key : nil
     }
 
-    func url(for key: String) -> URL { directory.appendingPathComponent(key + ".jpg") }
-    private func link(_ loose: String) -> URL { directory.appendingPathComponent(loose + ".latest") }
+    func url(for key: String) -> URL {
+        directory.appendingPathComponent(key + ".jpg")
+    }
 
-    func contains(_ key: String) -> Bool { FileManager.default.fileExists(atPath: url(for: key).path) }
+    private func link(_ loose: String) -> URL {
+        directory.appendingPathComponent(loose + ".latest")
+    }
+
+    func contains(_ key: String) -> Bool {
+        FileManager.default.fileExists(atPath: url(for: key).path)
+    }
 
     /// The thumbnail at most `maxPixels` on its long side; nil if there's none.
     func image(_ key: String, maxPixels: Int) -> CGImage? {
@@ -115,7 +140,7 @@ final class EditedThumbnailStore: @unchecked Sendable {
               ] as CFDictionary) else { return nil }
         // Recently used: the last to be removed. At most once a day.
         let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        if let modified, modified.timeIntervalSinceNow < -86_400 {
+        if let modified, modified.timeIntervalSinceNow < -86400 {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         }
         return image
@@ -127,15 +152,22 @@ final class EditedThumbnailStore: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: file.path),
               let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let description = (properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifUserComment] as? String,
+              let description =
+              (properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifUserComment] as? String,
               let photoSize = Self.photoSize(description),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         return (image, photoSize)
     }
 
     /// "negs-photo-size 6048x4024", the layout size a kept develop is shown at.
-    static func photoSizeDescription(_ size: CGSize) -> String { "negs-photo-size \(Int(size.width.rounded()))x\(Int(size.height.rounded()))" }
+    static func photoSizeDescription(_ size: CGSize)
+        -> String
+    {
+        "negs-photo-size \(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
+    }
+
     static func photoSize(_ description: String) -> CGSize? {
         guard description.hasPrefix("negs-photo-size ") else { return nil }
         let numbers = description.dropFirst("negs-photo-size ".count).split(separator: "x").compactMap { Int($0) }
@@ -154,7 +186,9 @@ final class EditedThumbnailStore: @unchecked Sendable {
         }
         var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.85]
         // In the EXIF user comment: a JPEG drops a TIFF description.
-        if let photoSize { properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: Self.photoSizeDescription(photoSize)] }
+        if let photoSize {
+            properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: Self.photoSizeDescription(photoSize)]
+        }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination), rename(temporary.path, file.path) == 0 else {
             try? FileManager.default.removeItem(at: temporary)
@@ -163,12 +197,15 @@ final class EditedThumbnailStore: @unchecked Sendable {
         if let loose {
             let temporary = directory.appendingPathComponent(".\(loose)-\(UUID().uuidString).latest")
             if (try? FileManager.default.createSymbolicLink(atPath: temporary.path, withDestinationPath: file.lastPathComponent)) == nil
-                || rename(temporary.path, link(loose).path) != 0 {
+                || rename(temporary.path, link(loose).path) != 0
+            {
                 try? FileManager.default.removeItem(at: temporary)
             }
         }
         let count = lock.withLock { writes += 1; return writes }
-        if count % 200 == 0 { prune() }
+        if count % 200 == 0 {
+            prune()
+        }
     }
 
     /// Removes the least recently used thumbnails while there are more than
@@ -184,31 +221,46 @@ final class EditedThumbnailStore: @unchecked Sendable {
             total -= entry.size
         }
         // Links to what's gone.
-        for link in links() where !FileManager.default.fileExists(atPath: link.path) { try? FileManager.default.removeItem(at: link) }
+        for link in links() where !FileManager.default.fileExists(atPath: link.path) {
+            try? FileManager.default.removeItem(at: link)
+        }
     }
 
     /// The bytes the thumbnails take.
-    func size() -> Int { entries().reduce(0) { $0 + $1.size } }
+    func size() -> Int {
+        entries().reduce(0) { $0 + $1.size }
+    }
 
     /// Removes every thumbnail. One being written (a hidden temporary file)
     /// is kept, so its save still succeeds.
     func removeAll() {
-        for entry in entries() { try? FileManager.default.removeItem(at: entry.url) }
-        for link in links() { try? FileManager.default.removeItem(at: link) }
+        for entry in entries() {
+            try? FileManager.default.removeItem(at: entry.url)
+        }
+        for link in links() {
+            try? FileManager.default.removeItem(at: link)
+        }
     }
 
     private func entries() -> [(url: URL, size: Int, date: Date)] {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return [] }
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
         return files.compactMap { file in
-            guard file.pathExtension == "jpg" else { return nil }
-            guard let values = try? file.resourceValues(forKeys: Set(keys)) else { return nil }
+            guard file.pathExtension == "jpg", let values = try? file.resourceValues(forKeys: Set(keys)) else { return nil }
             return (file, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
         }
     }
 
     private func links() -> [URL] {
-        let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        let files = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
         return (files ?? []).filter { $0.pathExtension == "latest" }
     }
 }
@@ -221,7 +273,8 @@ enum ThumbnailComposer {
     /// `space`.
     @MainActor static func compose(_ image: CGImage, size: CGSize, crop: CropSettings, cut: Bool, rotation: Int, border: BorderSettings?,
                                    texture: CGImage?, strip: FilmStrip?, longSide: CGFloat = EditedThumbnailStore.longSide,
-                                   space: CGColorSpace) -> CGImage? {
+                                   space: CGColorSpace) -> CGImage?
+    {
         let cropped = crop.size(of: size)
         guard cropped.width > 0, cropped.height > 0 else { return nil }
         let shown = rotation % 2 != 0 ? CGSize(width: cropped.height, height: cropped.width) : cropped
@@ -233,7 +286,8 @@ enum ThumbnailComposer {
         let scale = longSide / max(document.width, document.height)
         let (width, height) = (max(1, Int((document.width * scale).rounded())), max(1, Int((document.height * scale).rounded())))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let host = CALayer(), clip = CALayer(), photo = CALayer()
@@ -264,11 +318,21 @@ enum ThumbnailComposer {
         let (w, h) = (max(1, Int((Double(width) * scale).rounded())), max(1, Int((Double(height) * scale).rounded())))
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-              let destination = context.data else { return nil }
+            let destination = context.data else { return nil }
         surface.lock(options: .readOnly, seed: nil)
         defer { surface.unlock(options: .readOnly, seed: nil) }
-        var source = vImage_Buffer(data: surface.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: surface.bytesPerRow)
-        var target = vImage_Buffer(data: destination, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: context.bytesPerRow)
+        var source = vImage_Buffer(
+            data: surface.baseAddress,
+            height: vImagePixelCount(height),
+            width: vImagePixelCount(width),
+            rowBytes: surface.bytesPerRow
+        )
+        var target = vImage_Buffer(
+            data: destination,
+            height: vImagePixelCount(h),
+            width: vImagePixelCount(w),
+            rowBytes: context.bytesPerRow
+        )
         guard vImageScale_ARGB8888(&source, &target, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError else { return nil }
         return context.makeImage()
     }
@@ -283,6 +347,11 @@ struct EditedThumbnail: Hashable, Sendable {
     let stamp: String
     let store: EditedThumbnailStore
 
-    static func == (a: Self, b: Self) -> Bool { a.look == b.look && a.version == b.version && a.stamp == b.stamp && a.store === b.store }
-    func hash(into hasher: inout Hasher) { hasher.combine(look); hasher.combine(version) }
+    static func == (a: Self, b: Self) -> Bool {
+        a.look == b.look && a.version == b.version && a.stamp == b.stamp && a.store === b.store
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(look); hasher.combine(version)
+    }
 }

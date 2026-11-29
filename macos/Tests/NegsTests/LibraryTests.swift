@@ -1,8 +1,9 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
-private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
 private let data = root.appendingPathComponent("data")
 
 private func folder() throws -> URL {
@@ -11,7 +12,9 @@ private func folder() throws -> URL {
     return url
 }
 
-private func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+private func json(_ text: String) throws -> JSONValue {
+    try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+}
 
 private func write(_ text: String, sidecarOf photo: URL) throws {
     try Data(text.utf8).write(to: PhotoSidecar.url(for: photo))
@@ -24,10 +27,17 @@ final class LibraryFormatTests: XCTestCase {
     }
 
     func testRatingsAndFlagsChangeOnlyTheirOwnFields() throws {
-        let file = try json(#"{"negs": 1, "defaultsVersion": 1, "app": "old", "future": {"x": 1}, "variants": [{"id": "v1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "newer": true}, "tags": ["a"]}]}"#)
+        let file =
+            try json(
+                #"{"negs": 1, "defaultsVersion": 1, "app": "old", "future": {"x": 1}, "variants": [{"id": "v1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "newer": true}, "tags": ["a"]}]}"#
+            )
         let rated = try XCTUnwrap(patch(rating: 3).applied(to: file))
         XCTAssertEqual(rated["variants"].array.first?["rating"], .number(3))
-        XCTAssertEqual(rated["variants"].array.first?["edits"], file["variants"].array.first?["edits"], "edits, unknown keys included, are untouched")
+        XCTAssertEqual(
+            rated["variants"].array.first?["edits"],
+            file["variants"].array.first?["edits"],
+            "edits, unknown keys included, are untouched"
+        )
         XCTAssertEqual(rated["variants"].array.first?["tags"], file["variants"].array.first?["tags"])
         XCTAssertEqual(rated["future"], file["future"])
         XCTAssertEqual(rated["app"], .string("test"))
@@ -57,12 +67,16 @@ final class LibraryFormatTests: XCTestCase {
     /// its edits, which don't depend on it.
     func testEditsAndRatingsMergeWithTheFileAsItIsNow() throws {
         let rated = try json(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "v1", "rating": 4, "flag": "pick"}]}"#)
-        let edits = SidecarPatch(variant: "v1", edits: try json(#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#),
-                                 known: [:], defaultsVersion: 1, app: "test")
+        let edits = try SidecarPatch(variant: "v1", edits: json(#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#),
+                                     known: [:], defaultsVersion: 1, app: "test")
         let both = try XCTUnwrap(edits.applied(to: rated))
         XCTAssertEqual(try PhotoSidecar(raw: both).summary, LibrarySummary(rating: 4, flag: .pick, edited: true))
         let removed = try XCTUnwrap(SidecarPatch(variant: "v1", edits: .some(nil), defaultsVersion: 1, app: "test").applied(to: both))
-        XCTAssertEqual(try PhotoSidecar(raw: removed).summary, LibrarySummary(rating: 4, flag: .pick, edited: false), "edits removed, the rating stays")
+        XCTAssertEqual(
+            try PhotoSidecar(raw: removed).summary,
+            LibrarySummary(rating: 4, flag: .pick, edited: false),
+            "edits removed, the rating stays"
+        )
     }
 
     func testANewPhotographsPatchesGoToTheFirstVariantAnotherAppMade() throws {
@@ -123,7 +137,12 @@ final class LibraryFormatTests: XCTestCase {
     }
 
     @MainActor func testRatingKeysAreIgnoredWhileTyping() {
-        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = EditorWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
         window.contentView?.addSubview(field)
         XCTAssertTrue(MainMenu.takesRatingKeys(window))
@@ -150,7 +169,9 @@ final class LibraryFormatTests: XCTestCase {
         func ordered(_ centre: Int) -> [String] {
             var result: [String] = []
             ThumbnailWorkOrder.visitIndicesOutward(count: 10, from: centre) { index in
-                if let item = byIndex[index] { result.append(item) }
+                if let item = byIndex[index] {
+                    result.append(item)
+                }
                 return false
             }
             return result
@@ -183,8 +204,8 @@ final class LibraryFormatTests: XCTestCase {
     }
 
     func testThumbnailCandidatesKeepVisibleFirstEligibilityAndStopAtFreeSlots() {
-        let eligible: Set<Int> = [1, 2, 3, 4]
-        let alreadyCached: Set<Int> = [3]
+        let eligible: Set = [1, 2, 3, 4]
+        let alreadyCached: Set = [3]
         var visited: [Int] = []
         var selected: [Int] = []
         let freeSlots = 2
@@ -192,7 +213,9 @@ final class LibraryFormatTests: XCTestCase {
         ThumbnailWorkOrder.visitCandidates(count: 8, visibleIndices: [3, 5], from: 4) { index in
             guard eligible.contains(index) else { return false }
             visited.append(index)
-            if !alreadyCached.contains(index) { selected.append(index) }
+            if !alreadyCached.contains(index) {
+                selected.append(index)
+            }
             return selected.count == freeSlots
         }
 
@@ -209,7 +232,9 @@ final class LibraryFormatTests: XCTestCase {
 
     private func waitUntil(_ message: String = "", _ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(20)
-        while !predicate() && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate(), message)
     }
 
@@ -222,9 +247,14 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = dir.appendingPathComponent("a.png"), b = dir.appendingPathComponent("b.png"), c = dir.appendingPathComponent("c.png")
-        for photo in [a, b, c] { try Data("x".utf8).write(to: photo) }
+        for photo in [a, b, c] {
+            try Data("x".utf8).write(to: photo)
+        }
         try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "1", "rating": 4, "flag": "pick"}]}"#, sidecarOf: a)
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "2", "flag": "reject", "edits": {"film": "kodak_gold_200"}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "2", "flag": "reject", "edits": {"film": "kodak_gold_200"}}]}"#,
+            sidecarOf: b
+        )
         try write(#"{"negs": 9}"#, sidecarOf: c)
         let library = try library()
         var changed: [URL] = []
@@ -240,9 +270,14 @@ final class LibraryFormatTests: XCTestCase {
         XCTAssertTrue(changed.isEmpty, "the first read is no change")
 
         // Another app rates b and clears a.
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "2", "rating": 2, "flag": "reject", "edits": {"film": "kodak_gold_200"}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "2", "rating": 2, "flag": "reject", "edits": {"film": "kodak_gold_200"}}]}"#,
+            sidecarOf: b
+        )
         try FileManager.default.removeItem(at: PhotoSidecar.url(for: a))
-        try await waitUntil("the watcher sees sidecar writes") { library.summary(for: b).rating == 2 && library.summary(for: a) == LibrarySummary() }
+        try await waitUntil("the watcher sees sidecar writes") {
+            library.summary(for: b).rating == 2 && library.summary(for: a) == LibrarySummary()
+        }
         XCTAssertEqual(Set(changed), [a, b])
 
         // Listing again on request (window became key) reads nothing unchanged.
@@ -256,7 +291,9 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let photos = ["a.png", "b.png", "c.png"].map { dir.appendingPathComponent($0) }
-        for photo in photos { try Data("x".utf8).write(to: photo) }
+        for photo in photos {
+            try Data("x".utf8).write(to: photo)
+        }
         try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "1", "flag": "pick"}]}"#, sidecarOf: photos[1])
         let library = try library()
         library.filter = FolderLibraryFilter(flags: [.pick])
@@ -296,9 +333,21 @@ final class LibraryFormatTests: XCTestCase {
     }
 
     private func fixture(in dir: URL, _ name: String) throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for i in 0..<(96 * 64 * 3) { bitmap.bitmapData![i] = UInt8(i % 251) }
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
+        for i in 0 ..< (96 * 64 * 3) {
+            bitmap.bitmapData![i] = UInt8(i % 251)
+        }
         let url = dir.appendingPathComponent(name)
         try bitmap.representation(using: .png, properties: [:])!.write(to: url)
         return url
@@ -306,15 +355,22 @@ final class LibraryFormatTests: XCTestCase {
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate() && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate())
     }
 
     private func model(store: SidecarStore) async throws -> EditorModel {
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let defaults = UserDefaults.standard
-        let saved = ["autoPlaceNewImages", "sidecars", "advanceAfterRating", FolderLibraryFilter.defaultsKey].map { ($0, defaults.object(forKey: $0)) }
-        addTeardownBlock { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        let saved = ["autoPlaceNewImages", "sidecars", "advanceAfterRating", FolderLibraryFilter.defaultsKey].map { (
+            $0,
+            defaults.object(forKey: $0)
+        ) }
+        addTeardownBlock { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         defaults.set(false, forKey: "autoPlaceNewImages")
         defaults.set(true, forKey: "sidecars")
         defaults.removeObject(forKey: "advanceAfterRating")
@@ -398,7 +454,10 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let photo = try fixture(in: dir, "photo.png")
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#, sidecarOf: photo)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#,
+            sidecarOf: photo
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
@@ -411,14 +470,20 @@ final class LibraryFormatTests: XCTestCase {
         XCTAssertEqual(model.value("prep.lift"), .number(6))
         XCTAssertTrue(undo.canUndo)
 
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "rating": 1, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 12}}}}]}"#, sidecarOf: photo)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "rating": 1, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 12}}}}]}"#,
+            sidecarOf: photo
+        )
         model.sidecarChangedOnDisk(photo)
         XCTAssertEqual(model.value("prep.lift"), .number(12), "no unsaved edits: the newer file wins")
         XCTAssertFalse(undo.canUndo, "its history is of edits that are gone")
 
         // Unsaved edits win, and are written over the newer file.
         undo.beginUndoGrouping(); model.set("prep.lift", .number(20)); undo.endUndoGrouping()
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "rating": 3, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 30}}}}]}"#, sidecarOf: photo)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "rating": 3, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 30}}}}]}"#,
+            sidecarOf: photo
+        )
         model.sidecarChangedOnDisk(photo)
         XCTAssertEqual(model.value("prep.lift"), .number(20))
         await model.flushSidecars()
@@ -463,7 +528,9 @@ final class LibraryFormatTests: XCTestCase {
         var photos: [URL] = []
         for name in ["a", "b", "c", "d", "e"] {
             let photo = try fixture(in: dir, name + ".png")
-            if name != "c" { try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "1", "flag": "pick"}]}"#, sidecarOf: photo) }
+            if name != "c" {
+                try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "1", "flag": "pick"}]}"#, sidecarOf: photo)
+            }
             photos.append(photo)
         }
         let (a, b, c, d, e) = (photos[0], photos[1], photos[2], photos[3], photos[4])
@@ -526,14 +593,18 @@ final class LibraryFormatTests: XCTestCase {
         var photos: [URL] = []
         for name in ["a", "b", "c"] {
             let photo = try fixture(in: dir, name + ".png")
-            if name != "c" { try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "1", "flag": "pick"}]}"#, sidecarOf: photo) }
+            if name != "c" {
+                try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "1", "flag": "pick"}]}"#, sidecarOf: photo)
+            }
             photos.append(photo)
         }
         let (a, b) = (photos[0], photos[1])
         let store = SidecarStore()
         let model = try await model(store: store)
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
-        func step(_ body: () -> Void) { undo.beginUndoGrouping(); body(); undo.endUndoGrouping() }
+        func step(_ body: () -> Void) {
+            undo.beginUndoGrouping(); body(); undo.endUndoGrouping()
+        }
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
@@ -678,7 +749,7 @@ final class LibraryFormatTests: XCTestCase {
         // Arrows: two to a row here (as the sheet lays them out); up and
         // down land on the nearest across, onto a short row too.
         model.gridLayout = SheetLayout(ratios: [1.5, 1.5, 1.5], width: 2 * 1.5 * 176 + SheetLayout.gap + 2 * SheetLayout.side, target: 176)
-        XCTAssertEqual(model.gridLayout?.rows.map(\.range), [0..<2, 2..<3])
+        XCTAssertEqual(model.gridLayout?.rows.map(\.range), [0 ..< 2, 2 ..< 3])
         model.click(a)
         model.moveRow(by: 1, extending: false)
         XCTAssertEqual(model.selection.current, c)
@@ -730,15 +801,22 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png")
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 2, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 2, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#,
+            sidecarOf: b
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         let strip = UserDefaults.standard.object(forKey: "filmstripVisible")
         addTeardownBlock { UserDefaults.standard.set(strip, forKey: "filmstripVisible") }
         model.filmstripVisible = true
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
-        func step(_ body: () -> Void) { undo.beginUndoGrouping(); body(); undo.endUndoGrouping() }
-        func variants(_ photo: URL) throws -> [PhotoSidecar.Variant] { try store.read(photo: photo)?.variants ?? [] }
+        func step(_ body: () -> Void) {
+            undo.beginUndoGrouping(); body(); undo.endUndoGrouping()
+        }
+        func variants(_ photo: URL) throws -> [PhotoSidecar.Variant] {
+            try store.read(photo: photo)?.variants ?? []
+        }
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
@@ -831,18 +909,33 @@ final class LibraryFormatTests: XCTestCase {
     func testPastingAnUneditedPhotographsEditsLeavesNoEdits() async throws {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png"), d = try fixture(in: dir, "d.png")
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 2, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#, sidecarOf: b)
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "crop": {"angle": 2.5}}}]}"#, sidecarOf: d)
+        let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png"), d = try fixture(
+            in: dir,
+            "d.png"
+        )
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 2, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#,
+            sidecarOf: b
+        )
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "crop": {"angle": 2.5}}}]}"#,
+            sidecarOf: d
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         let strip = UserDefaults.standard.object(forKey: "filmstripVisible")
         addTeardownBlock { UserDefaults.standard.set(strip, forKey: "filmstripVisible") }
         model.filmstripVisible = true
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
-        func step(_ body: () -> Void) { undo.beginUndoGrouping(); body(); undo.endUndoGrouping() }
-        func edits(_ photo: URL) throws -> JSONValue? { try store.read(photo: photo)?.variants.first?.edits }
-        func exists(_ photo: URL) -> Bool { FileManager.default.fileExists(atPath: PhotoSidecar.url(for: photo).path) }
+        func step(_ body: () -> Void) {
+            undo.beginUndoGrouping(); body(); undo.endUndoGrouping()
+        }
+        func edits(_ photo: URL) throws -> JSONValue? {
+            try store.read(photo: photo)?.variants.first?.edits
+        }
+        func exists(_ photo: URL) -> Bool {
+            FileManager.default.fileExists(atPath: PhotoSidecar.url(for: photo).path)
+        }
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
@@ -899,11 +992,16 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png")
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "brightnessMatch": {"ev": 0.7, "highlightLimited": true}}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "brightnessMatch": {"ev": 0.7, "highlightLimited": true}}}]}"#,
+            sidecarOf: b
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         model.autoPlaceNewImages = true
-        func edits(_ photo: URL) throws -> JSONValue? { try store.read(photo: photo)?.variants.first?.edits }
+        func edits(_ photo: URL) throws -> JSONValue? {
+            try store.read(photo: photo)?.variants.first?.edits
+        }
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
@@ -958,13 +1056,19 @@ final class LibraryFormatTests: XCTestCase {
         window.setFrameAutosaveName("")
         // After the controller, which gives the model the window's.
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
-        func step(_ body: () -> Void) { undo.beginUndoGrouping(); body(); undo.endUndoGrouping() }
-        func lift(_ photo: URL) throws -> JSONValue? { try store.read(photo: photo)?.variants.first?.edits?["params.prep.lift"] }
+        func step(_ body: () -> Void) {
+            undo.beginUndoGrouping(); body(); undo.endUndoGrouping()
+        }
+        func lift(_ photo: URL) throws -> JSONValue? {
+            try store.read(photo: photo)?.variants.first?.edits?["params.prep.lift"]
+        }
         let copy = #selector(NSText.copy(_:)), paste = #selector(NSText.paste(_:))
-        /// Who the menu's Copy or Paste goes to: the first responder that has it.
+        // Who the menu's Copy or Paste goes to: the first responder that has it.
         func target(_ action: Selector) -> NSResponder? {
             var responder = window.firstResponder
-            while let next = responder, !next.responds(to: action) { responder = next.nextResponder }
+            while let next = responder, !next.responds(to: action) {
+                responder = next.nextResponder
+            }
             return responder
         }
 
@@ -1011,9 +1115,15 @@ final class LibraryFormatTests: XCTestCase {
     func testDeleteMovesToTheTrashAndUndoPutsItBack() async throws {
         let dir = try folder(), bin = try folder()
         defer { try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: bin) }
-        let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png"), d = try fixture(in: dir, "d.png")
+        let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png"), d = try fixture(
+            in: dir,
+            "d.png"
+        )
         try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 3}, {"id": "b2", "rating": 1}]}"#, sidecarOf: b)
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "c1", "flag": "reject"}, {"id": "c2", "rating": 2}]}"#, sidecarOf: c)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "c1", "flag": "reject"}, {"id": "c2", "rating": 2}]}"#,
+            sidecarOf: c
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         // Never the user's own Trash.
@@ -1023,9 +1133,15 @@ final class LibraryFormatTests: XCTestCase {
             return landed
         }, remove: { try FileManager.default.removeItem(at: $0) })
         let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
-        func step(_ body: () -> Void) { undo.beginUndoGrouping(); body(); undo.endUndoGrouping() }
-        func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
-        func variants(_ photo: URL) throws -> [PhotoSidecar.Variant] { try store.read(photo: photo)?.variants ?? [] }
+        func step(_ body: () -> Void) {
+            undo.beginUndoGrouping(); body(); undo.endUndoGrouping()
+        }
+        func exists(_ url: URL) -> Bool {
+            FileManager.default.fileExists(atPath: url.path)
+        }
+        func variants(_ photo: URL) throws -> [PhotoSidecar.Variant] {
+            try store.read(photo: photo)?.variants ?? []
+        }
         model.open(b)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
@@ -1038,7 +1154,8 @@ final class LibraryFormatTests: XCTestCase {
         step { model.delete(plan) }
         XCTAssertEqual(model.source, c)
         XCTAssertEqual(model.library.items.map(\.name), ["a.png", "c.png", "c.png (2)", "d.png"], "gone at once")
-        try await waitUntil { !exists(b) && exists(bin.appendingPathComponent("b.png")) && exists(bin.appendingPathComponent("b.png.negs")) }
+        try await waitUntil { !exists(b) && exists(bin.appendingPathComponent("b.png")) && exists(bin.appendingPathComponent("b.png.negs"))
+        }
         XCTAssertEqual(undo.undoActionName, "Move to Trash")
 
         undo.undo()
@@ -1089,14 +1206,20 @@ final class LibraryFormatTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: thumbnails) }
         let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png")
         // b as a paste leaves it: the match on, not solved for these edits.
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "brightnessMatch": {"highlightLimited": false}}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "brightnessMatch": {"highlightLimited": false}}}]}"#,
+            sidecarOf: b
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         let edited = EditedThumbnailStore(directory: thumbnails)
         model.editedThumbnails = edited
-        func file(_ url: URL) -> PhotoFile? { model.library.items.first { $0.url == url } }
+        func file(_ url: URL) -> PhotoFile? {
+            model.library.items.first { $0.url == url }
+        }
         func made(_ url: URL) -> Bool {
-            guard let file = file(url), let look = model.library.looks[url], let key = edited.key(for: file, look: look) else { return false }
+            guard let file = file(url), let look = model.library.looks[url],
+                  let key = edited.key(for: file, look: look) else { return false }
             return edited.contains(key)
         }
         model.open(a)
@@ -1135,13 +1258,19 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder(), thumbnails = try folder()
         defer { try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: thumbnails) }
         let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png")
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#,
+            sidecarOf: b
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         model.autoPlaceNewImages = true
         let edited = EditedThumbnailStore(directory: thumbnails)
         model.editedThumbnails = edited
-        model.renderArchive = EditedThumbnailStore(directory: thumbnails.appendingPathComponent("renders", isDirectory: true), limit: 1 << 30)
+        model.renderArchive = EditedThumbnailStore(
+            directory: thumbnails.appendingPathComponent("renders", isDirectory: true),
+            limit: 1 << 30
+        )
         func made(_ url: URL) -> Bool {
             guard let file = model.library.items.first(where: { $0.url == url }), let look = model.thumbnailLook(for: url),
                   let key = edited.key(for: file, look: look) else { return false }
@@ -1150,7 +1279,9 @@ final class LibraryFormatTests: XCTestCase {
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
-        try await waitUntil { model.library.summariesLoaded && model.library.files.count == 3 && model.previewCurrent && !model.brightnessMatchPending }
+        try await waitUntil {
+            model.library.summariesLoaded && model.library.files.count == 3 && model.previewCurrent && !model.brightnessMatchPending
+        }
         let unedited = try XCTUnwrap(model.uneditedLook)
         XCTAssertNil(model.library.looks[c])
         XCTAssertEqual(model.thumbnailLook(for: c), unedited)
@@ -1161,7 +1292,10 @@ final class LibraryFormatTests: XCTestCase {
 
         try await waitUntil { made(b) && made(c) }
         XCTAssertNotNil(model.editedThumbnail(for: c))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: PhotoSidecar.url(for: c).path), "nothing written beside an unedited photograph")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: PhotoSidecar.url(for: c).path),
+            "nothing written beside an unedited photograph"
+        )
         let bVersion = model.thumbnailVersions[b]
 
         // Opening c, its developed thumbnail stands in for the camera's
@@ -1216,7 +1350,10 @@ final class LibraryFormatTests: XCTestCase {
         model.lowPowerMode = true
         let edited = EditedThumbnailStore(directory: thumbnails)
         model.editedThumbnails = edited
-        model.renderArchive = EditedThumbnailStore(directory: thumbnails.appendingPathComponent("renders", isDirectory: true), limit: 1 << 30)
+        model.renderArchive = EditedThumbnailStore(
+            directory: thumbnails.appendingPathComponent("renders", isDirectory: true),
+            limit: 1 << 30
+        )
         func made(_ url: URL) -> Bool {
             guard let file = model.library.items.first(where: { $0.url == url }), let look = model.thumbnailLook(for: url),
                   let key = edited.key(for: file, look: look) else { return false }
@@ -1225,7 +1362,9 @@ final class LibraryFormatTests: XCTestCase {
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
-        try await waitUntil { model.library.summariesLoaded && model.library.files.count == 3 && model.previewCurrent && !model.brightnessMatchPending }
+        try await waitUntil {
+            model.library.summariesLoaded && model.library.files.count == 3 && model.previewCurrent && !model.brightnessMatchPending
+        }
         let fileB = try XCTUnwrap(model.library.items.first { $0.url == b })
         model.thumbnailShown(fileB, true)
         try await waitUntil { made(b) }
@@ -1253,12 +1392,14 @@ final class LibraryFormatTests: XCTestCase {
         let whole = try XCTUnwrap(model.state.brightnessMatch?.ev)
         let engine = try EngineClient(paths: paths, quality: .utility)
         defer { engine.stop() }
-        let buffer = engine.directory.appendingPathComponent("reduced.rgba"), reference = engine.directory.appendingPathComponent("reduced.png")
+        let buffer = engine.directory.appendingPathComponent("reduced.rgba"),
+            reference = engine.directory.appendingPathComponent("reduced.png")
         let request = model.matchSolveState(model.state)
         let (_, decoded) = try await engine.request([
             "command": .string("thumbnail"), "input": .string(raw.path), "source_generation": .number(1),
             "film": .string(request.film), "paper": .string(request.paper), "params": request.params,
-            "long_side": .number(Double(EditedThumbnailStore.longSide)), "preview_path": .string(buffer.path), "reduced_decode": .bool(true),
+            "long_side": .number(Double(EditedThumbnailStore.longSide)), "preview_path": .string(buffer.path),
+            "reduced_decode": .bool(true),
         ])
         XCTAssertEqual(decoded["reduced_decode"], .bool(true))
         let size = CGSize(width: decoded["source_width"].double, height: decoded["source_height"].double)
@@ -1270,10 +1411,15 @@ final class LibraryFormatTests: XCTestCase {
 
     func testBatchExportsEachPhotographWithItsOwnEdits() async throws {
         let dir = try folder(), out = try folder(), alone = try folder()
-        defer { for url in [dir, out, alone] { try? FileManager.default.removeItem(at: url) } }
+        defer { for url in [dir, out, alone] {
+            try? FileManager.default.removeItem(at: url)
+        } }
         let a = try fixture(in: dir, "a.png"), b = try fixture(in: dir, "b.png"), c = try fixture(in: dir, "c.png")
         // b edited and rated, its match on but not solved for these edits; c never edited.
-        try write(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 4, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "brightnessMatch": {"highlightLimited": false}}}]}"#, sidecarOf: b)
+        try write(
+            #"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "b1", "rating": 4, "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}, "brightnessMatch": {"highlightLimited": false}}}]}"#,
+            sidecarOf: b
+        )
         let store = SidecarStore()
         let model = try await model(store: store)
         let journal = FileManager.default.temporaryDirectory.appendingPathComponent("negs-batch-\(UUID().uuidString)/active-export.json")
@@ -1283,7 +1429,9 @@ final class LibraryFormatTests: XCTestCase {
         model.open(a)
         let watching = Task { await model.library.watch(dir) }
         defer { watching.cancel() }
-        try await waitUntil { model.library.summariesLoaded && model.library.files.count == 3 && model.previewCurrent && !model.brightnessMatchPending }
+        try await waitUntil {
+            model.library.summariesLoaded && model.library.files.count == 3 && model.previewCurrent && !model.brightnessMatchPending
+        }
         // a: another film than the default, and 3 stars.
         let film = try XCTUnwrap(model.films.first { $0.id != model.state.film && !$0.positive }?.id)
         model.chooseFilm(film)
@@ -1300,7 +1448,11 @@ final class LibraryFormatTests: XCTestCase {
         let run = try XCTUnwrap(started)
         let newFilm = model.newPhotoFilm
         XCTAssertNotEqual(newFilm, film)
-        XCTAssertEqual(run.items.map(\.fileName), ["a_\(film).png", "b_kodak_portra_400.png", "c_\(newFilm).png"], "c has the default film, not the open photograph's")
+        XCTAssertEqual(
+            run.items.map(\.fileName),
+            ["a_\(film).png", "b_kodak_portra_400.png", "c_\(newFilm).png"],
+            "c has the default film, not the open photograph's"
+        )
         XCTAssertEqual(run.items.map(\.needsMatch), [false, true, true])
         XCTAssertTrue(model.batchRunning)
         XCTAssertFalse(model.canExport, "one batch at a time")
@@ -1349,15 +1501,26 @@ final class LibraryFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         func item(_ name: String, _ status: BatchItem.Status) -> BatchItem {
-            var item = BatchItem(item: dir.appendingPathComponent(name), title: name, state: EditState(), needsMatch: false, storesMatch: false,
-                                 rating: nil, fileName: name, size: nil, look: nil)
+            var item = BatchItem(
+                item: dir.appendingPathComponent(name),
+                title: name,
+                state: EditState(),
+                needsMatch: false,
+                storesMatch: false,
+                rating: nil,
+                fileName: name,
+                size: nil,
+                look: nil
+            )
             item.status = status
             return item
         }
         func run(_ statuses: [BatchItem.Status]) throws -> BatchRun {
             let items = statuses.enumerated().map { item("IMG_\($0.offset).CR3", $0.element) }
-            return BatchRun(journal: BatchJournal(destination: dir, bookmark: try dir.bookmarkData(), options: BatchOptions(), items: items),
-                            journalURL: dir.appendingPathComponent("active-export.json"))
+            return try BatchRun(
+                journal: BatchJournal(destination: dir, bookmark: dir.bookmarkData(), options: BatchOptions(), items: items),
+                journalURL: dir.appendingPathComponent("active-export.json")
+            )
         }
         let mixed = try run([.done, .failed, .skipped, .waiting])
         XCTAssertEqual(mixed.ruleParts.exported, 0.25, accuracy: 1e-9)
@@ -1377,9 +1540,18 @@ final class LibraryFormatTests: XCTestCase {
         var state = EditState(params: .object(["prep": .object(["lift": .number(5)])]))
         state.brightnessMatch = BrightnessMatch()
         let photo = dir.appendingPathComponent("IMG.CR3")
-        let journal = BatchJournal(destination: dir, bookmark: try dir.bookmarkData(), options: BatchOptions(),
-                                   items: [BatchItem(item: photo.variant("v2"), title: "IMG.CR3 (2)", state: state, needsMatch: true, storesMatch: true,
-                                                     rating: -1, fileName: "IMG (2)_kodak_gold_200.jpeg", size: CGSize(width: 6000, height: 4000), look: "abc")])
+        let journal = try BatchJournal(destination: dir, bookmark: dir.bookmarkData(), options: BatchOptions(),
+                                       items: [BatchItem(
+                                           item: photo.variant("v2"),
+                                           title: "IMG.CR3 (2)",
+                                           state: state,
+                                           needsMatch: true,
+                                           storesMatch: true,
+                                           rating: -1,
+                                           fileName: "IMG (2)_kodak_gold_200.jpeg",
+                                           size: CGSize(width: 6000, height: 4000),
+                                           look: "abc"
+                                       )])
         try journal.write(to: url)
         XCTAssertEqual(BatchJournal.read(from: url), journal)
         XCTAssertEqual(journal.remaining, 1)
@@ -1387,5 +1559,4 @@ final class LibraryFormatTests: XCTestCase {
         BatchJournal.remove(at: url)
         XCTAssertNil(BatchJournal.read(from: url))
     }
-
 }

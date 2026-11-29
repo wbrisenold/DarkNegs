@@ -11,7 +11,8 @@ import AppKit
 
     init(split: NSSplitViewController, size: NSSize,
          onSelectWorkspace: @escaping (EditorWorkspace) -> Bool, onExport: @escaping (NSView) -> Void,
-         onShowAdjustments: @escaping () -> Void) {
+         onShowAdjustments: @escaping () -> Void)
+    {
         self.split = split
         super.init(nibName: nil, bundle: nil)
         band.onSelectWorkspace = onSelectWorkspace
@@ -26,7 +27,10 @@ import AppKit
         view.place()
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 }
 
 final class EditorFrameView: NSView {
@@ -41,18 +45,23 @@ final class EditorFrameView: NSView {
         layer?.backgroundColor = Theme.NS.bg.cgColor
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
-    // The band takes no clicks: they go to the window's title bar under
-    // it, which drags and zooms the window.
+    /// The band takes no clicks: they go to the window's title bar under
+    /// it, which drags and zooms the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self || hit === band ? nil : hit
     }
 
-    // Placed as the frame changes, not on the next layout pass, so the
-    // columns never have a moment at the wrong size.
-    override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
+    /// Placed as the frame changes, not on the next layout pass, so the
+    /// columns never have a moment at the wrong size.
+    override func resizeSubviews(withOldSize _: NSSize) {
+        place()
+    }
 
     func place() {
         let height = min(Theme.Size.titleBar, bounds.height)
@@ -74,22 +83,28 @@ final class TitleBand: NSView {
     var showsAdjustmentReopen = false {
         didSet { showAdjustmentsButton.isHidden = !showsStudioControls || !showsAdjustmentReopen; needsLayout = true }
     }
+
     var showingLibrary = false {
         didSet { synchronizeWorkspaceSelection() }
     }
+
     var exportEnabled = false {
         didSet { exportButton.isEnabled = exportEnabled }
     }
+
     var exportHelp = "Export the current photograph or selected photos" {
         didSet { exportButton.toolTip = exportHelp }
     }
+
     var exportTitle = "Export" {
         didSet {
             exportButton.title = exportTitle
-            exportButton.setAccessibilityLabel(exportTitle == "Progress" ? "View export progress and results" : "Export photograph or selection")
+            exportButton
+                .setAccessibilityLabel(exportTitle == "Progress" ? "View export progress and results" : "Export photograph or selection")
             needsLayout = true
         }
     }
+
     var showsStudioControls = true {
         didSet {
             workspaceSwitcher.isHidden = !showsStudioControls
@@ -98,6 +113,7 @@ final class TitleBand: NSView {
             needsLayout = true
         }
     }
+
     /// Between the zoom button and the name (`.lights`' 14 pt padding).
     static let gap: CGFloat = 14
     /// Where the name starts in full screen, with no traffic lights.
@@ -141,14 +157,22 @@ final class TitleBand: NSView {
         showAdjustmentsButton.imagePosition = .imageLeading
         showAdjustmentsButton.target = self
         showAdjustmentsButton.action = #selector(showAdjustments)
-        configureToolbarButton(showAdjustmentsButton, title: "Adjustments", symbol: "slider.horizontal.3", help: "Reopen the right editing sidebar")
+        configureToolbarButton(
+            showAdjustmentsButton,
+            title: "Adjustments",
+            symbol: "slider.horizontal.3",
+            help: "Reopen the right editing sidebar"
+        )
         showAdjustmentsButton.setAccessibilityLabel("Show Adjustments")
         showAdjustmentsButton.isHidden = true
         addSubview(showAdjustmentsButton)
         synchronizeWorkspaceSelection()
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
     var title: String {
         get { name.stringValue }
@@ -172,9 +196,18 @@ final class TitleBand: NSView {
         let transitionSucceeded = onSelectWorkspace?(requested) ?? false
         sender.selectedSegment = transitionSucceeded ? (requested == .library ? 0 : 1) : previousSelection
     }
-    @objc private func export(_ sender: NSButton) { onExport?(sender) }
-    @objc private func showAdjustments() { onShowAdjustments?() }
-    override var mouseDownCanMoveWindow: Bool { true }
+
+    @objc private func export(_ sender: NSButton) {
+        onExport?(sender)
+    }
+
+    @objc private func showAdjustments() {
+        onShowAdjustments?()
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        true
+    }
 
     private func configureToolbarButton(_ button: NSButton, title: String, symbol: String, help: String, selected: Bool = false) {
         button.title = title
@@ -211,7 +244,8 @@ final class TitleBand: NSView {
         // Level with the traffic lights, after the zoom button.
         var left = Self.fullScreenInset, middle = bounds.midY
         if let window, !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton),
-           let close = window.standardWindowButton(.closeButton), zoom.superview != nil {
+           let close = window.standardWindowButton(.closeButton), zoom.superview != nil
+        {
             left = convert(zoom.bounds, from: zoom).maxX + Self.gap
             middle = convert(close.bounds, from: close).midY
         }

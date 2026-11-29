@@ -43,7 +43,11 @@ enum FitDownscale {
     /// The tags of surfaces that hold 8-bit values with the sRGB curve, which
     /// the GPU decodes to linear light through an sRGB texture: the helper's
     /// sRGB and Rec. 2020 (sRGB transfer) previews and the Display P3 original.
-    static let sRGBCurveSpaces: Set<String> = [CGColorSpace.sRGB as String, CGColorSpace.displayP3 as String, CGColorSpace.itur_2020_sRGBGamma as String]
+    static let sRGBCurveSpaces: Set<String> = [
+        CGColorSpace.sRGB as String,
+        CGColorSpace.displayP3 as String,
+        CGColorSpace.itur_2020_sRGBGamma as String,
+    ]
 
     /// True if `surface` can be resampled in linear light.
     static func canResample(_ surface: IOSurface) -> Bool {
@@ -73,8 +77,8 @@ final class FitResampler: @unchecked Sendable {
         return (device, queue, MPSImageLanczosScale(device: device))
     }
 
-/// `source` resampled to `width` × `height`, tagged with its colour space,
-/// or nil if the accelerated and Core Image paths both fail. Calls `done` on the main queue.
+    /// `source` resampled to `width` × `height`, tagged with its colour space,
+    /// or nil if the accelerated and Core Image paths both fail. Calls `done` on the main queue.
     func resample(_ source: IOSurface, width: Int, height: Int, done: @escaping @MainActor @Sendable (IOSurface?) -> Void) {
         queue.async { [self] in
             let result = resampleNow(source, width: width, height: height)
@@ -91,20 +95,27 @@ final class FitResampler: @unchecked Sendable {
     /// Synchronous, on the caller's thread; for tests and measurements.
     func resampleNow(_ source: IOSurface, width: Int, height: Int) -> IOSurface? {
         lock.lock(); defer { lock.unlock() }
-        if pipeline == nil { pipeline = .some(makePipeline()) }
+        if pipeline == nil {
+            pipeline = .some(makePipeline())
+        }
         guard width > 0, height > 0, FitDownscale.canResample(source),
               let tag = IOSurfaceCopyValue(source, kIOSurfaceColorSpace),
               let colorSpace = CGColorSpace(propertyListPlist: tag as CFPropertyList),
               let target = IOSurface(properties: [
                   .width: width, .height: height, .bytesPerElement: 4,
                   .bytesPerRow: IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4),
-                  .pixelFormat: kCVPixelFormatType_32BGRA
+                  .pixelFormat: kCVPixelFormatType_32BGRA,
               ]) else { return nil }
         guard let made = pipeline, let (device, commands, lanczos) = made else {
             return resampleWithCoreImage(source, target: target, width: width, height: height, colorSpace: colorSpace, tag: tag)
         }
         // sRGB formats: the GPU decodes reads to linear light and encodes writes.
-        let input = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: source.width, height: source.height, mipmapped: false)
+        let input = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm_srgb,
+            width: source.width,
+            height: source.height,
+            mipmapped: false
+        )
         input.usage = .shaderRead
         input.storageMode = .shared
         let output = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -124,7 +135,8 @@ final class FitResampler: @unchecked Sendable {
     }
 
     private func resampleWithCoreImage(_ source: IOSurface, target: IOSurface, width: Int, height: Int,
-                                       colorSpace: CGColorSpace, tag: AnyObject) -> IOSurface? {
+                                       colorSpace: CGColorSpace, tag: AnyObject) -> IOSurface?
+    {
         let input = CIImage(ioSurface: source, options: [.colorSpace: colorSpace])
         guard let filter = CIFilter(name: "CILanczosScaleTransform") else { return nil }
         let scale = CGFloat(width) / CGFloat(source.width)

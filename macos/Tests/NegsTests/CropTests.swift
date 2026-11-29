@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 @MainActor final class CropTests: XCTestCase {
     private func assertEqual(_ a: CGRect, _ b: CGRect, accuracy: CGFloat = 1e-9, file: StaticString = #filePath, line: UInt = #line) {
@@ -24,7 +24,7 @@ import XCTest
         assertEqual(CropSettings.shown(topLeft, rotation: 1), CGRect(x: 0.75, y: 0, width: 0.25, height: 0.5))
         assertEqual(CropSettings.shown(topLeft, rotation: 2), CGRect(x: 0.5, y: 0.75, width: 0.5, height: 0.25))
         let any = CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4)
-        for rotation in 0..<4 {
+        for rotation in 0 ..< 4 {
             assertEqual(CropSettings.unrotated(CropSettings.shown(any, rotation: rotation), rotation: rotation), any)
         }
         assertEqual(CropSettings.shown(any, rotation: 4), any)
@@ -56,7 +56,7 @@ import XCTest
         XCTAssertNil(CropGeometry.handle(at: CGPoint(x: 20, y: 20), frame: frame))
     }
 
-    func testSessionLocksRatiosAndTurnsThemWithThePhotograph() {
+    func testSessionLocksRatiosAndTurnsThemWithThePhotograph() throws {
         let session = CropSession(start: EditState(), photo: CGSize(width: 600, height: 400), rotation: 0)
         XCTAssertFalse(session.modified)
         session.choose(.square)
@@ -69,7 +69,7 @@ import XCTest
         session.update(photo: CGSize(width: 400, height: 600), rotation: 1)
         XCTAssertEqual(session.rect, rect)
         XCTAssertFalse(session.orientationPortrait)
-        XCTAssertEqual(session.ratio!, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(session.ratio), 1.5, accuracy: 1e-9)
         session.choose(.custom)
         session.setCustom(width: 4, height: 5)
         XCTAssertTrue(session.orientationPortrait)
@@ -79,12 +79,19 @@ import XCTest
         XCTAssertFalse(session.modified)
     }
 
-    func testOriginalIsTheDefaultAspect() {
+    func testOriginalIsTheDefaultAspect() throws {
         XCTAssertEqual(CropSettings().aspect, .original)
         let session = CropSession(start: EditState(), photo: CGSize(width: 400, height: 600), rotation: 0)
-        XCTAssertEqual(session.ratio!, 2.0 / 3, accuracy: 1e-9, "The photograph's own shape, portrait")
+        XCTAssertEqual(try XCTUnwrap(session.ratio), 2.0 / 3, accuracy: 1e-9, "The photograph's own shape, portrait")
         // Pulling a corner keeps the photograph's shape.
-        let resized = CropGeometry.resize(session.shown, handle: .init(x: 1, y: 1), to: CGPoint(x: 300, y: 100), ratio: session.ratio, in: session.photo, minimum: 10)
+        let resized = CropGeometry.resize(
+            session.shown,
+            handle: .init(x: 1, y: 1),
+            to: CGPoint(x: 300, y: 100),
+            ratio: session.ratio,
+            in: session.photo,
+            minimum: 10
+        )
         XCTAssertEqual(resized.width / resized.height, 2.0 / 3, accuracy: 1e-9)
     }
 
@@ -134,10 +141,21 @@ import XCTest
     func testCanvasStraightensInsideTheCrop() throws {
         let crop = CropSettings(rect: CGRect(x: 0.2, y: 0.1, width: 0.5, height: 0.25), angle: -3)
         XCTAssertEqual(crop.size(of: CGSize(width: 1000, height: 800)), CGSize(width: 500, height: 200))
-        let context = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue))
+        let context = try XCTUnwrap(try CGContext(
+            data: nil,
+            width: 4,
+            height: 4,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+        ))
         let image = try XCTUnwrap(context.makeImage())
         let view = PhotographView(frame: .zero)
-        let straightened = CropSettings(rect: CropGeometry.inscribe(CGRect(x: 0, y: 0, width: 1, height: 1), angle: 10, photo: CGSize(width: 1, height: 1)), angle: 10)
+        let straightened = CropSettings(
+            rect: CropGeometry.inscribe(CGRect(x: 0, y: 0, width: 1, height: 1), angle: 10, photo: CGSize(width: 1, height: 1)),
+            angle: 10
+        )
         view.show(image, size: CGSize(width: 400, height: 400), rotation: 0, crop: straightened)
         view.setFrameSize(view.displaySize)
         view.layoutSubtreeIfNeeded()
@@ -169,13 +187,23 @@ import XCTest
     func testCropDraftProjectsTheWorkingSize() {
         var start = EditState()
         start.params[ImageSize.targetPath] = .number(6000)
-        let session = CropSession(start: start, photo: CGSize(width: 6000, height: 4000), rotation: 0, source: CGSize(width: 6000, height: 4000))
+        let session = CropSession(
+            start: start,
+            photo: CGSize(width: 6000, height: 4000),
+            rotation: 0,
+            source: CGSize(width: 6000, height: 4000)
+        )
         session.rect = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
         XCTAssertEqual(session.projectedWorking, CGSize(width: 12000, height: 8000))
         XCTAssertNil(session.sizeError)
         session.rect = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
         XCTAssertNotNil(session.sizeError)
-        XCTAssertNil(CropSession(start: EditState(), photo: CGSize(width: 60, height: 40), rotation: 0, source: CGSize(width: 60, height: 40)).projectedWorking)
+        XCTAssertNil(CropSession(
+            start: EditState(),
+            photo: CGSize(width: 60, height: 40),
+            rotation: 0,
+            source: CGSize(width: 60, height: 40)
+        ).projectedWorking)
     }
 
     /// The canvas shows only the crop's pixels: layer contents are y-up, so
@@ -185,26 +213,52 @@ import XCTest
         let pixels: [UInt8] = [255, 0, 0, 255, 0, 255, 0, 255,
                                0, 0, 255, 255, 255, 255, 255, 255]
         let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
-        let image = try XCTUnwrap(CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-        for (crop, expected) in [(CGRect(x: 0, y: 0, width: 0.5, height: 0.5), [255, 0, 0]), (CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5), [0, 0, 255]),
-                                 (CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5), [0, 255, 0])] {
+        let image = try XCTUnwrap(try CGImage(
+            width: 2,
+            height: 2,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: 8,
+            space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        for (crop, expected) in [
+            (CGRect(x: 0, y: 0, width: 0.5, height: 0.5), [255, 0, 0]),
+            (CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5), [0, 0, 255]),
+            (CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5), [0, 255, 0]),
+        ] {
             let view = PhotographView(frame: .zero)
             view.show(image, size: CGSize(width: 2, height: 2), rotation: 0, crop: CropSettings(rect: crop))
             XCTAssertEqual(view.displaySize, CGSize(width: 1, height: 1))
             view.setFrameSize(NSSize(width: 1, height: 1))
             view.layoutSubtreeIfNeeded()
-            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            view.layer!.render(in: context)
-            let rendered = context.data!.assumingMemoryBound(to: UInt8.self)
-            XCTAssertEqual((0..<3).map { Int(rendered[$0]) }, expected, "\(crop)")
+            let context = try XCTUnwrap(try CGContext(
+                data: nil,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            view.layer?.render(in: context)
+            let rendered = try XCTUnwrap(context.data?.assumingMemoryBound(to: UInt8.self))
+            XCTAssertEqual((0 ..< 3).map { Int(rendered[$0]) }, expected, "\(crop)")
         }
     }
 
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     func testDoneIsOneUndoStepAndCancelRestoresTheRotation() async throws {
@@ -327,12 +381,25 @@ import XCTest
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(20)
-        while !predicate(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertTrue(predicate(), "Timed out waiting for image engine")
     }
 
     private func makeFixture() throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
         memset(bitmap.bitmapData!, 120, 96 * 64 * 3)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("negs-crop-\(UUID().uuidString).png")
         try bitmap.representation(using: .png, properties: [:])!.write(to: url)

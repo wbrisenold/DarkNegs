@@ -1,9 +1,10 @@
 import AppKit
 import CryptoKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
-private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
 private let data = root.appendingPathComponent("data")
 
 private func folder() throws -> URL {
@@ -12,7 +13,9 @@ private func folder() throws -> URL {
     return url
 }
 
-private func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+private func json(_ text: String) throws -> JSONValue {
+    try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+}
 
 /// The session the next launch reads: the photograph's edits written to its
 /// sidecar, then read back with the session, as `SessionStore.read` does.
@@ -25,18 +28,28 @@ private func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode
 
 /// The format itself: diffs, the frozen tables, unknown keys, writes.
 final class SidecarFormatTests: XCTestCase {
-    private var table: SidecarDefaults { get throws { try SidecarDefaults.load(version: 1, data: data) } }
+    private var table: SidecarDefaults {
+        get throws { try SidecarDefaults.load(version: 1, data: data) }
+    }
 
     /// Every released table, by hash. A changed default is a new table; an
     /// old one never changes, or photos saved against it would change.
     func testDefaultsTablesAreFrozen() throws {
-        let frozen = [1: "d1db8208a62b2b340884911d669ddb453ac7fae8ed59d4ddfec24c70bf81380d"]
-        let files = try FileManager.default.contentsOfDirectory(atPath: data.appendingPathComponent("sidecar-defaults").path).filter { $0.hasSuffix(".json") }
+        let frozen = [
+            1: "d1db8208a62b2b340884911d669ddb453ac7fae8ed59d4ddfec24c70bf81380d",
+            2: "1c02cd2b45c2d7417d177f40d29767870bcb38827530a212999795335635c02d",
+        ]
+        let files = try FileManager.default.contentsOfDirectory(atPath: data.appendingPathComponent("sidecar-defaults").path)
+            .filter { $0.hasSuffix(".json") }
         XCTAssertEqual(files.count, SidecarDefaults.latest, "one table per version, and the newest is `SidecarDefaults.latest`")
-        for version in 1...SidecarDefaults.latest {
+        for version in 1 ... SidecarDefaults.latest {
             let bytes = try Data(contentsOf: SidecarDefaults.url(version: version, data: data))
             let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-            XCTAssertEqual(hash, frozen[version], "data/sidecar-defaults/v\(version).json changed. Released tables are frozen: write the next version with scripts/sidecar_defaults.py instead.")
+            XCTAssertEqual(
+                hash,
+                frozen[version],
+                "data/sidecar-defaults/v\(version).json changed. Released tables are frozen: write the next version with scripts/sidecar_defaults.py instead."
+            )
             XCTAssertEqual(try SidecarDefaults.load(version: version, data: data).version, version)
         }
     }
@@ -57,16 +70,16 @@ final class SidecarFormatTests: XCTestCase {
         let base = try json(#"{"a": {"x": 0.10000000149011612, "y": [1, 2, 3], "z": null}, "b": true, "c": "auto"}"#)
         XCTAssertNil(base.changes(from: base))
         var edited = base
-        edited["a.x"] = .number(0.1)            // the slider's decimal beside a widened f32 default: kept
+        edited["a.x"] = .number(0.1) // the slider's decimal beside a widened f32 default: kept
         edited["a.y"] = .array([.number(1), .number(2), .number(4)])
         edited["a.z"] = .array([.number(0.5)])
-        edited["d"] = .number(7)                // a key the base lacks: kept
+        edited["d"] = .number(7) // a key the base lacks: kept
         let changes = try XCTUnwrap(edited.changes(from: base))
         XCTAssertEqual(changes, try json(#"{"a": {"x": 0.1, "y": [1, 2, 4], "z": [0.5]}, "d": 7}"#))
         XCTAssertEqual(base.overlaid(with: changes), edited)
         // A null set over a value is a change, and reads back as null.
         var cleared = base; cleared["c"] = .null
-        XCTAssertEqual(base.overlaid(with: try XCTUnwrap(cleared.changes(from: base))), cleared)
+        XCTAssertEqual(try base.overlaid(with: XCTUnwrap(cleared.changes(from: base))), cleared)
     }
 
     func testEditsRoundTripThroughTheStoredForm() throws {
@@ -83,8 +96,15 @@ final class SidecarFormatTests: XCTestCase {
         state.border = BorderSettings(enabled: true, style: .keyline, export: false)
         state.brightnessMatch = BrightnessMatch(ev: 0.42, inputs: .object([:]), highlightLimited: true)
         let stored = PhotoSidecar.encodeEdits(state, matchSolved: true, table: table)
-        XCTAssertEqual(stored["params"], try json(#"{"prep": {"highlights": -40}, "io": {"rotate_cw": 3}, "film_render": {"grain": {"rms_granularity": [12, 13, 12]}}}"#))
-        XCTAssertEqual(stored["brightnessMatch"], try json(#"{"ev": 0.42, "highlightLimited": true}"#), "the match's inputs are the edits; they aren't stored")
+        XCTAssertEqual(
+            stored["params"],
+            try json(#"{"prep": {"highlights": -40}, "io": {"rotate_cw": 3}, "film_render": {"grain": {"rms_granularity": [12, 13, 12]}}}"#)
+        )
+        XCTAssertEqual(
+            stored["brightnessMatch"],
+            try json(#"{"ev": 0.42, "highlightLimited": true}"#),
+            "the match's inputs are the edits; they aren't stored"
+        )
         XCTAssertEqual(stored["crop"]["angle"], .number(2.5))
         XCTAssertNil(stored.object?["crop"]?.object?["custom"], "only what differs from the table")
         let read = try PhotoSidecar.decodeEdits(stored, table: table)
@@ -97,35 +117,55 @@ final class SidecarFormatTests: XCTestCase {
         XCTAssertFalse(try PhotoSidecar.decodeEdits(stale, table: table).matchSolved)
         // A new photograph's edits store only the film and paper.
         var plain = EditState(); plain.params = table.params
-        XCTAssertEqual(PhotoSidecar.encodeEdits(plain, matchSolved: false, table: table), try json(#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#))
+        XCTAssertEqual(
+            PhotoSidecar.encodeEdits(plain, matchSolved: false, table: table),
+            try json(#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#)
+        )
     }
 
     func testDamagedNewerAndOversizedSidecarsAreRefused() throws {
         XCTAssertThrowsError(try PhotoSidecar(data: Data("not json".utf8)))
-        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 2, "defaultsVersion": 1, "variants": []}"#.utf8))) { XCTAssertEqual($0 as? PhotoSidecar.Problem, .newer) }
-        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 99, "variants": []}"#.utf8))) { XCTAssertEqual($0 as? PhotoSidecar.Problem, .newer) }
-        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "rating": 9}]}"#.utf8)))
-        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a"}, {"id": "a"}]}"#.utf8)))
-        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "flag": "maybe"}]}"#.utf8)))
-        XCTAssertThrowsError(try PhotoSidecar(data: Data(count: PhotoSidecar.maximumSize + 1))) { XCTAssertEqual($0 as? PhotoSidecar.Problem, .tooLarge) }
+        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 2, "defaultsVersion": 1, "variants": []}"#.utf8))) { XCTAssertEqual(
+            $0 as? PhotoSidecar.Problem,
+            .newer
+        ) }
+        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 99, "variants": []}"#.utf8))) { XCTAssertEqual(
+            $0 as? PhotoSidecar.Problem,
+            .newer
+        ) }
+        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "rating": 9}]}"#
+                .utf8)))
+        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a"}, {"id": "a"}]}"#
+                .utf8)))
+        XCTAssertThrowsError(try PhotoSidecar(data: Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "a", "flag": "maybe"}]}"#
+                .utf8)))
+        XCTAssertThrowsError(try PhotoSidecar(data: Data(count: PhotoSidecar.maximumSize + 1))) { XCTAssertEqual(
+            $0 as? PhotoSidecar.Problem,
+            .tooLarge
+        ) }
         let table = try table
-        XCTAssertThrowsError(try PhotoSidecar.decodeEdits(try json(#"{"crop": {"rect": [[0.5, 0], [0.9, 1]]}}"#), table: table), "a crop outside the photograph")
-        XCTAssertThrowsError(try PhotoSidecar.decodeEdits(try json(#"{"params": {"io": {"rotate_cw": 1.5}}}"#), table: table))
-        XCTAssertThrowsError(try PhotoSidecar.decodeEdits(try json(#"{"film": 3}"#), table: table))
+        XCTAssertThrowsError(
+            try PhotoSidecar.decodeEdits(json(#"{"crop": {"rect": [[0.5, 0], [0.9, 1]]}}"#), table: table),
+            "a crop outside the photograph"
+        )
+        XCTAssertThrowsError(try PhotoSidecar.decodeEdits(json(#"{"params": {"io": {"rotate_cw": 1.5}}}"#), table: table))
+        XCTAssertThrowsError(try PhotoSidecar.decodeEdits(json(#"{"film": 3}"#), table: table))
     }
 
     /// The fixtures in docs/sidecar-fixtures, which the Windows and Linux
     /// readers are checked against too.
     func testFixtures() throws {
         let fixtures = root.appendingPathComponent("docs/sidecar-fixtures")
-        func read(_ name: String) throws -> PhotoSidecar { try PhotoSidecar(data: Data(contentsOf: fixtures.appendingPathComponent(name))) }
+        func read(_ name: String) throws -> PhotoSidecar {
+            try PhotoSidecar(data: Data(contentsOf: fixtures.appendingPathComponent(name)))
+        }
         let table = try table
 
         let minimal = try read("minimal.negs")
         XCTAssertEqual(minimal.variants.map(\.id), ["3f9c2a1b"])
         XCTAssertEqual(minimal.variants[0].rating, 0)
         XCTAssertNil(minimal.variants[0].flag)
-        let plain = try PhotoSidecar.decodeEdits(try XCTUnwrap(minimal.variants[0].edits), table: table)
+        let plain = try PhotoSidecar.decodeEdits(XCTUnwrap(minimal.variants[0].edits), table: table)
         XCTAssertEqual(plain.state.film, "kodak_portra_400")
         XCTAssertEqual(plain.state.params, table.params)
         XCTAssertEqual(plain.state.crop, CropSettings())
@@ -134,7 +174,7 @@ final class SidecarFormatTests: XCTestCase {
         let edited = try read("edited.negs")
         XCTAssertEqual(edited.variants[0].rating, 3)
         XCTAssertEqual(edited.variants[0].flag, .pick)
-        let saved = try PhotoSidecar.decodeEdits(try XCTUnwrap(edited.variants[0].edits), table: table).state
+        let saved = try PhotoSidecar.decodeEdits(XCTUnwrap(edited.variants[0].edits), table: table).state
         XCTAssertEqual(saved.params["prep.highlights"], .number(-40))
         XCTAssertEqual(saved.params["prep.exposure_ev"], .number(0.65))
         XCTAssertEqual(saved.params["prep.shadows"], table.params["prep.shadows"])
@@ -157,13 +197,13 @@ final class SidecarFormatTests: XCTestCase {
         XCTAssertEqual(two.variants.map(\.id), ["a1", "b7"])
         XCTAssertEqual(two.variants.map(\.rating), [2, 5])
         XCTAssertEqual(two.variants.map(\.flag), [nil, .pick])
-        let copy = try PhotoSidecar.decodeEdits(try XCTUnwrap(two.variants[1].edits), table: table)
+        let copy = try PhotoSidecar.decodeEdits(XCTUnwrap(two.variants[1].edits), table: table)
         XCTAssertEqual(copy.state.film, "kodak_trix")
         XCTAssertFalse(copy.matchSolved)
         XCTAssertEqual(copy.state.brightnessMatch?.highlightLimited, true)
 
         let unknown = try read("unknown-keys.negs")
-        let future = try PhotoSidecar.decodeEdits(try XCTUnwrap(unknown.variants[0].edits), table: table).state
+        let future = try PhotoSidecar.decodeEdits(XCTUnwrap(unknown.variants[0].edits), table: table).state
         XCTAssertEqual(future.params["prep.highlights"], .number(-20))
         XCTAssertEqual(future.crop.rect.height, 0.8)
 
@@ -177,7 +217,7 @@ final class SidecarFormatTests: XCTestCase {
         let table = try table
         let file = try Data(contentsOf: root.appendingPathComponent("docs/sidecar-fixtures/unknown-keys.negs"))
         var raw = try PhotoSidecar(data: file).raw
-        raw["variants"] = .array([raw["variants"].array[0].overlaid(with: try json(#"{"rating": 4, "flag": "reject"}"#))])
+        raw["variants"] = try .array([raw["variants"].array[0].overlaid(with: json(#"{"rating": 4, "flag": "reject"}"#))])
         var state = EditState(); state.film = "kodak_gold_200"; state.params = table.params
         state.params["prep.shadows"] = .number(15)
         let patch = SidecarPatch(variant: "e5", edits: PhotoSidecar.encodeEdits(state, matchSolved: false, table: table),
@@ -274,9 +314,21 @@ final class SidecarFormatTests: XCTestCase {
     }
 
     private func fixture(in dir: URL, _ name: String) throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for i in 0..<(96 * 64 * 3) { bitmap.bitmapData![i] = UInt8(i % 251) }
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
+        for i in 0 ..< (96 * 64 * 3) {
+            bitmap.bitmapData![i] = UInt8(i % 251)
+        }
         let url = dir.appendingPathComponent(name)
         try bitmap.representation(using: .png, properties: [:])!.write(to: url)
         return url
@@ -284,7 +336,9 @@ final class SidecarFormatTests: XCTestCase {
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate() && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate())
     }
 
@@ -293,11 +347,15 @@ final class SidecarFormatTests: XCTestCase {
         let defaults = UserDefaults.standard
         let stocks = [EditorModel.newPhotoFilmKey, EditorModel.newPhotoPaperKey]
         let saved = (["autoPlaceNewImages", "sidecars"] + stocks).map { ($0, defaults.object(forKey: $0)) }
-        addTeardownBlock { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        addTeardownBlock { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         defaults.set(match, forKey: "autoPlaceNewImages")
         defaults.set(true, forKey: "sidecars")
         // New photographs start with the defaults table's film and paper.
-        for key in stocks { defaults.removeObject(forKey: key) }
+        for key in stocks {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     private func model(store: SidecarStore) async -> EditorModel {
@@ -314,7 +372,11 @@ final class SidecarFormatTests: XCTestCase {
         var defaults = try await client.request(["command": .string("catalog")]).1["defaults"]
         defaults[EditorModel.lensCorrectionPath] = .bool(true)
         let table = try SidecarDefaults.load(version: SidecarDefaults.latest, data: data)
-        XCTAssertEqual(defaults, table.params, "The engine's defaults changed. Write the next table with scripts/sidecar_defaults.py and raise SidecarDefaults.latest; old photographs keep theirs.")
+        XCTAssertEqual(
+            defaults,
+            table.params,
+            "The engine's defaults changed. Write the next table with scripts/sidecar_defaults.py and raise SidecarDefaults.latest; old photographs keep theirs."
+        )
     }
 
     func testEachPhotographKeepsItsOwnEdits() async throws {
@@ -370,7 +432,10 @@ final class SidecarFormatTests: XCTestCase {
         preferences(match: false)
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let first = try fixture(in: dir, "first.png"), second = try fixture(in: dir, "second.png"), third = try fixture(in: dir, "third.png")
+        let first = try fixture(in: dir, "first.png"), second = try fixture(in: dir, "second.png"), third = try fixture(
+            in: dir,
+            "third.png"
+        )
         let store = SidecarStore()
         let model = await model(store: store)
         let table = try SidecarDefaults.load(version: SidecarDefaults.latest, data: data)
@@ -394,10 +459,16 @@ final class SidecarFormatTests: XCTestCase {
         model.setNewPhotoPaper("kodak_supra_endura")
         model.setNewPhotoFilm("kodak_portra_400")
         undo.endUndoGrouping()
-        XCTAssertEqual([model.newPhotoFilm, model.newPhotoPaper], ["kodak_portra_400", "kodak_portra_endura"], "the film brings its own paper")
+        XCTAssertEqual(
+            [model.newPhotoFilm, model.newPhotoPaper],
+            ["kodak_portra_400", "kodak_portra_endura"],
+            "the film brings its own paper"
+        )
         XCTAssertEqual(UserDefaults.standard.string(forKey: EditorModel.newPhotoFilmKey), "kodak_portra_400")
         XCTAssertEqual([model.film, model.paper], ["kodak_portra_400", "kodak_portra_endura"])
-        if undo.canUndo { undo.undo() }
+        if undo.canUndo {
+            undo.undo()
+        }
         XCTAssertEqual(model.film, "kodak_portra_400", "not an undo step")
         model.undoManager = nil
         model.setNewPhotoPaper("kodak_supra_endura")
@@ -485,7 +556,8 @@ final class SidecarFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let photo = try fixture(in: dir, "photo.png"), other = try fixture(in: dir, "other.png")
-        try Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "dyeworks_imaginary", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#.utf8)
+        try Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "dyeworks_imaginary", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#
+            .utf8)
             .write(to: PhotoSidecar.url(for: photo))
         let store = SidecarStore()
         let model = await model(store: store)
@@ -527,7 +599,8 @@ final class SidecarFormatTests: XCTestCase {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let photo = try fixture(in: dir, "photo.png"), other = try fixture(in: dir, "other.png")
-        try Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#.utf8)
+        try Data(#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "d1", "edits": {"film": "kodak_portra_400", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#
+            .utf8)
             .write(to: PhotoSidecar.url(for: photo))
         let store = SidecarStore()
         let model = await model(store: store)
@@ -537,7 +610,11 @@ final class SidecarFormatTests: XCTestCase {
         model.set("prep.lift", .number(9))
         model.open(other)
         await model.flushSidecars()
-        XCTAssertEqual(try store.read(photo: photo)?.variants.first?.edits?["params.prep.lift"], .number(5), "existing sidecars stay untouched")
+        XCTAssertEqual(
+            try store.read(photo: photo)?.variants.first?.edits?["params.prep.lift"],
+            .number(5),
+            "existing sidecars stay untouched"
+        )
         // Back on, they are used again.
         model.sidecarsEnabled = true
         model.open(photo)
@@ -574,7 +651,7 @@ final class SidecarFormatTests: XCTestCase {
         XCTAssertEqual(edits["film"], .string("kodak_portra_400"))
         XCTAssertEqual(edits["params.prep.highlights"], .number(-65))
         XCTAssertEqual(edits["crop.rect"], .array([.array([.number(0.1), .number(0.1)]), .array([.number(0.8), .number(0.8)])]))
-        try await sessions.save(try XCTUnwrap(model.session))
+        try await sessions.save(XCTUnwrap(model.session))
         let text = try String(contentsOf: sessionFile, encoding: .utf8)
         XCTAssertFalse(text.contains("highlights"))
         // The next launch reads the edits from the sidecar, with the session.

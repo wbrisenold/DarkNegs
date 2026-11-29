@@ -450,13 +450,13 @@ mod tests {
     fn test_identity_adaptation() {
         let d65 = xy_to_xyz(0.3127, 0.329);
         let m = chromatic_adaptation_matrix(d65, d65);
-        for i in 0..3 {
-            for j in 0..3 {
+        for (i, row) in m.iter().enumerate() {
+            for (j, value) in row.iter().enumerate() {
                 let expected = if i == j { 1.0 } else { 0.0 };
                 assert!(
-                    (m[i][j] - expected).abs() < 1e-4,
+                    (value - expected).abs() < 1e-4,
                     "identity adaptation [{i}][{j}]: expected {expected}, got {}",
-                    m[i][j]
+                    value
                 );
             }
         }

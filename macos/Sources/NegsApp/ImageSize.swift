@@ -14,16 +14,20 @@ import Foundation
 enum ImageSize {
     static let targetPath = "io.photo_long_side_px"
     static let factorPath = "io.upscale_factor"
-    static let range = 16...65_535
+    static let range = 16 ... 65535
     /// The largest working frame an enlargement may request, in pixels.
     static let maxWorkingPixels = 128_000_000.0
 
     enum Mode: String { case original, longestSide }
 
-    static func mode(of params: JSONValue) -> Mode { target(of: params) == nil ? .original : .longestSide }
+    static func mode(of params: JSONValue) -> Mode {
+        target(of: params) == nil ? .original : .longestSide
+    }
 
     static func target(of params: JSONValue) -> Int? {
-        if case .number(let value) = params[targetPath] { return Int(value) }
+        if case let .number(value) = params[targetPath] {
+            return Int(value)
+        }
         return nil
     }
 

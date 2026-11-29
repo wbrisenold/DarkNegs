@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 import IOSurface
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class EngineScopeRegressionTests: XCTestCase {
     func testDenseNeutralVectorscopeBinSaturatesInsteadOfDisappearing() throws {
@@ -26,7 +26,7 @@ final class EngineScopeRegressionTests: XCTestCase {
 
     func testUnsupportedSurfaceIsNotReadAsBGRA() throws {
         let surface = try XCTUnwrap(IOSurface(properties: [
-            .width: 32, .height: 32, .bytesPerElement: 1, .bytesPerRow: 32
+            .width: 32, .height: 32, .bytesPerElement: 1, .bytesPerRow: 32,
         ]))
         XCTAssertNil(ImageScopes.clippingOverlay(surface, low: 0.02, high: 0.98))
         XCTAssertNil(ImageScopes.falseColorOverlay(surface))
@@ -47,7 +47,9 @@ final class EngineScopeRegressionTests: XCTestCase {
         let photo = directory.appendingPathComponent("photo"), helper = directory.appendingPathComponent("helper")
         let data = directory.appendingPathComponent("data"), lut = directory.appendingPathComponent("look.cube")
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
-        for file in [photo, helper, lut] { try Data([1]).write(to: file) }
+        for file in [photo, helper, lut] {
+            try Data([1]).write(to: file)
+        }
         var state = EditState()
         state.params["io.referent_logc3_path"] = .string(lut.path)
         let paths = EnginePaths(helper: helper, exporter: helper, data: data)

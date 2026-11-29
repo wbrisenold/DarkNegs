@@ -1,0 +1,7 @@
+# Runtime parameter contract
+
+`RuntimeParams` in `spektrafilm-core` owns runtime parameter values and defaults. The native catalog exports those defaults and `parameter_schema`, a list of dotted parameter paths with their accepted JSON value kinds. Swift uses those catalog identities before changing editor state. Persisted dotted paths are stable wire identities; changing one requires an explicit compatibility migration.
+
+Parameter writes through `EditorModel.set` require a path in the current catalog, a value of its declared kind, and an existing object field or array index. Unknown paths, malformed paths, missing fields, invalid array indices, and wrong value kinds are rejected without changing state. Reads of absent paths remain `.null`; null defaults remain valid only where catalog kind allows null. Array writes preserve sibling elements.
+
+Sidecar defaults v1 and v2 are historical baselines and must remain frozen. Sidecars store sparse edits against the version they were written with. On restore, Negs overlays those edits onto that version's defaults, then reconciles known values against current Rust defaults: saved values survive, newly introduced fields take current defaults, and removed fields are discarded. Null values that represent profile-derived values remain distinct from missing paths through `nullable_paths`. This keeps existing sidecars readable without rewriting their version or changing the CLI, web, and non-macOS parameter model.

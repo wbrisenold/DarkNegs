@@ -1,4 +1,15 @@
 use std::path::{Path, PathBuf};
+
+fn boxed_crop(value: &str) -> Result<Box<spektrafilm_io::crop::Crop>, String> {
+    value
+        .parse()
+        .map(Box::new)
+        .map_err(|error: anyhow::Error| error.to_string())
+}
+
+fn boxed_path(value: &str) -> Result<Box<PathBuf>, String> {
+    Ok(Box::new(PathBuf::from(value)))
+}
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -24,10 +35,12 @@ enum Commands {
     /// Process an image through the film simulation pipeline.
     Process {
         /// Input image (TIFF, PNG, or camera RAW).
-        input: PathBuf,
+        #[arg(value_parser = boxed_path)]
+        input: Box<PathBuf>,
         /// Output image path.
         #[arg(short, long)]
-        output: PathBuf,
+        #[arg(value_parser = boxed_path)]
+        output: Box<PathBuf>,
         /// JPEG encoder quality; PNG/TIFF remain lossless.
         #[arg(long, default_value_t = 95, value_parser = clap::value_parser!(u8).range(1..=100))]
         jpeg_quality: u8,
@@ -85,13 +98,13 @@ enum Commands {
         raw_tint: Option<f64>,
         /// Dump the raw f64 output buffer (HxWx3, row-major, channel-interleaved)
         /// before sRGB encoding/clipping. Used for bit-exact parity comparison.
-        #[arg(long)]
-        raw_out: Option<PathBuf>,
+        #[arg(long, value_parser = boxed_path)]
+        raw_out: Option<Box<PathBuf>>,
         /// Crop the result to x,y,width,height[,angle]: fractions of the
         /// unrotated image with the origin top left (before rotation), then
         /// degrees to straighten it clockwise.
-        #[arg(long)]
-        crop: Option<spektrafilm_io::crop::Crop>,
+        #[arg(long, value_parser = boxed_crop)]
+        crop: Option<Box<spektrafilm_io::crop::Crop>>,
         /// Add a border around the result (after rotation and crop).
         #[arg(long, value_parser = ["solid", "white", "film", "keyline", "35mm"])]
         border: Option<String>,
@@ -126,8 +139,8 @@ enum Commands {
         #[arg(long, default_value = "1")]
         iters: usize,
         /// Path to the data directory.
-        #[arg(long, default_value = "data")]
-        data_dir: PathBuf,
+        #[arg(long, value_parser = boxed_path, default_value = "data")]
+        data_dir: Box<PathBuf>,
     },
     /// List available film and paper profiles.
     ListProfiles {
@@ -233,14 +246,14 @@ fn main() -> Result<()> {
                 raw_wb.as_deref(),
                 raw_temperature,
                 raw_tint,
-                raw_out.as_deref(),
-                crop,
+                raw_out.as_deref().map(PathBuf::as_path),
+                crop.map(|crop| *crop),
                 border,
                 &border_options,
                 instagram,
                 fit,
                 iters,
-                &data_dir,
+                data_dir.as_path(),
             )?;
         }
         Commands::ListProfiles { data_dir } => {
@@ -664,6 +677,25 @@ mod raw_wb_tests {
         assert_eq!(
             params.io.effective_render_look(),
             spektrafilm_core::params::RenderLook::Agx
+        );
+    }
+
+    #[test]
+    fn read_params_accepts_legacy_blender_agx_output_look() {
+        let path = std::env::temp_dir().join(format!(
+            "negs-blender-agx-params-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, r#"{"io":{"render_look":"blender_agx"}}"#).unwrap();
+        let params = read_params(&path).expect("Blender AgX params file should deserialize");
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            params.io.effective_render_look(),
+            spektrafilm_core::params::RenderLook::DarktableAgx
         );
     }
 

@@ -77,8 +77,8 @@ fn model_curves_and_film_morph_match_python_experimental() {
         let curves = &resolved.data.density_curves;
         assert_eq!(curves.len(), case.curves.len(), "{label}");
         for (i, (got, want)) in curves.iter().zip(&case.curves).enumerate() {
-            for c in 0..3 {
-                assert_close(got[c], lane(want, c), &format!("{label} row {i} ch {c}"));
+            for (c, &value) in got.iter().enumerate() {
+                assert_close(value, lane(want, c), &format!("{label} row {i} ch {c}"));
             }
         }
         let layers = resolved.density_curves_layers_f64();
@@ -88,9 +88,9 @@ fn model_curves_and_film_morph_match_python_experimental() {
             for (i, (g, w)) in got.iter().zip(want).enumerate() {
                 assert_eq!(g.len(), w.len(), "{label} row {i} layer count");
                 for (l, (gl, wl)) in g.iter().zip(w).enumerate() {
-                    for c in 0..3 {
+                    for (c, &value) in gl.iter().enumerate() {
                         assert_close(
-                            gl[c],
+                            value,
                             lane(wl, c),
                             &format!("{label} row {i} layer {l} ch {c}"),
                         );

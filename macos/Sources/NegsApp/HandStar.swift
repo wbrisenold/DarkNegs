@@ -26,7 +26,9 @@ enum HandStar {
     /// The three strokes of the `index`th star in `name`'s row, round (0, 0).
     static func strokes(name: String, index: Int) -> [Path] {
         var random = RejectCross.Random(seed: seed(name, index: index))
-        func jitter(_ m: CGFloat) -> CGFloat { (random.next() - 0.5) * 2 * m }
+        func jitter(_ m: CGFloat) -> CGFloat {
+            (random.next() - 0.5) * 2 * m
+        }
         let scale = lerp(0.9, 1.15, random.next())
         let tilt = jitter(9), cx = jitter(0.5), cy = jitter(0.5)
         var strokes: [Path] = []
@@ -45,23 +47,28 @@ enum HandStar {
     /// The star's strokes as one path round (0, 0).
     static func path(name: String, index: Int) -> Path {
         var path = Path()
-        for stroke in strokes(name: name, index: index) { path.addPath(stroke) }
+        for stroke in strokes(name: name, index: index) {
+            path.addPath(stroke)
+        }
         return path
     }
 
     /// A line from `a` to `b` in 8 steps, bowed a little to one side.
     private static func stroke(_ a: CGPoint, _ b: CGPoint, bow: CGFloat = 0.25, random: inout RejectCross.Random,
-                               width: (CGFloat) -> CGFloat) -> Path {
+                               width: (CGFloat) -> CGFloat) -> Path
+    {
         let length = hypot(b.x - a.x, b.y - a.y), l = length == 0 ? 1 : length
         let nx = -(b.y - a.y) / l, ny = (b.x - a.x) / l, q = (random.next() - 0.5) * 2 * bow
-        let points = (0...8).map { s -> CGPoint in
+        let points = (0 ... 8).map { s -> CGPoint in
             let t = CGFloat(s) / 8, d = sin(.pi * t) * q
             return CGPoint(x: lerp(a.x, b.x, t) + nx * d, y: lerp(a.y, b.y, t) + ny * d)
         }
         return PickBox.ribbon(points, width: width)
     }
 
-    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { RejectCross.lerp(a, b, t) }
+    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        RejectCross.lerp(a, b, t)
+    }
 }
 
 /// One hand-drawn star, centred in the frame it's given (lay it out at

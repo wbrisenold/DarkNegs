@@ -439,7 +439,7 @@ pub fn scan_spectral_cpu(
 ///
 /// Algorithm (mirrors `spektrafilm/model/emulsion.py:compute_density_spectral`
 /// + `spektrafilm/utils/conversions.py:density_to_light` + the
-/// `einsum("ijk,kl->ijl", light, sensitivity)` in `printing.py`):
+///   `einsum("ijk,kl->ijl", light, sensitivity)` in `printing.py`):
 ///   1. density_spectral = density_cmy @ channel_density.T + base_density
 ///   2. light             = 10^(-density_spectral) * illuminant   (NaN → 0)
 ///   3. raw               = light @ sensitivity

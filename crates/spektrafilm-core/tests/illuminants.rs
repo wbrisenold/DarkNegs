@@ -122,10 +122,11 @@ fn unknown_illuminant_names_are_errors() {
     let data_dir = data_dir();
     let load = |name| profile::load_profile_by_name(&data_dir, name).unwrap();
     let base = RuntimeParams::default();
-    let cases: [(
-        &str,
+    type Case = (
+        &'static str,
         Box<dyn Fn(&mut profile::Profile, &mut profile::Profile, &mut RuntimeParams)>,
-    ); 4] = [
+    );
+    let cases: [Case; 4] = [
         (
             "film reference_illuminant",
             Box::new(|f, _, _| f.info.reference_illuminant = "D56".into()),

@@ -64,7 +64,7 @@ pub fn solve_neutral_filter_shifts(
         pipeline.set_print_filter_shifts(x[0], x[1]);
         let rgb = pipeline.process(gray.clone(), &CPU);
         let mut mean = [0.0f64; 3];
-        for px in rgb.data.chunks_exact(3) {
+        for px in rgb.data.as_chunks::<3>().0 {
             for c in 0..3 {
                 mean[c] += px[c] as f64;
             }

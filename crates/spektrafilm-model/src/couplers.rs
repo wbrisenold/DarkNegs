@@ -321,15 +321,15 @@ pub fn compute_curves_before_dir(
         // Silver density is `nanmax(curves) - curves`.
         let max_d = crate::density_curves::max_density_f64(density_curves);
         for row in &mut dc_silver {
-            for c in 0..3 {
-                row[c] = max_d[c] - row[c];
+            for (c, value) in row.iter_mut().enumerate() {
+                *value = max_d[c] - *value;
             }
         }
     }
     if let Some(donor) = donor {
         for row in &mut dc_silver {
-            for c in 0..3 {
-                row[c] = donor.apply(c, row[c]);
+            for (c, value) in row.iter_mut().enumerate() {
+                *value = donor.apply(c, *value);
             }
         }
     }

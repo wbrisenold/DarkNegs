@@ -76,7 +76,7 @@ import SwiftUI
     private var askingToQuit = false
     private var appDataRemovalFinished = false
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
+    func applicationWillFinishLaunching(_: Notification) {
         // The helper starts while AppKit builds the window, and the cached
         // catalog fills in the inspector's first frame. With that catalog the
         // session restores before the window is built, so its saved frame and
@@ -86,20 +86,22 @@ import SwiftUI
         // answers and reports any error then. Benchmarks and explicit
         // launches must not reopen a previous photograph.
         #if SPEKTRAFILM_BENCHMARK
-        LaunchBenchmark.begin(model)
+            LaunchBenchmark.begin(model)
         #endif
         model.launch()
         let benchmark = ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_PHOTO"] != nil
         var store: SessionStore? = benchmark ? nil : sessions
         #if SPEKTRAFILM_BENCHMARK
-        if let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_SESSION"] {
-            store = SessionStore(file: URL(fileURLWithPath: path))
-        }
+            if let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_SESSION"] {
+                store = SessionStore(file: URL(fileURLWithPath: path))
+            }
         #endif
         var restoration: Task<EditorSession?, Error>?
         // The last photograph's sidecar is read with the session, a few kilobytes more.
         let sidecars = model.sidecarLookup
-        if let store, Self.pathArgument != nil || !(Self.readSession(store, sidecars: sidecars, timeout: 0.1).map(model.restoreAtLaunch) ?? false) {
+        if let store,
+           Self.pathArgument != nil || !(Self.readSession(store, sidecars: sidecars, timeout: 0.1).map(model.restoreAtLaunch) ?? false)
+        {
             restoration = Task { try await store.load(sidecars: sidecars) }
         }
         Task { await model.start(restoration: restoration) }
@@ -107,7 +109,8 @@ import SwiftUI
         NSApp.mainMenu = menu?.menu
         editor = EditorWindowController(model: model)
     }
-    func applicationDidFinishLaunching(_ notification: Notification) {
+
+    func applicationDidFinishLaunching(_: Notification) {
         NSApp.setActivationPolicy(.regular)
         // The saved frame has usually been read while AppKit built the
         // window; waiting briefly puts it in the window's first frame. A
@@ -116,14 +119,16 @@ import SwiftUI
         editor?.refresh()
         editor?.showWindow(nil)
         #if SPEKTRAFILM_BENCHMARK
-        LaunchBenchmark.windowShown()
+            LaunchBenchmark.windowShown()
         #endif
         NSApp.activate(ignoringOtherApps: true)
         // Finder opens arrive through application(_:open:); a path argument is for `swift run`.
-        if let path = Self.pathArgument { model.open(URL(fileURLWithPath: path)) }
+        if let path = Self.pathArgument {
+            model.open(URL(fileURLWithPath: path))
+        }
         #if SPEKTRAFILM_BENCHMARK
-        InteractionBenchmark.start(model)
-        GridBenchmark.start(model)
+            InteractionBenchmark.start(model)
+            GridBenchmark.start(model)
         #endif
         updates.schedule(afterStartupOf: model)
         offerBatchResume()
@@ -136,7 +141,7 @@ import SwiftUI
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             while let self, !Task.isCancelled {
-                let model = self.model
+                let model = model
                 if model.ready && (model.source == nil || model.previewCurrent || model.renderFailed) || model.error != nil {
                     return model.offerBatchResume()
                 }
@@ -144,6 +149,7 @@ import SwiftUI
             }
         }
     }
+
     /// The session, read on another thread and waited for at most `timeout`,
     /// so a photograph on an unresponsive volume never holds up launch. Nil
     /// if there's none, it can't be read, or it takes longer.
@@ -157,20 +163,34 @@ import SwiftUI
         // The semaphore orders the write before this read.
         return done.wait(timeout: .now() + timeout) == .success ? result.session : nil
     }
+
     private static var pathArgument: String? {
         CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }
     }
-    func application(_ application: NSApplication, open urls: [URL]) {
-        if let url = urls.first(where: \.isFileURL) { model.open(url) }
+
+    func application(_: NSApplication, open urls: [URL]) {
+        if let url = urls.first(where: \.isFileURL) {
+            model.open(url)
+        }
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
+        true
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Cleanup intentionally discards the session. Never recreate it here.
-        if removingAppData { return appDataRemovalFinished ? .terminateNow : .terminateCancel }
+        if removingAppData {
+            return appDataRemovalFinished ? .terminateNow : .terminateCancel
+        }
         guard !terminating else { return .terminateLater }
-        if model.saving || (updates.installing && model.exporting) || askingToQuit { return .terminateCancel }
+        if model.saving || (updates.installing && model.exporting) || askingToQuit {
+            return .terminateCancel
+        }
         // A question already open is answered first.
-        if model.alerts.shown != nil { NSSound.beep(); return .terminateCancel }
+        if model.alerts.shown != nil {
+            NSSound.beep(); return .terminateCancel
+        }
         let questions = quitQuestions()
         guard !questions.isEmpty else { return saveAndTerminate(sender) }
         askingToQuit = true
@@ -198,13 +218,15 @@ import SwiftUI
             questions.append((AppAlert(
                 title: "Export \(remaining == 1 ? "the remaining photograph" : "\(remaining) remaining photographs") next time?",
                 detail: "Quitting stops the export. Files already exported stay; Negs offers to export the rest when it opens again.",
-                buttons: [.init(title: "Quit"), .init(title: "Cancel", role: .cancel)]), 0))
+                buttons: [.init(title: "Quit"), .init(title: "Cancel", role: .cancel)]
+            ), 0))
         }
         if model.exporting {
             questions.append((AppAlert(
                 title: "An export is still in progress.",
                 detail: "Quitting cancels it. Any existing file at the destination is left unchanged.",
-                buttons: [.init(title: "Continue Exporting", role: .cancel), .init(title: "Quit")]), 1))
+                buttons: [.init(title: "Continue Exporting", role: .cancel), .init(title: "Quit")]
+            ), 1))
         }
         return questions
     }
@@ -234,15 +256,18 @@ import SwiftUI
     }
 
     private func removeAllAppData() {
-        guard !removingAppData, !terminating, !model.saving, !model.exporting, !model.batchRunning, !updates.installing, !updates.sessionInProgress else { return }
+        guard !removingAppData, !terminating, !model.saving, !model.exporting, !model.batchRunning, !updates.installing,
+              !updates.sessionInProgress else { return }
         Task {
             let answer = await model.ask(AppAlert(
                 title: "Remove all Negs app data and quit?",
                 detail: "This removes your settings, presets, saved editing session, recent-file history, and caches. Your current adjustments will be discarded. Original photographs and exported images are kept.\n\nNegs remains installed. You can move it to the Trash after it quits.",
-                buttons: [.init(title: "Cancel", role: .cancel), .init(title: "Remove App Data and Quit", role: .destructive)]))
+                buttons: [.init(title: "Cancel", role: .cancel), .init(title: "Remove App Data and Quit", role: .destructive)]
+            ))
             guard answer.button == 1 else { return }
             // Anything started while it was asking keeps the data.
-            guard !removingAppData, !terminating, !model.saving, !model.exporting, !model.batchRunning, !updates.installing, !updates.sessionInProgress else { return }
+            guard !removingAppData, !terminating, !model.saving, !model.exporting, !model.batchRunning, !updates.installing,
+                  !updates.sessionInProgress else { return }
             removingAppData = true
             updates.stopForAppDataRemoval()
             editor?.prepareForAppDataRemoval()
@@ -258,17 +283,25 @@ import SwiftUI
                 if !AppDataCleaner.removePreferences(domain: locations.preferencesDomain) {
                     failures.append("The saved preferences could not be cleared.")
                 }
-                if failures.isEmpty { break }
+                if failures.isEmpty {
+                    break
+                }
                 // The window is gone, so the sheet stands on its own.
-                let retry = await model.ask(AppAlert(title: "Some app data could not be removed.", detail: failures.joined(separator: "\n\n"),
-                                                     buttons: [.init(title: "Retry"), .init(title: "Quit", role: .cancel)]))
-                if retry.button != 0 { break }
+                let retry = await model.ask(AppAlert(
+                    title: "Some app data could not be removed.",
+                    detail: failures.joined(separator: "\n\n"),
+                    buttons: [.init(title: "Retry"), .init(title: "Quit", role: .cancel)]
+                ))
+                if retry.button != 0 {
+                    break
+                }
             }
             appDataRemovalFinished = true
             NSApp.terminate(nil)
         }
     }
-    func applicationWillTerminate(_ notification: Notification) {
+
+    func applicationWillTerminate(_: Notification) {
         updates.stop()
         model.shutdown()
     }
@@ -310,7 +343,8 @@ struct EditorCanvas: View {
                 if let tray = model.tray, !grid {
                     StockTray(model: model, visit: tray)
                 } else if !dropTargeted, !model.imageOnly,
-                          model.source != nil || model.exporting || model.batch != nil {
+                          model.source != nil || model.exporting || model.batch != nil
+                {
                     StatusBar(model: model)
                 }
             }
@@ -344,15 +378,22 @@ struct InspectorPanel: View {
     var body: some View {
         ZStack(alignment: .top) {
             Theme.panel
-            if !built { Color.clear }
-            else if let session = model.cropSession { CropInspector(model: model, session: session) }
-            else {
+            if !built {
+                Color.clear
+            } else if let session = model.cropSession {
+                CropInspector(model: model, session: session)
+            } else {
                 VStack(spacing: 0) {
                     PaneHeader(model: model)
-                    if model.inspectorPane == .presets { PresetInspector(model: model) }
+                    if model.inspectorPane == .presets {
+                        PresetInspector(model: model)
+                    }
                     // The sections aren't built until a photograph opens.
-                    else if model.source == nil { InspectorEmptyLine() }
-                    else { AdjustmentInspector(model: model) }
+                    else if model.source == nil {
+                        InspectorEmptyLine()
+                    } else {
+                        AdjustmentInspector(model: model)
+                    }
                 }
             }
         }
@@ -398,7 +439,10 @@ struct CanvasArea: View {
     /// A single metadata caption above the image. Stock selectors live in the
     /// left develop rail, leaving the photograph's top edge visually quiet.
     static let captionBand: CGFloat = 82
-    private var headerBand: CGFloat { model.source == nil ? 54 : Self.captionBand }
+    private var headerBand: CGFloat {
+        model.source == nil ? 54 : Self.captionBand
+    }
+
     static let labelBand: CGFloat = 0
 
     var body: some View {
@@ -410,7 +454,9 @@ struct CanvasArea: View {
                 EmptyCanvas(model: model, dropping: dropping)
             } else {
                 let failure = model.developFailure
-                if failure == nil, !dropping, model.comparisonMode != .threeUp { lightTable }
+                if failure == nil, !dropping, model.comparisonMode != .threeUp {
+                    lightTable
+                }
                 VStack(spacing: 0) {
                     Color.clear.frame(height: headerBand)
                     // Couldn't develop: the last develop, faded and greyed.
@@ -439,11 +485,11 @@ struct CanvasArea: View {
                         Label("Format", systemImage: "camera.aperture")
                             .padding(.horizontal, 9).padding(.vertical, 6)
                     }
-                        .popover(isPresented: $showingFilmFormat, arrowEdge: .top) {
-                            FilmFormatPicker(model: model)
-                                .padding(10).frame(width: 300).background(Theme.panel)
-                        }
-                        .help("Choose the camera film format used for this photograph")
+                    .popover(isPresented: $showingFilmFormat, arrowEdge: .top) {
+                        FilmFormatPicker(model: model)
+                            .padding(10).frame(width: 300).background(Theme.panel)
+                    }
+                    .help("Choose the camera film format used for this photograph")
                     toolbarDivider
                     Menu {
                         Picker("Preview", selection: Binding(get: { model.comparisonMode }, set: { model.comparisonMode = $0 })) {
@@ -452,7 +498,9 @@ struct CanvasArea: View {
                         Divider()
                         Button("Save Current as Version 1") { model.saveVersion(1) }
                         Button("Save Current as Version 2") { model.saveVersion(2) }
-                        if !model.savedVersions.isEmpty { Divider() }
+                        if !model.savedVersions.isEmpty {
+                            Divider()
+                        }
                         ForEach(model.savedVersions) { version in Button("Apply \(version.name)") { model.applyVersion(version.slot) } }
                     } label: {
                         Label("Compare", systemImage: "square.split.2x1")
@@ -466,7 +514,7 @@ struct CanvasArea: View {
                     }
                     .foregroundStyle(frameBorderVisible ? Theme.accent : Theme.label)
                     .accessibilityAddTraits(frameBorderVisible ? .isSelected : [])
-                        .help("Show a viewer-only frame; it is never exported")
+                    .help("Show a viewer-only frame; it is never exported")
                 }
                 .buttonStyle(InkPressStyle())
                 .font(Theme.text(12, weight: 600))
@@ -479,7 +527,8 @@ struct CanvasArea: View {
         }
         .overlay {
             if (model.comparisonMode == .wipe && model.comparisonOriginal != nil)
-                || model.comparisonMode == .versionWipe {
+                || model.comparisonMode == .versionWipe
+            {
                 GeometryReader { proxy in
                     let y = headerBand
                     let height = max(proxy.size.height - headerBand - Self.labelBand, 1)
@@ -499,7 +548,8 @@ struct CanvasArea: View {
                                     })
                         } else {
                             let hasBothVersions = [1, 2].allSatisfy { slot in model.savedVersions.contains(where: { $0.slot == slot }) }
-                            Text(hasBothVersions ? "Rendering both saved versions at preview quality…" : "Save Version 1 and Version 2 to compare them")
+                            Text(hasBothVersions ? "Rendering both saved versions at preview quality…" :
+                                "Save Version 1 and Version 2 to compare them")
                                 .font(.system(size: 13, weight: .medium, design: .monospaced))
                                 .padding(10).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 7))
                                 .position(x: proxy.size.width / 2, y: y + height / 2)
@@ -539,8 +589,8 @@ struct CanvasArea: View {
                                 .help("Zoom out")
                             Button { model.zoom(fit: true) } label: { Text(model.comparisonMode == .versionWipe ? "Fit Both" : "Fit") }
                                 .help(model.comparisonMode == .versionWipe
-                                      ? "Fit both versions together. Pan and zoom stay matched."
-                                      : "Fit the full photograph in the preview")
+                                    ? "Fit both versions together. Pan and zoom stay matched."
+                                    : "Fit the full photograph in the preview")
                             Button { model.canvasScale.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
                                 .help("Zoom in")
                             Divider().frame(height: 16)
@@ -562,9 +612,14 @@ struct CanvasArea: View {
         // On its own dark plate, so it reads on any sheet.
         .overlay(alignment: .topLeading) { developTag }
         .onContinuousHover { phase in
-            let over: Bool
-            if case .active(let point) = phase, let print = shownPrint { over = print.contains(point) } else { over = false }
-            if over != overPrint { overPrint = over }
+            let over: Bool = if case let .active(point) = phase, let print = shownPrint {
+                print.contains(point)
+            } else {
+                false
+            }
+            if over != overPrint {
+                overPrint = over
+            }
         }
     }
 
@@ -595,7 +650,8 @@ struct CanvasArea: View {
     /// (`LightTable`). Fitted only: zoomed in, the print has no edges on screen.
     @ViewBuilder private var lightTable: some View {
         if !geometry.zoomed, let print = shownPrint,
-           let light = LightTable.light(sheet: sheet.hex, edge: LightTable.edge(of: shownBorder)) {
+           let light = LightTable.light(sheet: sheet.hex, edge: LightTable.edge(of: shownBorder))
+        {
             LightTableGlow(print: print, color: light)
         }
     }
@@ -608,7 +664,12 @@ struct CanvasArea: View {
             if let title, !dropping, !model.cropping {
                 GeometryReader { proxy in
                     let canvas = CGRect(origin: .zero, size: proxy.size)
-                    let visible = shownPrint.map { $0.intersection(canvas) } ?? CGRect(x: 0, y: headerBand, width: proxy.size.width, height: 0)
+                    let visible = shownPrint.map { $0.intersection(canvas) } ?? CGRect(
+                        x: 0,
+                        y: headerBand,
+                        width: proxy.size.width,
+                        height: 0
+                    )
                     DevelopTag(title: title)
                         .frame(width: max(visible.width, 1))
                         .offset(x: visible.minX, y: visible.minY + 16)
@@ -631,9 +692,7 @@ struct CanvasArea: View {
                           scale: model.canvasScale, geometry: geometry, upsideDown: model.upsideDown,
                           doubleClick: { [model] in model.doubleClickPhotograph(zoomed: $0) })
         } else if let image = model.image {
-            let frame: AnyObject = model.portraitRetouchOverlayVisible
-                ? (model.portraitRetouchMaskPreview.map { $0 as AnyObject } ?? model.original ?? image)
-                : (model.original ?? image)
+            let frame: AnyObject = model.original ?? image
             canvas(frame, size: model.imageSize, rotation: model.imageRotation)
         } else if let standIn = model.standIn {
             // Finished already: drawn as it is, the size the photograph will be.
@@ -689,23 +748,34 @@ struct CanvasArea: View {
 
     private func canvas(_ image: AnyObject, size: CGSize, rotation: Int) -> some View {
         let wipeBase: AnyObject = model.comparisonMode == .versionWipe ? (model.versionImages[2] ?? image) : image
-        return PreviewCanvas(image: wipeBase, size: size, rotation: rotation, crop: model.crop, border: previewBorder(for: model.crop.size(of: size)), filmTexture: model.filmTexture,
-                      filmStrip: model.filmStrip, diagnosticOverlay: model.comparisonMode == .off && model.original == nil ? model.diagnosticOverlay : nil,
-                      backgroundMaskOverlay: model.comparisonMode == .off && model.original == nil ? model.visibleBackgroundMaskOverlay : nil,
-                      backgroundMaskOverlayOpacity: CGFloat(model.backgroundMaskOverlayOpacity),
-                      comparisonImage: wipeComparisonImage, wipeFraction: model.wipePosition,
-                      zoomCommand: model.zoomCommand, fit: model.fitImage, scale: model.canvasScale, geometry: geometry,
-                      upsideDown: model.upsideDown, settled: model.original != nil || model.showsSettledFrame,
-                      doubleClick: { [model] in model.doubleClickPhotograph(zoomed: $0) },
-                      colorPickTapEnabled: model.scopeMode == .picker,
-                      colorPicked: { [model] point in model.pickColor(at: point) },
-                      maskPaintingEnabled: (model.backgroundMaskBrushActive && !model.backgroundMaskGenerating)
-                          || model.portraitRetouchBrushActive && !model.portraitRetouchMaskGenerating,
-                      maskBrushSubtract: model.portraitRetouchBrushActive
-                          ? model.portraitRetouchBrushSubtract : model.backgroundMaskBrushSubtract,
-                      maskStrokeBegan: { [model] point in model.beginBackgroundMaskStroke(at: point) },
-                      maskStrokeChanged: { [model] point in model.continueBackgroundMaskStroke(at: point) },
-                      maskStrokeEnded: { [model] in model.endBackgroundMaskStroke() })
+        return PreviewCanvas(
+            image: wipeBase,
+            size: size,
+            rotation: rotation,
+            crop: model.crop,
+            border: previewBorder(for: model.crop.size(of: size)),
+            filmTexture: model.filmTexture,
+            filmStrip: model.filmStrip,
+            diagnosticOverlay: model.comparisonMode == .off && model.original == nil ? model.diagnosticOverlay : nil,
+            backgroundMaskOverlay: model.comparisonMode == .off && model.original == nil ? model.visibleBackgroundMaskOverlay : nil,
+            backgroundMaskOverlayOpacity: CGFloat(model.backgroundMaskOverlayOpacity),
+            comparisonImage: wipeComparisonImage,
+            wipeFraction: model.wipePosition,
+            zoomCommand: model.zoomCommand,
+            fit: model.fitImage,
+            scale: model.canvasScale,
+            geometry: geometry,
+            upsideDown: model.upsideDown,
+            settled: model.original != nil || model.showsSettledFrame,
+            doubleClick: { [model] in model.doubleClickPhotograph(zoomed: $0) },
+            colorPickTapEnabled: model.scopeMode == .picker,
+            colorPicked: { [model] point in model.pickColor(at: point) },
+            maskPaintingEnabled: model.backgroundMaskBrushActive && !model.backgroundMaskGenerating,
+            maskBrushSubtract: model.backgroundMaskBrushSubtract,
+            maskStrokeBegan: { [model] point in model.beginBackgroundMaskStroke(at: point) },
+            maskStrokeChanged: { [model] point in model.continueBackgroundMaskStroke(at: point) },
+            maskStrokeEnded: { [model] in model.endBackgroundMaskStroke() }
+        )
     }
 
     private var wipeComparisonImage: AnyObject? {
@@ -732,10 +802,11 @@ struct CanvasArea: View {
         }
         .buttonStyle(.borderless)
         .disabled(!saved)
-        .help(saved ? "Select Version \(slot) to edit it; changes are saved back to that version." : "Save an edit to Version \(slot) first.")
+        .help(saved ? "Select Version \(slot) to edit it; changes are saved back to that version." :
+            "Save an edit to Version \(slot) first.")
     }
 
-    @ViewBuilder private var comparePanels: some View {
+    private var comparePanels: some View {
         VStack(spacing: 3) {
             HStack {
                 Spacer()
@@ -758,8 +829,12 @@ struct CanvasArea: View {
             .padding(.horizontal, 12).frame(height: 34)
             HStack(spacing: 1) {
                 comparePanel("Before", image: model.comparisonOriginal, crop: model.crop)
-                ForEach(1...2, id: \.self) { slot in
-                    comparePanel("Version \(slot)", image: model.versionImages[slot], crop: model.savedVersions.first(where: { $0.slot == slot })?.state.crop ?? model.crop)
+                ForEach(1 ... 2, id: \.self) { slot in
+                    comparePanel(
+                        "Version \(slot)",
+                        image: model.versionImages[slot],
+                        crop: model.savedVersions.first(where: { $0.slot == slot })?.state.crop ?? model.crop
+                    )
                 }
             }
         }
@@ -816,8 +891,12 @@ struct CanvasArea: View {
                               navigation: title == "Before" ? nil : model.versionNavigation,
                               navigationSlot: Int(title.split(separator: " ").last ?? ""))
             } else {
-                ContentUnavailableView(title, systemImage: "photo", description: Text(title == "Before" ? "Loading original" : "Save a version to this slot"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    title,
+                    systemImage: "photo",
+                    description: Text(title == "Before" ? "Loading original" : "Save a version to this slot")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -828,7 +907,9 @@ struct CanvasArea: View {
     private func previewBorder(for size: CGSize) -> BorderSettings? {
         guard frameBorderVisible || model.border.enabled else { return nil }
         var border = model.border
-        if frameBorderVisible { border.enabled = true }
+        if frameBorderVisible {
+            border.enabled = true
+        }
         border.export = false
         return border.shown(for: size)
     }

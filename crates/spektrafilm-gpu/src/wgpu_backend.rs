@@ -1,4 +1,4 @@
-/// wgpu compute backend — dispatches WGSL shaders on GPU via Metal/Vulkan.
+//! wgpu compute backend — dispatches WGSL shaders on GPU via Metal/Vulkan.
 
 #[cfg(feature = "wgpu-backend")]
 use std::borrow::Cow;
@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use spektrafilm_math::image::ImageBuf;
 
 #[cfg(feature = "wgpu-backend")]
-use crate::{ComputeBackend, Lut3D, cpu_backend};
+use crate::{ComputeBackend, Lut3D, SpectralPrintInput, SpectralScanInput, cpu_backend};
 
 /// Borrow a `&[Scalar]` as `&[f32]` for GPU upload.
 /// Zero-copy in f32 mode; allocates a converted Vec in f64 mode.
@@ -993,10 +993,9 @@ impl WgpuBackend {
     {
         let key = shader_source.as_ptr() as usize;
         let mut cache = self.pipeline_cache.lock().unwrap();
-        if !cache.contains_key(&key) {
-            let pipeline = self.build_pipeline(shader_source, &layout_entries_fn());
-            cache.insert(key, pipeline);
-        }
+        cache
+            .entry(key)
+            .or_insert_with(|| self.build_pipeline(shader_source, &layout_entries_fn()));
         cache
     }
 
@@ -1057,7 +1056,7 @@ impl WgpuBackend {
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("compute_bind_group"),
-            layout: &bind_group_layout,
+            layout: bind_group_layout,
             entries: &bind_entries,
         });
 
@@ -1078,7 +1077,7 @@ impl WgpuBackend {
                 label: Some("compute_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
             dispatch_linear(&mut pass, n_pixels, cached.workgroup_size);
         }
@@ -1348,7 +1347,7 @@ impl WgpuBackend {
             buf.unmap();
             buf
         } else if let Some(key) = p.image_key {
-            resident_input = Some(self.resident_input(key, img_bytes as u64, || input_f32()));
+            resident_input = Some(self.resident_input(key, img_bytes as u64, input_f32));
             make_img_buf("img_a")
         } else {
             let buf = make_img_buf("img_a");
@@ -1901,22 +1900,25 @@ impl WgpuBackend {
             )
         });
 
+        let frame = GpuFrameContext {
+            device: &self.device,
+            width: image.width,
+            height: image.height,
+            buf_a: &buf_a,
+            buf_b: &buf_b,
+            scratch: &scratch,
+            backend: self,
+        };
+
         // ── Halation auxiliary buffers + bind groups (only if active) ────
         // The two ping-pong buffers are reused as blur input/mid; shared
         // `buf_c` and `buf_d` hold the scatter outputs and the halation
         // accumulator. None of this is touched when `p.halation` is `None`.
-        let halation_state = p.halation.as_ref().filter(|_| film_side).map(|hp| {
-            build_halation_state(
-                &self.device,
-                hp,
-                image.width,
-                image.height,
-                &buf_a,
-                &buf_b,
-                &scratch,
-                self,
-            )
-        });
+        let halation_state = p
+            .halation
+            .as_ref()
+            .filter(|_| film_side)
+            .map(|hp| build_halation_state(&frame, hp));
 
         // ── Highlight boost state ────────────────────────────────────────
         // Runs on raw film exposure immediately after the front pass.
@@ -2000,18 +2002,7 @@ impl WgpuBackend {
         // buffer, optionally blurs it, then adds `g * rgb_offset[c]` to
         // the image. Uses buf_a (free after scan_spectral consumed
         // density_cmy) and one shared scratch buffer.
-        let glare_state = p.glare.as_ref().map(|gp| {
-            build_glare_state(
-                &self.device,
-                gp,
-                image.width,
-                image.height,
-                &buf_a,
-                &buf_b,
-                &scratch,
-                self,
-            )
-        });
+        let glare_state = p.glare.as_ref().map(|gp| build_glare_state(&frame, gp));
 
         let scanner_lens_blur_state = p.scanner_lens_blur_px.and_then(|sigma| {
             (sigma > 0.0).then(|| {
@@ -2054,18 +2045,11 @@ impl WgpuBackend {
         // shared scratch buffers (correction, gaussian). After matmul
         // consumes density_cmy, buf_a serves as blur mid and then as the
         // weighted mix destination. The final density curve overwrites it.
-        let dir_state = p.dir_couplers.as_ref().filter(|_| film_side).map(|dp| {
-            build_dir_state(
-                &self.device,
-                dp,
-                image.width,
-                image.height,
-                &buf_a,
-                &buf_b,
-                &scratch,
-                self,
-            )
-        });
+        let dir_state = p
+            .dir_couplers
+            .as_ref()
+            .filter(|_| film_side)
+            .map(|dp| build_dir_state(&frame, dp));
 
         let enlarger_log_to_linear_state = p.enlarger_diffusion.as_ref().map(|_| {
             build_log_to_linear_state(&self.device, n_pixels, print_exposure_scale, &buf_b, self)
@@ -2161,7 +2145,7 @@ impl WgpuBackend {
             }
             // 2. log10 in-place on buf_b: raw → log_raw (3 channels per thread).
             let (log10_pipe, log10_bg, _keepalive) = &bg_log10;
-            dispatch(&mut encoder, &log10_pipe, log10_bg, n_pixels);
+            dispatch(&mut encoder, log10_pipe, log10_bg, n_pixels);
             // 3. Density curve (film, normalized): buf_b (log_raw) → buf_a (density_cmy)
             dispatch(&mut encoder, &density_pipe, &bg_density_film, n_pixels);
             profiler.mark("log10_density", &mut encoder);
@@ -2294,10 +2278,12 @@ impl WgpuBackend {
                     &mut encoder,
                     &buf_b,
                     &rgba,
-                    n_pixels,
-                    image.width,
-                    image.height,
-                    encoded,
+                    DisplayFrameParams {
+                        n_pixels,
+                        width: image.width,
+                        height: image.height,
+                        encoded,
+                    },
                     post.as_deref(),
                 );
                 encoder.copy_buffer_to_buffer(&rgba, 0, &rgba_readback, 0, bytes);
@@ -2356,12 +2342,15 @@ impl WgpuBackend {
         encoder: &mut wgpu::CommandEncoder,
         rgb: &wgpu::Buffer,
         rgba: &wgpu::Buffer,
-        n_pixels: u32,
-        width: u32,
-        height: u32,
-        encoded: bool,
+        frame: DisplayFrameParams,
         post: Option<&crate::DisplayPost>,
     ) {
+        let DisplayFrameParams {
+            n_pixels,
+            width,
+            height,
+            encoded,
+        } = frame;
         #[repr(C)]
         #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
         struct Params {
@@ -2450,9 +2439,6 @@ impl WgpuBackend {
             film_expand: [f32; 4],
             skin: [f32; 4],
             skin_flags: [f32; 4],
-            relight_flags: [f32; 4],
-            relight_positions: [[f32; 4]; 3],
-            relight_colors: [[f32; 4]; 3],
         }
         let uniform = match post {
             Some(p) => Post {
@@ -2501,23 +2487,6 @@ impl WgpuBackend {
                     p.skin_shaper.bellcurve_width,
                     p.skin_shaper.phighlighter as u8 as f32,
                 ],
-                relight_flags: [p.relight_enabled as u8 as f32, p.relight_strength, 0.0, 0.0],
-                relight_positions: p.relight_lights.map(|light| {
-                    [
-                        light.x,
-                        light.y,
-                        light.radius,
-                        if light.enabled { light.intensity } else { 0.0 },
-                    ]
-                }),
-                relight_colors: p.relight_lights.map(|light| {
-                    [
-                        light.color[0],
-                        light.color[1],
-                        light.color[2],
-                        light.enabled as u8 as f32,
-                    ]
-                }),
             },
             None => Post {
                 on: 0,
@@ -2535,9 +2504,6 @@ impl WgpuBackend {
                 film_expand: [0.0; 4],
                 skin: [0.0; 4],
                 skin_flags: [0.0; 4],
-                relight_flags: [0.0; 4],
-                relight_positions: [[0.0; 4]; 3],
-                relight_colors: [[0.0; 4]; 3],
             },
         };
         let tables: Vec<f32> = match post {
@@ -2794,10 +2760,9 @@ impl WgpuBackend {
         let entries_for_compile = entries;
         let mut cache = self.pipeline_cache.lock().unwrap();
         let key = shader_source.as_ptr() as usize;
-        if !cache.contains_key(&key) {
-            let pipeline = self.build_pipeline(shader_source, &entries_for_compile);
-            cache.insert(key, pipeline);
-        }
+        cache
+            .entry(key)
+            .or_insert_with(|| self.build_pipeline(shader_source, &entries_for_compile));
         // Drop the guard but the underlying Arc keeps the entries alive.
         // Return cloned handles.
         let cached = cache.get(&key).unwrap();
@@ -4153,16 +4118,16 @@ impl ComputeBackend for WgpuBackend {
         cpu_backend::CpuBackend.lut3d_interp(img, lut)
     }
 
-    fn scan_spectral(
-        &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        normalization: f64,
-        cat: &[[f64; 3]; 3],
-        xyz_to_rgb: &[[f64; 3]; 3],
-    ) -> ImageBuf {
+    fn scan_spectral(&self, input: SpectralScanInput<'_>) -> ImageBuf {
+        let SpectralScanInput {
+            density_cmy,
+            channel_density,
+            base_density,
+            illuminant,
+            normalization,
+            cat,
+            xyz_to_rgb,
+        } = input;
         // GPU live-preview path collapses CAT and XYZ→RGB into a single
         // matrix — small precision drop acceptable for preview, matches
         // the same trade-off as `hanatos2025_rgb_to_raw`.
@@ -4263,16 +4228,16 @@ impl ComputeBackend for WgpuBackend {
         )
     }
 
-    fn print_spectral(
-        &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        sensitivity: &[[f64; 3]],
-        normalization_factor: f64,
-        preflash: [f64; 3],
-    ) -> ImageBuf {
+    fn print_spectral(&self, input: SpectralPrintInput<'_>) -> ImageBuf {
+        let SpectralPrintInput {
+            density_cmy,
+            channel_density,
+            base_density,
+            illuminant,
+            sensitivity,
+            normalization_factor,
+            preflash,
+        } = input;
         let n_wl = channel_density.len();
         let n_pixels = density_cmy.pixel_count() as u32;
 
@@ -4561,6 +4526,27 @@ impl ComputeBackend for WgpuBackend {
 /// All passes operate on the resident image buffer (passed in as `buf_b`),
 /// using `buf_a` as blur intermediate and two shared scratch buffers
 /// `buf_c` / `buf_d` for scatter outputs and the halation accumulator.
+#[cfg(feature = "wgpu-backend")]
+#[derive(Clone, Copy)]
+struct DisplayFrameParams {
+    n_pixels: u32,
+    width: u32,
+    height: u32,
+    encoded: bool,
+}
+
+#[cfg(feature = "wgpu-backend")]
+#[derive(Clone, Copy)]
+struct GpuFrameContext<'a> {
+    device: &'a wgpu::Device,
+    width: u32,
+    height: u32,
+    buf_a: &'a wgpu::Buffer,
+    buf_b: &'a wgpu::Buffer,
+    scratch: &'a [wgpu::Buffer],
+    backend: &'a WgpuBackend,
+}
+
 #[cfg(feature = "wgpu-backend")]
 struct HalationState {
     // Owns all the auxiliary buffers + bind groups; only `encode_passes` is
@@ -5141,15 +5127,18 @@ impl RefBlur {
 
 #[cfg(feature = "wgpu-backend")]
 fn build_halation_state(
-    device: &wgpu::Device,
+    frame: &GpuFrameContext<'_>,
     hp: &crate::HalationGpuParams,
-    width: u32,
-    height: u32,
-    buf_a: &wgpu::Buffer,
-    buf_b: &wgpu::Buffer,
-    scratch: &[wgpu::Buffer],
-    backend: &WgpuBackend,
 ) -> HalationState {
+    let GpuFrameContext {
+        device,
+        width,
+        height,
+        buf_a,
+        buf_b,
+        scratch,
+        backend,
+    } = *frame;
     let n_pixels = (width as usize) * (height as usize);
     let buf_c = scratch[0].clone();
     let buf_d = scratch[1].clone();
@@ -5469,7 +5458,7 @@ fn fft_size(target: u32) -> u32 {
     loop {
         let mut m = n;
         for p in [2, 3, 5] {
-            while m % p == 0 {
+            while m.is_multiple_of(p) {
                 m /= p;
             }
         }
@@ -5485,7 +5474,7 @@ fn fft_size(target: u32) -> u32 {
 fn fft_radices(mut n: u32) -> Vec<u32> {
     let mut out = Vec::new();
     for p in [4, 2, 3, 5] {
-        while n % p == 0 {
+        while n.is_multiple_of(p) {
             out.push(p);
             n /= p;
         }
@@ -5618,7 +5607,7 @@ impl Fft2d {
             pass.dispatch_workgroups(*x, *y, 1);
         }
         // The last stage read from `from_a` and wrote the other buffer.
-        !self.stages.last().map_or(false, |s| s.2)
+        !self.stages.last().is_some_and(|s| s.2)
     }
 }
 
@@ -5877,15 +5866,15 @@ fn build_diffusion_state(
         let kernel_fft = Fft2d::new(
             device, backend, n1, n2, &grid_a, &grid_b, &tw1, &tw2, false, true,
         );
-        let k_in_a = kernel_fft.stages.len() % 2 == 0;
+        let k_in_a = kernel_fft.stages.len().is_multiple_of(2);
         let image_fft = Fft2d::new(
             device, backend, n1, n2, &grid_a, &grid_b, &tw1, &tw2, false, true,
         );
-        let x_in_a = image_fft.stages.len() % 2 == 0;
+        let x_in_a = image_fft.stages.len().is_multiple_of(2);
         let inverse_fft = Fft2d::new(
             device, backend, n1, n2, &grid_a, &grid_b, &tw1, &tw2, true, x_in_a,
         );
-        let y_in_a = x_in_a == (inverse_fft.stages.len() % 2 == 0);
+        let y_in_a = x_in_a == inverse_fft.stages.len().is_multiple_of(2);
         channels.push(DiffusionChannel {
             psf: job(0, c, &grid_a),
             kernel_fft,
@@ -6349,16 +6338,16 @@ struct DirState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-fn build_dir_state(
-    device: &wgpu::Device,
-    dp: &crate::DirCouplersGpuParams<'_>,
-    width: u32,
-    height: u32,
-    buf_a: &wgpu::Buffer,
-    buf_b: &wgpu::Buffer,
-    scratch: &[wgpu::Buffer],
-    backend: &WgpuBackend,
-) -> DirState {
+fn build_dir_state(frame: &GpuFrameContext<'_>, dp: &crate::DirCouplersGpuParams<'_>) -> DirState {
+    let GpuFrameContext {
+        device,
+        width,
+        height,
+        buf_a,
+        buf_b,
+        scratch,
+        backend,
+    } = *frame;
     let n_pixels = (width as usize) * (height as usize);
     let buf_correction = scratch[0].clone();
     let buf_diffused = scratch[1].clone();
@@ -6858,16 +6847,16 @@ struct GlareState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-fn build_glare_state(
-    device: &wgpu::Device,
-    gp: &crate::GlareGpuParams,
-    width: u32,
-    height: u32,
-    buf_a: &wgpu::Buffer,
-    buf_b: &wgpu::Buffer,
-    scratch: &[wgpu::Buffer],
-    backend: &WgpuBackend,
-) -> GlareState {
+fn build_glare_state(frame: &GpuFrameContext<'_>, gp: &crate::GlareGpuParams) -> GlareState {
+    let GpuFrameContext {
+        device,
+        width,
+        height,
+        buf_a,
+        buf_b,
+        scratch,
+        backend,
+    } = *frame;
     let n_pixels = (width as usize) * (height as usize);
     let scratch = scratch[0].clone();
 
@@ -8068,11 +8057,11 @@ mod grain_tests {
                 pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(x, y, 1);
             });
-            for b in 0..blocks as usize {
+            for (b, value) in out.iter().take(blocks as usize).enumerate() {
                 let lo = b * 2048;
                 let hi = (lo + 2048).min(n_values as usize);
                 let expected = data[lo..hi].iter().cloned().fold(f32::MIN, f32::max);
-                assert_eq!(out[b], expected, "block {b}, peak at {peak_at}");
+                assert_eq!(*value, expected, "block {b}, peak at {peak_at}");
             }
             assert_eq!(out[blocks as usize], -1.0, "wrote past the last block");
         }
@@ -8144,16 +8133,16 @@ mod grain_tests {
             let a = 1.0 - b1 - b2 - b3;
             let n = line.len();
             let (mut w1, mut w2, mut w3) = (line[0], line[0], line[0]);
-            for j in 0..n {
-                let v = a * line[j] + b1 * w1 + b2 * w2 + b3 * w3;
-                line[j] = v;
+            for value in line.iter_mut() {
+                let v = a * *value + b1 * w1 + b2 * w2 + b3 * w3;
+                *value = v;
                 (w3, w2, w1) = (w2, w1, v);
             }
             let xn = line[n - 1];
             (w1, w2, w3) = (xn, xn, xn);
-            for j in (0..n).rev() {
-                let v = a * line[j] + b1 * w1 + b2 * w2 + b3 * w3;
-                line[j] = v;
+            for value in line.iter_mut().rev() {
+                let v = a * *value + b1 * w1 + b2 * w2 + b3 * w3;
+                *value = v;
                 (w3, w2, w1) = (w2, w1, v);
             }
         };
@@ -8340,16 +8329,16 @@ mod grain_tests {
             let a = 1.0 - b1 - b2 - b3;
             let n = line.len();
             let (mut w1, mut w2, mut w3) = (line[0], line[0], line[0]);
-            for j in 0..n {
-                let v = a * line[j] + b1 * w1 + b2 * w2 + b3 * w3;
-                line[j] = v;
+            for value in line.iter_mut() {
+                let v = a * *value + b1 * w1 + b2 * w2 + b3 * w3;
+                *value = v;
                 (w3, w2, w1) = (w2, w1, v);
             }
             let xn = line[n - 1];
             (w1, w2, w3) = (xn, xn, xn);
-            for j in (0..n).rev() {
-                let v = a * line[j] + b1 * w1 + b2 * w2 + b3 * w3;
-                line[j] = v;
+            for value in line.iter_mut().rev() {
+                let v = a * *value + b1 * w1 + b2 * w2 + b3 * w3;
+                *value = v;
                 (w3, w2, w1) = (w2, w1, v);
             }
         };
@@ -8812,7 +8801,7 @@ mod grain_tests {
             &ImageBuf::from_data(width, height, f32_to_scalars(data)),
             &gp,
         );
-        let out: Vec<f32> = out.data.iter().map(|&v| v as f32).collect();
+        let out: Vec<f32> = out.data.to_vec();
 
         for c in 0..3 {
             let d_in = (density[c] + density_min[c]) as f64;

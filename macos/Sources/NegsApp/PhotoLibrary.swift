@@ -59,7 +59,10 @@ private enum BurstClusterEngine {
 
 enum LibraryFlag: String, CaseIterable, Codable, Identifiable, Sendable {
     case none, picked, rejected
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .none: "Unflagged"
@@ -71,7 +74,10 @@ enum LibraryFlag: String, CaseIterable, Codable, Identifiable, Sendable {
 
 enum LibraryFilter: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case all, picked, clientPicks, rejected, unrated, fiveStar, exportQueued, missing
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .all: "All Photos"
@@ -84,6 +90,7 @@ enum LibraryFilter: String, CaseIterable, Codable, Hashable, Identifiable, Senda
         case .missing: "Missing Files"
         }
     }
+
     var symbol: String {
         switch self {
         case .all: "square.grid.2x2"
@@ -100,7 +107,10 @@ enum LibraryFilter: String, CaseIterable, Codable, Hashable, Identifiable, Senda
 
 enum LibrarySort: String, CaseIterable, Equatable, Identifiable, Sendable {
     case name, newest, oldest, cullScore, sharpness, aesthetics
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .name: "Name"
@@ -128,6 +138,7 @@ enum CullFilterChip: CaseIterable, Hashable, Sendable {
         case .rejects: "Rejects"
         }
     }
+
     var symbol: String {
         switch self {
         case .eyesOpen: "eye"
@@ -156,8 +167,13 @@ enum CullDecision: String, Codable, Sendable {
 
 enum TopPickUnit: String, CaseIterable, Identifiable {
     case images, percent
-    var id: String { rawValue }
-    var title: String { self == .images ? "images per scene" : "% per scene" }
+    var id: String {
+        rawValue
+    }
+
+    var title: String {
+        self == .images ? "images per scene" : "% per scene"
+    }
 }
 
 struct CullAnalysisSummary: Equatable {
@@ -194,7 +210,7 @@ struct CullAnalysis: Codable, Hashable, Sendable {
 
     var hardReject: Bool {
         !failed && (eyesOpen == false || sharpness < 18 || (faceSharpness ?? 100) < 28
-                    || (exposure ?? 100) < 18 || (faceExposure ?? 100) < 16 || score < 28 || utilityImage)
+            || (exposure ?? 100) < 18 || (faceExposure ?? 100) < 16 || score < 28 || utilityImage)
     }
 }
 
@@ -208,7 +224,9 @@ struct LibraryPhoto: Codable, Hashable, Identifiable, Sendable {
     var missing = false
     var albumIDs = Set<UUID>()
     var cull: CullAnalysis?
-    var id: URL { file.url }
+    var id: URL {
+        file.url
+    }
 
     func matches(_ filter: LibraryFilter) -> Bool {
         switch filter {
@@ -228,13 +246,16 @@ struct LibraryFolder: Codable, Hashable, Identifiable, Sendable {
     var id: UUID
     var path: String
     var bookmark: Data?
-    var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    var name: String {
+        URL(fileURLWithPath: path).lastPathComponent
+    }
 
     func resolvedURL() -> URL {
         guard let bookmark else { return URL(fileURLWithPath: path) }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope],
-                                 relativeTo: nil, bookmarkDataIsStale: &stale) else {
+                                 relativeTo: nil, bookmarkDataIsStale: &stale)
+        else {
             return URL(fileURLWithPath: path)
         }
         return url
@@ -269,7 +290,14 @@ struct LibraryProject: Codable, Hashable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case id, name, folderIDs, projectFilePath, photoPaths, excludedPhotoPaths }
 
-    init(id: UUID, name: String, folderIDs: Set<UUID> = [], projectFilePath: String? = nil, photoPaths: Set<String> = [], excludedPhotoPaths: Set<String> = []) {
+    init(
+        id: UUID,
+        name: String,
+        folderIDs: Set<UUID> = [],
+        projectFilePath: String? = nil,
+        photoPaths: Set<String> = [],
+        excludedPhotoPaths: Set<String> = []
+    ) {
         self.id = id; self.name = name; self.folderIDs = folderIDs; self.projectFilePath = projectFilePath
         self.photoPaths = photoPaths; self.excludedPhotoPaths = excludedPhotoPaths
     }
@@ -301,7 +329,8 @@ private struct PhotoLibraryDocument: Codable, Sendable {
     init() {}
 
     init(schema: Int = 2, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
-         smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil) {
+         smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil)
+    {
         self.schema = schema
         self.folders = folders
         self.photos = photos
@@ -397,6 +426,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private(set) var folders: [LibraryFolder] = [] {
         didSet { scopePhotosCache = nil; scopedFilterCountsCache = nil }
     }
+
     private(set) var photos: [LibraryPhoto] = [] {
         didSet {
             sceneGroupsCache = nil; topPicksCache = nil; burstLeadsCache = nil
@@ -404,13 +434,16 @@ private struct LibraryProjectDocument: Codable, Sendable {
             scopePhotosCache = nil; photoByURLCache = nil
         }
     }
+
     private(set) var albums: [LibraryAlbum] = []
     private(set) var projects: [LibraryProject] = [] {
         didSet { sidebarCountsCache = nil; scopedFilterCountsCache = nil; scopePhotosCache = nil }
     }
+
     private(set) var smartCollections: [SmartLibraryCollection] = [] {
         didSet { sidebarCountsCache = nil }
     }
+
     var filter: LibraryFilter = .all
     /// Shared culling filters stay active as the user moves between Library and Edit.
     var cullFilters = Set<CullFilterChip>()
@@ -423,20 +456,28 @@ private struct LibraryProjectDocument: Codable, Sendable {
     var selectedPhotoURL: URL?
     /// Transient grid selection; the catalog's selected photo remains the inspector focus.
     var gridSelection = LibrarySelection()
-    var topPickUnit: TopPickUnit = TopPickUnit(rawValue: UserDefaults.standard.string(forKey: "negs.library.topPickUnit") ?? "images") ?? .images {
+    var topPickUnit: TopPickUnit =
+        .init(rawValue: UserDefaults.standard.string(forKey: "negs.library.topPickUnit") ?? "images") ?? .images
+    {
         didSet {
             let maximum = topPickUnit == .percent ? 100 : 10000
-            if topPickValue > maximum { topPickValue = maximum }
+            if topPickValue > maximum {
+                topPickValue = maximum
+            }
             UserDefaults.standard.set(topPickUnit.rawValue, forKey: "negs.library.topPickUnit")
         }
     }
+
     var topPickValue: Int = max(1, UserDefaults.standard.object(forKey: "negs.library.topPickValue") as? Int ?? 4) {
         didSet {
             let bounded = min(max(topPickValue, 1), topPickUnit == .percent ? 100 : 10000)
-            if bounded != topPickValue { topPickValue = bounded; return }
+            if bounded != topPickValue {
+                topPickValue = bounded; return
+            }
             UserDefaults.standard.set(topPickValue, forKey: "negs.library.topPickValue")
         }
     }
+
     private(set) var loaded = false
     private(set) var refreshing = false
     private(set) var refreshProgress = 0
@@ -470,8 +511,10 @@ private struct LibraryProjectDocument: Codable, Sendable {
     var sidebarCounts: LibrarySidebarCounts {
         // Keep Observation dependencies even when the ignored cache answers.
         _ = photos; _ = smartCollections; _ = projects
-        if let sidebarCountsCache { return sidebarCountsCache }
-        let smartFilters = Set(smartCollections.map { $0.filter })
+        if let sidebarCountsCache {
+            return sidebarCountsCache
+        }
+        let smartFilters = Set(smartCollections.map(\.filter))
         let projectByFolder = Dictionary(projects.flatMap { project in
             project.folderIDs.map { ($0, project.id) }
         }, uniquingKeysWith: { first, _ in first })
@@ -482,7 +525,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         var counts = LibrarySidebarCounts()
         for photo in photos {
             counts.folders[photo.folderID, default: 0] += 1
-            for albumID in photo.albumIDs { counts.albums[albumID, default: 0] += 1 }
+            for albumID in photo.albumIDs {
+                counts.albums[albumID, default: 0] += 1
+            }
             let path = photo.file.url.standardizedFileURL.path
             let ownerID = projectByFolder[photo.folderID]
             if let ownerID, let owner = projectsByID[ownerID], !owner.excludedPhotoPaths.contains(path) {
@@ -495,7 +540,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 }
             }
             for filter in LibraryFilter.allCases where filter != .missing {
-                if photo.matches(filter) && !photo.missing { counts.filters[filter, default: 0] += 1 }
+                if photo.matches(filter), !photo.missing {
+                    counts.filters[filter, default: 0] += 1
+                }
             }
             for filter in smartFilters where photo.matches(filter) && !photo.missing {
                 counts.smartCollections[filter.rawValue, default: 0] += 1
@@ -517,33 +564,35 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let scope = LibraryPhotoScope(projectID: selectedProjectID, folderID: selectedFolderID, albumID: selectedAlbumID,
                                       searchText: query, sort: sort)
-        if let cached = scopePhotosCache, cached.scope == scope { return cached.photos }
+        if let cached = scopePhotosCache, cached.scope == scope {
+            return cached.photos
+        }
         let folderNames = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.name) })
         let project = projects.first { $0.id == selectedProjectID }
         let result = photos.filter { photo in
             let path = photo.file.url.standardizedFileURL.path
             let projectMatches = project.map { ($0.folderIDs.contains(photo.folderID) || $0.photoPaths.contains(path))
-                && !$0.excludedPhotoPaths.contains(path) } ?? false
+                && !$0.excludedPhotoPaths.contains(path)
+            } ?? false
             let albumMatches = selectedAlbumID.map { photo.albumIDs.contains($0) } ?? true
             let folderMatches = selectedFolderID.map { $0 == photo.folderID } ?? true
             let textMatches = query.isEmpty || photo.file.name.localizedCaseInsensitiveContains(query)
                 || (folderNames[photo.folderID]?.localizedCaseInsensitiveContains(query) ?? false)
             return projectMatches && albumMatches && folderMatches && textMatches
         }
-        let sorted: [LibraryPhoto]
-        switch sort {
+        let sorted: [LibraryPhoto] = switch sort {
         case .name:
-            sorted = result.sorted { $0.file.name.localizedStandardCompare($1.file.name) == .orderedAscending }
+            result.sorted { $0.file.name.localizedStandardCompare($1.file.name) == .orderedAscending }
         case .newest:
-            sorted = result.sorted { ($0.file.modified ?? .distantPast) > ($1.file.modified ?? .distantPast) }
+            result.sorted { ($0.file.modified ?? .distantPast) > ($1.file.modified ?? .distantPast) }
         case .oldest:
-            sorted = result.sorted { ($0.file.modified ?? .distantFuture) < ($1.file.modified ?? .distantFuture) }
+            result.sorted { ($0.file.modified ?? .distantFuture) < ($1.file.modified ?? .distantFuture) }
         case .cullScore:
-            sorted = result.sorted { ($0.cull?.score ?? -1) > ($1.cull?.score ?? -1) }
+            result.sorted { ($0.cull?.score ?? -1) > ($1.cull?.score ?? -1) }
         case .sharpness:
-            sorted = result.sorted { ($0.cull?.faceSharpness ?? $0.cull?.sharpness ?? -1) > ($1.cull?.faceSharpness ?? $1.cull?.sharpness ?? -1) }
+            result.sorted { ($0.cull?.faceSharpness ?? $0.cull?.sharpness ?? -1) > ($1.cull?.faceSharpness ?? $1.cull?.sharpness ?? -1) }
         case .aesthetics:
-            sorted = result.sorted { ($0.cull?.aesthetics ?? -1) > ($1.cull?.aesthetics ?? -1) }
+            result.sorted { ($0.cull?.aesthetics ?? -1) > ($1.cull?.aesthetics ?? -1) }
         }
         scopePhotosCache = (scope, sorted)
         return sorted
@@ -563,7 +612,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         // label and inspector. Reuse it instead of rebuilding the scope and
         // looking up the cached ranking a second time during the same update.
         let top = cullFilters.contains(.topPicks)
-            ? (suppliedTopPicks ?? Set(topPickURLs(in: candidates))): []
+            ? (suppliedTopPicks ?? Set(topPickURLs(in: candidates))) : []
         let burstLeads = cullFilters.contains(.burstLeads) ? burstLeadURLs(in: candidates) : []
         return candidates.filter { photo in
             cullFilters.allSatisfy { filter in
@@ -586,7 +635,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
     /// implementation. Undated or unanalysed images are always preserved.
     private func burstLeadURLs(in candidates: [LibraryPhoto]) -> Set<URL> {
         let scope = Set(candidates.map(\.file.url))
-        if let burstLeadsCache, burstLeadsCache.scope == scope { return burstLeadsCache.urls }
+        if let burstLeadsCache, burstLeadsCache.scope == scope {
+            return burstLeadsCache.urls
+        }
         let dated = candidates.compactMap { photo -> (LibraryPhoto, Date)? in
             guard let date = photo.cull?.captureDate,
                   photo.cull?.failed == false,
@@ -607,7 +658,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
             for path in paths {
                 guard let data = byPath[path]?.cull?.sceneFingerprint,
                       let print = try? NSKeyedUnarchiver.unarchivedObject(
-                        ofClass: VNFeaturePrintObservation.self, from: data) else { continue }
+                          ofClass: VNFeaturePrintObservation.self, from: data
+                      ) else { continue }
                 fingerprints[path] = print
             }
             let clusters = BurstClusterEngine.visualSubclusters(paths, threshold: 0.6) { first, second in
@@ -619,8 +671,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
                     let a = $0.cull?.score ?? -1, b = $1.cull?.score ?? -1
                     return a == b ? $0.file.url.path < $1.file.url.path : a > b
                 }
-                if cluster.count > 1, let lead = ranked.first { retained.insert(lead.file.url) }
-                else { ranked.forEach { retained.insert($0.file.url) } }
+                if cluster.count > 1, let lead = ranked.first {
+                    retained.insert(lead.file.url)
+                } else {
+                    ranked.forEach { retained.insert($0.file.url) }
+                }
             }
         }
         burstLeadsCache = (scope, retained)
@@ -633,7 +688,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     func detectedScenes(in visiblePhotos: [LibraryPhoto]) -> [[LibraryPhoto]] {
         let scope = Set(visiblePhotos.map(\.file.url))
-        if let sceneGroupsCache, sceneGroupsCache.scope == scope { return sceneGroupsCache.groups }
+        if let sceneGroupsCache, sceneGroupsCache.scope == scope {
+            return sceneGroupsCache.groups
+        }
         // Keep every successfully analyzed frame in the ranking. Hard rejects
         // still rank low, but a configured Top N must mean N frames when a
         // scene contains N analyzed photos. Rank only the current Library view,
@@ -645,7 +702,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
         var legacyScene: [LibraryPhoto] = []
         for photo in eligible {
             guard let data = photo.cull?.sceneFingerprint,
-                  let fingerprint = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data) else {
+                  let fingerprint = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
+            else {
                 legacyScene.append(photo)
                 continue
             }
@@ -657,7 +715,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
             }
             scenes[match].append(photo)
         }
-        if !legacyScene.isEmpty { scenes.append(legacyScene) }
+        if !legacyScene.isEmpty {
+            scenes.append(legacyScene)
+        }
         sceneGroupsCache = (scope, scenes)
         return scenes
     }
@@ -670,7 +730,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func topPickURLs(in visiblePhotos: [LibraryPhoto]) -> Set<URL> {
         let scope = Set(visiblePhotos.map(\.file.url))
         if let topPicksCache, topPicksCache.unit == topPickUnit,
-           topPicksCache.value == topPickValue, topPicksCache.scope == scope {
+           topPicksCache.value == topPickValue, topPicksCache.scope == scope
+        {
             return topPicksCache.urls
         }
         let eligible = visiblePhotos.filter { $0.cull != nil && !($0.cull?.failed ?? true) }
@@ -704,8 +765,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
             gridSelection.toggle(url, in: order)
             selectedPhotoURL = gridSelection.current
         } else {
-            if extending { gridSelection.extend(to: url, in: order) }
-            else { gridSelection.select(url) }
+            if extending {
+                gridSelection.extend(to: url, in: order)
+            } else {
+                gridSelection.select(url)
+            }
             selectedPhotoURL = url
         }
     }
@@ -746,8 +810,12 @@ private struct LibraryProjectDocument: Codable, Sendable {
             var counts: [LibraryFilter: Int] = [:]
             let locationScoped = scope.projectID != nil || scope.folderID != nil || scope.albumID != nil
             for photo in scopePhotos {
-                if photo.missing && !locationScoped { continue }
-                if photo.missing { counts[.missing, default: 0] += 1 }
+                if photo.missing, !locationScoped {
+                    continue
+                }
+                if photo.missing {
+                    counts[.missing, default: 0] += 1
+                }
                 for category in LibraryFilter.allCases where category != .missing && photo.matches(category) {
                     counts[category, default: 0] += 1
                 }
@@ -758,7 +826,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func selectedCount(in visible: [LibraryPhoto]) -> Int {
-        let visibleURLs = Set(visible.map { $0.file.url })
+        let visibleURLs = Set(visible.map(\.file.url))
         return selectedURLs.intersection(visibleURLs).count
     }
 
@@ -779,6 +847,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func count(for category: LibraryAlbum) -> Int {
         sidebarCounts.albums[category.id, default: 0]
     }
+
     func load() async {
         guard !loadStarted else { return }
         loadStarted = true
@@ -788,14 +857,17 @@ private struct LibraryProjectDocument: Codable, Sendable {
             do {
                 let data = try Data(contentsOf: url)
                 let document = try JSONDecoder().decode(PhotoLibraryDocument.self, from: data)
-        guard (1...2).contains(document.schema) else { return .failure(.message("This Library catalog version isn’t supported.")) }
+                guard (1 ... 2).contains(document.schema)
+                else { return .failure(.message("This Library catalog version isn’t supported.")) }
                 return .success(document)
             } catch {
                 return .failure(.message("Could not read the photo Library: \(error.localizedDescription)"))
             }
         }.value
-        guard case .success(let document) = result else {
-            if case .failure(.message(let message)) = result { error = message }
+        guard case let .success(document) = result else {
+            if case let .failure(.message(message)) = result {
+                error = message
+            }
             loaded = true
             return
         }
@@ -823,7 +895,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         beginFolderAccess()
         await refresh()
         loaded = true
-        if !document.projects.isEmpty || (!folders.isEmpty && document.projects.isEmpty) { persist() }
+        if !document.projects.isEmpty || (!folders.isEmpty && document.projects.isEmpty) {
+            persist()
+        }
     }
 
     struct FolderImportResult {
@@ -838,13 +912,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func importFolders(_ urls: [URL], to projectID: UUID,
-                       onProgress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) async -> FolderImportResult {
+                       onProgress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) async -> FolderImportResult
+    {
         guard let projectIndex = projects.firstIndex(where: { $0.id == projectID }) else {
             return FolderImportResult(importedCount: 0, scannedCount: 0, failures: ["The destination project no longer exists."])
         }
         var selectedFolderIDs = Set<UUID>()
         var failures: [String] = []
-        let initialPhotoURLs = Set(projectPhotos(projects[projectIndex]).map { $0.file.url.standardizedFileURL })
+        let initialPhotoURLs = Set(projectPhotos(projects[projectIndex]).map(\.file.url.standardizedFileURL))
         var foldersByPath = Dictionary(folders.map { (URL(fileURLWithPath: $0.path).standardizedFileURL.path, $0.id) },
                                        uniquingKeysWith: { first, _ in first })
         for url in urls {
@@ -852,7 +927,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
             if let existingID = foldersByPath[standardized.path] {
                 if let otherProject = projects.first(where: { $0.id != projectID && $0.folderIDs.contains(existingID) }) {
                     let message = "“\(standardized.lastPathComponent)” already belongs to project “\(otherProject.name)”. Folders belong to one project at a time."
-                    if projectID == selectedProjectID { error = message }
+                    if projectID == selectedProjectID {
+                        error = message
+                    }
                     failures.append(message)
                     continue
                 }
@@ -860,12 +937,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 continue
             }
             let bookmark = try? url.bookmarkData(options: [.withSecurityScope],
-                                                includingResourceValuesForKeys: nil, relativeTo: nil)
+                                                 includingResourceValuesForKeys: nil, relativeTo: nil)
             let folder = LibraryFolder(id: UUID(), path: url.path, bookmark: bookmark)
             folders.append(folder)
             foldersByPath[standardized.path] = folder.id
             selectedFolderIDs.insert(folder.id)
-            if url.startAccessingSecurityScopedResource() { scopedFolders[folder.id] = url }
+            if url.startAccessingSecurityScopedResource() {
+                scopedFolders[folder.id] = url
+            }
         }
         guard !selectedFolderIDs.isEmpty else {
             return FolderImportResult(importedCount: 0, scannedCount: 0,
@@ -876,7 +955,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             ensureSourceCategory(folderID, projectID: projectID)
         }
         persist()
-        failures.append(contentsOf: await refresh(projectID: projectID, afterCurrent: true, onProgress: onProgress))
+        await failures.append(contentsOf: refresh(projectID: projectID, afterCurrent: true, onProgress: onProgress))
         guard let updatedProjectIndex = projects.firstIndex(where: { $0.id == projectID }) else {
             return FolderImportResult(importedCount: 0, scannedCount: selectedFolderIDs.count,
                                       failures: ["The destination project was removed during import."])
@@ -912,8 +991,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return
         }
         if selectedProjectID == nil {
-            if projects.isEmpty { createProject(named: "Library") }
-            else { selectedProjectID = projects.first?.id }
+            if projects.isEmpty {
+                createProject(named: "Library")
+            } else {
+                selectedProjectID = projects.first?.id
+            }
         }
         await importFolders([folderURL])
     }
@@ -921,7 +1003,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func removeFolder(_ id: UUID) {
         guard let projectIndex = projects.firstIndex(where: { $0.id == selectedProjectID }) else { return }
         projects[projectIndex].folderIDs.remove(id)
-        if selectedFolderID == id { selectedFolderID = nil }
+        if selectedFolderID == id {
+            selectedFolderID = nil
+        }
         persist()
     }
 
@@ -930,7 +1014,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         // category navigation is always scoped to its owning project.
         for legacy in albums.filter({ $0.projectID == nil }) {
             let memberPaths = Set(photos.filter { $0.albumIDs.contains(legacy.id) }
-                .map { $0.file.url.standardizedFileURL.path })
+                .map(\.file.url.standardizedFileURL.path))
             var owners = projects.filter { project in
                 photos.contains { photo in
                     memberPaths.contains(photo.file.url.standardizedFileURL.path)
@@ -938,7 +1022,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
                             || project.photoPaths.contains(photo.file.url.standardizedFileURL.path))
                 }
             }
-            if owners.isEmpty, let first = projects.first { owners = [first] }
+            if owners.isEmpty, let first = projects.first {
+                owners = [first]
+            }
             guard !owners.isEmpty else { continue }
             albums.removeAll { $0.id == legacy.id }
             for owner in owners {
@@ -951,13 +1037,17 @@ private struct LibraryProjectDocument: Codable, Sendable {
                     let path = photos[index].file.url.standardizedFileURL.path
                     let belongs = owner.folderIDs.contains(photos[index].folderID) || owner.photoPaths.contains(path)
                     photos[index].albumIDs.remove(legacy.id)
-                    if belongs { photos[index].albumIDs.insert(scoped.id) }
+                    if belongs {
+                        photos[index].albumIDs.insert(scoped.id)
+                    }
                 }
             }
         }
 
         for project in projects {
-            for folderID in project.folderIDs { ensureSourceCategory(folderID, projectID: project.id) }
+            for folderID in project.folderIDs {
+                ensureSourceCategory(folderID, projectID: project.id)
+            }
         }
     }
 
@@ -1024,7 +1114,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     @discardableResult
     func refresh(projectID: UUID? = nil, afterCurrent: Bool = false,
-                 onProgress: (@MainActor (Int, Int) -> Void)? = nil) async -> [String] {
+                 onProgress: (@MainActor (Int, Int) -> Void)? = nil) async -> [String]
+    {
         if let activeRefresh {
             let currentProjectID = activeRefreshProjectID
             let currentRefreshID = activeRefreshID
@@ -1065,11 +1156,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let scans = await withTaskGroup(of: (UUID, [PhotoFile]?, String?).self, returning: [(UUID, [PhotoFile]?, String?)].self) { group in
             var nextSource = 0
             var results: [(UUID, [PhotoFile]?, String?)] = []
-            for _ in 0..<min(2, sources.count) {
+            for _ in 0 ..< min(2, sources.count) {
                 let (id, url) = sources[nextSource]
                 nextSource += 1
                 group.addTask {
-                    do { return (id, try PhotoFolder.snapshot(in: url), nil) }
+                    do { return try (id, PhotoFolder.snapshot(in: url), nil) }
                     catch { return (id, nil, "Couldn’t scan “\(url.lastPathComponent)”: \(error.localizedDescription)") }
                 }
             }
@@ -1078,16 +1169,24 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 refreshProgress += 1
                 onProgress?(refreshProgress, refreshTotal)
                 if let status = importStatus, status.phase == .importing,
-                   status.projectID == projectID {
-                    importStatus = LibraryImportStatus(projectID: status.projectID, destinationName: status.destinationName, phase: status.phase,
-                                                      importedCount: status.importedCount, progress: refreshProgress,
-                                                      total: refreshTotal, message: status.message, canRetry: status.canRetry)
+                   status.projectID == projectID
+                {
+                    importStatus = LibraryImportStatus(
+                        projectID: status.projectID,
+                        destinationName: status.destinationName,
+                        phase: status.phase,
+                        importedCount: status.importedCount,
+                        progress: refreshProgress,
+                        total: refreshTotal,
+                        message: status.message,
+                        canRetry: status.canRetry
+                    )
                 }
                 if nextSource < sources.count {
                     let (id, url) = sources[nextSource]
                     nextSource += 1
                     group.addTask {
-                        do { return (id, try PhotoFolder.snapshot(in: url), nil) }
+                        do { return try (id, PhotoFolder.snapshot(in: url), nil) }
                         catch { return (id, nil, "Couldn’t scan “\(url.lastPathComponent)”: \(error.localizedDescription)") }
                     }
                 }
@@ -1122,7 +1221,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         if scans.contains(where: { $0.1 != nil }) {
             refreshedPhotos.append(contentsOf: previousByFolder.values.joined())
             photos = refreshedPhotos.sorted { $0.file.url.path < $1.file.url.path }
-            if projectID == selectedProjectID { error = refreshError(for: scans) }
+            if projectID == selectedProjectID {
+                error = refreshError(for: scans)
+            }
             persist()
         } else if !sources.isEmpty, projectID == selectedProjectID {
             error = refreshError(for: scans)
@@ -1130,7 +1231,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         if let selectedPhotoURL, !photos.contains(where: { $0.file.url == selectedPhotoURL }) {
             self.selectedPhotoURL = nil
         }
-        return scans.compactMap { $0.2 }
+        return scans.compactMap(\.2)
     }
 
     private func refreshError(for scans: [(UUID, [PhotoFile]?, String?)]) -> String? {
@@ -1165,7 +1266,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         var completedURLs = Set<URL>()
         var failedURLs = Set<URL>()
         for photo in candidates {
-            if Task.isCancelled { break }
+            if Task.isCancelled {
+                break
+            }
             let result = await Task.detached(priority: .utility) {
                 CullAnalyzer.analyze(photo.file.url)
             }.value
@@ -1174,8 +1277,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
             } ?? photos.firstIndex(where: { $0.file.url == photo.file.url })
             if let index {
                 photos[index].cull = result ?? CullAnalysis(score: 0, sharpness: 0, aesthetics: nil,
-                    composition: nil, eyesOpen: nil, faceCount: 0, utilityImage: false, failed: true,
-                    reasons: ["Could not decode this image for culling; review it manually"])
+                                                            composition: nil, eyesOpen: nil, faceCount: 0, utilityImage: false,
+                                                            failed: true,
+                                                            reasons: ["Could not decode this image for culling; review it manually"])
                 photoIndices[photo.file.url] = index
             }
             if result == nil {
@@ -1199,6 +1303,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func setRating(_ rating: Int, for url: URL? = nil) {
         update(url) { $0.rating = min(5, max(0, rating)) }
     }
+
     func setRating(_ rating: Int, for urls: [URL]) {
         let targets = Set(urls)
         guard !targets.isEmpty else { return }
@@ -1208,9 +1313,15 @@ private struct LibraryProjectDocument: Codable, Sendable {
             photos[index].rating = boundedRating
             changed = true
         }
-        if changed { persist() }
+        if changed {
+            persist()
+        }
     }
-    func setFlag(_ flag: LibraryFlag, for url: URL? = nil) { update(url) { $0.flag = flag } }
+
+    func setFlag(_ flag: LibraryFlag, for url: URL? = nil) {
+        update(url) { $0.flag = flag }
+    }
+
     func setFlag(_ flag: LibraryFlag, for urls: [URL]) {
         let targets = Set(urls)
         guard !targets.isEmpty else { return }
@@ -1219,10 +1330,19 @@ private struct LibraryProjectDocument: Codable, Sendable {
             photos[index].flag = flag
             changed = true
         }
-        if changed { persist() }
+        if changed {
+            persist()
+        }
     }
-    func setClientPick(_ value: Bool, for url: URL? = nil) { update(url) { $0.clientPicked = value } }
-    func setExportQueued(_ value: Bool, for url: URL? = nil) { update(url) { $0.selectedForExport = value } }
+
+    func setClientPick(_ value: Bool, for url: URL? = nil) {
+        update(url) { $0.clientPicked = value }
+    }
+
+    func setExportQueued(_ value: Bool, for url: URL? = nil) {
+        update(url) { $0.selectedForExport = value }
+    }
+
     func setExportQueued(_ value: Bool, for urls: [URL]) {
         let targets = Set(urls)
         guard !targets.isEmpty else { return }
@@ -1231,13 +1351,16 @@ private struct LibraryProjectDocument: Codable, Sendable {
             photos[index].selectedForExport = value
             changed = true
         }
-        if changed { persist() }
+        if changed {
+            persist()
+        }
     }
 
     func createAlbum(named name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let projectID = selectedProjectID, !name.isEmpty,
-              !albums.contains(where: { $0.projectID == projectID && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return }
+              !albums.contains(where: { $0.projectID == projectID && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+        else { return }
         let album = LibraryAlbum(id: UUID(), name: name, projectID: projectID)
         albums.append(album)
         selectedAlbumID = album.id
@@ -1251,15 +1374,20 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = albums.firstIndex(where: { $0.id == id }),
               !albums.contains(where: { $0.id != id && $0.projectID == albums[index].projectID
-                  && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return }
+                      && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+              }) else { return }
         albums[index].name = name
         persist()
     }
 
     func deleteAlbum(_ id: UUID) {
         albums.removeAll { $0.id == id }
-        for index in photos.indices { photos[index].albumIDs.remove(id) }
-        if selectedAlbumID == id { selectedAlbumID = nil }
+        for index in photos.indices {
+            photos[index].albumIDs.remove(id)
+        }
+        if selectedAlbumID == id {
+            selectedAlbumID = nil
+        }
         persist()
     }
 
@@ -1269,14 +1397,16 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func addToBin(_ targets: [LibraryPhoto], binID: UUID) {
-        let urls = Set(targets.map { $0.file.url })
+        let urls = Set(targets.map(\.file.url))
         guard !urls.isEmpty, albums.contains(where: { $0.id == binID }) else { return }
         var changed = false
         for index in photos.indices where urls.contains(photos[index].file.url) && !photos[index].albumIDs.contains(binID) {
             photos[index].albumIDs.insert(binID)
             changed = true
         }
-        if changed { persist() }
+        if changed {
+            persist()
+        }
     }
 
     func categories(for projectID: UUID) -> [LibraryAlbum] {
@@ -1314,14 +1444,16 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func removeFromBin(_ targets: [LibraryPhoto], binID: UUID) {
-        let urls = Set(targets.map { $0.file.url })
+        let urls = Set(targets.map(\.file.url))
         guard !urls.isEmpty else { return }
         var changed = false
         for index in photos.indices where urls.contains(photos[index].file.url) && photos[index].albumIDs.contains(binID) {
             photos[index].albumIDs.remove(binID)
             changed = true
         }
-        if changed { persist() }
+        if changed {
+            persist()
+        }
     }
 
     func createSmartCollection(named name: String, filter: LibraryFilter) {
@@ -1338,7 +1470,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     func deleteSmartCollection(_ id: UUID) {
         smartCollections.removeAll { $0.id == id }
-        if selectedSmartCollectionID == id { selectedSmartCollectionID = nil }
+        if selectedSmartCollectionID == id {
+            selectedSmartCollectionID = nil
+        }
         persist()
     }
 
@@ -1369,7 +1503,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 let safeName = Self.projectFileName(name)
                 let newURL = oldURL.deletingLastPathComponent().appendingPathComponent(safeName)
                 if oldURL.standardizedFileURL != newURL.standardizedFileURL,
-                   FileManager.default.fileExists(atPath: newURL.path) {
+                   FileManager.default.fileExists(atPath: newURL.path)
+                {
                     throw EngineError(message: "A project file named “\(safeName)” already exists in that location.")
                 }
                 let records = projectPhotos(renamed)
@@ -1382,11 +1517,15 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(document)
                 let moved = oldURL.standardizedFileURL != newURL.standardizedFileURL
-                if moved { try FileManager.default.moveItem(at: oldURL, to: newURL) }
+                if moved {
+                    try FileManager.default.moveItem(at: oldURL, to: newURL)
+                }
                 do {
                     try data.write(to: newURL, options: .atomic)
                 } catch {
-                    if moved { try? FileManager.default.moveItem(at: newURL, to: oldURL) }
+                    if moved {
+                        try? FileManager.default.moveItem(at: newURL, to: oldURL)
+                    }
                     throw error
                 }
                 renamed.projectFilePath = newURL.path
@@ -1402,25 +1541,29 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let categoryIDs = Set(albums.filter { $0.projectID == id }.map(\.id))
         projects.removeAll { $0.id == id }
         albums.removeAll { $0.projectID == id }
-        for index in photos.indices { photos[index].albumIDs.subtract(categoryIDs) }
-        if selectedProjectID == id { selectedProjectID = projects.first?.id; selectedFolderID = nil }
+        for index in photos.indices {
+            photos[index].albumIDs.subtract(categoryIDs)
+        }
+        if selectedProjectID == id {
+            selectedProjectID = projects.first?.id; selectedFolderID = nil
+        }
         persist()
     }
 
     func add(_ photos: [LibraryPhoto], to projectID: UUID) {
         guard let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
-        projects[index].photoPaths.formUnion(photos.map { $0.file.url.standardizedFileURL.path })
-        projects[index].excludedPhotoPaths.subtract(photos.map { $0.file.url.standardizedFileURL.path })
+        projects[index].photoPaths.formUnion(photos.map(\.file.url.standardizedFileURL.path))
+        projects[index].excludedPhotoPaths.subtract(photos.map(\.file.url.standardizedFileURL.path))
         persist()
     }
 
     func remove(_ photos: [LibraryPhoto], from projectID: UUID) {
         guard let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
-        let paths = photos.map { $0.file.url.standardizedFileURL.path }
+        let paths = photos.map(\.file.url.standardizedFileURL.path)
         let folderIDs = projects[index].folderIDs
         projects[index].photoPaths.subtract(paths)
         projects[index].excludedPhotoPaths.formUnion(photos.filter { folderIDs.contains($0.folderID) }
-            .map { $0.file.url.standardizedFileURL.path })
+            .map(\.file.url.standardizedFileURL.path))
         persist()
     }
 
@@ -1444,7 +1587,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func importProject(from url: URL) async throws {
         let document = try await Task.detached(priority: .userInitiated) {
             let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            defer {
+                if access {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
             return try JSONDecoder().decode(LibraryProjectDocument.self, from: Data(contentsOf: url))
         }.value
         guard document.formatVersion == 1, !document.project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -1461,7 +1608,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         for folder in document.folders {
             let path = URL(fileURLWithPath: folder.path).standardizedFileURL.path
             if let owner = currentOwners[path] {
-                throw EngineError(message: "Cannot open this project because “\(folder.name)” already belongs to “\(owner)”. Remove that folder from its current project first.")
+                throw EngineError(
+                    message: "Cannot open this project because “\(folder.name)” already belongs to “\(owner)”. Remove that folder from its current project first."
+                )
             }
         }
         let importedFolderIDs = Set(document.folders.map(\.id))
@@ -1496,11 +1645,13 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
         let oldCategoryIDs = Set(document.albums.map(\.id))
         var categoryIDs: [UUID: UUID] = [:]
-        for category in document.albums { categoryIDs[category.id] = UUID() }
+        for category in document.albums {
+            categoryIDs[category.id] = UUID()
+        }
         let categoryByPath = Dictionary(document.photos.map {
             ($0.file.url.standardizedFileURL.path, $0.albumIDs.intersection(oldCategoryIDs))
         }, uniquingKeysWith: { first, _ in first })
-        var knownPaths = Set(photos.map { $0.file.url.standardizedFileURL.path })
+        var knownPaths = Set(photos.map(\.file.url.standardizedFileURL.path))
         for record in document.photos {
             let path = record.file.url.standardizedFileURL.path
             if knownPaths.insert(path).inserted {
@@ -1550,7 +1701,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private func beginFolderAccess() {
         for folder in folders where scopedFolders[folder.id] == nil {
             let url = folder.resolvedURL()
-            if url.startAccessingSecurityScopedResource() { scopedFolders[folder.id] = url }
+            if url.startAccessingSecurityScopedResource() {
+                scopedFolders[folder.id] = url
+            }
         }
     }
 
@@ -1560,15 +1713,15 @@ private struct LibraryProjectDocument: Codable, Sendable {
         persistenceTask?.cancel()
         persistenceTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
-            guard let self, self.persistenceRevision == revision else { return }
-            let document = PhotoLibraryDocument(folders: self.folders, photos: self.photos, albums: self.albums,
-                                                smartCollections: self.smartCollections, projects: self.projects,
-                                                selectedProjectID: self.selectedProjectID)
+            guard let self, persistenceRevision == revision else { return }
+            let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
+                                                smartCollections: smartCollections, projects: projects,
+                                                selectedProjectID: selectedProjectID)
             do {
-                try await PhotoLibraryDiskWriter.shared.save(document, owner: self.persistenceID,
-                                                              revision: revision, to: self.storeURL)
+                try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID,
+                                                             revision: revision, to: storeURL)
             } catch {
-                guard self.persistenceRevision == revision else { return }
+                guard persistenceRevision == revision else { return }
                 self.error = "Could not save the photo Library: \(error.localizedDescription)"
             }
         }

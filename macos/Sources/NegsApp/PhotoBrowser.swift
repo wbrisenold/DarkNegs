@@ -29,7 +29,14 @@ struct PhotoFile: Codable, Hashable, Sendable {
     }
 
     /// The photograph a duplicate shows.
-    var photo: PhotoFile { url.variantID == nil ? self : PhotoFile(url: url.photoFile, name: url.lastPathComponent, modified: modified, size: size) }
+    var photo: PhotoFile {
+        url.variantID == nil ? self : PhotoFile(
+            url: url.photoFile,
+            name: url.lastPathComponent,
+            modified: modified,
+            size: size
+        )
+    }
 }
 
 /// Folder browsing stays separate from the renderer.
@@ -48,7 +55,11 @@ enum PhotoFolder {
     /// (by the photograph's file name), from one directory listing.
     static func listing(in directory: URL) throws -> (photos: [PhotoFile], sidecars: [String: PhotoFile]) {
         let files = try FileManager.default.contentsOfDirectory(at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles])
+                                                                includingPropertiesForKeys: [
+                                                                    .isRegularFileKey,
+                                                                    .contentModificationDateKey,
+                                                                    .fileSizeKey,
+                                                                ], options: [.skipsHiddenFiles])
         var photos: [PhotoFile] = [], sidecars: [String: PhotoFile] = [:]
         for url in files {
             try Task.checkCancellation()
@@ -59,7 +70,11 @@ enum PhotoFolder {
                   values.isRegularFile == true else { continue }
             // Preserve the opened folder's spelling through symlinks.
             let file = PhotoFile(url: directory.appendingPathComponent(url.lastPathComponent), values: values)
-            if sidecar { sidecars[url.deletingPathExtension().lastPathComponent] = file } else { photos.append(file) }
+            if sidecar {
+                sidecars[url.deletingPathExtension().lastPathComponent] = file
+            } else {
+                photos.append(file)
+            }
         }
         photos.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return (photos, sidecars)
@@ -76,15 +91,21 @@ actor PhotoThumbnails {
         /// standing in for it), or nil for the embedded preview.
         let look: String?
         let image: CGImage
-        init(file: PhotoFile, look: String?, image: CGImage) { self.file = file; self.look = look; self.image = image }
+        init(file: PhotoFile, look: String?, image: CGImage) {
+            self.file = file; self.look = look; self.image = image
+        }
     }
+
     /// The film strip's size (its frames are 114 pt tall, up to about 171
     /// wide), and the grid's two (for pictures up to about 190 and 380
     /// points on their long side on a Retina screen).
     enum Size: Int, CaseIterable, Equatable, Sendable {
         case strip = 360, medium = 384, large = 768
-        static func grid(points: CGFloat, scale: CGFloat) -> Size { points * scale <= 384 ? .medium : .large }
+        static func grid(points: CGFloat, scale: CGFloat) -> Size {
+            points * scale <= 384 ? .medium : .large
+        }
     }
+
     private let caches: [Size: NSCache<NSURL, Cached>] = {
         var caches: [Size: NSCache<NSURL, Cached>] = [:]
         for (size, megabytes, count) in [(Size.strip, 48, 120), (.medium, 48, 400), (.large, 96, 200)] {
@@ -96,17 +117,23 @@ actor PhotoThumbnails {
         return caches
     }()
 
-    private static func previous(_ key: String) -> String { "previous|" + key }
+    private static func previous(_ key: String) -> String {
+        "previous|" + key
+    }
 
     #if SPEKTRAFILM_BENCHMARK
-    /// Cells' requests, and those the in-memory cache answered, for GridBenchmark.
-    static let cellCounts = OSAllocatedUnfairLock(initialState: (requests: 0, hits: 0))
-    private func count(_ ahead: Bool, hit: Bool) {
-        guard !ahead else { return }
-        Self.cellCounts.withLock { $0.requests += 1; if hit { $0.hits += 1 } }
-    }
+        /// Cells' requests, and those the in-memory cache answered, for GridBenchmark.
+        static let cellCounts = OSAllocatedUnfairLock(initialState: (requests: 0, hits: 0))
+        private func count(_ ahead: Bool, hit: Bool) {
+            guard !ahead else { return }
+            Self.cellCounts.withLock {
+                $0.requests += 1; if hit {
+                    $0.hits += 1
+                }
+            }
+        }
     #else
-    @inline(__always) private func count(_ ahead: Bool, hit: Bool) {}
+        @inline(__always) private func count(_: Bool, hit _: Bool) {}
     #endif
 
     func image(for url: URL) -> CGImage? {
@@ -116,35 +143,53 @@ actor PhotoThumbnails {
     /// An edited photograph's thumbnail when `edited` has one for `look`
     /// (its stored edits), else the embedded preview. `ahead`: read before
     /// a cell asks.
-    func image(for item: PhotoFile, size: Size = .strip, look: String? = nil, edited: EditedThumbnailStore? = nil, ahead: Bool = false) -> CGImage? {
+    func image(for item: PhotoFile, size: Size = .strip, look: String? = nil, edited: EditedThumbnailStore? = nil,
+               ahead: Bool = false) -> CGImage?
+    {
         guard !Task.isCancelled, let cache = caches[size] else { return nil }
         if let look, let edited, let key = edited.key(for: item, look: look) {
             if let cached = cache.object(forKey: item.url as NSURL), cached.file == item,
-               cached.look == key || cached.look == Self.previous(key) && !edited.contains(key) { count(ahead, hit: true); return cached.image }
+               cached.look == key || cached.look == Self.previous(key) && !edited
+                   .contains(key)
+            {
+                count(ahead, hit: true); return cached.image
+            }
             if let image = edited.image(key, maxPixels: size.rawValue) {
                 count(ahead, hit: false)
-                cache.setObject(Cached(file: item, look: key, image: image), forKey: item.url as NSURL, cost: image.bytesPerRow * image.height)
+                cache.setObject(
+                    Cached(file: item, look: key, image: image),
+                    forKey: item.url as NSURL,
+                    cost: image.bytesPerRow * image.height
+                )
                 return image
             }
             // After an update, the last engine's until this one's is made.
             if let previous = edited.previousKey(for: item, look: look), let image = edited.image(previous, maxPixels: size.rawValue) {
                 count(ahead, hit: false)
-                cache.setObject(Cached(file: item, look: Self.previous(key), image: image), forKey: item.url as NSURL, cost: image.bytesPerRow * image.height)
+                cache.setObject(
+                    Cached(file: item, look: Self.previous(key), image: image),
+                    forKey: item.url as NSURL,
+                    cost: image.bytesPerRow * image.height
+                )
                 return image
             }
         }
         // A duplicate shows its photograph's embedded preview.
         let file = item.photo
         let url = file.url
-        if let cached = cache.object(forKey: url as NSURL), cached.file == file, cached.look == nil { count(ahead, hit: true); return cached.image }
+        if let cached = cache.object(forKey: url as NSURL), cached.file == file,
+           cached.look == nil
+        {
+            count(ahead, hit: true); return cached.image
+        }
         count(ahead, hit: false)
         let image: CGImage? = autoreleasepool {
             guard let source = CGImageSourceCreateWithURL(url as CFURL,
-                [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+                                                          [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
             var options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: size.rawValue,
-                kCGImageSourceShouldCacheImmediately: true
+                kCGImageSourceShouldCacheImmediately: true,
             ]
             if !EditorModel.rawExtensions.contains(url.pathExtension.lowercased()) {
                 options[kCGImageSourceCreateThumbnailFromImageAlways] = true
@@ -152,7 +197,13 @@ actor PhotoThumbnails {
             return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }
         guard !Task.isCancelled else { return nil }
-        if let image { cache.setObject(Cached(file: file, look: nil, image: image), forKey: url as NSURL, cost: image.bytesPerRow * image.height) }
+        if let image {
+            cache.setObject(
+                Cached(file: file, look: nil, image: image),
+                forKey: url as NSURL,
+                cost: image.bytesPerRow * image.height
+            )
+        }
         return image
     }
 }
@@ -210,7 +261,9 @@ struct PhotoBrowser: View {
 
     /// Puts the current frame in the middle at once.
     private static func centre(_ model: EditorModel, in watch: ScrollWatch) {
-        if let target = centred(model, in: watch) { watch.scroll(x: target) }
+        if let target = centred(model, in: watch) {
+            watch.scroll(x: target)
+        }
     }
 
     /// After a resize: the current frame glides back to the middle, in one
@@ -257,7 +310,8 @@ struct PhotoBrowser: View {
                     StripFrame(file: file, width: layout.widths[frame.index],
                                current: file.url == model.sourceItem, selected: selected.contains(file.url),
                                summary: library.summary(for: file.url), readOnly: library.readOnly,
-                               edited: model.editedThumbnail(for: file.url)) { visible in
+                               edited: model.editedThumbnail(for: file.url))
+                    { visible in
                         model.thumbnailShown(file, visible)
                     } loaded: { image in
                         aspects.note(file.url, image: image)
@@ -301,8 +355,16 @@ struct PhotoBrowser: View {
         // where it is; once it's over, the current frame glides back to the
         // middle (`StripSettling`).
         .onChange(of: model.sourceItem) { _, _ in Self.centre(model, in: watch) }
-        .onChange(of: library.loading) { _, loading in if !loading { Self.centre(model, in: watch) } }
-        .onChange(of: library.filtering) { _, filtering in if !filtering { Self.centre(model, in: watch) } }
+        .onChange(of: library.loading) {
+            _, loading in if !loading {
+                Self.centre(model, in: watch)
+            }
+        }
+        .onChange(of: library.filtering) {
+            _, filtering in if !filtering {
+                Self.centre(model, in: watch)
+            }
+        }
         .onChange(of: layout) { old, new in Self.hold(model, from: old, to: new, in: watch) }
         .onAppear {
             Self.centre(model, in: watch)
@@ -313,7 +375,9 @@ struct PhotoBrowser: View {
             viewWidth = width
             settling.widthChanged(width)
             // The strip appearing: centred once it has a width.
-            if first { Self.centre(model, in: watch) }
+            if first {
+                Self.centre(model, in: watch)
+            }
         }
         .focusable()
         .focusEffectDisabled()
@@ -330,9 +394,13 @@ struct PhotoBrowser: View {
         .background(Theme.film)
         .overlay {
             // Only an active filter waits for the ratings.
-            if library.loading || library.filtering { ProgressView().controlSize(.small) }
-            else if library.failed { StripNote(text: "This folder couldn’t be read.") }
-            else if library.files.isEmpty { StripNote(text: "No supported photographs in this folder.") }
+            if library.loading || library.filtering {
+                ProgressView().controlSize(.small)
+            } else if library.failed {
+                StripNote(text: "This folder couldn’t be read.")
+            } else if library.files.isEmpty {
+                StripNote(text: "No supported photographs in this folder.")
+            }
         }
         .disabled(model.cropping)
         .accessibilityLabel("Film Strip")
@@ -381,7 +449,8 @@ struct PhotoRail: View {
                                            edited: model.editedThumbnail(for: file.url),
                                            shown: { model.thumbnailShown(file, $0) },
                                            loaded: { model.aspects.note(file.url, image: $0) },
-                                           placed: { model.places.strip[file.url] = $0 }) {
+                                           placed: { model.places.strip[file.url] = $0 })
+                            {
                                 let modifiers = NSEvent.modifierFlags
                                 focused = true
                                 model.click(file.url, command: modifiers.contains(.command), shift: modifiers.contains(.shift))
@@ -398,7 +467,9 @@ struct PhotoRail: View {
                     withAnimation(.easeInOut(duration: 0.18)) { reader.scrollTo(item, anchor: .center) }
                 }
                 .onAppear {
-                    if let item = model.sourceItem { reader.scrollTo(item, anchor: .center) }
+                    if let item = model.sourceItem {
+                        reader.scrollTo(item, anchor: .center)
+                    }
                 }
                 .overlay {
                     if model.library.loading || model.library.filtering {
@@ -442,14 +513,14 @@ private struct PhotoRailFrame: View {
 
     var body: some View {
         Button(action: open) { card }
-        .buttonStyle(StripFrameStyle())
-        .help(PhotoMarks.help(file.name, summary: summary, readOnly: readOnly))
-        .accessibilityLabel(PhotoMarks.accessibilityLabel(file.name, summary: summary))
-        .accessibilityAddTraits(current || selected ? [.isSelected] : [])
-        .onAppear { visible = true; shown(true) }
-        .onDisappear { visible = false; image = nil; shown(false) }
-        .task(id: visible ? Load(file: file, edited: edited) : nil) { await loadThumbnail() }
-        .opacity(summary.flag == .reject ? PhotoMarks.rejectOpacity(inStrip: true, current: current || selected) : 1)
+            .buttonStyle(StripFrameStyle())
+            .help(PhotoMarks.help(file.name, summary: summary, readOnly: readOnly))
+            .accessibilityLabel(PhotoMarks.accessibilityLabel(file.name, summary: summary))
+            .accessibilityAddTraits(current || selected ? [.isSelected] : [])
+            .onAppear { visible = true; shown(true) }
+            .onDisappear { visible = false; image = nil; shown(false) }
+            .task(id: visible ? Load(file: file, edited: edited) : nil) { await loadThumbnail() }
+            .opacity(summary.flag == .reject ? PhotoMarks.rejectOpacity(inStrip: true, current: current || selected) : 1)
     }
 
     private var card: some View {
@@ -470,7 +541,9 @@ private struct PhotoRailFrame: View {
     private var thumbnail: some View {
         ZStack {
             Theme.blank
-            if let image { Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill) }
+            if let image {
+                Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
+            }
             PhotoMarks(summary: summary, name: file.name)
         }
         .frame(width: Theme.Size.photoRailThumbnail, height: PhotoRail.imageHeight)
@@ -479,11 +552,15 @@ private struct PhotoRailFrame: View {
     }
 
     private var borderColor: Color {
-        if current { return Theme.accent }
+        if current {
+            return Theme.accent
+        }
         return selected ? Theme.label : Theme.line
     }
 
-    private var borderWidth: CGFloat { current ? 2 : selected ? 1.5 : 1 }
+    private var borderWidth: CGFloat {
+        current ? 2 : selected ? 1.5 : 1
+    }
 
     private func loadThumbnail() async {
         guard visible else { return }
@@ -495,7 +572,9 @@ private struct PhotoRailFrame: View {
             await request.value
         } onCancel: { request.cancel() }
         guard !Task.isCancelled else { return }
-        if let result { image = result; loaded(result) }
+        if let result {
+            image = result; loaded(result)
+        }
     }
 }
 
@@ -527,7 +606,11 @@ private struct PhotoRailFrame: View {
             self.observers.append(centre.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 // The editing window's own, not Settings'.
                 guard note.object is EditorWindow else { return }
-                MainActor.assumeIsolated { if let self { action(self) } }
+                MainActor.assumeIsolated {
+                    if let self {
+                        action(self)
+                    }
+                }
             })
         }
         for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
@@ -538,7 +621,11 @@ private struct PhotoRailFrame: View {
         }
         // Full screen resizes the window as a live resize too, ended at
         // once, while its animation still has a while to run.
-        observe(NSWindow.didEndLiveResizeNotification) { if !$0.transitioning { $0.settled() } }
+        observe(NSWindow.didEndLiveResizeNotification) {
+            if !$0.transitioning {
+                $0.settled()
+            }
+        }
     }
 
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
@@ -595,7 +682,7 @@ private struct PhotoRailFrame: View {
 
     init(scrollView: NSScrollView, to: CGFloat, duration: TimeInterval) {
         self.scrollView = scrollView
-        self.from = scrollView.contentView.bounds.origin.x
+        from = scrollView.contentView.bounds.origin.x
         self.to = to
         self.duration = duration
     }
@@ -614,13 +701,15 @@ private struct PhotoRailFrame: View {
 
     @objc private func tick(_ link: CADisplayLink) {
         guard let scrollView else { return stop() }
-        let began = self.began ?? link.timestamp
+        let began = began ?? link.timestamp
         self.began = began
         let t = min((link.targetTimestamp - began) / duration, 1)
         // Ease in and out (smoothstep).
         let eased = t * t * (3 - 2 * t)
         Self.place(scrollView, at: from + (to - from) * eased)
-        if t >= 1 { stop() }
+        if t >= 1 {
+            stop()
+        }
     }
 
     static func place(_ scrollView: NSScrollView, at x: CGFloat) {
@@ -633,8 +722,13 @@ private struct PhotoRailFrame: View {
 /// Hands over the AppKit scroll view a SwiftUI one is drawn in.
 private struct EnclosingScrollView: NSViewRepresentable {
     let found: (NSScrollView?) -> Void
-    func makeNSView(context: Context) -> Probe { Probe(found: found) }
-    func updateNSView(_ view: Probe, context: Context) { view.found = found }
+    func makeNSView(context _: Context) -> Probe {
+        Probe(found: found)
+    }
+
+    func updateNSView(_ view: Probe, context _: Context) {
+        view.found = found
+    }
 
     final class Probe: NSView {
         var found: (NSScrollView?) -> Void
@@ -642,8 +736,16 @@ private struct EnclosingScrollView: NSViewRepresentable {
             self.found = found
             super.init(frame: .zero)
         }
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            fatalError("init(coder:) is not supported")
+        }
+
+        override func hitTest(_: NSPoint) -> NSView? {
+            nil
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             found(enclosingScrollView)
@@ -653,7 +755,9 @@ private struct EnclosingScrollView: NSViewRepresentable {
 
 private struct StripNote: View {
     let text: String
-    var body: some View { Text(text).font(Theme.text(14, italic: true)).foregroundStyle(Theme.dim) }
+    var body: some View {
+        Text(text).font(Theme.text(14, italic: true)).foregroundStyle(Theme.dim)
+    }
 }
 
 /// One frame of the strip: the picture, dimmed unless it's current, and the
@@ -682,9 +786,16 @@ private struct StripFrame: View {
     var body: some View {
         Button(action: open) {
             VStack(spacing: 0) {
-                StripPicture(image: image, width: width, fileName: file.name, current: current, selected: selected, rejected: summary.flag == .reject)
-                    .overlay { PhotoMarks(summary: summary, name: file.name) }
-                    .modifier(PlaceReport(image: image, placed: placed))
+                StripPicture(
+                    image: image,
+                    width: width,
+                    fileName: file.name,
+                    current: current,
+                    selected: selected,
+                    rejected: summary.flag == .reject
+                )
+                .overlay { PhotoMarks(summary: summary, name: file.name) }
+                .modifier(PlaceReport(image: image, placed: placed))
                 ZStack(alignment: .top) {
                     if current {
                         PencilStroke().pencil(width: PhotoBrowser.pencilWidth).frame(height: Theme.pencilHeight).padding(.top, 3)
@@ -713,7 +824,9 @@ private struct StripFrame: View {
             } onCancel: { request.cancel() }
             guard !Task.isCancelled else { return }
             // An edited thumbnail on its way keeps the last one shown.
-            if let result { image = result; loaded(result) }
+            if let result {
+                image = result; loaded(result)
+            }
         }
     }
 }
@@ -759,8 +872,12 @@ private struct StripPicture: View {
     }
 
     private var opacity: Double {
-        if rejected { return PhotoMarks.rejectOpacity(inStrip: true, current: current || selected) }
-        if current || selected { return 1 }
+        if rejected {
+            return PhotoMarks.rejectOpacity(inStrip: true, current: current || selected)
+        }
+        if current || selected {
+            return 1
+        }
         return state.pressed ? 0.94 : state.hovered ? 0.88 : Theme.stripDim
     }
 }
@@ -779,7 +896,9 @@ private extension EnvironmentValues {
 }
 
 private struct StripFrameStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Hovering(configuration: configuration) }
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering(configuration: configuration)
+    }
 
     private struct Hovering: View {
         let configuration: Configuration
@@ -873,7 +992,7 @@ struct LibraryContextMenu: View {
             Divider()
         }
         Menu("Rating") {
-            ForEach(0...5, id: \.self) { stars in
+            ForEach(0 ... 5, id: \.self) { stars in
                 Button(stars == 0 ? "None" : String(repeating: "★", count: stars)) { model.setRating(stars, targets: targets) }
             }
         }
@@ -888,7 +1007,8 @@ struct LibraryContextMenu: View {
         Button("Paste from Previous" + several) { model.pasteFromPrevious(onto: targets) }.disabled(!editing || model.previousEdits == nil)
         Divider()
         Button(targets.count > 1 ? "Duplicate \(targets.count) Photographs" : "Duplicate") { model.duplicate(targets) }.disabled(!editing)
-        Button(targets.count > 1 ? "Reset Edits of \(targets.count) Photographs" : "Reset Edits") { model.resetEdits(of: targets) }.disabled(!editing)
+        Button(targets.count > 1 ? "Reset Edits of \(targets.count) Photographs" : "Reset Edits") { model.resetEdits(of: targets) }
+            .disabled(!editing)
         Divider()
         Button(targets.count > 1 ? "Move \(targets.count) Photographs to Trash…" : "Move to Trash…") {
             model.requestDelete(targets, asking: true)

@@ -1,8 +1,8 @@
 import AppKit
 import ImageIO
+@testable import NegsApp
 import UniformTypeIdentifiers
 import XCTest
-@testable import NegsApp
 
 final class ExposurePlacementTests: XCTestCase {
     /// The preview is read in the colour space the RAW declares (the engine's
@@ -14,25 +14,35 @@ final class ExposurePlacementTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("embedded-thumbnail.jpg")
-        let context = try XCTUnwrap(CGContext(data: nil, width: 640, height: 480, bitsPerComponent: 8, bytesPerRow: 2560,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let context = try XCTUnwrap(try CGContext(data: nil, width: 640, height: 480, bitsPerComponent: 8, bytesPerRow: 2560,
+                                                  space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.setFillColor(red: 0.2, green: 0.7, blue: 0.3, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 640, height: 480))
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), [kCGImageDestinationEmbedThumbnail: true] as CFDictionary)
+        try CGImageDestinationAddImage(
+            destination,
+            XCTUnwrap(context.makeImage()),
+            [kCGImageDestinationEmbedThumbnail: true] as CFDictionary
+        )
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let size = CGSize(width: 640, height: 480)
         func centre(_ declared: PreviewColourSpace?) throws -> [UInt8] {
             let data = try CameraBrightnessReference.png(from: url, expectedSize: size, declared: declared)
-            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)), 0, nil))
+            let image = try XCTUnwrap(try CGImageSourceCreateImageAtIndex(
+                XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)),
+                0,
+                nil
+            ))
             XCTAssertEqual(image.colorSpace?.name, CGColorSpace.sRGB)
             var pixel = [UInt8](repeating: 0, count: 4)
-            let read = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            let read = try XCTUnwrap(try CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                   space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
             read.draw(image, in: CGRect(x: -image.width / 2, y: -image.height / 2, width: image.width, height: image.height))
             return Array(pixel.prefix(3))
         }
-        let (untagged, srgb, adobe) = (try centre(nil), try centre(.srgb), try centre(.adobeRGB))
+        let (untagged, srgb, adobe) = try (centre(nil), centre(.srgb), centre(.adobeRGB))
         XCTAssertEqual(untagged, srgb)
         // Adobe RGB's green is more saturated than the same numbers in sRGB.
         XCTAssertLessThan(Int(adobe[0]), Int(srgb[0]) - 10, "\(adobe) vs \(srgb)")
@@ -48,24 +58,31 @@ final class ExposurePlacementTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let context = try XCTUnwrap(CGContext(data: nil, width: 640, height: 480, bitsPerComponent: 8, bytesPerRow: 2560,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let context = try XCTUnwrap(try CGContext(data: nil, width: 640, height: 480, bitsPerComponent: 8, bytesPerRow: 2560,
+                                                  space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         for x in stride(from: 0, to: 640, by: 16) {
             context.setFillColor(red: CGFloat(x) / 640, green: 0.7, blue: 0.3, alpha: 1)
             context.fill(CGRect(x: x, y: 0, width: 16, height: 480))
         }
         let embedded = directory.appendingPathComponent("embedded-thumbnail.jpg"), none = directory.appendingPathComponent("none.png")
-        try writeImage(try XCTUnwrap(context.makeImage()), to: embedded, type: .jpeg, properties: [kCGImageDestinationEmbedThumbnail: true])
-        try writeImage(try XCTUnwrap(context.makeImage()), to: none, type: .png)
+        try writeImage(XCTUnwrap(context.makeImage()), to: embedded, type: .jpeg, properties: [kCGImageDestinationEmbedThumbnail: true])
+        try writeImage(XCTUnwrap(context.makeImage()), to: none, type: .png)
         var files = [(embedded, CGSize(width: 640, height: 480)), (none, CGSize(width: 640, height: 480))]
         if let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_RAW_SAMPLE"] {
             let url = URL(fileURLWithPath: path)
-            let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil)), 0, nil) as? [CFString: Any])
-            files.append((url, CGSize(width: try XCTUnwrap(properties[kCGImagePropertyPixelWidth] as? Double),
-                                      height: try XCTUnwrap(properties[kCGImagePropertyPixelHeight] as? Double))))
+            let properties = try XCTUnwrap(try CGImageSourceCopyPropertiesAtIndex(
+                XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil)),
+                0,
+                nil
+            ) as? [CFString: Any])
+            try files.append((url, CGSize(width: XCTUnwrap(properties[kCGImagePropertyPixelWidth] as? Double),
+                                          height: XCTUnwrap(properties[kCGImagePropertyPixelHeight] as? Double))))
         }
         func outcome(_ make: () throws -> Data) -> String {
-            do { return "png \(try make().base64EncodedString())" } catch { return "refused: \(CameraBrightnessReference.failure(error).message)" }
+            do { return try "png \(make().base64EncodedString())" } catch {
+                return "refused: \(CameraBrightnessReference.failure(error).message)"
+            }
         }
         for (url, size) in files {
             let prepared = CameraBrightnessReference.Prepared(from: url)
@@ -75,7 +92,9 @@ final class ExposurePlacementTests: XCTestCase {
                     let now = outcome { try CameraBrightnessReference.png(from: url, expectedSize: expected, declared: declared) }
                     XCTAssertEqual(outcome { try prepared.png(expectedSize: expected, declared: declared) }, now,
                                    "\(url.lastPathComponent) \(expected) \(String(describing: declared))")
-                    if url != none, expected == size, declared != .other { XCTAssertTrue(now.hasPrefix("png "), url.lastPathComponent) }
+                    if url != none, expected == size, declared != .other {
+                        XCTAssertTrue(now.hasPrefix("png "), url.lastPathComponent)
+                    }
                 }
             }
         }
@@ -86,10 +105,11 @@ final class ExposurePlacementTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("no-embedded-preview.png")
-        let context = try XCTUnwrap(CGContext(data: nil, width: 320, height: 240, bitsPerComponent: 8, bytesPerRow: 1280,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let context = try XCTUnwrap(try CGContext(data: nil, width: 320, height: 240, bitsPerComponent: 8, bytesPerRow: 1280,
+                                                  space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        try CGImageDestinationAddImage(destination, XCTUnwrap(context.makeImage()), nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         XCTAssertThrowsError(try CameraBrightnessReference.png(from: url, expectedSize: CGSize(width: 320, height: 240)))
     }
@@ -98,47 +118,60 @@ final class ExposurePlacementTests: XCTestCase {
     /// like the Leica previews) on the given edges.
     private func preview(width: Int, height: Int, top: Int = 0, bottom: Int = 0, left: Int = 0, right: Int = 0) throws -> CGImage {
         var pixels = [UInt8](repeating: 2, count: width * height)
-        for y in top..<(height - bottom) {
-            for x in left..<(width - right) { pixels[y * width + x] = UInt8(60 + (x * 7 + y * 13) % 150) }
+        for y in top ..< (height - bottom) {
+            for x in left ..< (width - right) {
+                pixels[y * width + x] = UInt8(60 + (x * 7 + y * 13) % 150)
+            }
         }
         let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
         return try XCTUnwrap(context.makeImage())
     }
 
     func testLetterboxedPreviewsAreTrimmedToThePicture() throws {
         let leicaM240 = 5976.0 / 3992, leicaM8 = 3916.0 / 2634
         // M (Typ 240) / Monochrom (Typ 246): 160×120, 14 black rows at the top only.
-        let m240 = try XCTUnwrap(CameraBrightnessReference.trimmingBars(try preview(width: 160, height: 120, top: 14), toAspect: leicaM240))
+        let m240 = try XCTUnwrap(try CameraBrightnessReference.trimmingBars(preview(width: 160, height: 120, top: 14), toAspect: leicaM240))
         XCTAssertEqual([m240.width, m240.height], [160, 106])
         // M8: 320×240, 13 rows top and bottom.
-        let m8 = try XCTUnwrap(CameraBrightnessReference.trimmingBars(try preview(width: 320, height: 240, top: 13, bottom: 13), toAspect: leicaM8))
+        let m8 = try XCTUnwrap(try CameraBrightnessReference.trimmingBars(
+            preview(width: 320, height: 240, top: 13, bottom: 13),
+            toAspect: leicaM8
+        ))
         XCTAssertEqual([m8.width, m8.height], [320, 214])
         // Pillarboxed: a 4:3 picture in a 3:2 preview.
-        let sides = try XCTUnwrap(CameraBrightnessReference.trimmingBars(try preview(width: 512, height: 341, left: 29, right: 28), toAspect: 4.0 / 3))
+        let sides = try XCTUnwrap(try CameraBrightnessReference.trimmingBars(
+            preview(width: 512, height: 341, left: 29, right: 28),
+            toAspect: 4.0 / 3
+        ))
         XCTAssertEqual([sides.width, sides.height], [455, 341])
     }
 
     func testCroppedOrDarkEdgedPreviewIsNotTrimmed() throws {
         // A real crop has no bars to remove.
-        XCTAssertNil(CameraBrightnessReference.trimmingBars(try preview(width: 160, height: 120), toAspect: 1.5))
+        XCTAssertNil(try CameraBrightnessReference.trimmingBars(preview(width: 160, height: 120), toAspect: 1.5))
         // Black at the top that leaves the wrong shape (a night sky, say) is refused.
-        XCTAssertNil(CameraBrightnessReference.trimmingBars(try preview(width: 160, height: 120, top: 30), toAspect: 1.5))
+        XCTAssertNil(try CameraBrightnessReference.trimmingBars(preview(width: 160, height: 120, top: 30), toAspect: 1.5))
         // What's left after the bars must still be big enough to meter.
-        XCTAssertNil(CameraBrightnessReference.trimmingBars(try preview(width: 90, height: 68, top: 4, bottom: 4), toAspect: 1.5))
+        XCTAssertNil(try CameraBrightnessReference.trimmingBars(preview(width: 90, height: 68, top: 4, bottom: 4), toAspect: 1.5))
     }
 
     /// Optional: colon-separated RAWs with letterboxed previews (Leica M8,
     /// M (Typ 240); samples on raw.pixls.us) must give a reference of the photo's shape.
     func testRealLetterboxedPreviewsGiveAReference() throws {
-        guard let paths = ProcessInfo.processInfo.environment["NEGS_TEST_LETTERBOX_RAWS"] else { throw XCTSkip("Set NEGS_TEST_LETTERBOX_RAWS") }
+        guard let paths = ProcessInfo.processInfo.environment["NEGS_TEST_LETTERBOX_RAWS"]
+        else { throw XCTSkip("Set NEGS_TEST_LETTERBOX_RAWS") }
         for path in paths.split(separator: ":").map(String.init) {
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil))
             let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
-            let size = CGSize(width: try XCTUnwrap(properties[kCGImagePropertyPixelWidth] as? Double),
-                              height: try XCTUnwrap(properties[kCGImagePropertyPixelHeight] as? Double))
+            let size = try CGSize(width: XCTUnwrap(properties[kCGImagePropertyPixelWidth] as? Double),
+                                  height: XCTUnwrap(properties[kCGImagePropertyPixelHeight] as? Double))
             let data = try CameraBrightnessReference.png(from: URL(fileURLWithPath: path), expectedSize: size)
-            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)), 0, nil))
+            let image = try XCTUnwrap(try CGImageSourceCreateImageAtIndex(
+                XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)),
+                0,
+                nil
+            ))
             XCTAssertTrue(CameraBrightnessReference.sameShape(Double(image.width) / Double(image.height), size.width / size.height), path)
         }
     }
@@ -146,7 +179,8 @@ final class ExposurePlacementTests: XCTestCase {
     /// Optional real-camera fixture: tests exercise the same ImageIO path used
     /// by the app, with no camera files stored in the repository.
     func testRealEmbeddedReferenceHasBoundedTaggedSRGBOutput() throws {
-        guard let path = ProcessInfo.processInfo.environment["NEGS_TEST_RAW"] else { throw XCTSkip("Set NEGS_TEST_RAW to a 4:3 camera RAW fixture") }
+        guard let path = ProcessInfo.processInfo.environment["NEGS_TEST_RAW"]
+        else { throw XCTSkip("Set NEGS_TEST_RAW to a 4:3 camera RAW fixture") }
         let data = try CameraBrightnessReference.png(from: URL(fileURLWithPath: path), expectedSize: CGSize(width: 4, height: 3))
         let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -160,10 +194,12 @@ final class ExposurePlacementTests: XCTestCase {
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
     }
+
     private func gradient(width: Int, height: Int, space: CGColorSpace, alpha: Bool = false) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: space, bitmapInfo: (alpha ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue))
-        for x in 0..<width {
+                                              space: space,
+                                              bitmapInfo: (alpha ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue))
+        for x in 0 ..< width {
             context.setFillColor(CGColor(colorSpace: space, components: [CGFloat(x) / CGFloat(width), 0.5, 0.3, alpha ? 0.5 : 1])!)
             context.fill(CGRect(x: x, y: 0, width: 1, height: height))
         }
@@ -177,15 +213,23 @@ final class ExposurePlacementTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let p3 = directory.appendingPathComponent("p3.jpg")
-        try writeImage(try gradient(width: 1200, height: 800, space: CGColorSpace(name: CGColorSpace.displayP3)!), to: p3, type: .jpeg)
+        try writeImage(
+            gradient(width: 1200, height: 800, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))),
+            to: p3,
+            type: .jpeg
+        )
         let data = try CameraBrightnessReference.filePNG(from: p3, expectedSize: CGSize(width: 1200, height: 800))
-        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)), 0, nil))
+        let image = try XCTUnwrap(try CGImageSourceCreateImageAtIndex(XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)), 0, nil))
         XCTAssertEqual([image.width, image.height], [512, 341])
         XCTAssertEqual(image.colorSpace?.name, CGColorSpace.sRGB)
         // Stored landscape, shown portrait (orientation 6): the engine's source is portrait.
         let rotated = directory.appendingPathComponent("rotated.jpg")
-        try writeImage(try gradient(width: 600, height: 400, space: CGColorSpace(name: CGColorSpace.sRGB)!), to: rotated, type: .jpeg,
-                       properties: [kCGImagePropertyOrientation: 6])
+        try writeImage(
+            gradient(width: 600, height: 400, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))),
+            to: rotated,
+            type: .jpeg,
+            properties: [kCGImagePropertyOrientation: 6]
+        )
         XCTAssertNoThrow(try CameraBrightnessReference.filePNG(from: rotated, expectedSize: CGSize(width: 400, height: 600)))
         XCTAssertThrowsError(try CameraBrightnessReference.filePNG(from: rotated, expectedSize: CGSize(width: 600, height: 400)))
     }
@@ -195,7 +239,11 @@ final class ExposurePlacementTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("alpha.png")
-        try writeImage(try gradient(width: 200, height: 100, space: CGColorSpace(name: CGColorSpace.sRGB)!, alpha: true), to: url, type: .png)
+        try writeImage(
+            gradient(width: 200, height: 100, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), alpha: true),
+            to: url,
+            type: .png
+        )
         XCTAssertThrowsError(try CameraBrightnessReference.filePNG(from: url, expectedSize: CGSize(width: 200, height: 100))) {
             XCTAssertEqual(CameraBrightnessReference.failure($0).message, "Transparent images can’t be matched.")
             XCTAssertTrue(CameraBrightnessReference.failure($0).forPhoto)
@@ -205,8 +253,13 @@ final class ExposurePlacementTests: XCTestCase {
 
 @MainActor final class ExposurePlacementLifecycleTests: XCTestCase {
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     /// Settings for a test: auto-match on, restored afterwards.
@@ -214,16 +267,25 @@ final class ExposurePlacementTests: XCTestCase {
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages"].map { ($0, defaults.object(forKey: $0)) }
         model.autoPlaceNewImages = match
-        return { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        return { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
     }
+
     private func settled(_ model: EditorModel) async throws {
         try await waitUntil { model.error != nil || model.previewCurrent && !model.matchingBrightness && !model.brightnessMatchPending }
         try await Task.sleep(for: .milliseconds(100))
         try await waitUntil { model.error != nil || model.previewCurrent && !model.matchingBrightness && !model.brightnessMatchPending }
         XCTAssertNil(model.error)
     }
-    private func offset(_ model: EditorModel) -> Double { model.exposureOffset.wrappedValue }
-    private func total(_ model: EditorModel) -> Double { model.value("prep.exposure_ev").double }
+
+    private func offset(_ model: EditorModel) -> Double {
+        model.exposureOffset.wrappedValue
+    }
+
+    private func total(_ model: EditorModel) -> Double {
+        model.value("prep.exposure_ev").double
+    }
 
     func testNewRawIsMatchedAndTheMatchIsSavedWithTheSession() async throws {
         guard let path = ProcessInfo.processInfo.environment["NEGS_TEST_RAW"] else { throw XCTSkip("Set NEGS_TEST_RAW") }
@@ -348,7 +410,8 @@ final class ExposurePlacementTests: XCTestCase {
     /// raw.pixls.us). Matching is unavailable for the photograph, with the
     /// reason, and the meter shows.
     func testRawWithoutPreviewDisablesMatchingForThePhoto() async throws {
-        guard let path = ProcessInfo.processInfo.environment["NEGS_TEST_RAW_NO_PREVIEW"] else { throw XCTSkip("Set NEGS_TEST_RAW_NO_PREVIEW") }
+        guard let path = ProcessInfo.processInfo.environment["NEGS_TEST_RAW_NO_PREVIEW"]
+        else { throw XCTSkip("Set NEGS_TEST_RAW_NO_PREVIEW") }
         let model = EditorModel()
         defer { model.shutdown() }
         let restore = preferences(model)
@@ -380,7 +443,7 @@ final class ExposurePlacementTests: XCTestCase {
         XCTAssertNil(model.brightnessMatchUnavailable)
         XCTAssertNotNil(model.state.brightnessMatch?.ev, model.brightnessMatchNote ?? "No note")
         XCTAssertTrue(model.brightnessMatchNote?.hasSuffix("match the original.") == true
-                      || model.brightnessMatchNote?.contains("held back") == true, model.brightnessMatchNote ?? "No note")
+            || model.brightnessMatchNote?.contains("held back") == true, model.brightnessMatchNote ?? "No note")
     }
 
     func testEngineReasonsBecomeShortNotes() {
@@ -405,7 +468,9 @@ final class ExposurePlacementTests: XCTestCase {
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(60)
-        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate(), "Timed out waiting for exposure placement")
     }
 }

@@ -21,7 +21,7 @@ struct PhotoMarks: View {
             }
             if summary.rating > 0 {
                 HStack(spacing: HandStar.gap) {
-                    ForEach(0..<min(summary.rating, 5), id: \.self) { index in
+                    ForEach(0 ..< min(summary.rating, 5), id: \.self) { index in
                         HandStarShape(name: name, index: index)
                             .fill(Theme.paper)
                             .frame(width: HandStar.size, height: HandStar.size)
@@ -53,16 +53,26 @@ struct PhotoMarks: View {
 
     static func help(_ name: String, summary: LibrarySummary, readOnly: Bool) -> String {
         var lines = [name]
-        if let problem = summary.problem { lines.append(problem) }
-        if readOnly { lines.append("Ratings and edits can’t be saved in this folder: it’s read-only.") }
+        if let problem = summary.problem {
+            lines.append(problem)
+        }
+        if readOnly {
+            lines.append("Ratings and edits can’t be saved in this folder: it’s read-only.")
+        }
         return lines.joined(separator: "\n")
     }
 
     static func accessibilityLabel(_ name: String, summary: LibrarySummary) -> String {
         var parts = [name]
-        if summary.rating > 0 { parts.append(summary.rating == 1 ? "1 star" : "\(summary.rating) stars") }
-        if let flag = summary.flag { parts.append(flag == .pick ? "Pick" : "Rejected") }
-        if summary.edited { parts.append("Edited") }
+        if summary.rating > 0 {
+            parts.append(summary.rating == 1 ? "1 star" : "\(summary.rating) stars")
+        }
+        if let flag = summary.flag {
+            parts.append(flag == .pick ? "Pick" : "Rejected")
+        }
+        if summary.edited {
+            parts.append("Edited")
+        }
         return parts.joined(separator: ", ")
     }
 }

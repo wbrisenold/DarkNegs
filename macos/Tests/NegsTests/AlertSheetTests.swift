@@ -1,9 +1,10 @@
 import AppKit
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
-private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
 
 /// The alert sheet (§4.14, §6.5): the app's questions and errors in its own
 /// sheet instead of `NSAlert`. Return is the default button, Esc the Cancel one.
@@ -17,7 +18,9 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
-        while !predicate() && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(predicate())
     }
 
@@ -144,18 +147,31 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
 
     func testDeletingAPhotographAsksInTheSheet() async throws {
         let paths = EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
-                                exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+                                exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+                                data: root.appendingPathComponent("data"))
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let defaults = UserDefaults.standard
         let saved = ["autoPlaceNewImages", "sidecars"].map { ($0, defaults.object(forKey: $0)) }
-        addTeardownBlock { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        addTeardownBlock { for (key, value) in saved {
+            defaults.set(value, forKey: key)
+        } }
         defaults.set(false, forKey: "autoPlaceNewImages")
         defaults.set(false, forKey: "sidecars")
         let dir = try folder(), bin = try folder()
         let photo = dir.appendingPathComponent("a.png")
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        try bitmap.representation(using: .png, properties: [:])!.write(to: photo)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        ))
+        try bitmap.representation(using: .png, properties: [:])?.write(to: photo)
         let model = EditorModel(sidecars: SidecarStore())
         defer { model.shutdown() }
         await model.start(paths: paths, restoration: Task { nil })

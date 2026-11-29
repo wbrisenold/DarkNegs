@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class LightTableTests: XCTestCase {
     private let sheet = Theme.Hex.bg
@@ -23,14 +23,20 @@ final class LightTableTests: XCTestCase {
 
     func testMatsFollowTheirColour() {
         XCTAssertNil(LightTable.light(sheet: sheet, edge: LightTable.edge(of: border(.solid))), "white mat")
-        XCTAssertNil(LightTable.light(sheet: sheet, edge: LightTable.edge(of: border(.keyline, color: BorderColor(red: 0x33, green: 0x33, blue: 0x33)))))
+        XCTAssertNil(LightTable.light(
+            sheet: sheet,
+            edge: LightTable.edge(of: border(.keyline, color: BorderColor(red: 0x33, green: 0x33, blue: 0x33)))
+        ))
         XCTAssertNotNil(LightTable.light(sheet: sheet, edge: LightTable.edge(of: border(.solid, color: .black))))
-        XCTAssertNotNil(LightTable.light(sheet: sheet, edge: LightTable.edge(of: border(.keyline, color: BorderColor(red: 0x22, green: 0x22, blue: 0x22)))))
+        XCTAssertNotNil(LightTable.light(
+            sheet: sheet,
+            edge: LightTable.edge(of: border(.keyline, color: BorderColor(red: 0x22, green: 0x22, blue: 0x22)))
+        ))
     }
 
     /// Instagram's extension puts the film borders on white, which stands out.
     func testInstagramFilmBorderNeedsNoLight() {
-        XCTAssertEqual(LightTable.edge(of: border(.film, instagram: true)), 0xffffff)
+        XCTAssertEqual(LightTable.edge(of: border(.film, instagram: true)), 0xFFFFFF)
         XCTAssertNil(LightTable.light(sheet: sheet, edge: LightTable.edge(of: border(.film, instagram: true))))
     }
 
@@ -46,20 +52,20 @@ final class LightTableTests: XCTestCase {
         for sheet in [ViewerSheet.grey22, .middleGrey, .lightGrey, .paper] {
             XCTAssertNil(LightTable.light(sheet: sheet.hex, edge: 0x000000), sheet.title)
         }
-        XCTAssertNotNil(LightTable.light(sheet: ViewerSheet.paper.hex, edge: 0xffffff), "a white mat on Paper gets a shade")
+        XCTAssertNotNil(LightTable.light(sheet: ViewerSheet.paper.hex, edge: 0xFFFFFF), "a white mat on Paper gets a shade")
     }
 
     func testLightSheetsShadeALightEdgeAndLeaveADarkOne() throws {
-        let paperSheet: UInt32 = 0xece5d8
-        let shade = try XCTUnwrap(LightTable.light(sheet: paperSheet, edge: 0xffffff))
+        let paperSheet: UInt32 = 0xECE5D8
+        let shade = try XCTUnwrap(LightTable.light(sheet: paperSheet, edge: 0xFFFFFF))
         XCTAssertLessThan(Theme.luminance(shade), Theme.luminance(paperSheet))
         XCTAssertNil(LightTable.light(sheet: paperSheet, edge: 0x000000))
         XCTAssertNil(LightTable.light(sheet: 0x808080, edge: 0x000000), "black on mid grey reads")
     }
 
     func testMix() {
-        XCTAssertEqual(LightTable.mix(0x000000, 0xffffff, 0), 0x000000)
-        XCTAssertEqual(LightTable.mix(0x000000, 0xffffff, 1), 0xffffff)
+        XCTAssertEqual(LightTable.mix(0x000000, 0xFFFFFF, 0), 0x000000)
+        XCTAssertEqual(LightTable.mix(0x000000, 0xFFFFFF, 1), 0xFFFFFF)
         XCTAssertEqual(LightTable.mix(0x204060, 0x204060, 0.5), 0x204060)
         XCTAssertEqual(BorderColor(red: 0x20, green: 0x40, blue: 0x60).hex24, 0x204060)
     }

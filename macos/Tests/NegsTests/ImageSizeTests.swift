@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// The app's projection must agree with `spektrafilm-io::image_size`, whose
 /// tests use the same examples.
@@ -34,11 +34,20 @@ final class ImageSizeTests: XCTestCase {
 
     func testWorkingLimitBoundsEnlargementsOnly() {
         let source = CGSize(width: 8000, height: 4000)
-        XCTAssertFalse(ImageSize.exceedsLimit(working: ImageSize.working(source: source, target: 16_000, crop: CropSettings()), source: source))
-        XCTAssertTrue(ImageSize.exceedsLimit(working: ImageSize.working(source: source, target: 16_002, crop: CropSettings()), source: source))
+        XCTAssertFalse(ImageSize.exceedsLimit(
+            working: ImageSize.working(source: source, target: 16000, crop: CropSettings()),
+            source: source
+        ))
+        XCTAssertTrue(ImageSize.exceedsLimit(
+            working: ImageSize.working(source: source, target: 16002, crop: CropSettings()),
+            source: source
+        ))
         // A larger source still develops at its own size or smaller.
-        let large = CGSize(width: 16_000, height: 10_000)
-        XCTAssertFalse(ImageSize.exceedsLimit(working: ImageSize.working(source: large, target: 15_000, crop: CropSettings()), source: large))
+        let large = CGSize(width: 16000, height: 10000)
+        XCTAssertFalse(ImageSize.exceedsLimit(
+            working: ImageSize.working(source: large, target: 15000, crop: CropSettings()),
+            source: large
+        ))
         let small = CropSettings(rect: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2))
         let working = ImageSize.working(source: CGSize(width: 4000, height: 3000), target: 6000, crop: small)
         XCTAssertEqual(working, CGSize(width: 30000, height: 22500))

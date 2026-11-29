@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class PreviewTests: XCTestCase {
     private let stocks: [Stock] = [
@@ -12,7 +12,7 @@ final class PreviewTests: XCTestCase {
         Stock(.object(["id": .string("endura"), "name": .string("Endura"), "paper": .bool(true), "positive": .bool(false),
                        "bw": .bool(false), "target_print": .string(""), "development_times": .array([])])),
         Stock(.object(["id": .string("ilford"), "name": .string("Multigrade"), "paper": .bool(true), "positive": .bool(false),
-                       "bw": .bool(true), "target_print": .string(""), "development_times": .array([])]))
+                       "bw": .bool(true), "target_print": .string(""), "development_times": .array([])])),
     ]
 
     private func edited() -> EditState {
@@ -22,7 +22,9 @@ final class PreviewTests: XCTestCase {
         state.params["io.scan_film"] = .bool(false)
         state.params["film_render.development_time"] = .number(6)
         state.params["print_render.development_time"] = .number(2)
-        for path in Stock.presetPaths { state.params[path] = .number(1.5) }
+        for path in Stock.presetPaths {
+            state.params[path] = .number(1.5)
+        }
         return state
     }
 
@@ -32,7 +34,9 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(state.paper, "ilford")
         XCTAssertEqual(state.params["film_render.development_time"], .null)
         XCTAssertEqual(state.params["print_render.development_time"], .null)
-        for path in Stock.presetPaths { XCTAssertEqual(state.params[path], .null, path) }
+        for path in Stock.presetPaths {
+            XCTAssertEqual(state.params[path], .null, path)
+        }
         XCTAssertEqual(state.params["io.scan_film"], .bool(false))
         // Every other setting carries over.
         XCTAssertEqual(state.params["camera.exposure_compensation_ev"], .number(0.7))
@@ -54,7 +58,9 @@ final class PreviewTests: XCTestCase {
             XCTAssertEqual(state.params["print_render.development_time"], keep ? .number(2) : .null)
             // Everything else a film change does still happens.
             XCTAssertEqual(state.params["film_render.development_time"], .null)
-            for path in Stock.presetPaths { XCTAssertEqual(state.params[path], .null, path) }
+            for path in Stock.presetPaths {
+                XCTAssertEqual(state.params[path], .null, path)
+            }
         }
         // Slides still scan directly.
         let slide = PreviewRules.choosing("velvia", paper: false, keepPaper: true, in: start, stocks: stocks)
@@ -74,13 +80,25 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(state.paper, "ilford")
         XCTAssertEqual(state.params["print_render.development_time"], .null)
         XCTAssertEqual(state.params["film_render.development_time"], .number(6))
-        for path in Stock.presetPaths { XCTAssertEqual(state.params[path], .number(1.5), path) }
+        for path in Stock.presetPaths {
+            XCTAssertEqual(state.params[path], .number(1.5), path)
+        }
     }
 
     func testTheTileKeyFollowsTheCropAndThePhotograph() {
         let photo = URL(fileURLWithPath: "/photos/a.jpg"), trix = stocks[2]
         func key(_ state: EditState, _ source: URL = photo, generation: Int = 1) -> PreviewTile.Key {
-            PreviewTile.Key(generation: generation, request: PreviewRules.request(for: trix, keepPaper: false, state: state, stocks: stocks, source: source, generation: generation))
+            PreviewTile.Key(
+                generation: generation,
+                request: PreviewRules.request(
+                    for: trix,
+                    keepPaper: false,
+                    state: state,
+                    stocks: stocks,
+                    source: source,
+                    generation: generation
+                )
+            )
         }
         let base = key(edited())
         XCTAssertNil(base.request["crop"])
@@ -186,8 +204,8 @@ final class PreviewTests: XCTestCase {
         XCTAssertFalse(tile.mark(wanted: failed))
     }
 
-    @MainActor func testMissingSettingMeansPreviewsOn() {
-        let suite = "negs-previews-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    @MainActor func testMissingSettingMeansPreviewsOn() throws {
+        let suite = "negs-previews-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let previews = Previews(defaults: defaults)
         XCTAssertTrue(previews.enabled)
@@ -195,8 +213,8 @@ final class PreviewTests: XCTestCase {
         XCTAssertFalse(Previews(defaults: defaults).enabled)
     }
 
-    @MainActor func testMissingSettingMeansThePaperFollowsTheFilm() {
-        let suite = "negs-keep-paper-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    @MainActor func testMissingSettingMeansThePaperFollowsTheFilm() throws {
+        let suite = "negs-keep-paper-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let previews = Previews(defaults: defaults)
         XCTAssertFalse(previews.keepPaper)
@@ -205,8 +223,8 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(defaults.object(forKey: "keep_paper") as? Bool, true)
     }
 
-    @MainActor func testFavoritesKeepTheOrderStarredAndPersist() {
-        let suite = "negs-favorites-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    @MainActor func testFavoritesKeepTheOrderStarredAndPersist() throws {
+        let suite = "negs-favorites-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let previews = Previews(defaults: defaults)
         XCTAssertTrue(previews.favorites(in: stocks, paper: false).isEmpty)
@@ -230,7 +248,9 @@ final class PreviewTests: XCTestCase {
     func testFilmSearchMatchesEveryWordInNameIdOrGroup() {
         let films = stocks.filter { !$0.paper }, papers = stocks.filter(\.paper)
         let groups = StockGroup.films(films, papers: papers)
-        func ids(_ query: String) -> [String] { StockGroup.matching(query, in: groups).flatMap(\.stocks).map(\.id) }
+        func ids(_ query: String) -> [String] {
+            StockGroup.matching(query, in: groups).flatMap(\.stocks).map(\.id)
+        }
         XCTAssertEqual(ids(""), ["gold", "velvia", "trix"])
         XCTAssertEqual(ids("  "), ["gold", "velvia", "trix"])
         XCTAssertEqual(ids("tri-x"), ["trix"])
@@ -247,17 +267,19 @@ final class PreviewTests: XCTestCase {
         XCTAssertNotEqual(StockMenu.favoriteID("kodak_gold_200"), "kodak_gold_200")
     }
 
-    @MainActor func testNewUsersStartWithDefaultFavoritesAndKeepTheirOwnList() {
-        let suite = "negs-favorites-default-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    @MainActor func testNewUsersStartWithDefaultFavoritesAndKeepTheirOwnList() throws {
+        let suite = "negs-favorites-default-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertEqual(Previews(defaults: defaults).favoriteFilms, Previews.defaultFavoriteFilms)
         XCTAssertEqual(Previews(defaults: defaults).favoritePapers, [])
-        for id in Previews.defaultFavoriteFilms { Previews(defaults: defaults).toggleFavorite(id, paper: false) }
+        for id in Previews.defaultFavoriteFilms {
+            Previews(defaults: defaults).toggleFavorite(id, paper: false)
+        }
         XCTAssertEqual(Previews(defaults: defaults).favoriteFilms, [])
     }
 
-    @MainActor func testAFavoriteMissingFromTheCatalogIsKeptButNotShown() {
-        let suite = "negs-favorites-missing-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    @MainActor func testAFavoriteMissingFromTheCatalogIsKeptButNotShown() throws {
+        let suite = "negs-favorites-missing-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["gone", "velvia"], forKey: Previews.favoriteFilmsKey)
         let previews = Previews(defaults: defaults)

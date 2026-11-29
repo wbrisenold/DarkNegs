@@ -12,7 +12,10 @@ enum DepthMask {
     enum Preset: String, CaseIterable, Identifiable, Sendable {
         case near, middle, far
 
-        var id: String { rawValue }
+        var id: String {
+            rawValue
+        }
+
         var title: String {
             switch self {
             case .near: "Near"
@@ -20,6 +23,7 @@ enum DepthMask {
             case .far: "Far"
             }
         }
+
         var symbol: String {
             switch self {
             case .near: "viewfinder"
@@ -27,11 +31,12 @@ enum DepthMask {
             case .far: "mountain.2"
             }
         }
+
         var defaultRange: ClosedRange<Double> {
             switch self {
-            case .near: 0.66...1
-            case .middle: 0.33...0.67
-            case .far: 0...0.40
+            case .near: 0.66 ... 1
+            case .middle: 0.33 ... 0.67
+            case .far: 0 ... 0.40
             }
         }
     }
@@ -49,7 +54,7 @@ enum DepthMask {
             switch self {
             case .missingRuntime: "The depth estimator is missing from this app package. Rebuild Negs to add it."
             case .invalidImage: "Could not prepare the preview for depth estimation."
-            case .inference(let details): "Depth estimation failed: \(details)"
+            case let .inference(details): "Depth estimation failed: \(details)"
             case .invalidDepthMap: "The depth estimator returned an unreadable map."
             case .emptyRange: "Choose a depth range with some separation between its handles."
             }
@@ -62,7 +67,8 @@ enum DepthMask {
     private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     static func estimate(for surface: IOSurface, preset: Preset,
-                         range: ClosedRange<Double>? = nil) async throws -> Result {
+                         range: ClosedRange<Double>? = nil) async throws -> Result
+    {
         guard let cli = runtimeURL else { throw Failure.missingRuntime }
         let model = try await installedModelURL()
         let sourceImage = CIImage(ioSurface: surface)
@@ -164,9 +170,14 @@ enum DepthMask {
 
     private static var runtimeURL: URL? {
         if let override = ProcessInfo.processInfo.environment["NEGS_DEPTH_RUNTIME"],
-           FileManager.default.isExecutableFile(atPath: override) { return URL(fileURLWithPath: override) }
+           FileManager.default.isExecutableFile(atPath: override)
+        {
+            return URL(fileURLWithPath: override)
+        }
         let packaged = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("da3-cli")
-        if let packaged, FileManager.default.isExecutableFile(atPath: packaged.path) { return packaged }
+        if let packaged, FileManager.default.isExecutableFile(atPath: packaged.path) {
+            return packaged
+        }
         return nil
     }
 
@@ -174,11 +185,14 @@ enum DepthMask {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Negs/Models", isDirectory: true)
         let model = support.appendingPathComponent(modelName)
-        if validModel(at: model) { return model }
+        if validModel(at: model) {
+            return model
+        }
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         let (temporary, response) = try await URLSession.shared.download(from: modelURL)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              try sha256(of: temporary) == modelSHA256 else {
+              try sha256(of: temporary) == modelSHA256
+        else {
             try? FileManager.default.removeItem(at: temporary)
             throw Failure.inference("The downloaded model failed its SHA-256 check.")
         }
@@ -204,7 +218,8 @@ enum DepthMask {
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0,
-              let line = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) else {
+              let line = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+        else {
             throw Failure.inference("Could not verify the model file.")
         }
         return String(line.prefix(64))
@@ -223,10 +238,14 @@ enum DepthMask {
         func line() -> String? {
             guard offset < data.count else { return nil }
             let start = offset
-            while offset < data.count, data[offset] != 10 { offset += 1 }
+            while offset < data.count, data[offset] != 10 {
+                offset += 1
+            }
             let end = offset
-            if offset < data.count { offset += 1 }
-            return String(data: data[start..<end], encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if offset < data.count {
+                offset += 1
+            }
+            return String(data: data[start ..< end], encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard let magic = line(), magic == "Pf" || magic == "PF",
               let dimensions = line()?.split(whereSeparator: \.isWhitespace), dimensions.count == 2,
@@ -238,18 +257,17 @@ enum DepthMask {
         let littleEndian = scale < 0
         let scaleFactor = abs(scale)
         var values = [Float](repeating: 0, count: count)
-        for index in 0..<count {
+        for index in 0 ..< count {
             // PFM stores scan lines from bottom to top. Convert to the
             // top-left origin used by CGImage and the editor's mask pipeline.
             let row = index / width
             let column = index % width
             let byteOffset = offset + ((height - 1 - row) * width + column) * channels * 4
-            let bits: UInt32
-            if littleEndian {
-                bits = UInt32(data[byteOffset]) | UInt32(data[byteOffset + 1]) << 8
+            let bits = if littleEndian {
+                UInt32(data[byteOffset]) | UInt32(data[byteOffset + 1]) << 8
                     | UInt32(data[byteOffset + 2]) << 16 | UInt32(data[byteOffset + 3]) << 24
             } else {
-                bits = UInt32(data[byteOffset]) << 24 | UInt32(data[byteOffset + 1]) << 16
+                UInt32(data[byteOffset]) << 24 | UInt32(data[byteOffset + 1]) << 16
                     | UInt32(data[byteOffset + 2]) << 8 | UInt32(data[byteOffset + 3])
             }
             values[index] = Float(bitPattern: bits) * scaleFactor
@@ -274,7 +292,8 @@ enum DepthMask {
     }
 
     private static func maskPNG(depth: [Float], width: Int, height: Int,
-                                range: ClosedRange<Double>) throws -> Data {
+                                range: ClosedRange<Double>) throws -> Data
+    {
         guard range.upperBound > range.lowerBound else { throw Failure.emptyRange }
         var pixels = [UInt8](repeating: 0, count: width * height)
         let low = Float(range.lowerBound), high = Float(range.upperBound)
@@ -303,7 +322,8 @@ enum DepthMask {
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
                                   bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else {
             throw Failure.invalidDepthMap
         }
         let output = NSMutableData()
@@ -320,7 +340,8 @@ enum DepthMask {
         let ok = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height,
                                           bitsPerComponent: 8, bytesPerRow: image.width,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return false }
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             return true

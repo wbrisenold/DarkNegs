@@ -317,7 +317,8 @@ fn a_prepared_frame_is_reused_only_while_what_prep_reads_is_unchanged() {
         )
     };
     let frame = prep::PreparedFrame::default();
-    let mut edits: Vec<Box<dyn Fn(&mut RuntimeParams)>> = vec![
+    type Edit = Box<dyn Fn(&mut RuntimeParams)>;
+    let mut edits: Vec<Edit> = vec![
         Box::new(|_| {}),
         Box::new(|_| {}),                              // reused
         Box::new(|p| p.enlarger.print_exposure = 1.3), // reused: after Prep

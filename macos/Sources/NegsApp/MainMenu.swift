@@ -31,7 +31,11 @@ import SwiftUI
         NSApp.servicesMenu = services
         app.addItem(.separator())
         app.addItem(withTitle: "Hide \(name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [
+                .command,
+                .option,
+            ]
         app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -107,11 +111,13 @@ import SwiftUI
         let photo = submenu("Photo")
         let rating = NSMenu(title: "Rating")
         photo.addItem(withTitle: "Rating", action: nil, keyEquivalent: "").submenu = rating
-        for stars in 0...5 {
+        for stars in 0 ... 5 {
             let item = rating.addItem(withTitle: stars == 0 ? "None" : String(repeating: "★", count: stars),
                                       action: #selector(rate(_:)), keyEquivalent: "\(stars)")
             item.keyEquivalentModifierMask = []; item.tag = stars; item.target = self
-            if stars == 0 { rating.addItem(.separator()) }
+            if stars == 0 {
+                rating.addItem(.separator())
+            }
         }
         rating.addItem(.separator())
         command(rating, "Raise Rating", #selector(raiseRating), "]", [])
@@ -156,7 +162,9 @@ import SwiftUI
         return submenu
     }
 
-    private func command(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags = .command) {
+    private func command(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String,
+                         _ modifiers: NSEvent.ModifierFlags = .command)
+    {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         item.target = self
@@ -173,69 +181,204 @@ import SwiftUI
 
     // MARK: Commands
 
-    @objc private func checkForUpdates() { updates.check() }
+    @objc private func checkForUpdates() {
+        updates.check()
+    }
+
     @objc private func showSettings() {
         if settings == nil {
             settings = SettingsWindowController(updates: updates, model: model, removeAppData: removeAppData)
         }
         settings?.window?.makeKeyAndOrderFront(nil)
     }
-    func prepareForAppDataRemoval() { removingAppData = true; settings?.window?.orderOut(nil) }
-    @objc private func openPhotograph() { model.openPanel() }
-    @objc private func showRecent() {}
-    @objc private func openRecent(_ item: NSMenuItem) { if let url = item.representedObject as? URL { model.open(url) } }
-    @objc private func savePreview() { model.savePanel(export: false) }
-    @objc private func exportPhotograph() { EditorWindowController.exportFromCurrentWorkspace(model) }
-    @objc private func exportLUT() { model.exportLUTPanel() }
-    @objc private func toggleImageOnly() { model.toggleImageOnly() }
-    @objc private func toggleFilmstrip() { model.toggleFilmstrip() }
-    @objc private func toggleAdjustments() { model.togglePane(.adjustments) }
-    @objc private func togglePresets() { model.togglePane(.presets) }
-    @objc private func newPreset() { model.newPreset() }
-    @objc private func importPresets() { model.importPresetsPanel() }
-    @objc private func showPresetsFolder() { model.showPresetsFolder() }
-    @objc private func toggleAllControls() { AdjustmentInspector.toggleAllControls() }
-    @objc private func fitPhotograph() { model.zoom(fit: true) }
-    @objc private func actualSize() { model.zoom(fit: false) }
-    @objc private func rotate() { model.turn(clockwise: true) }
-    @objc private func rotateLeft() { model.turn(clockwise: false) }
-    @objc private func crop() { model.cropping ? model.endCrop(apply: true) : model.beginCrop() }
-    @objc private func resetAdjustments() { model.reset() }
-    @objc private func rate(_ item: NSMenuItem) { model.setRating(item.tag) }
-    @objc private func raiseRating() { model.changeRating(by: 1) }
-    @objc private func lowerRating() { model.changeRating(by: -1) }
-    @objc private func pick() { model.setFlag(.pick) }
-    @objc private func reject() { model.setFlag(.reject) }
-    @objc private func unflag() { model.setFlag(nil) }
-    @objc private func toggleAdvance() { model.advanceAfterRating.toggle() }
-    @objc private func clearFilter() {
-        if model.workspace == .library { model.clearLibraryFilters() }
-        else { model.library.filter = FolderLibraryFilter() }
+
+    func prepareForAppDataRemoval() {
+        removingAppData = true; settings?.window?.orderOut(nil)
     }
-    @objc private func editPhotograph() { EditorWindowController.editFromCurrentWorkspace(model) }
-    @objc private func showLibrary() { model.showLibrary() }
-    @objc private func findPhotos() { model.findLibraryPhotos() }
-    @objc private func copyEdits() { model.copyEdits() }
-    @objc private func pasteEdits() { model.pasteEdits() }
-    @objc private func pasteFromPrevious() { model.pasteFromPrevious() }
-    @objc private func duplicate() { model.duplicate() }
-    @objc private func resetEdits() { model.resetEdits() }
-    @objc private func moveToTrash() { model.requestDelete(asking: true) }
-    @objc private func moveToTrashNow() { model.requestDelete(asking: false) }
-    @objc private func deleteRejected() { model.requestDelete(model.rejected, asking: true) }
+
+    @objc private func openPhotograph() {
+        model.openPanel()
+    }
+
+    @objc private func showRecent() {}
+    @objc private func openRecent(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL {
+            model.open(url)
+        }
+    }
+
+    @objc private func savePreview() {
+        model.savePanel(export: false)
+    }
+
+    @objc private func exportPhotograph() {
+        EditorWindowController.exportFromCurrentWorkspace(model)
+    }
+
+    @objc private func exportLUT() {
+        model.exportLUTPanel()
+    }
+
+    @objc private func toggleImageOnly() {
+        model.toggleImageOnly()
+    }
+
+    @objc private func toggleFilmstrip() {
+        model.toggleFilmstrip()
+    }
+
+    @objc private func toggleAdjustments() {
+        model.togglePane(.adjustments)
+    }
+
+    @objc private func togglePresets() {
+        model.togglePane(.presets)
+    }
+
+    @objc private func newPreset() {
+        model.newPreset()
+    }
+
+    @objc private func importPresets() {
+        model.importPresetsPanel()
+    }
+
+    @objc private func showPresetsFolder() {
+        model.showPresetsFolder()
+    }
+
+    @objc private func toggleAllControls() {
+        AdjustmentInspector.toggleAllControls()
+    }
+
+    @objc private func fitPhotograph() {
+        model.zoom(fit: true)
+    }
+
+    @objc private func actualSize() {
+        model.zoom(fit: false)
+    }
+
+    @objc private func rotate() {
+        model.turn(clockwise: true)
+    }
+
+    @objc private func rotateLeft() {
+        model.turn(clockwise: false)
+    }
+
+    @objc private func crop() {
+        model.cropping ? model.endCrop(apply: true) : model.beginCrop()
+    }
+
+    @objc private func resetAdjustments() {
+        model.reset()
+    }
+
+    @objc private func rate(_ item: NSMenuItem) {
+        model.setRating(item.tag)
+    }
+
+    @objc private func raiseRating() {
+        model.changeRating(by: 1)
+    }
+
+    @objc private func lowerRating() {
+        model.changeRating(by: -1)
+    }
+
+    @objc private func pick() {
+        model.setFlag(.pick)
+    }
+
+    @objc private func reject() {
+        model.setFlag(.reject)
+    }
+
+    @objc private func unflag() {
+        model.setFlag(nil)
+    }
+
+    @objc private func toggleAdvance() {
+        model.advanceAfterRating.toggle()
+    }
+
+    @objc private func clearFilter() {
+        if model.workspace == .library {
+            model.clearLibraryFilters()
+        } else {
+            model.library.filter = FolderLibraryFilter()
+        }
+    }
+
+    @objc private func editPhotograph() {
+        EditorWindowController.editFromCurrentWorkspace(model)
+    }
+
+    @objc private func showLibrary() {
+        model.showLibrary()
+    }
+
+    @objc private func findPhotos() {
+        model.findLibraryPhotos()
+    }
+
+    @objc private func copyEdits() {
+        model.copyEdits()
+    }
+
+    @objc private func pasteEdits() {
+        model.pasteEdits()
+    }
+
+    @objc private func pasteFromPrevious() {
+        model.pasteFromPrevious()
+    }
+
+    @objc private func duplicate() {
+        model.duplicate()
+    }
+
+    @objc private func resetEdits() {
+        model.resetEdits()
+    }
+
+    @objc private func moveToTrash() {
+        model.requestDelete(asking: true)
+    }
+
+    @objc private func moveToTrashNow() {
+        model.requestDelete(asking: false)
+    }
+
+    @objc private func deleteRejected() {
+        model.requestDelete(model.rejected, asking: true)
+    }
 
     /// Copy Edits…: the groups to copy, in the alert sheet; the choice is remembered.
     @objc private func copyEditsChoosing() {
         guard NSApp.keyWindow is EditorWindow else { return }
         model.copyEditsChoosing()
     }
-    @objc private func showGrid() { model.showLibrary() }
-    @objc private func largerThumbnails() { model.changeGridCellSize(larger: true) }
-    @objc private func smallerThumbnails() { model.changeGridCellSize(larger: false) }
+
+    @objc private func showGrid() {
+        model.showLibrary()
+    }
+
+    @objc private func largerThumbnails() {
+        model.changeGridCellSize(larger: true)
+    }
+
+    @objc private func smallerThumbnails() {
+        model.changeGridCellSize(larger: false)
+    }
 
     /// Rating and flag keys act on the photograph in the editing window,
     /// and not while a text field there (or any other window) has the keys.
-    private var rating: Bool { model.workspace == .editor && !model.ratingTargets.isEmpty && Self.takesRatingKeys(NSApp.keyWindow) }
+    private var rating: Bool {
+        model.workspace == .editor && !model.ratingTargets.isEmpty && Self.takesRatingKeys(NSApp.keyWindow)
+    }
+
     /// On when every photograph a rating command acts on passes `test`,
     /// mixed when some do.
     private func state(_ test: (LibrarySummary) -> Bool) -> NSControl.StateValue {
@@ -243,18 +386,24 @@ import SwiftUI
         let passing = summaries.filter(test).count
         return passing == 0 ? .off : passing == summaries.count ? .on : .mixed
     }
+
     /// ⌫ also deletes the selected preset while the presets list has the keys.
     static func takesDeleteKey(_ window: NSWindow?) -> Bool {
         guard takesRatingKeys(window) else { return false }
         var view = window?.firstResponder as? NSView
         while let next = view {
             // A list, or a focused control that deletes its own (a preset tile).
-            if next is NSTableView { return false }
-            if let anchor = next as? FocusAnchorView, anchor.delete != nil { return false }
+            if next is NSTableView {
+                return false
+            }
+            if let anchor = next as? FocusAnchorView, anchor.delete != nil {
+                return false
+            }
             view = next.superview
         }
         return true
     }
+
     /// The same check as holding \ for the original.
     static func takesRatingKeys(_ window: NSWindow?) -> Bool {
         guard let window, window is EditorWindow else { return false }
@@ -263,7 +412,9 @@ import SwiftUI
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         // The alert sheet is answered first, as a system alert's would be.
-        if removingAppData || model.alert != nil { return false }
+        if removingAppData || model.alert != nil {
+            return false
+        }
         let photo = model.source != nil
         // The grid shows no photograph to adjust, zoom or crop.
         let inEditor = model.workspace == .editor
@@ -276,7 +427,8 @@ import SwiftUI
         case #selector(exportPhotograph):
             if !inEditor {
                 item.title = "Export Selected Photographs…"
-                return EditorWindowController.hasLibraryExportSelection(model) && model.ready && !model.exporting && !model.saving && !model.batchRunning
+                return EditorWindowController.hasLibraryExportSelection(model) && model.ready && !model.exporting && !model.saving && !model
+                    .batchRunning
             }
             item.title = model.exportTitle
             return model.canExport && !model.cropping
@@ -306,7 +458,10 @@ import SwiftUI
             return inEditor && (model.cropping || (model.image != nil && model.mode == .photo))
         case #selector(resetAdjustments): return editing && model.hasCatalog && !model.cropping
         case #selector(editPhotograph):
-            return Self.takesRatingKeys(NSApp.keyWindow) && (inEditor ? model.mode == .grid && model.selection.current != nil : EditorWindowController.hasLibraryExportSelection(model) || photo)
+            return Self
+                .takesRatingKeys(NSApp.keyWindow) &&
+                (inEditor ? model.mode == .grid && model.selection.current != nil : EditorWindowController
+                    .hasLibraryExportSelection(model) || photo)
         case #selector(showGrid): return editing && !model.cropping && Self.takesRatingKeys(NSApp.keyWindow)
         case #selector(largerThumbnails): return inEditor && model.mode == .grid && model.gridCellSize < SheetLayout.sizes.upperBound
         case #selector(smallerThumbnails): return inEditor && model.mode == .grid && model.gridCellSize > SheetLayout.sizes.lowerBound
@@ -315,7 +470,8 @@ import SwiftUI
         case #selector(pasteEdits):
             return inEditor && model.canPasteEdits && Self.takesRatingKeys(NSApp.keyWindow)
         case #selector(pasteFromPrevious):
-            return inEditor && model.previousEdits != nil && model.canChangeEdits && !model.editTargets.isEmpty && Self.takesRatingKeys(NSApp.keyWindow)
+            return inEditor && model.previousEdits != nil && model.canChangeEdits && !model.editTargets.isEmpty && Self
+                .takesRatingKeys(NSApp.keyWindow)
         case #selector(duplicate), #selector(resetEdits):
             return inEditor && model.canChangeEdits && !model.editTargets.isEmpty && Self.takesRatingKeys(NSApp.keyWindow)
         case #selector(moveToTrash), #selector(moveToTrashNow):
@@ -332,7 +488,8 @@ import SwiftUI
         case #selector(unflag): item.state = state { $0.flag == nil }; return rating
         case #selector(toggleAdvance): item.state = model.advanceAfterRating ? .on : .off; return true
         case #selector(clearFilter):
-            return inEditor ? model.library.filter.active : model.photoLibrary.filter != .all || model.photoLibrary.selectedSmartCollectionID != nil || !model.photoLibrary.cullFilters.isEmpty
+            return inEditor ? model.library.filter.active : model.photoLibrary.filter != .all || model.photoLibrary
+                .selectedSmartCollectionID != nil || !model.photoLibrary.cullFilters.isEmpty
         default: return true
         }
     }

@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 @MainActor final class WorkspaceRoutingTests: XCTestCase {
     func testSelectAllStartsWithTheFirstVisiblePhoto() {
@@ -19,8 +19,8 @@ import XCTest
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
-            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 6, bitsPerPixel: 24))
+                                                    bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 6, bitsPerPixel: 24))
         let photo = directory.appendingPathComponent("photo.png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: photo)
         let model = EditorModel(sidecars: SidecarStore())
@@ -35,8 +35,9 @@ import XCTest
         let keys: [(String, UInt16)] = [("\\", 42), ("t", 17), ("\t", 48), ("\u{1b}", 53), ("\u{f703}", 124)]
         for (characters, code) in keys {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
-                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                       characters: characters,
+                                                       charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
             XCTAssertFalse(controller.handleKey(event), "Library retains its own \(code) key behavior")
         }
         XCTAssertFalse(model.upsideDown)

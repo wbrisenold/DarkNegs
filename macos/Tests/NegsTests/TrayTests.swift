@@ -1,7 +1,7 @@
 import AppKit
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 /// The tray's model (IMPLEMENTATION.md §5.1, §6 item 8): a click tries a
 /// stock and the tray stays open, the whole visit is one undo step, Esc
@@ -16,7 +16,11 @@ import XCTest
     // MARK: Rules
 
     func testFavouritesComeFirstAndHideWhileSearching() {
-        let gold = stock("gold", "Kodak Gold 200"), portra = stock("portra", "Kodak Portra 400"), trix = stock("trix", "Kodak Tri-X 400", bw: true)
+        let gold = stock("gold", "Kodak Gold 200"), portra = stock("portra", "Kodak Portra 400"), trix = stock(
+            "trix",
+            "Kodak Tri-X 400",
+            bw: true
+        )
         let groups = [StockGroup(title: "Color Negative", stocks: [gold, portra]), StockGroup(title: "Black & White", stocks: [trix])]
         let sections = StockTrayRules.sections(groups, favorites: [portra], query: "")
         XCTAssertEqual(sections.map(\.title), ["Favourites", "Color Negative", "Black & White"])
@@ -41,10 +45,15 @@ import XCTest
     }
 
     func testArrowsStepEachTileAndHoldAtTheEnds() {
-        let groups = [StockGroup(title: "A", stocks: [stock("a1", "A1"), stock("a2", "A2")]), StockGroup(title: "B", stocks: [stock("b1", "B1")])]
+        let groups = [
+            StockGroup(title: "A", stocks: [stock("a1", "A1"), stock("a2", "A2")]),
+            StockGroup(title: "B", stocks: [stock("b1", "B1")]),
+        ]
         let places = StockTrayRules.places(StockTrayRules.sections(groups, favorites: [], query: ""))
         XCTAssertEqual(places.map(\.stock), ["a1", "a2", "b1"])
-        func step(_ from: String, _ by: Int) -> String? { StockTrayRules.step(from: from, inFavourites: true, by: by, in: places)?.stock }
+        func step(_ from: String, _ by: Int) -> String? {
+            StockTrayRules.step(from: from, inFavourites: true, by: by, in: places)?.stock
+        }
         XCTAssertEqual(step("a2", 1), "b1", "Across groups")
         XCTAssertEqual(step("a2", -1), "a1")
         XCTAssertEqual(step("b1", 1), "b1", "Held at the end")
@@ -61,9 +70,23 @@ import XCTest
         let places = StockTrayRules.places(StockTrayRules.sections(groups, favorites: [b1, a1], query: ""))
         typealias Place = StockTrayRules.Place
         XCTAssertEqual(places, [Place(stock: "b1", favourite: true), Place(stock: "a1", favourite: true),
-                                Place(stock: "a1", favourite: false), Place(stock: "a2", favourite: false), Place(stock: "b1", favourite: false)])
-        func step(_ from: String, inFavourites: Bool, _ by: Int) -> Place? { StockTrayRules.step(from: from, inFavourites: inFavourites, by: by, in: places) }
-        XCTAssertEqual(step("b1", inFavourites: true, 1), Place(stock: "a1", favourite: true), "From the favourites' copy, the next favourite")
+                                Place(stock: "a1", favourite: false), Place(stock: "a2", favourite: false), Place(
+                                    stock: "b1",
+                                    favourite: false
+                                )])
+        func step(_ from: String, inFavourites: Bool, _ by: Int) -> Place? {
+            StockTrayRules.step(
+                from: from,
+                inFavourites: inFavourites,
+                by: by,
+                in: places
+            )
+        }
+        XCTAssertEqual(
+            step("b1", inFavourites: true, 1),
+            Place(stock: "a1", favourite: true),
+            "From the favourites' copy, the next favourite"
+        )
         XCTAssertEqual(step("a1", inFavourites: true, 1), Place(stock: "a2", favourite: false),
                        "On into the groups, past the last favourite's own copy next to it")
         XCTAssertEqual(step("a2", inFavourites: false, -1), Place(stock: "a1", favourite: false))
@@ -103,8 +126,13 @@ import XCTest
     // MARK: The model, with the engine
 
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     /// A model with a small photograph developed, and an undo manager that
@@ -204,7 +232,11 @@ import XCTest
         let (model, undo, fixture) = try await opened()
         defer { model.shutdown(); try? FileManager.default.removeItem(at: fixture) }
         let before = model.film
-        let places = StockTrayRules.places(StockTrayRules.sections(model.filmGroups, favorites: model.previews.favorites(in: model.films, paper: false), query: ""))
+        let places = StockTrayRules.places(StockTrayRules.sections(
+            model.filmGroups,
+            favorites: model.previews.favorites(in: model.films, paper: false),
+            query: ""
+        ))
         // It opens on a favourite's copy among the favourites, and steps on from there.
         let next = try XCTUnwrap(StockTrayRules.step(from: before, inFavourites: true, by: 1, in: places)).stock
         XCTAssertNotEqual(next, before)
@@ -274,9 +306,11 @@ import XCTest
         XCTAssertNil(model.trialImage, "The develop replaces it")
 
         // Esc goes back: the tile was of the tried stock, so it goes.
-        model.tryStock(model.films.first { $0.id != target && $0.id != model.film }!.id)
+        try model.tryStock(XCTUnwrap(model.films.first { $0.id != target && $0.id != model.film }?.id))
         model.endTray(keep: false)
-        if !model.previewCurrent { XCTAssertNil(model.trialImage) }
+        if !model.previewCurrent {
+            XCTAssertNil(model.trialImage)
+        }
         model.previews.filmShown = false
     }
 
@@ -292,11 +326,20 @@ import XCTest
         struct Slot: View {
             let model: EditorModel
             var body: some View {
-                if let tray = model.tray { StockTray(model: model, visit: tray) } else { Color.clear }
+                if let tray = model.tray {
+                    StockTray(model: model, visit: tray)
+                } else {
+                    Color.clear
+                }
             }
         }
         let host = NSHostingView(rootView: Slot(model: model).frame(width: 900, height: Theme.Size.tray))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: Theme.Size.tray), styleMask: .borderless, backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: Theme.Size.tray),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
@@ -308,7 +351,9 @@ import XCTest
             return walk(host)
         }
         func settle() async throws {
-            for _ in 0..<5 { host.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+            for _ in 0 ..< 5 {
+                host.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000)
+            }
         }
 
         model.openTray(paper: false)
@@ -355,13 +400,32 @@ import XCTest
 
     private func waitUntil(seconds: TimeInterval = 20, _ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
-        while !predicate(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertTrue(predicate(), "Timed out waiting for image engine")
     }
 
     private func makeFixture() throws -> URL {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 96 * 3, bitsPerPixel: 24)!
-        for y in 0..<64 { for x in 0..<96 { let p = bitmap.bitmapData! + (y * 96 + x) * 3; p[0] = UInt8(x * 2); p[1] = UInt8(y * 3); p[2] = 120 } }
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 96,
+            pixelsHigh: 64,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 96 * 3,
+            bitsPerPixel: 24
+        )!
+        for y in 0 ..<
+            64
+        {
+            for x in 0 ..< 96 {
+                let p = bitmap.bitmapData! + (y * 96 + x) * 3; p[0] = UInt8(x * 2); p[1] = UInt8(y * 3); p[2] = 120
+            }
+        }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("negs-tray-\(UUID().uuidString).png")
         try bitmap.representation(using: .png, properties: [:])!.write(to: url)
         return url

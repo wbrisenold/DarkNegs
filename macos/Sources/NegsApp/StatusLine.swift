@@ -14,7 +14,7 @@ struct StatusBar: View {
             Spacer(minLength: 12)
             if let run = model.batch, run.running {
                 StatusLink(title: "Cancel", help: "Stop exporting", action: run.cancel)
-            } else if model.exporting && model.canCancelExport {
+            } else if model.exporting, model.canCancelExport {
                 StatusLink(title: "Cancel", help: "Stop exporting", action: model.cancelExport)
             }
             if model.source != nil, model.mode == .photo, !model.exporting, model.batch?.running != true {
@@ -121,8 +121,12 @@ enum StatusText {
     /// What follows the action: how many photographs, and why.
     static func detail(_ note: EditorModel.LibraryNote) -> String {
         var parts: [String] = []
-        if note.count > 1 { parts.append("\(note.count) photographs") }
-        if let detail = note.detail { parts.append(detail) }
+        if note.count > 1 {
+            parts.append("\(note.count) photographs")
+        }
+        if let detail = note.detail {
+            parts.append(detail)
+        }
         return parts.joined(separator: " · ")
     }
 }
@@ -139,7 +143,9 @@ struct NoteWords: View {
                 .foregroundStyle(Theme.paper)
                 .overlay(alignment: .bottom) { PencilStroke().pencil().frame(height: 5).offset(y: 5) }
             let detail = StatusText.detail(note)
-            if !detail.isEmpty { Text(detail).foregroundStyle(Theme.label) }
+            if !detail.isEmpty {
+                Text(detail).foregroundStyle(Theme.label)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -177,7 +183,9 @@ private struct BatchOutcome: View {
                 Text("\(run.failures.count) failed").fontWeight(.semibold).foregroundStyle(Theme.paper)
             }
             StatusLink(title: "Show", help: "Show what was exported", underlined: true) {
-                if let view = anchor.view { model.presentBatch(view) }
+                if let view = anchor.view {
+                    model.presentBatch(view)
+                }
             }
             .background(AnchorView(anchor: anchor))
         }
@@ -220,7 +228,9 @@ private struct StatusLink: View {
             Text(title)
                 .foregroundStyle(hovered ? Theme.label : Theme.dim)
                 .overlay(alignment: .bottom) {
-                    if underlined { Rectangle().fill(Theme.track).frame(height: 1).offset(y: 2) }
+                    if underlined {
+                        Rectangle().fill(Theme.track).frame(height: 1).offset(y: 2)
+                    }
                 }
                 .contentShape(Rectangle())
         }
@@ -289,13 +299,23 @@ private struct OriginalWord: View {
         Text("Original")
             .foregroundStyle(on ? Theme.paper : hovered && enabled ? Theme.label : Theme.dim)
             .overlay(alignment: .bottom) {
-                if on { PencilStroke().pencil().frame(height: 5).offset(y: 5) }
+                if on {
+                    PencilStroke().pencil().frame(height: 5).offset(y: 5)
+                }
             }
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.38)
-            .onHover { over in hovered = over; if over { model.prepareOriginal() } }
+            .onHover {
+                over in hovered = over; if over {
+                    model.prepareOriginal()
+                }
+            }
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true; model.holdOriginal(true) } }
+                .onChanged {
+                    _ in if !pressed {
+                        pressed = true; model.holdOriginal(true)
+                    }
+                }
                 .onEnded { _ in pressed = false; model.holdOriginal(false) })
             .allowsHitTesting(enabled)
             .help("Hold to show the original (\\). Hold T to turn the photograph upside down.")
@@ -311,7 +331,9 @@ private struct OriginalWord: View {
 extension CropSession {
     /// The exported photograph's size as cropped, before the border.
     func exportedSize(working: CGSize) -> CGSize {
-        if let projected = projectedWorking { return settings.size(of: projected) }
+        if let projected = projectedWorking {
+            return settings.size(of: projected)
+        }
         return working == .zero ? shown.size : settings.size(of: working)
     }
 }

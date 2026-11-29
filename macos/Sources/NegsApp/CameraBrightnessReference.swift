@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 /// same photograph gives the same answer, so the app stops offering it.
 struct CameraPreviewUnusable: LocalizedError {
     let message: String
-    var errorDescription: String? { message }
+    var errorDescription: String? {
+        message
+    }
 }
 
 /// The colour space a RAW says its camera preview is in: the engine's
@@ -35,14 +37,15 @@ enum CameraBrightnessReference {
     /// The RAW's camera preview, as ImageIO reads it (most of the cost).
     static func preview(from url: URL) throws -> CGImage {
         guard let source = CGImageSourceCreateWithURL(url as CFURL,
-            [kCGImageSourceShouldCache: false] as CFDictionary),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                                                      [kCGImageSourceShouldCache: false] as CFDictionary),
+            let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: false,
                 kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 512,
-                kCGImageSourceShouldCacheImmediately: true
-              ] as CFDictionary) else {
+                kCGImageSourceShouldCacheImmediately: true,
+            ] as CFDictionary)
+        else {
             throw CameraPreviewUnusable(message: "This RAW has no camera preview to match.")
         }
         return thumbnail
@@ -51,7 +54,8 @@ enum CameraBrightnessReference {
     /// `png(from:)` once the preview is read.
     static func png(preview thumbnail: CGImage, expectedSize: CGSize, declared: PreviewColourSpace?) throws -> Data {
         guard thumbnail.width >= 64, thumbnail.height >= 64,
-              expectedSize.width > 0, expectedSize.height > 0 else {
+              expectedSize.width > 0, expectedSize.height > 0
+        else {
             throw CameraPreviewUnusable(message: "The camera preview is too small to match.")
         }
         let expected = expectedSize.width / expectedSize.height
@@ -64,7 +68,8 @@ enum CameraBrightnessReference {
             preview = inside
         }
         guard let sourceSpace = thumbnail.colorSpace,
-              sourceSpace.model == .rgb || sourceSpace.model == .monochrome else {
+              sourceSpace.model == .rgb || sourceSpace.model == .monochrome
+        else {
             throw CameraPreviewUnusable(message: "The camera preview couldn’t be read.")
         }
         if declared == .other {
@@ -72,7 +77,8 @@ enum CameraBrightnessReference {
         }
         if sourceSpace.model == .rgb {
             guard let space = CGColorSpace(name: declared == .adobeRGB ? CGColorSpace.adobeRGB1998 : CGColorSpace.sRGB),
-                  let tagged = preview.copy(colorSpace: space) else {
+                  let tagged = preview.copy(colorSpace: space)
+            else {
                 throw CameraPreviewUnusable(message: "The camera preview couldn’t be read.")
             }
             preview = tagged
@@ -91,7 +97,11 @@ enum CameraBrightnessReference {
         init(from url: URL) {
             preview = Result { try CameraBrightnessReference.preview(from: url) }
             usual = (try? preview.get()).flatMap { image in
-                try? CameraBrightnessReference.png(preview: image, expectedSize: CGSize(width: image.width, height: image.height), declared: .srgb)
+                try? CameraBrightnessReference.png(
+                    preview: image,
+                    expectedSize: CGSize(width: image.width, height: image.height),
+                    declared: .srgb
+                )
             }
         }
 
@@ -99,7 +109,10 @@ enum CameraBrightnessReference {
         func png(expectedSize: CGSize, declared: PreviewColourSpace?) throws -> Data {
             let image = try preview.get()
             if let usual, declared == nil || declared == .srgb, expectedSize.width > 0, expectedSize.height > 0,
-               sameShape(Double(image.width) / Double(image.height), expectedSize.width / expectedSize.height) { return usual }
+               sameShape(Double(image.width) / Double(image.height), expectedSize.width / expectedSize.height)
+            {
+                return usual
+            }
             return try CameraBrightnessReference.png(preview: image, expectedSize: expectedSize, declared: declared)
         }
     }
@@ -122,12 +135,13 @@ enum CameraBrightnessReference {
             throw CameraPreviewUnusable(message: "Floating-point images can’t be matched.")
         }
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 512,
-                kCGImageSourceShouldCacheImmediately: true
-              ] as CFDictionary),
-              image.width >= 2, image.height >= 2, expectedSize.width > 0, expectedSize.height > 0 else {
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 512,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary),
+            image.width >= 2, image.height >= 2, expectedSize.width > 0, expectedSize.height > 0
+        else {
             throw CameraPreviewUnusable(message: "The photograph couldn’t be read for matching.")
         }
         guard sameShape(Double(image.width) / Double(image.height), expectedSize.width / expectedSize.height) else {
@@ -143,8 +157,9 @@ enum CameraBrightnessReference {
         let height = max(1, Int((Double(preview.height) * scale).rounded()))
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: width * 4, space: sRGB,
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else {
+                                      bytesPerRow: width * 4, space: sRGB,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        else {
             throw CameraPreviewUnusable(message: unusable)
         }
         context.interpolationQuality = .high
@@ -168,12 +183,16 @@ enum CameraBrightnessReference {
     /// edit. The engine's reasons are worded for logs, so they're matched on
     /// phrases from `exposure_placement.rs` and never shown as they are.
     static func failure(_ error: Error) -> (message: String, forPhoto: Bool) {
-        if let unusable = error as? CameraPreviewUnusable { return (unusable.message, true) }
+        if let unusable = error as? CameraPreviewUnusable {
+            return (unusable.message, true)
+        }
         let reason = error.localizedDescription
         if reason.contains("midtone quantiles") {
             return ("The camera preview is too dark or too bright to match.", true)
         }
-        if reason.contains("±6 EV") { return ("Matching would take more than ±6 EV.", false) }
+        if reason.contains("±6 EV") {
+            return ("Matching would take more than ±6 EV.", false)
+        }
         return ("No reliable brightness match with these settings.", false)
     }
 
@@ -199,14 +218,26 @@ enum CameraBrightnessReference {
         // 24 leaves room for JPEG noise without taking in shadows with detail.
         let pixels = data.bindMemory(to: UInt8.self, capacity: width * height)
         let black: UInt8 = 24
-        func barRow(_ y: Int) -> Bool { (0..<width).allSatisfy { pixels[y * width + $0] <= black } }
+        func barRow(_ y: Int) -> Bool {
+            (0 ..< width).allSatisfy { pixels[y * width + $0] <= black }
+        }
         var top = 0, bottom = height
-        while top < bottom, barRow(top) { top += 1 }
-        while bottom > top, barRow(bottom - 1) { bottom -= 1 }
-        func barColumn(_ x: Int) -> Bool { (top..<bottom).allSatisfy { pixels[$0 * width + x] <= black } }
+        while top < bottom, barRow(top) {
+            top += 1
+        }
+        while bottom > top, barRow(bottom - 1) {
+            bottom -= 1
+        }
+        func barColumn(_ x: Int) -> Bool {
+            (top ..< bottom).allSatisfy { pixels[$0 * width + x] <= black }
+        }
         var left = 0, right = width
-        while left < right, barColumn(left) { left += 1 }
-        while right > left, barColumn(right - 1) { right -= 1 }
+        while left < right, barColumn(left) {
+            left += 1
+        }
+        while right > left, barColumn(right - 1) {
+            right -= 1
+        }
         let inside = (width: right - left, height: bottom - top)
         guard inside.width < width || inside.height < height, inside.width >= 64, inside.height >= 64,
               sameShape(Double(inside.width) / Double(inside.height), expected) else { return nil }

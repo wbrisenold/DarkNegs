@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class PresetNameTests: XCTestCase {
     func testNamesEveryPlatformAccepts() {
@@ -7,7 +7,11 @@ final class PresetNameTests: XCTestCase {
             XCTAssertNil(PresetName.problem(name), name)
         }
         for name in ["", "   ", "a/b", "a\\b", "a:b", "what?", "a*", "\"quoted\"", "<x>", "a|b", ".hidden", "trailing.",
-                     "trailing ", " leading", "tab\there", "CON", "con", "Lpt1", "NUL.json", "COM9.backup", String(repeating: "x", count: 121)] {
+                     "trailing ", " leading", "tab\there", "CON", "con", "Lpt1", "NUL.json", "COM9.backup", String(
+                         repeating: "x",
+                         count: 121
+                     )]
+        {
             XCTAssertNotNil(PresetName.problem(name), name)
         }
     }
@@ -34,7 +38,10 @@ final class PresetLibraryTests: XCTestCase {
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("negs-presets-\(UUID().uuidString)", isDirectory: true)
     }
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
 
     func testAddingNeverReplacesAndRenamingChecksNames() async throws {
         let library = PresetLibrary(folder: folder)
@@ -62,7 +69,9 @@ final class PresetLibraryTests: XCTestCase {
 
     func testTheUsersOrderIsRememberedAndAddedPresetsGoLast() async throws {
         let library = PresetLibrary(folder: folder)
-        for name in ["Zeta", "Alpha", "Mid"] { _ = try await library.add(Data(name.utf8), name: name) }
+        for name in ["Zeta", "Alpha", "Mid"] {
+            _ = try await library.add(Data(name.utf8), name: name)
+        }
         var listed = try await library.list()
         XCTAssertEqual(listed.map(\.name), ["Zeta", "Alpha", "Mid"])
         try await library.setOrder([listed[2], listed[0], listed[1]])
@@ -101,12 +110,19 @@ final class PresetLibraryTests: XCTestCase {
 
 @MainActor final class PresetApplyTests: XCTestCase {
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 500 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertTrue(condition(), "Timed out")
     }
 
@@ -135,7 +151,8 @@ final class PresetLibraryTests: XCTestCase {
         _ = try await library.add(Data(text.utf8), name: "Double-X")
         await model.refreshPresets()
         let preset = try XCTUnwrap(model.presets.first)
-        guard case .valid(let film, let paper, false) = model.presetStatus[preset] else { return XCTFail("\(String(describing: model.presetStatus[preset]))") }
+        guard case .valid(let film, let paper, false) = model.presetStatus[preset]
+        else { return XCTFail("\(String(describing: model.presetStatus[preset]))") }
         XCTAssertEqual(film, "kodak_doublex"); XCTAssertEqual(paper, "kodak_2302")
 
         undo.beginUndoGrouping()
@@ -162,7 +179,8 @@ final class PresetLibraryTests: XCTestCase {
         try await waitUntil { model.renamingPreset != nil }
         let saved = try XCTUnwrap(model.presets.first { $0.name == "Kodak Double-X 5222" } ?? model.presets.first { $0.name != "Double-X" })
         XCTAssertEqual(model.renamingPreset, saved.url)
-        guard case .valid("kodak_doublex", "kodak_2302", false) = model.presetStatus[saved] else { return XCTFail("\(String(describing: model.presetStatus[saved]))") }
+        guard case .valid("kodak_doublex", "kodak_2302", false) = model.presetStatus[saved]
+        else { return XCTFail("\(String(describing: model.presetStatus[saved]))") }
         // Added at the end; Escape while naming it removes it again.
         XCTAssertEqual(model.presets.last, saved)
         model.cancelRename(saved)
@@ -204,7 +222,7 @@ final class PresetLibraryTests: XCTestCase {
         await model.start(paths: paths())
         await model.refreshPresets()
         let preset = try XCTUnwrap(model.presets.first)
-        guard case .invalid(let reason) = model.presetStatus[preset] else { return XCTFail("Accepted") }
+        guard case let .invalid(reason) = model.presetStatus[preset] else { return XCTFail("Accepted") }
         XCTAssertTrue(reason.contains("jzazbz"), reason)
         // Importing refuses it too, and copies nothing.
         let outside = folder.deletingLastPathComponent().appendingPathComponent("refused-\(UUID().uuidString).json")

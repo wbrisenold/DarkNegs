@@ -20,7 +20,10 @@ struct LibrarySelection: Equatable, Sendable {
     private var base: Set<URL> = []
     /// Ratings or flags just changed stay visible until the selection moves.
     private(set) var kept: Set<URL> = []
-    var visible: Set<URL> { current.map { kept.union([$0]) } ?? kept }
+    var visible: Set<URL> {
+        current.map { kept.union([$0]) } ?? kept
+    }
+
     /// Plain click: only `photo`, and it's current.
     mutating func select(_ photo: URL) {
         current = photo; selected = [photo]; anchor = photo; lead = photo; base = [photo]; kept = []
@@ -42,12 +45,16 @@ struct LibrarySelection: Equatable, Sendable {
         guard photo != current else {
             guard let order, let index = order.firstIndex(of: current),
                   let next = order[(index + 1)...].first(where: selected.contains)
-                    ?? order[..<index].last(where: selected.contains) else { return }
+                  ?? order[..<index].last(where: selected.contains) else { return }
             selected.remove(current); self.current = next; kept = []
             anchor = next; lead = next; base = selected
             return
         }
-        if selected.contains(photo) { selected.remove(photo) } else { selected.insert(photo) }
+        if selected.contains(photo) {
+            selected.remove(photo)
+        } else {
+            selected.insert(photo)
+        }
         anchor = photo; lead = photo; base = selected; kept = []
     }
 
@@ -57,7 +64,7 @@ struct LibrarySelection: Equatable, Sendable {
         guard let current else { return select(photo) }
         let start = anchor.flatMap { order.firstIndex(of: $0) } ?? order.firstIndex(of: current)
         guard let start, let end = order.firstIndex(of: photo) else { return }
-        selected = base.union(order[min(start, end)...max(start, end)]).union([current])
+        selected = base.union(order[min(start, end) ... max(start, end)]).union([current])
         lead = photo; kept = []
     }
 
@@ -70,7 +77,9 @@ struct LibrarySelection: Equatable, Sendable {
 
     /// ⌘A: everything shown.
     mutating func selectAll(_ shown: [URL]) {
-        if current == nil, let first = shown.first { select(first) }
+        if current == nil, let first = shown.first {
+            select(first)
+        }
         guard let current else { return }
         selected = Set(shown).union([current]); anchor = current; lead = current; base = selected; kept = []
     }
@@ -90,15 +99,26 @@ struct LibrarySelection: Equatable, Sendable {
     /// Keeps only the photographs in `shown`, such as after the filter changed.
     mutating func prune(to shown: Set<URL>) {
         let pruned = selected.filter { shown.contains($0) || $0 == current }
-        if pruned != selected { selected = pruned; base = base.intersection(pruned) }
+        if pruned != selected {
+            selected = pruned; base = base.intersection(pruned)
+        }
         kept = kept.intersection(shown)
-        if let anchor, !selected.contains(anchor) { self.anchor = current }
-        if let lead, !selected.contains(lead) { self.lead = current }
+        if let anchor, !selected.contains(anchor) {
+            self.anchor = current
+        }
+        if let lead, !selected.contains(lead) {
+            self.lead = current
+        }
     }
 
     /// The selected photographs in `order`.
-    func ordered(_ order: [URL]) -> [URL] { order.filter { selected.contains($0) } }
-    mutating func keep(_ photos: some Sequence<URL>) { kept.formUnion(photos) }
+    func ordered(_ order: [URL]) -> [URL] {
+        order.filter { selected.contains($0) }
+    }
+
+    mutating func keep(_ photos: some Sequence<URL>) {
+        kept.formUnion(photos)
+    }
 }
 
 /// The sheet's layout (§4.6): thumbnails packed edge to edge in rows with
@@ -119,7 +139,7 @@ struct SheetLayout: Equatable {
     /// picture; 16 at the sides.
     static let top: CGFloat = 24, side: CGFloat = 16, bottom: CGFloat = 24
     /// The chosen row height (the foot's Size), 176 by default.
-    static let sizes: ClosedRange<Double> = 100...360
+    static let sizes: ClosedRange<Double> = 100 ... 360
     static let defaultSize = Double(Theme.Size.gridThumbnail)
 
     let width: CGFloat
@@ -135,7 +155,9 @@ struct SheetLayout: Equatable {
         var frames: [CGRect] = [], rows: [Row] = []
         frames.reserveCapacity(ratios.count)
         var y = Self.top, start = 0
-        func ratio(_ index: Int) -> CGFloat { min(max(ratios[index], 0.1), 10) }
+        func ratio(_ index: Int) -> CGFloat {
+            min(max(ratios[index], 0.1), 10)
+        }
         while start < ratios.count {
             var end = start, sum: CGFloat = 0, full = false
             while end < ratios.count {
@@ -153,13 +175,13 @@ struct SheetLayout: Equatable {
             let count = end - start
             let height = (full ? (usable - Self.gap * CGFloat(count - 1)) / sum : target).rounded()
             var x = Self.side
-            for index in start..<end {
+            for index in start ..< end {
                 // Whole points; a full row's last cell ends flush at the right.
                 let cellWidth = full && index == end - 1 ? Self.side + usable - x : max(1, (ratio(index) * height).rounded())
                 frames.append(CGRect(x: x, y: y, width: cellWidth, height: height))
                 x += cellWidth + Self.gap
             }
-            rows.append(Row(range: start..<end, y: y, height: height))
+            rows.append(Row(range: start ..< end, y: y, height: height))
             y += height + Self.gap
             start = end
         }
@@ -181,7 +203,11 @@ struct SheetLayout: Equatable {
         var low = 0, high = rows.count - 1
         while low < high {
             let middle = (low + high + 1) / 2
-            if rows[middle].range.lowerBound <= index { low = middle } else { high = middle - 1 }
+            if rows[middle].range.lowerBound <= index {
+                low = middle
+            } else {
+                high = middle - 1
+            }
         }
         return low
     }
@@ -196,20 +222,24 @@ struct SheetLayout: Equatable {
 
     /// The cells `rect` touches.
     func indices(in rect: CGRect) -> [Int] {
-        // Rubber-band updates arrive repeatedly while dragging. Locate the
-        // affected rows logarithmically instead of rescanning every row in a
-        // large folder on each pointer event.
+        /// Rubber-band updates arrive repeatedly while dragging. Locate the
+        /// affected rows logarithmically instead of rescanning every row in a
+        /// large folder on each pointer event.
         func partition(_ test: (Row) -> Bool) -> Int {
             var low = 0, high = rows.count
             while low < high {
                 let middle = (low + high) / 2
-                if test(rows[middle]) { high = middle } else { low = middle + 1 }
+                if test(rows[middle]) {
+                    high = middle
+                } else {
+                    low = middle + 1
+                }
             }
             return low
         }
         let first = partition { $0.y + $0.height >= rect.minY }
         let end = partition { $0.y > rect.maxY }
         guard first < end else { return [] }
-        return rows[first..<end].flatMap { row in row.range.filter { frames[$0].intersects(rect) } }
+        return rows[first ..< end].flatMap { row in row.range.filter { frames[$0].intersects(rect) } }
     }
 }

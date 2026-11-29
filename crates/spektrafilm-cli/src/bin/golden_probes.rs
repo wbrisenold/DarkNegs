@@ -43,7 +43,8 @@ fn main() -> Result<()> {
         .collect();
 
     // f64 functions on the shapes the engine uses.
-    let f64_probes: [(&str, Box<dyn Fn(usize) -> f64>); 10] = [
+    type F64Probe<'a> = (&'static str, Box<dyn Fn(usize) -> f64 + 'a>);
+    let f64_probes: [F64Probe<'_>; 10] = [
         ("pow10", Box::new(|i| 10f64.powf(densities[i]))),
         ("pow", Box::new(|i| positive[i].powf(small[i] * 3.0))),
         ("exp", Box::new(|i| densities[i].exp())),
@@ -73,7 +74,8 @@ fn main() -> Result<()> {
     )?;
 
     // f32 functions (auto-exposure and exposure compensation use 2f32.powf).
-    let f32_probes: [(&str, Box<dyn Fn(usize) -> f32>); 4] = [
+    type F32Probe<'a> = (&'static str, Box<dyn Fn(usize) -> f32 + 'a>);
+    let f32_probes: [F32Probe<'_>; 4] = [
         ("pow2", Box::new(|i| 2f32.powf(ev[i]))),
         (
             "powf",

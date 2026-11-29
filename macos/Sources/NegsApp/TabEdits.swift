@@ -23,7 +23,9 @@ struct TabEdit: Identifiable, Equatable {
     let title: String
     let value: String
     let target: ResetTarget
-    var id: ResetTarget { target }
+    var id: ResetTarget {
+        target
+    }
 }
 
 @MainActor extension InspectorEdits {
@@ -42,7 +44,9 @@ struct TabEdit: Identifiable, Equatable {
     private static func exposureEdits(_ model: EditorModel) -> [TabEdit] {
         var out: [TabEdit] = []
         func path(_ title: String, _ path: String) {
-            if model.isModified(path) { out.append(TabEdit(title: title, value: display(model.value(path), path), target: .param(path))) }
+            if model.isModified(path) {
+                out.append(TabEdit(title: title, value: display(model.value(path), path), target: .param(path)))
+            }
         }
         if model.matchesBrightness != model.autoPlaceNewImages {
             out.append(TabEdit(title: "Match camera brightness", value: model.matchesBrightness ? "On" : "Off", target: .matchBrightness))
@@ -52,14 +56,18 @@ struct TabEdit: Identifiable, Equatable {
         }
         path("Auto exposure", "camera.auto_exposure")
         path("Metering", "camera.auto_exposure_method")
-        for control in prepToneControls + prepDetailControls { append(control, group: nil, model, &out) }
+        for control in prepToneControls + prepDetailControls {
+            append(control, group: nil, model, &out)
+        }
         return out
     }
 
     private static func colorEdits(_ model: EditorModel) -> [TabEdit] {
         var out: [TabEdit] = []
         func path(_ title: String, _ path: String) {
-            if model.isModified(path) { out.append(TabEdit(title: title, value: display(model.value(path), path), target: .param(path))) }
+            if model.isModified(path) {
+                out.append(TabEdit(title: title, value: display(model.value(path), path), target: .param(path)))
+            }
         }
         if model.isRaw {
             path("White balance", "io.raw_white_balance.mode")
@@ -68,19 +76,38 @@ struct TabEdit: Identifiable, Equatable {
             path("Temperature (K)", "io.raw_white_balance.temperature")
             path("Tint", "io.raw_white_balance.tint")
             path("Chromatic adaptation", "io.raw_white_balance.method")
-            if model.lensCorrectionSupported { path("Lens corrections", EditorModel.lensCorrectionPath) }
+            if model.lensCorrectionSupported {
+                path("Lens corrections", EditorModel.lensCorrectionPath)
+            }
         } else {
-            for inputPath in inputPaths { path("Input " + words(inputPath), inputPath) }
+            for inputPath in inputPaths {
+                path("Input " + words(inputPath), inputPath)
+            }
         }
         path("Rendering", "io.render_look")
-        for control in prepColorControls { append(control, group: nil, model, &out) }
+        for control in prepColorControls {
+            append(control, group: nil, model, &out)
+        }
         path("Color correction saturation", "prep.color_correction_saturation")
         if model.isModified("prep.color_correction_offset") {
             let values = model.value("prep.color_correction_offset").array
             let hue = values.first?.double ?? 0, strength = values.dropFirst().first?.double ?? 0
-            out.append(TabEdit(title: "Color offset", value: "\(number(hue))° / \(number(strength))%", target: .param("prep.color_correction_offset")))
+            out.append(TabEdit(
+                title: "Color offset",
+                value: "\(number(hue))° / \(number(strength))%",
+                target: .param("prep.color_correction_offset")
+            ))
         }
-        for field in ["strength", "target_hue", "complementary_hue", "target_saturation", "luminance_mask", "neutral_protection", "method", "color_wash"] {
+        for field in [
+            "strength",
+            "target_hue",
+            "complementary_hue",
+            "target_saturation",
+            "luminance_mask",
+            "neutral_protection",
+            "method",
+            "color_wash",
+        ] {
             path("Color separation · \(words(field))", "post.color_separation.\(field)")
         }
         for field in ["master", "red", "yellow", "green", "cyan", "blue", "magenta"] {
@@ -100,7 +127,13 @@ struct TabEdit: Identifiable, Equatable {
             }
             for field in ["exposure_ev", "temperature", "tint", "saturation"] {
                 let path = "post.background_\(field)"
-                if model.isModified(path) { out.append(TabEdit(title: "Mask · \(words(field))", value: display(model.value(path), path), target: .param(path))) }
+                if model.isModified(path) {
+                    out.append(TabEdit(
+                        title: "Mask · \(words(field))",
+                        value: display(model.value(path), path),
+                        target: .param(path)
+                    ))
+                }
             }
             return out
         }
@@ -108,7 +141,13 @@ struct TabEdit: Identifiable, Equatable {
             out.append(TabEdit(title: label, value: "Selected region", target: .removeBackgroundMask(index)))
             for field in ["exposure_ev", "temperature", "tint", "saturation"] {
                 let path = "post.background_masks.\(index).\(field)"
-                if model.isModified(path) { out.append(TabEdit(title: "\(label) · \(words(field))", value: display(model.value(path), path), target: .param(path))) }
+                if model.isModified(path) {
+                    out.append(TabEdit(
+                        title: "\(label) · \(words(field))",
+                        value: display(model.value(path), path),
+                        target: .param(path)
+                    ))
+                }
             }
         }
         return out
@@ -117,7 +156,13 @@ struct TabEdit: Identifiable, Equatable {
     private static func labEdits(_ section: InspectorSection, _ model: EditorModel) -> [TabEdit] {
         var out: [TabEdit] = []
         func path(_ title: String, _ path: String, unit: String = "") {
-            if model.isModified(path) { out.append(TabEdit(title: title, value: display(model.value(path), path) + unit, target: .param(path))) }
+            if model.isModified(path) {
+                out.append(TabEdit(
+                    title: title,
+                    value: display(model.value(path), path) + unit,
+                    target: .param(path)
+                ))
+            }
         }
         switch section {
         case .camera:
@@ -144,7 +189,9 @@ struct TabEdit: Identifiable, Equatable {
             if let enable = group.enable, model.isModified(enable) {
                 out.append(TabEdit(title: group.title, value: model.value(enable).bool ? "On" : "Off", target: .param(enable)))
             }
-            for control in group.controls { append(control, group: group.title, model, &out) }
+            for control in group.controls {
+                append(control, group: group.title, model, &out)
+            }
         }
         return out
     }
@@ -152,24 +199,32 @@ struct TabEdit: Identifiable, Equatable {
     private static func outputEdits(_ model: EditorModel) -> [TabEdit] {
         var out: [TabEdit] = []
         if model.isModified(ImageSize.targetPath) {
-            out.append(TabEdit(title: "Image size", value: "\(number(model.value(ImageSize.targetPath).double)) px", target: .param(ImageSize.targetPath)))
+            out.append(TabEdit(
+                title: "Image size",
+                value: "\(number(model.value(ImageSize.targetPath).double)) px",
+                target: .param(ImageSize.targetPath)
+            ))
         }
-        if model.border.enabled { out.append(TabEdit(title: "Border", value: "On", target: .border)) }
+        if model.border.enabled {
+            out.append(TabEdit(title: "Border", value: "On", target: .border))
+        }
         return out
     }
 
     private static func append(_ control: Adjustment, group: String?, _ model: EditorModel, _ out: inout [TabEdit]) {
         guard isModified(control, model) else { return }
-        func titled(_ title: String) -> String { group.map { "\($0) · \(title)" } ?? title }
+        func titled(_ title: String) -> String {
+            group.map { "\($0) · \(title)" } ?? title
+        }
         switch control {
-        case .slider(let title, let path, let range, _):
+        case let .slider(title, path, range, _):
             let value = model.value(path).double
             out.append(TabEdit(title: titled(title), value: range.lowerBound < 0 ? signed(value) : number(value), target: .param(path)))
-        case .toggle(let title, let path):
+        case let .toggle(title, path):
             out.append(TabEdit(title: titled(title), value: model.value(path).bool ? "On" : "Off", target: .param(path)))
-        case .choice(let title, let path, _):
+        case let .choice(title, path, _):
             out.append(TabEdit(title: titled(title), value: display(model.value(path), path), target: .param(path)))
-        case .stockSlider(let title, let path, let index, _, _, _):
+        case let .stockSlider(title, path, index, _, _, _):
             out.append(TabEdit(title: titled(title), value: number(model.stockValue(path, index)), target: .stock(path, index)))
         case .silverRetention:
             let path = "film_render.silver_retention"
@@ -178,20 +233,25 @@ struct TabEdit: Identifiable, Equatable {
         }
     }
 
-    private static func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) }
-    private static func signed(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...2)).grouping(.never).sign(strategy: .always(includingZero: false)))
+    private static func number(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0 ... 2)).grouping(.never))
     }
+
+    private static func signed(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0 ... 2)).grouping(.never).sign(strategy: .always(includingZero: false)))
+    }
+
     /// "as_shot" as "As shot".
     private static func words(_ text: String) -> String {
         let spaced = (text.split(separator: ".").last.map(String.init) ?? text).replacingOccurrences(of: "_", with: " ")
         return spaced.prefix(1).uppercased() + spaced.dropFirst()
     }
-    private static func display(_ value: JSONValue, _ path: String) -> String {
+
+    private static func display(_ value: JSONValue, _: String) -> String {
         switch value {
-        case .number(let v): number(v)
-        case .bool(let v): v ? "On" : "Off"
-        case .string(let s): words(s)
+        case let .number(v): number(v)
+        case let .bool(v): v ? "On" : "Off"
+        case let .string(s): words(s)
         default: "Changed"
         }
     }
@@ -225,7 +285,7 @@ struct TabEditsList: View {
                                     Text("↺").font(Theme.text(15)).foregroundStyle(Theme.label).frame(width: 18, height: 18)
                                 }
                                 .buttonStyle(InkPressStyle())
-                                                                .tooltip("Reset \(edit.title)")
+                                .tooltip("Reset \(edit.title)")
                                 .accessibilityLabel("Reset \(edit.title)")
                             }
                             .padding(.vertical, 5)
@@ -237,7 +297,10 @@ struct TabEditsList: View {
             .fixedSize(horizontal: false, vertical: true)
             InkRule()
             HStack {
-                WordButton(title: "Reset \(tab.rawValue)", help: "Put every control on \(tab.rawValue) back to its default. You can undo this.") {
+                WordButton(
+                    title: "Reset \(tab.rawValue)",
+                    help: "Put every control on \(tab.rawValue) back to its default. You can undo this."
+                ) {
                     model.resetEdits(tab: tab)
                     dismiss()
                 }
@@ -249,6 +312,10 @@ struct TabEditsList: View {
         .frame(width: 300)
         .background(Theme.panel)
         .presentationBackground(Theme.panel)
-        .onChange(of: edits.isEmpty) { _, empty in if empty { dismiss() } }
+        .onChange(of: edits.isEmpty) {
+            _, empty in if empty {
+                dismiss()
+            }
+        }
     }
 }

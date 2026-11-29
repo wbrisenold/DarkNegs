@@ -12,7 +12,10 @@ enum BackgroundMask {
     enum Selection: String, CaseIterable, Identifiable, Equatable {
         case background, subject, foregroundObject, otherForegroundObjects, people, custom
 
-        var id: String { rawValue }
+        var id: String {
+            rawValue
+        }
+
         var title: String {
             switch self {
             case .background: "Background"
@@ -23,6 +26,7 @@ enum BackgroundMask {
             case .custom: "Brush"
             }
         }
+
         var symbol: String {
             switch self {
             case .background: "rectangle.dashed"
@@ -64,9 +68,9 @@ enum BackgroundMask {
             case .custom: return nil
             }
             guard
-                  let foreground = try? observation.generateScaledMaskForImage(
+                let foreground = try? observation.generateScaledMaskForImage(
                     forInstances: instances, from: handler
-                  ) else { return nil }
+                ) else { return nil }
             buffer = foreground
             shouldInvert = selection == .background
         case .people:
@@ -98,10 +102,12 @@ enum BackgroundMask {
         var rgba = [UInt8](repeating: 0, count: outWidth * outHeight * 4)
         var background = [UInt8](repeating: 0, count: outWidth * outHeight)
         let format = CVPixelBufferGetPixelFormatType(buffer)
-        for y in 0..<outHeight {
-            if Task.isCancelled { return nil }
+        for y in 0 ..< outHeight {
+            if Task.isCancelled {
+                return nil
+            }
             let sy = min(height - 1, Int((Double(y) + 0.5) * Double(height) / Double(outHeight)))
-            for x in 0..<outWidth {
+            for x in 0 ..< outWidth {
                 let sx = min(width - 1, Int((Double(x) + 0.5) * Double(width) / Double(outWidth)))
                 let backgroundCoverage: UInt8
                 switch format {
@@ -178,7 +184,7 @@ enum BackgroundMask {
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let input = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         var pixels = [UInt8](repeating: 0, count: width * height)
-        let created = pixels.withUnsafeMutableBytes { bytes -> CGImage? in
+        return pixels.withUnsafeMutableBytes { bytes -> CGImage? in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
                                           bitsPerComponent: 8, bytesPerRow: width,
                                           space: CGColorSpaceCreateDeviceGray(),
@@ -187,24 +193,26 @@ enum BackgroundMask {
             context.draw(input, in: CGRect(x: 0, y: 0, width: width, height: height))
             return context.makeImage()
         }
-        return created
     }
 
     private static func halfToFloat(_ half: UInt16) -> Float {
         let sign = UInt32(half & 0x8000) << 16
-        var exponent = UInt32((half >> 10) & 0x1f)
-        var significand = UInt32(half & 0x03ff)
+        var exponent = UInt32((half >> 10) & 0x1F)
+        var significand = UInt32(half & 0x03FF)
         let bits: UInt32
         if exponent == 0 {
-            if significand == 0 { bits = sign }
-            else {
+            if significand == 0 {
+                bits = sign
+            } else {
                 exponent = 1
-                while significand & 0x0400 == 0 { significand <<= 1; exponent -= 1 }
-                significand &= 0x03ff
+                while significand & 0x0400 == 0 {
+                    significand <<= 1; exponent -= 1
+                }
+                significand &= 0x03FF
                 bits = sign | ((exponent + 112) << 23) | (significand << 13)
             }
-        } else if exponent == 0x1f {
-            bits = sign | 0x7f80_0000 | (significand << 13)
+        } else if exponent == 0x1F {
+            bits = sign | 0x7F80_0000 | (significand << 13)
         } else {
             bits = sign | ((exponent + 112) << 23) | (significand << 13)
         }

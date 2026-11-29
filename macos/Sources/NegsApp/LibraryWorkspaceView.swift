@@ -48,24 +48,34 @@ struct LibraryWorkspaceView: View {
     @State private var projectName = ""
     @FocusState private var librarySearchFocused: Bool
     @FocusState private var libraryGridFocused: Bool
-    private var cullFilters: Set<CullFilterChip> { library.cullFilters }
+    private var cullFilters: Set<CullFilterChip> {
+        library.cullFilters
+    }
 
-    private var selected: LibraryPhoto? { library.selectedPhoto }
-    private var hasLocationScope: Bool { library.selectedFolderID != nil || library.selectedProjectID != nil }
+    private var selected: LibraryPhoto? {
+        library.selectedPhoto
+    }
+
+    private var hasLocationScope: Bool {
+        library.selectedFolderID != nil || library.selectedProjectID != nil
+    }
+
     private func displayedPhotos(from visiblePhotos: [LibraryPhoto], topPicks: Set<URL>? = nil) -> [LibraryPhoto] {
         library.filteredPhotos(from: visiblePhotos, topPicks: topPicks)
     }
+
     private var addableCullFilters: [CullFilterChip] {
         CullFilterChip.allCases.filter { $0 != .topPicks }
     }
+
     private func filterTitle(_ filter: CullFilterChip, topPickLabel: String) -> String {
         filter == .topPicks ? topPickLabel : filter.title
     }
 
     init(model: EditorModel) {
         self.model = model
-        self._library = Bindable(wrappedValue: model.photoLibrary)
-        self._librarySearchInput = State(initialValue: model.photoLibrary.searchText)
+        _library = Bindable(wrappedValue: model.photoLibrary)
+        _librarySearchInput = State(initialValue: model.photoLibrary.searchText)
     }
 
     var body: some View {
@@ -93,7 +103,9 @@ struct LibraryWorkspaceView: View {
         .buttonStyle(StudioActionButtonStyle(kind: .secondary))
         .task {
             await library.load()
-            if let source = model.source { await library.syncEditedPhoto(source) }
+            if let source = model.source {
+                await library.syncEditedPhoto(source)
+            }
         }
         .onChange(of: model.source) { _, source in
             guard model.workspace == .library, let source else { return }
@@ -101,7 +113,9 @@ struct LibraryWorkspaceView: View {
         }
         .onChange(of: model.librarySearchFocusRequest) { _, _ in focusLibrarySearch() }
         .onAppear {
-            if model.librarySearchFocusRequest > 0 { focusLibrarySearch() }
+            if model.librarySearchFocusRequest > 0 {
+                focusLibrarySearch()
+            }
         }
         .sheet(isPresented: $showingProjectSheet) { projectSheet }
         .sheet(isPresented: $showingProjectRenameSheet) { projectRenameSheet }
@@ -112,18 +126,22 @@ struct LibraryWorkspaceView: View {
             }
         }
         .confirmationDialog("Reset all edits in this group?", isPresented: $showingCategoryResetConfirmation,
-                            titleVisibility: .visible) {
+                            titleVisibility: .visible)
+        {
             Button("Reset Group Edits", role: .destructive) {
                 guard let id = categoryToReset else { return }
-                model.resetEdits(of: library.photos.filter { $0.albumIDs.contains(id) && !$0.missing }.map { $0.file.url })
+                model.resetEdits(of: library.photos.filter { $0.albumIDs.contains(id) && !$0.missing }.map(\.file.url))
                 categoryToReset = nil
             }
             Button("Cancel", role: .cancel) { categoryToReset = nil }
         } message: {
-            Text("Online photos in this group will return to their default edits. Offline photos are left unchanged until they’re available. Original files are kept.")
+            Text(
+                "Online photos in this group will return to their default edits. Offline photos are left unchanged until they’re available. Original files are kept."
+            )
         }
         .confirmationDialog("Remove selected photos from this project?", isPresented: $showingProjectRemovalConfirmation,
-                            titleVisibility: .visible) {
+                            titleVisibility: .visible)
+        {
             Button("Remove from Project", role: .destructive) {
                 if let request = pendingProjectRemoval {
                     library.remove(request.photos, from: request.projectID)
@@ -136,9 +154,12 @@ struct LibraryWorkspaceView: View {
             Text("Remove \(count) selected photo\(count == 1 ? "" : "s") from this project only. Original files and edits stay on disk.")
         }
         .confirmationDialog("Delete this project?", isPresented: $showingProjectDeleteConfirmation,
-                            titleVisibility: .visible) {
+                            titleVisibility: .visible)
+        {
             Button("Delete Project", role: .destructive) {
-                if let projectToDelete { library.deleteProject(projectToDelete) }
+                if let projectToDelete {
+                    library.deleteProject(projectToDelete)
+                }
                 projectToDelete = nil
             }
             Button("Cancel", role: .cancel) { projectToDelete = nil }
@@ -147,25 +168,35 @@ struct LibraryWorkspaceView: View {
             Text("Delete “\(name)” and its groups from the Library. Original photos and edits stay on disk.")
         }
         .confirmationDialog("Delete this group?", isPresented: $showingGroupDeleteConfirmation,
-                            titleVisibility: .visible) {
+                            titleVisibility: .visible)
+        {
             Button("Delete Group", role: .destructive) {
-                if let categoryToDelete { library.deleteAlbum(categoryToDelete) }
+                if let categoryToDelete {
+                    library.deleteAlbum(categoryToDelete)
+                }
                 categoryToDelete = nil
             }
             Button("Cancel", role: .cancel) { categoryToDelete = nil }
         } message: {
             let group = library.albums.first(where: { $0.id == categoryToDelete })
-            Text("Delete “\(group?.name ?? "this group")” and remove its group membership from photos. Original files and edits stay on disk.")
+            Text(
+                "Delete “\(group?.name ?? "this group")” and remove its group membership from photos. Original files and edits stay on disk."
+            )
         }
     }
 
     private var sidebar: some View {
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: StudioStyle.Space.section) {
-                sidebarSection("PROJECTS", subtitle: "Each project keeps its photos and groups together.", actionTitle: "New Project…", action: {
-                    projectName = ""
-                    showingProjectSheet = true
-                }) {
+                sidebarSection(
+                    "PROJECTS",
+                    subtitle: "Each project keeps its photos and groups together.",
+                    actionTitle: "New Project…",
+                    action: {
+                        projectName = ""
+                        showingProjectSheet = true
+                    }
+                ) {
                     if library.projects.isEmpty {
                         Text("No projects yet. Create one for a client or job.")
                             .font(Theme.ui(10)).foregroundStyle(Theme.dim)
@@ -173,7 +204,8 @@ struct LibraryWorkspaceView: View {
                     } else {
                         ForEach(library.projects) { project in
                             NavigationRow(title: project.name, symbol: "briefcase",
-                                          count: library.count(for: project), selected: library.selectedProjectID == project.id) {
+                                          count: library.count(for: project), selected: library.selectedProjectID == project.id)
+                            {
                                 _ = LibraryWorkflow.perform(.openProject(project.id), in: library)
                             }
                             .help("Open this project and its groups. Original files stay in place.")
@@ -200,13 +232,15 @@ struct LibraryWorkspaceView: View {
                         NavigationRow(title: "All Photos", symbol: "square.grid.2x2",
                                       count: library.count(for: project),
                                       selected: library.selectedFolderID == nil && library.selectedAlbumID == nil
-                                        && library.selectedSmartCollectionID == nil && library.filter == .all) {
+                                          && library.selectedSmartCollectionID == nil && library.filter == .all)
+                        {
                             _ = LibraryWorkflow.perform(.openReview(.all), in: library)
                         }
                         ForEach(LibraryFilter.allCases.filter { $0 != .all && ($0 != .missing || hasLocationScope) }) { filter in
                             NavigationRow(title: filter.title, symbol: filter.symbol, count: library.count(for: filter),
                                           selected: library.selectedFolderID == nil && library.selectedAlbumID == nil
-                                            && library.selectedSmartCollectionID == nil && library.filter == filter) {
+                                              && library.selectedSmartCollectionID == nil && library.filter == filter)
+                            {
                                 _ = LibraryWorkflow.perform(.openReview(filter), in: library)
                             }
                         }
@@ -219,7 +253,8 @@ struct LibraryWorkspaceView: View {
                     }) {
                         ForEach(library.categories(for: project.id)) { category in
                             NavigationRow(title: category.name, symbol: "square.grid.2x2",
-                                          count: library.count(for: category), selected: library.selectedAlbumID == category.id) {
+                                          count: library.count(for: category), selected: library.selectedAlbumID == category.id)
+                            {
                                 _ = LibraryWorkflow.perform(.openGroup(category.id), in: library)
                             }
                             .contextMenu { categoryActions(category) }
@@ -302,8 +337,8 @@ struct LibraryWorkspaceView: View {
                         .font(Theme.metadata(10.5)).foregroundStyle(Theme.dim).monospacedDigit()
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         .help(library.selectedProjectID != nil
-                              ? "Project membership and library changes are saved automatically on this Mac."
-                              : "Photographs in the current Library view.")
+                            ? "Project membership and library changes are saved automatically on this Mac."
+                            : "Photographs in the current Library view.")
                     if library.analyzingCull {
                         Text("Analyzing \(library.cullProgress) / \(library.cullTotal)")
                             .font(Theme.ui(10)).foregroundStyle(Theme.dim)
@@ -344,7 +379,9 @@ struct LibraryWorkspaceView: View {
                         }
                     }
                     .onChange(of: library.searchText) { _, value in
-                        if librarySearchInput != value { librarySearchInput = value }
+                        if librarySearchInput != value {
+                            librarySearchInput = value
+                        }
                     }
             }
             Menu {
@@ -360,7 +397,7 @@ struct LibraryWorkspaceView: View {
                 }
                 .disabled(library.refreshing)
                 Divider()
-                Slider(value: $thumbnailSize, in: 120...256) { Text("Thumbnail Size") }
+                Slider(value: $thumbnailSize, in: 120 ... 256) { Text("Thumbnail Size") }
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(Theme.ui(14))
@@ -382,7 +419,7 @@ struct LibraryWorkspaceView: View {
         .padding(.horizontal, StudioStyle.Space.section)
         .padding(.top, StudioStyle.Space.section)
         Divider()
-}
+    }
 
     @ViewBuilder private func libraryNotices(workflowState: LibraryWorkflowVisibleState) -> some View {
         if let error = library.error {
@@ -472,8 +509,8 @@ struct LibraryWorkspaceView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(importStatus.phase == .importing ? "Importing into \(importStatus.destinationName)" :
-                         importStatus.phase == .completed ? "Added \(importStatus.importedCount) photos to \(importStatus.destinationName)" :
-                         "Import to \(importStatus.destinationName) needs attention")
+                        importStatus.phase == .completed ? "Added \(importStatus.importedCount) photos to \(importStatus.destinationName)" :
+                        "Import to \(importStatus.destinationName) needs attention")
                         .font(Theme.ui(11, weight: .medium)).foregroundStyle(Theme.label)
                     if let message = importStatus.message {
                         Text(message).font(Theme.ui(10)).foregroundStyle(Theme.dim).lineLimit(2)
@@ -494,122 +531,124 @@ struct LibraryWorkspaceView: View {
             .studioWorkspaceCard()
             .padding(.horizontal, StudioStyle.Space.section).padding(.bottom, StudioStyle.Space.compact)
         }
-}
+    }
 
     @ViewBuilder private func libraryFilterStrip(
         workflowState: LibraryWorkflowVisibleState,
         topPickLabel: String
     ) -> some View {
         if !library.photos.isEmpty {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-        Button { showingFilterOptions = true } label: {
-            Text("Filters")
-        }
-        .buttonStyle(StudioActionButtonStyle(kind: .secondary)).fixedSize()
-        .disabled(cullFilters.count >= addableCullFilters.count)
-        .popover(isPresented: $showingFilterOptions, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: StudioStyle.Space.tight) {
-                Text("FILTER PHOTOS")
-                    .font(Theme.ui(10, weight: .semibold)).tracking(0.5).foregroundStyle(Theme.dim)
-                    .padding(.horizontal, 8).padding(.bottom, 2)
-                Text("All selected filters must match.")
-                    .font(Theme.text(13, italic: true)).foregroundStyle(Theme.dim).padding(.horizontal, 8)
-                ForEach(addableCullFilters.filter { !cullFilters.contains($0) }, id: \.self) { filter in
-                    Button {
-                        _ = LibraryWorkflow.perform(.toggleCullFilter(filter), in: library)
-                        showingFilterOptions = false
-                    } label: {
-                        Label(filterTitle(filter, topPickLabel: topPickLabel), systemImage: filter.symbol)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    Button { showingFilterOptions = true } label: {
+                        Text("Filters")
                     }
-                    .buttonStyle(WordActionStyle()).padding(.horizontal, 8).padding(.vertical, 6)
-                }
-                if !cullFilters.isEmpty {
-                    Divider().padding(.vertical, 3)
-                    Button("Clear All Filters") {
+                    .buttonStyle(StudioActionButtonStyle(kind: .secondary)).fixedSize()
+                    .disabled(cullFilters.count >= addableCullFilters.count)
+                    .popover(isPresented: $showingFilterOptions, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: StudioStyle.Space.tight) {
+                            Text("FILTER PHOTOS")
+                                .font(Theme.ui(10, weight: .semibold)).tracking(0.5).foregroundStyle(Theme.dim)
+                                .padding(.horizontal, 8).padding(.bottom, 2)
+                            Text("All selected filters must match.")
+                                .font(Theme.text(13, italic: true)).foregroundStyle(Theme.dim).padding(.horizontal, 8)
+                            ForEach(addableCullFilters.filter { !cullFilters.contains($0) }, id: \.self) { filter in
+                                Button {
+                                    _ = LibraryWorkflow.perform(.toggleCullFilter(filter), in: library)
+                                    showingFilterOptions = false
+                                } label: {
+                                    Label(filterTitle(filter, topPickLabel: topPickLabel), systemImage: filter.symbol)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(WordActionStyle()).padding(.horizontal, 8).padding(.vertical, 6)
+                            }
+                            if !cullFilters.isEmpty {
+                                Divider().padding(.vertical, 3)
+                                Button("Clear All Filters") {
+                                    _ = LibraryWorkflow.perform(.clearAllFilters, in: library)
+                                    showingFilterOptions = false
+                                }
+                                .buttonStyle(WordActionStyle()).padding(.horizontal, 8).padding(.vertical, 6)
+                            }
+                        }
+                        .padding(10).frame(width: 210)
+                    }
+                    ForEach(CullFilterChip.allCases.filter { cullFilters.contains($0) }, id: \.self) { filter in
+                        HStack(spacing: 4) {
+                            Text(filterTitle(filter, topPickLabel: topPickLabel))
+                            Button { _ = LibraryWorkflow.perform(.removeFilter(.cull(filter)), in: library) } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }.buttonStyle(WordActionStyle()).help("Remove \(filterTitle(filter, topPickLabel: topPickLabel)) filter")
+                        }
+                        .font(Theme.ui(10, weight: .medium)).padding(.horizontal, 7).padding(.vertical, 4)
+                        .studioWorkspaceCard(surface: Theme.accent.opacity(0.10))
+                    }
+                    LibraryCategoryFilterChips(activeFilters: workflowState.activeFilters) { filter in
+                        _ = LibraryWorkflow.perform(.removeFilter(filter), in: library)
+                    } clearAll: {
                         _ = LibraryWorkflow.perform(.clearAllFilters, in: library)
-                        showingFilterOptions = false
+                        librarySearchInput = ""
                     }
-                    .buttonStyle(WordActionStyle()).padding(.horizontal, 8).padding(.vertical, 6)
-                }
-            }
-            .padding(10).frame(width: 210)
-        }
-        ForEach(CullFilterChip.allCases.filter { cullFilters.contains($0) }, id: \.self) { filter in
-            HStack(spacing: 4) {
-                Text(filterTitle(filter, topPickLabel: topPickLabel))
-                Button { _ = LibraryWorkflow.perform(.removeFilter(.cull(filter)), in: library) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }.buttonStyle(WordActionStyle()).help("Remove \(filterTitle(filter, topPickLabel: topPickLabel)) filter")
-            }
-            .font(Theme.ui(10, weight: .medium)).padding(.horizontal, 7).padding(.vertical, 4)
-            .studioWorkspaceCard(surface: Theme.accent.opacity(0.10))
-        }
-        LibraryCategoryFilterChips(activeFilters: workflowState.activeFilters) { filter in
-            _ = LibraryWorkflow.perform(.removeFilter(filter), in: library)
-        } clearAll: {
-            _ = LibraryWorkflow.perform(.clearAllFilters, in: library)
-            librarySearchInput = ""
-        }
-        Button {
-            showingTopPickOptions = true
-        } label: {
-            Text(topPickLabel)
-        }
-        .buttonStyle(StudioActionButtonStyle(kind: .secondary))
-        .popover(isPresented: $showingTopPickOptions, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("TOP PICKS").font(Theme.ui(10, weight: .semibold)).tracking(0.5).foregroundStyle(Theme.dim)
-                Picker("Choose by", selection: $library.topPickUnit) {
-                    Text("Photos").tag(TopPickUnit.images)
-                    Text("Percent").tag(TopPickUnit.percent)
-                }
-                .pickerStyle(.segmented)
-                HStack {
-                    Text("Quick sets").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Menu("Presets") {
-                        Button("Top 4 photos") {
-                            library.topPickUnit = .images; library.topPickValue = 4
-                        }
-                        Button("Top 25 photos") {
-                            library.topPickUnit = .images; library.topPickValue = 25
-                        }
-                        Button("Top 23%") {
-                            library.topPickUnit = .percent; library.topPickValue = 23
-                        }
+                    Button {
+                        showingTopPickOptions = true
+                    } label: {
+                        Text(topPickLabel)
                     }
-                    .menuStyle(.borderlessButton).fixedSize()
+                    .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                    .popover(isPresented: $showingTopPickOptions, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("TOP PICKS").font(Theme.ui(10, weight: .semibold)).tracking(0.5).foregroundStyle(Theme.dim)
+                            Picker("Choose by", selection: $library.topPickUnit) {
+                                Text("Photos").tag(TopPickUnit.images)
+                                Text("Percent").tag(TopPickUnit.percent)
+                            }
+                            .pickerStyle(.segmented)
+                            HStack {
+                                Text("Quick sets").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Menu("Presets") {
+                                    Button("Top 4 photos") {
+                                        library.topPickUnit = .images; library.topPickValue = 4
+                                    }
+                                    Button("Top 25 photos") {
+                                        library.topPickUnit = .images; library.topPickValue = 25
+                                    }
+                                    Button("Top 23%") {
+                                        library.topPickUnit = .percent; library.topPickValue = 23
+                                    }
+                                }
+                                .menuStyle(.borderlessButton).fixedSize()
+                            }
+                            HStack {
+                                Text(library.topPickUnit == .images ? "Keep the highest-scoring photos" : "Keep the highest-scoring share")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                TextField("Value", value: $library.topPickValue, format: .number)
+                                    .textFieldStyle(.roundedBorder).frame(width: 60).multilineTextAlignment(.trailing)
+                                Stepper("Adjust top-pick value", value: $library.topPickValue,
+                                        in: 1 ... (library.topPickUnit == .percent ? 100 : 10000))
+                                    .labelsHidden().fixedSize()
+                                Text(library.topPickUnit == .percent ? "%" : "images")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Divider()
+                            Text(
+                                "Current scope: \(library.visiblePhotos.count) photos, \(LibraryWorkflow.topPickSummary(in: library).analyzedPhotoCount) analyzed. Keeps the highest-scoring eligible photos within this project, search, or group scope."
+                            )
+                            .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                            Button {
+                                _ = LibraryWorkflow.perform(.toggleCullFilter(.topPicks), in: library)
+                                showingTopPickOptions = false
+                            } label: {
+                                Text(cullFilters.contains(.topPicks) ? "Hide Top Picks" : "Show Top Picks")
+                            }
+                            .buttonStyle(StudioActionButtonStyle(kind: .primary))
+                        }
+                        .padding(14).frame(width: 320)
+                    }
                 }
-                HStack {
-                    Text(library.topPickUnit == .images ? "Keep the highest-scoring photos" : "Keep the highest-scoring share")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    TextField("Value", value: $library.topPickValue, format: .number)
-                        .textFieldStyle(.roundedBorder).frame(width: 60).multilineTextAlignment(.trailing)
-                    Stepper("Adjust top-pick value", value: $library.topPickValue,
-                            in: 1...(library.topPickUnit == .percent ? 100 : 10000))
-                        .labelsHidden().fixedSize()
-                    Text(library.topPickUnit == .percent ? "%" : "images")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Divider()
-                Text("Current scope: \(library.visiblePhotos.count) photos, \(LibraryWorkflow.topPickSummary(in: library).analyzedPhotoCount) analyzed. Keeps the highest-scoring eligible photos within this project, search, or group scope.")
-                    .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
-                Button {
-                    _ = LibraryWorkflow.perform(.toggleCullFilter(.topPicks), in: library)
-                    showingTopPickOptions = false
-                } label: {
-                    Text(cullFilters.contains(.topPicks) ? "Hide Top Picks" : "Show Top Picks")
-                }
-                .buttonStyle(StudioActionButtonStyle(kind: .primary))
             }
-            .padding(14).frame(width: 320)
-        }
-            }
-        }
-        .scrollIndicators(.hidden)
+            .scrollIndicators(.hidden)
         }
     }
 
@@ -659,9 +698,10 @@ struct LibraryWorkspaceView: View {
             .buttonStyle(StudioActionButtonStyle(kind: .secondary))
             .disabled(library.analyzingCull || !hasOnlinePhotos)
             .help(hasOnlinePhotos
-                  ? "Analyze online photos in the current Library scope. AI scores and Top Picks ranking rules are unchanged."
-                  : "No online photos are available to analyze in this Library scope.")
-            .accessibilityLabel(library.analyzingCull ? "Photo analysis running" : hasAnalysis ? "Re-analyze photos with AI" : "Analyze photos with AI")
+                ? "Analyze online photos in the current Library scope. AI scores and Top Picks ranking rules are unchanged."
+                : "No online photos are available to analyze in this Library scope.")
+            .accessibilityLabel(library
+                .analyzingCull ? "Photo analysis running" : hasAnalysis ? "Re-analyze photos with AI" : "Analyze photos with AI")
             if !hasOnlinePhotos {
                 Text("No online photos in this scope are available for analysis.")
                     .font(Theme.ui(10)).foregroundStyle(Theme.dim)
@@ -672,8 +712,11 @@ struct LibraryWorkspaceView: View {
                     Button {
                         _ = LibraryWorkflow.perform(.setSort(sort), in: library)
                     } label: {
-                        if library.sort == sort { Label(sort.title, systemImage: "checkmark") }
-                        else { Text(sort.title) }
+                        if library.sort == sort {
+                            Label(sort.title, systemImage: "checkmark")
+                        } else {
+                            Text(sort.title)
+                        }
                     }
                 }
             } label: {
@@ -717,9 +760,11 @@ struct LibraryWorkspaceView: View {
                     }
                     .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                     .disabled(onlineCount == 0)
-                    .help("Selected: \(selection.selectedPhotos.count). These actions affect \(onlineCount) online photos; \(selection.selectedOfflineCount) offline photos are skipped.")
+                    .help(
+                        "Selected: \(selection.selectedPhotos.count). These actions affect \(onlineCount) online photos; \(selection.selectedOfflineCount) offline photos are skipped."
+                    )
                     Menu {
-                        ForEach(1...5, id: \.self) { rating in
+                        ForEach(1 ... 5, id: \.self) { rating in
                             Button("Rate \(rating) Stars · \(onlineCount) online") {
                                 applyBulkMetadata(.rate(rating), selectedURLs: selection.selectedURLs)
                             }
@@ -732,7 +777,9 @@ struct LibraryWorkspaceView: View {
                     }
                     .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                     .disabled(onlineCount == 0)
-                    .help("Selected: \(selection.selectedPhotos.count). Ratings affect \(onlineCount) online photos; \(selection.selectedOfflineCount) offline photos are skipped.")
+                    .help(
+                        "Selected: \(selection.selectedPhotos.count). Ratings affect \(onlineCount) online photos; \(selection.selectedOfflineCount) offline photos are skipped."
+                    )
                     if let projectID = library.selectedProjectID {
                         let groups = library.categories(for: projectID)
                         if !groups.isEmpty {
@@ -740,10 +787,16 @@ struct LibraryWorkspaceView: View {
                                 ForEach(groups) { group in
                                     Menu(group.name) {
                                         Button("Add Selected to Group", systemImage: "plus.circle") {
-                                            _ = LibraryWorkflow.perform(.addPhotosToGroup(selection.selectedURLs, groupID: group.id), in: library)
+                                            _ = LibraryWorkflow.perform(
+                                                .addPhotosToGroup(selection.selectedURLs, groupID: group.id),
+                                                in: library
+                                            )
                                         }
                                         Button("Remove Selected from Group", systemImage: "minus.circle") {
-                                            _ = LibraryWorkflow.perform(.removePhotosFromGroup(selection.selectedURLs, groupID: group.id), in: library)
+                                            _ = LibraryWorkflow.perform(
+                                                .removePhotosFromGroup(selection.selectedURLs, groupID: group.id),
+                                                in: library
+                                            )
                                         }
                                     }
                                 }
@@ -827,9 +880,13 @@ struct LibraryWorkspaceView: View {
                 Button {
                     library.setExportQueued(true, for: selection.selectedReady.map(\.file.url))
                 } label: {
-                    Label(selection.unqueuedSelectionCount == 0 ? "Queued \(selection.selectedReady.count)" : "Queue \(selection.unqueuedSelectionCount) Selected",
-                          systemImage: "tray.and.arrow.down")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Label(
+                        selection
+                            .unqueuedSelectionCount == 0 ? "Queued \(selection.selectedReady.count)" :
+                            "Queue \(selection.unqueuedSelectionCount) Selected",
+                        systemImage: "tray.and.arrow.down"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                 .disabled(selection.unqueuedSelectionCount == 0)
@@ -841,25 +898,33 @@ struct LibraryWorkspaceView: View {
                 }
                 .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                 .disabled(selection.queueExport.targetURLs.isEmpty)
-                .help("Queue contains \(selection.queueExport.selectedCount) photos in this scope. Export \(selection.queueExport.summary).")
+                .help(
+                    "Queue contains \(selection.queueExport.selectedCount) photos in this scope. Export \(selection.queueExport.summary)."
+                )
             }
             Button("Export Visible · \(selection.visibleExport.onlineCount) online") {
                 model.exportLibraryPhotos(selection.visibleExport.targetURLs)
             }
             .buttonStyle(StudioActionButtonStyle(kind: .secondary))
             .disabled(selection.visibleExport.targetURLs.isEmpty)
-            .help("Export all visible photos in this Library scope. \(selection.visibleExport.summary). This does not depend on the export queue.")
+            .help(
+                "Export all visible photos in this Library scope. \(selection.visibleExport.summary). This does not depend on the export queue."
+            )
             if let batch = model.batch {
                 VStack(alignment: .leading, spacing: StudioStyle.Space.compact) {
                     HStack(spacing: StudioStyle.Space.compact) {
-                        if batch.running { ProgressView(value: batch.fraction).frame(width: 88) }
+                        if batch.running {
+                            ProgressView(value: batch.fraction).frame(width: 88)
+                        }
                         Text(batch.title).font(Theme.metadata(10)).foregroundStyle(Theme.label)
                     }
                     Text("\(batch.exported.count) exported · \(batch.failures.count) failed · \(batch.skipped.count) skipped")
                         .font(Theme.metadata(9)).foregroundStyle(Theme.dim).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(batch.title). \(batch.exported.count) exported, \(batch.failures.count) failed, \(batch.skipped.count) skipped.")
+                .accessibilityLabel(
+                    "\(batch.title). \(batch.exported.count) exported, \(batch.failures.count) failed, \(batch.skipped.count) skipped."
+                )
             }
             if let project = library.projects.first(where: { $0.id == library.selectedProjectID }) {
                 Button("Add Photos to \(project.name)…") { showingProjectPhotoPicker = true }
@@ -905,7 +970,7 @@ struct LibraryWorkspaceView: View {
         } else if let emptyState = workflowState.emptyState {
             VStack(spacing: 9) {
                 Image(systemName: emptyState.nextStep == .addPhotos || emptyState.nextStep == .createProject
-                      ? "photo.badge.plus" : "square.stack.3d.up")
+                    ? "photo.badge.plus" : "square.stack.3d.up")
                     .font(.system(size: 24, weight: .regular)).foregroundStyle(Theme.accent)
                     .accessibilityHidden(true)
                 Text(emptyState.title).font(Theme.text(16, weight: 600)).foregroundStyle(Theme.paper)
@@ -936,7 +1001,9 @@ struct LibraryWorkspaceView: View {
                 case "p": library.setFlag(.picked)
                 case "x": library.setFlag(.rejected)
                 case "u": library.setFlag(.none)
-                case "0"..."5": if let rating = Int(press.characters) { library.setRating(rating) }
+                case "0" ... "5": if let rating = Int(press.characters) {
+                        library.setRating(rating)
+                    }
                 default: return .ignored
                 }
                 return .handled
@@ -994,10 +1061,11 @@ struct LibraryWorkspaceView: View {
     private func inspector(topPickURLs: Set<URL>) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: StudioStyle.Space.standard) {
-                    Text("Photo Details").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.paper)
+                Text("Photo Details").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.paper)
                 if let photo = selected {
                     LibraryPreview(file: photo.file, size: 205)
-                    Text(photo.file.name).font(Theme.text(16, weight: 600)).foregroundStyle(Theme.paper).textSelection(.enabled).lineLimit(3)
+                    Text(photo.file.name).font(Theme.text(16, weight: 600)).foregroundStyle(Theme.paper).textSelection(.enabled)
+                        .lineLimit(3)
                     metadataRow("Source", library.folders.first { $0.id == photo.folderID }?.name ?? "Unavailable")
                     metadataRow("Format", photo.file.url.pathExtension.uppercased())
                     metadataRow("File Size", photo.file.size.map(formatBytes) ?? "—")
@@ -1008,7 +1076,7 @@ struct LibraryWorkspaceView: View {
                     Divider()
                     Text("Rating").font(Theme.ui(11, weight: .semibold)).foregroundStyle(Theme.label)
                     HStack(spacing: 3) {
-                        ForEach(1...5, id: \.self) { score in
+                        ForEach(1 ... 5, id: \.self) { score in
                             Button { library.setRating(score) } label: {
                                 Image(systemName: score <= photo.rating ? "star.fill" : "star")
                                     .foregroundStyle(score <= photo.rating ? Theme.accent : Theme.dim)
@@ -1019,7 +1087,9 @@ struct LibraryWorkspaceView: View {
                     }
                     Divider()
                     Text("CULLING").font(Theme.text(10, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
-                        .help("AI-assisted ranking combines visual quality estimates with measured image signals. Treat the score as a review aid.")
+                        .help(
+                            "AI-assisted ranking combines visual quality estimates with measured image signals. Treat the score as a review aid."
+                        )
                     if let cull = photo.cull {
                         if cull.failed {
                             Label("Analysis unavailable", systemImage: "exclamationmark.triangle")
@@ -1030,17 +1100,39 @@ struct LibraryWorkspaceView: View {
                                 Text("/ 100").font(Theme.ui(11)).foregroundStyle(Theme.dim)
                                 Text(cull.hardReject ? "Reject" : topPickURLs.contains(photo.file.url) ? "Top of View" : "Review")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(cull.hardReject ? Theme.warn : topPickURLs.contains(photo.file.url) ? Theme.accent : Theme.dim)
+                                    .foregroundStyle(cull.hardReject ? Theme.warn : topPickURLs.contains(photo.file.url) ? Theme
+                                        .accent : Theme.dim)
                             }
                             DisclosureGroup("Analysis details") {
                                 VStack(alignment: .leading, spacing: 6) {
                                     metadataRow("Sharpness", "\(cull.sharpness) / 100")
-                                    if let faceSharpness = cull.faceSharpness { metadataRow("Face Focus", "\(faceSharpness) / 100") }
-                                    if let faceCaptureQuality = cull.faceCaptureQuality { metadataRow("Face Quality", "\(faceCaptureQuality) / 100") }
-                                    if let exposure = cull.exposure { metadataRow("Exposure", "\(exposure) / 100") }
-                                    if let faceExposure = cull.faceExposure { metadataRow("Face Exposure", "\(faceExposure) / 100") }
-                                    if let clipped = cull.clippedHighlightsPercent { metadataRow("Clipped Highlights", String(format: "%.1f%%", clipped)) }
-                                    if let crushed = cull.crushedShadowsPercent { metadataRow("Crushed Shadows", String(format: "%.1f%%", crushed)) }
+                                    if let faceSharpness = cull.faceSharpness {
+                                        metadataRow("Face Focus", "\(faceSharpness) / 100")
+                                    }
+                                    if let faceCaptureQuality = cull.faceCaptureQuality {
+                                        metadataRow(
+                                            "Face Quality",
+                                            "\(faceCaptureQuality) / 100"
+                                        )
+                                    }
+                                    if let exposure = cull.exposure {
+                                        metadataRow("Exposure", "\(exposure) / 100")
+                                    }
+                                    if let faceExposure = cull.faceExposure {
+                                        metadataRow("Face Exposure", "\(faceExposure) / 100")
+                                    }
+                                    if let clipped = cull.clippedHighlightsPercent {
+                                        metadataRow(
+                                            "Clipped Highlights",
+                                            String(format: "%.1f%%", clipped)
+                                        )
+                                    }
+                                    if let crushed = cull.crushedShadowsPercent {
+                                        metadataRow(
+                                            "Crushed Shadows",
+                                            String(format: "%.1f%%", crushed)
+                                        )
+                                    }
                                     metadataRow("Aesthetic AI", cull.aesthetics.map { "\($0) / 100" } ?? "Unavailable")
                                     metadataRow("Composition", cull.composition.map { "\($0) / 100 · subject placement" } ?? "Unavailable")
                                     metadataRow("Eyes", cull.eyesOpen.map { $0 ? "Open" : "Possibly closed" } ?? "Not applicable / unknown")
@@ -1059,7 +1151,7 @@ struct LibraryWorkspaceView: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Button("Analyze Library") {
                             let scope = library.visiblePhotos
-                            beginCullAnalysis(in: Set(scope.map { $0.file.url }), replacingExisting: false)
+                            beginCullAnalysis(in: Set(scope.map(\.file.url)), replacingExisting: false)
                         }
                         .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                         .disabled(library.analyzingCull)
@@ -1183,15 +1275,17 @@ struct LibraryWorkspaceView: View {
     private var projectRenameDescription: String {
         guard let id = projectToRename,
               let path = library.projects.first(where: { $0.id == id })?.projectFilePath,
-              FileManager.default.fileExists(atPath: path) else {
+              FileManager.default.fileExists(atPath: path)
+        else {
             return "This project has not been saved as a .negproject file yet. Its new name will be used when you export it."
         }
         return "Its saved .negproject file will also be renamed in the same location."
     }
 
-    private func sidebarSection<Content: View>(_ title: String, subtitle: String? = nil, actionTitle: String? = nil,
-                                               action: (() -> Void)? = nil,
-                                               @ViewBuilder content: () -> Content) -> some View {
+    private func sidebarSection(_ title: String, subtitle: String? = nil, actionTitle: String? = nil,
+                                action: (() -> Void)? = nil,
+                                @ViewBuilder content: () -> some View) -> some View
+    {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title).font(Theme.text(10, weight: 600)).tracking(1.25).foregroundStyle(Theme.dim)
@@ -1242,12 +1336,14 @@ struct LibraryWorkspaceView: View {
     }
 
     private func photoGrid(_ photos: [LibraryPhoto], topPickURLs: Set<URL>) -> some View {
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 12)], spacing: 14) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 12)], spacing: 14) {
             ForEach(photos) { photo in
                 LibraryPhotoCard(photo: photo,
-                                 selected: library.gridSelection.selected.contains(photo.file.url) || photo.file.url == library.selectedPhotoURL,
+                                 selected: library.gridSelection.selected.contains(photo.file.url) || photo.file.url == library
+                                     .selectedPhotoURL,
                                  isTopPick: topPickURLs.contains(photo.file.url) && photo.cull?.hardReject != true,
-                                 size: CGFloat(thumbnailSize)) {
+                                 size: CGFloat(thumbnailSize))
+                {
                     let mode: LibrarySelectionMode = NSEvent.modifierFlags.contains(.shift) ? .range
                         : NSEvent.modifierFlags.contains(.command) ? .additive : .single
                     _ = LibraryWorkflow.perform(.select(photo.file.url, mode), in: library)
@@ -1289,7 +1385,7 @@ struct LibraryWorkspaceView: View {
 
     private func exportCategory(_ category: LibraryAlbum) {
         let urls = library.photos.filter { $0.albumIDs.contains(category.id) && !$0.missing }
-            .map { $0.file.url }
+            .map(\.file.url)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         guard !urls.isEmpty else { return }
         model.exportLibraryPhotos(urls)
@@ -1340,7 +1436,6 @@ struct LibraryWorkspaceView: View {
     private func formatBytes(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
-
 }
 
 private struct LibraryCategoryFilterChips: View {
@@ -1348,19 +1443,14 @@ private struct LibraryCategoryFilterChips: View {
     let remove: (LibraryActiveFilter) -> Void
     let clearAll: () -> Void
 
-    init(activeFilters: Set<LibraryActiveFilter>, remove: @escaping (LibraryActiveFilter) -> Void,
-         clearAll: @escaping () -> Void) {
-        self.activeFilters = activeFilters
-        self.remove = remove
-        self.clearAll = clearAll
-    }
-
     var body: some View {
         ForEach(activeFilters.filter {
-            if case .category = $0 { return true }
+            if case .category = $0 {
+                return true
+            }
             return false
         }.sorted { String(describing: $0) < String(describing: $1) }, id: \.self) { filter in
-            if case .category(let category) = filter {
+            if case let .category(category) = filter {
                 HStack(spacing: 4) {
                     Text(category.title)
                     Button { remove(filter) } label: {
@@ -1447,7 +1537,10 @@ private struct ProjectPhotoPicker: View {
     @State private var selectedURLs = Set<URL>()
     @State private var isAddingPhotos = false
 
-    private var project: LibraryProject? { library.projects.first { $0.id == projectID } }
+    private var project: LibraryProject? {
+        library.projects.first { $0.id == projectID }
+    }
+
     private var candidates: [LibraryPhoto] {
         guard let project else { return [] }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1517,8 +1610,8 @@ private struct ProjectPhotoPicker: View {
                 VStack(spacing: 12) {
                     ContentUnavailableView("No Available Photos", systemImage: "photo.on.rectangle.angled",
                                            description: Text(library.folders.isEmpty
-                                            ? "Import photos to this project first."
-                                            : "Every matching photo is already in the project, or no photos match your search."))
+                                               ? "Import photos to this project first."
+                                               : "Every matching photo is already in the project, or no photos match your search."))
                     if library.folders.isEmpty {
                         Button("Import Photos…", action: addSourceFolder)
                             .buttonStyle(StudioActionButtonStyle(kind: .primary))
@@ -1587,8 +1680,8 @@ private struct ProjectPhotoChoice: View {
                         .padding(7)
                 }
                 .frame(height: 124)
-            Text(photo.file.name).font(Theme.ui(12)).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(Theme.label)
+                Text(photo.file.name).font(Theme.ui(12)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(Theme.label)
             }
             .padding(5)
             .background(selected ? Theme.accent.opacity(0.14) : .clear,
@@ -1625,37 +1718,37 @@ private struct LibraryPhotoCard: View {
 
     var body: some View {
         Button(action: select) { cardContent }
-        .buttonStyle(.plain)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { open() })
-        .help("Click to select · Double-click to edit")
-        .contextMenu {
-            Button("Open in Editor", systemImage: "slider.horizontal.3", action: open)
-            Divider()
-            Button(photo.flag == .picked ? "Clear Pick" : "Pick", systemImage: "flag.fill") {
-                setFlag(photo.flag == .picked ? .none : .picked)
-            }
-            Button(photo.flag == .rejected ? "Clear Reject" : "Reject", systemImage: "xmark.circle") {
-                setFlag(photo.flag == .rejected ? .none : .rejected)
-            }
-            Menu("Rating") {
-                ForEach(0...5, id: \.self) { score in
-                    Button(score == 0 ? "Unrated" : "\(score) Stars") { setRating(score) }
+            .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture(count: 2).onEnded { open() })
+            .help("Click to select · Double-click to edit")
+            .contextMenu {
+                Button("Open in Editor", systemImage: "slider.horizontal.3", action: open)
+                Divider()
+                Button(photo.flag == .picked ? "Clear Pick" : "Pick", systemImage: "flag.fill") {
+                    setFlag(photo.flag == .picked ? .none : .picked)
+                }
+                Button(photo.flag == .rejected ? "Clear Reject" : "Reject", systemImage: "xmark.circle") {
+                    setFlag(photo.flag == .rejected ? .none : .rejected)
+                }
+                Menu("Rating") {
+                    ForEach(0 ... 5, id: \.self) { score in
+                        Button(score == 0 ? "Unrated" : "\(score) Stars") { setRating(score) }
+                    }
                 }
             }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(photo.file.name)
-        .accessibilityValue("\(photo.rating) stars, \(photo.flag.title), \(selected ? "selected" : "not selected")")
-        .task(id: thumbnailRequest) {
-            guard !photo.missing else { image = nil; return }
-            let thumbnailRequest = thumbnailRequest
-            let request = Task.detached(priority: .utility) {
-                await PhotoThumbnails.shared.image(for: thumbnailRequest.photo, size: thumbnailRequest.size)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(photo.file.name)
+            .accessibilityValue("\(photo.rating) stars, \(photo.flag.title), \(selected ? "selected" : "not selected")")
+            .task(id: thumbnailRequest) {
+                guard !photo.missing else { image = nil; return }
+                let thumbnailRequest = thumbnailRequest
+                let request = Task.detached(priority: .utility) {
+                    await PhotoThumbnails.shared.image(for: thumbnailRequest.photo, size: thumbnailRequest.size)
+                }
+                let result = await withTaskCancellationHandler { await request.value } onCancel: { request.cancel() }
+                guard !Task.isCancelled else { return }
+                image = result
             }
-            let result = await withTaskCancellationHandler { await request.value } onCancel: { request.cancel() }
-            guard !Task.isCancelled else { return }
-            image = result
-        }
     }
 
     private var cardContent: some View {
@@ -1668,7 +1761,9 @@ private struct LibraryPhotoCard: View {
                 HStack(spacing: 4) {
                     Text(cull.failed ? "Cull unavailable" : "Cull \(cull.score)")
                         .font(.system(size: 9, weight: .semibold, design: .rounded)).monospacedDigit()
-                    if isTopPick { Text("TOP PICK").font(.system(size: 8, weight: .bold)).tracking(0.3) }
+                    if isTopPick {
+                        Text("TOP PICK").font(.system(size: 8, weight: .bold)).tracking(0.3)
+                    }
                 }
                 .foregroundStyle(isTopPick ? Theme.accent : cull.hardReject ? Theme.warn : Theme.dim)
             }
@@ -1722,8 +1817,8 @@ private struct LibraryPhotoCard: View {
 
     private var photoBadges: some View {
         HStack(spacing: 2) {
-            ForEach(1...5, id: \.self) { score in
-                    Image(systemName: score <= photo.rating ? "star.fill" : "star")
+            ForEach(1 ... 5, id: \.self) { score in
+                Image(systemName: score <= photo.rating ? "star.fill" : "star")
                     .font(.system(size: 9)).foregroundStyle(score <= photo.rating ? Theme.accent : Theme.dim)
             }
             if photo.clientPicked {
@@ -1750,8 +1845,11 @@ private struct LibraryPreview: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 3).fill(Theme.film)
-            if let image { Image(decorative: image, scale: 2).resizable().scaledToFit().padding(5) }
-            else { Theme.blank }
+            if let image {
+                Image(decorative: image, scale: 2).resizable().scaledToFit().padding(5)
+            } else {
+                Theme.blank
+            }
         }
         .frame(maxWidth: .infinity).frame(height: size * 0.66)
         .task(id: file) {

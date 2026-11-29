@@ -11,6 +11,7 @@ import SwiftUI
         var rect: CGRect
         var image: CGImage?
     }
+
     var strip: [URL: Place] = [:]
     var sheet: [URL: Place] = [:]
     /// The coordinate space the places are measured in, named at the root of
@@ -33,7 +34,9 @@ struct PlaceReport: ViewModifier {
                 placed(ThumbnailPlaces.Place(rect: rect, image: image))
             }
             .onChange(of: image.map(ObjectIdentifier.init)) { _, _ in
-                if let rect { placed(ThumbnailPlaces.Place(rect: rect, image: image)) }
+                if let rect {
+                    placed(ThumbnailPlaces.Place(rect: rect, image: image))
+                }
             }
             .onDisappear { placed(nil) }
     }
@@ -74,7 +77,9 @@ struct PlaceReport: ViewModifier {
         root.addSubview(flight, positioned: .above, relativeTo: container)
     }
 
-    static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
 
     /// The film rail, or the status line when the rail is hidden, in root coordinates.
     private var band: CGRect {
@@ -105,8 +110,8 @@ struct PlaceReport: ViewModifier {
         container.alphaValue = 0
         let generation = generation
         afterLayout { [weak self] in
-            guard let self, self.generation == generation, self.model.mode == .grid else { return }
-            self.flyOpen(generation)
+            guard let self, self.generation == generation, model.mode == .grid else { return }
+            flyOpen(generation)
         }
     }
 
@@ -116,7 +121,9 @@ struct PlaceReport: ViewModifier {
         let current = model.selection.current
         let centre = current.flatMap { shown.firstIndex(of: $0) } ?? 0
         var order: [URL: Int] = [:]
-        for (index, url) in shown.enumerated() { order[url] = index }
+        for (index, url) in shown.enumerated() {
+            order[url] = index
+        }
         let grid = places(model.places.sheet, in: sheet).filter { $0.value.rect.intersects(viewport) }
         let strip = places(model.places.strip, in: canvas).filter { $0.value.rect.intersects(band) }
         model.sheetWaiting = Set(grid.keys)
@@ -163,23 +170,23 @@ struct PlaceReport: ViewModifier {
         // The strip moves to the photograph opened; it's laid out under the sheet.
         afterLayout { [weak self] in
             guard let self, self.generation == generation else { return }
-            let strip = self.places(self.model.places.strip, in: self.canvas).filter { $0.value.rect.intersects(self.band) }
+            let strip = places(model.places.strip, in: canvas).filter { $0.value.rect.intersects(self.band) }
             let carried = Set(grid.keys).intersection(strip.keys)
-            self.model.sheetWaiting = carried
+            model.sheetWaiting = carried
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            self.mask(from: self.root.bounds, to: self.band)
+            mask(from: root.bounds, to: band)
             for url in carried {
                 guard let from = grid[url], let to = strip[url], let image = from.image ?? to.image else { continue }
-                let opacity: Float = url == self.model.sourceItem ? 1 : Float(Theme.stripDim)
-                _ = self.flyer(image: image, from: from.rect, to: to.rect, opacity: (1, opacity), delay: 0)
+                let opacity: Float = url == model.sourceItem ? 1 : Float(Theme.stripDim)
+                _ = flyer(image: image, from: from.rect, to: to.rect, opacity: (1, opacity), delay: 0)
             }
             CATransaction.commit()
             // The rest fade out early.
             withAnimation(.easeOut(duration: Self.duration * 0.4)) {
                 self.model.sheetWaiting = Set(grid.keys)
             }
-            self.after(Self.duration, generation) { [weak self] in self?.finishFold() }
+            after(Self.duration, generation) { [weak self] in self?.finishFold() }
         }
     }
 
@@ -199,7 +206,9 @@ struct PlaceReport: ViewModifier {
     }
 
     /// A rect in the root's coordinates, in the flight layer's.
-    private func layerRect(_ rect: CGRect) -> CGRect { flight.convert(rect, from: root) }
+    private func layerRect(_ rect: CGRect) -> CGRect {
+        flight.convert(rect, from: root)
+    }
 
     /// Masks the sheet and the flyers to a rect growing (or shrinking) from
     /// `from` to `to`. A frame partly past the strip's end is clipped there
@@ -250,9 +259,14 @@ struct PlaceReport: ViewModifier {
             animation.fillMode = .backwards
             return animation
         }
-        layer.add(basic("position", NSValue(point: CGPoint(x: from.midX, y: from.midY)), NSValue(point: CGPoint(x: to.midX, y: to.midY))), forKey: "position")
+        layer.add(
+            basic("position", NSValue(point: CGPoint(x: from.midX, y: from.midY)), NSValue(point: CGPoint(x: to.midX, y: to.midY))),
+            forKey: "position"
+        )
         layer.add(basic("bounds.size", NSValue(size: from.size), NSValue(size: to.size)), forKey: "size")
-        if let opacity { layer.add(basic("opacity", opacity.0, opacity.1), forKey: "opacity") }
+        if let opacity {
+            layer.add(basic("opacity", opacity.0, opacity.1), forKey: "opacity")
+        }
     }
 
     private func cancelFlight() {
@@ -282,11 +296,18 @@ struct PlaceReport: ViewModifier {
 
 /// The layer the flyers travel in, over everything; clicks pass through.
 private final class FlightView: NSView {
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
 }
 
 /// The sheet's container, which the flight masks; top left origin.
 final class SheetContainer: NSView {
-    override var isFlipped: Bool { true }
+    override var isFlipped: Bool {
+        true
+    }
 }

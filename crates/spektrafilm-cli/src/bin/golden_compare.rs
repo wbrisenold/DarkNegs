@@ -170,8 +170,10 @@ fn read_f64(path: &str) -> Result<Vec<f64>> {
         );
     }
     Ok(bytes
-        .chunks_exact(8)
-        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| f64::from_le_bytes(*c))
         .collect())
 }
 
@@ -242,8 +244,10 @@ fn values(
 /// CIEDE2000 between the two outputs, per pixel.
 fn colour(a: &[f64], b: &[f64], w: usize, stats: &mut Map<String, Value>) {
     let mut de: Vec<f64> = a
-        .chunks_exact(3)
-        .zip(b.chunks_exact(3))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<3>().0.iter())
         .map(|(p, q)| {
             if p == q {
                 0.0

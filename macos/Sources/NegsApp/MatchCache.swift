@@ -22,7 +22,8 @@ final class BrightnessMatchCache: @unchecked Sendable {
     /// The app's; under XCTest a temporary folder's, never the user's Caches.
     static let shared = NSClassFromString("XCTestCase") != nil
         ? BrightnessMatchCache(url: FileManager.default.temporaryDirectory
-            .appendingPathComponent("negs-matches-\(UUID().uuidString)", isDirectory: true).appendingPathComponent("BrightnessMatches.json"))
+            .appendingPathComponent("negs-matches-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("BrightnessMatches.json"))
         : BrightnessMatchCache(url: AppDataLocations.cachesDirectory.appendingPathComponent("BrightnessMatches.json"))
 
     let url: URL
@@ -42,7 +43,8 @@ final class BrightnessMatchCache: @unchecked Sendable {
     /// be read (nothing is then looked up or kept).
     static func key(file: URL, request: EditState, engine: String) -> String? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
-              let size = (attributes[.size] as? NSNumber)?.intValue, let modified = attributes[.modificationDate] as? Date else { return nil }
+              let size = (attributes[.size] as? NSNumber)?.intValue,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
         let solved: JSONValue = .object(["film": .string(request.film), "paper": .string(request.paper), "params": request.params])
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         guard let json = try? encoder.encode(solved) else { return nil }
@@ -80,7 +82,9 @@ final class BrightnessMatchCache: @unchecked Sendable {
             entries?[key] = Solved(ev: ev, limited: limited, used: Date().timeIntervalSince1970)
             if let count = entries?.count, count > limit, let oldest = entries?.sorted(by: { $0.value.used < $1.value.used }) {
                 // A tenth more than needed, so it isn't sorted on every store.
-                for (key, _) in oldest.prefix(count - limit + limit / 10) { entries?[key] = nil }
+                for (key, _) in oldest.prefix(count - limit + limit / 10) {
+                    entries?[key] = nil
+                }
             }
             dirty = true
             guard !writeScheduled else { return }
@@ -90,12 +94,18 @@ final class BrightnessMatchCache: @unchecked Sendable {
     }
 
     /// Reads the file now, off the main actor, so the first lookup needn't.
-    func preload() { lock.withLock { loadLocked() } }
+    func preload() {
+        lock.withLock { loadLocked() }
+    }
 
     /// Writes what's not on disk yet (at quit).
-    func flush() { queue.sync { write() } }
+    func flush() {
+        queue.sync { write() }
+    }
 
-    var count: Int { lock.withLock { loadLocked(); return entries?.count ?? 0 } }
+    var count: Int {
+        lock.withLock { loadLocked(); return entries?.count ?? 0 }
+    }
 
     private func loadLocked() {
         guard entries == nil else { return }

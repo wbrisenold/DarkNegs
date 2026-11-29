@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class AppDataTests: XCTestCase {
     func testRemovesAppDataAndPreferencesWithoutFollowingPhotographOrExportPaths() throws {
@@ -21,7 +21,8 @@ final class AppDataTests: XCTestCase {
         }
         // Neither the source bookmark/path nor the last export folder is a
         // cleanup target, even when recorded in the session or preferences.
-        try JSONEncoder().encode(EditorSession(source: photo, state: EditState())).write(to: directories[0].appendingPathComponent("session.json"))
+        try JSONEncoder().encode(EditorSession(source: photo, state: EditState()))
+            .write(to: directories[0].appendingPathComponent("session.json"))
         try fm.createSymbolicLink(at: directories[1].appendingPathComponent("photographs"), withDestinationURL: originals)
         let domain = "negs-cleanup-test-\(UUID().uuidString)"
         let unrelated = domain + "-other"
@@ -82,9 +83,11 @@ final class AppDataTests: XCTestCase {
 
 @MainActor final class AppDataLifecycleTests: XCTestCase {
     func testShutdownDuringStartupPreventsRestorationAndSessionRecreation() async throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let paths = EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
-                                exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+                                exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+                                data: root.appendingPathComponent("data"))
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

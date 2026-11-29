@@ -66,7 +66,9 @@ enum PickBox {
                 .rotated(by: tilt * .pi / 180)
                 .translatedBy(x: -size.width / 2, y: -size.height / 2)
             var path = Path()
-            for stroke in strokes { path.addPath(stroke, transform: transform) }
+            for stroke in strokes {
+                path.addPath(stroke, transform: transform)
+            }
             return path
         }
     }
@@ -77,23 +79,33 @@ enum PickBox {
     static let reach: CGFloat = 32
 
     /// A pick in the grid: 3 pt out.
-    static func grid(in size: CGSize, name: String) -> Box { box(in: size, outset: 3, name: name) }
+    static func grid(in size: CGSize, name: String) -> Box {
+        box(in: size, outset: 3, name: name)
+    }
+
     /// A pick in the strip: 2 pt out, the overshoots kept short.
-    static func strip(in size: CGSize, name: String) -> Box { box(in: size, outset: 2, name: name, tight: true) }
+    static func strip(in size: CGSize, name: String) -> Box {
+        box(in: size, outset: 2, name: name, tight: true)
+    }
+
     /// Selection in the grid: a second box, 8 pt out, in a 4 pt yellow line
     /// (the page's "Yellow line" over its 2.6 pt stroke).
     static func selection(in size: CGSize, name: String) -> Box {
         box(in: size, outset: 8, name: name + "\u{00B7}second", weight: 4 / 2.6)
     }
 
-    static func seed(_ name: String) -> UInt32 { RejectCross.hash(name + "\u{00B7}box") }
+    static func seed(_ name: String) -> UInt32 {
+        RejectCross.hash(name + "\u{00B7}box")
+    }
 
     static func kind(for name: String) -> Kind {
         var random = RejectCross.Random(seed: seed(name))
         return kindOf(random.next())
     }
 
-    private static func kindOf(_ k: CGFloat) -> Kind { k < 0.36 ? .four : k < 0.7 ? .loop : .two }
+    private static func kindOf(_ k: CGFloat) -> Kind {
+        k < 0.36 ? .four : k < 0.7 ? .loop : .two
+    }
 
     private static let profile = RejectCross.Profile(keys: [(0, 1.4), (0.05, 2.9), (0.85, 2.6), (1, 0.9)])
 
@@ -102,7 +114,9 @@ enum PickBox {
     /// stroke.
     static func box(in size: CGSize, outset o: CGFloat, name: String, tight: Bool = false, weight: CGFloat = 1) -> Box {
         var random = RejectCross.Random(seed: seed(name))
-        func jitter(_ m: CGFloat) -> CGFloat { (random.next() - 0.5) * 2 * m }
+        func jitter(_ m: CGFloat) -> CGFloat {
+            (random.next() - 0.5) * 2 * m
+        }
         let kind = kindOf(random.next())
         let over: CGFloat = tight ? 4 : 12, cj: CGFloat = tight ? 1.5 : 2.6
         let w = size.width, h = size.height
@@ -111,17 +125,19 @@ enum PickBox {
             let jx = jitter(cj), jy = jitter(cj)
             c.append(CGPoint(x: x + jx, y: y + jy))
         }
-        /// `p` moved `d` further from `q`.
+        // `p` moved `d` further from `q`.
         func ext(_ p: CGPoint, _ q: CGPoint, _ d: CGFloat) -> CGPoint {
             let dx = p.x - q.x, dy = p.y - q.y, l = nonZero(hypot(dx, dy))
             return CGPoint(x: p.x + dx / l * d, y: p.y + dy / l * d)
         }
-        func at(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t)) }
+        func at(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+            CGPoint(x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t))
+        }
 
         var ways: [[CGPoint]] = []
         switch kind {
         case .four:
-            for i in 0..<4 {
+            for i in 0 ..< 4 {
                 let a = c[i], b = c[(i + 1) % 4]
                 let from = ext(a, b, lerp(-2, over * 0.6, random.next()))
                 let to = ext(b, a, lerp(-1, over, random.next()))
@@ -147,12 +163,12 @@ enum PickBox {
         for way in ways {
             // Each leg in steps of about 3 pt, bowed a little.
             var points: [CGPoint] = []
-            for i in 0..<(way.count - 1) {
+            for i in 0 ..< (way.count - 1) {
                 let a = way[i], b = way[i + 1], length = nonZero(hypot(b.x - a.x, b.y - a.y))
                 let n = max(2, Int((length / 3).rounded(.up)))
                 let nx = -(b.y - a.y) / length, ny = (b.x - a.x) / length
                 let bow = jitter(min(2.2, length * 0.012))
-                for s in 0..<n {
+                for s in 0 ..< n {
                     let t = CGFloat(s) / CGFloat(n), q = sin(.pi * t) * bow
                     points.append(CGPoint(x: lerp(a.x, b.x, t) + nx * q, y: lerp(a.y, b.y, t) + ny * q))
                 }
@@ -165,7 +181,9 @@ enum PickBox {
             wobbled.reserveCapacity(points.count)
             for i in points.indices {
                 let p = points[i]
-                if i > 0 { along += hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) }
+                if i > 0 {
+                    along += hypot(p.x - points[i - 1].x, p.y - points[i - 1].y)
+                }
                 let q = points[max(0, i - 1)], u = points[min(points.count - 1, i + 1)]
                 let tx = u.x - q.x, ty = u.y - q.y, tl = nonZero(hypot(tx, ty))
                 let d = wobble * sin(6.283 * along / period + phase)
@@ -182,10 +200,12 @@ enum PickBox {
         let n = p.count
         guard n > 1 else { return Path() }
         var acc: [CGFloat] = [0]
-        for i in 1..<n { acc.append(acc[i - 1] + hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y)) }
+        for i in 1 ..< n {
+            acc.append(acc[i - 1] + hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y))
+        }
         let total = nonZero(acc[n - 1])
         var left: [CGPoint] = [], right: [CGPoint] = [], tangent: [CGPoint] = [], half: [CGFloat] = []
-        for i in 0..<n {
+        for i in 0 ..< n {
             let q = p[max(0, i - 1)], s = p[min(n - 1, i + 1)]
             let tx = s.x - q.x, ty = s.y - q.y, tl = nonZero(hypot(tx, ty))
             let h = width(acc[i] / total) / 2
@@ -194,9 +214,9 @@ enum PickBox {
             left.append(CGPoint(x: p[i].x - ty / tl * h, y: p[i].y + tx / tl * h))
             right.append(CGPoint(x: p[i].x + ty / tl * h, y: p[i].y - tx / tl * h))
         }
-        /// Half a circle round `p`, from its left side to its right, bulging along `t` × `d`.
+        // Half a circle round `p`, from its left side to its right, bulging along `t` × `d`.
         func cap(_ p: CGPoint, _ t: CGPoint, _ h: CGFloat, _ d: CGFloat) -> [CGPoint] {
-            (1..<6).map { k in
+            (1 ..< 6).map { k in
                 let a = CGFloat(k) / 6 * .pi, c = cos(a), s = sin(a)
                 return CGPoint(x: p.x + (-t.y * c * d) * h + t.x * s * h * d, y: p.y + (t.x * c * d) * h + t.y * s * h * d)
             }
@@ -211,9 +231,11 @@ enum PickBox {
     /// Each point but the ends moved to the mean of the `k` either side of it.
     static func smoothPoints(_ p: [CGPoint], _ k: Int) -> [CGPoint] {
         p.indices.map { i in
-            if i == 0 || i == p.count - 1 { return p[i] }
+            if i == 0 || i == p.count - 1 {
+                return p[i]
+            }
             var x: CGFloat = 0, y: CGFloat = 0, count: CGFloat = 0
-            for j in max(0, i - k)...min(p.count - 1, i + k) {
+            for j in max(0, i - k) ... min(p.count - 1, i + k) {
                 x += p[j].x
                 y += p[j].y
                 count += 1
@@ -223,6 +245,11 @@ enum PickBox {
     }
 
     /// The page's `x || 1`.
-    private static func nonZero(_ x: CGFloat) -> CGFloat { x == 0 ? 1 : x }
-    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { RejectCross.lerp(a, b, t) }
+    private static func nonZero(_ x: CGFloat) -> CGFloat {
+        x == 0 ? 1 : x
+    }
+
+    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        RejectCross.lerp(a, b, t)
+    }
 }

@@ -42,14 +42,14 @@ impl CapacityLimits {
     }
 
     pub(crate) fn working_set(&self, bytes: u64) -> Result<(), String> {
-        if let Some(budget) = self.memory_budget {
-            if bytes > budget {
-                return Err(format!(
-                    "estimated GPU working set {} MiB exceeds admission budget {} MiB",
-                    bytes.div_ceil(MIB),
-                    budget / MIB
-                ));
-            }
+        if let Some(budget) = self.memory_budget
+            && bytes > budget
+        {
+            return Err(format!(
+                "estimated GPU working set {} MiB exceeds admission budget {} MiB",
+                bytes.div_ceil(MIB),
+                budget / MIB
+            ));
         }
         Ok(())
     }

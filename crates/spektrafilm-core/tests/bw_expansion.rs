@@ -219,7 +219,14 @@ fn normalized_neutral_negative_printing_is_independent_of_paper_spectral_weight(
             assert!(a.is_finite() && (a as f64 - b as f64).abs() < 3e-5);
         }
     }
-    for pair in baseline.data.chunks_exact(3).collect::<Vec<_>>().windows(2) {
+    for pair in baseline
+        .data
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .collect::<Vec<_>>()
+        .windows(2)
+    {
         assert!(pair[1][1] >= pair[0][1], "gray ramp reversed");
     }
 }

@@ -60,10 +60,10 @@ impl DiskPipelineCache {
         if !self.dirty.swap(false, Ordering::Relaxed) {
             return;
         }
-        if let Some(data) = self.cache.get_data() {
-            if let Err(error) = write_cache(&self.path, &data) {
-                tracing::debug!(%error, "could not persist Vulkan pipeline cache");
-            }
+        if let Some(data) = self.cache.get_data()
+            && let Err(error) = write_cache(&self.path, &data)
+        {
+            tracing::debug!(%error, "could not persist Vulkan pipeline cache");
         }
     }
 }

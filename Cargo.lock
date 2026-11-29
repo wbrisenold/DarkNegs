@@ -2250,7 +2250,6 @@ dependencies = [
  "spektrafilm-gpu",
  "spektrafilm-io",
  "spektrafilm-math",
- "tiff 0.10.3",
  "tracing-subscriber",
 ]
 

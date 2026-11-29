@@ -1,7 +1,7 @@
 import AppKit
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 /// The inspector's T2 · Label behaviour (IMPLEMENTATION.md §6): the slider's
 /// keys, typed numbers past either end, Tab through the inspector, the
@@ -11,17 +11,17 @@ import XCTest
     // MARK: Typed numbers past either end
 
     func testClampNoteNamesTheEndANumberWasSetTo() {
-        XCTAssertEqual(LabeledSlider.clampNote(typed: 250, range: -100...100, step: 1),
+        XCTAssertEqual(LabeledSlider.clampNote(typed: 250, range: -100 ... 100, step: 1),
                        "100 is the most; it was set to 100.")
-        let low = (-2.0).formatted(.number.precision(.fractionLength(0...2)))
-        XCTAssertEqual(LabeledSlider.clampNote(typed: -7, range: -2...2, step: 0.01, unit: " EV"),
+        let low = (-2.0).formatted(.number.precision(.fractionLength(0 ... 2)))
+        XCTAssertEqual(LabeledSlider.clampNote(typed: -7, range: -2 ... 2, step: 0.01, unit: " EV"),
                        "\(low) EV is the least; it was set to \(low) EV.")
         // In the reader's locale: 2.25 or 2,25.
-        let end = 2.25.formatted(.number.precision(.fractionLength(0...2)))
-        XCTAssertEqual(LabeledSlider.clampNote(typed: 3.5, range: 0...2.25, step: 0.05),
+        let end = 2.25.formatted(.number.precision(.fractionLength(0 ... 2)))
+        XCTAssertEqual(LabeledSlider.clampNote(typed: 3.5, range: 0 ... 2.25, step: 0.05),
                        "\(end) is the most; it was set to \(end).", "The end keeps the slider's decimals")
-        XCTAssertNil(LabeledSlider.clampNote(typed: 100, range: -100...100, step: 1), "An end itself is no clamp")
-        XCTAssertNil(LabeledSlider.clampNote(typed: 0.5, range: 0...1, step: 0.01))
+        XCTAssertNil(LabeledSlider.clampNote(typed: 100, range: -100 ... 100, step: 1), "An end itself is no clamp")
+        XCTAssertNil(LabeledSlider.clampNote(typed: 0.5, range: 0 ... 1, step: 0.01))
     }
 
     func testDecimalsFollowTheStep() {
@@ -34,36 +34,50 @@ import XCTest
     // MARK: The slider's keys and clicks
 
     private func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], window: NSWindow? = nil) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: window?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "",
-                                       isARepeat: false, keyCode: code))
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window?.windowNumber ?? 0,
+            context: nil,
+            characters: "",
+            charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: code
+        ))
     }
 
     func testArrowsStepAndReturnTypes() throws {
         let slider = InkSliderView(frame: NSRect(x: 0, y: 0, width: 200, height: Theme.Size.row))
-        slider.range = -100...100
+        slider.range = -100 ... 100
         slider.step = 1
         var values: [Double] = [], typed = 0
         slider.onChange = { values.append($0); slider.value = $0 }
         slider.onType = { typed += 1 }
 
-        slider.keyDown(with: try key(124))
+        try slider.keyDown(with: key(124))
         XCTAssertEqual(values.last, 1, "→ steps once")
-        slider.keyDown(with: try key(124, .shift))
+        try slider.keyDown(with: key(124, .shift))
         XCTAssertEqual(values.last, 11, "⇧→ steps ten times")
-        slider.keyDown(with: try key(123))
+        try slider.keyDown(with: key(123))
         XCTAssertEqual(values.last, 10, "← steps back")
-        slider.keyDown(with: try key(36))
-        slider.keyDown(with: try key(76))
+        try slider.keyDown(with: key(36))
+        try slider.keyDown(with: key(76))
         XCTAssertEqual(typed, 2, "Return and Enter start typing")
         XCTAssertEqual(values.count, 3, "Return doesn't change the value")
     }
 
     func testDoubleClickAndOptionClickReset() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let slider = InkSliderView(frame: NSRect(x: 20, y: 20, width: 200, height: Theme.Size.row))
         window.contentView?.addSubview(slider)
-        slider.range = 0...10
+        slider.range = 0 ... 10
         var resets = 0, changes = 0, editing: [Bool] = []
         slider.onReset = { resets += 1 }
         slider.onChange = { _ in changes += 1 }
@@ -73,17 +87,17 @@ import XCTest
                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
         }
-        slider.mouseDown(with: try mouse(.leftMouseDown, clicks: 1))
-        slider.mouseUp(with: try mouse(.leftMouseUp, clicks: 1))
+        try slider.mouseDown(with: mouse(.leftMouseDown, clicks: 1))
+        try slider.mouseUp(with: mouse(.leftMouseUp, clicks: 1))
         XCTAssertEqual(changes, 1, "A click moves the knob to it")
         XCTAssertEqual(editing, [true, false])
-        slider.mouseDown(with: try mouse(.leftMouseDown, clicks: 2))
-        slider.mouseDown(with: try mouse(.leftMouseDown, clicks: 1, .option))
+        try slider.mouseDown(with: mouse(.leftMouseDown, clicks: 2))
+        try slider.mouseDown(with: mouse(.leftMouseDown, clicks: 1, .option))
         XCTAssertEqual(resets, 2)
         XCTAssertEqual(changes, 1, "Resetting doesn't drag")
 
         slider.enabled = false
-        slider.mouseDown(with: try mouse(.leftMouseDown, clicks: 2))
+        try slider.mouseDown(with: mouse(.leftMouseDown, clicks: 2))
         XCTAssertEqual(resets, 2, "A dimmed slider ignores clicks")
         XCTAssertFalse(slider.takesKeyboardFocus)
         XCTAssertFalse(slider.acceptsFirstResponder)
@@ -92,19 +106,26 @@ import XCTest
     // MARK: Tab through the inspector
 
     private func inspectorWindow() -> (NSWindow, NSView, [InkSliderView]) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         root.identifier = InkKeyLoop.inspectorIdentifier
         window.contentView = root
         // Added out of order: the loop goes by position, top to bottom, then left to right.
-        let frames = [NSRect(x: 20, y: 100, width: 150, height: 29),  // second row
-                      NSRect(x: 20, y: 200, width: 150, height: 29),  // first row, left
+        let frames = [NSRect(x: 20, y: 100, width: 150, height: 29), // second row
+                      NSRect(x: 20, y: 200, width: 150, height: 29), // first row, left
                       NSRect(x: 200, y: 202, width: 150, height: 29), // first row, right (2 pt off)
-                      NSRect(x: 20, y: 20, width: 150, height: 29)]   // last row
+                      NSRect(x: 20, y: 20, width: 150, height: 29)] // last row
         let sliders = frames.map { InkSliderView(frame: $0) }
         let holder = NSView(frame: root.bounds)
         root.addSubview(holder)
-        for slider in sliders { holder.addSubview(slider) }
+        for slider in sliders {
+            holder.addSubview(slider)
+        }
         return (window, root, sliders)
     }
 
@@ -128,17 +149,17 @@ import XCTest
         let order = [sliders[1], sliders[2], sliders[0], sliders[3]]
         XCTAssertTrue(InkKeyLoop.advance(in: root, from: nil, forward: true))
         XCTAssertTrue(window.firstResponder === order[0], "Tab from outside starts at the top")
-        order[0].keyDown(with: try key(48, window: window))
+        try order[0].keyDown(with: key(48, window: window))
         XCTAssertTrue(window.firstResponder === order[1])
-        order[1].keyDown(with: try key(125, window: window))
+        try order[1].keyDown(with: key(125, window: window))
         XCTAssertTrue(window.firstResponder === order[2], "↓ moves on like Tab")
-        order[2].keyDown(with: try key(126, window: window))
+        try order[2].keyDown(with: key(126, window: window))
         XCTAssertTrue(window.firstResponder === order[1], "↑ moves back")
-        order[1].keyDown(with: try key(48, .shift, window: window))
+        try order[1].keyDown(with: key(48, .shift, window: window))
         XCTAssertTrue(window.firstResponder === order[0], "⇧Tab moves back")
-        order[0].keyDown(with: try key(48, .shift, window: window))
+        try order[0].keyDown(with: key(48, .shift, window: window))
         XCTAssertTrue(window.firstResponder === order[3], "⇧Tab from the first wraps to the last")
-        order[3].keyDown(with: try key(48, window: window))
+        try order[3].keyDown(with: key(48, window: window))
         XCTAssertTrue(window.firstResponder === order[0], "Tab from the last wraps to the first")
         XCTAssertTrue(InkKeyLoop.advance(in: root, from: nil, forward: false))
         XCTAssertTrue(window.firstResponder === order[3], "⇧Tab from outside starts at the bottom")
@@ -148,30 +169,37 @@ import XCTest
 
     func testFocusBoxFollowsTheLastInput() throws {
         let mode = InputMode.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         func click() throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
-        mode.note(try click())
+        try mode.note(click())
         XCTAssertFalse(mode.keyboard)
-        mode.note(try key(0, window: window))
+        try mode.note(key(0, window: window))
         XCTAssertFalse(mode.keyboard, "Typing a letter isn't moving focus")
-        mode.note(try key(48, window: window))
+        try mode.note(key(48, window: window))
         XCTAssertTrue(mode.keyboard, "Tab shows the box")
-        mode.note(try click())
+        try mode.note(click())
         XCTAssertFalse(mode.keyboard, "A click hides it")
         for code: UInt16 in [123, 124, 125, 126] {
-            mode.note(try key(code, window: window))
+            try mode.note(key(code, window: window))
             XCTAssertTrue(mode.keyboard, "Arrow \(code)")
-            mode.note(try click())
+            try mode.note(click())
         }
         XCTAssertFalse(mode.keyboard)
     }
 
     // MARK: What the Lab keeps back
 
-    private func group(_ title: String) throws -> AdjustmentGroup { try XCTUnwrap(adjustmentGroups.first { $0.title == title }) }
+    private func group(_ title: String) throws -> AdjustmentGroup {
+        try XCTUnwrap(adjustmentGroups.first { $0.title == title })
+    }
 
     func testModulesShowTheirBasicsUntilMoreIsClicked() throws {
         let grain = try group("Grain")
@@ -186,7 +214,11 @@ import XCTest
         let stored = none.revealing("Grain")
         XCTAssertEqual(stored, "Grain")
         XCTAssertEqual(InspectorReveal(all: false, stored: stored).controls(grain) { _ in false }.count, grain.controls.count)
-        XCTAssertEqual(InspectorReveal(all: true).controls(grain) { _ in false }.count, grain.controls.count, "Show All Controls shows them all")
+        XCTAssertEqual(
+            InspectorReveal(all: true).controls(grain) { _ in false }.count,
+            grain.controls.count,
+            "Show All Controls shows them all"
+        )
     }
 
     func testSectionsKeepTheirExpertModulesBehindMore() throws {
@@ -274,7 +306,8 @@ import XCTest
     /// The counts on the tabs, sections and modules, and the header's "N edits".
     func testEditCountsFollowChangedControls() async throws {
         _ = NSApplication.shared
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let paths = EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"),
                                 exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
                                 data: root.appendingPathComponent("data"))
@@ -322,6 +355,9 @@ import XCTest
     func testAModuleSaysWhatItsMarksShow() {
         XCTAssertEqual(InkModule<EmptyView>.spoken("Lens Diffusion", edited: false, skipped: false), "Lens Diffusion")
         XCTAssertEqual(InkModule<EmptyView>.spoken("Grain", edited: true, skipped: false), "Grain, edited")
-        XCTAssertEqual(InkModule<EmptyView>.spoken("Enlarger", edited: true, skipped: true), "Enlarger, edited, skipped while scanning the film")
+        XCTAssertEqual(
+            InkModule<EmptyView>.spoken("Enlarger", edited: true, skipped: true),
+            "Enlarger, edited, skipped while scanning the film"
+        )
     }
 }

@@ -5,8 +5,13 @@ import Foundation
 /// parameter manifest (28bf883), darktable's spektrafilm module manual and the
 /// engine's code. A control without an entry has no tooltip.
 enum ControlHelp {
-    static func text(_ path: String) -> String? { paths[path] }
-    static func group(_ title: String) -> String? { groups[title] }
+    static func text(_ path: String) -> String? {
+        paths[path]
+    }
+
+    static func group(_ title: String) -> String? {
+        groups[title]
+    }
 
     static let film = "The film the photograph is shot on: its colour response, contrast, grain and halation, from the stock’s measured data."
     static let paper = "The paper the negative is printed on: its contrast, colour and blacks. Changing the film picks the paper it was made for, unless Settings › Keep paper when changing film is on."
@@ -134,7 +139,7 @@ enum ControlHelp {
         "io.output_gamut_compress.algorithm": "Rolls colours the output colour space can’t hold back inside it, leaving colours within it untouched. ACES RGC is the industry standard; OKLCh, OKLrab and CAM16-UCS keep hue more evenly. Off clips them.",
         "io.input_gamut_compress.algorithm": "Pulls the photograph’s colours that lie outside what eyes can see (possible in wide-gamut RAWs) inside, before they become spectra. Off passes them as they are.",
         "settings.use_cat16": "Controls CAT16 versus CAT02 for spectral RGB-to-spectrum conversion. RAW white balance has its own CAT16 chromatic adaptation control in the WB tab.",
-        "settings.rgb_to_raw_method": "How each colour is turned into the spectrum of light the film is exposed to. Arctic 2026 (Beta 04) is the default; Hanatos 2025 and Mallett 2019 remain available for comparison."
+        "settings.rgb_to_raw_method": "How each colour is turned into the spectrum of light the film is exposed to. Arctic 2026 (Beta 04) is the default; Hanatos 2025 and Mallett 2019 remain available for comparison.",
     ]
 
     private static let groups: [String: String] = [
@@ -152,6 +157,6 @@ enum ControlHelp {
         "Scanner": "Controls scanner lens softness and the scan's black and white points.",
         "Color Management": "How colours enter and leave the spectral simulation.",
         "Input Colour": "How the file’s values are read: its colour space and curve.",
-        "Output": "The colour space the preview develops in."
+        "Output": "The colour space the preview develops in.",
     ]
 }

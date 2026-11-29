@@ -10,8 +10,10 @@ extension JSONValue {
     /// else is replaced whole. Keys `self` lacks are kept, so the engine's
     /// defaults (`restoring`) decide later whether they still mean anything.
     func overlaid(with changes: JSONValue) -> JSONValue {
-        guard case .object(var base) = self, case .object(let values) = changes else { return changes }
-        for (key, value) in values { base[key] = base[key].map { $0.overlaid(with: value) } ?? value }
+        guard case var .object(base) = self, case let .object(values) = changes else { return changes }
+        for (key, value) in values {
+            base[key] = base[key].map { $0.overlaid(with: value) } ?? value
+        }
         return .object(base)
     }
 
@@ -19,11 +21,13 @@ extension JSONValue {
     /// change back gives the same values bit for bit: objects recurse, any
     /// other value is kept whole when it differs. Nil when nothing does.
     func changes(from base: JSONValue) -> JSONValue? {
-        if case .object(let values) = self, case .object(let defaults) = base {
+        if case let .object(values) = self, case let .object(defaults) = base {
             var changed: [String: JSONValue] = [:]
             for (key, value) in values {
                 if let fallback = defaults[key] {
-                    if let change = value.changes(from: fallback) { changed[key] = change }
+                    if let change = value.changes(from: fallback) {
+                        changed[key] = change
+                    }
                 } else {
                     changed[key] = value
                 }
@@ -37,22 +41,33 @@ extension JSONValue {
     /// has at that place: what a newer version stored and this one can't
     /// read, to be written back unchanged.
     func unknown(to known: [JSONValue]) -> JSONValue? {
-        guard case .object(let values) = self else { return nil }
+        guard case let .object(values) = self else { return nil }
         var kept: [String: JSONValue] = [:]
         for (key, value) in values {
             let children = known.compactMap { node -> JSONValue? in
-                if case .object(let object) = node { return object[key] }
+                if case let .object(object) = node {
+                    return object[key]
+                }
                 return nil
             }
-            if children.isEmpty { kept[key] = value } else if let deeper = value.unknown(to: children) { kept[key] = deeper }
+            if children.isEmpty {
+                kept[key] = value
+            } else if let deeper = value.unknown(to: children) {
+                kept[key] = deeper
+            }
         }
         return kept.isEmpty ? nil : .object(kept)
     }
 
-    var object: [String: JSONValue]? { if case .object(let v) = self { return v }; return nil }
+    var object: [String: JSONValue]? {
+        if case let .object(v) = self {
+            return v
+        }; return nil
+    }
+
     /// A whole number, or nil.
     var integer: Int? {
-        guard case .number(let v) = self, v.rounded() == v, abs(v) < 1e15 else { return nil }
+        guard case let .number(v) = self, v.rounded() == v, abs(v) < 1e15 else { return nil }
         return Int(v)
     }
 }
@@ -80,13 +95,16 @@ struct SidecarDefaults: Equatable, Sendable {
         let lock = NSLock()
         var tables: [String: SidecarDefaults] = [:]
     }
+
     private static let cache = Cache()
 
     /// Read once per data folder and version.
     static func load(version: Int, data: URL) throws -> SidecarDefaults {
         let file = url(version: version, data: data)
         cache.lock.lock()
-        if let table = cache.tables[file.path] { cache.lock.unlock(); return table }
+        if let table = cache.tables[file.path] {
+            cache.lock.unlock(); return table
+        }
         cache.lock.unlock()
         let table = try SidecarDefaults(json: JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file)), version: version)
         cache.lock.lock(); cache.tables[file.path] = table; cache.lock.unlock()
@@ -94,8 +112,9 @@ struct SidecarDefaults: Equatable, Sendable {
     }
 
     init(json: JSONValue, version: Int) throws {
-        guard json["defaultsVersion"].integer == version, case .string(let film) = json["film"], case .string(let paper) = json["paper"],
-              case .object = json["params"], case .object = json["border"], case .object = json["crop"] else {
+        guard json["defaultsVersion"].integer == version, case let .string(film) = json["film"], case let .string(paper) = json["paper"],
+              case .object = json["params"], case .object = json["border"], case .object = json["crop"]
+        else {
             throw EngineError(message: "The defaults table v\(version) is damaged. Reinstall Negs.")
         }
         self.version = version
@@ -144,7 +163,7 @@ struct PhotoSidecar: Equatable, Sendable {
         func message(for photo: URL) -> String {
             let name = photo.lastPathComponent
             switch self {
-            case .unreadable(let reason): return "The edits saved for \(name) couldn’t be read (\(reason)), so it opens with the defaults. Its .negs file is left as it is."
+            case let .unreadable(reason): return "The edits saved for \(name) couldn’t be read (\(reason)), so it opens with the defaults. Its .negs file is left as it is."
             case .newer: return "\(name) was edited in a newer version of Negs, so it opens with the defaults. Update Negs to see its edits; its .negs file is left as it is."
             case .tooLarge: return "The .negs file of \(name) is too large to be one of Negs’s, so it opens with the defaults and the file is left as it is."
             }
@@ -152,14 +171,17 @@ struct PhotoSidecar: Equatable, Sendable {
     }
 
     /// `IMG_0412.CR3` → `IMG_0412.CR3.negs`.
-    static func url(for photo: URL) -> URL { photo.appendingPathExtension(fileExtension) }
+    static func url(for photo: URL) -> URL {
+        photo.appendingPathExtension(fileExtension)
+    }
+
     /// The hidden file a write goes through, which folder scans skip.
     static func temporaryURL(for photo: URL) -> URL {
         photo.deletingLastPathComponent().appendingPathComponent(".\(url(for: photo).lastPathComponent).tmp")
     }
 
     init(raw: JSONValue) throws {
-        guard case .object(let top) = raw else { throw Problem.unreadable("not a JSON object") }
+        guard case let .object(top) = raw else { throw Problem.unreadable("not a JSON object") }
         guard let schema = top["negs"]?.integer else { throw Problem.unreadable("no schema") }
         guard schema <= Self.schema else { throw Problem.newer }
         guard schema >= 1 else { throw Problem.unreadable("schema \(schema)") }
@@ -167,19 +189,23 @@ struct PhotoSidecar: Equatable, Sendable {
         guard version <= SidecarDefaults.latest else { throw Problem.newer }
         var variants: [Variant] = []
         for entry in top["variants"]?.array ?? [] {
-            guard case .object(let fields) = entry, case .string(let id)? = fields["id"], !id.isEmpty,
+            guard case let .object(fields) = entry, case let .string(id)? = fields["id"], !id.isEmpty,
                   !variants.contains(where: { $0.id == id }) else { throw Problem.unreadable("a variant without its own id") }
             let rating = fields["rating"]?.integer ?? 0
-            guard (0...5).contains(rating) else { throw Problem.unreadable("rating \(rating)") }
+            guard (0 ... 5).contains(rating) else { throw Problem.unreadable("rating \(rating)") }
             var flag: Flag?
-            if case .string(let name)? = fields["flag"] {
+            if case let .string(name)? = fields["flag"] {
                 guard let known = Flag(rawValue: name) else { throw Problem.unreadable("flag “\(name)”") }
                 flag = known
             }
             let edits = fields["edits"]
-            if let edits, edits.object == nil { throw Problem.unreadable("edits that aren’t an object") }
+            if let edits, edits.object == nil {
+                throw Problem.unreadable("edits that aren’t an object")
+            }
             let versions = fields["versions"]
-            if let versions, case .array = versions {} else if versions != nil { throw Problem.unreadable("saved versions") }
+            if let versions, case .array = versions {} else if versions != nil {
+                throw Problem.unreadable("saved versions")
+            }
             variants.append(Variant(id: id, rating: rating, flag: flag, edits: edits, versions: versions))
         }
         self.raw = raw
@@ -214,14 +240,22 @@ struct PhotoSidecar: Equatable, Sendable {
     /// so reading them back rebuilds it.
     static func encodeEdits(_ state: EditState, matchSolved: Bool, table: SidecarDefaults) -> JSONValue {
         var edits: [String: JSONValue] = ["film": .string(state.film), "paper": .string(state.paper)]
-        if let params = state.params.changes(from: table.params) { edits["params"] = params }
-        if let crop = json(state.crop)?.changes(from: table.crop) { edits["crop"] = crop }
-        if let border = json(state.border)?.changes(from: table.border) { edits["border"] = border }
+        if let params = state.params.changes(from: table.params) {
+            edits["params"] = params
+        }
+        if let crop = json(state.crop)?.changes(from: table.crop) {
+            edits["crop"] = crop
+        }
+        if let border = json(state.border)?.changes(from: table.border) {
+            edits["border"] = border
+        }
         if let match = state.brightnessMatch {
             var stored: [String: JSONValue] = ["highlightLimited": .bool(match.highlightLimited)]
             if let ev = match.ev {
                 stored["ev"] = .number(ev)
-                if !matchSolved { stored["solved"] = .bool(false) }
+                if !matchSolved {
+                    stored["solved"] = .bool(false)
+                }
             }
             edits["brightnessMatch"] = .object(stored)
         }
@@ -229,11 +263,11 @@ struct PhotoSidecar: Equatable, Sendable {
     }
 
     static func decodeEdits(_ edits: JSONValue, table: SidecarDefaults) throws -> SavedEdits {
-        guard case .object(let fields) = edits else { throw Problem.unreadable("edits that aren’t an object") }
+        guard case let .object(fields) = edits else { throw Problem.unreadable("edits that aren’t an object") }
         var state = EditState()
         func string(_ key: String, _ fallback: String) throws -> String {
             guard let value = fields[key] else { return fallback }
-            guard case .string(let text) = value, !text.isEmpty else { throw Problem.unreadable("\(key) isn’t a name") }
+            guard case let .string(text) = value, !text.isEmpty else { throw Problem.unreadable("\(key) isn’t a name") }
             return text
         }
         state.film = try string("film", table.film)
@@ -244,16 +278,19 @@ struct PhotoSidecar: Equatable, Sendable {
         if table.version < 2, state.params["settings.rgb_to_raw_method"].string == "hanatos2025" {
             state.params["settings.rgb_to_raw_method"] = .string("arctic2026beta04")
         }
-        guard let crop = decode(CropSettings.self, table.crop.overlaid(with: fields["crop"] ?? .object([:]))) else { throw Problem.unreadable("crop") }
-        guard let border = decode(BorderSettings.self, table.border.overlaid(with: fields["border"] ?? .object([:]))) else { throw Problem.unreadable("border") }
+        guard let crop = decode(CropSettings.self, table.crop.overlaid(with: fields["crop"] ?? .object([:])))
+        else { throw Problem.unreadable("crop") }
+        guard let border = decode(BorderSettings.self, table.border.overlaid(with: fields["border"] ?? .object([:])))
+        else { throw Problem.unreadable("border") }
         state.crop = crop
         state.border = border
         var solved = false
         if let stored = fields["brightnessMatch"] {
-            guard case .object(let match) = stored else { throw Problem.unreadable("brightness match") }
+            guard case let .object(match) = stored else { throw Problem.unreadable("brightness match") }
             var ev: Double?
             if let value = match["ev"] {
-                guard case .number(let number) = value, number.isFinite, (-3...3).contains(number) else { throw Problem.unreadable("brightness match") }
+                guard case let .number(number) = value, number.isFinite,
+                      (-3 ... 3).contains(number) else { throw Problem.unreadable("brightness match") }
                 ev = number
             }
             state.brightnessMatch = BrightnessMatch(ev: ev, inputs: nil, highlightLimited: match["highlightLimited"]?.bool ?? false)
@@ -264,26 +301,27 @@ struct PhotoSidecar: Equatable, Sendable {
     }
 
     static func encodeVersions(_ versions: [SavedEditVersion], table: SidecarDefaults) -> JSONValue {
-        .array(versions.sorted { $0.slot < $1.slot }.filter { (1...2).contains($0.slot) }.map {
+        .array(versions.sorted { $0.slot < $1.slot }.filter { (1 ... 2).contains($0.slot) }.map {
             .object(["slot": .number(Double($0.slot)), "edits": encodeEdits($0.state, matchSolved: false, table: table)])
         })
     }
 
     static func decodeVersions(_ value: JSONValue?, table: SidecarDefaults) throws -> [SavedEditVersion] {
         guard let value else { return [] }
-        guard case .array(let entries) = value, entries.count <= 2 else { throw Problem.unreadable("saved versions") }
+        guard case let .array(entries) = value, entries.count <= 2 else { throw Problem.unreadable("saved versions") }
         var versions: [SavedEditVersion] = []
         for entry in entries {
-            guard let slot = entry["slot"].integer, (1...2).contains(slot), !versions.contains(where: { $0.slot == slot }),
+            guard let slot = entry["slot"].integer, (1 ... 2).contains(slot), !versions.contains(where: { $0.slot == slot }),
                   let edits = entry.object?["edits"] else { throw Problem.unreadable("saved versions") }
-            versions.append(SavedEditVersion(slot: slot, state: try decodeEdits(edits, table: table).state))
+            try versions.append(SavedEditVersion(slot: slot, state: decodeEdits(edits, table: table).state))
         }
         return versions.sorted { $0.slot < $1.slot }
     }
 
-    private static func json<T: Encodable>(_ value: T) -> JSONValue? {
+    private static func json(_ value: some Encodable) -> JSONValue? {
         (try? JSONEncoder().encode(value)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
     }
+
     private static func decode<T: Decodable>(_ type: T.Type, _ value: JSONValue) -> T? {
         (try? JSONEncoder().encode(value)).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }
@@ -299,13 +337,13 @@ struct SidecarPatch: Equatable, Sendable {
     /// sidecar when it opened, whose file another app may have made since.
     var primary = false
     /// The variant's new stored edits (`.some(nil)` removes them); nil leaves them.
-    var edits: JSONValue?? = nil
+    var edits: JSONValue??
     /// Per-photo comparison versions; `.some(nil)` removes them.
-    var versions: JSONValue?? = nil
+    var versions: JSONValue??
     /// The new rating, 0 to 5; nil leaves it.
-    var rating: Int? = nil
+    var rating: Int?
     /// The new flag (`.some(nil)` unflags); nil leaves it.
-    var flag: PhotoSidecar.Flag?? = nil
+    var flag: PhotoSidecar.Flag??
     /// What the writer's own version knows of each stored group (`params`,
     /// `crop`, `border`): the defaults table, and for the parameters also the
     /// engine's defaults. Stored values outside them are a newer version's
@@ -313,28 +351,32 @@ struct SidecarPatch: Equatable, Sendable {
     var known: [String: [JSONValue]] = [:]
     /// The whole file instead (`.some(nil)` removes it): undoing a change to
     /// several photographs puts their files back as they were.
-    var replacement: JSONValue?? = nil
+    var replacement: JSONValue??
     /// Changes nothing unless the variant's stored edits are still these: a
     /// match solved in the background never lands on edits made since.
-    var onlyIfEdits: JSONValue?? = nil
+    var onlyIfEdits: JSONValue??
     /// The table `edits` is stored against; a new file gets it.
     var defaultsVersion: Int
     var app: String
 
     /// Whether the change gives a variant something to hold.
-    private var adds: Bool { (edits ?? nil) != nil || (versions ?? nil) != nil || (rating ?? 0) > 0 || (flag ?? nil) != nil }
+    private var adds: Bool {
+        (edits ?? nil) != nil || (versions ?? nil) != nil || (rating ?? 0) > 0 || (flag ?? nil) != nil
+    }
 
     /// The file after this change, or nil to remove it: a single variant with
     /// nothing in it and nothing else in the file means the photo has no
     /// rating, flag or edits left.
     func applied(to raw: JSONValue?) throws -> JSONValue? {
-        if let replacement { return replacement }
+        if let replacement {
+            return replacement
+        }
         var top = raw?.object ?? ["negs": .number(Double(PhotoSidecar.schema)), "defaultsVersion": .number(Double(defaultsVersion))]
         if raw != nil {
             // Decoding checks the schema and versions: a newer file is never written over.
             let sidecar = try PhotoSidecar(raw: .object(top))
             // Ratings and flags don't depend on the table; edits are stored against it.
-            if (edits != nil || versions != nil), sidecar.defaultsVersion != defaultsVersion {
+            if edits != nil || versions != nil, sidecar.defaultsVersion != defaultsVersion {
                 throw PhotoSidecar.Problem.unreadable("its defaults version changed while it was open")
             }
         }
@@ -347,25 +389,40 @@ struct SidecarPatch: Equatable, Sendable {
         }
         top["app"] = .string(app)
         var fields = variants[index!].object ?? [:]
-        if let expected = onlyIfEdits, fields["edits"] != expected { return raw }
+        if let expected = onlyIfEdits, fields["edits"] != expected {
+            return raw
+        }
         if let edits {
             let previous = fields["edits"]?.object ?? [:]
             // Keep what this version doesn't know, then lay what it does over it.
             var stored = previous.filter { !PhotoSidecar.editKeys.contains($0.key) }
             for (group, known) in known {
-                if let unknown = previous[group]?.unknown(to: known) { stored[group] = unknown }
+                if let unknown = previous[group]?.unknown(to: known) {
+                    stored[group] = unknown
+                }
             }
             for (key, value) in edits?.object ?? [:] {
                 stored[key] = stored[key].map { $0.overlaid(with: value) } ?? value
             }
             fields["edits"] = stored.isEmpty ? nil : .object(stored)
         }
-        if let versions { fields["versions"] = versions ?? nil }
-        if let rating { fields["rating"] = rating > 0 ? .number(Double(min(rating, 5))) : nil }
-        if let flag { fields["flag"] = flag.map { .string($0.rawValue) } }
+        if let versions {
+            fields["versions"] = versions ?? nil
+        }
+        if let rating {
+            fields["rating"] = rating > 0 ? .number(Double(min(rating, 5))) : nil
+        }
+        if let flag {
+            fields["flag"] = flag.map { .string($0.rawValue) }
+        }
         variants[index!] = .object(fields)
         top["variants"] = .array(variants)
-        let plain = variants.count == 1 && Set(fields.keys) == ["id"] && Set(top.keys).isSubset(of: ["negs", "app", "defaultsVersion", "variants"])
+        let plain = variants.count == 1 && Set(fields.keys) == ["id"] && Set(top.keys).isSubset(of: [
+            "negs",
+            "app",
+            "defaultsVersion",
+            "variants",
+        ])
         return plain ? nil : .object(top)
     }
 }
@@ -377,7 +434,9 @@ final class SidecarStore: Sendable {
     let writes: Bool
     private let queue = Queue()
 
-    init(writes: Bool = true) { self.writes = writes }
+    init(writes: Bool = true) {
+        self.writes = writes
+    }
 
     /// The app's store; none under XCTest, whose models must not write
     /// beside the user's photos (tests that check sidecars make their own).
@@ -389,9 +448,18 @@ final class SidecarStore: Sendable {
         private var pending: [URL: [SidecarPatch]] = [:]
         private var running: Task<Void, Never>?
 
-        func patches(for photo: URL) -> [SidecarPatch] { lock.withLock { pending[photo] ?? [] } }
-        func add(_ patch: SidecarPatch, for photo: URL) { lock.withLock { pending[photo, default: []].append(patch) } }
-        var all: [URL: [SidecarPatch]] { lock.withLock { pending } }
+        func patches(for photo: URL) -> [SidecarPatch] {
+            lock.withLock { pending[photo] ?? [] }
+        }
+
+        func add(_ patch: SidecarPatch, for photo: URL) {
+            lock.withLock { pending[photo, default: []].append(patch) }
+        }
+
+        var all: [URL: [SidecarPatch]] {
+            lock.withLock { pending }
+        }
+
         /// Drops the first `count` patches of `photo`, which have been written.
         func written(_ count: Int, for photo: URL) {
             lock.withLock {
@@ -399,6 +467,7 @@ final class SidecarStore: Sendable {
                 pending[photo] = waiting.count > count ? Array(waiting.dropFirst(count)) : nil
             }
         }
+
         /// Runs `work` after every earlier flush.
         func chain(_ work: @escaping @Sendable () async -> [URL: String]) -> Task<[URL: String], Never> {
             lock.withLock {
@@ -425,7 +494,9 @@ final class SidecarStore: Sendable {
     func readPending(photo: URL) throws -> JSONValue? {
         let patches = queue.patches(for: photo.standardizedFileURL)
         var raw = try Self.readRaw(photo: photo)
-        for patch in patches { raw = try patch.applied(to: raw) }
+        for patch in patches {
+            raw = try patch.applied(to: raw)
+        }
         return raw
     }
 
@@ -471,7 +542,9 @@ final class SidecarStore: Sendable {
         var raw: JSONValue?
         do {
             raw = try readRaw(photo: photo)
-            for patch in patches { raw = try patch.applied(to: raw) }
+            for patch in patches {
+                raw = try patch.applied(to: raw)
+            }
         } catch let problem as PhotoSidecar.Problem {
             throw EngineError(message: problem.message(for: photo))
         }

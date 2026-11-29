@@ -104,14 +104,14 @@ mod tests {
         );
         apply(&mut image, "ITU-R BT.2020");
 
-        for pixel in image.data.chunks_exact(3) {
+        for pixel in image.data.as_chunks::<3>().0 {
             assert!(pixel.iter().all(|value| value.is_finite()));
             assert!(
                 pixel.iter().all(|value| (0.0..=1.0).contains(value)),
                 "out of range: {pixel:?}"
             );
         }
-        for pixel in image.data.chunks_exact(3).take(4) {
+        for pixel in image.data.as_chunks::<3>().0.iter().take(4) {
             let spread = (pixel[0] - pixel[1]).abs().max((pixel[1] - pixel[2]).abs());
             assert!(spread < from_f64(2.0e-5), "neutral shifted: {pixel:?}");
         }

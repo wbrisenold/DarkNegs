@@ -554,7 +554,7 @@ impl Strip {
             .for_each(|(y, row)| {
                 let mut pixels = vec![[0.0; 4]; w as usize];
                 renderer.row(y as u32, &mut pixels);
-                for (out, p) in row.chunks_exact_mut(4).zip(&pixels) {
+                for (out, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(&pixels) {
                     for c in 0..3 {
                         out[c] = (linear_to_srgb(p[c]) * 255.0).round() as u8;
                     }
@@ -968,9 +968,9 @@ impl<'a> Renderer<'a> {
         };
         let hole = (0.5 - distance / pixel).clamp(0.0, 1.0);
         let bloom = BLOOM_STRENGTH * (-0.5 * (distance.max(0.0) / BLOOM).powi(2)).exp();
-        for c in 0..3 {
-            let lit = color[c] + self.backlight[c] * bloom;
-            color[c] = lit * (1.0 - hole) + self.backlight[c] * hole;
+        for (c, value) in color.iter_mut().enumerate() {
+            let lit = *value + self.backlight[c] * bloom;
+            *value = lit * (1.0 - hole) + self.backlight[c] * hole;
         }
         [color[0], color[1], color[2], alpha]
     }

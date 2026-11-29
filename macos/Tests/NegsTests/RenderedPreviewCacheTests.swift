@@ -1,7 +1,7 @@
 import AppKit
 import IOSurface
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class RenderedPreviewCacheTests: XCTestCase {
     func testLosslessRoundTripKeysCorruptionAndInvalidation() async throws {
@@ -21,7 +21,14 @@ final class RenderedPreviewCacheTests: XCTestCase {
         let key = try XCTUnwrap(RenderedPreviewCache.key(source: photo, state: state, paths: paths))
         let rgba = Data([1, 2, 3, 255, 10, 11, 12, 255, 70, 80, 90, 255, 250, 251, 252, 255])
         let surface = try EditorModel.previewSurface(rgba, width: 2, height: 2)
-        cache.save(surface, photoSize: CGSize(width: 4000, height: 3000), sourceSize: CGSize(width: 2000, height: 1500), workingSize: CGSize(width: 8000, height: 6000), raw: true, key: key)
+        cache.save(
+            surface,
+            photoSize: CGSize(width: 4000, height: 3000),
+            sourceSize: CGSize(width: 2000, height: 1500),
+            workingSize: CGSize(width: 8000, height: 6000),
+            raw: true,
+            key: key
+        )
         let loaded = await cache.load(source: photo, state: state, paths: paths)
         let frame = try XCTUnwrap(loaded)
         XCTAssertEqual(bytes(frame.surface), bytes(surface))
@@ -34,10 +41,24 @@ final class RenderedPreviewCacheTests: XCTestCase {
         // A wide preview's proxy comes back tagged Rec. 2020, sRGB curve.
         let wide = try EditorModel.previewSurface(rgba, width: 2, height: 2, displaySpace: "Rec. 2020 (sRGB transfer)")
         XCTAssertEqual(colorSpaceName(wide), CGColorSpace.itur_2020_sRGBGamma as String)
-        cache.save(wide, photoSize: CGSize(width: 4000, height: 3000), sourceSize: CGSize(width: 2000, height: 1500), workingSize: CGSize(width: 8000, height: 6000), raw: true, key: key)
+        cache.save(
+            wide,
+            photoSize: CGSize(width: 4000, height: 3000),
+            sourceSize: CGSize(width: 2000, height: 1500),
+            workingSize: CGSize(width: 8000, height: 6000),
+            raw: true,
+            key: key
+        )
         let reloaded = await cache.load(source: photo, state: state, paths: paths)
-        XCTAssertEqual(colorSpaceName(try XCTUnwrap(reloaded).surface), CGColorSpace.itur_2020_sRGBGamma as String)
-        cache.save(surface, photoSize: CGSize(width: 4000, height: 3000), sourceSize: CGSize(width: 2000, height: 1500), workingSize: CGSize(width: 8000, height: 6000), raw: true, key: key)
+        XCTAssertEqual(try colorSpaceName(XCTUnwrap(reloaded).surface), CGColorSpace.itur_2020_sRGBGamma as String)
+        cache.save(
+            surface,
+            photoSize: CGSize(width: 4000, height: 3000),
+            sourceSize: CGSize(width: 2000, height: 1500),
+            workingSize: CGSize(width: 8000, height: 6000),
+            raw: true,
+            key: key
+        )
         await cache.flush()
 
         // Canvas edits reuse the very same pixels with their restored framing.
@@ -74,23 +95,45 @@ final class RenderedPreviewCacheTests: XCTestCase {
             try original.write(to: url)
         }
         let newKey = try XCTUnwrap(RenderedPreviewCache.key(source: photo, state: state, paths: paths))
-        cache.save(surface, photoSize: frame.photoSize, sourceSize: frame.sourceSize, workingSize: frame.workingSize, raw: true, key: newKey)
+        cache.save(
+            surface,
+            photoSize: frame.photoSize,
+            sourceSize: frame.sourceSize,
+            workingSize: frame.workingSize,
+            raw: true,
+            key: newKey
+        )
         await cache.flush()
         var corrupt = try Data(contentsOf: cache.file); corrupt[corrupt.count - 1] ^= 1
         try corrupt.write(to: cache.file)
         let invalid = await cache.load(source: photo, state: state, paths: paths)
         XCTAssertNil(invalid)
-        cache.save(surface, photoSize: frame.photoSize, sourceSize: frame.sourceSize, workingSize: frame.workingSize, raw: true, key: newKey)
+        cache.save(
+            surface,
+            photoSize: frame.photoSize,
+            sourceSize: frame.sourceSize,
+            workingSize: frame.workingSize,
+            raw: true,
+            key: newKey
+        )
         cache.invalidate()
         await cache.flush()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.file.path), "An earlier queued save must not resurrect an invalidated frame")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: cache.file.path),
+            "An earlier queued save must not resurrect an invalidated frame"
+        )
     }
 
     private func bytes(_ surface: IOSurface) -> Data {
         surface.lock(options: .readOnly, seed: nil)
         defer { surface.unlock(options: .readOnly, seed: nil) }
         var data = Data()
-        for y in 0..<surface.height { data.append(surface.baseAddress.advanced(by: y * surface.bytesPerRow).assumingMemoryBound(to: UInt8.self), count: surface.width * 4) }
+        for y in 0 ..< surface.height {
+            data.append(
+                surface.baseAddress.advanced(by: y * surface.bytesPerRow).assumingMemoryBound(to: UInt8.self),
+                count: surface.width * 4
+            )
+        }
         return data
     }
 }
@@ -102,14 +145,20 @@ final class RenderedPreviewCacheTests: XCTestCase {
         try FileManager.default.createDirectory(at: data.appendingPathComponent("sidecar-defaults"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         // The edits relaunch from the photograph's sidecar, stored against the real defaults table.
-        let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        try FileManager.default.copyItem(at: SidecarDefaults.url(version: 1, data: checkout.appendingPathComponent("data")), to: SidecarDefaults.url(version: 1, data: data))
+        let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        try FileManager.default.copyItem(
+            at: SidecarDefaults.url(version: 1, data: checkout.appendingPathComponent("data")),
+            to: SidecarDefaults.url(version: 1, data: data)
+        )
         let sidecars = SidecarStore()
         let photo = dir.appendingPathComponent("photo.png")
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 6, bitsPerSample: 8,
-                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        memset(bitmap.bitmapData!, 127, bitmap.bytesPerRow * bitmap.pixelsHigh)
-        try bitmap.representation(using: .png, properties: [:])!.write(to: photo)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 6, bitsPerSample: 8,
+                                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                    bytesPerRow: 0,
+                                                    bitsPerPixel: 0))
+        try memset(XCTUnwrap(bitmap.bitmapData), 127, bitmap.bytesPerRow * bitmap.pixelsHigh)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: photo)
         let helper = dir.appendingPathComponent("helper")
         let script = """
         #!/usr/bin/python3
@@ -180,7 +229,9 @@ final class RenderedPreviewCacheTests: XCTestCase {
 
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(8)
-        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         XCTAssertTrue(predicate())
     }
 }

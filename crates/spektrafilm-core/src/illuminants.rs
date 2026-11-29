@@ -118,7 +118,7 @@ fn numpy_sum(xs: &[f64]) -> f64 {
     let mut r = [0.0f64; 8];
     r.copy_from_slice(&xs[..8]);
     let blocks = xs.len() - xs.len() % 8;
-    for chunk in xs[8..blocks].chunks_exact(8) {
+    for chunk in xs[8..blocks].as_chunks::<8>().0 {
         for (acc, &v) in r.iter_mut().zip(chunk) {
             *acc += v;
         }

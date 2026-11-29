@@ -1,14 +1,19 @@
 import AppKit
 import ImageIO
 import IOSurface
+@testable import NegsApp
 import UniformTypeIdentifiers
 import XCTest
-@testable import NegsApp
 
 @MainActor final class OriginalTests: XCTestCase {
     private func paths() -> EnginePaths {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return EnginePaths(helper: root.appendingPathComponent("target/release/spektrafilm-native"), exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return EnginePaths(
+            helper: root.appendingPathComponent("target/release/spektrafilm-native"),
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        )
     }
 
     /// Upright like the engine's loader, and no larger than asked.
@@ -24,7 +29,8 @@ import XCTest
     /// The same framing as the engine's Apple RAW decode, at the preview's
     /// size, with lens correction off or on (it keeps the extent).
     func testRAWMatchesTheEngineDecodeSize() throws {
-        guard let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_RAW_SAMPLE"] else { throw XCTSkip("Set SPEKTRAFILM_RAW_SAMPLE to a RAW file") }
+        guard let path = ProcessInfo.processInfo.environment["SPEKTRAFILM_RAW_SAMPLE"]
+        else { throw XCTSkip("Set SPEKTRAFILM_RAW_SAMPLE to a RAW file") }
         let url = URL(fileURLWithPath: path)
         let extent = try XCTUnwrap(CIRAWFilter(imageURL: url)?.outputImage).extent
         for lensCorrection in [false, true] {
@@ -72,7 +78,8 @@ import XCTest
     /// The original takes the developed photograph's place inside the same
     /// crop and border. Writes before and after snapshots to compare.
     func testOriginalKeepsTheCanvasInPlace() async throws {
-        guard let folder = ProcessInfo.processInfo.environment["SPEKTRAFILM_UI_SNAPSHOTS"] else { throw XCTSkip("Set SPEKTRAFILM_UI_SNAPSHOTS for the window smoke test") }
+        guard let folder = ProcessInfo.processInfo.environment["SPEKTRAFILM_UI_SNAPSHOTS"]
+        else { throw XCTSkip("Set SPEKTRAFILM_UI_SNAPSHOTS for the window smoke test") }
         _ = NSApplication.shared
         let model = EditorModel()
         await model.start(paths: paths())
@@ -91,20 +98,23 @@ import XCTest
         defer { window.orderOut(nil); model.shutdown() }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         func photoLayer() throws -> CALayer {
-            func find(_ view: NSView) -> PhotographView? { (view as? PhotographView) ?? view.subviews.lazy.compactMap(find).first }
-            let photo = try XCTUnwrap(find(window.contentView!))
+            func find(_ view: NSView) -> PhotographView? {
+                (view as? PhotographView) ?? view.subviews.lazy.compactMap(find).first
+            }
+            let photo = try XCTUnwrap(try find(XCTUnwrap(window.contentView)))
             // The clip layer's one sublayer holds the photograph.
             let layers: [CALayer] = (photo.layer?.sublayers ?? []).flatMap { $0.sublayers ?? [] }
             return try XCTUnwrap(layers.first { $0.contentsGravity == .resize && $0.contents != nil })
         }
         func snapshot(_ name: String) throws -> CGRect {
-            let view = window.contentView!
+            let view = try XCTUnwrap(window.contentView)
             view.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
             let layer = try photoLayer()
-            return layer.convert(layer.bounds, to: window.contentView!.layer)
+            return try layer.convert(layer.bounds, to: XCTUnwrap(window.contentView?.layer))
         }
         try await Task.sleep(nanoseconds: 400_000_000)
         let developed = try snapshot("developed")
@@ -122,13 +132,23 @@ import XCTest
 
     private func waitUntil(seconds: TimeInterval = 20, _ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
-        while !predicate(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        while !predicate(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertTrue(predicate(), "Timed out")
     }
 
     /// A 96 × 64 JPEG with the given EXIF orientation.
     private func makeJPEG(orientation: Int) throws -> URL {
-        let context = CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let context = CGContext(
+            data: nil,
+            width: 96,
+            height: 64,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
         context.setFillColor(CGColor(red: 0.8, green: 0.4, blue: 0.2, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 96, height: 64))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("negs-original-\(UUID().uuidString).jpg")

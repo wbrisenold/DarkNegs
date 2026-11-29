@@ -238,7 +238,9 @@ impl InputGamutCompress {
     /// locus is a constant. Ticket 29: a film change built this in ~11 ms.
     fn sample_coords(&self, ref_xy: [f64; 2], size: usize) -> Arc<Vec<(f64, f64)>> {
         type Key = ([u64; 2], [u64; 3], Option<u64>, usize);
-        static CACHE: Mutex<Vec<(Key, Arc<Vec<(f64, f64)>>)>> = Mutex::new(Vec::new());
+        type SampleCoords = Arc<Vec<(f64, f64)>>;
+        type CacheEntry = (Key, SampleCoords);
+        static CACHE: Mutex<Vec<CacheEntry>> = Mutex::new(Vec::new());
         const ENTRIES: usize = 8;
         let key: Key = (
             ref_xy.map(f64::to_bits),
@@ -457,9 +459,9 @@ mod tests {
         ];
         for (i, j, expected) in cells {
             let base = (i * 64 + j) * 3;
-            for c in 0..3 {
+            for (c, expected_channel) in expected.iter().enumerate() {
                 assert!(
-                    (out.data[base + c] - expected[c]).abs() < 1e-7,
+                    (out.data[base + c] - expected_channel).abs() < 1e-7,
                     "cell ({i},{j}) ch {c}: got {}, expected {}",
                     out.data[base + c],
                     expected[c],

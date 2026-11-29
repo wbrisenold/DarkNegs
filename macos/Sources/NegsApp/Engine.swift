@@ -1,11 +1,13 @@
-import Foundation
 import Darwin
+import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
 struct EngineError: LocalizedError {
     let message: String
-    var errorDescription: String? { message }
+    var errorDescription: String? {
+        message
+    }
 }
 
 struct EnginePaths {
@@ -15,7 +17,7 @@ struct EnginePaths {
     let data: URL
     /// The f32 command-line tool `spektrafilm`, for Fast (GPU) export. The
     /// app still starts without it; only a fast export then fails.
-    var fastExporter: URL? = nil
+    var fastExporter: URL?
 
     static func locate() throws -> EnginePaths {
         try locate(environment: ProcessInfo.processInfo.environment,
@@ -34,16 +36,29 @@ struct EnginePaths {
             let urls = env[override].map { [URL(fileURLWithPath: $0)] } ?? candidates
             guard let url = urls.first(where: {
                 executable ? fm.isExecutableFile(atPath: $0.path) : fm.fileExists(atPath: $0.path)
-            }) else { throw EngineError(message: "Missing \(override). Build the app with scripts/package_macos_app.sh, or set SPEKTRAFILM_ROOT to your checkout.") }
+            })
+            else {
+                throw EngineError(
+                    message: "Missing \(override). Build the app with scripts/package_macos_app.sh, or set SPEKTRAFILM_ROOT to your checkout."
+                )
+            }
             return url
         }
         func tool(_ override: String, _ name: String) throws -> URL {
-            try find(override, [executableDir.appendingPathComponent(name), root.appendingPathComponent("target/release/\(name)")], executable: true)
+            try find(
+                override,
+                [executableDir.appendingPathComponent(name), root.appendingPathComponent("target/release/\(name)")],
+                executable: true
+            )
         }
         return try EnginePaths(
             helper: tool("SPEKTRAFILM_NATIVE_HELPER", "spektrafilm-native"),
             exporter: tool("SPEKTRAFILM_F64_CLI", "spektrafilm-f64"),
-            data: find("SPEKTRAFILM_DATA_DIR", [resourceDir.appendingPathComponent("data"), root.appendingPathComponent("data")], executable: false),
+            data: find(
+                "SPEKTRAFILM_DATA_DIR",
+                [resourceDir.appendingPathComponent("data"), root.appendingPathComponent("data")],
+                executable: false
+            ),
             fastExporter: try? tool("SPEKTRAFILM_F32_CLI", "spektrafilm")
         )
     }
@@ -57,7 +72,8 @@ enum CatalogCache {
 
     private static func key(for paths: EnginePaths) -> String? {
         // Not URL.resourceValues, which caches per URL instance.
-        guard let modified = (try? FileManager.default.attributesOfItem(atPath: paths.helper.path))?[.modificationDate] as? Date else { return nil }
+        guard let modified = (try? FileManager.default.attributesOfItem(atPath: paths.helper.path))?[.modificationDate] as? Date
+        else { return nil }
         return "\(paths.helper.path)|\(modified.timeIntervalSince1970)|\(paths.data.path)"
     }
 
@@ -69,7 +85,8 @@ enum CatalogCache {
     }
 
     static func save(_ catalog: JSONValue, for paths: EnginePaths, defaults: UserDefaults = .standard) {
-        guard let key = key(for: paths), let data = try? JSONEncoder().encode(JSONValue.object(["key": .string(key), "catalog": catalog])) else { return }
+        guard let key = key(for: paths),
+              let data = try? JSONEncoder().encode(JSONValue.object(["key": .string(key), "catalog": catalog])) else { return }
         defaults.set(data, forKey: defaultsKey)
     }
 }
@@ -105,7 +122,9 @@ enum ExportEngine: String, CaseIterable {
         case .reference: return paths.exporter
         case .fast:
             guard let url = paths.fastExporter else {
-                throw EngineError(message: "Fast (GPU) export needs the spektrafilm command-line tool next to the app (or SPEKTRAFILM_F32_CLI). Export with Reference (CPU, 64-bit) instead, or rebuild the app with scripts/package_macos_app.sh.")
+                throw EngineError(
+                    message: "Fast (GPU) export needs the spektrafilm command-line tool next to the app (or SPEKTRAFILM_F32_CLI). Export with Reference (CPU, 64-bit) instead, or rebuild the app with scripts/package_macos_app.sh."
+                )
             }
             return url
         }
@@ -113,9 +132,14 @@ enum ExportEngine: String, CaseIterable {
 
     /// The exporter prints the backend it chose. A fast export without a GPU
     /// adapter falls back to the CPU (`Backend: CPU (rayon)`).
-    static func ranOnGPU(log: String) -> Bool { log.contains("Backend: wgpu") }
+    static func ranOnGPU(log: String) -> Bool {
+        log.contains("Backend: wgpu")
+    }
+
     /// Whether the helper's reported backend name is the wgpu GPU backend.
-    static func ranOnGPU(backend: String) -> Bool { backend.hasPrefix("wgpu") }
+    static func ranOnGPU(backend: String) -> Bool {
+        backend.hasPrefix("wgpu")
+    }
 
     /// The last choice, offered first next time. Fast until changed.
     static var selected: ExportEngine {
@@ -171,7 +195,9 @@ final class ScratchSpace: @unchecked Sendable {
         }
         sweep(root)
         guard rmdir(root.path) != 0, errno != ENOENT else { return }
-        throw EngineError(message: "Could not remove temporary data: \(String(cString: strerror(errno))). Close any other running copy of Negs and retry.")
+        throw EngineError(
+            message: "Could not remove temporary data: \(String(cString: strerror(errno))). Close any other running copy of Negs and retry."
+        )
     }
 
     /// Deletes the folder. The engine calls this when it stops.
@@ -229,7 +255,9 @@ enum ExportTiming {
         defaults.set(Array(samples.suffix(sampleLimit)), forKey: sampleKey)
     }
 
-    static func noteCPUFallback() { defaults.set(true, forKey: fastCPUFallbackKey) }
+    static func noteCPUFallback() {
+        defaults.set(true, forKey: fastCPUFallbackKey)
+    }
 
     static func clock(_ seconds: TimeInterval) -> String {
         let value = max(0, Int(seconds.rounded()))
@@ -265,8 +293,12 @@ struct ExportRecord: Codable {
             guard let data = try? Data(contentsOf: job.appendingPathComponent(fileName)),
                   let record = try? JSONDecoder().decode(ExportRecord.self, from: data) else { continue }
             // Check the executable so a reused process ID is never killed.
-            if let pid = record.pid, executablePath(of: pid) == record.exporter { kill(pid, SIGKILL) }
-            if URL(fileURLWithPath: record.staging).lastPathComponent.hasPrefix(".negs-") { unlink(record.staging) }
+            if let pid = record.pid, executablePath(of: pid) == record.exporter {
+                kill(pid, SIGKILL)
+            }
+            if URL(fileURLWithPath: record.staging).lastPathComponent.hasPrefix(".negs-") {
+                unlink(record.staging)
+            }
         }
     }
 
@@ -285,20 +317,29 @@ struct ExportRecord: Codable {
 
 /// A serial worker owns the pipe protocol. No pipe reads or image work on the UI thread.
 final class EngineClient: @unchecked Sendable {
-    /// A cancelled queued request should not make the helper develop a frame
-    /// nobody can show. An in-flight request still drains its reply so the
-    /// next request remains in sequence.
+    /// EngineClient owns request cancellation: queued work is skipped, while
+    /// an in-flight native request drains its reply to preserve protocol order
+    /// and then discards the cancelled Swift result.
     private final class RequestCancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
-        func cancel() { lock.withLock { cancelled = true } }
+        func cancel() {
+            lock.withLock { cancelled = true }
+        }
+
         func check() throws {
-            if lock.withLock({ cancelled }) { throw CancellationError() }
+            if lock.withLock({ cancelled }) {
+                throw CancellationError()
+            }
         }
     }
+
     let paths: EnginePaths
     let scratch: ScratchSpace
-    var directory: URL { scratch.directory }
+    var directory: URL {
+        scratch.directory
+    }
+
     private let queue = DispatchQueue(label: "dev.negs.engine", qos: .userInitiated)
     private let lock = NSLock()
     private var process: Process?
@@ -353,13 +394,15 @@ final class EngineClient: @unchecked Sendable {
     }
 
     #if DEBUG
-    /// Kills the helper and waits until it's gone; the next request starts another.
-    func killHelperForTesting() {
-        lock.lock(); let child = process; lock.unlock()
-        guard let child, child.isRunning else { return }
-        kill(child.processIdentifier, SIGKILL)
-        while child.isRunning { usleep(1000) }
-    }
+        /// Kills the helper and waits until it's gone; the next request starts another.
+        func killHelperForTesting() {
+            lock.lock(); let child = process; lock.unlock()
+            guard let child, child.isRunning else { return }
+            kill(child.processIdentifier, SIGKILL)
+            while child.isRunning {
+                usleep(1000)
+            }
+        }
     #endif
 
     private func exchange(_ command: [String: JSONValue]) throws -> (Int, JSONValue, Int) {
@@ -375,7 +418,8 @@ final class EngineClient: @unchecked Sendable {
             while newline == nil {
                 let scanStart = pending.endIndex
                 let bytes = output!.availableData
-                guard !bytes.isEmpty else { throw EngineError(message: "The image engine stopped unexpectedly. Open the image again to retry.") }
+                guard !bytes.isEmpty
+                else { throw EngineError(message: "The image engine stopped unexpectedly. Open the image again to retry.") }
                 pending.append(bytes)
                 guard pending.count <= maximumReplyBytes else {
                     if let process, process.isRunning {
@@ -392,10 +436,14 @@ final class EngineClient: @unchecked Sendable {
             let line = Data(pending[..<lineEnd]); pending.removeSubrange(...lineEnd)
             let reply = try JSONDecoder().decode(JSONValue.self, from: line)
             guard reply["id"].double == Double(id) else { throw EngineError(message: "Image engine response is out of sequence.") }
-            if !reply["error"].string.isEmpty { throw EngineError(message: reply["error"].string) }
+            if !reply["error"].string.isEmpty {
+                throw EngineError(message: reply["error"].string)
+            }
             return (id, reply["result"], launch)
         } catch {
-            if process?.isRunning != true { closeHandles() }
+            if process?.isRunning != true {
+                closeHandles()
+            }
             throw error
         }
     }
@@ -403,7 +451,9 @@ final class EngineClient: @unchecked Sendable {
     private func startIfNeeded() throws {
         lock.lock(); defer { lock.unlock() }
         guard !stopped else { throw CancellationError() }
-        if process?.isRunning == true { return }
+        if process?.isRunning == true {
+            return
+        }
         closeHandles()
         let child = Process(), stdin = Pipe(), stdout = Pipe()
         let logURL = directory.appendingPathComponent("engine.log")
@@ -412,7 +462,9 @@ final class EngineClient: @unchecked Sendable {
         child.executableURL = paths.helper
         child.arguments = ["--data-dir", paths.data.path]
         child.standardInput = stdin; child.standardOutput = stdout; child.standardError = log
-        if let quality { child.qualityOfService = quality }
+        if let quality {
+            child.qualityOfService = quality
+        }
         try child.run()
         launches += 1
         process = child; input = stdin.fileHandleForWriting; output = stdout.fileHandleForReading
@@ -425,7 +477,9 @@ final class EngineClient: @unchecked Sendable {
 
     func stop() {
         lock.lock(); stopped = true
-        if let child = process, child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        if let child = process, child.isRunning {
+            kill(child.processIdentifier, SIGKILL)
+        }
         lock.unlock()
         queue.sync {
             // Its stdout ends when the helper exits. Process.waitUntilExit would
@@ -441,7 +495,6 @@ final class EngineClient: @unchecked Sendable {
 /// destination untouched; a successful render is committed with an atomic rename.
 @MainActor final class ExportJob {
     private var process: Process?
-    private var retouchWorker: RapidRetouchWorker?
     private var cancelled = false
     private var temporaryFiles: [URL] = []
 
@@ -450,41 +503,63 @@ final class EngineClient: @unchecked Sendable {
     /// encoding with `save`, with `engine`. A `rating` is embedded as
     /// `xmp:Rating` afterwards, leaving the pixels as the exporter wrote them.
     @discardableResult
-    func run(paths: EnginePaths, scratch: ScratchSpace, source: URL, destination: URL, state: EditState, crop: CropSettings? = nil, border: BorderSettings?, size: ExportSize = .full, save: SaveSettings = SaveSettings(), engine: ExportEngine = .reference, rating: Int? = nil) async throws -> ExportOutcome {
+    func run(
+        paths: EnginePaths,
+        scratch: ScratchSpace,
+        source: URL,
+        destination: URL,
+        state: EditState,
+        crop: CropSettings? = nil,
+        border: BorderSettings?,
+        size: ExportSize = .full,
+        save: SaveSettings = SaveSettings(),
+        engine: ExportEngine = .reference,
+        rating: Int? = nil
+    ) async throws -> ExportOutcome {
         let fm = FileManager.default
         let executable = try engine.executable(in: paths)
         let work = scratch.directory.appendingPathComponent("export-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
-        let staging = destination.deletingLastPathComponent().appendingPathComponent(".negs-\(UUID().uuidString).\(destination.pathExtension)")
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent(".negs-\(UUID().uuidString).\(destination.pathExtension)")
         temporaryFiles = [work, staging]
         var record = ExportRecord(staging: staging.path, exporter: ExportRecord.resolvedPath(executable))
         try record.write(to: work)
-        defer { try? fm.removeItem(at: work); try? fm.removeItem(at: staging); process = nil; retouchWorker = nil; temporaryFiles = [] }
-        let retouch = state.params[RapidRetouchSettings.enabledPath].bool
-        var engineParams = state.params
-        if case .object(var values) = engineParams {
-            values.removeValue(forKey: "portrait_retouch")
-            engineParams = .object(values)
-        }
+        defer { try? fm.removeItem(at: work); try? fm.removeItem(at: staging); process = nil; temporaryFiles = [] }
         let params = work.appendingPathComponent("params.json")
-        try JSONEncoder().encode(engineParams).write(to: params)
-        let developed = work.appendingPathComponent("developed.tiff")
-        let engineOutput = retouch ? developed : staging
+        try JSONEncoder().encode(state.params).write(to: params)
         let logURL = work.appendingPathComponent("export.log")
         fm.createFile(atPath: logURL.path, contents: nil)
         let log = try FileHandle(forWritingTo: logURL)
         defer { try? log.close() }
         let child = Process()
         child.executableURL = executable
-        child.arguments = ["process", source.path, "-o", engineOutput.path, "--film", state.film, "--paper", state.paper, "--params", params.path, "--data-dir", paths.data.path]
-        if state.params["io.scan_film"].bool { child.arguments!.append("--scan-film") }
+        child.arguments = [
+            "process",
+            source.path,
+            "-o",
+            staging.path,
+            "--film",
+            state.film,
+            "--paper",
+            state.paper,
+            "--params",
+            params.path,
+            "--data-dir",
+            paths.data.path,
+        ]
+        if state.params["io.scan_film"].bool {
+            child.arguments!.append("--scan-film")
+        }
         if let crop {
             let r = crop.rect
             child.arguments! += ["--crop", [r.minX, r.minY, r.width, r.height, crop.angle].map { "\(Double($0))" }.joined(separator: ",")]
         }
-        if let border { child.arguments! += border.arguments }
+        if let border {
+            child.arguments! += border.arguments
+        }
         child.arguments! += size.arguments
-        child.arguments! += retouch ? ["--bit-depth", "16", "--color-space", save.spaceName] : save.arguments
+        child.arguments! += save.arguments
         var environment = ProcessInfo.processInfo.environment
         environment["SPEKTRAFILM_BACKEND"] = engine.backend; child.environment = environment
         child.standardOutput = log; child.standardError = log
@@ -496,53 +571,31 @@ final class EngineClient: @unchecked Sendable {
                 record.pid = child.processIdentifier; try? record.write(to: work)
             } catch { child.terminationHandler = nil; continuation.resume(throwing: error) }
         }
-        if cancelled { throw CancellationError() }
+        if cancelled {
+            throw CancellationError()
+        }
         let diagnostic = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
         guard status == 0 else {
             let hint = engine == .fast ? " If the GPU ran out of memory, export with Reference (CPU, 64-bit) instead." : ""
-            throw EngineError(message: "Export failed.\(hint)\n\(diagnostic.isEmpty ? "Unknown exporter error" : String(diagnostic.suffix(4000)))")
+            throw EngineError(
+                message: "Export failed.\(hint)\n\(diagnostic.isEmpty ? "Unknown exporter error" : String(diagnostic.suffix(4000)))"
+            )
         }
-        if retouch {
-            guard let workerPaths = RapidRetouchWorkerPaths.installed() else {
-                throw EngineError(message: "Install the optional RapidRetouch runtime before exporting portrait retouch edits.")
-            }
-            let worker = RapidRetouchWorker(paths: workerPaths)
-            retouchWorker = worker
-            defer { worker.stop() }
-            _ = try await worker.request(method: "open", params: ["path": .string(developed.path)])
-            let retouchSession = state.params["portrait_retouch.session"].object ?? [:]
-            _ = try await worker.request(method: "restore_session", params: ["state": .object(retouchSession)])
-            let look = RapidRetouchSettings.activeLook(in: state.params)
-            let isPNG = destination.pathExtension.lowercased() == "png"
-            let retouchedPath = isPNG ? work.appendingPathComponent("retouched.tiff") : staging
-            var exportParams = look
-            exportParams["path"] = .string(retouchedPath.path)
-            exportParams["bit_depth"] = .number(Double(isPNG ? 16 : (save.bitDepth ?? (destination.pathExtension.lowercased() == "jpeg" || destination.pathExtension.lowercased() == "jpg" ? 8 : 16))))
-            exportParams["jpeg_quality"] = .number(Double(save.jpegQuality))
-            _ = try await worker.request(method: "export", params: exportParams)
-            if isPNG { try Self.convertRetouchedTIFF(retouchedPath, toPNG: staging) }
+        if let rating {
+            try await ExportRating.embedOffMain(rating, in: staging)
         }
-        if let rating { try await ExportRating.embedOffMain(rating, in: staging) }
-        if cancelled { throw CancellationError() }
-        guard rename(staging.path, destination.path) == 0 else { throw EngineError(message: "Could not move the completed export to \(destination.path): \(String(cString: strerror(errno)))") }
+        if cancelled {
+            throw CancellationError()
+        }
+        guard rename(staging.path, destination.path) == 0
+        else {
+            throw EngineError(message: "Could not move the completed export to \(destination.path): \(String(cString: strerror(errno)))")
+        }
         return ExportOutcome(fellBackToCPU: engine == .fast && !ExportEngine.ranOnGPU(log: diagnostic))
-    }
-
-    private static func convertRetouchedTIFF(_ source: URL, toPNG destination: URL) throws {
-        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
-              let imageDestination = CGImageDestinationCreateWithURL(destination as CFURL, UTType.png.identifier as CFString, 1, nil)
-        else { throw EngineError(message: "Could not encode the retouched image as PNG.") }
-        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) ?? [:] as CFDictionary
-        CGImageDestinationAddImage(imageDestination, image, properties)
-        guard CGImageDestinationFinalize(imageDestination) else {
-            throw EngineError(message: "Could not finish writing the retouched PNG.")
-        }
     }
 
     func cancel() {
         cancelled = true
-        retouchWorker?.cancelActiveRequest()
         // No waitUntilExit: it spins the run loop and can hang the main thread.
         // run() removes the files again once the termination handler fires.
         if let process, process.isRunning {

@@ -47,8 +47,12 @@ private struct SheetSentence: View {
             if filter.active {
                 Text("Showing \(model.shownPhotos.count) of \(total) · ")
                 ForEach(Array(SheetWords.words(for: filter).enumerated()), id: \.offset) { index, part in
-                    if index > 0 { Text(", ") }
-                    if !part.lead.isEmpty { Text(part.lead) }
+                    if index > 0 {
+                        Text(", ")
+                    }
+                    if !part.lead.isEmpty {
+                        Text(part.lead)
+                    }
                     FilterWord(model: model, word: part.word, on: true)
                 }
                 Button { model.library.filter = FolderLibraryFilter() } label: { ClearMark() }
@@ -78,7 +82,9 @@ enum SheetWords {
         let word: String
     }
 
-    static func photographs(_ count: Int) -> String { count == 1 ? "1 photograph" : "\(count) photographs" }
+    static func photographs(_ count: Int) -> String {
+        count == 1 ? "1 photograph" : "\(count) photographs"
+    }
 
     /// What the filter lets through, as the sentence says it.
     static func words(for filter: FolderLibraryFilter) -> [Part] {
@@ -86,18 +92,24 @@ enum SheetWords {
         switch filter.rating {
         case .any: break
         case .atLeast(5): parts.append(Part(lead: "rated ", word: "★★★★★"))
-        case .atLeast(let stars): parts.append(Part(lead: "rated ", word: String(repeating: "★", count: stars) + " or more"))
+        case let .atLeast(stars): parts.append(Part(lead: "rated ", word: String(repeating: "★", count: stars) + " or more"))
         case .unrated: parts.append(Part(lead: "", word: "unrated"))
         }
         let flags = FilterMenu.flagChoices.filter { filter.flags.contains($0.flag) }.map { $0.title.lowercased() }
-        if !flags.isEmpty { parts.append(Part(lead: "", word: flags.joined(separator: " or "))) }
-        if filter.editedOnly { parts.append(Part(lead: "", word: "edited")) }
+        if !flags.isEmpty {
+            parts.append(Part(lead: "", word: flags.joined(separator: " or ")))
+        }
+        if filter.editedOnly {
+            parts.append(Part(lead: "", word: "edited"))
+        }
         return parts
     }
 
     /// The foot's count: "12 photographs · 1 selected", or "4 of 12 photographs".
     static func count(shown: Int, total: Int, selected: Int, filtered: Bool) -> String {
-        if filtered { return "\(shown) of \(photographs(total))" }
+        if filtered {
+            return "\(shown) of \(photographs(total))"
+        }
         return selected > 0 ? "\(photographs(total)) · \(selected) selected" : photographs(total)
     }
 }
@@ -150,9 +162,15 @@ private struct ClearMark: View {
 /// Edited Only and Clear Filter (⌥⌘L).
 @MainActor final class FilterMenu: NSObject {
     private let model: EditorModel
-    init(model: EditorModel) { self.model = model }
+    init(model: EditorModel) {
+        self.model = model
+    }
 
-    nonisolated static let flagChoices: [(flag: FolderLibraryFilter.Flag, title: String)] = [(.pick, "Picks"), (.unflagged, "Unflagged"), (.reject, "Rejected")]
+    nonisolated static let flagChoices: [(flag: FolderLibraryFilter.Flag, title: String)] = [
+        (.pick, "Picks"),
+        (.unflagged, "Unflagged"),
+        (.reject, "Rejected"),
+    ]
 
     /// Opens it under `view` and returns once it closes.
     func popUp(below view: NSView?) {
@@ -173,8 +191,13 @@ private struct ClearMark: View {
         }
         menu.addItem(.sectionHeader(title: "Rating"))
         add("Any Rating", #selector(rating(_:)), on: filter.rating == .any, tag: -1)
-        for stars in 1...5 {
-            add(stars == 5 ? "★★★★★" : "≥ " + String(repeating: "★", count: stars), #selector(rating(_:)), on: filter.rating == .atLeast(stars), tag: stars)
+        for stars in 1 ... 5 {
+            add(
+                stars == 5 ? "★★★★★" : "≥ " + String(repeating: "★", count: stars),
+                #selector(rating(_:)),
+                on: filter.rating == .atLeast(stars),
+                tag: stars
+            )
         }
         add("Unrated Only", #selector(rating(_:)), on: filter.rating == .unrated, tag: 0)
         menu.addItem(.separator())
@@ -192,23 +215,29 @@ private struct ClearMark: View {
     @objc private func rating(_ item: NSMenuItem) {
         model.library.filter.rating = switch item.tag { case -1: .any; case 0: .unrated; default: .atLeast(item.tag) }
     }
+
     @objc private func flag(_ item: NSMenuItem) {
         let flag = Self.flagChoices[item.tag].flag
-        if model.library.filter.flags.contains(flag) { model.library.filter.flags.remove(flag) } else { model.library.filter.flags.insert(flag) }
+        if model.library.filter.flags.contains(flag) {
+            model.library.filter.flags.remove(flag)
+        } else {
+            model.library.filter.flags.insert(flag)
+        }
     }
-    @objc private func edited() { model.library.filter.editedOnly.toggle() }
-    @objc private func clear() { model.library.filter = FolderLibraryFilter() }
+
+    @objc private func edited() {
+        model.library.filter.editedOnly.toggle()
+    }
+
+    @objc private func clear() {
+        model.library.filter = FolderLibraryFilter()
+    }
 }
 
 // MARK: The grid
 
 private struct SheetGrid: View {
     let model: EditorModel
-    /// The rubber band, in the grid's coordinates, and the selection it adds to.
-    @State private var band: CGRect?
-    @State private var bandBase: Set<URL> = []
-    @State private var scroller = SheetScroller()
-    @FocusState private var focused: Bool
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -219,31 +248,66 @@ private struct SheetGrid: View {
         // Landscape pictures are about 1.5 × the row height across.
         let size = PhotoThumbnails.Size.grid(points: target * 1.5, scale: displayScale)
         GeometryReader { geometry in
-            let layout = SheetLayout(ratios: shown.map { ratios[$0.url] ?? PhotoAspects.fallback }, width: geometry.size.width, target: target)
-            grid(layout: layout, shown: shown, size: size, viewport: geometry.size)
+            let layout = SheetLayout(
+                ratios: shown.map { ratios[$0.url] ?? PhotoAspects.fallback },
+                width: geometry.size.width,
+                target: target
+            )
+            SheetGridContent(
+                model: model,
+                layout: layout,
+                shown: shown,
+                size: size,
+                viewport: geometry.size
+            )
         }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { focused = true }
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
-            guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
-            let extending = press.modifiers.contains(.shift)
-            switch press.key {
-            case .leftArrow: model.move(by: -1, extending: extending)
-            case .rightArrow: model.move(by: 1, extending: extending)
-            case .upArrow: model.moveRow(by: -1, extending: extending)
-            default: model.moveRow(by: 1, extending: extending)
+    }
+}
+
+/// Reads scroll position in a child view so its 100 pt updates do not rebuild
+/// the full-catalog `SheetLayout` in `SheetGrid`.
+private struct SheetGridContent: View {
+    let model: EditorModel
+    let layout: SheetLayout
+    let shown: [PhotoFile]
+    let size: PhotoThumbnails.Size
+    let viewport: CGSize
+    /// The rubber band, in the grid's coordinates, and the selection it adds to.
+    @State private var band: CGRect?
+    @State private var bandBase: Set<URL> = []
+    @State private var scroller = SheetScroller()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let library = model.library
+        grid(layout: layout, shown: shown, size: size, viewport: viewport)
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onAppear { focused = true }
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+                let extending = press.modifiers.contains(.shift)
+                switch press.key {
+                case .leftArrow: model.move(by: -1, extending: extending)
+                case .rightArrow: model.move(by: 1, extending: extending)
+                case .upArrow: model.moveRow(by: -1, extending: extending)
+                default: model.moveRow(by: 1, extending: extending)
+                }
+                return .handled
             }
-            return .handled
-        }
-        .overlay {
-            if library.loading || library.filtering { ProgressView() }
-            else if library.failed { SheetNote(text: "This folder couldn’t be read.") }
-            else if library.files.isEmpty { SheetNote(text: "No supported photographs in this folder.") }
-            else if shown.isEmpty { SheetNote(text: "No photographs match the filter.") }
-        }
-        .accessibilityLabel("Photographs")
+            .overlay {
+                if library.loading || library.filtering {
+                    ProgressView()
+                } else if library.failed {
+                    SheetNote(text: "This folder couldn’t be read.")
+                } else if library.files.isEmpty {
+                    SheetNote(text: "No supported photographs in this folder.")
+                } else if shown.isEmpty {
+                    SheetNote(text: "No photographs match the filter.")
+                }
+            }
+            .accessibilityLabel("Photographs")
     }
 
     /// Cells are built this far above and below the grid's view.
@@ -269,7 +333,9 @@ private struct SheetGrid: View {
                     .gesture(bandGesture(layout, shown))
                     .onTapGesture {
                         focused = true
-                        if NSEvent.modifierFlags.isDisjoint(with: [.command, .shift]) { model.deselectAll() }
+                        if NSEvent.modifierFlags.isDisjoint(with: [.command, .shift]) {
+                            model.deselectAll()
+                        }
                     }
                 ForEach(cells, id: \.file.url) { cell in
                     self.cell(cell.file, frame: layout.frames[cell.index], size: size)
@@ -304,7 +370,9 @@ private struct SheetGrid: View {
             scroller.layout = layout
             scroller.magnify = { phase, magnification, point in magnify(phase, magnification, at: point) }
             // Opens on the current photograph.
-            if let currentRow { scroller.centre(layout.rows[currentRow], in: layout, viewport: viewport.height) }
+            if let currentRow {
+                scroller.centre(layout.rows[currentRow], in: layout, viewport: viewport.height)
+            }
         }
         .onChange(of: layout) { old, layout in
             model.gridLayout = layout
@@ -320,7 +388,9 @@ private struct SheetGrid: View {
             }
         }
         .onChange(of: model.library.filtering) { _, filtering in
-            if !filtering, let currentRow { scroller.centre(layout.rows[currentRow], in: layout, viewport: viewport.height) }
+            if !filtering, let currentRow {
+                scroller.centre(layout.rows[currentRow], in: layout, viewport: viewport.height)
+            }
         }
     }
 
@@ -331,7 +401,8 @@ private struct SheetGrid: View {
                          waiting: model.sheetWaiting.contains(url),
                          selected: SheetLayout.drawnSelected(url, selection: selection),
                          current: url == selection.current, summary: library.summary(for: url),
-                         readOnly: library.readOnly, edited: model.editedThumbnail(for: url)) { visible in
+                         readOnly: library.readOnly, edited: model.editedThumbnail(for: url))
+        { visible in
             model.thumbnailShown(file, visible)
         } loaded: { image in
             model.aspects.note(url, image: image)
@@ -377,8 +448,12 @@ private struct SheetGrid: View {
             scroller.endPinch()
             return true
         }
-        if phase.contains(.began) || !scroller.pinching { scroller.beginPinch(at: point, size: model.gridCellSize) }
-        if let size = scroller.pinch(by: magnification), size != model.gridCellSize { model.gridCellSize = size }
+        if phase.contains(.began) || !scroller.pinching {
+            scroller.beginPinch(at: point, size: model.gridCellSize)
+        }
+        if let size = scroller.pinch(by: magnification), size != model.gridCellSize {
+            model.gridCellSize = size
+        }
         return true
     }
 
@@ -392,7 +467,8 @@ private struct SheetGrid: View {
                     bandBase = NSEvent.modifierFlags.isDisjoint(with: [.command, .shift]) ? [] : model.selection.selected
                 }
                 let rect = CGRect(x: min(value.startLocation.x, value.location.x), y: min(value.startLocation.y, value.location.y),
-                                  width: abs(value.location.x - value.startLocation.x), height: abs(value.location.y - value.startLocation.y))
+                                  width: abs(value.location.x - value.startLocation.x),
+                                  height: abs(value.location.y - value.startLocation.y))
                 band = rect
                 model.band(layout.indices(in: rect).filter { shown.indices.contains($0) }.map { shown[$0].url }, adding: bandBase)
             }
@@ -415,8 +491,11 @@ extension SheetLayout {
     /// The photograph at `point`, or else the nearest one: in the row
     /// nearest it, the one nearest across. Nil without photographs.
     func nearest(to point: CGPoint) -> Int? {
-        func distance(_ low: CGFloat, _ high: CGFloat, _ value: CGFloat) -> CGFloat { max(low - value, value - high, 0) }
-        guard let row = rows.min(by: { distance($0.y, $0.y + $0.height, point.y) < distance($1.y, $1.y + $1.height, point.y) }) else { return nil }
+        func distance(_ low: CGFloat, _ high: CGFloat, _ value: CGFloat) -> CGFloat {
+            max(low - value, value - high, 0)
+        }
+        guard let row = rows.min(by: { distance($0.y, $0.y + $0.height, point.y) < distance($1.y, $1.y + $1.height, point.y) })
+        else { return nil }
         return row.range.min { distance(frames[$0].minX, frames[$0].maxX, point.x) < distance(frames[$1].minX, frames[$1].maxX, point.x) }
     }
 }
@@ -455,7 +534,9 @@ extension SheetLayout {
         return true
     }
 
-    var pinching: Bool { pinch != nil }
+    var pinching: Bool {
+        pinch != nil
+    }
 
     /// Scrolls so `row` is in the middle of a view `viewport` high, as far
     /// as the grid's ends let it; before the grid is on screen, once it is.
@@ -471,7 +552,9 @@ extension SheetLayout {
     /// middle, rather than the rows sliding under the view.
     func layoutChanged(from old: SheetLayout, to new: SheetLayout, holding current: Int?) {
         layout = new
-        if pinching { return keepAnchor() }
+        if pinching {
+            return keepAnchor()
+        }
         guard old.frames.count == new.frames.count, let view else { return }
         let visible = view.visibleRect
         guard visible.height > 0 else { return }
@@ -541,14 +624,14 @@ extension SheetLayout {
 private struct SheetScrollHook: NSViewRepresentable {
     let scroller: SheetScroller
 
-    func makeNSView(context: Context) -> SheetScrollView {
+    func makeNSView(context _: Context) -> SheetScrollView {
         let view = SheetScrollView()
         view.scroller = scroller
         scroller.view = view
         return view
     }
 
-    func updateNSView(_ view: SheetScrollView, context: Context) {
+    func updateNSView(_ view: SheetScrollView, context _: Context) {
         view.scroller = scroller
         scroller.view = view
     }
@@ -558,20 +641,29 @@ private final class SheetScrollView: NSView {
     weak var scroller: SheetScroller?
     private var monitor: Any?
 
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
 
     override func setFrameSize(_ size: NSSize) {
         let changed = size != frame.size
         super.setFrameSize(size)
-        if changed { scroller?.keepAnchor() }
+        if changed {
+            scroller?.keepAnchor()
+        }
     }
 
-    // A pinch goes to the view under it, and SwiftUI's keep it, so it's
-    // heard on its way into the window instead.
+    /// A pinch goes to the view under it, and SwiftUI's keep it, so it's
+    /// heard on its way into the window instead.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        if let monitor {
+            NSEvent.removeMonitor(monitor); self.monitor = nil
+        }
         scroller?.watch.attach(window == nil ? nil : enclosingScrollView)
         guard window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
@@ -582,16 +674,23 @@ private final class SheetScrollView: NSView {
     /// True if the pinch was over the grid and it took it.
     private func pinched(_ event: NSEvent) -> Bool {
         guard event.window === window, let scroll = enclosingScrollView,
-              scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)), let magnify = scroller?.magnify else { return false }
+              scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)),
+              let magnify = scroller?.magnify else { return false }
         return magnify(event.phase, event.magnification, convert(event.locationInWindow, from: nil))
     }
 
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
 }
 
 private struct SheetNote: View {
     let text: String
-    var body: some View { Text(text).font(Theme.ui(14).italic()).foregroundStyle(Theme.dim) }
+    var body: some View {
+        Text(text).font(Theme.ui(14).italic()).foregroundStyle(Theme.dim)
+    }
 }
 
 /// One thumbnail: the picture filling its cell and the marks. A pick's box,
@@ -657,7 +756,9 @@ private struct SheetCell: View {
             } onCancel: { request.cancel() }
             guard !Task.isCancelled else { return }
             // A new size keeps the last one shown until it arrives.
-            if let result { image = result; loaded(result) }
+            if let result {
+                image = result; loaded(result)
+            }
         }
     }
 }

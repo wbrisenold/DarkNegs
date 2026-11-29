@@ -1,7 +1,7 @@
 import Foundation
+@testable import NegsApp
 import Observation
 import XCTest
-@testable import NegsApp
 
 /// Persistent Media Pool behavior, isolated from the user's catalog.
 @MainActor final class PhotoLibraryWorkflowTests: XCTestCase {
@@ -42,7 +42,7 @@ import XCTest
         let catalog = Catalog(folders: [LibraryFolder(id: folderID, path: source.path)], photos: records,
                               albums: [LibraryAlbum(id: binID, name: "Review")],
                               smartCollections: [SmartLibraryCollection(id: UUID(), name: "Picked", filter: .picked)],
-                              projects: [LibraryProject(id: projectID, name: "Client", photoPaths: Set(records.map { $0.file.url.path }))])
+                              projects: [LibraryProject(id: projectID, name: "Client", photoPaths: Set(records.map(\.file.url.path)))])
         let store = root.appendingPathComponent("catalog.json")
         try JSONEncoder().encode(catalog).write(to: store)
         let library = PhotoLibrary(storeURL: store)
@@ -211,7 +211,8 @@ import XCTest
         let library = fixture.library
         await library.importFolders([fixture.root.appendingPathComponent("another-offline-folder")])
         try await library.flushPersistence()
-        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.root.appendingPathComponent("catalog.json"))) as? [String: Any]
+        let object = try JSONSerialization
+            .jsonObject(with: Data(contentsOf: fixture.root.appendingPathComponent("catalog.json"))) as? [String: Any]
         XCTAssertEqual((object?["folders"] as? [[String: Any]])?.count, 2)
         XCTAssertNotNil(library.error)
     }

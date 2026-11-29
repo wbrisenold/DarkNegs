@@ -270,7 +270,7 @@ pub fn compute_reflectance_tc_lut(
             raw_neutral[c] += lit * sensitivity[wl][c];
         }
     }
-    for px in data.chunks_exact_mut(3) {
+    for px in data.as_chunks_mut::<3>().0 {
         for c in 0..3 {
             px[c] /= raw_neutral[c];
         }
@@ -437,12 +437,12 @@ fn eval_erf4_bandpass(params: &[f64]) -> Vec<[f64; 3]> {
     let sigma_ir = params[3];
 
     let mut window = vec![[0.0f64; 3]; N_WAVELENGTHS];
-    for i in 0..N_WAVELENGTHS {
+    for (i, value) in window.iter_mut().enumerate() {
         let wl = spectral::WAVELENGTH_MIN as f64 + (i as f64) * spectral::WAVELENGTH_STEP as f64;
         let edge_uv = 0.5 * (1.0 + erf((wl - c_uv) / (sigma_uv * sqrt2)));
         let edge_ir = 0.5 * (1.0 - erf((wl - c_ir) / (sigma_ir * sqrt2)));
         let w = edge_uv * edge_ir;
-        window[i] = [w, w, w];
+        *value = [w, w, w];
     }
     window
 }
@@ -469,12 +469,11 @@ mod tests {
             let line = line.split('#').next().unwrap_or("").trim();
             if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 current = name.trim().to_string();
-            } else if current == section {
-                if let Some((k, v)) = line.split_once('=') {
-                    if k.trim() == key {
-                        return Some(v.trim().trim_matches('"').to_string());
-                    }
-                }
+            } else if current == section
+                && let Some((k, v)) = line.split_once('=')
+                && k.trim() == key
+            {
+                return Some(v.trim().trim_matches('"').to_string());
             }
         }
         None

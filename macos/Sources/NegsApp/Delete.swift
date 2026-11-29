@@ -19,7 +19,8 @@ struct PhotoTrash: Sendable {
             try FileManager.default.trashItem(at: file, resultingItemURL: &landed)
             return landed as URL? ?? file
         },
-        remove: { try FileManager.default.removeItem(at: $0) })
+        remove: { try FileManager.default.removeItem(at: $0) }
+    )
 }
 
 /// What a delete does. Photographs go to the Trash with their sidecars, and
@@ -33,7 +34,9 @@ struct DeletePlan: Equatable, Sendable {
     /// Duplicates that go with their photographs without being chosen.
     private(set) var following = 0
 
-    var isEmpty: Bool { items.isEmpty }
+    var isEmpty: Bool {
+        items.isEmpty
+    }
 
     /// `duplicates` gives a photograph's duplicates by variant id.
     init(_ chosen: [URL], duplicates ids: (URL) -> [String] = { _ in [] }) {
@@ -69,7 +72,9 @@ struct DeletePlan: Equatable, Sendable {
     /// The alert before it. A single photograph is named rather than counted.
     func question(name: (URL) -> String, permanent: Bool) -> Question {
         let photos = files.count, copies = duplicates.count
-        func count(_ n: Int, _ noun: String) -> String { n == 1 ? "1 \(noun)" : "\(n) \(noun)s" }
+        func count(_ n: Int, _ noun: String) -> String {
+            n == 1 ? "1 \(noun)" : "\(n) \(noun)s"
+        }
         let with = following == 0 ? "" : photos == 1
             ? (following == 1 ? ", with its duplicate" : ", with its \(following) duplicates")
             : ", with \(count(following, "duplicate"))"
@@ -92,7 +97,8 @@ struct DeletePlan: Equatable, Sendable {
         }
         let back = photos == 1 && copies == 0 ? "You can put it back with Undo or from the Trash." : "You can put them back with Undo or from the Trash."
         return Question(message: "Move \(what) to the Trash\(andCopies)?",
-                        information: "\(filesGo.prefix(1).uppercased() + filesGo.dropFirst()) are moved to the Trash\(with). " + (copies == 0 ? "" : copiesGo + " ") + back,
+                        information: "\(filesGo.prefix(1).uppercased() + filesGo.dropFirst()) are moved to the Trash\(with). " +
+                            (copies == 0 ? "" : copiesGo + " ") + back,
                         button: copies == 0 ? "Move to Trash" : "Delete")
     }
 }

@@ -15,6 +15,15 @@ use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::{Scalar, from_f64};
 use spektrafilm_math::spectral::TcLut;
 
+struct GpuResidentRequest<'a> {
+    image: &'a ImageBuf,
+    image_key: Option<u64>,
+    film_cache: bool,
+    backend: &'a dyn ComputeBackend,
+    color_ref: &'a crate::color_reference::ColorReference,
+    autoexposure_ev: f64,
+}
+
 /// The range a display or an integer file holds: [0, 1] in linear light, or
 /// up to the encoder's own white, `srgb_encode(1)`, once sRGB-encoded (it
 /// rounds to 0.99999994 in f32). Clipping an encoded value to it gives
@@ -705,7 +714,8 @@ impl Pipeline {
     /// candidate factors:
     ///   * `factor_midgray`     = 1 / geomean(raw_midgray)
     ///   * `factor_midgray_comp`= 1 / geomean(raw_midgray_with_neg_EV)
-    /// and four flag combinations of
+    ///
+    /// It handles four flag combinations of
     /// `enlarger.normalize_print_exposure` × `enlarger.print_exposure_compensation`.
     ///
     /// With both flags ON (defaults) and no EV compensation,
@@ -935,7 +945,10 @@ impl Pipeline {
         print_stage_timing(stage_timings, "rescale", t);
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
-        let agx_output = render_look == crate::params::RenderLook::Agx;
+        let agx_output = matches!(
+            render_look,
+            crate::params::RenderLook::Agx | crate::params::RenderLook::DarktableAgx
+        );
         let referent_color_only = matches!(
             render_look,
             crate::params::RenderLook::ReferentColorOnly
@@ -1001,12 +1014,14 @@ impl Pipeline {
             let run =
                 |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
             match self.try_gpu_resident(
-                &image,
-                None,
-                self.film_cache.is_some(),
-                backend,
-                &color_ref,
-                autoexposure_ev,
+                GpuResidentRequest {
+                    image: &image,
+                    image_key: None,
+                    film_cache: self.film_cache.is_some(),
+                    backend,
+                    color_ref: &color_ref,
+                    autoexposure_ev,
+                },
                 run,
             ) {
                 Ok(Some(out)) => {
@@ -1096,7 +1111,15 @@ impl Pipeline {
             );
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         } else if agx_output {
-            crate::agx::apply(&mut result, &render_params.io.output_color_space);
+            if render_look == crate::params::RenderLook::DarktableAgx {
+                crate::darktable_agx::apply(
+                    &mut result,
+                    &render_params.io.output_color_space,
+                    render_params.io.darktable_agx_shadow_desaturation,
+                );
+            } else {
+                crate::agx::apply(&mut result, &render_params.io.output_color_space);
+            }
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         }
         Ok((result, backend.name()))
@@ -1121,10 +1144,14 @@ impl Pipeline {
         );
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
-        let agx_output = render_look == crate::params::RenderLook::Agx;
+        let agx_output = matches!(
+            render_look,
+            crate::params::RenderLook::Agx | crate::params::RenderLook::DarktableAgx
+        );
         if matches!(
             render_look,
             crate::params::RenderLook::Agx
+                | crate::params::RenderLook::DarktableAgx
                 | crate::params::RenderLook::ReferentOutput
                 | crate::params::RenderLook::ReferentOutputHncsTone
                 | crate::params::RenderLook::ReferentOutputHncsSmoothTone
@@ -1143,23 +1170,26 @@ impl Pipeline {
                 crate::params::RenderLook::ReferentOutput
                     | crate::params::RenderLook::ReferentOutputHncsTone
                     | crate::params::RenderLook::ReferentOutputHncsSmoothTone
-            ) {
-                if let Ok(lut) = crate::referent::load_cube(std::path::Path::new(
-                    &render_params.io.referent_logc3_path,
-                )) {
-                    crate::referent::apply_output_transform(
-                        &mut scan,
-                        &lut,
-                        &render_params.io.output_color_space,
-                    );
-                    stages::scanning::encode_output(
-                        &mut scan,
-                        &render_params.io.output_color_space,
-                    );
-                }
+            ) && let Ok(lut) = crate::referent::load_cube(std::path::Path::new(
+                &render_params.io.referent_logc3_path,
+            )) {
+                crate::referent::apply_output_transform(
+                    &mut scan,
+                    &lut,
+                    &render_params.io.output_color_space,
+                );
+                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
             }
-            if render_look == crate::params::RenderLook::Agx {
-                crate::agx::apply(&mut scan, &render_params.io.output_color_space);
+            if agx_output {
+                if render_look == crate::params::RenderLook::DarktableAgx {
+                    crate::darktable_agx::apply(
+                        &mut scan,
+                        &render_params.io.output_color_space,
+                        render_params.io.darktable_agx_shadow_desaturation,
+                    );
+                } else {
+                    crate::agx::apply(&mut scan, &render_params.io.output_color_space);
+                }
                 stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
             }
             if matches!(
@@ -1460,12 +1490,14 @@ impl Pipeline {
         );
         let autoexposure_ev = self.frame_autoexposure_ev(image);
         self.try_gpu_resident(
-            image,
-            image_key,
-            film_cache,
-            backend,
-            &color_ref,
-            autoexposure_ev,
+            GpuResidentRequest {
+                image,
+                image_key,
+                film_cache,
+                backend,
+                color_ref: &color_ref,
+                autoexposure_ev,
+            },
             run,
         )
         .ok()?
@@ -1487,14 +1519,17 @@ impl Pipeline {
     /// `finish_resident`.
     fn try_gpu_resident<T>(
         &self,
-        image: &ImageBuf,
-        image_key: Option<u64>,
-        film_cache: bool,
-        backend: &dyn ComputeBackend,
-        color_ref: &crate::color_reference::ColorReference,
-        autoexposure_ev: f64,
+        request: GpuResidentRequest<'_>,
         run: impl FnOnce(&spektrafilm_gpu::FilmChainParams<'_>) -> Option<T>,
     ) -> Result<Option<T>, String> {
+        let GpuResidentRequest {
+            image,
+            image_key,
+            film_cache,
+            backend,
+            color_ref,
+            autoexposure_ev,
+        } = request;
         // The front pass expects linear RGB. Decoded pixels aren't the
         // caller's, so they have no key.
         let decoded;
@@ -1849,13 +1884,13 @@ impl Pipeline {
             let mu = m.ln() - sigma2 / 2.0;
             // glare_rgb_offset = (XYZ→RGB) · illuminant_xyz / 100.
             let mut illu_xyz = [0.0f64; 3];
-            for i in 0..n_wl {
-                illu_xyz[0] += viewing_illu[i] * spektrafilm_math::spectral::CMF_X_F64[i];
-                illu_xyz[1] += viewing_illu[i] * spektrafilm_math::spectral::CMF_Y_F64[i];
-                illu_xyz[2] += viewing_illu[i] * spektrafilm_math::spectral::CMF_Z_F64[i];
+            for (i, &illumination) in viewing_illu.iter().take(n_wl).enumerate() {
+                illu_xyz[0] += illumination * spektrafilm_math::spectral::CMF_X_F64[i];
+                illu_xyz[1] += illumination * spektrafilm_math::spectral::CMF_Y_F64[i];
+                illu_xyz[2] += illumination * spektrafilm_math::spectral::CMF_Z_F64[i];
             }
-            for c in 0..3 {
-                illu_xyz[c] /= scan_norm;
+            for component in &mut illu_xyz {
+                *component /= scan_norm;
             }
             let mut offset_rgb = [0.0f32; 3];
             for i in 0..3 {
@@ -1902,9 +1937,9 @@ impl Pipeline {
         let hboost = &self.params.film_render.halation;
         let highlight_boost = if hboost.boost_ev != 0.0 {
             Some(spektrafilm_gpu::HighlightBoostGpuParams {
-                boost_ev: hboost.boost_ev as f32,
-                boost_range: hboost.boost_range as f32,
-                protect_ev: hboost.protect_ev as f32,
+                boost_ev: hboost.boost_ev,
+                boost_range: hboost.boost_range,
+                protect_ev: hboost.protect_ev,
             })
         } else {
             None

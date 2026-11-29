@@ -43,7 +43,9 @@ struct LibrarySummary: Equatable, Sendable {
 }
 
 extension PhotoSidecar {
-    var summary: LibrarySummary { variants.first.map(Self.summary(of:)) ?? LibrarySummary() }
+    var summary: LibrarySummary {
+        variants.first.map(Self.summary(of:)) ?? LibrarySummary()
+    }
 
     static func summary(of variant: Variant) -> LibrarySummary {
         LibrarySummary(rating: variant.rating, flag: variant.flag, edited: variant.edits != nil)
@@ -64,7 +66,8 @@ extension PhotoSidecar {
         guard let edits else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(JSONValue.object(["edits": edits, "defaultsVersion": .number(Double(defaultsVersion))])) else { return nil }
+        guard let data = try? encoder.encode(JSONValue.object(["edits": edits, "defaultsVersion": .number(Double(defaultsVersion))]))
+        else { return nil }
         return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -85,6 +88,7 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         case atLeast(Int)
         case unrated
     }
+
     enum Flag: String, Codable, CaseIterable, Sendable { case pick, unflagged, reject }
 
     var rating: Rating = .any
@@ -92,17 +96,25 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     var flags: Set<Flag> = []
     var editedOnly = false
 
-    var active: Bool { self != FolderLibraryFilter() }
+    var active: Bool {
+        self != FolderLibraryFilter()
+    }
 
     func includes(_ summary: LibrarySummary) -> Bool {
         switch rating {
         case .any: break
-        case .atLeast(let stars): if summary.rating < stars { return false }
-        case .unrated: if summary.rating != 0 { return false }
+        case let .atLeast(stars): if summary.rating < stars {
+                return false
+            }
+        case .unrated: if summary.rating != 0 {
+                return false
+            }
         }
         if !flags.isEmpty {
             let flag: Flag = switch summary.flag { case .pick: .pick; case .reject: .reject; case nil: .unflagged }
-            if !flags.contains(flag) { return false }
+            if !flags.contains(flag) {
+                return false
+            }
         }
         return !editedOnly || summary.edited
     }
@@ -110,12 +122,16 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     static let defaultsKey = "libraryFilter"
 
     static func load(_ defaults: UserDefaults = .standard) -> FolderLibraryFilter {
-        defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(FolderLibraryFilter.self, from: $0) } ?? FolderLibraryFilter()
+        defaults.data(forKey: defaultsKey)
+            .flatMap { try? JSONDecoder().decode(FolderLibraryFilter.self, from: $0) } ?? FolderLibraryFilter()
     }
 
     func save(_ defaults: UserDefaults = .standard) {
-        if active, let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
-        else { defaults.removeObject(forKey: Self.defaultsKey) }
+        if active, let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.defaultsKey)
+        } else {
+            defaults.removeObject(forKey: Self.defaultsKey)
+        }
     }
 }
 
@@ -140,7 +156,11 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     /// read-only share).
     private(set) var readOnly = false
     var filter: FolderLibraryFilter {
-        didSet { if filter != oldValue { filter.save(defaults); filterChanged?() } }
+        didSet {
+            if filter != oldValue {
+                filter.save(defaults); filterChanged?()
+            }
+        }
     }
 
     /// Where sidecars are read, pending writes included; nil with sidecars off.
@@ -151,6 +171,7 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
             refreshNow()
         }
     }
+
     /// Told of each photograph whose sidecar changed on disk since it was
     /// last read here.
     @ObservationIgnored var sidecarChanged: ((URL) -> Void)?
@@ -178,7 +199,9 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         filter = FolderLibraryFilter.load(defaults)
     }
 
-    func summary(for photo: URL) -> LibrarySummary { summaries[photo] ?? LibrarySummary() }
+    func summary(for photo: URL) -> LibrarySummary {
+        summaries[photo] ?? LibrarySummary()
+    }
 
     /// The photographs, each followed by its duplicates.
     var items: [PhotoFile] {
@@ -187,7 +210,9 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         items.reserveCapacity(files.count + duplicates.count)
         for file in files {
             items.append(file)
-            for (index, id) in (duplicates[file.url] ?? []).enumerated() { items.append(file.duplicate(id, number: index + 2)) }
+            for (index, id) in (duplicates[file.url] ?? []).enumerated() {
+                items.append(file.duplicate(id, number: index + 2))
+            }
         }
         return items
     }
@@ -205,40 +230,58 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         guard let store else { return }
         let read: [LibraryItemRead]
         do { read = try store.read(photo: photo)?.items(of: photo) ?? [LibraryItemRead(item: photo)] }
-        catch let problem as PhotoSidecar.Problem { read = [LibraryItemRead(item: photo, summary: LibrarySummary(problem: problem.message(for: photo)))] }
-        catch { read = [LibraryItemRead(item: photo, summary: LibrarySummary(problem: error.localizedDescription))] }
+        catch let problem as PhotoSidecar.Problem { read = [LibraryItemRead(
+            item: photo,
+            summary: LibrarySummary(problem: problem.message(for: photo))
+        )] } catch { read = [LibraryItemRead(item: photo, summary: LibrarySummary(problem: error.localizedDescription))] }
         var updated = summaries
         let before = looks
         apply(read, for: photo, to: &updated)
-        for item in read.map(\.item) { revisions[item, default: 0] += 1 }
-        if updated != summaries { summaries = updated }
-        if looks != before { looksChanged?() }
+        for item in read.map(\.item) {
+            revisions[item, default: 0] += 1
+        }
+        if updated != summaries {
+            summaries = updated
+        }
+        if looks != before {
+            looksChanged?()
+        }
     }
 
     /// Sets the summaries and duplicates of `photo` from its sidecar as read.
     private func apply(_ read: [LibraryItemRead], for photo: URL, to summaries: inout [URL: LibrarySummary]) {
-        let ids = read.compactMap { $0.item.variantID }
+        let ids = read.compactMap(\.item.variantID)
         for gone in duplicates[photo] ?? [] where !ids.contains(gone) {
             summaries[photo.variant(gone)] = nil
-            if looks[photo.variant(gone)] != nil { looks[photo.variant(gone)] = nil }
+            if looks[photo.variant(gone)] != nil {
+                looks[photo.variant(gone)] = nil
+            }
         }
-        if (duplicates[photo] ?? []) != ids { duplicates[photo] = ids.isEmpty ? nil : ids }
+        if (duplicates[photo] ?? []) != ids {
+            duplicates[photo] = ids.isEmpty ? nil : ids
+        }
         for read in read {
             summaries[read.item] = read.summary
-            if looks[read.item] != read.look { looks[read.item] = read.look }
+            if looks[read.item] != read.look {
+                looks[read.item] = read.look
+            }
         }
     }
 
     /// The app's own change, shown at once; the sidecar is written separately.
     func set(_ summary: LibrarySummary, for photo: URL) {
         revisions[photo, default: 0] += 1
-        if summaries[photo] != summary { summaries[photo] = summary }
+        if summaries[photo] != summary {
+            summaries[photo] = summary
+        }
     }
 
     /// What the opened photograph's sidecar held, unless a summary is known
     /// already (one that couldn't be saved, say).
     func opened(_ photo: URL, summary: LibrarySummary) {
-        if summaries[photo] == nil { summaries[photo] = summary }
+        if summaries[photo] == nil {
+            summaries[photo] = summary
+        }
     }
 
     /// Stops listing `photos`, with their duplicates, before their files go.
@@ -248,7 +291,9 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         let gone = Set(photos)
         files.removeAll { gone.contains($0.url) }
         for photo in photos {
-            for id in duplicates[photo] ?? [] { summaries[photo.variant(id)] = nil; looks[photo.variant(id)] = nil }
+            for id in duplicates[photo] ?? [] {
+                summaries[photo.variant(id)] = nil; looks[photo.variant(id)] = nil
+            }
             duplicates[photo] = nil; summaries[photo] = nil; looks[photo] = nil; sidecarFiles[photo] = nil
         }
     }
@@ -278,12 +323,16 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     }
 
     /// An active filter is waiting for sidecars still being read.
-    var filtering: Bool { filter.active && (loading || !summariesLoaded) }
+    var filtering: Bool {
+        filter.active && (loading || !summariesLoaded)
+    }
 
     /// Lists the folder again, such as when the window becomes key: file
     /// events on network shares get lost.
     func refreshNow() {
-        for rescan in rescans.values { rescan.yield(()) }
+        for rescan in rescans.values {
+            rescan.yield(())
+        }
     }
 
     /// Lists `directory` and keeps the listing current until cancelled.
@@ -302,7 +351,9 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         rescans[id] = continuation
         // Armed before the first listing, so arrivals during it aren't missed.
         let watcher = PhotoFolderWatcher(directory: directory)
-        let forward = watcher.map { watcher in Task { for await _ in watcher.changes { continuation.yield(()) } } }
+        let forward = watcher.map { watcher in Task { for await _ in watcher.changes {
+            continuation.yield(())
+        } } }
         defer {
             watcher?.stop(); forward?.cancel(); continuation.finish()
             rescans[id] = nil
@@ -317,10 +368,12 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     private func refresh(_ directory: URL) async {
         let filesBefore = files, looksBefore = looks, summariesBefore = summaries
         defer {
-            if self.directory == directory, files != filesBefore || looks != looksBefore || summaries != summariesBefore { looksChanged?() }
+            if self.directory == directory, files != filesBefore || looks != looksBefore || summaries != summariesBefore {
+                looksChanged?()
+            }
         }
         let scan = Task.detached(priority: .utility) {
-            (try PhotoFolder.listing(in: directory), !FolderPhotoLibrary.canWrite(in: directory))
+            try (PhotoFolder.listing(in: directory), !FolderPhotoLibrary.canWrite(in: directory))
         }
         let listing: (photos: [PhotoFile], sidecars: [String: PhotoFile]), readOnly: Bool
         do {
@@ -333,19 +386,29 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         }
         guard self.directory == directory else { return }
         let photos = hidden.isEmpty ? listing.photos : listing.photos.filter { !hidden.contains($0.url) }
-        if files != photos { files = photos }
-        if self.readOnly != readOnly { self.readOnly = readOnly }
+        if files != photos {
+            files = photos
+        }
+        if self.readOnly != readOnly {
+            self.readOnly = readOnly
+        }
         failed = false; loading = false
         guard let store else { summariesLoaded = true; return }
         // The sidecars that are new, changed or gone since last read.
         var changed: [URL: PhotoFile?] = [:]
         for photo in photos {
             let sidecar = listing.sidecars[photo.name]
-            if sidecarFiles[photo.url] != .some(sidecar) { changed[photo.url] = sidecar }
+            if sidecarFiles[photo.url] != .some(sidecar) {
+                changed[photo.url] = sidecar
+            }
         }
         let present = Set(photos.map(\.url))
-        for gone in sidecarFiles.keys where !present.contains(gone) { sidecarFiles[gone] = nil }
-        for gone in duplicates.keys where !present.contains(gone) { duplicates[gone] = nil }
+        for gone in sidecarFiles.keys where !present.contains(gone) {
+            sidecarFiles[gone] = nil
+        }
+        for gone in duplicates.keys where !present.contains(gone) {
+            duplicates[gone] = nil
+        }
         guard !changed.isEmpty else { summariesLoaded = true; return }
         let started = revisions
         let urls = Array(changed.keys)
@@ -354,8 +417,10 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
             for photo in urls {
                 guard !Task.isCancelled else { break }
                 do { read[photo] = try store.read(photo: photo)?.items(of: photo) ?? [LibraryItemRead(item: photo)] }
-                catch let problem as PhotoSidecar.Problem { read[photo] = [LibraryItemRead(item: photo, summary: LibrarySummary(problem: problem.message(for: photo)))] }
-                catch { read[photo] = [LibraryItemRead(item: photo, summary: LibrarySummary(problem: error.localizedDescription))] }
+                catch let problem as PhotoSidecar.Problem { read[photo] = [LibraryItemRead(
+                    item: photo,
+                    summary: LibrarySummary(problem: problem.message(for: photo))
+                )] } catch { read[photo] = [LibraryItemRead(item: photo, summary: LibrarySummary(problem: error.localizedDescription))] }
             }
             return read
         }
@@ -370,17 +435,28 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         for (photo, items) in read {
             let known = sidecarFiles.keys.contains(photo)
             sidecarFiles[photo] = .some(changed[photo] ?? nil)
-            if known { notify.append(photo) }
+            if known {
+                notify.append(photo)
+            }
             // The app changed it meanwhile; its own write brings the file back here.
             guard items.allSatisfy({ revisions[$0.item] == started[$0.item] }), revisions[photo] == started[photo] else { continue }
             apply(items, for: photo, to: &updated)
         }
-        if updated != summaries { summaries = updated }
+        if updated != summaries {
+            summaries = updated
+        }
         summariesLoaded = true
-        for photo in notify { sidecarChanged?(photo) }
+        for photo in notify {
+            sidecarChanged?(photo)
+        }
     }
 
     /// Whether sidecars can be written beside `photo`.
-    nonisolated static func canWrite(beside photo: URL) -> Bool { canWrite(in: photo.deletingLastPathComponent()) }
-    nonisolated static func canWrite(in folder: URL) -> Bool { Darwin.access(folder.path, W_OK) == 0 }
+    nonisolated static func canWrite(beside photo: URL) -> Bool {
+        canWrite(in: photo.deletingLastPathComponent())
+    }
+
+    nonisolated static func canWrite(in folder: URL) -> Bool {
+        Darwin.access(folder.path, W_OK) == 0
+    }
 }

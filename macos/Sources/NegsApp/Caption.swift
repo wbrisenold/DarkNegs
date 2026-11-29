@@ -21,7 +21,15 @@ struct PhotoFacts: Equatable, Sendable {
         return PhotoFacts(properties: properties)
     }
 
-    init(camera: String? = nil, cameraMake: String? = nil, cameraModel: String? = nil, iso: Double? = nil, exposure: Double? = nil, aperture: Double? = nil, focalLength: Double? = nil) {
+    init(
+        camera: String? = nil,
+        cameraMake: String? = nil,
+        cameraModel: String? = nil,
+        iso: Double? = nil,
+        exposure: Double? = nil,
+        aperture: Double? = nil,
+        focalLength: Double? = nil
+    ) {
         self.camera = camera; self.cameraMake = cameraMake; self.cameraModel = cameraModel
         self.iso = iso; self.exposure = exposure; self.aperture = aperture; self.focalLength = focalLength
     }
@@ -30,8 +38,8 @@ struct PhotoFacts: Equatable, Sendable {
         let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
         let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         func number(_ value: Any?) -> Double? {
-            guard let value = (value as? [Any])?.first ?? value else { return nil }
-            guard let number = (value as? NSNumber)?.doubleValue, number > 0, number.isFinite else { return nil }
+            guard let value = (value as? [Any])?.first ?? value, let number = (value as? NSNumber)?.doubleValue, number > 0,
+                  number.isFinite else { return nil }
             return number
         }
         cameraMake = tiff[kCGImagePropertyTIFFMake] as? String
@@ -48,7 +56,8 @@ struct PhotoFacts: Equatable, Sendable {
     /// it's shouted, then the model without the maker repeated.
     static func camera(make: String?, model: String?) -> String? {
         let model = model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        guard let brand = make?.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init) else { return model }
+        guard let brand = make?.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init)
+        else { return model }
         let name = brand == brand.uppercased() && brand.count > 2 ? brand.prefix(1) + brand.dropFirst().lowercased() : brand
         guard var model else { return String(name) }
         if model.lowercased().hasPrefix(brand.lowercased()) {
@@ -61,25 +70,39 @@ struct PhotoFacts: Equatable, Sendable {
     static func shutter(_ seconds: Double) -> String {
         if seconds < 1 {
             let denominator = 1 / seconds
-            if seconds < 0.3 || abs(denominator - denominator.rounded()) < 0.05 { return "1/\(Int(denominator.rounded()))" }
+            if seconds < 0.3 || abs(denominator - denominator.rounded()) < 0.05 {
+                return "1/\(Int(denominator.rounded()))"
+            }
         }
-        return "\(seconds.formatted(.number.precision(.fractionLength(0...1)))) s"
+        return "\(seconds.formatted(.number.precision(.fractionLength(0 ... 1)))) s"
     }
 
     /// The caption's items, in order.
     var items: [String] {
         var items: [String] = []
-        if let camera { items.append(camera) }
-        if let iso { items.append("ISO \(Int(iso.rounded()))") }
-        if let exposure { items.append(Self.shutter(exposure)) }
-        if let aperture { items.append("f/\(aperture.formatted(.number.precision(.fractionLength(0...1))))") }
-        if let focalLength { items.append("\(focalLength.formatted(.number.precision(.fractionLength(0...1)))) mm") }
+        if let camera {
+            items.append(camera)
+        }
+        if let iso {
+            items.append("ISO \(Int(iso.rounded()))")
+        }
+        if let exposure {
+            items.append(Self.shutter(exposure))
+        }
+        if let aperture {
+            items.append("f/\(aperture.formatted(.number.precision(.fractionLength(0 ... 1))))")
+        }
+        if let focalLength {
+            items.append("\(focalLength.formatted(.number.precision(.fractionLength(0 ... 1)))) mm")
+        }
         return items
     }
 }
 
 private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
+    }
 }
 
 /// The caption 10 pt above the photograph: the camera's facts in italic
@@ -111,7 +134,9 @@ struct PhotoCaption: View {
     private func line(_ items: [String]) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Text("·").font(Theme.text(15)).foregroundStyle(ink.track) }
+                if index > 0 {
+                    Text("·").font(Theme.text(15)).foregroundStyle(ink.track)
+                }
                 Text(item).font(Theme.text(15, italic: true)).foregroundStyle(ink.label).lineLimit(1).fixedSize()
             }
         }

@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 /// No toolbar (§6.7): the title bar holds only the traffic lights and the
 /// file name, "Negs" with no photograph, and the columns start under it.
@@ -21,17 +21,25 @@ import XCTest
     }
 
     private func workspaceSwitcher(in view: NSView) -> NSSegmentedControl? {
-        if let switcher = view as? NSSegmentedControl { return switcher }
+        if let switcher = view as? NSSegmentedControl {
+            return switcher
+        }
         for child in view.subviews {
-            if let switcher = workspaceSwitcher(in: child) { return switcher }
+            if let switcher = workspaceSwitcher(in: child) {
+                return switcher
+            }
         }
         return nil
     }
 
     private func view(identifier: NSUserInterfaceItemIdentifier, in view: NSView) -> NSView? {
-        if view.identifier == identifier { return view }
+        if view.identifier == identifier {
+            return view
+        }
         for child in view.subviews {
-            if let match = self.view(identifier: identifier, in: child) { return match }
+            if let match = self.view(identifier: identifier, in: child) {
+                return match
+            }
         }
         return nil
     }
@@ -40,7 +48,7 @@ import XCTest
         // AppKit does not expose a segment frame. Use the widths reported by
         // NSSegmentedControl, falling back to equal segments when they are
         // content-sized by the system.
-        let widths = (0..<control.segmentCount).map { control.width(forSegment: $0) }
+        let widths = (0 ..< control.segmentCount).map { control.width(forSegment: $0) }
         let totalWidth = widths.reduce(0, +)
         let segmentWidth = widths[segment] > 0 ? widths[segment] : control.bounds.width / CGFloat(control.segmentCount)
         let leadingWidth = totalWidth > 0
@@ -50,8 +58,8 @@ import XCTest
                                             y: control.bounds.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                         context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
             NSApp.sendEvent(event)
         }
     }
@@ -62,8 +70,8 @@ import XCTest
         defer { try? FileManager.default.removeItem(at: directory) }
         let photo = directory.appendingPathComponent("photo.png")
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
-            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 6, bitsPerPixel: 24))
+                                                    bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 6, bitsPerPixel: 24))
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: photo)
 
         let model = EditorModel(sidecars: SidecarStore())
@@ -76,7 +84,7 @@ import XCTest
         defer { window.orderOut(nil) }
 
         let switcher = try XCTUnwrap(workspaceSwitcher(in: controller.editorFrame.band),
-                                    "the title bar exposes one native workspace switcher")
+                                     "the title bar exposes one native workspace switcher")
         XCTAssertEqual(switcher.segmentCount, 2)
         XCTAssertEqual(switcher.label(forSegment: 0), "Library")
         XCTAssertEqual(switcher.label(forSegment: 1), "Develop")
@@ -145,7 +153,12 @@ import XCTest
         band.layoutSubtreeIfNeeded()
         let zoom = try XCTUnwrap(window.standardWindowButton(.zoomButton))
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
-        XCTAssertEqual(band.name.frame.minX, band.convert(zoom.bounds, from: zoom).maxX + TitleBand.gap, accuracy: 1, "after the traffic lights")
+        XCTAssertEqual(
+            band.name.frame.minX,
+            band.convert(zoom.bounds, from: zoom).maxX + TitleBand.gap,
+            accuracy: 1,
+            "after the traffic lights"
+        )
         XCTAssertEqual(band.name.frame.midY, band.convert(close.bounds, from: close).midY, accuracy: 1, "level with them")
 
         // Resizing keeps the band on top and the columns under it.
@@ -159,8 +172,18 @@ import XCTest
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let photo = directory.appendingPathComponent("DSC_2650.png")
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 48, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 3,
-                                                    hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 48 * 3, bitsPerPixel: 24))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 48,
+            pixelsHigh: 32,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 48 * 3,
+            bitsPerPixel: 24
+        ))
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: photo)
 
         let model = EditorModel(sidecars: SidecarStore())

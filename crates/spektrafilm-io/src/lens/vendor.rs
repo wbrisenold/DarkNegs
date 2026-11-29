@@ -226,7 +226,9 @@ pub(super) fn panasonic_radial(bytes: &[u8]) -> Option<Radial> {
         return None;
     }
     let v: Vec<f64> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64)
         .collect();
     // Low nibble of entry 7: 1 when the camera corrects distortion.
@@ -315,13 +317,14 @@ impl Dir<'_> {
     fn floats(&self, entry: (u16, usize, &[u8])) -> Option<Vec<f64>> {
         let (kind, _, data) = entry;
         (kind == 11).then(|| {
-            data.chunks_exact(4)
+            data.as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| {
-                    let b: [u8; 4] = b.try_into().unwrap();
                     (if self.little {
-                        f32::from_le_bytes(b)
+                        f32::from_le_bytes(*b)
                     } else {
-                        f32::from_be_bytes(b)
+                        f32::from_be_bytes(*b)
                     }) as f64
                 })
                 .collect()

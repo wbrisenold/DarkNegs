@@ -18,11 +18,22 @@ private enum DiagnosticOverlayMode: String {
 
     static var persisted: DiagnosticOverlayMode {
         if let stored = UserDefaults.standard.string(forKey: "diagnosticOverlayMode"),
-           let mode = DiagnosticOverlayMode(rawValue: stored) { return mode }
-        if UserDefaults.standard.bool(forKey: "clippingOverlayEnabled") { return .clipping }
-        if UserDefaults.standard.bool(forKey: "falseColorEnabled") { return .falseColor }
-        if UserDefaults.standard.bool(forKey: "saturationOverlayEnabled") { return .saturation }
-        if UserDefaults.standard.bool(forKey: "neutralCandidatesEnabled") { return .neutralCandidates }
+           let mode = DiagnosticOverlayMode(rawValue: stored)
+        {
+            return mode
+        }
+        if UserDefaults.standard.bool(forKey: "clippingOverlayEnabled") {
+            return .clipping
+        }
+        if UserDefaults.standard.bool(forKey: "falseColorEnabled") {
+            return .falseColor
+        }
+        if UserDefaults.standard.bool(forKey: "saturationOverlayEnabled") {
+            return .saturation
+        }
+        if UserDefaults.standard.bool(forKey: "neutralCandidatesEnabled") {
+            return .neutralCandidates
+        }
         return .off
     }
 }
@@ -45,7 +56,7 @@ enum ResetKeepGroup: String, CaseIterable, Identifiable, Codable {
 
     static let allCases: [ResetKeepGroup] = [
         .exposure, .tone, .whiteBalance, .color, .camera, .filmPrint,
-        .filmStock, .paperStock, .lookTransform, .input, .output
+        .filmStock, .paperStock, .lookTransform, .input, .output,
     ]
 
     static func selected(from stored: String) -> Set<ResetKeepGroup> {
@@ -60,32 +71,34 @@ enum ResetKeepGroup: String, CaseIterable, Identifiable, Codable {
         return groups
     }
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
     func keeps(_ path: String) -> Bool {
         switch self {
         case .exposure:
-            return ["prep.exposure_ev", "camera.auto_exposure", "camera.auto_exposure_method"].contains(path)
+            ["prep.exposure_ev", "camera.auto_exposure", "camera.auto_exposure_method"].contains(path)
         case .tone:
-            return ["prep.highlights", "prep.shadows", "prep.contrast", "prep.lift", "prep.gain",
-                    "prep.global_tone", "prep.black_point", "prep.white_point", "prep.expand",
-                    ].contains(path)
+            ["prep.highlights", "prep.shadows", "prep.contrast", "prep.lift", "prep.gain",
+             "prep.global_tone", "prep.black_point", "prep.white_point", "prep.expand"].contains(path)
                 || path.hasPrefix("post.film_expand.")
         case .legacyExposureAndTone:
-            return ["prep.exposure_ev", "prep.highlights", "prep.shadows", "prep.contrast", "prep.lift", "prep.gain",
-                    "prep.global_tone", "prep.black_point", "prep.white_point", "prep.expand",
-                    "camera.auto_exposure", "camera.auto_exposure_method"].contains(path)
+            ["prep.exposure_ev", "prep.highlights", "prep.shadows", "prep.contrast", "prep.lift", "prep.gain",
+             "prep.global_tone", "prep.black_point", "prep.white_point", "prep.expand",
+             "camera.auto_exposure", "camera.auto_exposure_method"].contains(path)
                 || path.hasPrefix("post.film_expand.")
-        case .whiteBalance: return path.hasPrefix("io.raw_white_balance.")
-        case .color: return path.hasPrefix("prep.color_") || path == "prep.saturation"
-        case .camera: return path.hasPrefix("camera.")
-        case .filmPrint: return path.hasPrefix("film_render.") || path.hasPrefix("print_render.")
-        case .filmStock: return false
-        case .paperStock: return false
+        case .whiteBalance: path.hasPrefix("io.raw_white_balance.")
+        case .color: path.hasPrefix("prep.color_") || path == "prep.saturation"
+        case .camera: path.hasPrefix("camera.")
+        case .filmPrint: path.hasPrefix("film_render.") || path.hasPrefix("print_render.")
+        case .filmStock: false
+        case .paperStock: false
         case .lookTransform:
-            return path == "io.render_look" || path == "io.referent_logc3_enabled" || path == "io.referent_logc3_path"
-        case .input: return path.hasPrefix("io.input")
-        case .output: return path.hasPrefix("io.output_") || path == ImageSize.targetPath
+            path == "io.render_look" || path == "io.referent_logc3_enabled" || path == "io.referent_logc3_path"
+                || path == "io.darktable_agx_shadow_desaturation"
+        case .input: path.hasPrefix("io.input")
+        case .output: path.hasPrefix("io.output_") || path == ImageSize.targetPath
         }
     }
 }
@@ -107,7 +120,8 @@ private struct GlobalResetBaseline: Codable {
     static func load() -> GlobalResetBaseline? {
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: key),
-           var baseline = try? JSONDecoder().decode(Self.self, from: data) {
+           var baseline = try? JSONDecoder().decode(Self.self, from: data)
+        {
             if baseline.groups.remove(.legacyExposureAndTone) != nil {
                 baseline.groups.formUnion([.exposure, .tone])
                 baseline.persist()
@@ -126,9 +140,12 @@ private struct GlobalResetBaseline: Codable {
             film: defaults.string(forKey: "negs.reset.savedFilm") ?? "",
             paper: defaults.string(forKey: "negs.reset.savedPaper") ?? "",
             previewSpace: SaveSettings.colorSpaces[SaveSettings.chosenSpace],
-            crop: defaults.data(forKey: "negs.reset.savedCrop").flatMap { try? decoder.decode(CropSettings.self, from: $0) } ?? CropSettings(),
-            border: defaults.data(forKey: "negs.reset.savedBorder").flatMap { try? decoder.decode(BorderSettings.self, from: $0) } ?? BorderSettings(),
-            savedAt: Date(timeIntervalSince1970: defaults.double(forKey: "negs.reset.savedAt")))
+            crop: defaults.data(forKey: "negs.reset.savedCrop")
+                .flatMap { try? decoder.decode(CropSettings.self, from: $0) } ?? CropSettings(),
+            border: defaults.data(forKey: "negs.reset.savedBorder")
+                .flatMap { try? decoder.decode(BorderSettings.self, from: $0) } ?? BorderSettings(),
+            savedAt: Date(timeIntervalSince1970: defaults.double(forKey: "negs.reset.savedAt"))
+        )
         baseline.persist()
         return baseline
     }
@@ -147,7 +164,10 @@ private struct GlobalResetBaseline: Codable {
 /// updates the canvas and status bar, and an edit doesn't redraw the canvas.
 enum PreviewCompareMode: String, CaseIterable, Identifiable {
     case off, wipe, versionWipe, threeUp
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .off: "Edit Preview"
@@ -167,6 +187,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private(set) var state = EditState() {
         didSet { publish() }
     }
+
     private(set) var savedVersions: [SavedEditVersion] = []
     private(set) var previewVersionSlot: Int?
     private(set) var editingVersionSlot: Int?
@@ -177,14 +198,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         didSet {
             guard comparisonMode != oldValue else { return }
             versionPreviewTask?.cancel(); versionPreviewTask = nil
-            if comparisonMode != .versionWipe && comparisonMode != .threeUp { editingVersionSlot = nil }
-            if comparisonMode != .off { prepareComparison() }
-            else {
+            if comparisonMode != .versionWipe, comparisonMode != .threeUp {
+                editingVersionSlot = nil
+            }
+            if comparisonMode != .off {
+                prepareComparison()
+            } else {
                 comparisonOriginal = nil; versionImages.removeAll()
-                if !holdingOriginal { originalCache?.makeVolatile() }
+                if !holdingOriginal {
+                    originalCache?.makeVolatile()
+                }
             }
         }
     }
+
     var wipePosition: CGFloat = 0.5
     private(set) var film = EditState().film
     private(set) var paper = EditState().paper
@@ -194,15 +221,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var limitsPreview = UserDefaults.standard.bool(forKey: "limitPreview") {
         didSet {
             UserDefaults.standard.set(limitsPreview, forKey: "limitPreview")
-            if !adoptingPreference { replaceState(state) }
+            if !adoptingPreference {
+                replaceState(state)
+            }
         }
     }
+
     @ObservationIgnored private var adoptingPreference = false
     /// Settings › Use less memory for export: grain channels one at a time.
     /// Only exports read it; previews always develop the channels together.
     var lowMemoryExport = UserDefaults.standard.bool(forKey: "lowMemoryExport") {
         didSet { UserDefaults.standard.set(lowMemoryExport, forKey: "lowMemoryExport") }
     }
+
     private(set) var border = BorderSettings()
     private(set) var crop = CropSettings()
     /// The crop being drawn; nil unless cropping.
@@ -224,7 +255,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// photograph itself.
     private(set) var sourceVariant: String?
     /// The open library item: `source`, or its duplicate (`URL.variant`).
-    var sourceItem: URL? { source.map { file in sourceVariant.map(file.variant) ?? file } }
+    var sourceItem: URL? {
+        source.map { file in sourceVariant.map(file.variant) ?? file }
+    }
+
     /// The developed preview. Nil until the first render of `source` completes.
     private(set) var image: IOSurface?
     /// The unprocessed photograph, shown while the first render develops.
@@ -256,7 +290,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private(set) var skinAnalysis: SkinAnalysis?
     private(set) var colorSample: ColorSample?
     private(set) var colorSeparationHuePickActive = false
-    var scopeMode: ScopeMode { requestedScopeMode }
+    var scopeMode: ScopeMode {
+        requestedScopeMode
+    }
+
     private(set) var scopesUpdating = false
     private var diagnosticOverlayMode = DiagnosticOverlayMode.persisted {
         didSet {
@@ -269,10 +306,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             updateDiagnosticOverlay()
         }
     }
+
     var clippingOverlayEnabled: Bool {
         get { diagnosticOverlayMode == .clipping }
         set { setDiagnosticOverlayMode(.clipping, enabled: newValue) }
     }
+
     // Built-in normalized luma boundaries for the clipping display. The
     // renderer receives these as runtime values; they are not user controls.
     // The sample preset's 0.001 was not verified as the live toolbar value;
@@ -283,58 +322,62 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         get { diagnosticOverlayMode == .falseColor }
         set { setDiagnosticOverlayMode(.falseColor, enabled: newValue) }
     }
+
     var saturationOverlayEnabled: Bool {
         get { diagnosticOverlayMode == .saturation }
         set { setDiagnosticOverlayMode(.saturation, enabled: newValue) }
     }
+
     var skinToneOverlayEnabled: Bool {
         get { diagnosticOverlayMode == .skinTone }
         set { setDiagnosticOverlayMode(.skinTone, enabled: newValue) }
     }
+
     var neutralCandidatesEnabled: Bool {
         get { diagnosticOverlayMode == .neutralCandidates }
         set { setDiagnosticOverlayMode(.neutralCandidates, enabled: newValue) }
     }
+
     private func setDiagnosticOverlayMode(_ mode: DiagnosticOverlayMode, enabled: Bool) {
         let next = enabled ? mode : (diagnosticOverlayMode == mode ? .off : diagnosticOverlayMode)
         guard next != diagnosticOverlayMode else { return }
         diagnosticOverlayMode = next
     }
+
     private(set) var diagnosticOverlay: CGImage?
     var backgroundMaskEnabled = false {
-        didSet { if backgroundMaskEnabled != oldValue { updateBackgroundMask() } }
+        didSet {
+            if backgroundMaskEnabled != oldValue {
+                updateBackgroundMask()
+            }
+        }
     }
+
     var backgroundMaskSelection: BackgroundMask.Selection = .background
     var selectedBackgroundMaskIndex = 0
     var backgroundMaskBrushActive = false
     var backgroundMaskBrushSubtract = false
     var backgroundMaskBrushSize = 42.0
     var backgroundMaskRemovalProvider = BackgroundMaskRemovalProvider(
-        rawValue: UserDefaults.standard.string(forKey: "backgroundMaskRemovalProvider") ?? "") ?? .openAI {
+        rawValue: UserDefaults.standard.string(forKey: "backgroundMaskRemovalProvider") ?? ""
+    ) ?? .openAI {
         didSet { UserDefaults.standard.set(backgroundMaskRemovalProvider.rawValue, forKey: "backgroundMaskRemovalProvider") }
     }
+
     /// Showing the selection preview is independent of enabling/editing the mask.
     var backgroundMaskOverlayVisible = UserDefaults.standard.object(forKey: "backgroundMaskOverlayVisible") as? Bool ?? true {
         didSet { UserDefaults.standard.set(backgroundMaskOverlayVisible, forKey: "backgroundMaskOverlayVisible") }
     }
+
     var backgroundMaskOverlayOpacity = UserDefaults.standard.object(forKey: "backgroundMaskOverlayOpacity") as? Double ?? 0.55 {
         didSet { UserDefaults.standard.set(backgroundMaskOverlayOpacity, forKey: "backgroundMaskOverlayOpacity") }
     }
+
     private(set) var backgroundMaskOverlay: CGImage?
-    var visibleBackgroundMaskOverlay: CGImage? { backgroundMaskOverlayVisible ? backgroundMaskOverlay : nil }
-    var portraitRetouchBrushActive = false
-    var portraitRetouchBrushRegion = "face"
-    var portraitRetouchRepairKind = "fill"
-    var portraitRetouchRepairStrength = 0.75
-    private var portraitPatchOutline: [[Double]]?
-    private(set) var portraitFaceCount = 0
-    var portraitRetouchBrushSubtract = false
-    var portraitRetouchOverlayVisible = false
-    var portraitRetouchBrushSize = 42.0
-    private(set) var portraitRetouchMaskPreview: CGImage?
-    private(set) var portraitRetouchMaskGenerating = false
-    var portraitRetouchReady: Bool { portraitWorker != nil && portraitFrameKey != nil }
-    @ObservationIgnored private var portraitRetouchStroke: [[Double]] = []
+    var visibleBackgroundMaskOverlay: CGImage? {
+        backgroundMaskOverlayVisible ? backgroundMaskOverlay : nil
+    }
+
     private(set) var backgroundMaskGenerating = false
     private(set) var backgroundMaskStatus = ""
     var depthMaskPreset: DepthMask.Preset = .near
@@ -346,21 +389,31 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             backgroundMaskOverlay = activeBackgroundMaskOverlay()
         }
     }
-    private var backgroundMaskLayers: [JSONValue] { value("post.background_masks").array }
+
+    private var backgroundMaskLayers: [JSONValue] {
+        value("post.background_masks").array
+    }
+
     private var selectedDepthMaskLayer: JSONValue? {
         guard backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex) else { return nil }
         let layer = backgroundMaskLayers[selectedBackgroundMaskIndex]
         return layer["depth_map_png_base64"].string.isEmpty ? nil : layer
     }
-    var hasSelectedDepthMask: Bool { selectedDepthMaskLayer != nil }
+
+    var hasSelectedDepthMask: Bool {
+        selectedDepthMaskLayer != nil
+    }
+
     var selectedDepthPreset: DepthMask.Preset? {
         guard let raw = selectedDepthMaskLayer?["selection"].string,
               raw.hasPrefix("depth_"), let preset = DepthMask.Preset(rawValue: String(raw.dropFirst(6))) else { return nil }
         return preset
     }
+
     var hasBackgroundMask: Bool {
         !backgroundMaskLayers.isEmpty || !value("post.background_mask_png_base64").string.isEmpty
     }
+
     private var backgroundMaskRequest = 0
     private var backgroundMaskSourceGeneration = -1
     @ObservationIgnored private var backgroundMaskTask: Task<Void, Never>?
@@ -397,7 +450,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// Why the latest edit couldn't be developed, said on the canvas over
     /// the last good preview (§4.14); nil when it could.
     private(set) var developFailure: String?
-    var renderFailed: Bool { developFailure != nil }
+    var renderFailed: Bool {
+        developFailure != nil
+    }
+
     private(set) var saving = false
     private(set) var exporting = false
     private(set) var exportCancellable = false
@@ -416,6 +472,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             refreshUneditedLook()
         }
     }
+
     static let newPhotoSpectralMethodKey = "newPhotoSpectralMethod"
     static let spectralUpsamplingMethods = ["arctic2026beta04", "hanatos2025", "mallett2019"]
     /// Settings › New photographs: Arctic is the default for new and unedited photos.
@@ -431,6 +488,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             refreshUneditedLook()
         }
     }
+
     /// Settings › Fotufilm films.
     var fotufilmFilms = FotufilmFilms(rawValue: UserDefaults.standard.string(forKey: FotufilmFilms.key) ?? "") ?? .all {
         didSet {
@@ -438,10 +496,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             pumpPreviews()
         }
     }
+
     /// Enlarger › Shifts move.
     var filterLink = FilterLink(rawValue: UserDefaults.standard.string(forKey: FilterLink.key) ?? "") ?? .separate {
         didSet { UserDefaults.standard.set(filterLink.rawValue, forKey: FilterLink.key) }
     }
+
     static let newPhotoFilmKey = "newPhotoFilm"
     static let newPhotoPaperKey = "newPhotoPaper"
     /// Settings › New photographs, as chosen: nil until a choice is made.
@@ -460,16 +520,24 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // The photograph shown is saved from its next edit on.
             if sidecarsEnabled, let source, let restore = readSidecar(source, variant: sourceVariant) {
                 photoSidecar = sidecarContext(for: source, restore: restore)
-            } else if !sidecarsEnabled { photoSidecar = nil }
+            } else if !sidecarsEnabled {
+                photoSidecar = nil
+            }
         }
     }
+
     /// Lab › Film format › Custom picked while the value is still a format's,
     /// so the slider stays. Opening a photograph and Reset Adjustments clear it.
     var customFilmFormat = false
     /// Shown in the alert sheet until it's answered (`AlertSheet`).
     var error: String? {
-        didSet { if error != oldValue { errorAlert = error.map { AlertRequest(alert: .error($0)) { _ in } } } }
+        didSet {
+            if error != oldValue {
+                errorAlert = error.map { AlertRequest(alert: .error($0)) { _ in } }
+            }
+        }
     }
+
     /// `error` as the alert sheet shows it.
     private(set) var errorAlert: AlertRequest?
     /// The questions waiting for the alert sheet.
@@ -478,14 +546,21 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var filmstripVisible = UserDefaults.standard.object(forKey: "filmstripVisible") as? Bool ?? true {
         didSet { UserDefaults.standard.set(filmstripVisible, forKey: "filmstripVisible") }
     }
+
     /// View › Image Only (F): the photograph with its caption and label,
     /// and the strip, status line and inspector hidden (§11). Their own
     /// settings stay as they were, so leaving it brings back what showed.
     /// Only in the photograph view, and not remembered across launches.
     private(set) var imageOnly = false
     /// The strip and the inspector as shown now: as set, unless Image Only hides them.
-    var stripShown: Bool { filmstripVisible && !imageOnly }
-    var inspectorShown: Bool { inspectorVisible && !imageOnly }
+    var stripShown: Bool {
+        filmstripVisible && !imageOnly
+    }
+
+    var inspectorShown: Bool {
+        inspectorVisible && !imageOnly
+    }
+
     /// T is held: the photograph on the canvas is turned upside down, to
     /// judge its composition alone, as Cartier-Bresson read his contact
     /// sheets. Display only: nothing renders, saves or exports differently.
@@ -495,14 +570,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var advanceAfterRating = UserDefaults.standard.bool(forKey: "advanceAfterRating") {
         didSet { UserDefaults.standard.set(advanceAfterRating, forKey: "advanceAfterRating") }
     }
+
     /// The brief note over the canvas after a rating or flag key.
     private(set) var libraryNote: LibraryNote?
     /// The edit view or the grid. Every launch starts in the edit view.
     private(set) var mode = LibraryMode.photo {
         // The sheet stays drawn while it folds back into the strip; the
         // window clears this once it has (`SheetFlight`).
-        didSet { if oldValue == .grid, mode == .photo { sheetFolding = true } }
+        didSet {
+            if oldValue == .grid, mode == .photo {
+                sheetFolding = true
+            }
+        }
     }
+
     /// The grid is folding back into the strip (§4.6).
     var sheetFolding = false
     /// Grid thumbnails waiting while the grid opens or folds: a flyer is
@@ -522,10 +603,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var gridCellSize = UserDefaults.standard.object(forKey: "gridThumbnailSize") as? Double ?? SheetLayout.defaultSize {
         didSet {
             let clamped = min(max(gridCellSize, SheetLayout.sizes.lowerBound), SheetLayout.sizes.upperBound)
-            if clamped != gridCellSize { gridCellSize = clamped; return }
+            if clamped != gridCellSize {
+                gridCellSize = clamped; return
+            }
             UserDefaults.standard.set(gridCellSize, forKey: "gridThumbnailSize")
         }
     }
+
     /// The grid as laid out now, for moving up and down a row. Set by the sheet.
     @ObservationIgnored var gridLayout: SheetLayout?
     var inspectorVisible = true
@@ -533,6 +617,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var inspectorPane = InspectorPane(rawValue: UserDefaults.standard.string(forKey: "inspectorPane") ?? "") ?? .adjustments {
         didSet { UserDefaults.standard.set(inspectorPane.rawValue, forKey: "inspectorPane") }
     }
+
     private(set) var presets: [PresetFile] = []
     /// What the engine made of each listed file, by the file's identity.
     private(set) var presetStatus: [PresetFile: PresetStatus] = [:]
@@ -551,7 +636,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// has its own.
     private(set) var appliedPresets: [URL: URL] = [:]
     /// The preset applied last to the photograph on screen.
-    var appliedPreset: URL? { sourceItem.flatMap { appliedPresets[$0] } }
+    var appliedPreset: URL? {
+        sourceItem.flatMap { appliedPresets[$0] }
+    }
+
     /// A preset New Preset just made: Escape while naming it removes it.
     @ObservationIgnored private var unnamedPreset: URL?
     var zoomCommand = UUID()
@@ -561,17 +649,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @ObservationIgnored private var defaults: JSONValue = .object([:])
     private var resetBaseline = GlobalResetBaseline.load()
     @ObservationIgnored private var catalog: JSONValue = .null
+    @ObservationIgnored private var parameterSchema = ParameterSchema(catalog: .null)
     @ObservationIgnored private var catalogRequest: Task<(Int, JSONValue), Error>?
     @ObservationIgnored private var engine: EngineClient?
-    @ObservationIgnored private var portraitWorker: RapidRetouchWorker?
-    @ObservationIgnored private var portraitFrameKey: String?
-    @ObservationIgnored private var portraitFramePath: URL?
-    @ObservationIgnored private var portraitSessionKey: String?
-    @ObservationIgnored private var portraitReanalysisRequests: Set<String> = []
-    @ObservationIgnored private var portraitReanalysisOrder: [String] = []
     @ObservationIgnored private(set) lazy var filmCacheRelease = FilmCacheRelease { [weak self] in self?.engine }
     @ObservationIgnored private var exportJob: ExportJob?
-    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private let previewLifecycle = PreviewLifecycle()
+    private var revision: Int {
+        previewLifecycle.revision
+    }
+
     @ObservationIgnored private var sourceGeneration = 0
     /// The one brightness solve in flight; its completion looks again.
     @ObservationIgnored private var matchTask: Task<Void, Never>?
@@ -584,7 +671,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// once while the helper first decodes it: the colour space the RAW
     /// declares for it (nil until asked; null when it declares none) and the
     /// preview itself. The file is the same for the whole generation.
-    @ObservationIgnored private var matchReference: (generation: Int, declared: JSONValue?, prepared: Task<CameraBrightnessReference.Prepared, Never>?)?
+    @ObservationIgnored private var matchReference: (
+        generation: Int,
+        declared: JSONValue?,
+        prepared: Task<CameraBrightnessReference.Prepared, Never>?
+    )?
     /// Solved matches across photographs and launches (ticket 39).
     @ObservationIgnored var matchCache = BrightnessMatchCache.shared
     /// `BrightnessMatchCache.engineStamp` of the engine's paths, read once.
@@ -611,16 +702,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// output instead of rendering again. A quick frame would replace it,
     /// and a relaunched helper (`launch`) keeps none.
     @ObservationIgnored private var helperOutput: (key: [String: JSONValue], launch: Int)?
-    struct FrameID: Equatable { var revision: Int, generation: Int }
+    typealias FrameID = PreviewLifecycle.RequestID
     #if DEBUG
-    /// Each render sent to the helper, for tests.
-    @ObservationIgnored private(set) var renderLog: [RenderStep] = []
-    /// Runs as each render starts, before it looks at anything, for tests.
-    @ObservationIgnored var willRender: (() -> Void)?
-    func killHelperForTesting() { engine?.killHelperForTesting() }
-    var holdingFrameForMatch: Bool { heldPreview != nil }
-    /// Brightness matches solved by the helper (not found in `matchCache`), for tests.
-    @ObservationIgnored private(set) var matchSolves = 0
+        /// Each render sent to the helper, for tests.
+        @ObservationIgnored private(set) var renderLog: [RenderStep] = []
+        /// Runs as each render starts, before it looks at anything, for tests.
+        @ObservationIgnored var willRender: (() -> Void)?
+        func killHelperForTesting() {
+            engine?.killHelperForTesting()
+        }
+
+        var holdingFrameForMatch: Bool {
+            heldPreview != nil
+        }
+
+        /// Brightness matches solved by the helper (not found in `matchCache`), for tests.
+        @ObservationIgnored private(set) var matchSolves = 0
     #endif
     @ObservationIgnored private var renderID = 0
     /// The last render is at export size: saving it gives the same file as
@@ -648,6 +745,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private struct LaunchRestoreBaseline {
         var state: EditState, inspectorVisible: Bool, fitImage: Bool, status: String, recentFiles: [URL]
     }
+
     /// True until `finishLaunching`: Finder's open arrives after the restore
     /// at launch, and the photograph it opens must not take the previous
     /// session's edits, as before restoring early.
@@ -659,7 +757,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @ObservationIgnored private var stripRequest: (film: String, format: FilmFormat)?
     @ObservationIgnored private var histogramRequest = 0
     @ObservationIgnored private var histogramTask: Task<Void, Never>?
-    @ObservationIgnored private var requestedScopeMode = ScopeMode(rawValue: UserDefaults.standard.string(forKey: "scopeMode") ?? ScopeMode.histogram.rawValue) ?? .histogram
+    @ObservationIgnored private var requestedScopeMode = ScopeMode(rawValue: UserDefaults.standard.string(forKey: "scopeMode") ?? ScopeMode
+        .histogram.rawValue) ?? .histogram
     @ObservationIgnored private var diagnosticOverlayRequest = 0
     @ObservationIgnored private var diagnosticOverlayTask: Task<Void, Never>?
     @ObservationIgnored private var clippingMask: Data?
@@ -678,44 +777,94 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// The stocks and defaults are known, from the helper or the last launch's
     /// catalog. Edits are possible; rendering waits for `ready`.
-    var hasCatalog: Bool { !stocks.isEmpty }
-    var films: [Stock] { stocks.filter { !$0.paper } }
-    var papers: [Stock] { stocks.filter(\.paper) }
+    var hasCatalog: Bool {
+        !stocks.isEmpty
+    }
+
+    var films: [Stock] {
+        stocks.filter { !$0.paper }
+    }
+
+    var papers: [Stock] {
+        stocks.filter(\.paper)
+    }
+
     /// The films the menus and the tray list (Settings › Fotufilm films).
     /// A hidden film in use stays listed, so a menu always shows its choice:
     /// the photograph's, and while the tray is open the one it opened on.
-    var listedFilms: [Stock] { listedFilms(keeping: [film, tray?.before.film].compactMap { $0 }) }
+    var listedFilms: [Stock] {
+        listedFilms(keeping: [film, tray?.before.film].compactMap(\.self))
+    }
+
     func listedFilms(keeping kept: [String]) -> [Stock] {
         films.filter { fotufilmFilms.lists($0) || kept.contains($0.id) }
     }
-    var filmGroups: [StockGroup] { StockGroup.films(listedFilms, papers: papers) }
-    var paperGroups: [StockGroup] { StockGroup.papers(papers) }
-    var filmName: String { films.first { $0.id == film }?.name ?? film }
-    var paperName: String { papers.first { $0.id == paper }?.name ?? paper }
-    var canSave: Bool { !closing && previewCurrent && image != nil && !rendering && !saving && !exporting && !cropping }
-    var cropping: Bool { cropSession != nil }
-    var canShowOriginal: Bool { image != nil && !cropping }
+
+    var filmGroups: [StockGroup] {
+        StockGroup.films(listedFilms, papers: papers)
+    }
+
+    var paperGroups: [StockGroup] {
+        StockGroup.papers(papers)
+    }
+
+    var filmName: String {
+        films.first { $0.id == film }?.name ?? film
+    }
+
+    var paperName: String {
+        papers.first { $0.id == paper }?.name ?? paper
+    }
+
+    var canSave: Bool {
+        !closing && previewCurrent && image != nil && !rendering && !saving && !exporting && !cropping
+    }
+
+    var cropping: Bool {
+        cropSession != nil
+    }
+
+    var canShowOriginal: Bool {
+        image != nil && !cropping
+    }
+
     /// The shown photograph's size after cropping, before rotation; zero
     /// before one opens. Borders fit this size.
-    var photoSize: CGSize { crop.size(of: image != nil ? imageSize : placeholderSize) }
-    var imageSizeMode: ImageSize.Mode { ImageSize.mode(of: state.params) }
+    var photoSize: CGSize {
+        crop.size(of: image != nil ? imageSize : placeholderSize)
+    }
+
+    var imageSizeMode: ImageSize.Mode {
+        ImageSize.mode(of: state.params)
+    }
+
     /// The frame the current edit develops at, uncapped, projected from the
     /// source like the helper resolves it; zero until the source's size is known.
     var projectedWorkingSize: CGSize {
         sourceSize == .zero ? .zero : ImageSize.working(source: sourceSize, params: state.params, crop: crop)
     }
+
     /// The exported photograph, cropped, before rotation, borders and export
     /// reductions; zero until the source's size is known.
-    var photographSize: CGSize { crop.size(of: projectedWorkingSize) }
+    var photographSize: CGSize {
+        crop.size(of: projectedWorkingSize)
+    }
+
     /// The current edit asks for more working pixels than the helper develops.
     var imageSizeError: String? {
         let working = projectedWorkingSize
         return ImageSize.exceedsLimit(working: working, source: sourceSize) ? ImageSize.limitMessage(working: working) : nil
     }
+
     /// The developed photograph as shown, uncropped, after rotation.
-    private var shownImageSize: CGSize { imageRotation % 2 != 0 ? CGSize(width: imageSize.height, height: imageSize.width) : imageSize }
+    private var shownImageSize: CGSize {
+        imageRotation % 2 != 0 ? CGSize(width: imageSize.height, height: imageSize.width) : imageSize
+    }
+
     /// A slider is being dragged; its edits share one undo step.
-    var interacting: Bool { interactionStart != nil }
+    var interacting: Bool {
+        interactionStart != nil
+    }
 
     @ObservationIgnored let presetLibrary: PresetLibrary
     /// Film and paper preview grids (`Previews.swift`).
@@ -769,7 +918,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     init(previewCache: RenderedPreviewCache = RenderedPreviewCache(), presetLibrary: PresetLibrary = PresetLibrary(),
-         sidecars: SidecarStore? = SidecarStore.forApp) {
+         sidecars: SidecarStore? = SidecarStore.forApp)
+    {
         self.previewCache = previewCache
         self.presetLibrary = presetLibrary
         self.sidecars = sidecars
@@ -780,13 +930,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         library.filterChanged = { [weak self] in self?.filterChanged() }
         library.looksChanged = { [weak self] in
             guard let self else { return }
-            self.pumpThumbnails()
-            self.aspects.read(self.library.items, around: self.sourceItem)
+            pumpThumbnails()
+            aspects.read(library.items, around: sourceItem)
         }
         // Posted on any thread; delivered on the main queue.
-        powerStateObserver = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled }
-        }
+        powerStateObserver = NotificationCenter.default
+            .addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled }
+            }
     }
 
     /// Starts the helper and asks for its catalog at once, so both load while
@@ -805,7 +956,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 let texture = BorderStyle.loadFilmTexture(data: data)
                 await self?.setFilmTexture(texture)
             }
-            if let cached = CatalogCache.load(for: engine.paths) { apply(catalog: cached) }
+            if let cached = CatalogCache.load(for: engine.paths) {
+                apply(catalog: cached)
+            }
         } catch { report(error) }
     }
 
@@ -814,7 +967,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// doesn't fit it; `start` then restores it as before.
     func restoreAtLaunch(_ session: EditorSession) -> Bool {
         guard hasCatalog, launching, !ready, !explicitOpenRequested, !closing, source == nil else { return false }
-        let before = LaunchRestoreBaseline(state: state, inspectorVisible: inspectorVisible, fitImage: fitImage, status: status, recentFiles: recentFiles)
+        let before = LaunchRestoreBaseline(
+            state: state,
+            inspectorVisible: inspectorVisible,
+            fitImage: fitImage,
+            status: status,
+            recentFiles: recentFiles
+        )
         restoringAtLaunch = true
         defer { restoringAtLaunch = false }
         guard (try? restore(session)) != nil else { return false }
@@ -831,8 +990,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // A different catalog can arrive once the window is shown and the
         // restored photograph is being cropped, compared or edited.
         forgetPhotograph()
-        state = withPreferences(before.state); inspectorVisible = before.inspectorVisible; fitImage = before.fitImage; status = before.status
-        if recentFiles != before.recentFiles { recentFiles = before.recentFiles; saveRecents() }
+        state = withPreferences(before.state); inspectorVisible = before.inspectorVisible; fitImage = before.fitImage; status = before
+            .status
+        if recentFiles != before.recentFiles {
+            recentFiles = before.recentFiles; saveRecents()
+        }
         updateHistogram()
     }
 
@@ -866,7 +1028,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         do {
             let (_, catalog) = try await request.value
             guard !closing else { return }
-            guard catalog["protocol"].double == 1 else { throw EngineError(message: "The image engine version doesn't match this app. Rebuild the app bundle.") }
+            guard catalog["protocol"].double == 1
+            else { throw EngineError(message: "The image engine version doesn't match this app. Rebuild the app bundle.") }
             // An unchanged catalog keeps edits made while the helper started.
             if catalog != self.catalog {
                 // Applying a catalog resets the parameters, so a session
@@ -895,23 +1058,36 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                         try restore(session)
                     }
                 } catch {
-                    if !explicitOpenRequested { status = error.localizedDescription }
+                    if !explicitOpenRequested {
+                        status = error.localizedDescription
+                    }
                 }
             }
             guard !closing else { return }
             ready = true
-            if source == nil, status == "Starting…" { status = "" }
-            if source != nil { changed(invalidateCache: false) }
+            if source == nil, status == "Starting…" {
+                status = ""
+            }
+            if source != nil {
+                changed(invalidateCache: false)
+            }
             // A schema 2 session's edits move to the photograph's sidecar now,
             // off the launch path.
-            if photoSidecar?.migrating == true { flushSidecar() }
-        } catch { if !closing { report(error) } }
+            if photoSidecar?.migrating == true {
+                flushSidecar()
+            }
+        } catch {
+            if !closing {
+                report(error)
+            }
+        }
     }
 
     private func apply(catalog: JSONValue) {
         // The reset below is no edit: a write still waiting must not save it.
         sidecarWrite?.cancel(); sidecarWrite = nil
         self.catalog = catalog
+        parameterSchema = ParameterSchema(catalog: catalog)
         stocks = catalog["profiles"].array.map(Stock.init)
         defaults = catalog["defaults"]
         defaults["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
@@ -922,9 +1098,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let rotation = state.params["io.rotate_cw"]
         var next = state
         next.params = defaults
-        if rotation != .null { next.params["io.rotate_cw"] = rotation }
-        if !films.contains(where: { $0.id == next.film }), let first = films.first { next.film = first.id }
-        if !papers.contains(where: { $0.id == next.paper }), let first = papers.first { next.paper = first.id }
+        if rotation != .null {
+            next.params["io.rotate_cw"] = rotation
+        }
+        if !films.contains(where: { $0.id == next.film }), let first = films.first {
+            next.film = first.id
+        }
+        if !papers.contains(where: { $0.id == next.paper }), let first = papers.first {
+            next.paper = first.id
+        }
         PreviewRules.pairFilm(in: &next, stocks: stocks)
         state = next
         previews.update(stocks: stocks)
@@ -949,21 +1131,29 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// photograph, don't change a thumbnail and are left out.
     nonisolated static func uneditedLook(of state: EditState) -> String? {
         var plain = userEdits(state)
-        for path in [ImageSize.targetPath, "io.output_color_space", "io.output_cctf_encoding"] { plain.params[path] = .null }
+        for path in [ImageSize.targetPath, "io.output_color_space", "io.output_cctf_encoding"] {
+            plain.params[path] = .null
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(["unedited": plain]) else { return nil }
         return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func setFilmTexture(_ texture: CGImage?) { filmTexture = texture }
+    private func setFilmTexture(_ texture: CGImage?) {
+        filmTexture = texture
+    }
 
     /// Loads the 35mm strip when that border is chosen and the film or the
     /// photograph's format changes.
     private func updateFilmStrip() {
         guard border.enabled, border.style == .film35, let format = FilmFormat(photoSize), let data = engine?.paths.data else { return }
-        if let filmStrip, filmStrip.film == film, filmStrip.format == format { return }
-        if let stripRequest, stripRequest == (film, format) { return }
+        if let filmStrip, filmStrip.film == film, filmStrip.format == format {
+            return
+        }
+        if let stripRequest, stripRequest == (film, format) {
+            return
+        }
         stripRequest = (film, format)
         let film = film
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -971,30 +1161,46 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             await self?.setFilmStrip(strip, film: film, format: format)
         }
     }
+
     private func setFilmStrip(_ strip: FilmStrip?, film: String, format: FilmFormat) {
         guard let stripRequest, stripRequest == (film, format) else { return }
         self.stripRequest = nil
         filmStrip = strip
-        if strip == nil { error = "The 35mm border for \(filmName) couldn’t be loaded." }
+        if strip == nil {
+            error = "The 35mm border for \(filmName) couldn’t be loaded."
+        }
     }
 
     // MARK: Parameters
 
     func value(_ path: String) -> JSONValue {
-        if let parameter = parameters[path] { return parameter.value }
+        if let parameter = parameters[path] {
+            return parameter.value
+        }
         let parameter = ObservedParameter(state.params[path])
         parameters[path] = parameter
         return parameter.value
     }
+
     private func publish() {
         for (path, parameter) in parameters {
             let current = state.params[path]
-            if parameter.value != current { parameter.value = current }
+            if parameter.value != current {
+                parameter.value = current
+            }
         }
-        if film != state.film { film = state.film }
-        if paper != state.paper { paper = state.paper }
-        if border != state.border { border = state.border }
-        if crop != state.crop { crop = state.crop; updateHistogram() }
+        if film != state.film {
+            film = state.film
+        }
+        if paper != state.paper {
+            paper = state.paper
+        }
+        if border != state.border {
+            border = state.border
+        }
+        if crop != state.crop {
+            crop = state.crop; updateHistogram()
+        }
         let rotation = Int(state.params["io.rotate_cw"].double)
         if imageRotation != rotation {
             imageRotation = rotation
@@ -1003,28 +1209,40 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         updateFilmStrip()
     }
-    var globalResetSavedAt: Date? { resetBaseline?.savedAt }
+
+    var globalResetSavedAt: Date? {
+        resetBaseline?.savedAt
+    }
+
     func defaultValue(_ path: String) -> JSONValue {
         let components = path.split(separator: ".")
         if components.count == 4, components[0] == "post", components[1] == "background_masks",
            Int(components[2]) != nil,
-           ["exposure_ev", "temperature", "tint", "saturation"].contains(String(components[3])) {
+           ["exposure_ev", "temperature", "tint", "saturation"].contains(String(components[3]))
+        {
             return .number(0)
         }
         return resetBaseline?.value(for: path, fallback: defaults[path]) ?? defaults[path]
     }
+
     func isModified(_ path: String) -> Bool {
         let (current, original) = (value(path), defaultValue(path))
-        if case .number(let a) = current, case .number(let b) = original {
+        if case let .number(a) = current, case let .number(b) = original {
             // Rust defaults arrive as widened f32 values; slider edits are decimal.
             return abs(a - b) > 1e-6 * max(1, abs(b))
         }
         return current != original
     }
-    func set(_ path: String, _ value: JSONValue) {
-        var next = state; next.params[path] = value
+
+    @discardableResult
+    func set(_ path: String, _ value: JSONValue) -> Bool {
+        guard let identity = parameterSchema.path(path, accepts: value) else { return false }
+        var next = state
+        guard next.params.setParameter(value, at: identity) else { return false }
         apply(next, action: "Change Adjustment")
+        return true
     }
+
     func setWhiteBalanceMode(_ mode: String) {
         var next = state
         let previous = next.params["io.raw_white_balance.mode"].string
@@ -1038,21 +1256,23 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         apply(next, action: "Change White Balance")
     }
+
     func setWhiteBalancePreset(_ temperature: Double) {
         let temperaturePath = "io.raw_white_balance.temperature"
         let tintPath = "io.raw_white_balance.tint"
         let oldTemperature = value(temperaturePath).double
         let oldTint = min(max(value(tintPath).double, 0.01), 4)
-        let newTemperature = Self.snap(temperature, to: 1667...25000, step: 1)
+        let newTemperature = Self.snap(temperature, to: 1667 ... 25000, step: 1)
         let newTint = linkedWhiteBalanceTint(oldTint, temperatureDelta: newTemperature - oldTemperature)
         var next = state
         next.params["io.raw_white_balance.mode"] = .string("custom")
         next.params[temperaturePath] = .number(newTemperature)
         // Use the same temperature-to-tint coupling as the linked slider, so
         // choosing a Kelvin preset updates both RAW WB controls together.
-        next.params[tintPath] = .number(Self.snap(newTint, to: 0.01...4, step: 0.001))
+        next.params[tintPath] = .number(Self.snap(newTint, to: 0.01 ... 4, step: 0.001))
         apply(next, action: "Set RAW White Balance Preset")
     }
+
     func setCameraWhiteBalancePreset(index: Int) {
         var next = state
         next.params["io.raw_white_balance.mode"] = .string("camera_preset")
@@ -1062,203 +1282,27 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         next.params["io.raw_white_balance.camera_preset_index"] = .number(Double(index + 1))
         apply(next, action: "Set Camera White Balance Preset")
     }
+
     private func linkedWhiteBalanceTint(_ tint: Double, temperatureDelta: Double) -> Double {
         let tint = min(max(tint, 0.01), 4)
         let amount = tint < 1 ? log(tint) / log(0.01) * -100 : log(tint) / log(4) * 100
         let linkedAmount = min(max(amount + temperatureDelta * 0.0125, -100), 100)
         return linkedAmount < 0 ? pow(0.01, -linkedAmount / 100) : pow(4, linkedAmount / 100)
     }
-    func resetValue(_ path: String) { set(path, defaultValue(path)) }
+
+    func resetValue(_ path: String) {
+        set(path, defaultValue(path))
+    }
+
     func number(_ path: String, range: ClosedRange<Double>, step: Double) -> Binding<Double> {
         Binding(get: { self.value(path).double }, set: { self.set(path, .number(Self.snap($0, to: range, step: step))) })
     }
-    func portraitRetouchNumber(_ path: String, range: ClosedRange<Double>, step: Double) -> Binding<Double> {
-        Binding(get: { self.value("portrait_retouch.look.\(path)").double }, set: {
-            self.setInteractive("portrait_retouch.look.\(path)", .number(Self.snap($0, to: range, step: step)), action: "Portrait Retouch")
-        })
-    }
-    func selectPortraitPerson(_ index: Int?) {
-        setInteractive("portrait_retouch.look.person", index.map { .number(Double($0)) } ?? .null, action: "Select Person")
-        portraitRetouchMaskPreview = nil
-        portraitRetouchOverlayVisible = false
-    }
-    func applyPortraitRetouchPreset(_ preset: RapidRetouchPreset) {
-        var next = state
-        var look = next.params[RapidRetouchSettings.lookPath]
-        if look == .null { look = RapidRetouchSettings.identityLook }
-        for adjustment in preset.adjustments {
-            look[adjustment.path] = .number(adjustment.amount)
-        }
-        next.params[RapidRetouchSettings.lookPath] = look
-        var groups = next.params[RapidRetouchSettings.enabledGroupsPath]
-        if groups == .null { groups = RapidRetouchSettings.identityEnabledGroups }
-        for group in preset.enabledGroups { groups[group] = .bool(true) }
-        next.params[RapidRetouchSettings.enabledGroupsPath] = groups
-        next.params[RapidRetouchSettings.enabledPath] = .bool(true)
-        apply(next, action: "Add \(preset.title) Retouch")
-    }
-    func generatePortraitRetouchMask() {
-        guard !portraitRetouchMaskGenerating, value(RapidRetouchSettings.enabledPath).bool,
-              let worker = portraitWorker, portraitFramePath != nil, portraitFrameKey != nil else {
-            error = "Enable retouching and wait for its preview before generating a portrait mask."
-            return
-        }
-        portraitRetouchMaskGenerating = true
-        let area = portraitRetouchBrushRegion
-        guard area != "repair" else { return }
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                var params: [String: JSONValue] = [:]
-                let selectedPerson = self.value("portrait_retouch.look.person")
-                if selectedPerson != .null { params["person"] = selectedPerson }
-                if area != "subject" { params["region"] = .string(area) }
-                let result = try await worker.request(method: area == "subject" ? "mask" : "region_view", params: params)
-                guard let jpeg = Data(base64Encoded: result["preview"].string),
-                      let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
-                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                    throw EngineError(message: "RapidRetouch returned an invalid mask preview.")
-                }
-                self.portraitRetouchMaskPreview = image
-                self.portraitRetouchOverlayVisible = true
-                if result["faces"] != .null { self.portraitFaceCount = Int(result["faces"].double) }
-            } catch { self.error = error.localizedDescription }
-            self.portraitRetouchMaskGenerating = false
-        }
-    }
-    func beginPortraitRetouchBrush(at point: CGPoint) {
-        portraitRetouchStroke = [[point.x, point.y]]
-    }
-    func continuePortraitRetouchBrush(at point: CGPoint) {
-        guard !portraitRetouchStroke.isEmpty else { return }
-        portraitRetouchStroke.append([point.x, point.y])
-    }
-    func endPortraitRetouchBrush() {
-        guard !portraitRetouchStroke.isEmpty, let worker = portraitWorker else { return }
-        let points = portraitRetouchStroke
-        portraitRetouchStroke = []
-        let area = portraitRetouchBrushRegion
-        if area == "repair" {
-            if portraitRetouchRepairKind == "patch" {
-                guard let outline = portraitPatchOutline else {
-                    portraitPatchOutline = points
-                    error = "Patch outline set. Brush once more to choose the clean source texture."
-                    return
-                }
-                portraitPatchOutline = nil
-                performPortraitRemoval(worker: worker, points: outline, kind: "patch", offset: points[0])
-            } else {
-                performPortraitRemoval(worker: worker, points: points, kind: portraitRetouchRepairKind)
-            }
-            return
-        }
-        let mode = portraitRetouchBrushSubtract ? (area == "subject" ? "subtract" : "remove") : "add"
-        let radius = portraitRetouchBrushSize / max(1, max(imageSize.width, imageSize.height))
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let method = area == "subject" ? "mask_paint" : "region_paint"
-                var params: [String: JSONValue] = ["mode": .string(mode), "points": .array(points.map { .array($0.map(JSONValue.number)) }),
-                                                   "radius": .number(radius)]
-                if area != "subject" { params["region"] = .string(area) }
-                if self.value("portrait_retouch.look.person") != .null {
-                    params["person"] = self.value("portrait_retouch.look.person")
-                }
-                let result = try await worker.request(method: method, params: params)
-                if let jpeg = Data(base64Encoded: result["preview"].string),
-                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil) {
-                    self.portraitRetouchMaskPreview = CGImageSourceCreateImageAtIndex(source, 0, nil)
-                }
-                if result["faces"] != .null { self.portraitFaceCount = Int(result["faces"].double) }
-                let saved = try await worker.request(method: "session_state")
-                var next = self.state
-                next.params["portrait_retouch.session"] = saved
-                self.apply(next, action: "Refine Portrait Mask")
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-    private func performPortraitRemoval(worker: RapidRetouchWorker, points: [[Double]], kind: String, offset: [Double]? = nil) {
-        let radius = portraitRetouchBrushSize / max(1, max(imageSize.width, imageSize.height))
-        let look = RapidRetouchSettings.activeLook(in: state.params)
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                var params = look
-                params["points"] = .array(points.map { .array($0.map(JSONValue.number)) })
-                params["radius"] = .number(radius)
-                params["kind"] = .string(kind)
-                params["strength"] = .number(self.portraitRetouchRepairStrength)
-                if let offset { params["offset"] = .array(offset.map(JSONValue.number)) }
-                let result = try await worker.request(method: "remove", params: params)
-                if let jpeg = Data(base64Encoded: result["preview"].string),
-                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil) {
-                    self.portraitRetouchMaskPreview = CGImageSourceCreateImageAtIndex(source, 0, nil)
-                    self.portraitRetouchOverlayVisible = true
-                }
-                let saved = try await worker.request(method: "session_state")
-                var next = self.state
-                next.params["portrait_retouch.session"] = saved
-                self.apply(next, action: "Portrait Repair")
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-    func undoPortraitRetouchMaskEdit() { editPortraitRetouchMask(clear: false) }
-    func clearPortraitRetouchMaskEdits() { editPortraitRetouchMask(clear: true) }
-    private func editPortraitRetouchMask(clear: Bool) {
-        guard let worker = portraitWorker else { return }
-        let area = portraitRetouchBrushRegion
-        let method: String
-        var params: [String: JSONValue] = [:]
-        if area == "repair" {
-            method = clear ? "clear_removals" : "undo_remove"
-            params.merge(RapidRetouchSettings.activeLook(in: state.params)) { _, new in new }
-        } else if area == "subject" { method = clear ? "clear_mask_edits" : "undo_mask_edit" }
-        else {
-            method = clear ? "clear_region_edits" : "undo_region_edit"
-            params["region"] = .string(area)
-            let person = value("portrait_retouch.look.person")
-            if person != .null { params["person"] = person }
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await worker.request(method: method, params: params)
-                if let jpeg = Data(base64Encoded: result["preview"].string),
-                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil) {
-                    self.portraitRetouchMaskPreview = CGImageSourceCreateImageAtIndex(source, 0, nil)
-                }
-                let saved = try await worker.request(method: "session_state")
-                var next = self.state
-                next.params["portrait_retouch.session"] = saved
-                self.apply(next, action: clear ? "Clear Portrait Mask Edits" : "Undo Portrait Mask Edit")
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-    func setPortraitRetouchEnabled(_ enabled: Bool) {
-        var next = state
-        if next.params[RapidRetouchSettings.lookPath] == .null {
-            next.params[RapidRetouchSettings.lookPath] = RapidRetouchSettings.identityLook
-        }
-        if next.params[RapidRetouchSettings.enabledGroupsPath] == .null {
-            next.params[RapidRetouchSettings.enabledGroupsPath] = RapidRetouchSettings.identityEnabledGroups
-        }
-        next.params[RapidRetouchSettings.enabledPath] = .bool(enabled)
-        apply(next, action: "Toggle Portrait Retouch")
-    }
-    func stopPortraitRetouchWorker() {
-        portraitWorker?.stop()
-        portraitWorker = nil
-        portraitFrameKey = nil
-        portraitSessionKey = nil
-        portraitFramePath = nil
-        portraitRetouchBrushActive = false
-        portraitRetouchMaskPreview = nil
-        portraitRetouchOverlayVisible = false
-    }
+
     func whiteBalanceTemperature(linkTint: Bool) -> Binding<Double> {
         Binding(get: { self.value("io.raw_white_balance.temperature").double },
                 set: { self.setWhiteBalanceTemperature($0, linkTint: linkTint) })
     }
+
     /// Map Kelvin to a gentle control track around the no-op target while
     /// keeping the displayed and typed value in Kelvin. The logarithmic
     /// temperature scale still reaches the full tungsten-to-daylight range.
@@ -1269,6 +1313,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.setWhiteBalanceTemperature(self.whiteBalanceTemperature(atTrackPosition: position), linkTint: linkTint)
         })
     }
+
     func whiteBalanceTemperaturePosition(_ temperature: Double) -> Double {
         let normalized = log(min(max(temperature, 1667), 25000) / 1667) / log(25000 / 1667)
         let neutral = log(6504.0 / 1667) / log(25000.0 / 1667)
@@ -1277,6 +1322,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         return sqrt((normalized - neutral) / (1 - neutral)) * 100
     }
+
     private func whiteBalanceTemperature(atTrackPosition position: Double) -> Double {
         let position = min(max(position, -100), 100)
         let neutral = log(6504.0 / 1667) / log(25000.0 / 1667)
@@ -1284,6 +1330,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let normalized = position < 0 ? neutral - amount * neutral : neutral + amount * (1 - neutral)
         return 1667 * pow(25000 / 1667, normalized)
     }
+
     /// The WB pad uses horizontal travel for temperature and vertical travel
     /// for tint. Center is the no-op custom correction over the RAW's As Shot gains.
     func whiteBalanceWheelPosition() -> (hue: Double, strength: Double) {
@@ -1301,6 +1348,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let hue = (atan2(tint, temperatureOffset) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
         return (hue, strength)
     }
+
     func setWhiteBalanceWheel(hue: Double, strength: Double) {
         let radians = hue * .pi / 180
         let x = cos(radians), y = sin(radians)
@@ -1311,11 +1359,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let temperature = whiteBalanceTemperature(atTrackPosition: temperatureOffset)
         var next = state
         next.params["io.raw_white_balance.mode"] = .string("custom")
-        next.params["io.raw_white_balance.temperature"] = .number(Self.snap(temperature, to: 1667...25000, step: 1))
-        next.params["io.raw_white_balance.tint"] = .number(Self.snap(whiteBalanceTintValue(for: tintAmount), to: 0.01...4, step: 0.001))
+        next.params["io.raw_white_balance.temperature"] = .number(Self.snap(temperature, to: 1667 ... 25000, step: 1))
+        next.params["io.raw_white_balance.tint"] = .number(Self.snap(whiteBalanceTintValue(for: tintAmount), to: 0.01 ... 4, step: 0.001))
         next.params["prep.color_correction_offset"] = defaultValue("prep.color_correction_offset")
         apply(next, action: "Color Correction White Balance")
     }
+
     /// Applies direct, normalized RAW white-balance pad coordinates.
     /// Temperature uses -100 (cool) to +100 (warm); tint uses -100 (magenta)
     /// to +100 (green), with zero at neutral.
@@ -1325,11 +1374,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let temperature = whiteBalanceTemperature(atTrackPosition: temperatureOffset)
         var next = state
         next.params["io.raw_white_balance.mode"] = .string("custom")
-        next.params["io.raw_white_balance.temperature"] = .number(Self.snap(temperature, to: 1667...25000, step: 1))
-        next.params["io.raw_white_balance.tint"] = .number(Self.snap(whiteBalanceTintValue(for: tintAmount), to: 0.01...4, step: 0.001))
+        next.params["io.raw_white_balance.temperature"] = .number(Self.snap(temperature, to: 1667 ... 25000, step: 1))
+        next.params["io.raw_white_balance.tint"] = .number(Self.snap(whiteBalanceTintValue(for: tintAmount), to: 0.01 ... 4, step: 0.001))
         next.params["prep.color_correction_offset"] = defaultValue("prep.color_correction_offset")
         apply(next, action: "Color Correction White Balance")
     }
+
     func resetColorCorrection() {
         var next = state
         for path in ["prep.color_correction_offset", "prep.color_correction_saturation"] {
@@ -1337,22 +1387,28 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         if isRaw {
             for path in ["io.raw_white_balance.mode", "io.raw_white_balance.temperature",
-                         "io.raw_white_balance.tint", "io.raw_white_balance.method"] {
+                         "io.raw_white_balance.tint", "io.raw_white_balance.method"]
+            {
                 next.params[path] = defaultValue(path)
             }
         }
         apply(next, action: "Reset Color Correction")
     }
+
     func whiteBalanceTintAmount(for value: Double) -> Double {
         let tint = min(max(value, 0.01), 4)
-        if tint < 1 { return -sqrt(log(tint) / log(0.01)) * 100 }
+        if tint < 1 {
+            return -sqrt(log(tint) / log(0.01)) * 100
+        }
         return sqrt(log(tint) / log(4)) * 100
     }
+
     func whiteBalanceTintValue(for amount: Double) -> Double {
         let amount = min(max(amount, -100), 100)
         let eased = (amount / 100) * (amount / 100)
         return amount < 0 ? pow(0.01, eased) : pow(4, eased)
     }
+
     /// Show tint as a signed, centered correction instead of the decoder's
     /// opaque multiplicative green-channel gain. The stored parameter remains
     /// unchanged, so existing edits, presets and exports retain their meaning.
@@ -1361,9 +1417,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.whiteBalanceTintAmount(for: self.value("io.raw_white_balance.tint").double)
         }, set: { amount in
             let tint = self.whiteBalanceTintValue(for: amount)
-            self.set("io.raw_white_balance.tint", .number(Self.snap(tint, to: 0.01...4, step: 0.001)))
+            self.set("io.raw_white_balance.tint", .number(Self.snap(tint, to: 0.01 ... 4, step: 0.001)))
         })
     }
+
     /// A track position with neutral tint at zero and equal travel toward
     /// magenta and green. The displayed field continues to use the engine's
     /// multiplicative tint value so saved edits and typed values stay native.
@@ -1374,13 +1431,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }, set: { position in
             let position = min(max(position, -100), 100)
             let tint = position < 0 ? 1 + position / 100 * 0.99 : 1 + position / 100 * 3
-            self.set("io.raw_white_balance.tint", .number(Self.snap(tint, to: 0.01...4, step: 0.001)))
+            self.set("io.raw_white_balance.tint", .number(Self.snap(tint, to: 0.01 ... 4, step: 0.001)))
         })
     }
+
     func setWhiteBalanceTemperature(_ value: Double, linkTint: Bool) {
         let temperaturePath = "io.raw_white_balance.temperature"
         let tintPath = "io.raw_white_balance.tint"
-        let temperature = Self.snap(value, to: 1667...25000, step: 1)
+        let temperature = Self.snap(value, to: 1667 ... 25000, step: 1)
         let previousTemperature = self.value(temperaturePath).double
         var next = state
         next.params[temperaturePath] = .number(temperature)
@@ -1390,24 +1448,30 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // Kelvin change has a visible, consistent effect around neutral.
             let tint = linkedWhiteBalanceTint(self.value(tintPath).double,
                                               temperatureDelta: temperature - previousTemperature)
-            next.params[tintPath] = .number(Self.snap(tint, to: 0.01...4, step: 0.001))
+            next.params[tintPath] = .number(Self.snap(tint, to: 0.01 ... 4, step: 0.001))
         }
         apply(next, action: "Change White Balance")
     }
+
     /// The enlarger's magenta or yellow shift, moving the other as Shifts
     /// move says; both change in one step. Reset stays per slider.
     func filterShift(_ path: String, step: Double) -> Binding<Double> {
         Binding(get: { self.value(path).double }, set: { newValue in
             let snapped = Self.snap(newValue, to: FilterLink.range, step: step)
-            guard self.filterLink != .separate else { return self.set(path, .number(snapped)) }
+            guard self.filterLink != .separate else {
+                self.set(path, .number(snapped))
+                return
+            }
             let (m, y) = self.filterLink.shifts(moving: path, to: snapped,
-                                                magenta: self.value(FilterLink.magenta).double, yellow: self.value(FilterLink.yellow).double)
+                                                magenta: self.value(FilterLink.magenta).double,
+                                                yellow: self.value(FilterLink.yellow).double)
             var next = self.state
             next.params[FilterLink.magenta] = .number(m)
             next.params[FilterLink.yellow] = .number(y)
             self.apply(next, action: "Change Adjustment")
         })
     }
+
     /// The last drag or click that changed the edit: before and after.
     @ObservationIgnored private var lastInteraction: (start: EditState, end: EditState)?
     /// Resets a shift; linked (Together, Opposite ways), both reset, as
@@ -1415,9 +1479,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func resetFilterShift(_ path: String) {
         guard filterLink != .separate else { return resetValue(path) }
         var next = state
-        for shift in [FilterLink.magenta, FilterLink.yellow] { next.params[shift] = defaultValue(shift) }
+        for shift in [FilterLink.magenta, FilterLink.yellow] {
+            next.params[shift] = defaultValue(shift)
+        }
         apply(next, action: "Change Adjustment")
     }
+
     /// A double-click on a shift's track. Its first click moved the shift to
     /// the pointer, and a linked one with it: that click is undone first,
     /// exactly, so the reset is one step from before it.
@@ -1428,41 +1495,55 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         lastInteraction = nil
         resetFilterShift(path)
     }
+
     /// Grain arrays (`film_render.grain.<field>`) are null until edited: the
     /// engine then uses the film's preset, which the catalog resolves.
-    var filmIsBW: Bool { films.first { $0.id == film }?.bw ?? false }
+    var filmIsBW: Bool {
+        films.first { $0.id == film }?.bw ?? false
+    }
+
     func stockDefaults(_ path: String) -> [Double] {
         let field = path.split(separator: ".").last.map(String.init) ?? path
         if let baseline = resetBaseline, baseline.groups.contains(.filmPrint) {
             let saved = baseline.params[path].array.map(\.double)
-            if !saved.isEmpty { return saved }
+            if !saved.isEmpty {
+                return saved
+            }
             if case .null = baseline.params[path] {
                 return films.first { $0.id == baseline.film }?.grain[field].array.map(\.double) ?? []
             }
         }
         return films.first { $0.id == film }?.grain[field].array.map(\.double) ?? []
     }
+
     func stockDefault(_ path: String, _ index: Int) -> Double {
         let preset = stockDefaults(path)
         return preset.indices.contains(index) ? preset[index] : 0
     }
+
     private func stockValues(_ path: String) -> [Double] {
         let saved = value(path).array.map(\.double)
         return saved.isEmpty ? stockDefaults(path) : saved
     }
+
     func stockNumber(_ path: String, _ index: Int, range: ClosedRange<Double>, step: Double) -> Binding<Double> {
         Binding(get: {
             let values = self.stockValues(path)
             return values.indices.contains(index) ? values[index] : 0
         }, set: { self.setStock(path, index, Self.snap($0, to: range, step: step)) })
     }
+
     func isStockModified(_ path: String, _ index: Int) -> Bool {
         let values = stockValues(path)
         guard values.indices.contains(index) else { return false }
         let preset = stockDefault(path, index)
         return abs(values[index] - preset) > 1e-6 * max(1, abs(preset))
     }
-    func resetStock(_ path: String, _ index: Int) { setStock(path, index, stockDefault(path, index)) }
+
+    func resetStock(_ path: String, _ index: Int) {
+        setStock(path, index, stockDefault(path, index))
+    }
+
     /// Back at the preset in every lane, the array returns to null so a
     /// later film change applies that film's preset.
     private func setStock(_ path: String, _ index: Int, _ newValue: Double) {
@@ -1474,6 +1555,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             && zip(values, preset).allSatisfy { abs($0 - $1) <= 1e-6 * max(1, abs($1)) }
         set(path, atPreset ? .null : .array(values.map(JSONValue.number)))
     }
+
     /// The input colour pop-up: "auto", "manual", or "assume:" and the
     /// colour space (`io.input_interpretation`).
     var inputInterpretation: Binding<String> {
@@ -1491,9 +1573,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.apply(next, action: "Change Input Colour")
         })
     }
+
     func toggle(_ path: String) -> Binding<Bool> {
         Binding(get: { self.value(path).bool }, set: { self.set(path, .bool($0)) })
     }
+
     func choice(_ path: String) -> Binding<String> {
         Binding(get: { self.value(path).string }, set: { self.set(path, .string($0)) })
     }
@@ -1514,13 +1598,17 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.interactionEndTask = nil
             endInteraction(action: "Change Color Separation")
         }
-        if interactionStart == nil { interactionStart = state }
+        if interactionStart == nil {
+            interactionStart = state
+        }
         hideActivity()
     }
 
     /// Coalesces a native color well's stream of changes into one undo step.
     func setInteractive(_ path: String, _ value: JSONValue, action: String) {
-        if interactionStart == nil { interactionStart = state; hideActivity() }
+        if interactionStart == nil {
+            interactionStart = state; hideActivity()
+        }
         var next = state
         next.params[path] = value
         replaceState(next)
@@ -1528,8 +1616,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         interactionEndTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self else { return }
-            self.interactionEndTask = nil
-            self.endInteraction(action: action)
+            interactionEndTask = nil
+            endInteraction(action: action)
         }
     }
 
@@ -1539,7 +1627,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard let start = interactionStart else { return }
         interactionStart = nil
         lastInteraction = start != state ? (start, state) : nil
-        if start != state { registerUndo(restoring: start, action: action) }
+        if start != state {
+            registerUndo(restoring: start, action: action)
+        }
         // The last proxy frame may have arrived while its clipping overlay
         // task was being cancelled by the next slider frame. Refresh once
         // after interaction ends so the indicator always settles to the
@@ -1549,15 +1639,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // RAW frames intentionally stay on the interactive proxy; forcing a
         // settled render here made every RAW slider release decode/develop at
         // full resolution and left the editor showing Developing for seconds.
-        if !isRaw { quickStep = FrameID(revision: revision, generation: sourceGeneration) }
-        if showingInteractiveFrame, ready, source != nil, !closing { scheduleRender() }
-        if !previewCurrent { scheduleActivity() }
+        if !isRaw {
+            quickStep = previewLifecycle.request(generation: sourceGeneration)
+        }
+        if showingInteractiveFrame, ready, source != nil, !closing {
+            scheduleRender()
+        }
+        if !previewCurrent {
+            scheduleActivity()
+        }
         pumpPreviews()
     }
 
     func chooseFilm(_ stock: String) {
         apply(PreviewRules.choosing(stock, paper: false, keepPaper: previews.keepPaper, in: state, stocks: stocks), action: "Change Film")
     }
+
     func choosePaper(_ stock: String) {
         apply(PreviewRules.choosing(stock, paper: true, keepPaper: previews.keepPaper, in: state, stocks: stocks), action: "Change Paper")
     }
@@ -1569,18 +1666,31 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func openTray(paper: Bool) {
         guard previews.enabled, source != nil, !cropping, mode == .photo else { return }
         if let tray {
-            if tray.paper == paper { return }
+            if tray.paper == paper {
+                return
+            }
             endTray(keep: true)
         }
         // A slide is scanned: there's no paper to choose.
-        if paper, state.params["io.scan_film"].bool { return }
+        if paper, state.params["io.scan_film"].bool {
+            return
+        }
         tray = TrayVisit(paper: paper, before: state)
-        if paper { previews.paperOpen = true } else { previews.filmOpen = true }
+        if paper {
+            previews.paperOpen = true
+        } else {
+            previews.filmOpen = true
+        }
         pumpPreviews()
     }
+
     /// A click on a name: opens its tray, or closes it keeping the stock.
     func toggleTray(paper: Bool) {
-        if tray?.paper == paper { endTray(keep: true) } else { openTray(paper: paper) }
+        if tray?.paper == paper {
+            endTray(keep: true)
+        } else {
+            openTray(paper: paper)
+        }
     }
 
     /// Tries a stock on the photograph; the tray stays open. Tries aren't
@@ -1597,8 +1707,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard !previewCurrent, let stock = stocks.first(where: { $0.paper == tray.paper && $0.id == id }),
               let tile = previews.tile(id, paper: tray.paper), let image = tile.image else { return }
         let wanted = PreviewTile.Key(generation: sourceGeneration, request: PreviewRules.request(
-            for: stock, keepPaper: previews.keepPaper, state: renderState, stocks: stocks, source: source, generation: sourceGeneration))
-        if tile.shown == wanted { trialImage = image }
+            for: stock, keepPaper: previews.keepPaper, state: renderState, stocks: stocks, source: source, generation: sourceGeneration
+        ))
+        if tile.shown == wanted {
+            trialImage = image
+        }
     }
 
     /// ← →: the previous or next stock, in the tray's order, through the
@@ -1606,7 +1719,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func stepTray(by offset: Int) {
         guard let tray else { return }
         let sections = StockTrayRules.sections(tray.paper ? paperGroups : filmGroups,
-                                               favorites: previews.favorites(in: tray.paper ? papers : listedFilms, paper: tray.paper), query: tray.query)
+                                               favorites: previews.favorites(in: tray.paper ? papers : listedFilms, paper: tray.paper),
+                                               query: tray.query)
         guard let place = StockTrayRules.step(from: tray.paper ? paper : film, inFavourites: tray.inFavourites, by: offset,
                                               in: StockTrayRules.places(sections)) else { return }
         tray.inFavourites = place.favourite
@@ -1623,21 +1737,26 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         previews.filmOpen = false; previews.paperOpen = false
         let before = withPreferences(tray.before)
         if keep {
-            if state != before { registerUndo(restoring: tray.before, action: tray.action) }
+            if state != before {
+                registerUndo(restoring: tray.before, action: tray.action)
+            }
         } else if state != before {
             replaceState(tray.before)
         }
         pumpPreviews()
     }
+
     /// The state with the app's preferences that travel in it.
     private func withPreferences(_ state: EditState) -> EditState {
         var state = state; state.limitPreview = limitsPreview; return state
     }
+
     func border<Value>(_ setting: WritableKeyPath<BorderSettings, Value>) -> Binding<Value> {
         Binding(get: { self.border[keyPath: setting] }, set: {
             var next = self.state; next.border[keyPath: setting] = $0; self.apply(next, action: "Change Border")
         })
     }
+
     /// A border width as a percentage of the long edge, stepped like the
     /// adjustment sliders. Back at the default it stores the default exactly,
     /// so exports match ones made before widths could change.
@@ -1647,6 +1766,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.border(setting).wrappedValue = abs(fraction - initial) < 1e-9 ? initial : fraction
         })
     }
+
     /// The colour panel sends a stream of colours while one is dragged, so
     /// one undo step covers each run of changes to the same colour.
     func borderColor(_ setting: WritableKeyPath<BorderSettings, BorderColor>) -> Binding<CGColor> {
@@ -1661,6 +1781,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.lastColorEdit = (setting, next, Date())
         })
     }
+
     /// Keeps the border, crop, and Image Size's Longest side, like the film,
     /// paper, and rotation.
     func reset() {
@@ -1670,7 +1791,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let keepGroups = baseline?.groups ?? []
         let savedParams = baseline?.params
         func restore(_ value: JSONValue, path: String) {
-            if case .object(let fields) = value {
+            if case let .object(fields) = value {
                 for (key, child) in fields {
                     restore(child, path: path.isEmpty ? key : "\(path).\(key)")
                 }
@@ -1678,24 +1799,36 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 next.params[path] = value
             }
         }
-        if let savedParams { restore(savedParams, path: "") }
-        if keepGroups.contains(.filmStock), let baseline { next.film = baseline.film }
-        if keepGroups.contains(.paperStock), let baseline { next.paper = baseline.paper }
-        if keepGroups.contains(.output) {
-            if let baseline { next.crop = baseline.crop; next.border = baseline.border }
+        if let savedParams {
+            restore(savedParams, path: "")
+        }
+        if keepGroups.contains(.filmStock), let baseline {
+            next.film = baseline.film
+        }
+        if keepGroups.contains(.paperStock), let baseline {
+            next.paper = baseline.paper
+        }
+        if keepGroups.contains(.output), let baseline {
+            next.crop = baseline.crop; next.border = baseline.border
         }
         next.brightnessMatch = autoPlaceNewImages ? BrightnessMatch() : nil
         if keepGroups.contains(.exposure), let savedParams,
-           savedParams["camera.auto_exposure"].bool {
+           savedParams["camera.auto_exposure"].bool
+        {
             next.brightnessMatch = BrightnessMatch()
         }
         next.params["io.rotate_cw"] = state.params["io.rotate_cw"]
-        if !keepGroups.contains(.output) { next.params[ImageSize.targetPath] = state.params[ImageSize.targetPath] }
+        if !keepGroups.contains(.output) {
+            next.params[ImageSize.targetPath] = state.params[ImageSize.targetPath]
+        }
         next.params["io.scan_film"] = .bool(films.first(where: { $0.id == next.film })?.positive ?? false)
         customFilmFormat = false
         apply(next, action: "Reset Adjustments")
-        if keepGroups.contains(.output), let baseline { choosePreviewSpace(baseline.previewSpace) }
+        if keepGroups.contains(.output), let baseline {
+            choosePreviewSpace(baseline.previewSpace)
+        }
     }
+
     /// Captures the selected adjustment families as a global baseline used by
     /// Reset on every photograph. Values are a small JSON parameter snapshot.
     func saveGlobalResetDefaults() {
@@ -1707,6 +1840,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         baseline.persist()
         resetBaseline = baseline
     }
+
     /// Puts the controls `targets` name back to their defaults, in one undo
     /// step (the ↺ on a tab's list of edits, and Reset on the tab).
     func resetEdits(_ targets: [ResetTarget], action: String) {
@@ -1716,11 +1850,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var masksToRemove = Set<Int>()
         var spaceToRestore: String?
         // Exposure first: turning matching on after it sets Exposure to 0.
-        if targets.contains(.exposure) { next.params["prep.exposure_ev"] = .number(matchedEV) }
+        if targets.contains(.exposure) {
+            next.params["prep.exposure_ev"] = .number(matchedEV)
+        }
         for target in targets {
             switch target {
-            case .param(let path): next.params[path] = defaultValue(path)
-            case .stock(let path, let index): lanes[path, default: []].append(index)
+            case let .param(path): next.params[path] = defaultValue(path)
+            case let .stock(path, index): lanes[path, default: []].append(index)
             case .exposure: break
             case .matchBrightness:
                 if autoPlaceNewImages {
@@ -1732,7 +1868,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             case .scanFilm:
                 let stock = resetBaseline.flatMap { $0.groups.contains(.filmStock) ? $0.film : nil } ?? next.film
                 next.params["io.scan_film"] = .bool(films.first(where: { $0.id == stock })?.positive ?? false)
-            case .removeBackgroundMask(let index):
+            case let .removeBackgroundMask(index):
                 masksToRemove.insert(index)
             case .previewSpace:
                 spaceToRestore = resetBaseline?.groups.contains(.output) == true
@@ -1750,7 +1886,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         for (path, indices) in lanes {
             var values = stockValues(path)
-            for index in indices where values.indices.contains(index) { values[index] = stockDefault(path, index) }
+            for index in indices where values.indices.contains(index) {
+                values[index] = stockDefault(path, index)
+            }
             let preset = stockDefaults(path)
             let atPreset = values.count == preset.count && zip(values, preset).allSatisfy { abs($0 - $1) <= 1e-6 * max(1, abs($1)) }
             next.params[path] = atPreset ? .null : .array(values.map(JSONValue.number))
@@ -1764,25 +1902,33 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 .filter { !masksToRemove.contains($0.offset) }.map(\.element))
         }
         apply(next, action: action)
-        if let spaceToRestore { choosePreviewSpace(spaceToRestore) }
+        if let spaceToRestore {
+            choosePreviewSpace(spaceToRestore)
+        }
     }
+
     /// Reset on one tab: every control the tab's count stands for.
     func resetEdits(tab: InspectorTab) {
         resetEdits(InspectorEdits.edits(tab, self).map(\.target), action: "Reset \(tab.rawValue)")
     }
+
     /// A lane of a grain array, the film's preset while it is untouched.
     func stockValue(_ path: String, _ index: Int) -> Double {
         let values = stockValues(path)
         return values.indices.contains(index) ? values[index] : 0
     }
+
     private func apply(_ next: EditState, action: String) {
         guard next != state else { return }
         // Any other edit keeps the stock being tried and closes the tray, so
         // the visit stays one undo step before it.
         endTray(keep: true)
-        if !interacting { registerUndo(restoring: state, action: action) }
+        if !interacting {
+            registerUndo(restoring: state, action: action)
+        }
         replaceState(next)
     }
+
     /// A border, crop, or rotation change only redraws the canvas; anything
     /// else re-renders.
     private func replaceState(_ next: EditState) {
@@ -1791,26 +1937,37 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let next = withPreferences(next)
         let render = next.rendered != state.rendered
         // The enlarged tile was of the edit before.
-        if render { trialImage = nil }
+        if render {
+            trialImage = nil
+        }
         state = next
         if let slot = editingVersionSlot,
-           let index = savedVersions.firstIndex(where: { $0.slot == slot }) {
+           let index = savedVersions.firstIndex(where: { $0.slot == slot })
+        {
             let updated = SavedEditVersion(slot: slot, state: Self.userEdits(next))
             if savedVersions[index] != updated {
                 savedVersions[index] = updated
                 versionImages[slot] = nil
                 persistVersions()
                 if comparisonMode == .versionWipe || comparisonMode == .threeUp {
-                    if versionPreviewTask == nil { renderVersionPreviews() }
-                    else { versionPreviewRefreshPending = true }
+                    if versionPreviewTask == nil {
+                        renderVersionPreviews()
+                    } else {
+                        versionPreviewRefreshPending = true
+                    }
                 }
             }
         }
         // A crop doesn't re-render the preview, but it changes the thumbnails.
-        if render { changed() } else { pumpPreviews() }
+        if render {
+            changed()
+        } else {
+            pumpPreviews()
+        }
         reconcileBrightnessMatch()
         scheduleSidecarWrite()
     }
+
     private func registerUndo(restoring previous: EditState, action: String) {
         undoManager?.registerUndo(withTarget: self) { model in
             let previous = model.withPreferences(previous)
@@ -1820,6 +1977,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         undoManager?.setActionName(action)
     }
+
     func rotate() {
         let turned = JSONValue.number(Double((Int(value("io.rotate_cw").double) + 1) % 4))
         if cropping {
@@ -1830,13 +1988,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             zoom(fit: true)
         }
     }
-    func zoom(fit: Bool) { fitImage = fit; zoomCommand = UUID() }
+
+    func zoom(fit: Bool) {
+        fitImage = fit; zoomCommand = UUID()
+    }
 
     /// Double-clicking the photograph, as in Lightroom: a zoomed one fits
     /// the window, a fitted one shows the grid. Cropping has its own.
     func doubleClickPhotograph(zoomed: Bool) {
         guard mode == .photo, !cropping else { return }
-        if zoomed { zoom(fit: true) } else { showLibrary() }
+        if zoomed {
+            zoom(fit: true)
+        } else {
+            showLibrary()
+        }
     }
 
     // MARK: Image Size
@@ -1868,7 +2033,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         if sourceSize != .zero {
             let working = ImageSize.working(source: sourceSize, target: pixels, crop: crop)
-            if ImageSize.exceedsLimit(working: working, source: sourceSize) { return ImageSize.limitMessage(working: working) }
+            if ImageSize.exceedsLimit(working: working, source: sourceSize) {
+                return ImageSize.limitMessage(working: working)
+            }
         }
         ImageSize.remembered = pixels
         var next = state; next.params[ImageSize.targetPath] = .number(Double(pixels))
@@ -1912,11 +2079,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         endTray(keep: true)
         cropSession = CropSession(start: state, photo: shownImageSize, rotation: imageRotation, source: sourceSize)
     }
+
     /// A quarter turn, which happens only while cropping (§4.10): from the
     /// menu, or ⌘R / ⌥⌘R, it starts cropping first. Done keeps it with the
     /// crop as one undo step; Cancel turns it back.
     func turn(clockwise: Bool) {
-        if !cropping { beginCrop() }
+        if !cropping {
+            beginCrop()
+        }
         guard cropping else { return }
         let turns = (Int(value("io.rotate_cw").double) + (clockwise ? 1 : 3)) % 4
         var next = state; next.params["io.rotate_cw"] = .number(Double(turns)); replaceState(next)
@@ -1927,13 +2097,17 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func endCrop(apply: Bool) {
         guard let session = cropSession else { return }
         // A crop too small for the Longest side stays a draft, with its error shown.
-        if apply, session.sizeError != nil { NSSound.beep(); return }
+        if apply, session.sizeError != nil {
+            NSSound.beep(); return
+        }
         cropSession = nil
         let rotation = session.start.params["io.rotate_cw"]
         if apply {
             var previous = state; previous.crop = session.start.crop; previous.params["io.rotate_cw"] = rotation
             var next = state; next.crop = session.settings
-            if next != previous { registerUndo(restoring: previous, action: "Crop") }
+            if next != previous {
+                registerUndo(restoring: previous, action: "Crop")
+            }
             replaceState(next)
         } else if state.params["io.rotate_cw"] != rotation {
             var next = state; next.params["io.rotate_cw"] = rotation; replaceState(next)
@@ -1943,7 +2117,38 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     // MARK: Opening
 
-    nonisolated static let rawExtensions = ["dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "ptx", "srw", "x3f", "iiq", "3fr", "ari", "bay", "crw", "dcr", "drf", "erf", "fff", "k25", "kdc", "mef", "mos", "mrw", "rwl"]
+    nonisolated static let rawExtensions = [
+        "dng",
+        "cr2",
+        "cr3",
+        "nef",
+        "nrw",
+        "arw",
+        "srf",
+        "sr2",
+        "raf",
+        "orf",
+        "rw2",
+        "pef",
+        "ptx",
+        "srw",
+        "x3f",
+        "iiq",
+        "3fr",
+        "ari",
+        "bay",
+        "crw",
+        "dcr",
+        "drf",
+        "erf",
+        "fff",
+        "k25",
+        "kdc",
+        "mef",
+        "mos",
+        "mrw",
+        "rwl",
+    ]
 
     func openPanel() {
         let panel = Self.makeOpenPanel()
@@ -1952,7 +2157,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             panel.directoryURL = source
         }
         panel.begin { [weak self] response in
-            if response == .OK, let url = panel.url { self?.open(url) }
+            if response == .OK, let url = panel.url {
+                self?.open(url)
+            }
         }
     }
 
@@ -1979,14 +2186,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 return
             }
             open(first)
-            if source == first { showLibrary() }
+            if source == first {
+                showLibrary()
+            }
             return
         }
         explicitOpenRequested = true
         libraryCullScope = nil
         mode = .photo
         // During launch it undoes a restore at launch; later it supersedes it.
-        if launching { discardLaunchRestore() } else { launchRestore = nil }
+        if launching {
+            discardLaunchRestore()
+        } else {
+            launchRestore = nil
+        }
         open(url, restoring: nil)
     }
 
@@ -2010,14 +2223,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         saveOpenThumbnail()
         saveOpenRender()
         // Paste from Previous: the last photograph left with edits.
-        if photoSidecar?.written != nil, photoSidecar?.photo == source { previousEdits = Self.userEdits(state) }
+        if photoSidecar?.written != nil, photoSidecar?.photo == source {
+            previousEdits = Self.userEdits(state)
+        }
         let previous = state
         cancelBrightnessMatch(); brightnessMatchFailure = nil
         sourceDeleted = false
-        source = url; sourceVariant = item.variantID; image = nil; placeholder = nil; standIn = nil; previewCurrent = false; developFailure = nil
+        source = url; sourceVariant = item
+            .variantID; image = nil; placeholder = nil; standIn = nil; previewCurrent = false; developFailure = nil
         asShotWhiteBalance = nil
         // Leaving the grid opens its current photograph and keeps the selection.
-        if selection.current != item { selection.select(item) }
+        if selection.current != item {
+            selection.select(item)
+        }
         sourceSize = .zero; workingSize = .zero; previewScale = 1
         showingCachedPreview = false
         updateHistogram()
@@ -2035,9 +2253,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         // A schema 2 session restores its edits as before; otherwise the
         // photograph's sidecar has them, read at launch with the session.
-        adoptEdits(for: url, restore: session?.sidecar ?? readSidecar(url, variant: item.variantID), legacy: session?.state, previous: previous,
-                   match: session?.match)
-        if let session { inspectorVisible = session.inspectorVisible }
+        adoptEdits(
+            for: url,
+            restore: session?.sidecar ?? readSidecar(url, variant: item.variantID),
+            legacy: session?.state,
+            previous: previous,
+            match: session?.match
+        )
+        if let session {
+            inspectorVisible = session.inspectorVisible
+        }
         isRaw = Self.rawExtensions.contains(url.pathExtension.lowercased())
         // Changes to several photographs (Paste Edits, Duplicate) stay undoable.
         undoManager?.removeAllActions(withTarget: self)
@@ -2045,7 +2270,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         recentFiles.removeAll { $0 == url }; recentFiles.insert(url, at: 0)
         recentFiles = Array(recentFiles.prefix(10)); saveRecents()
         // A restore at launch may still be undone; `start` notes it.
-        if !restoringAtLaunch { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
+        if !restoringAtLaunch {
+            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        }
         status = ready ? "" : "Starting…"
         // Try the exact developed frame before decoding the raw placeholder,
         // so a cache hit never flashes the unprocessed photograph.
@@ -2058,8 +2285,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let cachedFrame = session != nil ? paths.map { paths in
             LaunchFrame {
                 guard let frame = await cache.load(source: url, state: snapshot, paths: paths) else { return nil }
-                return LaunchFrame.Loaded(frame: frame, scopes: ImageScopes.of(frame.surface, crop: crop, rotation: rotation, mode: scopeMode),
-                                         scopesCrop: crop, scopesRotation: rotation, scopesMode: scopeMode)
+                return LaunchFrame.Loaded(
+                    frame: frame,
+                    scopes: ImageScopes.of(frame.surface, crop: crop, rotation: rotation, mode: scopeMode),
+                    scopesCrop: crop,
+                    scopesRotation: rotation,
+                    scopesMode: scopeMode
+                )
             }
         } : nil
         launchFrame = restoringAtLaunch ? cachedFrame.map { ($0, generation, snapshot.rendered) } : nil
@@ -2069,11 +2301,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // that frame shows it rather than an empty canvas. A restored
         // session tries its saved frame first, off the main actor.
         let standIn = developedThumbnail(of: item), kept = keptRender(of: item)
-        if session == nil, let image = standIn?() { self.standIn = image }
+        if session == nil, let image = standIn?() {
+            self.standIn = image
+        }
         Task { [weak self] in
             if let cachedFrame, let cached = await cachedFrame.value {
                 guard let self else { return }
-                if self.showCached(cached, generation: generation, rendered: snapshot.rendered) { return }
+                if showCached(cached, generation: generation, rendered: snapshot.rendered) {
+                    return
+                }
             }
             if session != nil, let standIn, let image = await Task.detached(priority: .userInitiated, operation: standIn).value {
                 self?.showStandIn(image, generation: generation)
@@ -2081,13 +2317,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // Its last develop, if it was kept: sharper, and laid out as the
             // develop will be, so the camera's preview isn't needed.
             if let kept, let (image, size) = await Task.detached(priority: .userInitiated, operation: kept).value,
-               self?.showKept(image, size: size, generation: generation) == true { return }
+               self?.showKept(image, size: size, generation: generation) == true
+            {
+                return
+            }
             // Still read for the photograph's size, which lays out the canvas.
             let thumbnail = await Task.detached(priority: .userInitiated) { Self.thumbnail(url) }.value
-            if let (thumbnail, size) = thumbnail { self?.showPlaceholder(thumbnail, size: size, generation: generation) }
+            if let (thumbnail, size) = thumbnail {
+                self?.showPlaceholder(thumbnail, size: size, generation: generation)
+            }
         }
         changed(invalidateCache: session == nil)
     }
+
     /// Ends launch, before the window is shown: a restore at launch is no
     /// longer undone by an open, and its saved frame is shown now if it's
     /// read within `timeout`, so the window's first frame has the
@@ -2097,7 +2339,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         launching = false
         guard let (frame, generation, rendered) = launchFrame else { return }
         launchFrame = nil
-        if let loaded = frame.wait(timeout: timeout) { _ = showCached(loaded, generation: generation, rendered: rendered) }
+        if let loaded = frame.wait(timeout: timeout) {
+            _ = showCached(loaded, generation: generation, rendered: rendered)
+        }
     }
 
     /// True if the saved frame is shown, or it no longer applies because
@@ -2117,7 +2361,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             histogramRequest += 1; histogram = cached.scopes.histogram; waveform = cached.scopes.waveform
             vectorscope = cached.scopes.vectorscope; skinAnalysis = cached.scopes.skinAnalysis; scopesUpdating = false
             updateDiagnosticOverlay()
-        } else { updateHistogram() }
+        } else {
+            updateHistogram()
+        }
         updateFilmStrip()
         return true
     }
@@ -2139,7 +2385,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard let look = thumbnailLook(for: item), let file = library.items.first(where: { $0.url == item }),
               let key = renderArchive.key(for: file, look: look) else { return nil }
         let archive = renderArchive
-        return { (archive.render(key) ?? archive.previousKey(for: file, look: look).flatMap { archive.render($0) }).map { ($0.image, $0.photoSize) } }
+        return { (archive.render(key) ?? archive.previousKey(for: file, look: look).flatMap { archive.render($0) }).map { (
+            $0.image,
+            $0.photoSize
+        ) } }
     }
 
     /// True if it's shown, or no longer needed.
@@ -2158,7 +2407,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         Task { [weak self] in
             do {
                 let (_, result) = try await engine.request([
-                    "command": .string("camera_white_balance"), "input": .string(source.path)
+                    "command": .string("camera_white_balance"), "input": .string(source.path),
                 ])
                 await self?.adoptCameraWhiteBalance(result["camera_white_balance"], generation: generation)
             } catch { /* Unsupported metadata or an older helper keeps the standard WB controls. */ }
@@ -2180,7 +2429,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         placeholderSize = size; placeholder = thumbnail; placeholderFor = (generation, false)
         updateFilmStrip()
     }
-    private func saveRecents() { UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles") }
+
+    private func saveRecents() {
+        UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
+    }
 
     /// A display-sized decode through ImageIO, with EXIF orientation applied
     /// like the engine's loader. RAW files use their embedded preview.
@@ -2191,14 +2443,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             raw ? kCGImageSourceCreateThumbnailFromImageIfAbsent : kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
-            kCGImageSourceShouldCacheImmediately: true
+            kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         // Lay the thumbnail out at the photograph's full size so the canvas
         // doesn't jump when the developed render arrives.
         var size = CGSize(width: image.width, height: image.height)
         if !raw, let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
+           let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
+        {
             let turned = ((properties[kCGImagePropertyOrientation] as? Int) ?? 1) >= 5
             size = turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
         }
@@ -2218,13 +2471,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// Settings › New photographs › Film: what a photograph without edits
     /// opens with. Until one is chosen, or if this version lacks the one
     /// chosen, the newest defaults table's.
-    var newPhotoFilm: String { newPhotoStock(chosenNewPhotoFilm, table: \.film, in: films, fallback: EditState().film) }
+    var newPhotoFilm: String {
+        newPhotoStock(chosenNewPhotoFilm, table: \.film, in: films, fallback: EditState().film)
+    }
+
     /// Settings › New photographs › Paper, as `newPhotoFilm`.
-    var newPhotoPaper: String { newPhotoStock(chosenNewPhotoPaper, table: \.paper, in: papers, fallback: EditState().paper) }
+    var newPhotoPaper: String {
+        newPhotoStock(chosenNewPhotoPaper, table: \.paper, in: papers, fallback: EditState().paper)
+    }
 
     private func newPhotoStock(_ chosen: String?, table: KeyPath<SidecarDefaults, String>, in stocks: [Stock], fallback: String) -> String {
         let tabled = engine.flatMap { try? SidecarDefaults.load(version: SidecarDefaults.latest, data: $0.paths.data)[keyPath: table] }
-        let candidates = [chosen, tabled].compactMap { $0 }
+        let candidates = [chosen, tabled].compactMap(\.self)
         // Before the catalog, nothing can be checked.
         guard !stocks.isEmpty else { return candidates.first ?? fallback }
         return candidates.first { id in stocks.contains { $0.id == id } } ?? stocks.first?.id ?? fallback
@@ -2237,14 +2495,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let chosen = PreviewRules.choosing(film, paper: false, keepPaper: previews.keepPaper, in: choice, stocks: stocks)
         setNewPhotoStocks(film: chosen.film, paper: chosen.paper)
     }
-    func setNewPhotoPaper(_ paper: String) { setNewPhotoStocks(film: newPhotoFilm, paper: paper) }
+
+    func setNewPhotoPaper(_ paper: String) {
+        setNewPhotoStocks(film: newPhotoFilm, paper: paper)
+    }
 
     private func setNewPhotoStocks(film: String, paper: String) {
         let before = (newPhotoFilm, newPhotoPaper)
         chosenNewPhotoFilm = film; chosenNewPhotoPaper = paper
         UserDefaults.standard.set(film, forKey: Self.newPhotoFilmKey)
         UserDefaults.standard.set(paper, forKey: Self.newPhotoPaperKey)
-        if before != (newPhotoFilm, newPhotoPaper) { followNewPhotoStocks() }
+        if before != (newPhotoFilm, newPhotoPaper) {
+            followNewPhotoStocks()
+        }
         refreshUneditedLook()
     }
 
@@ -2288,12 +2551,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         next.film = newPhotoFilm; next.paper = newPhotoPaper
         next.params = defaults
         next.params["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
-        for (path, value) in retained where value != .null { next.params[path] = value }
+        for (path, value) in retained where value != .null {
+            next.params[path] = value
+        }
         next.params["io.scan_film"] = .bool(films.first(where: { $0.id == next.film })?.positive ?? false)
         next.border = BorderSettings()
         next.params["io.rotate_cw"] = .number(0)
         let interpretation = defaults["io.input_interpretation"]
-        if interpretation != .null { next.params["io.input_interpretation"] = interpretation }
+        if interpretation != .null {
+            next.params["io.input_interpretation"] = interpretation
+        }
         next.params[Self.lensCorrectionPath] = defaults[Self.lensCorrectionPath]
         next.crop = CropSettings()
         next.brightnessMatch = autoPlaceNewImages ? BrightnessMatch() : nil
@@ -2306,11 +2573,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var restored = saved
         let lensCorrection = restored.params[Self.lensCorrectionPath]
         restored.params = defaults.restoring(restored.params, nullable: Set(catalog["nullable_paths"].array.map(\.string)))
-        // Portrait retouch settings belong to the Negs sidecar, not the Rust
-        // engine parameter schema. Preserve them through defaults upgrades.
-        if saved.params["portrait_retouch"] != .null {
-            restored.params["portrait_retouch"] = saved.params["portrait_retouch"]
-        }
         // Schema 2 sessions predate the Arctic default and stored the full
         // Hanatos-default parameter object instead of a diff. Bring that old
         // default forward just as the v1 sidecar migration does.
@@ -2318,10 +2580,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             restored.params["settings.rgb_to_raw_method"] = .string("arctic2026beta04")
         }
         // A session from before lens correction was developed without it.
-        if legacy, lensCorrection == .null { restored.params[Self.lensCorrectionPath] = .bool(false) }
+        if legacy, lensCorrection == .null {
+            restored.params[Self.lensCorrectionPath] = .bool(false)
+        }
         // Sessions from before Image Size may carry the old working-resolution factor.
         let factor = defaults[ImageSize.factorPath]
-        if factor != .null { restored.params[ImageSize.factorPath] = factor }
+        if factor != .null {
+            restored.params[ImageSize.factorPath] = factor
+        }
         // Sessions from before it was a preference carried it per photograph.
         if legacy, UserDefaults.standard.object(forKey: "limitPreview") == nil, restored.limitPreview {
             adoptingPreference = true; limitsPreview = true; adoptingPreference = false
@@ -2353,6 +2619,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard let sidecarLookup else { return nil }
         return SidecarRestore.read(photo: photo, variant: variant, store: sidecarLookup.store, data: sidecarLookup.data)
     }
+
     /// Where the launch reads the last photograph's sidecar; nil with sidecars off.
     var sidecarLookup: SidecarLookup? {
         guard sidecarsEnabled, let sidecars, let data = engine?.paths.data else { return nil }
@@ -2375,29 +2642,38 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // A film or paper this version lacks (another fork's, a newer
             // release's) falls back to the defaults table's; the photograph opens.
             let table = sidecarLookup.flatMap { try? SidecarDefaults.load(version: restore?.defaultsVersion ?? 1, data: $0.data) }
-            if !films.contains(where: { $0.id == restored.film }), let shown = films.first(where: { $0.id == table?.film })?.id ?? films.first?.id {
+            if !films.contains(where: { $0.id == restored.film }),
+               let shown = films.first(where: { $0.id == table?.film })?.id ?? films.first?.id
+            {
                 missingFilm = (restored.film, shown)
                 restored.film = shown
                 restored.params["io.scan_film"] = .bool(films.first { $0.id == shown }?.positive ?? false)
             }
-            if !papers.contains(where: { $0.id == restored.paper }), let shown = papers.first(where: { $0.id == table?.paper })?.id ?? papers.first?.id {
+            if !papers.contains(where: { $0.id == restored.paper }),
+               let shown = papers.first(where: { $0.id == table?.paper })?.id ?? papers.first?.id
+            {
                 missingPaper = (restored.paper, shown)
                 restored.paper = shown
             }
             if missingFilm != nil || missingPaper != nil {
-                let names = [missingFilm.map { "the film “\($0.saved)”" }, missingPaper.map { "the paper “\($0.saved)”" }].compactMap { $0 }
-                error = "\(url.lastPathComponent) was edited with \(names.joined(separator: " and ")), which this version of Negs doesn’t have. It shows \([missingFilm.map { _ in filmName(restored.film) }, missingPaper.map { _ in paperName(restored.paper) }].compactMap { $0 }.joined(separator: " and ")) instead, and keeps the saved choice unless you pick another."
+                let names = [missingFilm.map { "the film “\($0.saved)”" }, missingPaper.map { "the paper “\($0.saved)”" }]
+                    .compactMap(\.self)
+                error = "\(url.lastPathComponent) was edited with \(names.joined(separator: " and ")), which this version of Negs doesn’t have. It shows \([missingFilm.map { _ in filmName(restored.film) }, missingPaper.map { _ in paperName(restored.paper) }].compactMap(\.self).joined(separator: " and ")) instead, and keeps the saved choice unless you pick another."
             }
             state = restored
         } else {
             state = newPhotoState(after: previous)
             if let match, state.brightnessMatch != nil, matchInputs(state) == match.inputs, match.solved(on: url),
-               let solved = Self.matching(state, ev: match.ev, limited: match.highlightLimited, inputs: match.inputs) {
+               let solved = Self.matching(state, ev: match.ev, limited: match.highlightLimited, inputs: match.inputs)
+            {
                 state = solved
             }
         }
         guard let restore else { photoSidecar = nil; return }
-        library.opened(sourceItem ?? url, summary: LibrarySummary(rating: restore.rating, flag: restore.flag, edited: restore.edits != nil, problem: restore.problem))
+        library.opened(
+            sourceItem ?? url,
+            summary: LibrarySummary(rating: restore.rating, flag: restore.flag, edited: restore.edits != nil, problem: restore.problem)
+        )
         var context = sidecarContext(for: url, restore: restore)
         context.missingFilm = missingFilm; context.missingPaper = missingPaper
         if legacy != nil {
@@ -2408,13 +2684,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             context.migrating = true
         }
         // Before the catalog the edits can't be shown; `readoptSidecarEdits` reads them again.
-        if !hasCatalog { context.awaitingCatalog = true }
+        if !hasCatalog {
+            context.awaitingCatalog = true
+        }
         photoSidecar = context
-        if let problem = restore.problem { error = problem }
+        if let problem = restore.problem {
+            error = problem
+        }
     }
 
-    private func filmName(_ id: String) -> String { films.first { $0.id == id }?.name ?? id }
-    private func paperName(_ id: String) -> String { papers.first { $0.id == id }?.name ?? id }
+    private func filmName(_ id: String) -> String {
+        films.first { $0.id == id }?.name ?? id
+    }
+
+    private func paperName(_ id: String) -> String {
+        papers.first { $0.id == id }?.name ?? id
+    }
 
     /// The open photograph's sidecar as it stands, with its current state as
     /// the one it opened with.
@@ -2423,12 +2708,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                                           variantIsNew: restore.newVariant, opened: Self.userEdits(state),
                                           editedAtOpen: restore.edits != nil, exists: restore.exists, blocked: restore.problem)
         context.versions = restore.versions
-        if restore.edits != nil, context.blocked == nil { context.written = storedEdits(state, context) }
+        if restore.edits != nil, context.blocked == nil {
+            context.written = storedEdits(state, context)
+        }
         return context
     }
 
     func saveVersion(_ slot: Int) {
-        guard (1...2).contains(slot), source != nil else { return }
+        guard (1 ... 2).contains(slot), source != nil else { return }
         versionPreviewTask?.cancel(); versionPreviewTask = nil
         let snapshot = SavedEditVersion(slot: slot, state: Self.userEdits(state))
         savedVersions.removeAll { $0.slot == slot }
@@ -2438,7 +2725,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // fresh bounded proxy for each saved edit.
         versionImages[slot] = nil
         persistVersions()
-        if comparisonMode == .threeUp || comparisonMode == .versionWipe { renderVersionPreviews() }
+        if comparisonMode == .threeUp || comparisonMode == .versionWipe {
+            renderVersionPreviews()
+        }
     }
 
     func applyVersion(_ slot: Int) {
@@ -2470,9 +2759,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             comparisonOriginal = originalCache
         } else {
             comparisonOriginal = nil
-            if originalLoad == nil { loadOriginal() }
+            if originalLoad == nil {
+                loadOriginal()
+            }
         }
-        if comparisonMode == .threeUp || comparisonMode == .versionWipe { renderVersionPreviews() }
+        if comparisonMode == .threeUp || comparisonMode == .versionWipe {
+            renderVersionPreviews()
+        }
     }
 
     private func renderVersionPreviews() {
@@ -2482,8 +2775,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard !missing.isEmpty else { return }
         let renderer: EngineClient
         do {
-            if let comparisonEngine { renderer = comparisonEngine }
-            else {
+            if let comparisonEngine {
+                renderer = comparisonEngine
+            } else {
                 renderer = try EngineClient(paths: engine.paths, quality: .userInitiated)
                 comparisonEngine = renderer
             }
@@ -2506,9 +2800,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 }
             }
             for version in missing {
-                guard !Task.isCancelled, !self.closing, generation == self.sourceGeneration,
-                      (self.comparisonMode == .threeUp || self.comparisonMode == .versionWipe),
-                      space == self.previewSpace else { return }
+                guard !Task.isCancelled, !closing, generation == sourceGeneration,
+                      comparisonMode == .threeUp || comparisonMode == .versionWipe,
+                      space == previewSpace else { return }
                 let buffer = renderer.directory.appendingPathComponent("compare-\(UUID().uuidString).rgba")
                 defer { try? FileManager.default.removeItem(at: buffer) }
                 var state = version.state
@@ -2516,26 +2810,32 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 state.params["io.output_color_space"] = .string(space)
                 do {
                     if let match = state.brightnessMatch, match.ev == nil || match.inputs != self.matchInputs(state) {
-                        let inputs = self.matchInputs(state)
-                        let request = self.matchSolveState(state)
-                        let key = self.matchCacheKey(source, request: request, paths: renderer.paths)
+                        let inputs = matchInputs(state)
+                        let request = matchSolveState(state)
+                        let key = matchCacheKey(source, request: request, paths: renderer.paths)
                         let solved: (ev: Double, limited: Bool)
-                        if let key, let cached = self.matchCache.solved(key) {
+                        if let key, let cached = matchCache.solved(key) {
                             solved = cached
                         } else {
                             let (_, decoded, _) = try await renderer.requestOnLaunch(
-                                self.decodeOnlyCommand(source: source, generation: generation, state: request, engine: renderer))
+                                decodeOnlyCommand(source: source, generation: generation, state: request, engine: renderer)
+                            )
                             let size = CGSize(width: decoded["source_width"].double, height: decoded["source_height"].double)
                             let raw = decoded["raw"].bool
-                            let prepared = raw ? Task.detached(priority: .utility) { CameraBrightnessReference.Prepared(from: source) } : nil
-                            let reference = renderer.directory.appendingPathComponent("compare-brightness-\(version.slot)-\(UUID().uuidString).png")
+                            let prepared = raw ? Task
+                                .detached(priority: .utility) { CameraBrightnessReference.Prepared(from: source) } : nil
+                            let reference = renderer.directory
+                                .appendingPathComponent("compare-brightness-\(version.slot)-\(UUID().uuidString).png")
                             defer { try? FileManager.default.removeItem(at: reference) }
                             let outcome = try await Self.solveBrightnessMatch(
                                 engine: renderer, source: source, generation: generation, size: size, raw: raw,
                                 request: request, reference: reference,
-                                prepared: prepared)
+                                prepared: prepared
+                            )
                             solved = (ev: outcome.exposure, limited: outcome.limited)
-                            if let key { self.matchCache.store(key, ev: solved.ev, limited: solved.limited) }
+                            if let key {
+                                matchCache.store(key, ev: solved.ev, limited: solved.limited)
+                            }
                         }
                         state = Self.matching(state, ev: solved.ev, limited: solved.limited, inputs: inputs) ?? state
                     }
@@ -2544,7 +2844,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                         "source_generation": .number(Double(generation)), "film": .string(state.film),
                         "paper": .string(state.paper), "params": state.params,
                         "limit_preview": .bool(limitPreview), "interactive_scale": .number(scale),
-                        "preview_path": .string(buffer.path)
+                        "preview_path": .string(buffer.path),
                     ]
                     if ImageSize.mode(of: state.params) == .longestSide, let crop = Self.cropJSON(state.crop) {
                         command["crop"] = crop
@@ -2555,14 +2855,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                         try Self.readPreview(buffer, width: Int(result["width"].double), height: Int(result["height"].double),
                                              displaySpace: result["display_color_space"].string)
                     }.value
-                    guard !Task.isCancelled, !self.closing, generation == self.sourceGeneration,
-                          (self.comparisonMode == .threeUp || self.comparisonMode == .versionWipe),
-                          space == self.previewSpace,
-                          self.savedVersions.contains(version) else { return }
-                    self.versionImages[version.slot] = preview
+                    guard !Task.isCancelled, !closing, generation == sourceGeneration,
+                          comparisonMode == .threeUp || comparisonMode == .versionWipe,
+                          space == previewSpace,
+                          savedVersions.contains(version) else { return }
+                    versionImages[version.slot] = preview
                 } catch {
-                    guard !Task.isCancelled, !self.closing, generation == self.sourceGeneration else { return }
-                    self.status = "Couldn’t render \(version.name) for comparison: \(error.localizedDescription)"
+                    guard !Task.isCancelled, !closing, generation == sourceGeneration else { return }
+                    status = "Couldn’t render \(version.name) for comparison: \(error.localizedDescription)"
                 }
             }
         }
@@ -2571,10 +2871,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func persistVersions() {
         guard sidecarsEnabled, let sidecars, sidecars.writes, var context = photoSidecar,
               context.blocked == nil, !context.awaitingCatalog, context.photo == source, hasCatalog,
-              let data = sidecarLookup?.data, let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) else { return }
+              let data = sidecarLookup?.data,
+              let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) else { return }
         let encoded = PhotoSidecar.encodeVersions(savedVersions, table: table)
-        sidecars.enqueue(SidecarPatch(variant: context.variant, primary: context.variantIsNew, versions: .some(savedVersions.isEmpty ? nil : encoded),
-                                      defaultsVersion: context.defaultsVersion, app: Self.appVersion), for: context.photo)
+        sidecars.enqueue(
+            SidecarPatch(variant: context.variant, primary: context.variantIsNew, versions: .some(savedVersions.isEmpty ? nil : encoded),
+                         defaultsVersion: context.defaultsVersion, app: Self.appVersion),
+            for: context.photo
+        )
         context.versions = savedVersions; context.exists = context.exists || !savedVersions.isEmpty
         photoSidecar = context
         writeSidecars()
@@ -2589,10 +2893,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// `state` as its sidecar stores it.
     private func storedEdits(_ current: EditState, _ context: PhotoSidecarContext) -> JSONValue? {
-        guard let data = sidecarLookup?.data, let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) else { return nil }
+        guard let data = sidecarLookup?.data,
+              let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) else { return nil }
         var saved = current
-        if let missing = context.missingFilm, saved.film == missing.shown { saved.film = missing.saved }
-        if let missing = context.missingPaper, saved.paper == missing.shown { saved.paper = missing.saved }
+        if let missing = context.missingFilm, saved.film == missing.shown {
+            saved.film = missing.saved
+        }
+        if let missing = context.missingPaper, saved.paper == missing.shown {
+            saved.paper = missing.saved
+        }
         let solved = current.brightnessMatch.map { $0.ev != nil && $0.inputs == matchInputs(current) } ?? false
         return PhotoSidecar.encodeEdits(saved, matchSolved: solved, table: table)
     }
@@ -2614,7 +2923,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func sidecarEditsToSend(_ context: PhotoSidecarContext) -> JSONValue?? {
         var current = state
         // Include a crop being drawn, without forcing the user to press Done.
-        if let cropSession { current.crop = cropSession.settings }
+        if let cropSession {
+            current.crop = cropSession.settings
+        }
         let edited = Self.userEdits(current) != context.opened
         let edits: JSONValue?
         if edited || context.editedAtOpen {
@@ -2636,7 +2947,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let known: [String: [JSONValue]]
         if let data = sidecarLookup?.data, let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) {
             known = ["params": [table.params, defaults], "crop": [table.crop], "border": [table.border]]
-        } else { return nil }
+        } else {
+            return nil
+        }
         sidecars.enqueue(SidecarPatch(variant: context.variant, primary: context.variantIsNew, edits: edits, known: known,
                                       defaultsVersion: context.defaultsVersion, app: Self.appVersion), for: photo)
         var summary = library.summary(for: photo)
@@ -2649,7 +2962,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         photoSidecar = context
         return Task { [weak self] in
             let failures = await sidecars.flush()
-            for (failed, reason) in failures { self?.sidecarFailed(failed, reason) }
+            for (failed, reason) in failures {
+                self?.sidecarFailed(failed, reason)
+            }
         }
     }
 
@@ -2658,12 +2973,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func flushSidecars() async {
         flushSidecar()
         if let failures = await sidecars?.flush() {
-            for (failed, reason) in failures { sidecarFailed(failed, reason) }
+            for (failed, reason) in failures {
+                sidecarFailed(failed, reason)
+            }
         }
     }
 
     private func sidecarFailed(_ photo: URL, _ reason: String) {
-        if photoSidecar?.photo.standardizedFileURL == photo.standardizedFileURL { photoSidecar?.blocked = reason }
+        if photoSidecar?.photo.standardizedFileURL == photo.standardizedFileURL {
+            photoSidecar?.blocked = reason
+        }
         let folder = photo.deletingLastPathComponent().standardizedFileURL
         guard !closing, unwritableFolders.insert(folder).inserted else { return }
         error = "Edits to photographs in “\(folder.lastPathComponent)” can’t be saved beside them: \(reason)"
@@ -2687,11 +3006,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             return
         }
         context.exists = restore.exists
-        if !restore.newVariant, context.variantIsNew { context.variant = restore.variant; context.variantIsNew = false }
+        if !restore.newVariant, context.variantIsNew {
+            context.variant = restore.variant; context.variantIsNew = false
+        }
         let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: lookup.data)
         let ours = context.written.flatMap { written in table.flatMap { try? PhotoSidecar.decodeEdits(written, table: $0) } }
         guard restore.edits != ours || restore.defaultsVersion != context.defaultsVersion, !context.awaitingCatalog, hasCatalog,
-              sidecarWrite == nil, !interacting, !cropping, sidecarEditsToSend(context) == nil else {
+              sidecarWrite == nil, !interacting, !cropping, sidecarEditsToSend(context) == nil
+        else {
             photoSidecar = context
             return
         }
@@ -2715,7 +3037,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     /// The open photograph's rating and flag.
-    var currentSummary: LibrarySummary? { sourceItem.map { library.summary(for: $0) } }
+    var currentSummary: LibrarySummary? {
+        sourceItem.map { library.summary(for: $0) }
+    }
 
     /// What rating and flag commands act on: in the grid, every selected
     /// photograph it shows; in the edit view the current one only, so a
@@ -2729,18 +3053,27 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func setRating(_ stars: Int, targets: [URL]? = nil) {
         changeLibrary(action: "Rating", targets: targets) { $0.rating = max(0, min(5, stars)) } note: { Self.ratingText($0.rating) }
     }
+
     func changeRating(by offset: Int) {
         changeLibrary(action: "Rating", many: offset > 0 ? "Rating Raised" : "Rating Lowered") {
             $0.rating = max(0, min(5, $0.rating + offset))
         } note: { Self.ratingText($0.rating) }
     }
+
     func setFlag(_ flag: PhotoSidecar.Flag?, targets: [URL]? = nil) {
         changeLibrary(action: "Flag", targets: targets) { $0.flag = flag } note: { Self.flagText($0.flag) }
     }
 
-    func hideLibraryNote(_ serial: Int) { if libraryNote?.serial == serial { libraryNote = nil } }
+    func hideLibraryNote(_ serial: Int) {
+        if libraryNote?.serial == serial {
+            libraryNote = nil
+        }
+    }
 
-    nonisolated static func ratingText(_ stars: Int) -> String { stars == 0 ? "No Rating" : String(repeating: "★", count: stars) }
+    nonisolated static func ratingText(_ stars: Int) -> String {
+        stars == 0 ? "No Rating" : String(repeating: "★", count: stars)
+    }
+
     nonisolated static func flagText(_ flag: PhotoSidecar.Flag?) -> String {
         switch flag { case .pick: "Pick"; case .reject: "Rejected"; case nil: "Unflagged" }
     }
@@ -2748,7 +3081,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// `many` is the note for several photographs, when `note` would differ
     /// between them.
     private func changeLibrary(action: String, many: String? = nil, targets: [URL]? = nil, _ change: (inout LibrarySummary) -> Void,
-                               note: (LibrarySummary) -> String) {
+                               note: (LibrarySummary) -> String)
+    {
         let targets = targets ?? ratingTargets
         guard !targets.isEmpty, !closing else { return }
         let order = shownPhotos.map(\.url), view = libraryView
@@ -2761,10 +3095,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             guard after != before else { continue }
             befores[photo] = before
             let reason = saveLibraryChange(from: before, to: after, photo: photo)
-            if reason == nil { queued = true } else if unsaved == nil { unsaved = reason }
+            if reason == nil {
+                queued = true
+            } else if unsaved == nil {
+                unsaved = reason
+            }
             library.set(after, for: photo)
         }
-        if queued { flushLibraryChanges() }
+        if queued {
+            flushLibraryChanges()
+        }
         let text = targets.count == 1 ? note(last) : many ?? note(last)
         libraryNote = LibraryNote(text: text, detail: unsaved, count: targets.count, serial: (libraryNote?.serial ?? 0) + 1)
         selection.keep(targets)
@@ -2783,27 +3123,41 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let current = mode == .photo ? sourceItem : selection.current
             if let current, dropped.contains(current) {
                 if let next = Self.next(after: current, in: order, skipping: dropped) {
-                    if mode == .photo { open(next) } else { selection.select(next) }
+                    if mode == .photo {
+                        open(next)
+                    } else {
+                        selection.select(next)
+                    }
                 } else {
                     // The edit view has nothing to show, so the grid opens
                     // on its empty sheet; the open photograph stays loaded
                     // behind it for Undo or another filter to bring back.
-                    if mode == .photo { showLibrary() }
-                    if mode == .grid { selection = LibrarySelection() }
+                    if mode == .photo {
+                        showLibrary()
+                    }
+                    if mode == .grid {
+                        selection = LibrarySelection()
+                    }
                 }
                 return
             }
             selection.prune(to: Set(shownPhotos.map(\.url)))
         }
         guard advanceAfterRating else { return }
-        if mode == .photo { step(by: 1) } else if targets.count == 1 { move(by: 1, extending: false) }
+        if mode == .photo {
+            step(by: 1)
+        } else if targets.count == 1 {
+            move(by: 1, extending: false)
+        }
     }
 
     private func flushLibraryChanges() {
         guard let sidecars else { return }
         Task { [weak self] in
             let failures = await sidecars.flush()
-            for (failed, reason) in failures { self?.sidecarFailed(failed, reason) }
+            for (failed, reason) in failures {
+                self?.sidecarFailed(failed, reason)
+            }
         }
     }
 
@@ -2814,7 +3168,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var open: URL?
     }
 
-    private var libraryView: LibraryView { LibraryView(mode: mode, selection: selection, open: sourceItem) }
+    private var libraryView: LibraryView {
+        LibraryView(mode: mode, selection: selection, open: sourceItem)
+    }
 
     /// One undo step puts the ratings and flags in `summaries` back. If
     /// nothing has moved since (`now`), the view goes back to `then` too, so
@@ -2838,16 +3194,28 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             after.rating = summary.rating; after.flag = summary.flag
             guard after != before else { continue }
             befores[photo] = before
-            if saveLibraryChange(from: before, to: after, photo: photo) == nil { queued = true }
+            if saveLibraryChange(from: before, to: after, photo: photo) == nil {
+                queued = true
+            }
             library.set(after, for: photo)
         }
-        if queued { flushLibraryChanges() }
+        if queued {
+            flushLibraryChanges()
+        }
         if view == now, !cropping {
             if then.mode == .photo, let open = then.open, items.contains(open) {
-                if open == sourceItem, !sourceDeleted { selection.select(open); mode = .photo } else { self.open(open) }
+                if open == sourceItem, !sourceDeleted {
+                    selection.select(open); mode = .photo
+                } else {
+                    self.open(open)
+                }
             } else if then.mode == .grid {
-                if mode == .photo { showLibrary() }
-                if mode == .grid { selection = then.selection }
+                if mode == .photo {
+                    showLibrary()
+                }
+                if mode == .grid {
+                    selection = then.selection
+                }
                 selection.prune(to: Set(shownPhotos.map(\.url)))
             }
         } else {
@@ -2904,7 +3272,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             return photoLibrary.filteredPhotos().filter { libraryCullScope.contains($0.file.url) }.map(\.file)
         }
         var kept = selection.visible
-        if let sourceItem { kept.insert(sourceItem) }
+        if let sourceItem {
+            kept.insert(sourceItem)
+        }
         return library.shown(keeping: kept)
     }
 
@@ -2919,7 +3289,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func openLibraryPhoto(_ url: URL) {
-        let scope = Set(photoLibrary.filteredPhotos().map { $0.file.url })
+        let scope = Set(photoLibrary.filteredPhotos().map(\.file.url))
         open(url)
         libraryCullScope = scope.isEmpty ? nil : scope
         selection.select(url)
@@ -2932,8 +3302,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func toggleCullFilter(_ filter: CullFilterChip) {
-        if photoLibrary.cullFilters.contains(filter) { photoLibrary.cullFilters.remove(filter) }
-        else { photoLibrary.cullFilters.insert(filter) }
+        if photoLibrary.cullFilters.contains(filter) {
+            photoLibrary.cullFilters.remove(filter)
+        } else {
+            photoLibrary.cullFilters.insert(filter)
+        }
         selection.prune(to: Set(shownPhotos.map(\.url)))
     }
 
@@ -2957,10 +3330,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// edit view that would open it, so there it stays.
     func click(_ photo: URL, command: Bool = false, shift: Bool = false) {
         guard !cropping else { return }
-        if command { selection.toggle(photo, in: mode == .grid ? shownPhotos.map(\.url) : nil) }
-        else if shift { selection.extend(to: photo, in: shownPhotos.map(\.url)) }
-        else if mode == .photo, photo != sourceItem { open(photo, restoring: nil) }
-        else { selection.select(photo) }
+        if command {
+            selection.toggle(photo, in: mode == .grid ? shownPhotos.map(\.url) : nil)
+        } else if shift {
+            selection.extend(to: photo, in: shownPhotos.map(\.url))
+        } else if mode == .photo, photo != sourceItem {
+            open(photo, restoring: nil)
+        } else {
+            selection.select(photo)
+        }
     }
 
     /// ← and →. In the edit view they open the next photograph; in the grid
@@ -2969,10 +3347,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func move(by offset: Int, extending: Bool) {
         guard !cropping else { return }
         let order = shownPhotos.map(\.url)
-        if extending { return selection.extend(by: offset, in: order) }
+        if extending {
+            return selection.extend(by: offset, in: order)
+        }
         guard mode == .grid else { return step(by: offset) }
         guard let current = selection.current, let index = order.firstIndex(of: current) else {
-            if let first = order.first { selection.select(first) }
+            if let first = order.first {
+                selection.select(first)
+            }
             return
         }
         guard order.indices.contains(index + offset) else { return }
@@ -2988,20 +3370,34 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // ⇧ moves the selection's moving end, as ⇧← and ⇧→ do.
         let from = extending ? selection.lead ?? selection.current : selection.current
         guard let from, let index = order.firstIndex(of: from) else {
-            if let first = order.first, !extending { selection.select(first) }
+            if let first = order.first, !extending {
+                selection.select(first)
+            }
             return
         }
         guard let layout = gridLayout, layout.frames.count == order.count,
               let to = layout.vertical(from: index, by: rows) else { return }
-        if extending { selection.extend(by: to - index, in: order) } else { selection.select(order[to]) }
+        if extending {
+            selection.extend(by: to - index, in: order)
+        } else {
+            selection.select(order[to])
+        }
     }
 
     /// ⌘A: every photograph shown.
-    func selectAll() { selection.selectAll(shownPhotos.map(\.url)) }
+    func selectAll() {
+        selection.selectAll(shownPhotos.map(\.url))
+    }
+
     /// ⌥⌘A: all but the current photograph.
-    func deselectAll() { selection.deselectAll() }
+    func deselectAll() {
+        selection.deselectAll()
+    }
+
     /// The grid's rubber band: `photos` inside it, added to `base`.
-    func band(_ photos: [URL], adding base: Set<URL>) { selection.band(photos, adding: base) }
+    func band(_ photos: [URL], adding base: Set<URL>) {
+        selection.band(photos, adding: base)
+    }
 
     func showGrid() {
         guard sourceItem != nil, !cropping, mode != .grid else { return }
@@ -3028,9 +3424,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         flushSidecar()
         saveOpenThumbnail()
         saveOpenRender()
-        if let sourceItem, selection.current == nil { selection.select(sourceItem) }
+        if let sourceItem, selection.current == nil {
+            selection.select(sourceItem)
+        }
         if let sourceItem, libraryCullScope == nil, photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) {
-            libraryCullScope = Set(photoLibrary.scopePhotos.map { $0.file.url })
+            libraryCullScope = Set(photoLibrary.scopePhotos.map(\.file.url))
         }
     }
 
@@ -3038,10 +3436,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// as when a rating left nothing the filter passes, there's nothing to edit.
     func editCurrent() {
         guard mode == .grid else { return }
-        if let current = selection.current, current != sourceItem || sourceDeleted { open(current, restoring: nil) } else { mode = .photo }
+        if let current = selection.current, current != sourceItem || sourceDeleted {
+            open(current, restoring: nil)
+        } else {
+            mode = .photo
+        }
     }
 
-    func changeGridCellSize(larger: Bool) { gridCellSize += larger ? 40 : -40 }
+    func changeGridCellSize(larger: Bool) {
+        gridCellSize += larger ? 40 : -40
+    }
 
     private func filterChanged() {
         guard !library.filtering else { return }
@@ -3070,12 +3474,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// Edits can be copied, pasted and reset: the catalog has arrived and no
     /// crop is being drawn.
-    var canChangeEdits: Bool { source != nil && hasCatalog && !cropping && !closing }
+    var canChangeEdits: Bool {
+        source != nil && hasCatalog && !cropping && !closing
+    }
 
     /// What Copy Edits copies: the grid's current photograph, or the open one.
-    var copySource: URL? { mode == .grid ? selection.current : sourceItem }
-    var canCopyEdits: Bool { canChangeEdits && copySource != nil }
-    var canPasteEdits: Bool { copiedEdits != nil && canChangeEdits && !editTargets.isEmpty }
+    var copySource: URL? {
+        mode == .grid ? selection.current : sourceItem
+    }
+
+    var canCopyEdits: Bool {
+        canChangeEdits && copySource != nil
+    }
+
+    var canPasteEdits: Bool {
+        copiedEdits != nil && canChangeEdits && !editTargets.isEmpty
+    }
 
     /// What Paste Edits, Reset Edits and Duplicate act on: the selection in
     /// the grid, or in the film strip while it shows; else the open photograph.
@@ -3098,7 +3512,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let answer = await ask(AppAlert(
                 title: "Copy Edits", detail: "Choose the edits Paste Edits applies.",
                 buttons: [.init(title: "Copy"), .init(title: "Cancel", role: .cancel)],
-                choices: EditGroup.allCases.map { AppAlert.Choice(title: $0.title, on: chosen.contains($0)) }))
+                choices: EditGroup.allCases.map { AppAlert.Choice(title: $0.title, on: chosen.contains($0)) }
+            ))
             guard answer.button == 0 else { return }
             let groups = Set(zip(EditGroup.allCases, answer.choices).filter(\.1).map(\.0))
             copyGroups = groups
@@ -3110,7 +3525,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard canChangeEdits, let item = item ?? copySource else { return }
         let groups = groups ?? copyGroups
         guard let (edits, edited) = userEdits(of: item) else {
-            libraryNote = LibraryNote(text: "Edits Not Copied", detail: "Its .negs file can’t be read", serial: (libraryNote?.serial ?? 0) + 1)
+            libraryNote = LibraryNote(
+                text: "Edits Not Copied",
+                detail: "Its .negs file can’t be read",
+                serial: (libraryNote?.serial ?? 0) + 1
+            )
             return
         }
         copiedEdits = CopiedEdits(state: edits, groups: groups, edited: edited)
@@ -3143,7 +3562,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// `item`'s edits as `userEdits` gives them, and whether it has any of
     /// its own; nil if its sidecar can't be read.
     private func userEdits(of item: URL) -> (state: EditState, edited: Bool)? {
-        if item == sourceItem { return (Self.userEdits(state), openPhotographEdited) }
+        if item == sourceItem {
+            return (Self.userEdits(state), openPhotographEdited)
+        }
         guard let lookup = sidecarLookup else { return (Self.userEdits(plainState), false) }
         let restore = SidecarRestore.read(photo: item.photoFile, variant: item.variantID, store: lookup.store, data: lookup.data)
         guard restore.problem == nil else { return nil }
@@ -3160,7 +3581,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     /// A photograph without edits, not following any other.
-    private var plainState: EditState { newPhotoState(after: EditState()) }
+    private var plainState: EditState {
+        newPhotoState(after: EditState())
+    }
 
     /// After pasting `groups` from a photograph without edits: `pasted` has
     /// none either when everything else is as a photograph without edits
@@ -3185,13 +3608,17 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// photograph without edits, which leave one without edits as it is,
     /// and one whose edits were all in them without any.
     private func changeEdits(_ items: [URL], action: String, note: String, reset: Bool = false, fromUnedited: Set<EditGroup>? = nil,
-                             _ transform: (EditState) -> EditState) {
+                             _ transform: (EditState) -> EditState)
+    {
         guard canChangeEdits, !items.isEmpty else { return }
         let open = sourceItem
         guard sidecarsEnabled, let sidecars, sidecars.writes, let lookup = sidecarLookup else {
             // Nothing is saved per photograph: only the open one changes, as any edit would.
-            if let open, items.contains(open) { apply(reset ? newPhotoState(after: state) : transform(state), action: action) }
-            let unsaved = items.contains { $0 != open } ? (sidecarsEnabled ? "Not saved" : "Not saved: Settings › Save ratings and edits is off") : nil
+            if let open, items.contains(open) {
+                apply(reset ? newPhotoState(after: state) : transform(state), action: action)
+            }
+            let unsaved = items
+                .contains { $0 != open } ? (sidecarsEnabled ? "Not saved" : "Not saved: Settings › Save ratings and edits is off") : nil
             libraryNote = LibraryNote(text: note, detail: unsaved, count: items.count, serial: (libraryNote?.serial ?? 0) + 1)
             return
         }
@@ -3208,10 +3635,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                         unsaved = unsaved ?? "Not saved: its .negs file can’t be changed"; continue
                     }
                     // Nothing pasted onto nothing.
-                    if fromUnedited != nil, !openPhotographEdited { continue }
+                    if fromUnedited != nil, !openPhotographEdited {
+                        continue
+                    }
                     let pasted = transform(state)
                     let cleared = fromUnedited.map { holdsNoEdits(pasted, pasting: $0) } ?? false
-                    if before[photo] == nil { before[photo] = .some(raw) }
+                    if before[photo] == nil {
+                        before[photo] = .some(raw)
+                    }
                     openChanged = true
                     if reset || cleared {
                         replaceState(reset ? newPhotoState(after: state) : pasted)
@@ -3230,10 +3661,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 let sidecar = try raw.map(PhotoSidecar.init(raw:))
                 let variant = item.variantID.map { id in sidecar?.variants.first { $0.id == id } } ?? sidecar?.variants.first
                 // A duplicate removed meanwhile.
-                if item.variantID != nil, variant == nil { continue }
+                if item.variantID != nil, variant == nil {
+                    continue
+                }
                 // Nothing pasted onto nothing.
-                if fromUnedited != nil, variant?.edits == nil { continue }
-                if before[photo] == nil { before[photo] = .some(raw) }
+                if fromUnedited != nil, variant?.edits == nil {
+                    continue
+                }
+                if before[photo] == nil {
+                    before[photo] = .some(raw)
+                }
                 let version = sidecar?.defaultsVersion ?? SidecarDefaults.latest
                 let table = try SidecarDefaults.load(version: version, data: lookup.data)
                 var edits: JSONValue?
@@ -3247,7 +3684,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                     }
                 }
                 sidecars.enqueue(SidecarPatch(variant: variant?.id ?? SidecarRestore.newVariantID(), primary: item.variantID == nil,
-                                              edits: .some(edits), known: known(table), defaultsVersion: version, app: Self.appVersion), for: photo)
+                                              edits: .some(edits), known: known(table), defaultsVersion: version, app: Self.appVersion),
+                                 for: photo)
             } catch {
                 unsaved = unsaved ?? "Not saved: its .negs file can’t be changed"
             }
@@ -3263,8 +3701,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let items = items ?? editTargets
         guard canChangeEdits, !items.isEmpty else { return }
         guard sidecarsEnabled, let sidecars, sidecars.writes else {
-            libraryNote = LibraryNote(text: "Not Duplicated", detail: "Duplicates are kept in .negs files, which Settings › Save ratings and edits turns off",
-                                      serial: (libraryNote?.serial ?? 0) + 1)
+            libraryNote = LibraryNote(
+                text: "Not Duplicated",
+                detail: "Duplicates are kept in .negs files, which Settings › Save ratings and edits turns off",
+                serial: (libraryNote?.serial ?? 0) + 1
+            )
             return
         }
         flushSidecar()
@@ -3275,9 +3716,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             do {
                 let raw = try sidecars.readPending(photo: photo)
                 // Checks the schema: a newer file is never written over.
-                if let raw { _ = try PhotoSidecar(raw: raw) }
-                if before[photo] == nil { before[photo] = .some(raw) }
-                var top = raw?.object ?? ["negs": .number(Double(PhotoSidecar.schema)), "defaultsVersion": .number(Double(SidecarDefaults.latest))]
+                if let raw {
+                    _ = try PhotoSidecar(raw: raw)
+                }
+                if before[photo] == nil {
+                    before[photo] = .some(raw)
+                }
+                var top = raw?.object ?? [
+                    "negs": .number(Double(PhotoSidecar.schema)),
+                    "defaultsVersion": .number(Double(SidecarDefaults.latest)),
+                ]
                 var variants = top["variants"]?.array ?? []
                 if variants.isEmpty {
                     // The photograph's own variant first, with the id the open one already uses.
@@ -3288,7 +3736,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 let id = SidecarRestore.newVariantID()
                 var copy: [String: JSONValue] = ["id": .string(id)]
                 // Edits, rating and flag, as Lightroom's virtual copies; from here on its own.
-                for key in ["edits", "rating", "flag"] { if let value = variants[original].object?[key] { copy[key] = value } }
+                for key in ["edits", "rating", "flag"] {
+                    if let value = variants[original].object?[key] {
+                        copy[key] = value
+                    }
+                }
                 variants.append(.object(copy))
                 top["variants"] = .array(variants)
                 top["app"] = .string(Self.appVersion)
@@ -3301,7 +3753,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         finishSidecarChange(before, action: made.count > 1 ? "Duplicate Photographs" : "Duplicate", openChanged: false)
         if let first = made.first {
-            if mode == .grid { selection.select(made) } else { open(first) }
+            if mode == .grid {
+                selection.select(made)
+            } else {
+                open(first)
+            }
         }
         libraryNote = LibraryNote(text: made.isEmpty ? "Not Duplicated" : "Duplicated", detail: unsaved, count: max(made.count, 1),
                                   serial: (libraryNote?.serial ?? 0) + 1)
@@ -3319,12 +3775,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// Where edited thumbnails are kept; tests use their own.
     @ObservationIgnored var editedThumbnails = EditedThumbnailStore.shared {
         // Read already: the new store names its thumbnails with it too.
-        didSet { if let thumbnailStamp { editedThumbnails.engineStamp = thumbnailStamp } }
+        didSet {
+            if let thumbnailStamp {
+                editedThumbnails.engineStamp = thumbnailStamp
+            }
+        }
     }
+
     /// Where photographs' last develops are kept, screen-sized; tests use their own.
     @ObservationIgnored var renderArchive = EditedThumbnailStore.renders {
-        didSet { if let thumbnailStamp { renderArchive.engineStamp = thumbnailStamp } }
+        didSet {
+            if let thumbnailStamp {
+                renderArchive.engineStamp = thumbnailStamp
+            }
+        }
     }
+
     /// The engine's identity, once read: until then only embedded previews show.
     private(set) var thumbnailStamp: String?
     /// Moves when an item's edited thumbnail is made, so its cells read it.
@@ -3345,12 +3811,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @ObservationIgnored var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled {
         didSet {
             guard lowPowerMode != oldValue else { return }
-            if lowPowerMode { stopSpareThumbnailEngines() } else { pumpThumbnails() }
+            if lowPowerMode {
+                stopSpareThumbnailEngines()
+            } else {
+                pumpThumbnails()
+            }
         }
     }
+
     @ObservationIgnored private var powerStateObserver: NSObjectProtocol?
     /// How many helpers develop thumbnails now.
-    private var thumbnailHelpersNow: Int { lowPowerMode ? 1 : Self.thumbnailHelpers }
+    private var thumbnailHelpersNow: Int {
+        lowPowerMode ? 1 : Self.thumbnailHelpers
+    }
+
     /// The background helpers, started while there's work, by slot.
     @ObservationIgnored private var thumbnailEngines: [Int: EngineClient] = [:]
     /// Each slot's thumbnail developing now, and its job.
@@ -3370,9 +3844,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// while that isn't known, or when its sidecar can't be read.
     func thumbnailLook(for item: URL) -> String? {
         // Read lazily, so a cell depends only on what decided its look.
-        if let look = library.looks[item] { return look }
+        if let look = library.looks[item] {
+            return look
+        }
         guard let unedited = uneditedLook else { return nil }
-        if library.store == nil { return unedited }
+        if library.store == nil {
+            return unedited
+        }
         guard let summary = library.summaries[item], summary.problem == nil else { return nil }
         return unedited
     }
@@ -3383,13 +3861,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let looks: [URL: String], summaries: [URL: LibrarySummary], unedited: String?, sidecars: Bool
 
         func look(for item: URL) -> String? {
-            if let look = looks[item] { return look }
+            if let look = looks[item] {
+                return look
+            }
             guard let unedited else { return nil }
-            if !sidecars { return unedited }
+            if !sidecars {
+                return unedited
+            }
             guard let summary = summaries[item], summary.problem == nil else { return nil }
             return unedited
         }
     }
+
     private var thumbnailLooks: ThumbnailLooks {
         ThumbnailLooks(looks: library.looks, summaries: library.summaries, unedited: uneditedLook, sidecars: library.store != nil)
     }
@@ -3410,7 +3893,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         prefetchThumbnails()
         guard visible else { thumbnailsOnScreen.remove(file.url); return }
         thumbnailsOnScreen.insert(file.url)
-        if thumbnailLook(for: file.url) != nil { pumpThumbnails() }
+        if thumbnailLook(for: file.url) != nil {
+            pumpThumbnails()
+        }
     }
 
     /// How far either side of the middle of the screen thumbnails are read
@@ -3427,7 +3912,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// to. Each change of the view starts again from its middle.
     func prefetchThumbnails() {
         #if SPEKTRAFILM_BENCHMARK
-        if ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_NO_PREFETCH"] != nil { return }
+            if ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_NO_PREFETCH"] != nil {
+                return
+            }
         #endif
         prefetchRound += 1
         guard prefetching == nil else { return }
@@ -3435,16 +3922,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // After this turn of the main actor, once the cells that changed have.
             await Task.yield()
             while let self, !Task.isCancelled, !self.closing {
-                let round = self.prefetchRound
-                for (file, size, edited) in await self.prefetchTargets() {
-                    guard self.prefetchRound == round, !Task.isCancelled else { break }
+                let round = prefetchRound
+                for (file, size, edited) in await prefetchTargets() {
+                    guard prefetchRound == round, !Task.isCancelled else { break }
                     let image = await Task.detached(priority: .utility) {
                         await PhotoThumbnails.shared.image(for: file, size: size, look: edited?.look, edited: edited?.store, ahead: true)
                     }.value
                     // Its frame takes the shape of what will be shown.
-                    if let image { self.aspects.note(file.url, image: image) }
+                    if let image {
+                        aspects.note(file.url, image: image)
+                    }
                 }
-                guard self.prefetchRound != round else { break }
+                guard prefetchRound != round else { break }
                 // While scrolling, a round at most every 30 ms.
                 try? await Task.sleep(for: .milliseconds(30))
             }
@@ -3465,8 +3954,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             guard !shown.isEmpty else { return [] }
             var visible: [Int] = [], currentIndex: Int?
             for (index, file) in shown.enumerated() {
-                if onScreen.contains(file.url) { visible.append(index) }
-                if file.url == current { currentIndex = index }
+                if onScreen.contains(file.url) {
+                    visible.append(index)
+                }
+                if file.url == current {
+                    currentIndex = index
+                }
             }
             let centre = Self.thumbnailCentre(onScreen: visible, open: currentIndex)
             let lower = max(0, centre - Self.prefetchReach)
@@ -3474,7 +3967,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             var targets: [PhotoFile] = []
             ThumbnailWorkOrder.visitIndicesOutward(count: upper - lower + 1, from: centre - lower) { offset in
                 let file = shown[lower + offset]
-                if !onScreen.contains(file.url) { targets.append(file) }
+                if !onScreen.contains(file.url) {
+                    targets.append(file)
+                }
                 return false
             }
             return targets
@@ -3498,11 +3993,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 return stamp
             }.value
             guard let self, !self.closing else { return }
-            self.thumbnailStamp = stamp
+            thumbnailStamp = stamp
             // The stores may have been replaced while it was read.
-            self.editedThumbnails.engineStamp = stamp
-            self.renderArchive.engineStamp = stamp
-            self.pumpThumbnails()
+            editedThumbnails.engineStamp = stamp
+            renderArchive.engineStamp = stamp
+            pumpThumbnails()
         }
     }
 
@@ -3534,18 +4029,24 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// photograph opens with (it may predate a new default).
     private func saveOpenThumbnail() {
         guard let item = sourceItem, let surface = image, previewCurrent, !showingInteractiveFrame, heldPreview == nil, cropSession == nil,
-              !brightnessMatchPending, let look = thumbnailLook(for: item), thumbnailsChecked[item].map({ $0.look != look || !$0.present }) ?? true,
+              !brightnessMatchPending, let look = thumbnailLook(for: item),
+              thumbnailsChecked[item].map({ $0.look != look || !$0.present }) ?? true,
               library.looks[item] != nil || Self.uneditedLook(of: state) == look,
-              let file = library.items.first(where: { $0.url == item }), let key = editedThumbnails.key(for: file, look: look) else { return }
+              let file = library.items.first(where: { $0.url == item }),
+              let key = editedThumbnails.key(for: file, look: look) else { return }
         let size = imageSize, crop = crop, rotation = imageRotation, border = state.border, texture = filmTexture, strip = filmStrip
         let store = editedThumbnails, loose = store.looseKey(for: file, look: look)
         let shown = surface
         Task { [weak self] in
             guard let photo = await Task.detached(priority: .utility, operation: { ThumbnailComposer.image(of: shown) }).value,
-                  let composed = ThumbnailComposer.compose(photo, size: size, crop: crop, cut: false, rotation: rotation, border: border, texture: texture,
-                                                           strip: strip, space: photo.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!) else { return }
+                  let composed = ThumbnailComposer
+                      .compose(photo, size: size, crop: crop, cut: false, rotation: rotation, border: border, texture: texture,
+                               strip: strip, space: photo.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
+            else { return }
             let saved = await Task.detached(priority: .utility) { (try? store.save(composed, as: key, loose: loose)) != nil }.value
-            if saved { self?.thumbnailMade(item, look: look) }
+            if saved {
+                self?.thumbnailMade(item, look: look)
+            }
         }
     }
 
@@ -3568,7 +4069,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// The background renderer can use the machine: nothing is being edited,
     /// developed, exported or saved in the window.
     private var thumbnailsMayRun: Bool {
-        !closing && !interacting && !rendering && pendingRender == nil && !exporting && !batchRunning && !saving && !cropping && matchTask == nil
+        !closing && !interacting && !rendering && !previewLifecycle
+            .hasPendingRender && !exporting && !batchRunning && !saving && !cropping && matchTask == nil
             && (mode == .grid || source == nil || previewCurrent || renderFailed)
     }
 
@@ -3582,33 +4084,42 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // Its scan reads what it was started with: once more after, for what changed.
         guard thumbnailTask == nil else { thumbnailsPumpAgain = true; return }
         // Each that finishes pumps again.
-        let free = (0..<thumbnailHelpersNow).filter { thumbnailsDeveloping[$0] == nil }
+        let free = (0 ..< thumbnailHelpersNow).filter { thumbnailsDeveloping[$0] == nil }
         guard !free.isEmpty else { return }
-        if thumbnailStamp == nil { return readThumbnailStamp() }
+        if thumbnailStamp == nil {
+            return readThumbnailStamp()
+        }
         thumbnailTask = Task { [weak self] in
             // None is developed before then, so the folder isn't scanned
             // while the open photograph loads or is edited.
-            guard let self, await self.waitForThumbnailTurn() else { return }
-            let store = self.editedThumbnails, lookup = self.sidecarLookup
+            guard let self, await waitForThumbnailTurn() else { return }
+            let store = editedThumbnails, lookup = sidecarLookup
             // Copies (the dictionaries copy on write): a folder of thousands
             // is scanned for every thumbnail, which must stay off the main actor.
-            let items = self.library.items, open = self.sourceItem, onScreen = self.thumbnailsOnScreen, looks = self.thumbnailLooks
-            let failures = self.thumbnailFailures, checked = self.thumbnailsChecked, emptied = self.thumbnailsEmptied
-            let developing = Set(self.thumbnailsDeveloping.values.map(\.item)), onlyOnScreen = self.lowPowerMode
-            self.thumbnailsPumpAgain = false
+            let items = library.items, open = sourceItem, onScreen = thumbnailsOnScreen, looks = thumbnailLooks
+            let failures = thumbnailFailures, checked = thumbnailsChecked, emptied = thumbnailsEmptied
+            let developing = Set(thumbnailsDeveloping.values.map(\.item)), onlyOnScreen = lowPowerMode
+            thumbnailsPumpAgain = false
             // Each item but the open one, whose thumbnail comes from its
             // preview, and those developing, on screen first, then outward
             // from the middle of the screen (or the open photograph), so the
             // next ones scrolled to or opened are ready: the first without a
             // thumbnail on disk, one for each free helper. Those with one are
             // noted. In Low Power Mode, those on screen only.
-            let found = await Task.detached(priority: .utility) { () -> (present: [(URL, String)], next: [(file: PhotoFile, look: String)]) in
+            let found = await Task.detached(priority: .utility) { () -> (
+                present: [(URL, String)],
+                next: [(file: PhotoFile, look: String)]
+            ) in
                 var onScreenIndices: [Int] = [], openIndex: Int?
                 var screenTargets = onScreen
-                if let open { screenTargets.remove(open) }
+                if let open {
+                    screenTargets.remove(open)
+                }
                 var locatedOnScreen = Set<URL>()
                 for (index, file) in items.enumerated() {
-                    if file.url == open { openIndex = index; continue }
+                    if file.url == open {
+                        openIndex = index; continue
+                    }
                     let visible = onScreen.contains(file.url)
                     if visible {
                         onScreenIndices.append(index)
@@ -3617,13 +4128,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                     // The centre is known as soon as the open item and all
                     // visible items have been located; don't scan the rest of
                     // a large catalog just to compute thumbnail priority.
-                    if (open == nil || openIndex != nil), locatedOnScreen == screenTargets { break }
+                    if open == nil || openIndex != nil, locatedOnScreen == screenTargets {
+                        break
+                    }
                 }
                 let centre = Self.thumbnailCentre(onScreen: onScreenIndices, open: openIndex)
                 var present: [(URL, String)] = [], next: [(file: PhotoFile, look: String)] = []
                 func check(_ file: PhotoFile, look: String) -> Bool {
                     guard let key = store.key(for: file, look: look) else { return false }
-                    if store.contains(key) { present.append((file.url, look)) } else { next.append((file, look)) }
+                    if store.contains(key) {
+                        present.append((file.url, look))
+                    } else {
+                        next.append((file, look))
+                    }
                     return next.count == free.count
                 }
                 ThumbnailWorkOrder.visitCandidates(
@@ -3640,29 +4157,35 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 }
                 return (present, next)
             }.value
-            guard !self.closing else { return }
-            guard emptied == self.thumbnailsEmptied else {
-                self.thumbnailTask = nil
-                return self.pumpThumbnails()
+            guard !closing else { return }
+            guard emptied == thumbnailsEmptied else {
+                thumbnailTask = nil
+                return pumpThumbnails()
             }
-            for (item, look) in found.present { self.thumbnailsChecked[item] = (look, true) }
+            for (item, look) in found.present {
+                thumbnailsChecked[item] = (look, true)
+            }
             for (slot, (file, look)) in zip(free, found.next) {
-                self.thumbnailIdle?.cancel(); self.thumbnailIdle = nil
-                self.thumbnailsChecked[file.url] = (look, false)
+                thumbnailIdle?.cancel(); thumbnailIdle = nil
+                thumbnailsChecked[file.url] = (look, false)
                 let task = Task { [weak self] in
                     guard let self else { return }
-                    if await !self.developThumbnail(file, look: look, lookup: lookup, paths: paths, slot: slot) { self.thumbnailFailures[file.url] = look }
-                    self.thumbnailsDeveloping[slot] = nil
-                    if slot >= self.thumbnailHelpersNow { self.stopSpareThumbnailEngines() }
-                    self.pumpThumbnails()
+                    if await !developThumbnail(file, look: look, lookup: lookup, paths: paths, slot: slot) {
+                        thumbnailFailures[file.url] = look
+                    }
+                    thumbnailsDeveloping[slot] = nil
+                    if slot >= thumbnailHelpersNow {
+                        stopSpareThumbnailEngines()
+                    }
+                    pumpThumbnails()
                 }
-                self.thumbnailsDeveloping[slot] = (file.url, task)
+                thumbnailsDeveloping[slot] = (file.url, task)
             }
-            self.thumbnailTask = nil
-            if self.thumbnailsPumpAgain {
-                self.pumpThumbnails()
-            } else if self.thumbnailsDeveloping.isEmpty {
-                self.stopThumbnailEngineSoon()
+            thumbnailTask = nil
+            if thumbnailsPumpAgain {
+                pumpThumbnails()
+            } else if thumbnailsDeveloping.isEmpty {
+                stopThumbnailEngineSoon()
             }
         }
     }
@@ -3682,9 +4205,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard !thumbnailEngines.isEmpty, thumbnailIdle == nil else { return }
         thumbnailIdle = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
-            guard let self, !Task.isCancelled, self.thumbnailTask == nil, self.thumbnailsDeveloping.isEmpty else { return }
-            let engines = Array(self.thumbnailEngines.values)
-            self.thumbnailEngines = [:]; self.thumbnailIdle = nil
+            guard let self, !Task.isCancelled, thumbnailTask == nil, thumbnailsDeveloping.isEmpty else { return }
+            let engines = Array(thumbnailEngines.values)
+            thumbnailEngines = [:]; thumbnailIdle = nil
             await Task.detached(priority: .utility) { engines.forEach { $0.stop() } }.value
         }
     }
@@ -3708,7 +4231,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func developThumbnail(_ file: PhotoFile, look: String, lookup: SidecarLookup?, paths: EnginePaths, slot: Int) async -> Bool {
         let item = file.url, photo = item.photoFile
         var state: EditState, matchSolved: Bool
-        /// Stores a solved match with the stored edits: their new look, or nil.
+        // Stores a solved match with the stored edits: their new look, or nil.
         var storeMatch: ((EditState) -> String?)?
         if look == uneditedLook, library.looks[item] == nil {
             state = plainState; matchSolved = false
@@ -3719,12 +4242,21 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                   let table = try? SidecarDefaults.load(version: sidecar.defaultsVersion, data: lookup.data),
                   let saved = try? PhotoSidecar.decodeEdits(stored, table: table) else { return false }
             state = restoredState(saved.state, legacy: false, matchSolved: saved.matchSolved); matchSolved = saved.matchSolved
-            storeMatch = { [weak self] in self?.storeSolvedMatch($0, item: item, variant: variant.id, stored: stored, sidecar: sidecar, table: table) }
+            storeMatch = { [weak self] in self?.storeSolvedMatch(
+                $0,
+                item: item,
+                variant: variant.id,
+                stored: stored,
+                sidecar: sidecar,
+                table: table
+            ) }
         }
         let raw = Self.rawExtensions.contains(photo.pathExtension.lowercased())
         let engine: EngineClient
         do {
-            if let running = thumbnailEngines[slot] { engine = running } else {
+            if let running = thumbnailEngines[slot] {
+                engine = running
+            } else {
                 engine = try EngineClient(paths: paths, quality: .utility); thumbnailEngines[slot] = engine
             }
         } catch { return false }
@@ -3743,7 +4275,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 // A whole decode the helper already holds serves this too.
                 "reduced_decode": .bool(true),
             ]
-            if let crop = Self.cropJSON(state.crop) { command["crop"] = crop }
+            if let crop = Self.cropJSON(state.crop) {
+                command["crop"] = crop
+            }
             return command
         }
         var finalLook = look
@@ -3757,9 +4291,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 // meanwhile.
                 guard await waitForThumbnailTurn() else { return false }
                 var decode = command(state, longSide: storeMatch == nil ? longSide : 16)
-                if storeMatch != nil { decode["reduced_decode"] = .bool(false) }
+                if storeMatch != nil {
+                    decode["reduced_decode"] = .bool(false)
+                }
                 decode["decode_only"] = .bool(true)
-                if raw { decode["preview_colour_space"] = .bool(true) }
+                if raw {
+                    decode["preview_colour_space"] = .bool(true)
+                }
                 // The camera preview read meanwhile (~35 ms).
                 let prepared = raw ? Task.detached(priority: .utility) { CameraBrightnessReference.Prepared(from: photo) } : nil
                 let cacheKey = storeMatch != nil ? matchCacheKey(photo, request: matchSolveState(state), paths: paths) : nil
@@ -3768,10 +4306,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 guard await waitForThumbnailTurn() else { return false }
                 let reference = engine.directory.appendingPathComponent("library-brightness.png")
                 defer { try? FileManager.default.removeItem(at: reference) }
-                if let solved = try? await Self.solveBrightnessMatch(engine: engine, source: photo, generation: generation, size: size, raw: raw,
-                                                                    request: matchSolveState(state), reference: reference,
-                                                                    declared: raw ? decoded["preview_colour_space"] : nil, prepared: prepared),
-                   let matched = Self.matching(state, ev: solved.exposure, limited: solved.limited, inputs: matchInputs(state)) {
+                if let solved = try? await Self.solveBrightnessMatch(
+                       engine: engine,
+                       source: photo,
+                       generation: generation,
+                       size: size,
+                       raw: raw,
+                       request: matchSolveState(state),
+                       reference: reference,
+                       declared: raw ? decoded["preview_colour_space"] : nil,
+                       prepared: prepared
+                   ),
+                   let matched = Self.matching(state, ev: solved.exposure, limited: solved.limited, inputs: matchInputs(state))
+                {
                     // Solved on the whole decode (a stored match), so opening
                     // the photograph would solve the same: kept for it.
                     // The reduced decode's can differ by 0.01 EV and isn't.
@@ -3779,7 +4326,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                         matchCache.store(cacheKey, ev: solved.exposure, limited: solved.limited)
                     }
                     state = matched
-                    if let storeMatch { finalLook = storeMatch(state) ?? look }
+                    if let storeMatch {
+                        finalLook = storeMatch(state) ?? look
+                    }
                 }
             }
             guard await waitForThumbnailTurn() else { return false }
@@ -3791,15 +4340,29 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 try Self.thumbnailImage(Data(contentsOf: buffer), width: width, height: height, displaySpace: display)
             }.value
             guard !closing else { return false }
-            let strip = state.border.style == .film35 ? FilmFormat(state.crop.size(of: size)).flatMap { FilmStrip.load(data: paths.data, film: state.film, format: $0) } : nil
-            guard let composed = ThumbnailComposer.compose(developed, size: size, crop: state.crop, cut: true, rotation: Int(state.params["io.rotate_cw"].double),
-                                                           border: state.border, texture: filmTexture, strip: strip,
-                                                           space: developed.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!),
+            let strip = state.border.style == .film35 ? FilmFormat(state.crop.size(of: size)).flatMap { FilmStrip.load(
+                data: paths.data,
+                film: state.film,
+                format: $0
+            ) } : nil
+            guard let composed = ThumbnailComposer.compose(
+                      developed,
+                      size: size,
+                      crop: state.crop,
+                      cut: true,
+                      rotation: Int(state.params["io.rotate_cw"].double),
+                      border: state.border,
+                      texture: filmTexture,
+                      strip: strip,
+                      space: developed.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+                  ),
                   let key = editedThumbnails.key(for: file, look: finalLook) else { return false }
             let store = editedThumbnails, loose = store.looseKey(for: file, look: finalLook)
             try await Task.detached(priority: .utility) { try store.save(composed, as: key, loose: loose) }.value
             thumbnailMade(item, look: finalLook)
-            if finalLook != look { library.reload(photo) }
+            if finalLook != look {
+                library.reload(photo)
+            }
             return true
         } catch {
             FileHandle.standardError.write(Data("library thumbnail \(file.name): \(error.localizedDescription)\n".utf8))
@@ -3809,7 +4372,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// Stores a match solved in the background, unless the item's edits
     /// changed since they were read. Its new look, or nil if not stored.
-    private func storeSolvedMatch(_ state: EditState, item: URL, variant: String, stored: JSONValue, sidecar: PhotoSidecar, table: SidecarDefaults) -> String? {
+    private func storeSolvedMatch(
+        _ state: EditState,
+        item: URL,
+        variant: String,
+        stored: JSONValue,
+        sidecar: PhotoSidecar,
+        table: SidecarDefaults
+    ) -> String? {
         let photo = item.photoFile
         guard sidecarsEnabled, let sidecars, sidecars.writes, FolderPhotoLibrary.canWrite(beside: photo) else { return nil }
         let edits = PhotoSidecar.encodeEdits(state, matchSolved: true, table: table)
@@ -3831,15 +4401,23 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// What Delete acts on: as the rating keys, the grid's selection, or in
     /// the edit view the open photograph only.
-    var deleteTargets: [URL] { ratingTargets }
+    var deleteTargets: [URL] {
+        ratingTargets
+    }
 
     /// Nothing is cropped, exported or saved from a file that might go.
-    var canDelete: Bool { !closing && !cropping && !exporting && !saving }
+    var canDelete: Bool {
+        !closing && !cropping && !exporting && !saving
+    }
 
     /// The folder's rejected photographs and duplicates, filtered out or not.
-    var rejected: [URL] { library.items.map(\.url).filter { library.summary(for: $0).flag == .reject } }
+    var rejected: [URL] {
+        library.items.map(\.url).filter { library.summary(for: $0).flag == .reject }
+    }
 
-    func deletePlan(_ items: [URL]) -> DeletePlan { DeletePlan(items) { library.duplicates[$0] ?? [] } }
+    func deletePlan(_ items: [URL]) -> DeletePlan {
+        DeletePlan(items) { library.duplicates[$0] ?? [] }
+    }
 
     /// ⌫ asks first and ⌘⌫ doesn't. Without a Trash it always asks, as
     /// nothing could be put back.
@@ -3871,7 +4449,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // to the Trash with it, or into the snapshot Undo puts back.
         flushSidecar()
         var gone = Set(plan.items)
-        for file in plan.files { for id in library.duplicates[file] ?? [] { gone.insert(file.variant(id)) } }
+        for file in plan.files {
+            for id in library.duplicates[file] ?? [] {
+                gone.insert(file.variant(id))
+            }
+        }
         let current = mode == .grid ? selection.current : sourceItem
         let next = current.flatMap { current -> URL?? in
             guard gone.contains(current) else { return nil }
@@ -3880,7 +4462,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         let open = sourceItem, openGone = sourceItem.map(gone.contains) ?? false
         // Nothing more is written for it.
-        if openGone { sidecarWrite?.cancel(); sidecarWrite = nil; photoSidecar = nil }
+        if openGone {
+            sidecarWrite?.cancel(); sidecarWrite = nil; photoSidecar = nil
+        }
 
         // A duplicate of a photograph that stays leaves its sidecar.
         var before: [URL: JSONValue?] = [:], failure: String?
@@ -3891,21 +4475,29 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 do {
                     guard let raw = try sidecars.readPending(photo: photo) else { continue }
                     let removed = try PhotoSidecar.removing(variant: id, from: raw)
-                    if before[photo] == nil { before[photo] = .some(raw) }
+                    if before[photo] == nil {
+                        before[photo] = .some(raw)
+                    }
                     sidecars.enqueue(SidecarPatch(variant: id, replacement: .some(removed), defaultsVersion: SidecarDefaults.latest,
                                                   app: Self.appVersion), for: photo)
                 } catch {
                     failure = failure ?? "“\(library.name(of: item))” couldn’t be removed: its .negs file can’t be changed."
                 }
             }
-            for photo in before.keys { library.reload(photo) }
+            for photo in before.keys {
+                library.reload(photo)
+            }
         }
         library.remove(plan.files)
 
         // The selection moves on.
         switch next {
-        case .some(.some(let next)):
-            if mode == .grid { selection.select(next) } else { self.open(next, restoring: nil) }
+        case let .some(.some(next)):
+            if mode == .grid {
+                selection.select(next)
+            } else {
+                self.open(next, restoring: nil)
+            }
         case .some(.none):
             // Nothing is left to show.
             forgetPhotograph()
@@ -3913,28 +4505,43 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         case .none:
             selection.prune(to: Set(library.items.map(\.url)))
         }
-        if openGone, mode == .grid { sourceDeleted = true }
+        if openGone, mode == .grid {
+            sourceDeleted = true
+        }
 
         let record = TrashRecord()
         if !permanent || !before.isEmpty {
             let reopen = openGone ? open : nil
             undoManager?.registerUndo(withTarget: libraryUndo) { [weak self] _ in
-                MainActor.assumeIsolated { self?.undoDelete(permanent ? plan.withoutFiles : plan, record: record, sidecars: before, reopen: reopen) }
+                MainActor.assumeIsolated { self?.undoDelete(
+                    permanent ? plan.withoutFiles : plan,
+                    record: record,
+                    sidecars: before,
+                    reopen: reopen
+                ) }
             }
             undoManager?.setActionName(plan.actionName)
         }
-        let files = plan.files, trash = self.trash, sidecars = self.sidecars, removing = failure
+        let files = plan.files, trash = trash, sidecars = sidecars, removing = failure
         record.task = Task { [weak self] in
             // Everything queued is written first, so nothing writes a sidecar
             // beside a photograph that's gone.
-            if let failures = await sidecars?.flush() { for (failed, reason) in failures { self?.sidecarFailed(failed, reason) } }
+            if let failures = await sidecars?.flush() {
+                for (failed, reason) in failures {
+                    self?.sidecarFailed(failed, reason)
+                }
+            }
             let moved = await Task.detached(priority: .userInitiated) { () -> (moves: [(original: URL, trashed: URL)], failure: String?) in
                 var moves: [(original: URL, trashed: URL)] = [], failure: String?
                 for file in files {
                     let sidecar = PhotoSidecar.url(for: file)
                     for item in [file, sidecar] where item == file || FileManager.default.fileExists(atPath: item.path) {
                         do {
-                            if permanent { try trash.remove(item) } else { moves.append((item, try trash.trash(item))) }
+                            if permanent {
+                                try trash.remove(item)
+                            } else {
+                                try moves.append((item, trash.trash(item)))
+                            }
                         } catch {
                             failure = failure ?? "“\(file.lastPathComponent)” couldn’t be deleted. \(error.localizedDescription)"
                             break
@@ -3945,10 +4552,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             }.value
             record.moves = moved.moves
             guard let self else { return }
-            if let reason = moved.failure ?? removing { self.error = reason }
-            self.library.unhide(files)
+            if let reason = moved.failure ?? removing {
+                self.error = reason
+            }
+            library.unhide(files)
         }
-        if files.isEmpty, let failure { error = failure }
+        if files.isEmpty, let failure {
+            error = failure
+        }
     }
 
     /// The first photograph after `item` in `order` that isn't `gone`, or
@@ -3966,9 +4577,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // Redo deletes them again, without asking.
         undoManager?.registerUndo(withTarget: libraryUndo) { [weak self] _ in MainActor.assumeIsolated { self?.delete(plan) } }
         undoManager?.setActionName(plan.actionName)
-        let sidecars = self.sidecars
+        let sidecars = sidecars
         for (photo, raw) in before {
-            sidecars?.enqueue(SidecarPatch(variant: "", replacement: .some(raw), defaultsVersion: SidecarDefaults.latest, app: Self.appVersion), for: photo)
+            sidecars?.enqueue(
+                SidecarPatch(variant: "", replacement: .some(raw), defaultsVersion: SidecarDefaults.latest, app: Self.appVersion),
+                for: photo
+            )
             library.reload(photo)
         }
         Task { [weak self] in
@@ -3984,17 +4598,25 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 }
                 return failure
             }.value
-            if let failures = await sidecars?.flush() { for (failed, reason) in failures { self?.sidecarFailed(failed, reason) } }
-            guard let self, !self.closing else { return }
-            if let failure { self.error = failure }
-            self.library.unhide(plan.files)
-            let restored = plan.items.filter { FileManager.default.fileExists(atPath: $0.photoFile.path) }
-            if self.mode == .photo, let reopen, restored.contains(reopen) || restored.contains(reopen.photoFile) {
-                self.open(reopen, restoring: nil)
-            } else if self.source == nil, let first = restored.first {
-                self.open(first, restoring: nil)
+            if let failures = await sidecars?.flush() {
+                for (failed, reason) in failures {
+                    self?.sidecarFailed(failed, reason)
+                }
             }
-            if self.mode == .grid, !restored.isEmpty { self.selection.select(restored) }
+            guard let self, !self.closing else { return }
+            if let failure {
+                self.error = failure
+            }
+            library.unhide(plan.files)
+            let restored = plan.items.filter { FileManager.default.fileExists(atPath: $0.photoFile.path) }
+            if mode == .photo, let reopen, restored.contains(reopen) || restored.contains(reopen.photoFile) {
+                open(reopen, restoring: nil)
+            } else if source == nil, let first = restored.first {
+                open(first, restoring: nil)
+            }
+            if mode == .grid, !restored.isEmpty {
+                selection.select(restored)
+            }
         }
     }
 
@@ -4002,9 +4624,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// step puts back `before`, and they're written.
     private func finishSidecarChange(_ before: [URL: JSONValue?], action: String, openChanged: Bool) {
         guard !before.isEmpty else { return }
-        for photo in before.keys { library.reload(photo) }
+        for photo in before.keys {
+            library.reload(photo)
+        }
         // The open photograph's own history is of edits that are gone.
-        if openChanged { undoManager?.removeAllActions(withTarget: self) }
+        if openChanged {
+            undoManager?.removeAllActions(withTarget: self)
+        }
         registerSidecarUndo(before, action: action)
         writeSidecars()
     }
@@ -4027,7 +4653,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let current: JSONValue?
             do { current = try sidecars.readPending(photo: photo) } catch { continue }
             now[photo] = .some(current)
-            sidecars.enqueue(SidecarPatch(variant: "", replacement: .some(raw), defaultsVersion: SidecarDefaults.latest, app: Self.appVersion), for: photo)
+            sidecars.enqueue(
+                SidecarPatch(variant: "", replacement: .some(raw), defaultsVersion: SidecarDefaults.latest, app: Self.appVersion),
+                for: photo
+            )
             library.reload(photo)
         }
         registerSidecarUndo(now, action: action)
@@ -4053,7 +4682,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard let sidecars else { return }
         Task { [weak self] in
             let failures = await sidecars.flush()
-            for (failed, reason) in failures { self?.sidecarFailed(failed, reason) }
+            for (failed, reason) in failures {
+                self?.sidecarFailed(failed, reason)
+            }
         }
     }
 
@@ -4063,14 +4694,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// reaches the button.
     func prepareOriginal() {
         dropStaleOriginal()
-        if canShowOriginal, originalCache == nil { loadOriginal() }
+        if canShowOriginal, originalCache == nil {
+            loadOriginal()
+        }
     }
 
     static let lensCorrectionPath = "io.lens_correction.enabled"
     /// The original is framed like the developed image only with the same lens correction.
     @ObservationIgnored private var originalLensCorrection = false
     private func dropStaleOriginal() {
-        if originalLensCorrection != value(Self.lensCorrectionPath).bool { originalCache = nil }
+        if originalLensCorrection != value(Self.lensCorrectionPath).bool {
+            originalCache = nil
+        }
     }
 
     /// Shows the original in place of the developed photograph while held.
@@ -4083,7 +4718,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 // Core Animation may still be compositing it for a frame.
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1))
-                    guard let self, !self.holdingOriginal, self.originalCache === shown else { return }
+                    guard let self, !self.holdingOriginal, originalCache === shown else { return }
                     shown.makeVolatile()
                 }
             }
@@ -4093,7 +4728,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         holdingOriginal = true
         dropStaleOriginal()
         if let cached = originalCache {
-            if cached.makeNonVolatile() { original = cached; return }
+            if cached.makeNonVolatile() {
+                original = cached; return
+            }
             originalCache = nil
         }
         loadOriginal()
@@ -4105,26 +4742,31 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard originalLoad == nil, let source, let image else { return }
         // Never above the source's own resolution: Image Size can enlarge the preview.
         let sourceLong = Int(max(sourceSize.width, sourceSize.height))
-        let raw = isRaw, maxPixels = sourceLong > 0 ? min(max(image.width, image.height), sourceLong) : max(image.width, image.height), generation = sourceGeneration
+        let raw = isRaw, maxPixels = sourceLong > 0 ? min(max(image.width, image.height), sourceLong) : max(image.width, image.height),
+            generation = sourceGeneration
         let lensCorrection = value(Self.lensCorrectionPath).bool
         originalLoad = Task { [weak self] in
             let surface = await Task.detached(priority: .userInitiated) {
                 OriginalImage.load(source, raw: raw, lensCorrection: lensCorrection, maxPixels: maxPixels)
             }.value
-            guard let self, generation == self.sourceGeneration, !Task.isCancelled else { return }
-            self.originalLoad = nil
-            self.originalLensCorrection = lensCorrection
+            guard let self, generation == sourceGeneration, !Task.isCancelled else { return }
+            originalLoad = nil
+            originalLensCorrection = lensCorrection
             guard let surface else {
-                if self.holdingOriginal {
-                    self.holdingOriginal = false
-                    self.status = "The original of \(source.lastPathComponent) couldn’t be shown"
+                if holdingOriginal {
+                    holdingOriginal = false
+                    status = "The original of \(source.lastPathComponent) couldn’t be shown"
                 }
                 return
             }
-            self.originalCache = surface
-            if self.holdingOriginal { self.original = surface }
-            else if self.comparisonMode != .off { self.comparisonOriginal = surface }
-            else { surface.makeVolatile() }
+            originalCache = surface
+            if holdingOriginal {
+                original = surface
+            } else if comparisonMode != .off {
+                comparisonOriginal = surface
+            } else {
+                surface.makeVolatile()
+            }
         }
     }
 
@@ -4137,6 +4779,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         rendered.params["io.output_color_space"] = .string(previewSpace)
         return rendered
     }
+
     /// Develops the preview in `name` from now on, and remembers it for the
     /// next save.
     func choosePreviewSpace(_ name: String) {
@@ -4157,41 +4800,63 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func changed(invalidateCache: Bool = true) {
         heldPreview = nil
         scheduleToneCurve()
-        if invalidateCache { previewCache.invalidate(); showingCachedPreview = false }
-        revision += 1; previewCurrent = false
-        if developFailure != nil { developFailure = nil }
+        if invalidateCache {
+            previewCache.invalidate(); showingCachedPreview = false
+        }
+        previewLifecycle.invalidate(); previewCurrent = false
+        if developFailure != nil {
+            developFailure = nil
+        }
         // Dims the thumbnails now, or blanks them for a new photograph.
         pumpPreviews()
         guard ready, source != nil, !closing else { return }
         scheduleRender()
         scheduleActivity()
     }
+
     /// Renders run one at a time; edits made meanwhile coalesce into the next.
     private func scheduleRender() {
         // The active render's revision check schedules the latest edit when it
         // finishes. Don't queue tasks that would immediately hit render's busy guard.
-        guard pendingRender == nil, !rendering else { return }
+        guard !rendering, previewLifecycle.scheduleRender() else { return }
         pendingRender = Task { [weak self] in
             await Task.yield()
             guard let self else { return }
-            self.pendingRender = nil
-            await self.render()
+            previewLifecycle.renderStarted()
+            pendingRender = nil
+            await render()
             // The main preview goes first; thumbnails follow once it's current.
-            self.pumpPreviews()
-            self.pumpThumbnails()
+            pumpPreviews()
+            pumpThumbnails()
         }
     }
+
     /// What a render develops: the export-size frame, or as many pixels as
     /// the canvas shows, while a slider moves (`drag`) or ahead of the
     /// export-size frame of a discrete edit (`quick`).
     enum RenderStep: Equatable {
         case settled, drag(CGFloat), quick(CGFloat)
         var interactiveScale: CGFloat? {
-            switch self { case .settled: nil; case .drag(let scale), .quick(let scale): scale }
+            switch self { case .settled: nil; case let .drag(scale), let .quick(scale): scale }
         }
-        var isDrag: Bool { if case .drag = self { true } else { false } }
-        var isQuick: Bool { if case .quick = self { true } else { false } }
+
+        var isDrag: Bool {
+            if case .drag = self {
+                true
+            } else {
+                false
+            }
+        }
+
+        var isQuick: Bool {
+            if case .quick = self {
+                true
+            } else {
+                false
+            }
+        }
     }
+
     /// A quick frame only pays when the export-size render takes a while
     /// (about 33 ms per megapixel on the GPU, so ~150 ms here) and the canvas
     /// shows at most half of its pixels.
@@ -4219,14 +4884,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// develop), which a quick frame would only blur. A new photograph's
     /// first frame is quick too (ticket 39).
     nonisolated static func renderStep(interacting: Bool, screenScale: CGFloat?, framePixels: Double,
-                                       showsFinishedFrame: Bool, quickFrameDone: Bool, reusesHelperOutput: Bool) -> RenderStep {
+                                       showsFinishedFrame: Bool, quickFrameDone: Bool, reusesHelperOutput: Bool) -> RenderStep
+    {
         let scale = screenScale.flatMap { $0 > 0 && $0 < 1 ? $0 : nil }
-        if interacting { return scale.map(RenderStep.drag) ?? .settled }
+        if interacting {
+            return scale.map(RenderStep.drag) ?? .settled
+        }
         guard let scale, !showsFinishedFrame, !quickFrameDone, !reusesHelperOutput,
               framePixels >= quickFrameMinimumPixels,
               Double(scale * scale) <= quickFrameMaximumPixelFraction else { return .settled }
         return .quick(scale)
     }
+
     /// The parts of a render request the helper's reuse depends on.
     nonisolated static func reuseKey(_ command: [String: JSONValue]) -> [String: JSONValue] {
         var key = command
@@ -4237,23 +4906,27 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     private func render() async {
         #if DEBUG
-        willRender?()
+            willRender?()
         #endif
         guard !rendering, !closing, let source, let engine else { return }
         let currentRevision = revision, snapshot = renderState, generation = sourceGeneration
-        let frame = FrameID(revision: currentRevision, generation: generation)
+        let frame = previewLifecycle.request(generation: generation)
         let rawSource = isRaw || Self.rawExtensions.contains(source.pathExtension.lowercased())
         // A quick frame's settled render waits for a solve that started after
         // it was scheduled (matching turned on while the quick frame shows,
         // which at exposure 0 is no new edit): the old exposure never renders
         // at export size. The solve's end settles it (`settleQuickFrame`).
-        if quickStep == frame, !previewCurrent, !interacting, matchTask != nil || heldPreview != nil { return }
+        if quickStep == frame, !previewCurrent, !interacting, matchTask != nil || heldPreview != nil {
+            return
+        }
         // A pending brightness match is solved first, on a decode alone, so
         // the old exposure is never rendered (ticket 39). The solve's end
         // renders the matched edit (`renderAfterMatch`).
         if !interacting, !cropping, brightnessMatchPending, matchDecodeFailed != frame {
             reconcileBrightnessMatch()
-            if matchTask != nil { return }
+            if matchTask != nil {
+                return
+            }
         }
         // A photograph's first frame: its decode first, so the quick frame
         // that follows knows the photograph's size and the canvas has laid
@@ -4264,25 +4937,34 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let showsFinishedFrame = showingCachedPreview || firstFrame && placeholderFor.map { $0.generation == generation && $0.kept } == true
         if firstFrame, !showsFinishedFrame, !interacting, decodedFor?.generation != generation {
             rendering = true
-            let decoded = try? await engine.request(decodeOnlyCommand(source: source, generation: generation, state: snapshot, engine: engine)).1
+            let decoded = try? await engine.request(decodeOnlyCommand(
+                source: source,
+                generation: generation,
+                state: snapshot,
+                engine: engine
+            )).1
             rendering = false
             // A failed decode leaves its error to the render.
-            if generation == sourceGeneration { decodedFor = (generation, decoded.map { CGSize(width: $0["source_width"].double, height: $0["source_height"].double) } ?? .zero) }
+            if generation == sourceGeneration {
+                decodedFor = (
+                    generation,
+                    decoded.map { CGSize(width: $0["source_width"].double, height: $0["source_height"].double) } ?? .zero
+                )
+            }
             guard !closing else { return }
-            guard revision == currentRevision, generation == sourceGeneration else { return scheduleRender() }
+            guard isCurrent(frame) else { return scheduleRender() }
         }
         let buffer = engine.directory.appendingPathComponent("preview.rgba")
-        let retouchActive = snapshot.params["portrait_retouch.enabled"].bool
-        let retouchFrame = engine.directory.appendingPathComponent("portrait-retouch-\(generation).tiff")
         var command: [String: JSONValue] = [
             "command": .string("render"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
-            "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": Self.nativeParams(snapshot.params),
-            "limit_preview": .bool(snapshot.limitPreview), "preview_path": .string(buffer.path)
+            "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": snapshot.params,
+            "limit_preview": .bool(snapshot.limitPreview), "preview_path": .string(buffer.path),
         ]
-        if retouchActive { command["retouch_frame_path"] = .string(retouchFrame.path) }
         // The target describes the cropped photograph; the helper sizes the frame from the crop.
-        if ImageSize.mode(of: snapshot.params) == .longestSide, let crop = Self.cropJSON(snapshot.crop) { command["crop"] = crop }
+        if ImageSize.mode(of: snapshot.params) == .longestSide, let crop = Self.cropJSON(snapshot.crop) {
+            command["crop"] = crop
+        }
         let reuseKey = Self.reuseKey(command)
         // While a slider moves, render only as many pixels as the canvas
         // shows; the frame on release is the export-size one. A discrete
@@ -4320,24 +5002,35 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // settled render during launch/session restoration.
             showsFinishedFrame: showsFinishedFrame,
             quickFrameDone: quickStep == frame,
-            reusesHelperOutput: helperOutput.map { $0.key == reuseKey && $0.launch == engine.runningLaunch } ?? false)
+            reusesHelperOutput: helperOutput.map { $0.key == reuseKey && $0.launch == engine.runningLaunch } ?? false
+        )
         // A RAW's settled editor frame is still a screen preview. Dropping the
         // scale on the follow-up render decodes and develops the full negative
         // on the editor queue; export is the full-resolution path.
         let interactiveScale = step.interactiveScale ?? (rawSource
             ? Self.rawPreviewScale(requested: nil, photoSize: sourceSize == .zero ? decodedFor?.size : sourceSize)
             : nil)
-        if let interactiveScale { command["interactive_scale"] = .number(Double(interactiveScale)) }
+        if let interactiveScale {
+            command["interactive_scale"] = .number(Double(interactiveScale))
+        }
         rendering = true
         defer {
             rendering = false
             // The quick frame is done: the next render settles. Once that
             // ran, failed or not, nothing waits to settle (no retries).
-            if revision == currentRevision, generation == sourceGeneration {
-                if step.isQuick { quickStep = frame } else if step == .settled { quickStep = nil }
+            if isCurrent(frame) {
+                if step.isQuick {
+                    quickStep = frame
+                } else if step == .settled {
+                    quickStep = nil
+                }
             }
-            if step.isDrag, !interacting, !closing { scheduleRender() }
-            if revision != currentRevision, !closing { scheduleRender() }
+            if step.isDrag, !interacting, !closing {
+                scheduleRender()
+            }
+            if !isCurrent(frame), !closing {
+                scheduleRender()
+            }
             // A match that went stale while this rendered (a drag's release,
             // matching turned on) is solved now, before the next render.
             reconcileBrightnessMatch()
@@ -4354,67 +5047,28 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // none if this one fails.
             helperOutput = nil
             #if DEBUG
-            renderLog.append(step)
+                renderLog.append(step)
             #endif
             let (id, result, launch) = try await engine.requestOnLaunch(command)
-            if step == .settled { helperOutput = (reuseKey, launch) }
+            if step == .settled {
+                helperOutput = (reuseKey, launch)
+            }
             // A quick frame of an earlier edit still shows while edits keep
             // coming (Undo held down); the current one renders next.
             let quick = step.isQuick
-            func showable() -> Bool { quick ? !closing && generation == sourceGeneration : shouldShow(currentRevision, generation) }
+            func showable() -> Bool {
+                !closing && previewLifecycle.accepts(
+                    frame, generation: sourceGeneration, allowingSupersededRevision: quick
+                )
+            }
             guard showable() else { return }
             var width = Int(result["width"].double), height = Int(result["height"].double)
             let display = result["display_color_space"].string
             let clippingBuffer = buffer.deletingPathExtension().appendingPathExtension("clip")
-            var developed = try await Task.detached(priority: .userInitiated) {
+            let developed = try await Task.detached(priority: .userInitiated) {
                 let surface = try Self.readPreview(buffer, width: width, height: height, displaySpace: display)
                 return (surface, try? Data(contentsOf: clippingBuffer))
             }.value
-            if retouchActive {
-                guard let paths = RapidRetouchWorkerPaths.installed() else {
-                    throw EngineError(message: "Install the optional RapidRetouch engine before enabling portrait retouching.")
-                }
-                let worker = portraitWorker ?? RapidRetouchWorker(paths: paths)
-                portraitWorker = worker
-                let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-                let frameKey = String(decoding: try encoder.encode(command), as: UTF8.self)
-                if portraitFrameKey != frameKey {
-                    _ = try await worker.request(method: "open", params: ["path": .string(retouchFrame.path)])
-                    try? FileManager.default.removeItem(at: retouchFrame)
-                    portraitFrameKey = frameKey
-                }
-                let savedSession = snapshot.params["portrait_retouch.session"].object ?? [:]
-                let sessionKey = String(decoding: try encoder.encode(JSONValue.object(savedSession)), as: UTF8.self)
-                if portraitSessionKey != sessionKey {
-                    _ = try await worker.request(method: "restore_session", params: ["state": .object(savedSession)])
-                    portraitSessionKey = sessionKey
-                }
-                let reanalysisToken = snapshot.params[RapidRetouchSettings.maskReanalysisPath].string
-                let reanalysisKey = "\(frameKey):\(reanalysisToken)"
-                if !reanalysisToken.isEmpty, !portraitReanalysisRequests.contains(reanalysisKey) {
-                    _ = try await worker.request(method: "reanalyze")
-                    portraitRetouchMaskPreview = nil
-                    portraitRetouchOverlayVisible = false
-                    portraitReanalysisRequests.insert(reanalysisKey)
-                    portraitReanalysisOrder.append(reanalysisKey)
-                    if portraitReanalysisOrder.count > 128 {
-                        let expired = portraitReanalysisOrder.removeFirst()
-                        portraitReanalysisRequests.remove(expired)
-                    }
-                }
-                let look = RapidRetouchSettings.activeLook(in: snapshot.params)
-                let retouched = try await worker.request(method: "render", params: look)
-                if retouched["faces"] != .null { portraitFaceCount = Int(retouched["faces"].double) }
-                guard let jpeg = Data(base64Encoded: retouched["preview"].string) else {
-                    throw EngineError(message: "RapidRetouch returned an invalid preview image.")
-                }
-                developed = try await Task.detached(priority: .userInitiated) {
-                    (try Self.readRetouchPreview(jpeg), nil)
-                }.value
-                portraitFramePath = retouchFrame
-                width = IOSurfaceGetWidth(developed.0)
-                height = IOSurfaceGetHeight(developed.0)
-            }
             let cacheKey = await cacheKeyTask?.value ?? nil
             guard showable() else { return }
             // The brightness match reads these; the rest waits for the frame.
@@ -4429,28 +5083,47 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 quickFrame = quick ? frame : nil
                 image = developed.0; clippingMask = developed.1; placeholder = nil; standIn = nil
                 refreshBackgroundMaskForImageUpdate(generation)
-                if comparisonMode != .off { prepareComparison() }
-                if revision == currentRevision { trialImage = nil }
+                if comparisonMode != .off {
+                    prepareComparison()
+                }
+                if isCurrent(frame) {
+                    trialImage = nil
+                }
                 updateHistogram()
                 let film = FilmHistogram(result["film_histogram"])
-                if film != filmHistogram { filmHistogram = film }
+                if film != filmHistogram {
+                    filmHistogram = film
+                }
                 cropSession?.update(photo: shownImageSize, rotation: imageRotation)
                 updateFilmStrip()
-                if inputColour != result["input_colour"] { inputColour = result["input_colour"] }
+                if inputColour != result["input_colour"] {
+                    inputColour = result["input_colour"]
+                }
                 lensCorrectionSupported = result["lens_correction_supported"].bool
-                if case .array(let gains) = result["as_shot_wb_coefficients"] {
+                if case let .array(gains) = result["as_shot_wb_coefficients"] {
                     asShotWhiteBalance = gains.map { value in
-                        if case .number(let number) = value { return number }
+                        if case let .number(number) = value {
+                            return number
+                        }
                         return nil
                     }
                 }
-                if revision == currentRevision, interactiveScale == nil {
+                if isCurrent(frame), interactiveScale == nil {
                     renderID = id; previewCurrent = true; hideActivity()
                     showingCachedPreview = false
                     renderAtExportSize = result["export_resolution"].bool
                     renderOnGPU = ExportEngine.ranOnGPU(backend: result["backend"].string)
-                    if let cacheKey { previewCache.save(developed.0, photoSize: imageSize, sourceSize: sourceSize, workingSize: workingSize, raw: isRaw, key: cacheKey) }
-                } else if revision == currentRevision, interactiveScale != nil {
+                    if let cacheKey {
+                        previewCache.save(
+                            developed.0,
+                            photoSize: imageSize,
+                            sourceSize: sourceSize,
+                            workingSize: workingSize,
+                            raw: isRaw,
+                            key: cacheKey
+                        )
+                    }
+                } else if isCurrent(frame), interactiveScale != nil {
                     // Keep a responsive proxy as the current editor frame. A
                     // full decode immediately after this would make the UI
                     // sit in Updating for seconds without improving what fits
@@ -4474,15 +5147,17 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             // in. A stale match is solved before rendering, so this is only a
             // match that went stale while the frame rendered (turned on at
             // exposure 0, which is no new edit).
-            if !step.isDrag, revision == currentRevision, !interacting, !cropping, brightnessMatchPending {
+            if !step.isDrag, isCurrent(frame), !interacting, !cropping, brightnessMatchPending {
                 heldPreview = (currentRevision, generation, show)
             } else {
                 show()
             }
         } catch {
             // A failed quick frame leaves the error to the export-size render that follows.
-            if step.isQuick { return }
-            if currentRevision == revision, generation == sourceGeneration, !closing {
+            if step.isQuick {
+                return
+            }
+            if isCurrent(frame), !closing {
                 // Said on the canvas and in the status line, not in an alert (§6.10).
                 developFailure = error.localizedDescription; hideActivity()
             }
@@ -4495,8 +5170,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// one of these conditions can clear; does nothing until all hold. A
     /// slider's release renders by itself.
     private func settleQuickFrame() {
-        let frame = FrameID(revision: revision, generation: sourceGeneration)
-        guard quickStep == frame, !previewCurrent, !renderFailed, !interacting, !rendering, pendingRender == nil,
+        let frame = previewLifecycle.request(generation: sourceGeneration)
+        guard quickStep == frame, !previewCurrent, !renderFailed, !interacting, !rendering, !previewLifecycle.hasPendingRender,
               matchTask == nil, heldPreview == nil, ready, source != nil, !closing else { return }
         scheduleRender()
     }
@@ -4504,7 +5179,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// While a slider moves, show each finished frame. Otherwise only the
     /// latest edit, so a discrete change never flashes an older state.
     private func shouldShow(_ renderedRevision: Int, _ generation: Int) -> Bool {
-        !closing && generation == sourceGeneration && (revision == renderedRevision || interacting)
+        isCurrent(FrameID(revision: renderedRevision, generation: generation), allowingSupersededRevision: interacting)
+    }
+
+    private func isCurrent(_ request: FrameID, allowingSupersededRevision: Bool = false) -> Bool {
+        !closing && previewLifecycle.accepts(
+            request,
+            generation: sourceGeneration,
+            allowingSupersededRevision: allowingSupersededRevision
+        )
     }
 
     /// Counts the preview's tones off the main thread. A newer preview or
@@ -4533,53 +5216,28 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         updateDiagnosticOverlay()
     }
+
     func scopeModeChanged(_ mode: ScopeMode) {
         guard requestedScopeMode != mode else { return }
         requestedScopeMode = mode
         updateHistogram()
     }
+
     func applyColorSeparationPreset(_ preset: ColorSeparationPreset) {
         let target = value("post.color_separation.target_hue").double
         var next = state
         next.params["post.color_separation.harmony_rule"] = .string(preset.rawValue)
         if preset != .manual, preset != .monochromatic {
             next.params["post.color_separation.complementary_hue"] = .number(
-                preset.complementaryHue(target: target))
+                preset.complementaryHue(target: target)
+            )
         }
         if preset != .manual,
-           abs(value("post.color_separation.strength").double) < 1e-6 {
+           abs(value("post.color_separation.strength").double) < 1e-6
+        {
             next.params["post.color_separation.strength"] = .number(72)
         }
         apply(next, action: "Set Color Separation Preset")
-    }
-
-    func setRelightEnabled(_ enabled: Bool) {
-        var next = state
-        next.params["post.relight.enabled"] = .bool(enabled)
-        if enabled {
-            let lights = next.params["post.relight.lights"].array
-            if !lights.contains(where: { $0["enabled"].bool }) {
-                next.params["post.relight.lights.0.enabled"] = .bool(true)
-                if abs(value("post.relight.lights.0.intensity").double) < 1e-6 {
-                    next.params["post.relight.lights.0.intensity"] = .number(0.35)
-                }
-            }
-        }
-        apply(next, action: "Enable Relighting")
-    }
-
-    func setRelightLightEnabled(index: Int, enabled: Bool) {
-        guard (0..<3).contains(index) else { return }
-        var next = state
-        let base = "post.relight.lights.\(index)"
-        next.params["\(base).enabled"] = .bool(enabled)
-        if enabled {
-            next.params["post.relight.enabled"] = .bool(true)
-            if abs(value("\(base).intensity").double) < 1e-6 {
-                next.params["\(base).intensity"] = .number(0.35)
-            }
-        }
-        apply(next, action: "Enable Relight Light")
     }
 
     func beginColorSeparationHuePick() {
@@ -4591,6 +5249,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         colorSeparationHuePickActive = true
         scopeModeChanged(.picker)
     }
+
     private var colorSeparationHuePickPreviousScope: ScopeMode?
     private func cancelColorSeparationHuePick() {
         colorSeparationHuePickActive = false
@@ -4599,6 +5258,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             scopeModeChanged(previous)
         }
     }
+
     func pickColor(at sourcePoint: CGPoint) {
         guard let image, let sample = ImageScopes.sample(image, sourcePoint: sourcePoint) else { return }
         colorSample = sample
@@ -4611,6 +5271,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         cancelColorSeparationHuePick()
     }
+
     private func updateDiagnosticOverlay() {
         diagnosticOverlayRequest += 1
         diagnosticOverlayTask?.cancel(); diagnosticOverlayTask = nil
@@ -4630,20 +5291,21 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 try? await Task.sleep(for: .milliseconds(45))
                 guard !Task.isCancelled else { return }
             }
-            let overlay: CGImage?
-            switch mode {
-            case .off: overlay = nil
-            case .clipping: overlay = ImageScopes.clippingOverlay(
-                image, low: lowThreshold, high: highThreshold, clippedHighlights: clippedHighlights)
-            case .falseColor: overlay = ImageScopes.falseColorOverlay(image)
-            case .saturation: overlay = ImageScopes.saturationFalseColorOverlay(image)
-            case .skinTone: overlay = ImageScopes.skinToneFalseColorOverlay(image)
-            case .neutralCandidates: overlay = ImageScopes.neutralCandidateOverlay(image)
+            let overlay: CGImage? = switch mode {
+            case .off: nil
+            case .clipping: ImageScopes.clippingOverlay(
+                    image, low: lowThreshold, high: highThreshold, clippedHighlights: clippedHighlights
+                )
+            case .falseColor: ImageScopes.falseColorOverlay(image)
+            case .saturation: ImageScopes.saturationFalseColorOverlay(image)
+            case .skinTone: ImageScopes.skinToneFalseColorOverlay(image)
+            case .neutralCandidates: ImageScopes.neutralCandidateOverlay(image)
             }
             guard !Task.isCancelled else { return }
             await self?.showDiagnosticOverlay(overlay, request: request)
         }
     }
+
     private func updateBackgroundMask() {
         backgroundMaskRequest += 1
         backgroundMaskTask?.cancel(); backgroundMaskTask = nil
@@ -4657,6 +5319,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         backgroundMaskOverlay = activeBackgroundMaskOverlay()
     }
+
     /// Mask layers are stored with each photograph, but their displayed overlay
     /// is transient. Rebind it when a new source generation finishes rendering
     /// so switching photos cannot leave the previous image's affected region
@@ -4682,6 +5345,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             addBackgroundMask()
         }
     }
+
     private func activeBackgroundMaskOverlay() -> CGImage? {
         let layers = backgroundMaskLayers
         if layers.indices.contains(selectedBackgroundMaskIndex) {
@@ -4693,18 +5357,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         return BackgroundMask.overlay(fromPNGBase64: value("post.background_mask_png_base64").string)
     }
+
     var backgroundMaskLabels: [String] {
         backgroundMaskLayers.enumerated().map { index, layer in
             let selection = layer["selection"].string
-            let title: String
-            if selection.hasPrefix("depth_"), let preset = DepthMask.Preset(rawValue: String(selection.dropFirst(6))) {
-                title = "Depth · \(preset.title)"
+            let title: String = if selection.hasPrefix("depth_"), let preset = DepthMask.Preset(rawValue: String(selection.dropFirst(6))) {
+                "Depth · \(preset.title)"
             } else {
-                title = BackgroundMask.Selection(rawValue: selection)?.title ?? "Mask"
+                BackgroundMask.Selection(rawValue: selection)?.title ?? "Mask"
             }
             return "\(index + 1) · \(title)"
         }
     }
+
     func addDepthMask(_ preset: DepthMask.Preset) {
         guard !backgroundMaskGenerating, let image else { return }
         depthMaskPreset = preset
@@ -4728,8 +5393,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             }
         }
     }
+
     private func appendDepthMask(_ result: DepthMask.Result, preset: DepthMask.Preset,
-                                 range: ClosedRange<Double>, request: Int) {
+                                 range: ClosedRange<Double>, request: Int)
+    {
         guard !closing, request == backgroundMaskRequest else { return }
         backgroundMaskTask = nil
         backgroundMaskGenerating = false
@@ -4742,7 +5409,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             "depth_refinements_png_base64": .string(""),
             "depth_map_png_base64": .string(result.depthMapPNGBase64),
             "depth_lower": .number(range.lowerBound), "depth_upper": .number(range.upperBound),
-            "exposure_ev": .number(0), "temperature": .number(0), "tint": .number(0), "saturation": .number(0)
+            "exposure_ev": .number(0), "temperature": .number(0), "tint": .number(0), "saturation": .number(0),
         ]))
         selectedBackgroundMaskIndex = layers.count - 1
         var next = state
@@ -4752,6 +5419,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskEnabled = true
         backgroundMaskOverlay = DepthMask.depthOverlay(depthMapPNGBase64: result.depthMapPNGBase64) ?? result.overlay
     }
+
     private func finishDepthMaskFailure(_ error: Error, request: Int) {
         guard request == backgroundMaskRequest else { return }
         backgroundMaskTask = nil
@@ -4759,8 +5427,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskStatus = ""
         self.error = error.localizedDescription
     }
-    func setDepthMaskLower(_ value: Double) { updateDepthMaskRange(lower: value, upper: depthMaskUpper) }
-    func setDepthMaskUpper(_ value: Double) { updateDepthMaskRange(lower: depthMaskLower, upper: value) }
+
+    func setDepthMaskLower(_ value: Double) {
+        updateDepthMaskRange(lower: value, upper: depthMaskUpper)
+    }
+
+    func setDepthMaskUpper(_ value: Double) {
+        updateDepthMaskRange(lower: depthMaskLower, upper: value)
+    }
+
     private func updateDepthMaskRange(lower: Double, upper: Double) {
         guard backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex),
               let layer = selectedDepthMaskLayer,
@@ -4771,7 +5446,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         depthMaskLower = nextLower
         depthMaskUpper = nextUpper
         guard let (mask, overlay) = DepthMask.mask(depthMapPNGBase64: layer["depth_map_png_base64"].string,
-                                                   range: nextLower...nextUpper) else { return }
+                                                   range: nextLower ... nextUpper) else { return }
         var layers = backgroundMaskLayers
         guard var updated = layers[selectedBackgroundMaskIndex].object else { return }
         let refinedMask = DepthMask.applyingRefinement(updated["depth_refinements_png_base64"]?.string ?? "", to: mask) ?? mask
@@ -4787,12 +5462,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             : BackgroundMask.overlay(fromPNGBase64: refinedMask) ?? overlay
         apply(next, action: "Adjust Depth Range")
     }
+
     func selectBackgroundMask(at index: Int) {
         guard backgroundMaskLayers.indices.contains(index) else { return }
         selectedBackgroundMaskIndex = index
         syncDepthRangeFromSelectedMask()
-        if backgroundMaskEnabled { backgroundMaskOverlay = activeBackgroundMaskOverlay() }
+        if backgroundMaskEnabled {
+            backgroundMaskOverlay = activeBackgroundMaskOverlay()
+        }
     }
+
     private func syncDepthRangeFromSelectedMask() {
         guard let layer = selectedDepthMaskLayer else { return }
         depthMaskPreset = selectedDepthPreset ?? .near
@@ -4800,6 +5479,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         depthMaskLower = lower < upper ? lower : depthMaskPreset.defaultRange.lowerBound
         depthMaskUpper = lower < upper ? upper : depthMaskPreset.defaultRange.upperBound
     }
+
     func createBrushBackgroundMask() {
         guard !backgroundMaskGenerating, let image,
               let painter = MaskPainter(width: image.width, height: image.height),
@@ -4808,7 +5488,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         layers.append(.object([
             "id": .string(UUID().uuidString), "selection": .string(BackgroundMask.Selection.custom.rawValue),
             "mask_png_base64": .string(result.pngBase64), "exposure_ev": .number(0),
-            "temperature": .number(0), "tint": .number(0), "saturation": .number(0)
+            "temperature": .number(0), "tint": .number(0), "saturation": .number(0),
         ]))
         set("post.background_masks", .array(layers))
         selectedBackgroundMaskIndex = layers.count - 1
@@ -4818,8 +5498,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskBrushSubtract = false
         backgroundMaskBrushActive = true
     }
+
     func beginBackgroundMaskStroke(at point: CGPoint) {
-        if portraitRetouchBrushActive { beginPortraitRetouchBrush(at: point); return }
         guard backgroundMaskBrushActive, !backgroundMaskGenerating,
               backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex) else { return }
         let layer = backgroundMaskLayers[selectedBackgroundMaskIndex]
@@ -4833,14 +5513,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         painter.stroke(to: point, diameter: backgroundMaskBrushSize, subtract: backgroundMaskBrushSubtract)
         backgroundMaskOverlay = painter.overlayImage()
     }
+
     func continueBackgroundMaskStroke(at point: CGPoint) {
-        if portraitRetouchBrushActive { continuePortraitRetouchBrush(at: point); return }
         guard let painter = backgroundMaskPainter else { return }
         painter.stroke(to: point, diameter: backgroundMaskBrushSize, subtract: backgroundMaskBrushSubtract)
         backgroundMaskOverlay = painter.overlayImage()
     }
+
     func endBackgroundMaskStroke() {
-        if portraitRetouchBrushActive { endPortraitRetouchBrush(); return }
         guard let painter = backgroundMaskPainter else { return }
         painter.endStroke()
         backgroundMaskPainter = nil
@@ -4851,7 +5531,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if !(layer["depth_map_png_base64"]?.string ?? "").isEmpty,
            let refinement = DepthMask.refinement(
                currentMaskPNGBase64: result.pngBase64,
-               baseMaskPNGBase64: layer["depth_base_mask_png_base64"]?.string ?? "") {
+               baseMaskPNGBase64: layer["depth_base_mask_png_base64"]?.string ?? ""
+           )
+        {
             layer["depth_refinements_png_base64"] = .string(refinement)
         }
         // An edited selection no longer matches a previously generated fill.
@@ -4864,15 +5546,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskOverlay = result.overlay
         apply(next, action: "Refine Mask")
     }
+
     func invertSelectedBackgroundMask() {
         guard !backgroundMaskGenerating, backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex),
               !backgroundMaskLayers[selectedBackgroundMaskIndex]["mask_png_base64"].string.isEmpty else { return }
         let encoded = backgroundMaskLayers[selectedBackgroundMaskIndex]["mask_png_base64"].string
         guard
-              let data = Data(base64Encoded: encoded),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let mask = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let painter = MaskPainter(width: mask.width, height: mask.height, pngBase64: encoded) else { return }
+            let data = Data(base64Encoded: encoded),
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let mask = CGImageSourceCreateImageAtIndex(source, 0, nil),
+            let painter = MaskPainter(width: mask.width, height: mask.height, pngBase64: encoded) else { return }
         painter.invert()
         guard let result = painter.makeResult() else { return }
         var layers = backgroundMaskLayers
@@ -4881,7 +5564,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if !(layer["depth_map_png_base64"]?.string ?? "").isEmpty,
            let refinement = DepthMask.refinement(
                currentMaskPNGBase64: result.pngBase64,
-               baseMaskPNGBase64: layer["depth_base_mask_png_base64"]?.string ?? "") {
+               baseMaskPNGBase64: layer["depth_base_mask_png_base64"]?.string ?? ""
+           )
+        {
             layer["depth_refinements_png_base64"] = .string(refinement)
         }
         layer.removeValue(forKey: "inpaint_patch_png_base64")
@@ -4893,17 +5578,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskOverlay = result.overlay
         apply(next, action: "Invert Mask")
     }
+
     func backgroundMaskNumber(_ field: String, range: ClosedRange<Double>, step: Double) -> Binding<Double> {
         number(backgroundMaskPath(field), range: range, step: step)
     }
+
     func backgroundMaskPath(_ field: String) -> String {
         backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex)
             ? "post.background_masks.\(selectedBackgroundMaskIndex).\(field)"
             : "post.background_\(field)"
     }
+
     func addBackgroundMask(selection requestedSelection: BackgroundMask.Selection? = nil) {
         guard !backgroundMaskGenerating else { return }
-        if requestedSelection == .custom { createBrushBackgroundMask(); return }
+        if requestedSelection == .custom {
+            createBrushBackgroundMask(); return
+        }
         guard let image else { backgroundMaskEnabled = false; return }
         backgroundMaskRequest += 1
         let request = backgroundMaskRequest
@@ -4918,6 +5608,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             await self?.appendBackgroundMask(result, selection: selection, request: request)
         }
     }
+
     private func appendBackgroundMask(_ result: BackgroundMask.Result?, selection: BackgroundMask.Selection, request: Int) {
         guard !closing, request == backgroundMaskRequest else { return }
         backgroundMaskTask = nil
@@ -4931,19 +5622,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if layers.isEmpty, !value("post.background_mask_png_base64").string.isEmpty {
             layers.append(.object([
                 "id": .string(UUID().uuidString),
-                "selection": .string(value("post.background_mask_selection").string.isEmpty ? "background" : value("post.background_mask_selection").string),
+                "selection": .string(value("post.background_mask_selection").string
+                    .isEmpty ? "background" : value("post.background_mask_selection").string),
                 "mask_png_base64": value("post.background_mask_png_base64"),
                 "exposure_ev": value("post.background_exposure_ev"),
                 "temperature": value("post.background_temperature"),
                 "tint": value("post.background_tint"),
-                "saturation": value("post.background_saturation")
+                "saturation": value("post.background_saturation"),
             ]))
             set("post.background_mask_png_base64", .string(""))
         }
         layers.append(.object([
             "id": .string(UUID().uuidString), "selection": .string(selection.rawValue),
             "mask_png_base64": .string(result.pngBase64), "exposure_ev": .number(0),
-            "temperature": .number(0), "tint": .number(0), "saturation": .number(0)
+            "temperature": .number(0), "tint": .number(0), "saturation": .number(0),
         ]))
         set("post.background_masks", .array(layers))
         selectedBackgroundMaskIndex = layers.count - 1
@@ -4975,72 +5667,75 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                     self.backgroundMaskGenerating = false
                     self.backgroundMaskTask = nil
                     if self.backgroundMaskStatus == "Running LaMa on this Mac…"
-                        || self.backgroundMaskStatus == "Removing selected area with GPT Image…" {
+                        || self.backgroundMaskStatus == "Removing selected area with GPT Image…"
+                    {
                         self.backgroundMaskStatus = ""
                     }
                 }
             }
             do {
-                let currentLayers = self.backgroundMaskLayers
+                let currentLayers = backgroundMaskLayers
                 guard currentLayers.indices.contains(index), var layer = currentLayers[index].object,
                       let encodedMask = layer["mask_png_base64"]?.string,
-                      let engine = self.engine, let source = self.source else { throw LaMaInpainting.Failure.emptyMask }
+                      let engine, let source else { throw LaMaInpainting.Failure.emptyMask }
 
-                var removalState = self.state
+                var removalState = state
                 let postPaths = removalState.params.object.map { Array($0.keys) } ?? []
                 for path in postPaths where path.hasPrefix("post.") {
                     removalState.params[path] = self.defaultValue(path)
                 }
                 var settings = SaveSettings()
-                settings.colorSpace = SaveSettings.colorSpaces.firstIndex(of: self.previewSpace) ?? 0
+                settings.colorSpace = SaveSettings.colorSpaces.firstIndex(of: previewSpace) ?? 0
                 settings.bitDepth = 8
                 let job = ExportJob()
                 _ = try await job.run(paths: engine.paths, scratch: engine.scratch,
                                       source: source, destination: temporary, state: removalState,
                                       crop: nil, border: nil, size: .full, save: settings,
                                       engine: .fast, rating: nil)
-                guard generation == self.sourceGeneration, request == self.backgroundMaskRequest,
-                      index < self.backgroundMaskLayers.count,
+                guard generation == sourceGeneration, request == backgroundMaskRequest,
+                      index < backgroundMaskLayers.count,
                       let imageSource = CGImageSourceCreateWithURL(temporary as CFURL, nil),
                       let fullImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
                       let fullMask = BackgroundMask.mask(fromPNGBase64: encodedMask,
-                                                         width: fullImage.width, height: fullImage.height) else {
+                                                         width: fullImage.width, height: fullImage.height)
+                else {
                     throw LaMaInpainting.Failure.invalidImage
                 }
                 let patch: (image: CGImage, x: Double, y: Double, width: Double, height: Double)
-                switch self.backgroundMaskRemovalProvider {
+                switch backgroundMaskRemovalProvider {
                 case .localLaMa:
-                    self.backgroundMaskStatus = "Running LaMa on this Mac…"
+                    backgroundMaskStatus = "Running LaMa on this Mac…"
                     let result = try await LaMaInpainting.inpaint(image: fullImage, mask: fullMask)
                     patch = (result.image, result.x, result.y, result.width, result.height)
                 case .openAI:
                     guard let apiKey = try OpenAIImageInpainting.apiKey() else {
                         throw OpenAIImageInpainting.Failure.missingAPIKey
                     }
-                    self.backgroundMaskStatus = "Removing selected area with GPT Image…"
+                    backgroundMaskStatus = "Removing selected area with GPT Image…"
                     let result = try await OpenAIImageInpainting.inpaint(image: fullImage, mask: fullMask, apiKey: apiKey)
                     patch = (result.image, result.x, result.y, result.width, result.height)
                 }
-                guard generation == self.sourceGeneration, request == self.backgroundMaskRequest,
-                      index < self.backgroundMaskLayers.count else { return }
-                layer["inpaint_patch_png_base64"] = .string(try LaMaInpainting.pngBase64(patch.image))
+                guard generation == sourceGeneration, request == backgroundMaskRequest,
+                      index < backgroundMaskLayers.count else { return }
+                layer["inpaint_patch_png_base64"] = try .string(LaMaInpainting.pngBase64(patch.image))
                 layer["inpaint_bounds"] = .array([patch.x, patch.y, patch.width, patch.height].map { .number($0) })
                 layer["inpaint_color_space"] = .string(settings.spaceName)
-                var layers = self.backgroundMaskLayers
+                var layers = backgroundMaskLayers
                 layers[index] = .object(layer)
-                var next = self.state
+                var next = state
                 next.params["post.background_masks"] = .array(layers)
-                let providerName = self.backgroundMaskRemovalProvider.title
-                self.apply(next, action: "Remove Object with \(providerName)")
-                self.backgroundMaskStatus = "Object removed · \(providerName)"
+                let providerName = backgroundMaskRemovalProvider.title
+                apply(next, action: "Remove Object with \(providerName)")
+                backgroundMaskStatus = "Object removed · \(providerName)"
             } catch {
-                if generation == self.sourceGeneration, request == self.backgroundMaskRequest {
-                    self.backgroundMaskStatus = ""
+                if generation == sourceGeneration, request == backgroundMaskRequest {
+                    backgroundMaskStatus = ""
                     self.error = error.localizedDescription
                 }
             }
         }
     }
+
     func removeSelectedBackgroundMask() {
         var layers = backgroundMaskLayers
         guard layers.indices.contains(selectedBackgroundMaskIndex) else {
@@ -5053,6 +5748,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         selectedBackgroundMaskIndex = max(0, min(selectedBackgroundMaskIndex, layers.count - 1))
         backgroundMaskOverlay = backgroundMaskEnabled ? activeBackgroundMaskOverlay() : nil
     }
+
     func clearBackgroundMask() {
         var next = state
         next.params["post.background_masks"] = .array([])
@@ -5066,11 +5762,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskOverlay = nil
         selectedBackgroundMaskIndex = 0
     }
+
     private func showDiagnosticOverlay(_ overlay: CGImage?, request: Int) {
         guard !closing, request == diagnosticOverlayRequest else { return }
         diagnosticOverlayTask = nil
         diagnosticOverlay = diagnosticOverlayMode == .off ? nil : overlay
     }
+
     private func showHistogram(_ counted: ImageScopes, request: Int) {
         guard !closing, request == histogramRequest else { return }
         histogramTask = nil; scopesUpdating = false
@@ -5097,14 +5795,21 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             repeat {
                 toneCurveStale = false
                 let snapshot = renderState
-                let request: JSONValue = .object(["film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": snapshot.params])
+                let request: JSONValue = .object([
+                    "film": .string(snapshot.film),
+                    "paper": .string(snapshot.paper),
+                    "params": snapshot.params,
+                ])
                 guard toneCurve?.request != request, let engine else { continue }
                 do {
                     let (_, result) = try await engine.request([
                         "command": .string("tone_curve"), "film": .string(snapshot.film),
-                        "paper": .string(snapshot.paper), "params": snapshot.params, "count": .number(256)])
+                        "paper": .string(snapshot.paper), "params": snapshot.params, "count": .number(256),
+                    ])
                     let controls = ToneControls { snapshot.params[$0] }
-                    if let curve = ToneCurveData(result, request: request, controls: controls) { toneCurve = curve }
+                    if let curve = ToneCurveData(result, request: request, controls: controls) {
+                        toneCurve = curve
+                    }
                 } catch {
                     // A curve that can't be computed leaves the last one; the render reports errors.
                 }
@@ -5119,17 +5824,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         activityTimer = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             // A tried stock's tile is up: the tag only once the develop runs long.
-            if self?.trialImage != nil { try? await Task.sleep(for: .milliseconds(1100)) }
+            if self?.trialImage != nil {
+                try? await Task.sleep(for: .milliseconds(1100))
+            }
             guard let self, !Task.isCancelled else { return }
-            self.activityTimer = nil
-            if !self.previewCurrent, !self.showingCachedPreview, !self.interacting, !self.renderFailed, self.source != nil {
-                self.showsActivity = true
+            activityTimer = nil
+            if !previewCurrent, !showingCachedPreview, !interacting, !renderFailed, source != nil {
+                showsActivity = true
             }
         }
     }
+
     private func hideActivity() {
         activityTimer?.cancel(); activityTimer = nil
-        if showsActivity { showsActivity = false }
+        if showsActivity {
+            showsActivity = false
+        }
     }
 
     // MARK: Film, paper and preset previews
@@ -5138,9 +5848,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// the plain preset list, and frees the thumbnails here and in the helper.
     func setPreviews(_ enabled: Bool) {
         guard enabled != previews.enabled else { return }
-        if !enabled { endTray(keep: true) }
+        if !enabled {
+            endTray(keep: true)
+        }
         previews.enabled = enabled
-        if enabled { pumpPreviews(); return }
+        if enabled {
+            pumpPreviews(); return
+        }
         if previews.clear(), let engine {
             Task.detached(priority: .utility) { _ = try? await engine.request(["command": .string("release_thumbnails")]) }
         }
@@ -5170,7 +5884,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let listed = Set(listedFilms.map(\.id))
             entries += previews.filmsFavoritesFirst.filter { listed.contains($0.stock.id) }
         }
-        if previews.paperOpen, previews.paperShown, !scanning { entries += previews.papersFavoritesFirst }
+        if previews.paperOpen, previews.paperShown, !scanning {
+            entries += previews.papersFavoritesFirst
+        }
         for entry in entries {
             let command = PreviewRules.request(for: entry.stock, keepPaper: previews.keepPaper, state: rendered, stocks: stocks,
                                                source: source, generation: generation)
@@ -5182,9 +5898,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if previews.presetsShown, checkingPresets == 0 {
             let kept = catalog["preset_kept"].array.map(\.string)
             let ordered = PreviewRules.renderOrder(presets, raw: isRaw, whiteBalance: { self.presetWhiteBalances[$0] },
-                                                        photo: rendered.params["io.raw_white_balance"])
+                                                   photo: rendered.params["io.raw_white_balance"])
             for preset in ordered {
-                guard case .valid = presetStatus[preset], let text = presetTexts[preset], let tile = previews.tile(preset: preset.url) else { continue }
+                guard case .valid = presetStatus[preset], let text = presetTexts[preset],
+                      let tile = previews.tile(preset: preset.url) else { continue }
                 let key = PreviewRules.presetKey(text: text, state: rendered, source: source,
                                                  kept: kept.isEmpty ? nil : kept, generation: generation)
                 if tile.mark(wanted: key), next == nil {
@@ -5193,7 +5910,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 }
             }
         }
-        guard !previews.busy, ready, previewCurrent, !rendering, pendingRender == nil, !interacting, let engine else { return }
+        guard !previews.busy, ready, previewCurrent, !rendering, !previewLifecycle.hasPendingRender, !interacting,
+              let engine else { return }
         guard let (tile, key, request, name) = next else { return }
         previews.busy = true
         let buffer = engine.directory.appendingPathComponent("thumbnail-\(UUID().uuidString).rgba")
@@ -5215,12 +5933,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 image = nil
             }
             guard let self else { return }
-            self.previews.busy = false
-            guard !self.closing, self.previews.enabled else { return }
+            previews.busy = false
+            guard !closing, previews.enabled else { return }
             // The photograph changed meanwhile: drop it, the next pump retries.
             // A failure stays blank until the next edit, so nothing spins.
-            if key.generation == self.sourceGeneration { tile.show(image, for: key) }
-            self.pumpPreviews()
+            if key.generation == sourceGeneration {
+                tile.show(image, for: key)
+            }
+            pumpPreviews()
         }
     }
 
@@ -5243,30 +5963,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         try previewSurface(Data(contentsOf: url), width: width, height: height, displaySpace: displaySpace)
     }
 
-    nonisolated static func readRetouchPreview(_ jpeg: Data) throws -> IOSurface {
-        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              image.width > 0, image.height > 0, image.width <= 8192, image.height <= 8192
-        else { throw EngineError(message: "RapidRetouch returned an invalid preview image.") }
-        var rgba = Data(count: image.width * image.height * 4)
-        let drawn = rgba.withUnsafeMutableBytes { raw -> Bool in
-            guard let context = CGContext(data: raw.baseAddress, width: image.width, height: image.height,
-                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            return true
-        }
-        guard drawn else { throw EngineError(message: "Could not decode the RapidRetouch preview.") }
-        return try previewSurface(rgba, width: image.width, height: image.height, displaySpace: "sRGB")
-    }
-
-    nonisolated private static func nativeParams(_ params: JSONValue) -> JSONValue {
-        guard case .object(var values) = params else { return params }
-        values.removeValue(forKey: "portrait_retouch")
-        return .object(values)
-    }
-
     /// The helper's proxy spaces: sRGB for an sRGB preview, otherwise
     /// Rec. 2020 primaries with the sRGB curve, which holds the wide spaces.
     nonisolated static func displayColorSpace(_ name: String) -> CGColorSpace? {
@@ -5279,25 +5975,48 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         return tag?.name == CGColorSpace.itur_2020_sRGBGamma ? "Rec. 2020 (sRGB transfer)" : "sRGB"
     }
 
-    nonisolated static func previewSurface(_ data: Data, width: Int, height: Int, bgra: Bool = false, displaySpace: String = "sRGB") throws -> IOSurface {
+    nonisolated static func previewSurface(_ data: Data, width: Int, height: Int, bgra: Bool = false,
+                                           displaySpace: String = "sRGB") throws -> IOSurface
+    {
         let invalid = EngineError(message: "The image engine returned an invalid preview buffer.")
         guard width > 0, height > 0, width <= 8192, height <= 8192 else { throw EngineError(message: "Invalid preview dimensions") }
         guard data.count == width * height * 4,
               let surface = IOSurface(properties: [
                   .width: width, .height: height, .bytesPerElement: 4,
                   .bytesPerRow: IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4),
-                  .pixelFormat: kCVPixelFormatType_32BGRA
+                  .pixelFormat: kCVPixelFormatType_32BGRA,
               ]),
               let colorSpace = displayColorSpace(displaySpace)?.copyPropertyList()
         else { throw invalid }
         surface.lock(options: [], seed: nil)
         defer { surface.unlock(options: [], seed: nil) }
         let permuted = data.withUnsafeBytes { raw -> vImage_Error in
-            var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: raw.baseAddress), height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
-            var destination = vImage_Buffer(data: surface.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: surface.bytesPerRow)
+            var source = vImage_Buffer(
+                data: UnsafeMutableRawPointer(mutating: raw.baseAddress),
+                height: vImagePixelCount(height),
+                width: vImagePixelCount(width),
+                rowBytes: width * 4
+            )
+            var destination = vImage_Buffer(
+                data: surface.baseAddress,
+                height: vImagePixelCount(height),
+                width: vImagePixelCount(width),
+                rowBytes: surface.bytesPerRow
+            )
             // RGBA → BGRA, and opaque regardless of the engine's alpha byte.
-            let error = vImagePermuteChannels_ARGB8888(&source, &destination, bgra ? [0, 1, 2, 3] : [2, 1, 0, 3], vImage_Flags(kvImageNoFlags))
-            return error == kvImageNoError ? vImageOverwriteChannelsWithScalar_ARGB8888(255, &destination, &destination, 0x1, vImage_Flags(kvImageNoFlags)) : error
+            let error = vImagePermuteChannels_ARGB8888(
+                &source,
+                &destination,
+                bgra ? [0, 1, 2, 3] : [2, 1, 0, 3],
+                vImage_Flags(kvImageNoFlags)
+            )
+            return error == kvImageNoError ? vImageOverwriteChannelsWithScalar_ARGB8888(
+                255,
+                &destination,
+                &destination,
+                0x1,
+                vImage_Flags(kvImageNoFlags)
+            ) : error
         }
         guard permuted == kvImageNoError else { throw invalid }
         IOSurfaceSetValue(surface, kIOSurfaceColorSpace, colorSpace)
@@ -5306,38 +6025,58 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     // MARK: Saving
 
-    var canExportLUT: Bool { hasCatalog && engine != nil && !saving && !exporting && !cropping }
+    var canExportLUT: Bool {
+        hasCatalog && engine != nil && !saving && !exporting && !cropping
+    }
 
     // MARK: Camera brightness
 
     /// Prep › Match camera brightness for this photograph.
-    var matchesBrightness: Bool { state.brightnessMatch != nil }
+    var matchesBrightness: Bool {
+        state.brightnessMatch != nil
+    }
+
     /// Why matching can't run for this photograph, or nil.
     var brightnessMatchUnavailable: String? {
-        if let failure = brightnessMatchFailure, failure.generation == sourceGeneration, failure.inputs == nil { return failure.message }
+        if let failure = brightnessMatchFailure, failure.generation == sourceGeneration, failure.inputs == nil {
+            return failure.message
+        }
         if !isRaw, state.params["io.input_interpretation.mode"].string != "auto" {
             return "Matching reads the file’s own colour tags. Set Input Colour to Automatic to use it."
         }
         return nil
     }
+
     private var brightnessMatchFailedHere: Bool {
-        guard let failure = brightnessMatchFailure, failure.generation == sourceGeneration, let inputs = failure.inputs else { return false }
+        guard let failure = brightnessMatchFailure, failure.generation == sourceGeneration,
+              let inputs = failure.inputs else { return false }
         return inputs == matchInputs(state)
     }
+
     /// On, possible, and not failed for the current settings: the meter then
     /// only sets where the highlight limit starts.
-    var brightnessMatchActive: Bool { matchesBrightness && brightnessMatchUnavailable == nil && !brightnessMatchFailedHere }
+    var brightnessMatchActive: Bool {
+        matchesBrightness && brightnessMatchUnavailable == nil && !brightnessMatchFailedHere
+    }
+
     /// On and not yet solved for the current settings. Save and Export wait.
     var brightnessMatchPending: Bool {
         guard brightnessMatchActive, let match = state.brightnessMatch else { return false }
         return match.ev == nil || match.inputs != matchInputs(state)
     }
+
     /// The note under the Exposure slider.
     var brightnessMatchNote: String? {
         guard matchesBrightness else { return nil }
-        if let unavailable = brightnessMatchUnavailable { return unavailable }
-        if brightnessMatchFailedHere, let failure = brightnessMatchFailure { return failure.message }
-        if brightnessMatchPending || matchingBrightness { return "Matching…" }
+        if let unavailable = brightnessMatchUnavailable {
+            return unavailable
+        }
+        if brightnessMatchFailedHere, let failure = brightnessMatchFailure {
+            return failure.message
+        }
+        if brightnessMatchPending || matchingBrightness {
+            return "Matching…"
+        }
         guard let match = state.brightnessMatch, let ev = match.ev else { return nil }
         let value = ev.formatted(.number.precision(.fractionLength(2)).sign(strategy: .always()))
         let reference = isRaw ? "the camera" : "the original"
@@ -5361,12 +6100,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     /// The Exposure slider: the user's exposure above the match.
-    private var matchedEV: Double { brightnessMatchActive ? state.brightnessMatch?.ev ?? 0 : 0 }
+    private var matchedEV: Double {
+        brightnessMatchActive ? state.brightnessMatch?.ev ?? 0 : 0
+    }
+
     /// Keeps the engine's total within its ±6 EV.
     var exposureOffsetRange: ClosedRange<Double> {
         let matched = matchedEV
-        return (-6 - matched)...(6 - matched)
+        return (-6 - matched) ... (6 - matched)
     }
+
     var exposureOffset: Binding<Double> {
         Binding(get: { self.value("prep.exposure_ev").double - self.matchedEV }, set: { value in
             let range = self.exposureOffsetRange
@@ -5375,8 +6118,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             self.set("prep.exposure_ev", .number(min(6, max(-6, total))))
         })
     }
-    var exposureOffsetModified: Bool { abs(value("prep.exposure_ev").double - matchedEV) > 1e-6 }
-    func resetExposureOffset() { set("prep.exposure_ev", .number(matchedEV)) }
+
+    var exposureOffsetModified: Bool {
+        abs(value("prep.exposure_ev").double - matchedEV) > 1e-6
+    }
+
+    func resetExposureOffset() {
+        set("prep.exposure_ev", .number(matchedEV))
+    }
 
     /// Estimate one custom WB from a reduced linear RAW decode and spectral
     /// reference colors. The embedded camera JPEG is not used for estimation.
@@ -5389,18 +6138,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             do {
                 let (_, result) = try await engine.request([
                     "command": .string("estimate_itcwb"), "input": .string(source.path),
-                    "method": .string(adaptationMethod)
+                    "method": .string(adaptationMethod),
                 ])
                 guard self.source == source,
-                      case .number(let temperature) = result["temperature"],
-                      case .number(let tint) = result["tint"] else { return }
-                var next = self.state
+                      case let .number(temperature) = result["temperature"],
+                      case let .number(tint) = result["tint"] else { return }
+                var next = state
                 next.params["io.raw_white_balance.mode"] = .string("custom")
                 next.params["io.raw_white_balance.temperature"] = .number(temperature)
                 next.params["io.raw_white_balance.tint"] = .number(tint)
-                self.apply(next, action: "Auto White Balance (ITCWB)")
+                apply(next, action: "Auto White Balance (ITCWB)")
             } catch {
-                self.report(error)
+                report(error)
             }
         }
     }
@@ -5427,7 +6176,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var params = state.params
         for path in ["prep", "enlarger.print_exposure", "post", "film_render.grain", "io.rotate_cw", "io.crop",
                      "io.crop_center", "io.crop_size", "io.output_color_space", "io.output_cctf_encoding",
-                     "settings.serial_grain"] {
+                     "settings.serial_grain"]
+        {
             params[path] = .null
         }
         return .object(["film": .string(state.film), "paper": .string(state.paper), "params": params])
@@ -5449,21 +6199,27 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // Cheap checks first: this runs on every edit, drag frames included.
         guard matchTask == nil, !interacting, !rendering, ready, !cropping, !closing,
               let engine, let source, brightnessMatchPending,
-              matchDecodeFailed != FrameID(revision: revision, generation: sourceGeneration) else { return }
+              matchDecodeFailed != previewLifecycle.request(generation: sourceGeneration) else { return }
         let inputs = matchInputs(state)
-        let id = UUID(), generation = sourceGeneration, frame = FrameID(revision: revision, generation: sourceGeneration)
+        let id = UUID(), generation = sourceGeneration, frame = previewLifecycle.request(generation: sourceGeneration)
         let request = matchSolveState(renderState)
         let reference = engine.directory.appendingPathComponent("camera-brightness-\(id.uuidString).png")
         // The camera preview is read once a photograph, while the helper
         // decodes; a RAW by its extension (the decode says for sure).
         if matchReference?.generation != generation {
             let raw = Self.rawExtensions.contains(source.pathExtension.lowercased())
-            matchReference = (generation, nil, raw ? Task.detached(priority: .userInitiated) { CameraBrightnessReference.Prepared(from: source) } : nil)
+            matchReference = (
+                generation,
+                nil,
+                raw ? Task.detached(priority: .userInitiated) { CameraBrightnessReference.Prepared(from: source) } : nil
+            )
         }
         let askDeclared = matchReference?.declared == nil && matchReference?.prepared != nil
         let prepared = matchReference?.prepared
         var decode = decodeOnlyCommand(source: source, generation: generation, state: request, engine: engine)
-        if askDeclared { decode["preview_colour_space"] = .bool(true) }
+        if askDeclared {
+            decode["preview_colour_space"] = .bool(true)
+        }
         // Solved before on this file for this very request: the same value.
         let cache = matchCache, key = matchCacheKey(source, request: request, paths: engine.paths)
         matchRequest = id; matchingBrightness = true
@@ -5473,19 +6229,21 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 if let self, self.matchRequest == id {
                     self.matchTask = nil; self.matchRequest = nil; self.matchingBrightness = false
                     self.reconcileBrightnessMatch()
-                    if self.matchTask == nil { self.showHeldPreview(); self.settleQuickFrame(); self.renderAfterMatch() }
+                    if self.matchTask == nil {
+                        self.showHeldPreview(); self.settleQuickFrame(); self.renderAfterMatch()
+                    }
                 }
             }
             @MainActor func stillWanted() throws {
-                guard let self, !self.closing, self.sourceGeneration == generation, self.matchRequest == id else { throw CancellationError() }
+                guard let self, !self.closing, sourceGeneration == generation, matchRequest == id else { throw CancellationError() }
             }
             if let key, let kept = cache.solved(key) {
                 guard (try? stillWanted()) != nil, let self else { return }
-                self.applyBrightnessMatch(kept.ev, limited: kept.limited, inputs: inputs)
+                applyBrightnessMatch(kept.ev, limited: kept.limited, inputs: inputs)
                 return
             }
             #if DEBUG
-            self?.matchSolves += 1
+                self?.matchSolves += 1
             #endif
             do {
                 // The whole photograph, as a render decodes it, with the
@@ -5503,26 +6261,35 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 let raw = decoded["raw"].bool
                 let size = CGSize(width: decoded["source_width"].double, height: decoded["source_height"].double)
                 self?.decodedFor = (generation, size)
-                if askDeclared, let self, self.matchReference?.generation == generation {
-                    self.matchReference?.declared = decoded["preview_colour_space"]
+                if askDeclared, let self, matchReference?.generation == generation {
+                    matchReference?.declared = decoded["preview_colour_space"]
                 }
                 let declared: JSONValue? = raw ? (self?.matchReference).flatMap { $0.generation == generation ? $0.declared : nil } : nil
-                let solved = try await Self.solveBrightnessMatch(engine: engine, source: source, generation: generation, size: size, raw: raw,
-                                                                 request: request, reference: reference, declared: declared,
-                                                                 prepared: raw ? prepared : nil, stillWanted: stillWanted)
-                guard let self, !self.closing, self.sourceGeneration == generation, self.matchRequest == id else { return }
+                let solved = try await Self.solveBrightnessMatch(
+                    engine: engine,
+                    source: source,
+                    generation: generation,
+                    size: size,
+                    raw: raw,
+                    request: request,
+                    reference: reference,
+                    declared: declared,
+                    prepared: raw ? prepared : nil,
+                    stillWanted: stillWanted
+                )
+                guard let self, !self.closing, sourceGeneration == generation, matchRequest == id else { return }
                 // Kept unless the file changed while it was solved.
-                if let key, key == self.matchCacheKey(source, request: request, paths: engine.paths) {
+                if let key, key == matchCacheKey(source, request: request, paths: engine.paths) {
                     cache.store(key, ev: solved.exposure, limited: solved.limited)
                 }
-                self.applyBrightnessMatch(solved.exposure, limited: solved.limited, inputs: inputs)
+                applyBrightnessMatch(solved.exposure, limited: solved.limited, inputs: inputs)
             } catch is CancellationError {
                 // A different photograph or shutdown supersedes this request.
             } catch {
-                guard let self, !self.closing, self.sourceGeneration == generation, self.matchRequest == id,
-                      self.matchInputs(self.state) == inputs else { return }
+                guard let self, !self.closing, sourceGeneration == generation, matchRequest == id,
+                      matchInputs(state) == inputs else { return }
                 let failure = CameraBrightnessReference.failure(error)
-                self.brightnessMatchFailure = (generation, failure.forPhoto ? nil : inputs, failure.message)
+                brightnessMatchFailure = (generation, failure.forPhoto ? nil : inputs, failure.message)
             }
         }
     }
@@ -5534,7 +6301,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             "command": .string("thumbnail"), "input": .string(source.path), "source_generation": .number(Double(generation)),
             "film": .string(state.film), "paper": .string(state.paper), "params": state.params,
             "long_side": .number(16), "preview_path": .string(engine.directory.appendingPathComponent("decode-only.rgba").path),
-            "reduced_decode": .bool(false), "decode_only": .bool(true)
+            "reduced_decode": .bool(false), "decode_only": .bool(true),
         ]
     }
 
@@ -5560,19 +6327,24 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// as bright as the camera's preview, and whether highlights limited it.
     /// `stillWanted` throws to stop before the helper is asked. `declared`:
     /// the helper's `preview_colour_space` answer, if it was read already.
-    nonisolated static func solveBrightnessMatch(engine: EngineClient, source: URL, generation: Int, size: CGSize, raw: Bool, request: EditState,
-                                                 reference: URL, declared given: JSONValue? = nil, prepared: Task<CameraBrightnessReference.Prepared, Never>? = nil,
-                                                 stillWanted: @MainActor () throws -> Void = {}) async throws -> (exposure: Double, limited: Bool) {
+    nonisolated static func solveBrightnessMatch(engine: EngineClient, source: URL, generation: Int, size: CGSize, raw: Bool,
+                                                 request: EditState,
+                                                 reference: URL, declared given: JSONValue? = nil, prepared: Task<
+                                                     CameraBrightnessReference.Prepared,
+                                                     Never
+                                                 >? = nil,
+                                                 stillWanted: @MainActor () throws -> Void = {}) async throws
+        -> (exposure: Double, limited: Bool)
+    {
         // What the RAW says its preview is in, read by the engine as on the
         // web and Windows.
-        let declared: PreviewColourSpace?
-        if !raw {
-            declared = nil
+        let declared: PreviewColourSpace? = if !raw {
+            nil
         } else if let given {
-            declared = PreviewColourSpace(rawValue: given.string)
+            PreviewColourSpace(rawValue: given.string)
         } else {
-            declared = PreviewColourSpace(rawValue: try await engine.request([
-                "command": .string("preview_colour_space"), "input": .string(source.path)
+            try await PreviewColourSpace(rawValue: engine.request([
+                "command": .string("preview_colour_space"), "input": .string(source.path),
             ]).1["colour_space"].string)
         }
         try Task.checkCancellation()
@@ -5591,11 +6363,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             "command": .string("place_exposure"), "input": .string(source.path),
             "source_generation": .number(Double(generation)), "film": .string(request.film),
             "paper": .string(request.paper), "params": request.params,
-            "reference_path": .string(reference.path)
+            "reference_path": .string(reference.path),
         ])
         try Task.checkCancellation()
         try await stillWanted()
-        guard case .number(let exposure) = result["exposure_ev"], exposure.isFinite, (-3...3).contains(exposure) else {
+        guard case let .number(exposure) = result["exposure_ev"], exposure.isFinite, (-3 ... 3).contains(exposure) else {
             throw EngineError(message: "No reliable brightness match with these settings.")
         }
         return (exposure, result["highlight_limited"].bool)
@@ -5606,20 +6378,24 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func showHeldPreview() {
         guard let held = heldPreview else { return }
         heldPreview = nil
-        guard held.revision == revision, held.generation == sourceGeneration, !closing else { return }
+        guard isCurrent(FrameID(revision: held.revision, generation: held.generation)) else { return }
         held.show()
         pumpPreviews()
         settleQuickFrame()
     }
+
     /// The shown frame is the settled render of its edit, not one rendered
     /// at canvas size (a slider's or a discrete edit's quick frame). It
     /// changes only with `image`, which the canvas observes.
-    var showsSettledFrame: Bool { showingCachedPreview || (!showingInteractiveFrame && quickFrame == nil) }
+    var showsSettledFrame: Bool {
+        showingCachedPreview || (!showingInteractiveFrame && quickFrame == nil)
+    }
+
     /// The solve is over and the edit it waited for is still unrendered:
     /// a match that moved the exposure rendered already (a new edit), so
     /// this is one it left as it was, or a failed one.
     private func renderAfterMatch() {
-        guard ready, source != nil, !closing, !previewCurrent, !renderFailed, !rendering, pendingRender == nil,
+        guard ready, source != nil, !closing, !previewCurrent, !renderFailed, !rendering, !previewLifecycle.hasPendingRender,
               !interacting, heldPreview == nil else { return }
         scheduleRender()
     }
@@ -5648,7 +6424,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     // MARK: Print balance
 
     private(set) var balancingPrint = false
-    var canBalancePrint: Bool { hasCatalog && engine != nil && !balancingPrint && !cropping && !state.params["io.scan_film"].bool }
+    var canBalancePrint: Bool {
+        hasCatalog && engine != nil && !balancingPrint && !cropping && !state.params["io.scan_film"].bool
+    }
 
     /// Solves the enlarger's magenta and yellow shifts so a mid-grey prints
     /// neutral with the current settings (upstream's print balance), and
@@ -5675,7 +6453,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 apply(next, action: "Balance Print")
                 status = "Print balanced: magenta \(m.formatted(.number.precision(.fractionLength(2)))), yellow \(y.formatted(.number.precision(.fractionLength(2))))"
             } catch {
-                if !closing, generation == sourceGeneration { report(error) }
+                if !closing, generation == sourceGeneration {
+                    report(error)
+                }
             }
         }
     }
@@ -5747,17 +6527,29 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         panel.canCreateDirectories = true
         // Without a directory the panel shows the last folder of any panel,
         // usually the Open panel's, so start where the last save went.
-        if let folder = Self.lastSaveFolder { panel.directoryURL = folder }
+        if let folder = Self.lastSaveFolder {
+            panel.directoryURL = folder
+        }
         var extras = ""
         let photograph = photographSize
-        if photograph != .zero { extras += " The photograph is \(Int(photograph.width)) × \(Int(photograph.height)) px." }
-        if state.crop.cropped { extras += " Crops the photograph." }
+        if photograph != .zero {
+            extras += " The photograph is \(Int(photograph.width)) × \(Int(photograph.height)) px."
+        }
+        if state.crop.cropped {
+            extras += " Crops the photograph."
+        }
         if let border = state.border.exported(for: photoSize) {
             extras += " Adds the \(border.style.title.lowercased()) border\(border.instagram ? ", extended to 3:4 for Instagram" : "")."
         }
         let previewSpace = previewSpace
-        let picker = FormatPicker(panel: panel, selected: OutputFormat.last, engine: export ? ExportEngine.selected : nil, size: ExportSize.last) { engine, size, save in
-            let extras = extras + (size.summary.map { " \($0)." } ?? "") + (save.summary(export: export, previewSpace: previewSpace).map { " \($0)." } ?? "")
+        let picker = FormatPicker(
+            panel: panel,
+            selected: OutputFormat.last,
+            engine: export ? ExportEngine.selected : nil,
+            size: ExportSize.last
+        ) { engine, size, save in
+            let extras = extras + (size.summary.map { " \($0)." } ?? "") +
+                (save.summary(export: export, previewSpace: previewSpace).map { " \($0)." } ?? "")
             return switch engine {
             case .reference?: "The most precise result. Can take about half a minute for large photos.\(extras)"
             case .fast?: "Looks the same as Reference, in a fraction of the time.\(extras)"
@@ -5767,7 +6559,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         panel.nameFieldStringValue = "\(source.deletingPathExtension().lastPathComponent)_\(state.film).\(picker.format.type.preferredFilenameExtension ?? "png")"
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
-            guard !self.closing, self.sourceGeneration == generation else {
+            guard !closing, sourceGeneration == generation else {
                 self.error = "The photograph changed while choosing an export location. Choose Export again for the current photograph."
                 return
             }
@@ -5781,9 +6573,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let engine = picker.engine ?? .reference
             let size = picker.size
             let save = picker.settings
-            if export { ExportEngine.selected = engine }
+            if export {
+                ExportEngine.selected = engine
+            }
             Task {
-                if export { await self.export(to: url, engine: engine, size: size, save: save) } else { await self.savePreview(to: url, size: size, save: save) }
+                if export {
+                    await self.export(to: url, engine: engine, size: size, save: save)
+                } else {
+                    await self.savePreview(
+                        to: url,
+                        size: size,
+                        save: save
+                    )
+                }
                 // Then the preview follows the space just saved in.
                 self.choosePreviewSpace(save.spaceName)
             }
@@ -5795,7 +6597,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         get {
             guard let path = UserDefaults.standard.string(forKey: "lastSaveFolder") else { return nil }
             var isDirectory: ObjCBool = false
-            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue ? URL(fileURLWithPath: path, isDirectory: true) : nil
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue ? URL(
+                fileURLWithPath: path,
+                isDirectory: true
+            ) : nil
         }
         set { UserDefaults.standard.set(newValue?.path, forKey: "lastSaveFolder") }
     }
@@ -5803,7 +6608,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// Path comparison misses case-only differences on case-insensitive
     /// volumes and hard links, so compare file identity when both exist.
     nonisolated static func sameFile(_ a: URL, _ b: URL) -> Bool {
-        if a.resolvingSymlinksInPath().standardizedFileURL == b.resolvingSymlinksInPath().standardizedFileURL { return true }
+        if a.resolvingSymlinksInPath().standardizedFileURL == b.resolvingSymlinksInPath().standardizedFileURL {
+            return true
+        }
         let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]
         guard let x = try? a.resourceValues(forKeys: key).fileResourceIdentifier,
               let y = try? b.resourceValues(forKeys: key).fileResourceIdentifier else { return false }
@@ -5814,13 +6621,17 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func saveCommand(to url: URL, size: ExportSize, save: SaveSettings) -> [String: JSONValue] {
         var command: [String: JSONValue] = ["command": .string("save"), "render_id": .number(Double(renderID)), "output": .string(url.path),
                                             "rotate_cw": .number(Double(imageRotation)), "save_options": save.json]
-        if let crop = Self.cropJSON(state.crop) { command["crop"] = crop }
+        if let crop = Self.cropJSON(state.crop) {
+            command["crop"] = crop
+        }
         if let border = state.border.exported(for: photoSize) {
             command["border"] = .string(border.style.rawValue)
             command["border_options"] = .object(border.options)
             command["instagram"] = .bool(border.instagram)
         }
-        if let fit = size.json { command["fit"] = fit }
+        if let fit = size.json {
+            command["fit"] = fit
+        }
         return command
     }
 
@@ -5828,7 +6639,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     nonisolated static func cropJSON(_ crop: CropSettings) -> JSONValue? {
         guard crop.cropped else { return nil }
         let r = crop.rect
-        return .object(["x": .number(r.minX), "y": .number(r.minY), "width": .number(r.width), "height": .number(r.height), "angle": .number(crop.angle)])
+        return .object([
+            "x": .number(r.minX),
+            "y": .number(r.minY),
+            "width": .number(r.width),
+            "height": .number(r.height),
+            "angle": .number(crop.angle),
+        ])
     }
 
     /// A reduction such as 68%; below 10% with one decimal.
@@ -5875,7 +6692,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let rating = currentSummary.flatMap(ExportRating.value), onGPU = renderOnGPU
         let staging = url.deletingLastPathComponent().appendingPathComponent(".negs-\(UUID().uuidString).\(url.pathExtension)")
         defer { try? FileManager.default.removeItem(at: staging) }
-        guard (try? await engine.request(saveCommand(to: staging, size: size, save: save))) != nil else { return false }
+        guard await (try? engine.request(saveCommand(to: staging, size: size, save: save))) != nil else { return false }
         if let rating {
             do { try await ExportRating.embedOffMain(rating, in: staging) } catch { report(error); return true }
         }
@@ -5922,8 +6739,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let exportBorder = state.border.exported(for: photoSize)
         let rating = currentSummary.flatMap(ExportRating.value)
         // An edit made meanwhile makes the save fail; develop the photograph then.
-        let usesPortraitRetouch = exportState.params[RapidRetouchSettings.enabledPath].bool
-        if exportEngine == .fast, !usesPortraitRetouch, await exportPreview(to: url, size: size, save: save) {
+        if exportEngine == .fast, await exportPreview(to: url, size: size, save: save) {
             let elapsed = Date().timeIntervalSince(exportStarted)
             ExportTiming.record(engine: .fast, raw: rawInput, megapixels: timingMegapixels,
                                 duration: elapsed, cachedPreview: true)
@@ -5935,12 +6751,24 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         let job = ExportJob(); exportJob = job; exportCancellable = true
         do {
-            let outcome = try await job.run(paths: engine.paths, scratch: engine.scratch, source: source, destination: url, state: exportState,
-                                            crop: exportState.crop.cropped ? exportState.crop : nil, border: exportBorder, size: size, save: save,
-                                            engine: exportEngine, rating: rating)
+            let outcome = try await job.run(
+                paths: engine.paths,
+                scratch: engine.scratch,
+                source: source,
+                destination: url,
+                state: exportState,
+                crop: exportState.crop.cropped ? exportState.crop : nil,
+                border: exportBorder,
+                size: size,
+                save: save,
+                engine: exportEngine,
+                rating: rating
+            )
             let elapsed = Date().timeIntervalSince(exportStarted)
             let actualEngine: ExportEngine = outcome.fellBackToCPU ? .reference : exportEngine
-            if outcome.fellBackToCPU { ExportTiming.noteCPUFallback() }
+            if outcome.fellBackToCPU {
+                ExportTiming.noteCPUFallback()
+            }
             ExportTiming.record(engine: actualEngine, raw: rawInput, megapixels: megapixels, duration: elapsed)
             status = outcome.fellBackToCPU
                 ? "Exported \(url.lastPathComponent) on the CPU (32-bit): no GPU was available for Fast export"
@@ -5948,34 +6776,53 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         } catch is CancellationError { status = "Export cancelled" }
         catch { report(error) }
     }
-    func cancelExport() { exportJob?.cancel() }
-    var canCancelExport: Bool { exportCancellable }
-    func flushPreviewCache() async { await previewCache.flush() }
+
+    func cancelExport() {
+        exportJob?.cancel()
+    }
+
+    var canCancelExport: Bool {
+        exportCancellable
+    }
+
+    func flushPreviewCache() async {
+        await previewCache.flush()
+    }
 
     // MARK: Batch export
 
     /// What Export acts on: the open photograph in the edit view, the selection in the grid.
-    var exportTargets: [URL] { ratingTargets }
+    var exportTargets: [URL] {
+        ratingTargets
+    }
+
     /// Export is a single export: the edit view's photograph, or the open one alone selected in the grid.
     private var exportsSingle: Bool {
         mode == .photo || (!sourceDeleted && sourceItem.map { exportTargets == [$0] } ?? false)
     }
+
     /// The menu also needs no crop being drawn; crop has its own Return and Esc then.
     var canExport: Bool {
         guard ready, !exporting, !saving, !batchRunning else { return false }
         return exportsSingle ? source != nil : !exportTargets.isEmpty && hasCatalog && engine != nil
     }
+
     /// "Export Photograph…", or "Export 12 Photographs…" for a grid selection.
     var exportTitle: String {
         let count = exportsSingle ? 1 : exportTargets.count
         return count > 1 ? "Export \(count) Photographs…" : "Export Photograph…"
     }
-    var batchRunning: Bool { batch?.running == true }
+
+    var batchRunning: Bool {
+        batch?.running == true
+    }
 
     /// Export: a single export, or a batch of the grid's selection.
     func exportPanel() {
         guard canExport, !cropping else { return }
-        if exportsSingle { return savePanel(export: true) }
+        if exportsSingle {
+            return savePanel(export: true)
+        }
         batchPanel(exportTargets)
     }
 
@@ -5984,7 +6831,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func batchPanel(_ targets: [URL]) {
         let single = targets.count == 1
         let panel: NSSavePanel
-        if single { panel = NSSavePanel() } else {
+        if single {
+            panel = NSSavePanel()
+        } else {
             let open = NSOpenPanel()
             open.canChooseFiles = false; open.canChooseDirectories = true; open.allowsMultipleSelection = false
             open.prompt = "Export"
@@ -5992,7 +6841,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         panel.title = single ? "Export Photograph" : "Export \(targets.count) Photographs"
         panel.canCreateDirectories = true
-        if let folder = Self.lastSaveFolder { panel.directoryURL = folder }
+        if let folder = Self.lastSaveFolder {
+            panel.directoryURL = folder
+        }
         // The first photograph's name, to show what the naming does.
         var named = BatchOptions()
         named.format = OutputFormat.last.rawValue
@@ -6006,8 +6857,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let previewSpace = previewSpace
         let count = targets.count
         let picker = FormatPicker(panel: panel, selected: OutputFormat.last, engine: ExportEngine.selected, size: ExportSize.last,
-                                  restrictsType: single, extraRows: rows?.views ?? []) { engine, size, save in
-            let extras = (size.summary.map { " \($0)." } ?? "") + (save.summary(export: true, previewSpace: previewSpace).map { " \($0)." } ?? "")
+                                  restrictsType: single, extraRows: rows?.views ?? [])
+        { engine, size, save in
+            let extras = (size.summary.map { " \($0)." } ?? "") +
+                (save.summary(export: true, previewSpace: previewSpace).map { " \($0)." } ?? "")
             let what = count == 1 ? "With its own edits, crop and border." : "Each of the \(count) photographs with its own edits, crop and border, one after another."
             return switch engine {
             case .fast?: "\(what) Fast looks the same as Reference, in a fraction of the time.\(extras)"
@@ -6016,10 +6869,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         rows?.changed = { [weak picker] in picker?.refreshMessage() }
         picker.formatChanged = { [weak picker, weak rows] in
-            if let picker { chosenFormat = picker.format }
+            if let picker {
+                chosenFormat = picker.format
+            }
             rows?.refresh()
         }
-        if single { panel.nameFieldStringValue = first.fileName }
+        if single {
+            panel.nameFieldStringValue = first.fileName
+        }
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
             let folder = single ? url.deletingLastPathComponent() : url
@@ -6033,11 +6890,22 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let engine = picker.engine ?? .reference
             ExportEngine.selected = engine
             let save = picker.settings, size = picker.size
-            var options = BatchOptions(format: picker.format.rawValue, engine: engine.rawValue, edge: size.edge.rawValue, pixels: size.pixels,
-                                       bitDepth: save.bitDepth, colorSpace: save.colorSpace, jpegQuality: save.jpegQuality,
-                                       lowMemory: self.lowMemoryExport)
+            var options = BatchOptions(
+                format: picker.format.rawValue,
+                engine: engine.rawValue,
+                edge: size.edge.rawValue,
+                pixels: size.pixels,
+                bitDepth: save.bitDepth,
+                colorSpace: save.colorSpace,
+                jpegQuality: save.jpegQuality,
+                lowMemory: lowMemoryExport
+            )
             // The save panel asked before replacing.
-            if let rows { options.naming = rows.naming; options.custom = rows.custom; options.existing = rows.existing } else { options.existing = .replace }
+            if let rows {
+                options.naming = rows.naming; options.custom = rows.custom; options.existing = rows.existing
+            } else {
+                options.existing = .replace
+            }
             Task { await self.exportBatch(targets, to: folder, options: options, named: single ? url.lastPathComponent : nil) }
         }
     }
@@ -6061,12 +6929,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @discardableResult
     func exportBatch(_ targets: [URL], to folder: URL, options: BatchOptions, named: String? = nil) async -> BatchRun? {
         guard !targets.isEmpty, canStartBatch else { return nil }
-        if let open = sourceItem, targets.contains(open) { await settleBrightnessMatch() }
+        if let open = sourceItem, targets.contains(open) {
+            await settleBrightnessMatch()
+        }
         guard canStartBatch else { return nil }
         var items = batchItems(targets, options: options)
-        if let named, items.count == 1 { items[0].fileName = named }
+        if let named, items.count == 1 {
+            items[0].fileName = named
+        }
         // Replacing a photograph's own file is refused, as for a single export.
-        if options.existing == .replace, items.contains(where: { Self.sameFile(folder.appendingPathComponent($0.fileName), $0.item.photoFile) }) {
+        if options.existing == .replace,
+           items.contains(where: { Self.sameFile(folder.appendingPathComponent($0.fileName), $0.item.photoFile) })
+        {
             error = "Choose a different folder or file name to preserve the original photographs."
             return nil
         }
@@ -6075,7 +6949,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     /// One exporter at a time: not during a single export either.
-    private var canStartBatch: Bool { !closing && !saving && !batchRunning && !exporting && hasCatalog && engine != nil }
+    private var canStartBatch: Bool {
+        !closing && !saving && !batchRunning && !exporting && hasCatalog && engine != nil
+    }
 
     /// Each target's edits as they are now, and the name it gets.
     func batchItems(_ targets: [URL], options: BatchOptions) -> [BatchItem] {
@@ -6095,14 +6971,23 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 // As on screen, its match settled.
                 let size = image != nil ? imageSize : placeholderSize
                 item.size = size == .zero ? nil : size
-            } else if let lookup, case let restore = SidecarRestore.read(photo: photo, variant: target.variantID, store: lookup.store, data: lookup.data),
-                      let saved = restore.edits, restore.problem == nil {
+            } else if let lookup, case let restore = SidecarRestore.read(
+                          photo: photo,
+                          variant: target.variantID,
+                          store: lookup.store,
+                          data: lookup.data
+                      ),
+                      let saved = restore.edits, restore.problem == nil
+            {
                 item.state = restoredState(saved.state, legacy: false, matchSolved: saved.matchSolved)
                 item.needsMatch = !saved.matchSolved && matchable(item.state)
                 item.storesMatch = true
                 item.look = library.looks[target]
                 let film = item.state.film, paper = item.state.paper
-                let missing = [films.contains { $0.id == film } ? nil : "the film “\(film)”", papers.contains { $0.id == paper } ? nil : "the paper “\(paper)”"].compactMap { $0 }
+                let missing = [
+                    films.contains { $0.id == film } ? nil : "the film “\(film)”",
+                    papers.contains { $0.id == paper } ? nil : "the paper “\(paper)”",
+                ].compactMap(\.self)
                 if !missing.isEmpty {
                     item.status = .failed
                     item.reason = "Edited with \(missing.joined(separator: " and ")), which this version of Negs doesn’t have."
@@ -6116,7 +7001,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             return item
         }
         let names = BatchNames.unique(items.map(\.fileName))
-        for index in items.indices { items[index].fileName = names[index] }
+        for index in items.indices {
+            items[index].fileName = names[index]
+        }
         return items
     }
 
@@ -6139,13 +7026,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// Exports what's waiting, one photograph at a time, writing the journal
     /// after each. At quit the journal stays for the next launch.
     private func runBatch(_ run: BatchRun) async {
-        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Exporting photographs")
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled],
+            reason: "Exporting photographs"
+        )
         defer { ProcessInfo.processInfo.endActivity(activity) }
         try? run.journal.write(to: run.journalURL)
         while !run.cancelled, !closing, let index = run.journal.items.firstIndex(where: { $0.status == .waiting }) {
             run.current = index
             run.journal.items[index] = await exportBatchItem(run.journal.items[index], of: run)
-            if run.journal.items[index].status == .waiting { break }
+            if run.journal.items[index].status == .waiting {
+                break
+            }
             try? run.journal.write(to: run.journalURL)
         }
         run.current = nil
@@ -6164,7 +7056,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// exporter. Still waiting if it was cancelled.
     private func exportBatchItem(_ item: BatchItem, of run: BatchRun) async -> BatchItem {
         var item = item
-        func failed(_ reason: String) -> BatchItem { item.status = .failed; item.reason = reason; return item }
+        func failed(_ reason: String) -> BatchItem {
+            item.status = .failed; item.reason = reason; return item
+        }
         let photo = item.item.photoFile, folder = run.journal.destination, options = run.journal.options
         let fm = FileManager.default
         var isFolder: ObjCBool = false
@@ -6174,7 +7068,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard fm.fileExists(atPath: photo.path) else { return failed("The photograph is missing.") }
         guard let paths = engine?.paths, let scratch = engine?.scratch else { return failed("The engine isn’t running.") }
         var name = item.fileName
-        func taken(_ name: String) -> Bool { fm.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        func taken(_ name: String) -> Bool {
+            fm.fileExists(atPath: folder.appendingPathComponent(name).path)
+        }
         if taken(name) {
             switch options.existing {
             case .skip:
@@ -6197,9 +7093,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 return item
             } catch {
                 // Unmatched, as the photograph would open; a 35mm border needs the size.
-                if needsSize { return failed(error.localizedDescription) }
+                if needsSize {
+                    return failed(error.localizedDescription)
+                }
             }
-            if run.cancelled || closing { return item }
+            if run.cancelled || closing {
+                return item
+            }
         }
         var exportState = state
         exportState.params["settings.serial_grain"] = .bool(options.lowMemory)
@@ -6213,11 +7113,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let megapixels = measuredSize.map { max(0.1, Double($0.width * $0.height) / 1_000_000) } ?? 0.1
             let exportStarted = Date()
             let outcome = try await job.run(paths: paths, scratch: scratch, source: photo, destination: destination, state: exportState,
-                                            crop: state.crop.cropped ? state.crop : nil, border: state.border.exported(for: state.crop.size(of: size ?? .zero)),
+                                            crop: state.crop.cropped ? state.crop : nil,
+                                            border: state.border.exported(for: state.crop.size(of: size ?? .zero)),
                                             size: options.size, save: options.save, engine: options.exportEngine, rating: item.rating)
             let duration = Date().timeIntervalSince(exportStarted)
             let actualEngine: ExportEngine = outcome.fellBackToCPU ? .reference : options.exportEngine
-            if outcome.fellBackToCPU { ExportTiming.noteCPUFallback() }
+            if outcome.fellBackToCPU {
+                ExportTiming.noteCPUFallback()
+            }
             ExportTiming.record(engine: actualEngine, raw: raw, megapixels: megapixels, duration: duration)
             run.useTimingEngine(actualEngine)
             run.recordCurrentDuration(duration, for: item)
@@ -6238,7 +7141,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let photo = item.item.photoFile
         let raw = Self.rawExtensions.contains(photo.pathExtension.lowercased())
         let engine: EngineClient
-        if let running = batchEngine { engine = running } else { engine = try EngineClient(paths: paths); batchEngine = engine }
+        if let running = batchEngine {
+            engine = running
+        } else {
+            engine = try EngineClient(paths: paths); batchEngine = engine
+        }
         batchGeneration += 1
         let generation = batchGeneration
         let buffer = engine.directory.appendingPathComponent("batch-decode.rgba")
@@ -6255,14 +7162,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         defer { try? FileManager.default.removeItem(at: reference) }
         let solved = try await Self.solveBrightnessMatch(engine: engine, source: photo, generation: generation, size: size, raw: raw,
                                                          request: matchSolveState(state), reference: reference)
-        guard let matched = Self.matching(state, ev: solved.exposure, limited: solved.limited, inputs: matchInputs(state)) else { return (state, size) }
+        guard let matched = Self.matching(state, ev: solved.exposure, limited: solved.limited, inputs: matchInputs(state)) else { return (
+            state,
+            size
+        ) }
         state = matched
         // Stored as opening it would, unless it was edited since Export.
         if item.storesMatch, let lookup = sidecarLookup, let sidecar = try? lookup.store.read(photo: photo),
            let variant = item.item.variantID.map({ id in sidecar.variants.first { $0.id == id } }) ?? sidecar.variants.first,
            let stored = variant.edits, PhotoSidecar.look(of: stored, defaultsVersion: sidecar.defaultsVersion) == item.look,
            let table = try? SidecarDefaults.load(version: sidecar.defaultsVersion, data: lookup.data),
-           storeSolvedMatch(state, item: item.item, variant: variant.id, stored: stored, sidecar: sidecar, table: table) != nil {
+           storeSolvedMatch(state, item: item.item, variant: variant.id, stored: stored, sidecar: sidecar, table: table) != nil
+        {
             library.reload(photo)
         }
         return (state, size)
@@ -6288,7 +7199,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func showBatchInFinder() {
         guard let run = batch else { return }
         let written = run.items.compactMap(\.written).filter { FileManager.default.fileExists(atPath: $0.path) }
-        if written.isEmpty { NSWorkspace.shared.open(run.journal.destination) } else { NSWorkspace.shared.activateFileViewerSelecting(written) }
+        if written.isEmpty {
+            NSWorkspace.shared.open(run.journal.destination)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting(written)
+        }
     }
 
     private func batchFinished(_ run: BatchRun) {
@@ -6297,8 +7212,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let text = (exported == 1 ? "Exported 1 photograph" : "Exported \(exported) photographs") + " to “\(folder)”"
             + (failed > 0 ? "; \(failed) failed" : "") + (run.skipped.isEmpty ? "" : "; \(run.skipped.count) skipped")
         status = run.cancelled ? "Export cancelled. " + text : text
-        if !run.needsAttention, !batchPopoverShown { batch = nil }
-        if Self.notificationsAvailable, NSApp?.isActive == false, !run.cancelled { notifyBatchFinished(exported: exported, failed: failed, folder: folder) }
+        if !run.needsAttention, !batchPopoverShown {
+            batch = nil
+        }
+        if Self.notificationsAvailable, NSApp?.isActive == false, !run.cancelled {
+            notifyBatchFinished(
+                exported: exported,
+                failed: failed,
+                folder: folder
+            )
+        }
     }
 
     /// Whether the popover is open: it clears a finished batch when it closes.
@@ -6311,17 +7234,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard batch == nil, !closing else { return }
         let url = batchJournalURL
         Task { [weak self] in
-            guard let journal = await Task.detached(priority: .utility, operation: { BatchJournal.read(from: url) }).value else { return }
-            guard let self, !self.closing, self.batch == nil else { return }
+            guard let journal = await Task.detached(priority: .utility, operation: { BatchJournal.read(from: url) }).value, let self,
+                  !self.closing, batch == nil else { return }
             guard journal.remaining > 0 else { return BatchJournal.remove(at: url) }
             let count = journal.remaining
-            let answer = await self.ask(AppAlert(
+            let answer = await ask(AppAlert(
                 title: "Resume exporting \(count == 1 ? "1 photograph" : "\(count) photographs") to “\(journal.destination.lastPathComponent)”?",
                 detail: "Negs quit before the export finished. Each photograph exports with its edits as they were when you chose Export.",
-                buttons: [.init(title: "Resume"), .init(title: "Discard")]))
+                buttons: [.init(title: "Resume"), .init(title: "Discard")]
+            ))
             guard answer.button == 0 else { return BatchJournal.remove(at: url) }
             // Started now, without the open photograph's state.
-            if self.startBatch(journal) == nil { self.error = "The export couldn’t resume yet. Try again once Negs has started." }
+            if startBatch(journal) == nil {
+                self.error = "The export couldn’t resume yet. Try again once Negs has started."
+            }
         }
     }
 
@@ -6341,18 +7267,28 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard Self.notificationsAvailable else { return }
         let content = UNMutableNotificationContent()
         content.title = failed > 0 ? "Export finished with failures" : "Export finished"
-        content.body = (exported == 1 ? "1 photograph" : "\(exported) photographs") + " exported to “\(folder)”" + (failed > 0 ? "; \(failed) failed." : ".")
+        content
+            .body = (exported == 1 ? "1 photograph" : "\(exported) photographs") + " exported to “\(folder)”" +
+            (failed > 0 ? "; \(failed) failed." : ".")
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
+
     // MARK: Presets
 
     /// The pane header's Adjustments and Presets words, ⌥⌘I and ⌥⌘P: show that panel, or
     /// hide the column if it already shows it.
     /// In Image Only they end it and show that panel.
     func togglePane(_ pane: InspectorPane) {
-        if inspectorShown && inspectorPane == pane { inspectorVisible = false } else { showPane(pane) }
+        if inspectorShown, inspectorPane == pane {
+            inspectorVisible = false
+        } else {
+            showPane(pane)
+        }
     }
-    func showPane(_ pane: InspectorPane) { leaveImageOnly(); inspectorPane = pane; inspectorVisible = true }
+
+    func showPane(_ pane: InspectorPane) {
+        leaveImageOnly(); inspectorPane = pane; inspectorVisible = true
+    }
 
     // MARK: Image Only and upside down
 
@@ -6360,7 +7296,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// photograph in Image Only. Not while cropping, whose tools are in the
     /// inspector and the status line.
     func toggleImageOnly() {
-        if imageOnly { return leaveImageOnly() }
+        if imageOnly {
+            return leaveImageOnly()
+        }
         guard !cropping else { return }
         if mode == .grid {
             guard selection.current != nil else { return }
@@ -6369,17 +7307,33 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard mode == .photo, source != nil else { return }
         imageOnly = true
     }
-    func leaveImageOnly() { if imageOnly { imageOnly = false } }
+
+    func leaveImageOnly() {
+        if imageOnly {
+            imageOnly = false
+        }
+    }
+
     /// ⌥⌘F: in Image Only it ends it and shows the strip.
     func toggleFilmstrip() {
-        if imageOnly { leaveImageOnly(); filmstripVisible = true } else { filmstripVisible.toggle() }
+        if imageOnly {
+            leaveImageOnly(); filmstripVisible = true
+        } else {
+            filmstripVisible.toggle()
+        }
     }
+
     /// Holding T. Only the photograph view's canvas turns, not while cropping.
     func holdUpsideDown(_ held: Bool) {
         let turned = held && mode == .photo && source != nil && !cropping
-        if turned != upsideDown { upsideDown = turned }
+        if turned != upsideDown {
+            upsideDown = turned
+        }
     }
-    var canChangePresets: Bool { hasCatalog && !cropping && engine != nil }
+
+    var canChangePresets: Bool {
+        hasCatalog && !cropping && engine != nil
+    }
 
     /// Lists the folder again, so files copied in by hand appear, and asks
     /// the engine about files it hasn't seen.
@@ -6394,7 +7348,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         defer { checkingPresets -= 1; pumpPreviews() }
         for preset in presets where presetStatus[preset] == nil {
             do {
-                let text = try Self.presetText(try await presetLibrary.read(preset))
+                let text = try await Self.presetText(presetLibrary.read(preset))
                 let (_, result) = try await engine.request(["command": .string("preset_import"), "text": .string(text)])
                 presetStatus[preset] = .valid(film: result["film"].string, paper: result["paper"].string,
                                               scan: result["params"]["io.scan_film"].bool)
@@ -6413,10 +7367,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard canChangePresets, let engine else { return }
         Task {
             do {
-                let text = try Self.presetText(try await presetLibrary.read(preset))
+                let text = try await Self.presetText(presetLibrary.read(preset))
                 // The engine keeps the photograph's settings from the params
                 // it's given; ask again if they changed while it answered.
-                for _ in 0..<3 {
+                for _ in 0 ..< 3 {
                     let snapshot = state
                     let (_, result) = try await engine.request(["command": .string("preset_import"), "text": .string(text),
                                                                 "params": snapshot.params])
@@ -6485,8 +7439,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             for url in urls {
                 do {
                     let data = try await Task.detached(priority: .userInitiated) { try PresetLibrary.read(url) }.value
-                    _ = try await engine.request(["command": .string("preset_import"), "text": .string(try Self.presetText(data))])
-                    added.append(try await presetLibrary.add(data, name: PresetName.from(fileName: url.deletingPathExtension().lastPathComponent)).url)
+                    _ = try await engine.request(["command": .string("preset_import"), "text": .string(Self.presetText(data))])
+                    try await added.append(presetLibrary.add(
+                        data,
+                        name: PresetName.from(fileName: url.deletingPathExtension().lastPathComponent)
+                    ).url)
                 } catch {
                     failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -6500,7 +7457,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 do { try await presetLibrary.setOrder(order) } catch { report(error) }
             }
             await refreshPresets()
-            if imported > 0 { status = imported == 1 ? "Imported 1 preset" : "Imported \(imported) presets" }
+            if imported > 0 {
+                status = imported == 1 ? "Imported 1 preset" : "Imported \(imported) presets"
+            }
             if !failures.isEmpty {
                 error = (imported == 0 ? "No presets were imported.\n\n" : "Some files weren’t imported.\n\n")
                     + failures.joined(separator: "\n\n")
@@ -6535,7 +7494,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     func renamePreset(_ preset: PresetFile, to name: String) {
         renamingPreset = nil
-        if preset.url == unnamedPreset { unnamedPreset = nil }
+        if preset.url == unnamedPreset {
+            unnamedPreset = nil
+        }
         guard name != preset.name else { return }
         Task {
             do {
@@ -6564,7 +7525,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let answer = await ask(AppAlert(
                 title: "Delete the preset “\(preset.name)”?",
                 detail: "This can’t be undone. Photographs edited with it keep their settings.",
-                buttons: [.init(title: "Delete", role: .destructive), .init(title: "Cancel", role: .cancel)]))
+                buttons: [.init(title: "Delete", role: .destructive), .init(title: "Cancel", role: .cancel)]
+            ))
             guard answer.button == 0 else { return }
             do {
                 try await presetLibrary.delete(preset)
@@ -6610,21 +7572,29 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         cancelBrightnessMatch()
         matchCache.flush()
 
-        closing = true; pendingRender?.cancel(); activityTimer?.cancel()
-        histogramTask?.cancel(); diagnosticOverlayTask?.cancel(); backgroundMaskTask?.cancel(); versionPreviewTask?.cancel(); originalLoad?.cancel()
+        closing = true; previewLifecycle.clearPendingRender(); pendingRender?.cancel(); activityTimer?.cancel()
+        histogramTask?.cancel(); diagnosticOverlayTask?.cancel(); backgroundMaskTask?.cancel(); versionPreviewTask?.cancel(); originalLoad?
+            .cancel()
         toneCurveTask?.cancel(); interactionEndTask?.cancel()
-        if let powerStateObserver { NotificationCenter.default.removeObserver(powerStateObserver); self.powerStateObserver = nil }
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver); self.powerStateObserver = nil
+        }
         thumbnailTask?.cancel(); thumbnailIdle?.cancel()
         thumbnailsDeveloping.values.forEach { $0.task.cancel() }; thumbnailEngines.values.forEach { $0.stop() }
         exportJob?.cancel(); batch?.job?.cancel(); batchEngine?.stop(); comparisonEngine?.stop(); engine?.stop()
     }
-    private func report(_ error: Error) { self.error = error.localizedDescription; status = "Could not complete the operation" }
+
+    private func report(_ error: Error) {
+        self.error = error.localizedDescription; status = "Could not complete the operation"
+    }
 }
 
 /// One parameter's value, observed on its own.
 @Observable final class ObservedParameter {
     var value: JSONValue
-    init(_ value: JSONValue) { self.value = value }
+    init(_ value: JSONValue) {
+        self.value = value
+    }
 }
 
 /// The engine picks the encoder from the file extension.
@@ -6638,6 +7608,7 @@ enum OutputFormat: String, CaseIterable {
         case .tiff: .tiff
         }
     }
+
     var title: String {
         switch self {
         case .png: "PNG (lossless)"
@@ -6661,10 +7632,10 @@ struct SaveSettings: Equatable {
     static let colorSpaces = ["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB"]
     /// ProPhoto RGB bands at 8 bits, so it needs 16; Adobe RGB stands in.
     static let prophoto = 3, prophotoFallback = 2
-    static let qualityRange = 1...100
+    static let qualityRange = 1 ... 100
 
     /// nil is the format's default: 16 for TIFF, 8 for PNG and JPEG.
-    var bitDepth: Int? = nil
+    var bitDepth: Int?
     var colorSpace = 0
     var jpegQuality = 95
 
@@ -6672,25 +7643,39 @@ struct SaveSettings: Equatable {
         let chosen = min(max(chosen, 0), colorSpaces.count - 1)
         return chosen == prophoto && bitDepth == 8 ? prophotoFallback : chosen
     }
-    var spaceName: String { Self.colorSpaces[min(max(colorSpace, 0), Self.colorSpaces.count - 1)] }
-    var isSRGB: Bool { colorSpace == 0 }
+
+    var spaceName: String {
+        Self.colorSpaces[min(max(colorSpace, 0), Self.colorSpaces.count - 1)]
+    }
+
+    var isSRGB: Bool {
+        colorSpace == 0
+    }
 
     /// The `save_options` of a save command.
     var json: JSONValue {
         var options: [String: JSONValue] = ["jpeg_quality": .number(Double(jpegQuality)), "color_space": .string(spaceName)]
-        if let bitDepth { options["bit_depth"] = .number(Double(bitDepth)) }
+        if let bitDepth {
+            options["bit_depth"] = .number(Double(bitDepth))
+        }
         return .object(options)
     }
+
     /// The exporter's arguments.
     var arguments: [String] {
         ["--jpeg-quality", "\(jpegQuality)", "--color-space", spaceName] + (bitDepth.map { ["--bit-depth", "\($0)"] } ?? [])
     }
+
     /// For the save panel's message; nil for sRGB in an sRGB preview. The
     /// preview develops in `previewSpace`; afterwards it follows this save.
     func summary(export: Bool, previewSpace: String) -> String? {
         let follows = spaceName == previewSpace ? "" : "; the preview then shows \(spaceName)"
-        if export { return isSRGB && follows.isEmpty ? nil : "Develops in \(spaceName) and embeds its profile\(follows)" }
-        if spaceName == previewSpace { return isSRGB ? nil : "Keeps the preview's \(spaceName) colours and embeds its profile" }
+        if export {
+            return isSRGB && follows.isEmpty ? nil : "Develops in \(spaceName) and embeds its profile\(follows)"
+        }
+        if spaceName == previewSpace {
+            return isSRGB ? nil : "Keeps the preview's \(spaceName) colours and embeds its profile"
+        }
         return "Converts the \(previewSpace) preview to \(spaceName), clipping colours outside the smaller space\(follows)"
     }
 
@@ -6699,6 +7684,7 @@ struct SaveSettings: Equatable {
         get { UserDefaults.standard.string(forKey: "colorSpace").flatMap { colorSpaces.firstIndex(of: $0) } ?? 0 }
         set { UserDefaults.standard.set(colorSpaces[min(max(newValue, 0), colorSpaces.count - 1)], forKey: "colorSpace") }
     }
+
     /// The bit depth last picked for `format`; JPEG is always 8-bit.
     static func bitDepth(for format: OutputFormat) -> Int {
         switch format {
@@ -6707,9 +7693,13 @@ struct SaveSettings: Equatable {
         case .tiff: UserDefaults.standard.integer(forKey: "bitDepth.tiff") == 8 ? 8 : 16
         }
     }
+
     static func setBitDepth(_ depth: Int, for format: OutputFormat) {
-        if format != .jpeg { UserDefaults.standard.set(depth, forKey: "bitDepth.\(format.rawValue)") }
+        if format != .jpeg {
+            UserDefaults.standard.set(depth, forKey: "bitDepth.\(format.rawValue)")
+        }
     }
+
     static var lastQuality: Int {
         get { let q = UserDefaults.standard.integer(forKey: "jpegQuality"); return qualityRange.contains(q) ? q : 95 }
         set { UserDefaults.standard.set(newValue, forKey: "jpegQuality") }
@@ -6730,11 +7720,12 @@ struct ExportSize: Equatable {
             }
         }
     }
+
     var edge: Edge
     var pixels: Int
 
     static let full = ExportSize(edge: .full, pixels: 2048)
-    static let pixelRange = 16...65_535
+    static let pixelRange = 16 ... 65535
 
     /// The `fit` of a save command; nil at full size.
     var json: JSONValue? {
@@ -6744,6 +7735,7 @@ struct ExportSize: Equatable {
         case .short: .object(["short_edge": .number(Double(pixels))])
         }
     }
+
     /// The exporter's arguments.
     var arguments: [String] {
         switch edge {
@@ -6752,6 +7744,7 @@ struct ExportSize: Equatable {
         case .short: ["--short-edge", "\(pixels)"]
         }
     }
+
     /// For the save panel's message; nil at full size.
     var summary: String? {
         edge == .full ? nil : "Fits \(pixels) px on the \(edge == .long ? "long" : "short") edge"
@@ -6809,13 +7802,20 @@ struct ExportSize: Equatable {
     /// The colour space picked, and each lossless format's bit depth.
     private var chosenSpace = SaveSettings.chosenSpace
     private var depths: [OutputFormat: Int] = [.png: SaveSettings.bitDepth(for: .png), .tiff: SaveSettings.bitDepth(for: .tiff)]
-    var format: OutputFormat { OutputFormat.allCases[max(popup.indexOfSelectedItem, 0)] }
+    var format: OutputFormat {
+        OutputFormat.allCases[max(popup.indexOfSelectedItem, 0)]
+    }
+
     /// nil for Save Preview.
-    var engine: ExportEngine? { enginePopup.map { ExportEngine.allCases[max($0.indexOfSelectedItem, 0)] } }
+    var engine: ExportEngine? {
+        enginePopup.map { ExportEngine.allCases[max($0.indexOfSelectedItem, 0)] }
+    }
+
     var size: ExportSize {
         ExportSize(edge: ExportSize.Edge.allCases[max(edgePopup.indexOfSelectedItem, 0)],
                    pixels: ExportSize.pixels(from: pixelsField.stringValue))
     }
+
     var settings: SaveSettings {
         let depth = depths[format] ?? 8
         return SaveSettings(bitDepth: depth, colorSpace: SaveSettings.effectiveSpace(chosenSpace, bitDepth: depth),
@@ -6823,8 +7823,15 @@ struct ExportSize: Equatable {
     }
 
     /// `extraRows` go below the size: a batch's naming rows.
-    init(panel: NSSavePanel, selected: OutputFormat, engine: ExportEngine?, size: ExportSize, restrictsType: Bool = true, extraRows: [NSView] = [],
-         message: @escaping (ExportEngine?, ExportSize, SaveSettings) -> String) {
+    init(
+        panel: NSSavePanel,
+        selected: OutputFormat,
+        engine: ExportEngine?,
+        size: ExportSize,
+        restrictsType: Bool = true,
+        extraRows: [NSView] = [],
+        message: @escaping (ExportEngine?, ExportSize, SaveSettings) -> String
+    ) {
         self.panel = panel
         self.message = message
         self.restrictsType = restrictsType
@@ -6881,14 +7888,18 @@ struct ExportSize: Equatable {
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
         panel.accessoryView = stack
-        if restrictsType { panel.allowedContentTypes = [selected.type] }
+        if restrictsType {
+            panel.allowedContentTypes = [selected.type]
+        }
         sync()
     }
 
     /// Stores the choices for the next save.
     func remember() {
         SaveSettings.chosenSpace = chosenSpace
-        for (format, depth) in depths { SaveSettings.setBitDepth(depth, for: format) }
+        for (format, depth) in depths {
+            SaveSettings.setBitDepth(depth, for: format)
+        }
         SaveSettings.lastQuality = settings.jpegQuality
     }
 
@@ -6908,17 +7919,32 @@ struct ExportSize: Equatable {
     }
 
     @objc private func changed() {
-        if restrictsType { panel?.allowedContentTypes = [format.type] }
+        if restrictsType {
+            panel?.allowedContentTypes = [format.type]
+        }
         sync()
         formatChanged()
     }
+
     @objc private func depthChanged() {
-        if format != .jpeg { depths[format] = depthPopup.indexOfSelectedItem == 1 ? 16 : 8 }
+        if format != .jpeg {
+            depths[format] = depthPopup.indexOfSelectedItem == 1 ? 16 : 8
+        }
         sync()
     }
-    @objc private func spaceChanged() { chosenSpace = max(spacePopup.indexOfSelectedItem, 0); sync() }
-    @objc private func qualityChanged() { qualityLabel.stringValue = "\(settings.jpegQuality)" }
-    @objc private func engineChanged() { panel?.message = message(engine, size, settings) }
+
+    @objc private func spaceChanged() {
+        chosenSpace = max(spacePopup.indexOfSelectedItem, 0); sync()
+    }
+
+    @objc private func qualityChanged() {
+        qualityLabel.stringValue = "\(settings.jpegQuality)"
+    }
+
+    @objc private func engineChanged() {
+        panel?.message = message(engine, size, settings)
+    }
+
     @objc private func sizeChanged() {
         pixelsField.isEnabled = size.edge != .full
         if pixelsField.isEnabled {
@@ -6929,14 +7955,23 @@ struct ExportSize: Equatable {
         }
         panel?.message = message(engine, size, settings)
     }
-    func controlTextDidChange(_ notification: Notification) { panel?.message = message(engine, size, settings) }
+
+    func controlTextDidChange(_: Notification) {
+        panel?.message = message(engine, size, settings)
+    }
+
     /// The message again, after a row of the caller's changed.
-    func refreshMessage() { panel?.message = message(engine, size, settings) }
+    func refreshMessage() {
+        panel?.message = message(engine, size, settings)
+    }
+
     /// Leaving the field writes back the clamped value, so a blank or
     /// out-of-range entry never sits beside a different export size.
-    func controlTextDidEndEditing(_ notification: Notification) {
+    func controlTextDidEndEditing(_: Notification) {
         let pixels = size.pixels
-        if pixelsField.integerValue != pixels || pixelsField.stringValue.isEmpty { pixelsField.integerValue = pixels }
+        if pixelsField.integerValue != pixels || pixelsField.stringValue.isEmpty {
+            pixelsField.integerValue = pixels
+        }
         panel?.message = message(engine, size, settings)
     }
 }

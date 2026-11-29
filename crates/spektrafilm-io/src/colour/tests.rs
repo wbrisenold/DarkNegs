@@ -33,7 +33,9 @@ fn rgbf(pixels: &[[f32; 3]]) -> DynamicImage {
 
 fn pixels(img: &ImageBuf) -> Vec<[f64; 3]> {
     img.data
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])])
         .collect()
 }

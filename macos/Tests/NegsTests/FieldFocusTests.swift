@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import NegsApp
+import XCTest
 
 @MainActor final class FieldFocusTests: XCTestCase {
     func testClickOutsideCommitsBeforeDeliveringTheClick() throws {
@@ -66,12 +66,12 @@ import XCTest
         let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
         // Text selection can track the mouse until it receives a mouse-up.
-        NSApp.postEvent(try event(.leftMouseUp), atStart: true)
-        window.sendEvent(try event(.leftMouseDown))
+        try NSApp.postEvent(event(.leftMouseUp), atStart: true)
+        try window.sendEvent(event(.leftMouseDown))
         if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
             window.sendEvent(up)
         }
@@ -80,15 +80,20 @@ import XCTest
     private final class Edits: NSObject, NSTextFieldDelegate {
         var values: [String] = []
         func controlTextDidEndEditing(_ notification: Notification) {
-            if let field = notification.object as? NSTextField { values.append(field.stringValue) }
+            if let field = notification.object as? NSTextField {
+                values.append(field.stringValue)
+            }
         }
     }
 
     private final class ClickTarget: NSView {
         var clicks = 0
         var onClick: (() -> Void)?
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) {
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+            true
+        }
+
+        override func mouseDown(with _: NSEvent) {
             clicks += 1
             onClick?()
         }

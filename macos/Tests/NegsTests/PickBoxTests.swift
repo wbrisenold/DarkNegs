@@ -1,6 +1,6 @@
+@testable import NegsApp
 import SwiftUI
 import XCTest
-@testable import NegsApp
 
 /// A pick's box and selection's yellow box (rounds 20 and 21): hand-drawn,
 /// seeded from the photograph's name, as `r20-box.html` (B) draws them.
@@ -105,7 +105,7 @@ final class PickBoxTests: XCTestCase {
     }
 
     func testAllThreeBoxesTurnUp() {
-        let names = (0..<40).map { "DSC_\(7000 + $0).NEF" }
+        let names = (0 ..< 40).map { "DSC_\(7000 + $0).NEF" }
         let kinds = names.map(PickBox.kind(for:))
         // The page draws 16 four, 10 loop and 14 two of these.
         XCTAssertEqual(kinds.filter { $0 == .four }.count, 16)
@@ -119,10 +119,14 @@ final class PickBoxTests: XCTestCase {
     }
 
     func testStaysWithinItsReach() {
-        for name in (0..<40).map({ "DSC_\(7000 + $0).NEF" }) {
+        for name in (0 ..< 40).map({ "DSC_\(7000 + $0).NEF" }) {
             for size in [CGSize(width: 86, height: 140), CGSize(width: 264, height: 176), CGSize(width: 540, height: 360)] {
                 let picture = CGRect(origin: .zero, size: size)
-                for box in [PickBox.grid(in: size, name: name), PickBox.strip(in: size, name: name), PickBox.selection(in: size, name: name)] {
+                for box in [
+                    PickBox.grid(in: size, name: name),
+                    PickBox.strip(in: size, name: name),
+                    PickBox.selection(in: size, name: name),
+                ] {
                     let bounds = box.path(in: size).boundingRect
                     XCTAssertFalse(bounds.isNull || bounds.minX.isNaN, name)
                     // Round the picture, never into it, and inside what the layer draws.
@@ -145,9 +149,9 @@ final class PickBoxTests: XCTestCase {
     /// The outline's points, in order.
     private func outline(_ path: Path) -> [CGPoint] {
         var points: [CGPoint] = []
-        path.forEach { element in
+        for element in path {
             switch element {
-            case .move(let point), .line(let point): points.append(point)
+            case let .move(point), let .line(point): points.append(point)
             default: break
             }
         }

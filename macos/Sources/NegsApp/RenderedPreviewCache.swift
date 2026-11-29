@@ -21,6 +21,7 @@ final class RenderedPreviewCache: @unchecked Sendable {
         var displaySpace: String?
         var checksum: String
     }
+
     struct Frame {
         var surface: IOSurface
         var photoSize: CGSize
@@ -60,13 +61,18 @@ final class RenderedPreviewCache: @unchecked Sendable {
             // Include its identity so launch never restores pixels from the
             // previous contents of that LUT.
             let lutPath = state.params["io.referent_logc3_path"].string
-            if !lutPath.isEmpty { files.append(try stamp(URL(fileURLWithPath: lutPath))) }
-            guard let items = FileManager.default.enumerator(at: paths.data, includingPropertiesForKeys: [.isRegularFileKey]) else { return nil }
+            if !lutPath.isEmpty {
+                try files.append(stamp(URL(fileURLWithPath: lutPath)))
+            }
+            guard let items = FileManager.default.enumerator(at: paths.data, includingPropertiesForKeys: [.isRegularFileKey])
+            else { return nil }
             for case let url as URL in items {
-                if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { files.append(try stamp(url)) }
+                if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                    try files.append(stamp(url))
+                }
             }
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            return digest(try encoder.encode(Identity(state: state.rendered, files: files.sorted())))
+            return try digest(encoder.encode(Identity(state: state.rendered, files: files.sorted())))
         } catch { return nil }
     }
 
@@ -89,18 +95,25 @@ final class RenderedPreviewCache: @unchecked Sendable {
 
     private func read(key: String) -> Frame? {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int,
-              size <= Self.maxBytes + 65_536,
-              let data = try? Data(contentsOf: file, options: .mappedIfSafe), let newline = data.prefix(65_536).firstIndex(of: 10),
+              size <= Self.maxBytes + 65536,
+              let data = try? Data(contentsOf: file, options: .mappedIfSafe), let newline = data.prefix(65536).firstIndex(of: 10),
               let header = try? JSONDecoder().decode(Header.self, from: data[..<newline]),
-              header.key == key, (1...8192).contains(header.width), (1...8192).contains(header.height),
+              header.key == key, (1 ... 8192).contains(header.width), (1 ... 8192).contains(header.height),
               header.photoSize.width.isFinite, header.photoSize.height.isFinite,
               header.photoSize.width > 0, header.photoSize.height > 0,
-              [header.sourceSize, header.workingSize].allSatisfy({ $0.width.isFinite && $0.height.isFinite && $0.width >= 1 && $0.height >= 1 }) else { return nil }
+              [header.sourceSize, header.workingSize]
+                  .allSatisfy({ $0.width.isFinite && $0.height.isFinite && $0.width >= 1 && $0.height >= 1 }) else { return nil }
         let pixels = Data(data[(newline + 1)...])
         guard pixels.count == header.width * header.height * 4, Self.digest(pixels) == header.checksum,
               let surface = try? EditorModel.previewSurface(pixels, width: header.width, height: header.height, bgra: true,
                                                             displaySpace: header.displaySpace ?? "sRGB") else { return nil }
-        return Frame(surface: surface, photoSize: header.photoSize, sourceSize: header.sourceSize, workingSize: header.workingSize, raw: header.raw)
+        return Frame(
+            surface: surface,
+            photoSize: header.photoSize,
+            sourceSize: header.sourceSize,
+            workingSize: header.workingSize,
+            raw: header.raw
+        )
     }
 
     /// Retains the finished surface until its bytes are safely on disk. It
@@ -108,20 +121,34 @@ final class RenderedPreviewCache: @unchecked Sendable {
     func save(_ surface: IOSurface, photoSize: CGSize, sourceSize: CGSize, workingSize: CGSize, raw: Bool, key: String) {
         // Match the reader's limits before retaining/copying a large frame
         // that this cache would be unable to restore.
-        guard (1...8192).contains(surface.width), (1...8192).contains(surface.height),
+        guard (1 ... 8192).contains(surface.width), (1 ... 8192).contains(surface.height),
               surface.bytesPerElement == 4, surface.planeCount <= 1 else { return }
         queue.async {
             let width = surface.width, height = surface.height
             surface.lock(options: .readOnly, seed: nil)
             var pixels = Data(count: width * height * 4)
             pixels.withUnsafeMutableBytes { bytes in
-                for y in 0..<height {
-                    memcpy(bytes.baseAddress!.advanced(by: y * width * 4), surface.baseAddress.advanced(by: y * surface.bytesPerRow), width * 4)
+                for y in 0 ..< height {
+                    memcpy(
+                        bytes.baseAddress!.advanced(by: y * width * 4),
+                        surface.baseAddress.advanced(by: y * surface.bytesPerRow),
+                        width * 4
+                    )
                 }
             }
             surface.unlock(options: .readOnly, seed: nil)
             let displaySpace = EditorModel.displaySpace(of: surface)
-            let header = Header(key: key, width: width, height: height, photoSize: photoSize, sourceSize: sourceSize, workingSize: workingSize, raw: raw, displaySpace: displaySpace, checksum: Self.digest(pixels))
+            let header = Header(
+                key: key,
+                width: width,
+                height: height,
+                photoSize: photoSize,
+                sourceSize: sourceSize,
+                workingSize: workingSize,
+                raw: raw,
+                displaySpace: displaySpace,
+                checksum: Self.digest(pixels)
+            )
             do {
                 var data = try JSONEncoder().encode(header); data.append(10)
                 try FileManager.default.createDirectory(at: self.file.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -184,7 +184,9 @@ pub fn tiff_icc(mut file: impl Read + std::io::Seek) -> Option<Vec<u8>> {
     let mut entries = vec![0u8; 12 * u16v(count) as usize];
     file.read_exact(&mut entries).ok()?;
     let entry = entries
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .find(|e| u16v([e[0], e[1]]) == 34675)?;
     let width = match u16v([entry[2], entry[3]]) {
         1 | 2 | 6 | 7 => 1,

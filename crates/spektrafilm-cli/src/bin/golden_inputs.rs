@@ -61,7 +61,8 @@ fn main() -> Result<()> {
         write(&out_dir.join(format!("photo_{stem}.tif")), w, h, &data)?;
     }
 
-    let synthetic: [(&str, fn(u32, u32) -> [f64; 3]); 4] = [
+    type Pattern = (&'static str, fn(u32, u32) -> [f64; 3]);
+    let synthetic: [Pattern; 4] = [
         ("ramp", ramp),
         ("gamut", gamut),
         ("noise", noise),
@@ -158,10 +159,10 @@ fn gamut(x: u32, y: u32) -> [f64; 3] {
 /// and very bright spikes.
 fn noise(x: u32, y: u32) -> [f64; 3] {
     let i = (y * SYNTH_W + x) as u64;
-    if i % 97 == 0 {
+    if i.is_multiple_of(97) {
         return [0.0; 3];
     }
-    if i % 89 == 0 {
+    if i.is_multiple_of(89) {
         return [100.0; 3];
     }
     let mut s = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -183,7 +184,7 @@ fn edges(x: u32, y: u32) -> [f64; 3] {
     if dx * dx + dy * dy < 80 * 80 {
         return [200.0, 150.0, 80.0];
     }
-    let v = if (x / 32 + y / 32) % 2 == 0 {
+    let v = if (x / 32 + y / 32).is_multiple_of(2) {
         0.002
     } else {
         40.0

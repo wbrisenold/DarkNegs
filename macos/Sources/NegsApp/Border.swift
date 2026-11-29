@@ -11,7 +11,10 @@ enum BorderStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     case film, keyline
     case film35 = "35mm"
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
+
     var title: String {
         switch self {
         case .solid: "Solid"
@@ -20,6 +23,7 @@ enum BorderStyle: String, Codable, Sendable, CaseIterable, Identifiable {
         case .film35: "35mm"
         }
     }
+
     var help: String {
         switch self {
         case .solid: "A plain mat around the photograph."
@@ -31,7 +35,9 @@ enum BorderStyle: String, Codable, Sendable, CaseIterable, Identifiable {
 
     /// Whether the style fits a photograph of `size`: the 35mm strip only
     /// holds 3:2 and 3:4 photographs.
-    func fits(_ size: CGSize) -> Bool { self != .film35 || FilmFormat(size) != nil }
+    func fits(_ size: CGSize) -> Bool {
+        self != .film35 || FilmFormat(size) != nil
+    }
 
     /// The film frame's canvas inset and nine-patch corner size.
     static func film(for size: CGSize) -> (inset: CGFloat, pad: CGFloat) {
@@ -55,7 +61,10 @@ struct BorderColor: Codable, Hashable, Sendable {
     static let white = BorderColor(red: 255, green: 255, blue: 255)
     static let black = BorderColor(red: 0, green: 0, blue: 0)
 
-    init(red: UInt8, green: UInt8, blue: UInt8) { (self.red, self.green, self.blue) = (red, green, blue) }
+    init(red: UInt8, green: UInt8, blue: UInt8) {
+        (self.red, self.green, self.blue) = (red, green, blue)
+    }
+
     /// The nearest sRGB colour to `color`, from any colour space.
     init(_ color: CGColor) {
         let srgb = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)
@@ -63,14 +72,20 @@ struct BorderColor: Codable, Hashable, Sendable {
         let channel = { (i: Int) in UInt8((min(max(c.count > 2 ? c[i] : c[0], 0), 1) * 255).rounded()) }
         self.init(red: channel(0), green: channel(1), blue: channel(2))
     }
+
     init?(hex: String) {
         let digits = hex.hasPrefix("#") ? hex.dropFirst() : Substring(hex)
         guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
-        self.init(red: UInt8(value >> 16 & 0xff), green: UInt8(value >> 8 & 0xff), blue: UInt8(value & 0xff))
+        self.init(red: UInt8(value >> 16 & 0xFF), green: UInt8(value >> 8 & 0xFF), blue: UInt8(value & 0xFF))
     }
 
-    var hex: String { String(format: "#%02x%02x%02x", red, green, blue) }
-    var cgColor: CGColor { CGColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1) }
+    var hex: String {
+        String(format: "#%02x%02x%02x", red, green, blue)
+    }
+
+    var cgColor: CGColor {
+        CGColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    }
 
     init(from decoder: Decoder) throws {
         let hex = try decoder.singleValueContainer().decode(String.self)
@@ -79,6 +94,7 @@ struct BorderColor: Codable, Hashable, Sendable {
         }
         self = color
     }
+
     func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(hex)
@@ -106,8 +122,13 @@ struct BorderSettings: Codable, Equatable, Sendable {
     static let defaultLine = 0.004
 
     /// The border around a photograph of `size`, if the style fits it.
-    func shown(for size: CGSize) -> BorderSettings? { enabled && style.fits(size) ? self : nil }
-    func exported(for size: CGSize) -> BorderSettings? { export ? shown(for: size) : nil }
+    func shown(for size: CGSize) -> BorderSettings? {
+        enabled && style.fits(size) ? self : nil
+    }
+
+    func exported(for size: CGSize) -> BorderSettings? {
+        export ? shown(for: size) : nil
+    }
 
     /// The style's width setting: the mat, or the black around film.
     var styleWidth: Double? {
@@ -133,6 +154,7 @@ struct BorderSettings: Codable, Equatable, Sendable {
         }
         return CGSize(width: size.width + 2 * inset, height: size.height + 2 * inset)
     }
+
     /// The 3:4 portrait canvas Instagram shows whole, around the bordered
     /// `canvas`: the film borders get a white margin first, then the
     /// background extends the short way as little as it can.
@@ -141,20 +163,39 @@ struct BorderSettings: Codable, Equatable, Sendable {
         let (w, h) = (canvas.width + 2 * margin, canvas.height + 2 * margin)
         return w * 4 > h * 3 ? CGSize(width: w, height: (w * 4 / 3).rounded(.up)) : CGSize(width: (h * 3 / 4).rounded(.up), height: h)
     }
-    func keyline(for size: CGSize) -> CGFloat { max(1, (max(size.width, size.height) * line).rounded()) }
+
+    func keyline(for size: CGSize) -> CGFloat {
+        max(1, (max(size.width, size.height) * line).rounded())
+    }
 
     /// The exporter's options for this border, as `BorderOptions` in
     /// `spektrafilm-io::border` reads them.
     var options: [String: JSONValue] {
         var options: [String: JSONValue] = ["line": .number(line), "color": .string(color.hex), "line_color": .string(lineColor.hex)]
-        if let styleWidth { options["width"] = .number(styleWidth) }
+        if let styleWidth {
+            options["width"] = .number(styleWidth)
+        }
         return options
     }
+
     /// The same options as `spektrafilm process` arguments.
     var arguments: [String] {
-        var arguments = ["--border", style.rawValue, "--keyline-width", "\(line)", "--border-color", color.hex, "--keyline-color", lineColor.hex]
-        if let styleWidth { arguments += ["--border-width", "\(styleWidth)"] }
-        if instagram { arguments.append("--instagram") }
+        var arguments = [
+            "--border",
+            style.rawValue,
+            "--keyline-width",
+            "\(line)",
+            "--border-color",
+            color.hex,
+            "--keyline-color",
+            lineColor.hex,
+        ]
+        if let styleWidth {
+            arguments += ["--border-width", "\(styleWidth)"]
+        }
+        if instagram {
+            arguments.append("--instagram")
+        }
         return arguments
     }
 }
@@ -188,9 +229,13 @@ enum FilmFormat: String {
     init?(_ size: CGSize) {
         guard min(size.width, size.height) > 0 else { return nil }
         let ratio = max(size.width, size.height) / min(size.width, size.height)
-        if abs(ratio / 1.5 - 1) <= 0.01 { self = .full }
-        else if abs(ratio / (4.0 / 3.0) - 1) <= 0.01 { self = .half }
-        else { return nil }
+        if abs(ratio / 1.5 - 1) <= 0.01 {
+            self = .full
+        } else if abs(ratio / (4.0 / 3.0) - 1) <= 0.01 {
+            self = .half
+        } else {
+            return nil
+        }
     }
 }
 
@@ -205,7 +250,9 @@ struct FilmStrip: Equatable {
     let pixelSize: CGSize
     let window: CGRect
 
-    static func == (a: Self, b: Self) -> Bool { a.film == b.film && a.format == b.format && a.image === b.image }
+    static func == (a: Self, b: Self) -> Bool {
+        a.film == b.film && a.format == b.format && a.image === b.image
+    }
 
     /// The film's strip, or the format's generic one.
     nonisolated static func load(data: URL, film: String, format: FilmFormat) -> FilmStrip? {
@@ -216,7 +263,9 @@ struct FilmStrip: Equatable {
               let w = frames[format.rawValue]?.window, w.count == 4 else { return nil }
         let dir = root.appendingPathComponent(format.rawValue)
         var url = dir.appendingPathComponent("\(film).png")
-        if !FileManager.default.fileExists(atPath: url.path) { url = dir.appendingPathComponent("generic.png") }
+        if !FileManager.default.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent("generic.png")
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -258,7 +307,14 @@ final class BorderLayers {
     private let strip = CALayer()
 
     init(in host: CALayer, around photo: CALayer) {
-        let none = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+        let none = [
+            "contents": NSNull(),
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "transform": NSNull(),
+            "backgroundColor": NSNull(),
+            "hidden": NSNull(),
+        ]
         line.actions = none
         for layer in [film, strip] {
             layer.actions = none
@@ -288,7 +344,7 @@ final class BorderLayers {
             let width = border.keyline(for: size)
             line.backgroundColor = border.style == .keyline ? border.lineColor.cgColor : .black
             line.bounds.size = border.style == .keyline ? CGSize(width: size.width + 2 * width, height: size.height + 2 * width)
-                                                        : border.canvas(for: size, strip: filmStrip)
+                : border.canvas(for: size, strip: filmStrip)
             line.position = center
         }
         layoutStrip(filmStrip, photo: size, center: center)
@@ -302,7 +358,9 @@ final class BorderLayers {
         let landscape = portrait ? CGSize(width: canvas.height, height: canvas.width) : canvas
         let (tw, th) = (CGFloat(texture.width), CGFloat(texture.height))
         let scale = min(landscape.width, landscape.height) / min(tw, th)
-        if (film.contents as AnyObject?) !== texture { film.contents = texture }
+        if (film.contents as AnyObject?) !== texture {
+            film.contents = texture
+        }
         // Corners keep `pad` canvas pixels; edges and centre stretch.
         film.contentsScale = 1 / scale
         let (u, v) = (pad / scale / tw, pad / scale / th)
@@ -317,7 +375,9 @@ final class BorderLayers {
     private func layoutStrip(_ filmStrip: FilmStrip?, photo size: CGSize, center: CGPoint) {
         strip.isHidden = filmStrip == nil
         guard let filmStrip else { strip.contents = nil; return }
-        if (strip.contents as AnyObject?) !== filmStrip.image { strip.contents = filmStrip.image }
+        if (strip.contents as AnyObject?) !== filmStrip.image {
+            strip.contents = filmStrip.image
+        }
         let canvas = filmStrip.canvas(for: size)
         let turned = filmStrip.turned(for: size)
         strip.bounds = CGRect(origin: .zero, size: turned ? CGSize(width: canvas.height, height: canvas.width) : canvas)
@@ -338,7 +398,9 @@ struct BorderStylePicker: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Array(BorderStyle.allCases.enumerated()), id: \.element) { index, style in
-                if index > 0 { Spacer(minLength: 8) }
+                if index > 0 {
+                    Spacer(minLength: 8)
+                }
                 let chosen = selection == style
                 Button { selection = style } label: {
                     VStack(spacing: 7) {
@@ -358,7 +420,11 @@ struct BorderStylePicker: View {
                 }
                 .buttonStyle(InkPressStyle())
                 .disabled(photo.map { !style.fits($0) } ?? false)
-                .inkFocus(activate: { if photo.map(style.fits) ?? true { selection = style } })
+                .inkFocus(activate: {
+                    if photo.map(style.fits) ?? true {
+                        selection = style
+                    }
+                })
                 .help(style.help)
                 .accessibilityLabel("\(style.title) border")
                 .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
@@ -373,7 +439,11 @@ private struct BorderSwatch: View {
     let style: BorderStyle
     let colors: (mat: BorderColor, line: BorderColor)
     @Environment(\.isEnabled) private var enabled
-    private let photo = LinearGradient(colors: [Color(red: 0.55, green: 0.68, blue: 0.78), Color(red: 0.86, green: 0.74, blue: 0.56)], startPoint: .top, endPoint: .bottom)
+    private let photo = LinearGradient(
+        colors: [Color(red: 0.55, green: 0.68, blue: 0.78), Color(red: 0.86, green: 0.74, blue: 0.56)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
 
     var body: some View {
         ZStack {
@@ -403,7 +473,7 @@ private struct BorderSwatch: View {
 
     private var perforations: some View {
         HStack(spacing: 2.5) {
-            ForEach(0..<8, id: \.self) { _ in RoundedRectangle(cornerRadius: 0.8).fill(Color(white: 0.95)).frame(height: 3.5) }
+            ForEach(0 ..< 8, id: \.self) { _ in RoundedRectangle(cornerRadius: 0.8).fill(Color(white: 0.95)).frame(height: 3.5) }
         }
         .padding(.horizontal, 1.5).padding(.vertical, 1.5)
     }

@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class FilmFormatTests: XCTestCase {
     func testFormatsReadBackFromTheLongEdge() {

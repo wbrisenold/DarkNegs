@@ -1,10 +1,11 @@
 import IOSurface
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class EngineTests: XCTestCase {
     func testParameterEditsPreserveUnknownFieldsAndArraySiblings() throws {
-        let data = Data(#"{"scanner":{"unsharp_mask":[0.7,0.8]},"future":{"precise":0.341234567890123,"enabled":true},"nullable":null}"#.utf8)
+        let data = Data(#"{"scanner":{"unsharp_mask":[0.7,0.8]},"future":{"precise":0.341234567890123,"enabled":true},"nullable":null}"#
+            .utf8)
         var params = try JSONDecoder().decode(JSONValue.self, from: data)
         let untouched = params["future"]
         params["scanner.unsharp_mask.1"] = .number(1.25)
@@ -15,13 +16,62 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(params)), params)
     }
 
+    func testParameterSchemaRejectsUnknownAndMalformedWrites() throws {
+        let schema = ParameterSchema(catalog: .object(["parameter_schema": .array([
+            .object(["path": .string("prep.exposure_ev"), "kind": .string("number")]),
+            .object(["path": .string("scanner.unsharp_mask.1"), "kind": .string("number")]),
+            .object(["path": .string("scanner.unsharp_mask"), "kind": .string("number_array")]),
+            .object(["path": .string("film_render.grain.rms_granularity"), "kind": .string("number_array_or_null")]),
+        ])]))
+        XCTAssertNotNil(schema.path("prep.exposure_ev", accepts: .number(1.5)))
+        XCTAssertNotNil(schema.path("film_render.grain.rms_granularity", accepts: .null))
+        XCTAssertNotNil(schema.path("film_render.grain.rms_granularity", accepts: .array([.number(0.1), .number(0.2)])))
+        XCTAssertNil(schema.path("prep.exposure_ev", accepts: .bool(true)))
+        XCTAssertNil(schema.path("scanner.unsharp_mask", accepts: .array([.number(1), .bool(false)])))
+        XCTAssertNil(schema.path("future.invalid", accepts: .number(1)))
+        XCTAssertNil(schema.path("prep..exposure_ev", accepts: .number(1)))
+
+        var params = try JSONDecoder().decode(
+            JSONValue.self,
+            from: Data(#"{"prep":{"exposure_ev":0},"scanner":{"unsharp_mask":[0.7,0.8]}}"#.utf8)
+        )
+        let arrayPath = try XCTUnwrap(schema.path("scanner.unsharp_mask.1", accepts: .number(1.25)))
+        XCTAssertTrue(params.setParameter(.number(1.25), at: arrayPath))
+        XCTAssertEqual(params["scanner.unsharp_mask.0"], .number(0.7))
+        XCTAssertEqual(params["scanner.unsharp_mask.1"], .number(1.25))
+        XCTAssertEqual(params["future"], .null)
+        var missing = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"prep":{"exposure_ev":0}}"#.utf8))
+        XCTAssertFalse(missing.setParameter(.number(2), at: arrayPath))
+    }
+
+    func testDefaultsReconciliationKeepsSavedEditsAndNullableValues() {
+        let current = JSONValue.object([
+            "prep": .object(["exposure_ev": .number(0), "new_field": .number(2)]),
+            "film_render": .object(["grain": .object(["rms_granularity": .array([.number(1), .number(1)])])]),
+        ])
+        let saved = JSONValue.object([
+            "prep": .object(["exposure_ev": .number(1.25), "removed_field": .number(9)]),
+            "film_render": .object(["grain": .object(["rms_granularity": .null])]),
+        ])
+        let restored = current.restoring(saved, nullable: ["film_render.grain.rms_granularity"])
+        XCTAssertEqual(restored["prep.exposure_ev"], .number(1.25))
+        XCTAssertEqual(restored["prep.new_field"], .number(2))
+        XCTAssertEqual(restored["prep.removed_field"], .null)
+        XCTAssertEqual(restored["film_render.grain.rms_granularity"], .null)
+    }
+
     func testCatalogMatchesEveryInspectorControl() async throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let helper = root.appendingPathComponent("target/release/spektrafilm-native")
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw XCTSkip("Build spektrafilm-native in release mode before the integration test")
         }
-        let client = try EngineClient(paths: EnginePaths(helper: helper, exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data")))
+        let client = try EngineClient(paths: EnginePaths(
+            helper: helper,
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        ))
         defer { client.stop() }
         let (_, catalog) = try await client.request(["command": .string("catalog")])
         XCTAssertEqual(catalog["protocol"], .number(1))
@@ -33,12 +83,16 @@ final class EngineTests: XCTestCase {
         let stocks = catalog["profiles"].array.map(Stock.init)
         for group in adjustmentGroups {
             for control in group.controls {
-                if case .balancePrint = control { continue }
-                if case .filterLink = control { continue }
-                if case .stockSlider(_, let path, let index, let range, _, _) = control {
+                if case .balancePrint = control {
+                    continue
+                }
+                if case .filterLink = control {
+                    continue
+                }
+                if case let .stockSlider(_, path, index, range, _, _) = control {
                     // Null until edited; every film's preset fills the lane.
                     XCTAssertEqual(defaults[path], .null, path)
-                    let field = String(path.split(separator: ".").last!)
+                    let field = try String(XCTUnwrap(path.split(separator: ".").last))
                     for stock in stocks where !stock.paper {
                         let preset = stock.grain[field].array.map(\.double)
                         XCTAssertEqual(preset.count, 3, "\(stock.id) \(field)")
@@ -48,10 +102,14 @@ final class EngineTests: XCTestCase {
                 }
                 XCTAssertNotEqual(defaults[control.id], .null, "Missing Rust parameter: \(control.id)")
                 switch control {
-                case .slider(_, _, let range, _): XCTAssertTrue(range.contains(defaults[control.id].double), control.id)
-                case .toggle: if case .bool = defaults[control.id] {} else { XCTFail(control.id) }
-                case .choice(_, _, let options): XCTAssertTrue(options.contains(defaults[control.id].string), control.id)
-                case .silverRetention: if case .number = defaults[control.id] {} else { XCTFail(control.id) }
+                case let .slider(_, _, range, _): XCTAssertTrue(range.contains(defaults[control.id].double), control.id)
+                case .toggle: if case .bool = defaults[control.id] {} else {
+                        XCTFail(control.id)
+                    }
+                case let .choice(_, _, options): XCTAssertTrue(options.contains(defaults[control.id].string), control.id)
+                case .silverRetention: if case .number = defaults[control.id] {} else {
+                        XCTFail(control.id)
+                    }
                 case .stockSlider, .balancePrint, .filterLink: break
                 }
             }
@@ -72,12 +130,17 @@ final class EngineTests: XCTestCase {
     /// Balance Print solves the enlarger's M/Y shifts on the helper; a tuned
     /// film base moves them.
     func testBalancePrintSolvesFilterShifts() async throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
         let helper = root.appendingPathComponent("target/release/spektrafilm-native")
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw XCTSkip("Build spektrafilm-native in release mode before the integration test")
         }
-        let client = try EngineClient(paths: EnginePaths(helper: helper, exporter: root.appendingPathComponent("target/release/spektrafilm-f64"), data: root.appendingPathComponent("data")))
+        let client = try EngineClient(paths: EnginePaths(
+            helper: helper,
+            exporter: root.appendingPathComponent("target/release/spektrafilm-f64"),
+            data: root.appendingPathComponent("data")
+        ))
         defer { client.stop() }
         let (_, catalog) = try await client.request(["command": .string("catalog")])
         func balance(_ params: JSONValue) async throws -> (Double, Double) {
@@ -111,7 +174,10 @@ final class EngineTests: XCTestCase {
         XCTAssertNil(CatalogCache.load(for: paths, defaults: defaults))
         CatalogCache.save(catalog, for: paths, defaults: defaults)
         XCTAssertEqual(CatalogCache.load(for: paths, defaults: defaults), catalog)
-        XCTAssertNil(CatalogCache.load(for: EnginePaths(helper: helper, exporter: helper, data: directory.appendingPathComponent("other")), defaults: defaults))
+        XCTAssertNil(CatalogCache.load(
+            for: EnginePaths(helper: helper, exporter: helper, data: directory.appendingPathComponent("other")),
+            defaults: defaults
+        ))
         try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: helper.path)
         XCTAssertNil(CatalogCache.load(for: paths, defaults: defaults))
     }
@@ -129,9 +195,16 @@ final class EngineTests: XCTestCase {
             try Data("#!/bin/sh\n".utf8).write(to: url)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
-        for name in ["spektrafilm-native", "spektrafilm-f64", "spektrafilm"] { try tool(release.appendingPathComponent(name)) }
+        for name in ["spektrafilm-native", "spektrafilm-f64", "spektrafilm"] {
+            try tool(release.appendingPathComponent(name))
+        }
         func locate(_ env: [String: String] = [:]) throws -> EnginePaths {
-            try EnginePaths.locate(environment: env.merging(["SPEKTRAFILM_ROOT": checkout.path]) { a, _ in a }, executableDir: app, resourceDir: resources, workingDir: directory)
+            try EnginePaths.locate(
+                environment: env.merging(["SPEKTRAFILM_ROOT": checkout.path]) { a, _ in a },
+                executableDir: app,
+                resourceDir: resources,
+                workingDir: directory
+            )
         }
         var paths = try locate()
         XCTAssertEqual(paths.exporter, release.appendingPathComponent("spektrafilm-f64"))

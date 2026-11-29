@@ -40,7 +40,9 @@ enum SettingsTab: String, CaseIterable {
         // traffic lights in the middle of the 38 pt band.
         let toolbar = NSToolbar(identifier: "settings-title")
         toolbar.allowsUserCustomization = false
-        if #available(macOS 15, *) { toolbar.allowsDisplayModeCustomization = false }
+        if #available(macOS 15, *) {
+            toolbar.allowsDisplayModeCustomization = false
+        }
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
         window.backgroundColor = Theme.NS.panel
@@ -58,7 +60,10 @@ enum SettingsTab: String, CaseIterable {
         window.center()
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
 
     /// Sizes the window to the page under the band, keeping its top edge
     /// where it is, as the system's Settings windows do between panes.
@@ -80,7 +85,9 @@ enum SettingsTab: String, CaseIterable {
     override func makeKeyAndOrderFront(_ sender: Any?) {
         let opening = !isVisible
         super.makeKeyAndOrderFront(sender)
-        if opening { makeFirstResponder(nil) }
+        if opening {
+            makeFirstResponder(nil)
+        }
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -88,7 +95,10 @@ enum SettingsTab: String, CaseIterable {
         if event.type == .keyDown, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
            !(firstResponder is NSText), (firstResponder as? NSView).flatMap(InkKeyLoop.root(of:)) == nil,
            let root = (contentView as? EditorFrameView)?.content,
-           InkKeyLoop.advance(in: root, from: nil, forward: !event.modifierFlags.contains(.shift)) { return }
+           InkKeyLoop.advance(in: root, from: nil, forward: !event.modifierFlags.contains(.shift))
+        {
+            return
+        }
         super.sendEvent(event)
     }
 }
@@ -140,44 +150,60 @@ struct SettingsView: View {
     @ViewBuilder private var photographs: some View {
         let slide = model.films.first { $0.id == model.newPhotoFilm }?.positive ?? false
         InkSection(title: "New photographs") {
-            ChoiceRow(title: "Film", items: Self.items(StockGroup.films(model.listedFilms(keeping: [model.newPhotoFilm]), papers: model.papers)),
-                      selection: model.newPhotoFilm) { model.setNewPhotoFilm($0) }
+            ChoiceRow(
+                title: "Film",
+                items: Self.items(StockGroup.films(model.listedFilms(keeping: [model.newPhotoFilm]), papers: model.papers)),
+                selection: model.newPhotoFilm
+            ) { model.setNewPhotoFilm($0) }
                 .inkDisabled(model.films.isEmpty)
             if slide {
                 // A slide is scanned, without a paper: struck through, as under the photograph.
                 StruckRow(title: "Paper", value: model.papers.first { $0.id == model.newPhotoPaper }?.name ?? model.newPhotoPaper)
                 HintText("not printed — scanning the film")
             } else {
-                ChoiceRow(title: "Paper", items: Self.items(model.paperGroups), selection: model.newPhotoPaper) { model.setNewPhotoPaper($0) }
-                    .inkDisabled(model.papers.isEmpty)
+                ChoiceRow(title: "Paper", items: Self.items(model.paperGroups), selection: model.newPhotoPaper) {
+                    model.setNewPhotoPaper($0)
+                }
+                .inkDisabled(model.papers.isEmpty)
             }
-            HintText("A photo you haven’t edited opens with this film and paper, and its thumbnail shows them. Photos you’ve edited keep their own.")
+            HintText(
+                "A photo you haven’t edited opens with this film and paper, and its thumbnail shows them. Photos you’ve edited keep their own."
+            )
             ChoiceRow(title: "Spectral upsampling", items: [
                 .option("Arctic 2026 (Beta 04)", tag: "arctic2026beta04"),
                 .option("Hanatos 2025", tag: "hanatos2025"),
-                .option("Mallett 2019", tag: "mallett2019")
+                .option("Mallett 2019", tag: "mallett2019"),
             ], selection: model.newPhotoSpectralMethod) { model.newPhotoSpectralMethod = $0 }
-            HintText("Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method.")
+            HintText(
+                "Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method."
+            )
             TickRow(title: "Match to camera brightness", isOn: Binding(
-                get: { model.autoPlaceNewImages }, set: { model.autoPlaceNewImages = $0 }))
-            HintText("New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself.")
+                get: { model.autoPlaceNewImages }, set: { model.autoPlaceNewImages = $0 }
+            ))
+            HintText(
+                "New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself."
+            )
         }
         InkSection(title: "Films") {
             ChoiceRow(title: "Fotufilm films", items: FotufilmFilms.allCases.map { .option($0.title, tag: $0.rawValue) },
                       selection: model.fotufilmFilms.rawValue) { model.fotufilmFilms = FotufilmFilms(rawValue: $0) ?? .all }
-            HintText("Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it.")
+            HintText(
+                "Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it."
+            )
         }
         InkSection(title: "Changing film") {
             TickRow(title: "Keep paper when changing film", isOn: Binding(
-                get: { model.previews.keepPaper }, set: { model.setKeepPaper($0) }))
+                get: { model.previews.keepPaper }, set: { model.setKeepPaper($0) }
+            ))
             HintText("Leave the paper as it is when you choose another film, instead of switching to the paper made for that film.")
         }
         InkSection(title: "Edits") {
             TickRow(title: "Save ratings and edits next to photos", isOn: Binding(
-                get: { model.sidecarsEnabled }, set: { model.sidecarsEnabled = $0 }))
+                get: { model.sidecarsEnabled }, set: { model.sidecarsEnabled = $0 }
+            ))
             HintText(model.sidecarsEnabled
-                     ? "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the film and paper above, default Prep and Lab settings and no border; the Image Size and output colour stay."
-                     : "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.")
+                ? "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the film and paper above, default Prep and Lab settings and no border; the Image Size and output colour stay."
+                : "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.")
         }
         InkSection(title: "Viewer") {
             ChoiceRow(title: "Sheet", items: ViewerSheet.allCases.map { .option($0.title, tag: $0.rawValue) },
@@ -191,15 +217,18 @@ struct SettingsView: View {
     @ViewBuilder private var speed: some View {
         InkSection(title: "Previews") {
             TickRow(title: "Film, paper and preset previews", isOn: Binding(
-                get: { model.previews.enabled }, set: { model.setPreviews($0) }))
+                get: { model.previews.enabled }, set: { model.setPreviews($0) }
+            ))
             HintText("Show each film, paper and preset on your photograph. Turn off to use simple menus and lists on slower computers.")
             TickRow(title: "Limit preview to 12 MP", isOn: Binding(
-                get: { model.limitsPreview }, set: { model.limitsPreview = $0 }))
+                get: { model.limitsPreview }, set: { model.limitsPreview = $0 }
+            ))
             HintText("Develops the preview faster on large photographs. Export keeps the full Image Size.")
         }
         InkSection(title: "Export") {
             TickRow(title: "Use less memory for export", isOn: Binding(
-                get: { model.lowMemoryExport }, set: { model.lowMemoryExport = $0 }))
+                get: { model.lowMemoryExport }, set: { model.lowMemoryExport = $0 }
+            ))
             HintText("Develops the grain one colour at a time. Same result, less memory, longer export.")
         }
     }
@@ -210,7 +239,8 @@ struct SettingsView: View {
         InkSection(title: "Updates") {
             if updates.configured {
                 TickRow(title: "Automatically check for updates", isOn: Binding(
-                    get: { updates.automaticChecks }, set: { updates.setAutomaticChecks($0) }))
+                    get: { updates.automaticChecks }, set: { updates.setAutomaticChecks($0) }
+                ))
                 HintText("Updates are installed only when you choose to restart Negs.")
                 ButtonRow {
                     if let lastCheck = updates.lastCheck {
@@ -220,7 +250,9 @@ struct SettingsView: View {
                     Button("Check for Updates…", action: updates.check).buttonStyle(OutlinedButtonStyle())
                         .inkDisabled(!updates.canCheck)
                 }
-                if let error = updates.configurationError { HintText(error, warning: true) }
+                if let error = updates.configurationError {
+                    HintText(error, warning: true)
+                }
             } else {
                 ReadoutRow(title: "Updates are not configured for this build.", value: "")
                 HintText("Install a release build to receive updates.")
@@ -228,7 +260,10 @@ struct SettingsView: View {
         }
         InkSection(title: "Thumbnails") {
             ButtonRow {
-                FigureText(figure: thumbnailBytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…", trail: "of 1 GB")
+                FigureText(
+                    figure: thumbnailBytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…",
+                    trail: "of 1 GB"
+                )
             } button: {
                 Button("Empty Thumbnail Cache") {
                     Task {
@@ -241,7 +276,9 @@ struct SettingsView: View {
                 .buttonStyle(OutlinedButtonStyle())
                 .inkDisabled(emptyingThumbnails || thumbnailBytes == 0)
             }
-            HintText("The strip and grid show each photograph as developed; the least recently shown are removed first. Emptied, the open folder’s are developed again in the background.")
+            HintText(
+                "The strip and grid show each photograph as developed; the least recently shown are removed first. Emptied, the open folder’s are developed again in the background."
+            )
         }
         .task { thumbnailBytes = await model.thumbnailCacheSize() }
         InkSection(title: "GPT Image erase") {
@@ -276,7 +313,9 @@ struct SettingsView: View {
                     .inkDisabled(!openAIKeySaved)
                 }
             }
-            HintText("The key stays in macOS Keychain. GPT Image sends a cropped image and mask to OpenAI only when selected and run. API billing is separate from ChatGPT.")
+            HintText(
+                "The key stays in macOS Keychain. GPT Image sends a cropped image and mask to OpenAI only when selected and run. API billing is separate from ChatGPT."
+            )
         }
         InkSection(title: "App data") {
             ButtonRow {
@@ -339,15 +378,19 @@ private struct ButtonRow<Lead: View, Trailing: View>: View {
 /// A figure in the serif, with words before or after it in `dim` italic:
 /// "*Last checked* 10 Nov 2026, 21:14", "4,9 MB *of 1 GB*".
 private struct FigureText: View {
-    var lead: String? = nil
+    var lead: String?
     let figure: String
-    var trail: String? = nil
+    var trail: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            if let lead { Text(lead).font(Theme.text(14.5, italic: true)).foregroundStyle(Theme.dim) }
+            if let lead {
+                Text(lead).font(Theme.text(14.5, italic: true)).foregroundStyle(Theme.dim)
+            }
             Text(figure).font(Theme.text(14.5)).foregroundStyle(Theme.paper)
-            if let trail { Text(trail).font(Theme.text(14.5, italic: true)).foregroundStyle(Theme.dim) }
+            if let trail {
+                Text(trail).font(Theme.text(14.5, italic: true)).foregroundStyle(Theme.dim)
+            }
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)

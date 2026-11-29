@@ -7,6 +7,72 @@ use crate::{params::RuntimeParams, profile};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// Parameter paths and value kinds derived from the runtime model's serialized
+/// defaults. These dotted paths are the stable identities used by clients.
+fn parameter_schema() -> Vec<Value> {
+    fn kind(value: &Value, path: &str) -> &'static str {
+        match value {
+            Value::Object(_) => "object",
+            Value::Array(items) if items.iter().all(Value::is_number) => "number_array",
+            Value::Array(_) => "array",
+            Value::String(_) => "string",
+            Value::Number(_) => "number",
+            Value::Bool(_) => "boolean",
+            Value::Null => match path {
+                // These Option fields use null as their unset value, then
+                // accept a number (or three numeric lanes for grain presets).
+                "film_render.development_time"
+                | "film_render.dir_couplers.gamma_interlayer_b_to_rg"
+                | "film_render.dir_couplers.gamma_interlayer_g_to_rb"
+                | "film_render.dir_couplers.gamma_interlayer_r_to_gb"
+                | "film_render.dir_couplers.gamma_samelayer_rgb"
+                | "film_render.halation.halation_first_sigma_um"
+                | "film_render.halation.halation_strength"
+                | "io.photo_long_side_px"
+                | "print_render.development_time" => "number_or_null",
+                // `io.render_look` is an optional enum: null preserves the
+                // legacy sidecar behavior; clients may set a named look.
+                "io.render_look" => "string_or_null",
+                "film_render.grain.density_min"
+                | "film_render.grain.particle_scale_sublayers"
+                | "film_render.grain.rms_granularity"
+                | "film_render.grain.uniformity" => "number_array_or_null",
+                _ => "null",
+            },
+        }
+    }
+
+    fn walk(value: &Value, path: &str, out: &mut Vec<Value>) {
+        if !path.is_empty() {
+            out.push(json!({ "path": path, "kind": kind(value, path) }));
+        }
+        match value {
+            Value::Object(fields) => {
+                for (key, child) in fields {
+                    let child_path = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    walk(child, &child_path, out);
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    walk(child, &format!("{path}.{index}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let defaults =
+        serde_json::to_value(RuntimeParams::default()).expect("RuntimeParams serializes");
+    let mut paths = Vec::new();
+    walk(&defaults, "", &mut paths);
+    paths
+}
+
 /// The catalog of `stocks` (profile names under `data/profiles`), sorted by
 /// display name.
 pub fn catalog(
@@ -48,6 +114,33 @@ pub fn catalog(
     }
     profiles.sort_by_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
     Ok(
-        json!({"profiles": profiles, "defaults": RuntimeParams::default(), "nullable_paths": RuntimeParams::nullable_paths()}),
+        json!({"profiles": profiles, "defaults": RuntimeParams::default(), "nullable_paths": RuntimeParams::nullable_paths(), "parameter_schema": parameter_schema()}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parameter_schema;
+    use serde_json::Value;
+
+    #[test]
+    fn runtime_parameter_schema_contains_stable_typed_paths() {
+        let schema = parameter_schema();
+        fn entry<'a>(schema: &'a [Value], path: &str) -> &'a Value {
+            schema.iter().find(|entry| entry["path"] == path).unwrap()
+        }
+        assert_eq!(entry(&schema, "prep.exposure_ev")["kind"], "number");
+        assert_eq!(entry(&schema, "io.render_look")["kind"], "string_or_null");
+        assert_eq!(
+            entry(&schema, "scanner.unsharp_mask")["kind"],
+            "number_array"
+        );
+        assert_eq!(entry(&schema, "scanner.unsharp_mask.1")["kind"], "number");
+        assert_eq!(
+            entry(&schema, "film_render.grain.rms_granularity")["kind"],
+            "number_array_or_null"
+        );
+        assert!(schema.iter().all(|entry| entry["path"].as_str().is_some()));
+        assert!(!schema.iter().any(|entry| entry["path"] == "future.invalid"));
+    }
 }

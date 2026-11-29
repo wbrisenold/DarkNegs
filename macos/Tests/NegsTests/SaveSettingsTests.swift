@@ -1,5 +1,5 @@
-import XCTest
 @testable import NegsApp
+import XCTest
 
 final class SaveSettingsTests: XCTestCase {
     func testProPhotoNeedsSixteenBits() {
@@ -24,7 +24,10 @@ final class SaveSettingsTests: XCTestCase {
     /// and the preview then follows.
     func testSummariesSayWhetherTheSaveConverts() {
         let p3 = SaveSettings(bitDepth: 16, colorSpace: 1)
-        XCTAssertEqual(p3.summary(export: false, previewSpace: "Display P3"), "Keeps the preview's Display P3 colours and embeds its profile")
+        XCTAssertEqual(
+            p3.summary(export: false, previewSpace: "Display P3"),
+            "Keeps the preview's Display P3 colours and embeds its profile"
+        )
         XCTAssertEqual(p3.summary(export: false, previewSpace: "sRGB"),
                        "Converts the sRGB preview to Display P3, clipping colours outside the smaller space; the preview then shows Display P3")
         XCTAssertEqual(p3.summary(export: true, previewSpace: "Display P3"), "Develops in Display P3 and embeds its profile")

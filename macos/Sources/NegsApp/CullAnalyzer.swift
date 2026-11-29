@@ -24,9 +24,11 @@ enum CullAnalyzer {
         var options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 1024,
-            kCGImageSourceShouldCacheImmediately: true
+            kCGImageSourceShouldCacheImmediately: true,
         ]
-        if !raw { options[kCGImageSourceCreateThumbnailFromImageAlways] = true }
+        if !raw {
+            options[kCGImageSourceCreateThumbnailFromImageAlways] = true
+        }
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
 
         let faceRequest = VNDetectFaceLandmarksRequest()
@@ -62,58 +64,105 @@ enum CullAnalyzer {
         // Every available quality signal contributes independently. Missing
         // signals are omitted and the remaining weights are normalized.
         var components: [(Double, Double)] = [(Double(sharpness.frame), 0.12),
-                                               (Double(exposure.score), 0.20)]
-        if let faceSharpness = sharpness.face { components.append((Double(faceSharpness), 0.18)) }
-        if let faceCaptureQuality { components.append((Double(faceCaptureQuality), 0.15)) }
-        if let faceExposure = exposure.faceScore { components.append((Double(faceExposure), 0.10)) }
-        if let aesthetic { components.append((Double(aesthetic.score), 0.15)) }
-        if let composition { components.append((Double(composition), 0.05)) }
-        if let eyesOpen { components.append((eyesOpen ? 100 : 0, 0.05)) }
+                                              (Double(exposure.score), 0.20)]
+        if let faceSharpness = sharpness.face {
+            components.append((Double(faceSharpness), 0.18))
+        }
+        if let faceCaptureQuality {
+            components.append((Double(faceCaptureQuality), 0.15))
+        }
+        if let faceExposure = exposure.faceScore {
+            components.append((Double(faceExposure), 0.10))
+        }
+        if let aesthetic {
+            components.append((Double(aesthetic.score), 0.15))
+        }
+        if let composition {
+            components.append((Double(composition), 0.05))
+        }
+        if let eyesOpen {
+            components.append((eyesOpen ? 100 : 0, 0.05))
+        }
         let weight = components.reduce(0) { $0 + $1.1 }
         var score = Int((components.reduce(0) { $0 + $1.0 * $1.1 } / max(weight, 0.001)).rounded())
-        if eyesOpen == false { score = min(score, 48) }
-        if sharpness.frame < 18 { score = min(score, 32) }
+        if eyesOpen == false {
+            score = min(score, 48)
+        }
+        if sharpness.frame < 18 {
+            score = min(score, 32)
+        }
         if let faceSharpness = sharpness.face {
             // A sharp-looking background cannot compensate for an out-of-focus
             // primary face. These caps are explicit culling gates, not weights.
-            if faceSharpness < 25 { score = min(score, 30) }
-            else if faceSharpness < 40 { score = min(score, 48) }
-            else if faceSharpness < 55 { score = min(score, 62) }
+            if faceSharpness < 25 {
+                score = min(score, 30)
+            } else if faceSharpness < 40 {
+                score = min(score, 48)
+            } else if faceSharpness < 55 {
+                score = min(score, 62)
+            }
         }
-        if exposure.score < 25 { score = min(score, 42) }
-        else if exposure.score < 40 { score = min(score, 56) }
+        if exposure.score < 25 {
+            score = min(score, 42)
+        } else if exposure.score < 40 {
+            score = min(score, 56)
+        }
         if exposure.clippedHighlightsPercent >= 20 || exposure.crushedShadowsPercent >= 20 {
             score = min(score, 40)
         } else if exposure.clippedHighlightsPercent >= 8 || exposure.crushedShadowsPercent >= 12 {
             score = min(score, 56)
         }
         if let faceExposure = exposure.faceScore {
-            if faceExposure < 24 { score = min(score, 38) }
-            else if faceExposure < 40 { score = min(score, 54) }
+            if faceExposure < 24 {
+                score = min(score, 38)
+            } else if faceExposure < 40 {
+                score = min(score, 54)
+            }
         }
-        if let faceCaptureQuality, faceCaptureQuality < 20 { score = min(score, 46) }
-        if utility { score = min(score, 40) }
+        if let faceCaptureQuality, faceCaptureQuality < 20 {
+            score = min(score, 46)
+        }
+        if utility {
+            score = min(score, 40)
+        }
 
         var reasons: [String] = []
         if let aesthetic {
-            if aesthetic.score >= 72 { reasons.append("Vision aesthetic model found a strong image") }
-            else if aesthetic.score < 42 { reasons.append("Vision aesthetic model rated the image low") }
-            else { reasons.append("Vision aesthetic model rated the image as mid-range") }
-            if aesthetic.utility { reasons.append("Vision marked this as a utility image, not a memorable frame") }
+            if aesthetic.score >= 72 {
+                reasons.append("Vision aesthetic model found a strong image")
+            } else if aesthetic.score < 42 {
+                reasons.append("Vision aesthetic model rated the image low")
+            } else {
+                reasons.append("Vision aesthetic model rated the image as mid-range")
+            }
+            if aesthetic.utility {
+                reasons.append("Vision marked this as a utility image, not a memorable frame")
+            }
         } else {
             reasons.append("Aesthetic AI requires macOS 15 or later; score uses available local signals")
         }
-        if sharpness.frame < 30 { reasons.append("Low whole-frame edge detail suggests softness or motion blur") }
-        else if sharpness.frame >= 70 { reasons.append("Strong whole-frame edge detail") }
+        if sharpness.frame < 30 {
+            reasons.append("Low whole-frame edge detail suggests softness or motion blur")
+        } else if sharpness.frame >= 70 {
+            reasons.append("Strong whole-frame edge detail")
+        }
         if let faceSharpness = sharpness.face {
-            if faceSharpness < 25 { reasons.append("Primary face detail is very soft; this frame should not rank as a keeper") }
-            else if faceSharpness < 40 { reasons.append("Primary face is soft; a strong background cannot compensate for missed focus") }
-            else if faceSharpness < 55 { reasons.append("Primary face detail is borderline; review focus at full size") }
-            else if faceSharpness >= 70 { reasons.append("Primary face has crisp edge detail") }
+            if faceSharpness < 25 {
+                reasons.append("Primary face detail is very soft; this frame should not rank as a keeper")
+            } else if faceSharpness < 40 {
+                reasons.append("Primary face is soft; a strong background cannot compensate for missed focus")
+            } else if faceSharpness < 55 {
+                reasons.append("Primary face detail is borderline; review focus at full size")
+            } else if faceSharpness >= 70 {
+                reasons.append("Primary face has crisp edge detail")
+            }
         }
         if let faceCaptureQuality {
-            if faceCaptureQuality < 35 { reasons.append("Vision found low face capture quality; check focus, lighting and pose") }
-            else if faceCaptureQuality >= 72 { reasons.append("Vision found a clear, well-captured face") }
+            if faceCaptureQuality < 35 {
+                reasons.append("Vision found low face capture quality; check focus, lighting and pose")
+            } else if faceCaptureQuality >= 72 {
+                reasons.append("Vision found a clear, well-captured face")
+            }
         }
         if exposure.clippedHighlightsPercent >= 1 {
             reasons.append(String(format: "%.1f%% of pixels are at highlight clipping", exposure.clippedHighlightsPercent))
@@ -128,8 +177,11 @@ enum CullAnalyzer {
             reasons.append("Primary face exposure is low or clipped")
         }
         if let composition {
-            if composition >= 70 { reasons.append("Salient subject placement balances well with the frame") }
-            else if composition < 40 { reasons.append("Salient subject sits close to an edge; check framing") }
+            if composition >= 70 {
+                reasons.append("Salient subject placement balances well with the frame")
+            } else if composition < 40 {
+                reasons.append("Salient subject sits close to an edge; check framing")
+            }
         }
         if let eyesOpen {
             reasons.append(eyesOpen ? "Detected eyes appear open" : "Face landmarks suggest closed eyes")
@@ -200,13 +252,15 @@ enum CullAnalyzer {
         var everyObservedEyeOpen = true
         for face in faces {
             guard let landmarks = face.landmarks else { continue }
-            for eye in [landmarks.leftEye, landmarks.rightEye].compactMap({ $0 }) {
+            for eye in [landmarks.leftEye, landmarks.rightEye].compactMap(\.self) {
                 let points = eye.normalizedPoints
                 guard points.count >= 4 else { continue }
                 let xs = points.map(\.x), ys = points.map(\.y)
                 guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max(), maxX > minX else { continue }
                 observedEyes += 1
-                if (maxY - minY) / (maxX - minX) < 0.13 { everyObservedEyeOpen = false }
+                if (maxY - minY) / (maxX - minX) < 0.13 {
+                    everyObservedEyeOpen = false
+                }
             }
         }
         guard observedEyes > 0 else { return nil }
@@ -214,7 +268,9 @@ enum CullAnalyzer {
     }
 
     private static func compositionScore(_ observation: VNSaliencyImageObservation?) -> Int? {
-        guard let object = observation?.salientObjects?.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }) else {
+        guard let object = observation?.salientObjects?
+            .max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height })
+        else {
             return nil
         }
         let box = object.boundingBox
@@ -237,26 +293,27 @@ enum CullAnalyzer {
     }
 
     private static func sharpnessMetrics(_ image: CGImage, faces: [VNFaceObservation])
-        -> (frame: Int, face: Int?, exposure: ExposureMetrics) {
+        -> (frame: Int, face: Int?, exposure: ExposureMetrics)
+    {
         let width = image.width, height = image.height
         guard width > 2, height > 2 else {
             return (0, nil, ExposureMetrics(score: 0, faceScore: nil,
-                                             clippedHighlightsPercent: 0, crushedShadowsPercent: 0, medianLuma: 0))
+                                            clippedHighlightsPercent: 0, crushedShadowsPercent: 0, medianLuma: 0))
         }
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                                          bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         guard rendered else {
             return (0, nil, ExposureMetrics(score: 0, faceScore: nil,
-                                             clippedHighlightsPercent: 0, crushedShadowsPercent: 0, medianLuma: 0))
+                                            clippedHighlightsPercent: 0, crushedShadowsPercent: 0, medianLuma: 0))
         }
         var gray = [Float](repeating: 0, count: width * height)
-        for index in 0..<(width * height) {
+        for index in 0 ..< (width * height) {
             let offset = index * 4
             gray[index] = 0.2126 * Float(pixels[offset]) + 0.7152 * Float(pixels[offset + 1]) + 0.0722 * Float(pixels[offset + 2])
         }
@@ -267,8 +324,8 @@ enum CullAnalyzer {
             let y0 = max(1, Int(floor(rect.minY))), y1 = min(height - 1, Int(ceil(rect.maxY)))
             guard x1 - x0 >= 5, y1 - y0 >= 5 else { return nil }
             var sum: Double = 0, sumSquared: Double = 0, count = 0
-            for y in y0..<y1 {
-                for x in x0..<x1 {
+            for y in y0 ..< y1 {
+                for x in x0 ..< x1 {
                     let i = y * width + x
                     let laplacian = Double(4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - width] - gray[i + width])
                     sum += laplacian
@@ -297,7 +354,8 @@ enum CullAnalyzer {
     }
 
     private static func exposureMetrics(_ gray: [Float], width: Int, height: Int,
-                                        faces: [VNFaceObservation]) -> ExposureMetrics {
+                                        faces: [VNFaceObservation]) -> ExposureMetrics
+    {
         var histogram = [Int](repeating: 0, count: 256)
         for value in gray {
             histogram[min(255, max(0, Int(value.rounded())))] += 1
@@ -308,7 +366,9 @@ enum CullAnalyzer {
             var accumulated = 0
             for (value, count) in bins.enumerated() {
                 accumulated += count
-                if accumulated > target { return value }
+                if accumulated > target {
+                    return value
+                }
             }
             return 255
         }
@@ -318,8 +378,12 @@ enum CullAnalyzer {
         var score = 100.0
         score -= min(36, max(0, highlights - 0.25) * 3.5)
         score -= min(36, max(0, shadows - 0.25) * 3.0)
-        if median < 45 { score -= min(20, Double(45 - median) * 0.4) }
-        if median > 218 { score -= min(15, Double(median - 218) * 0.35) }
+        if median < 45 {
+            score -= min(20, Double(45 - median) * 0.4)
+        }
+        if median > 218 {
+            score -= min(15, Double(median - 218) * 0.35)
+        }
 
         let largest = faces.map { $0.boundingBox.width * $0.boundingBox.height }.max() ?? 0
         let faceScores = faces.filter {
@@ -332,8 +396,8 @@ enum CullAnalyzer {
             let y0 = max(0, Int((1 - box.maxY) * CGFloat(height))), y1 = min(height, Int(ceil((1 - box.minY) * CGFloat(height))))
             guard x1 > x0, y1 > y0 else { return nil }
             var faceHistogram = [Int](repeating: 0, count: 256)
-            for y in y0..<y1 {
-                for x in x0..<x1 {
+            for y in y0 ..< y1 {
+                for x in x0 ..< x1 {
                     faceHistogram[min(255, max(0, Int(gray[y * width + x].rounded())))] += 1
                 }
             }
