@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use spektrafilm_core::stages::scanning::convert_output;
 use spektrafilm_core::{
+    flat_field,
     image_size,
     params::RuntimeParams,
     pipeline::Pipeline,
@@ -52,6 +53,8 @@ struct ThumbnailRequest {
     reduced_decode: bool,
     decode_only: bool,
     colour_space: bool,
+    read_negative: Option<ReadNegative>,
+    auto_negative: Option<AutoNegative>,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +97,9 @@ enum Command {
         params: Box<RuntimeParams>,
         limit_preview: bool,
         preview_path: PathBuf,
+        /// Optional pixel cap for bounded preview decoding (`limit_preview: true`).
+        #[serde(default)]
+        max_source_pixels: Option<usize>,
     },
     /// The colour space a RAW's camera preview says it's in, for the Mac's
     /// Match camera brightness reference (`spektrafilm_io::brightness::
@@ -111,6 +117,14 @@ enum Command {
     /// RAW preview so estimation uses sensor data, never the embedded JPEG.
     EstimateItcwb {
         input: PathBuf,
+        #[serde(default)]
+        method: Option<spektrafilm_io::RawWhiteBalanceMethod>,
+    },
+    /// Estimate RAW white balance from a small neutral area around one click.
+    EstimateNeutralWhiteBalance {
+        input: PathBuf,
+        x: f64,
+        y: f64,
         #[serde(default)]
         method: Option<spektrafilm_io::RawWhiteBalanceMethod>,
     },
@@ -140,7 +154,10 @@ enum Command {
         paper: String,
         params: Box<RuntimeParams>,
         limit_preview: bool,
-        preview_path: PathBuf,
+        /// Optional RGBA8 display buffer path; omit on export renders that are
+        /// only followed by `save` to skip writing an unused preview file.
+        #[serde(default)]
+        preview_path: Option<PathBuf>,
         /// While a slider moves: render at this fraction of the photograph's
         /// size (the canvas resolution), a preview that is never saved.
         #[serde(default)]
@@ -150,6 +167,15 @@ enum Command {
         /// render itself is never cropped.
         #[serde(default)]
         crop: Option<Crop>,
+        /// Optional source pixel cap for bounded preview decoding when
+        /// `limit_preview` is true (ignored for full-resolution exports).
+        #[serde(default)]
+        max_source_pixels: Option<usize>,
+        /// Whether to retain the float `f32` scan in `Session.output` (for
+        /// `save` or post-only reuse). When `false` with `limit_preview: true`,
+        /// sRGB renders read back compact 4 B/px RGBA8 directly from the GPU.
+        #[serde(default)]
+        retain_output: Option<bool>,
     },
     /// A small render of the current source with another film/paper or a
     /// preset, for the stock and preset previews. Independent of the main render: it never replaces the
@@ -185,12 +211,93 @@ enum Command {
         /// decodes, as "preview_colour_space".
         #[serde(default)]
         preview_colour_space: bool,
+        /// A negative's tile for another film it could be read as: its
+        /// base is found and its print balanced for that film first, as
+        /// choosing it does (`negative_base`).
+        #[serde(default)]
+        read_negative: Option<ReadNegative>,
+        /// A negative's tile for another paper: printed as Auto prints it
+        /// there (`negative_auto`, metered inside `bounds`), as choosing
+        /// that paper does. A preset's tile on a negative with another
+        /// paper is printed so whether or not this is sent.
+        #[serde(default)]
+        auto_negative: Option<AutoNegative>,
+    },
+    /// A scanned colour negative's film base (convert-film route): found
+    /// in the clear film, or read at `point` (fractions of the whole,
+    /// uncropped photograph), then the print balanced for it
+    /// (`negative::neutral_balance`: the film's mid-grey printed neutral,
+    /// whatever the enlarger settings were).
+    NegativeBase {
+        input: PathBuf,
+        #[serde(default)]
+        source_generation: u64,
+        film: String,
+        paper: String,
+        params: Box<RuntimeParams>,
+        #[serde(default)]
+        point: Option<[f64; 2]>,
+    },
+    /// Whether the photograph looks like a scan of a colour negative read as
+    /// `film` (`negative::looks_negative`, after finding its base), whatever
+    /// its route: where the app places "Your negative". Read from the
+    /// decoded source the session holds for the photograph's own white
+    /// balance, lens correction and interpretation; no print balance.
+    NegativeCheck {
+        input: PathBuf,
+        #[serde(default)]
+        source_generation: u64,
+        film: String,
+        params: Box<RuntimeParams>,
+    },
+    /// A minilab's auto print of the negative: the enlarger's magenta,
+    /// yellow and print exposure for this frame (`negative::auto_print`),
+    /// metered inside `bounds` (the picture: left, top, right, bottom as
+    /// fractions of the whole, uncropped photograph; without them the
+    /// frame less a border).
+    NegativeAuto {
+        input: PathBuf,
+        #[serde(default)]
+        source_generation: u64,
+        film: String,
+        paper: String,
+        params: Box<RuntimeParams>,
+        #[serde(default)]
+        bounds: Option<[f64; 4]>,
+    },
+    /// The print exposure alone for this frame, metered as `negative_auto`
+    /// meters it, keeping the enlarger's filtration
+    /// (`negative::meter_print_exposure`): a darkroom roll shares its
+    /// filtration and each frame gets its own exposure.
+    NegativeMeter {
+        input: PathBuf,
+        #[serde(default)]
+        source_generation: u64,
+        film: String,
+        paper: String,
+        params: Box<RuntimeParams>,
+        #[serde(default)]
+        bounds: Option<[f64; 4]>,
+    },
+    /// The magenta and yellow that print `point` (fractions of the whole
+    /// photograph) neutral (`negative::neutral_print`).
+    NegativeNeutral {
+        input: PathBuf,
+        #[serde(default)]
+        source_generation: u64,
+        film: String,
+        paper: String,
+        params: Box<RuntimeParams>,
+        point: [f64; 2],
     },
     /// Frees the thumbnails' caches (the previews were turned off).
     ReleaseThumbnails,
     /// Frees the GPU's kept film sides (ticket 41): the editor closed or
     /// memory is short. Safe at any time; the next render just misses.
     ReleaseFilmCache,
+    /// Reports process identity and resident memory watermarks (for benchmarks
+    /// and Android Test Lab diagnostics).
+    ProcessStats,
     /// The tone graph's curve: `count` greys through film → print → scan
     /// (`spektrafilm_core::tone_curve`). Image-independent.
     ToneCurve {
@@ -222,10 +329,53 @@ enum Command {
         /// the photograph doesn't need a new render.
         #[serde(default)]
         rotate_cw: i32,
+        /// Mirrored left to right after the crop, before `rotate_cw`
+        /// (`IoParams::flip`). The preview is never mirrored either.
+        #[serde(default)]
+        flip: bool,
         /// Resample the saved file to this edge, after the border.
         #[serde(default)]
         fit: Option<Fit>,
     },
+    /// Memory-bounded tiled full-resolution export directly to disk.
+    /// Keeps large RAWs compact in RAM and renders fixed-size padded tiles on
+    /// GPU (with exact two-pass global grain USM sums) so mobile and low-VRAM
+    /// devices export 24–60 MP photos without holding a full-frame f32 image.
+    ExportTiled {
+        input: PathBuf,
+        film: String,
+        paper: String,
+        params: Box<RuntimeParams>,
+        output: PathBuf,
+        #[serde(default)]
+        save_options: spektrafilm_io::save::SaveOptions,
+        #[serde(default = "default_true")]
+        crop_after_post: bool,
+        #[serde(default)]
+        border: Option<BorderStyle>,
+        #[serde(default)]
+        border_options: BorderOptions,
+        #[serde(default)]
+        instagram: bool,
+        #[serde(default)]
+        crop: Option<Crop>,
+        #[serde(default)]
+        rotate_cw: i32,
+        #[serde(default)]
+        flip: bool,
+        #[serde(default)]
+        fit: Option<Fit>,
+        /// Target padded tile pixel count (defaults to ~2.4 MP on GPU, ~1.8 MP on CPU).
+        #[serde(default)]
+        target_tile_pixels: Option<u64>,
+        /// Maximum per-tile overlap halo in pixels (defaults to 384).
+        #[serde(default)]
+        max_halo: Option<u32>,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Default)]
@@ -267,9 +417,30 @@ struct SourceCache {
     /// The metering frame's film exposure in stops for the tone graph's
     /// histogram, keyed by the source and the render pipeline.
     film_stops: Option<(String, Vec<[f32; 3]>)>,
+    /// The source reduced for a negative's base and auto print
+    /// (`negative::analysis_frame`), until the source changes.
+    negative_frame: Option<ImageBuf>,
     /// Counts the sources decoded: with a slot and a size it names a working
     /// frame's pixels for the backend's film-side cache (ticket 41).
     source_loads: u64,
+    /// The last light frame read for a negative's flat field, under its
+    /// [`light_frame_key`], or why it couldn't be: read once, not per render.
+    light_frame: Option<(String, std::result::Result<std::sync::Arc<flat_field::FlatField>, String>)>,
+}
+
+/// A read-as tile's base detection: at `point` when the base was picked
+/// there (fractions of the whole photograph), else found.
+#[derive(Debug, Deserialize)]
+struct ReadNegative {
+    #[serde(default)]
+    point: Option<[f64; 2]>,
+}
+
+/// A paper tile's Auto print: metered inside `bounds` (as `negative_auto`).
+#[derive(Debug, Deserialize)]
+struct AutoNegative {
+    #[serde(default)]
+    bounds: Option<[f64; 4]>,
 }
 
 impl SourceCache {
@@ -285,6 +456,7 @@ impl SourceCache {
         self.output = None;
         self.thumbnail_source = None;
         self.thumbnail_wb_sources.clear();
+        self.negative_frame = None;
         self.film_stops = None;
     }
 }
@@ -294,6 +466,8 @@ impl SourceCache {
 struct WbSource {
     /// Effective (`RawWhiteBalance::effective`).
     wb: spektrafilm_io::RawWhiteBalance,
+    /// The light frame it was divided by ([`LightFrame::requested`]).
+    flat: Option<LightFrame>,
     colour: spektrafilm_io::InputColour,
     image: ImageBuf,
     /// The auto-exposure metering frame of this decode.
@@ -357,14 +531,33 @@ fn thumbnail_dimensions(
     }
 }
 
+/// Optional process-wide preview source pixel cap (set by Android's
+/// `MemoryPolicy`; unset on desktop so desktop keeps full-resolution decode).
+fn default_preview_max_source_pixels() -> Option<usize> {
+    std::env::var("SPEKTRAFILM_MAX_PREVIEW_SOURCE_PIXELS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+}
+
+/// When set (Android), `limit_preview: true` renders default to `retain_output: false`
+/// so preview readback uses compact GPU RGBA8 instead of 12 B/px `f32`.
+fn default_preview_rgba8() -> bool {
+    matches!(
+        std::env::var("SPEKTRAFILM_PREVIEW_RGBA8").ok().as_deref(),
+        Some("1" | "true" | "TRUE")
+    )
+}
+
 /// The decoded input, and what it was decoded with: a RAW's white balance
 /// and a non-RAW file's interpretation each need a new decode.
 struct Source {
     path: PathBuf,
     /// The photograph's whole size; `image`'s unless the read was reduced.
     full: (u32, u32),
-    /// The long side a reduced read was asked for; None when it is whole.
+    /// Whether the read was reduced by long side or pixel budget.
     reduced_to: Option<u32>,
+    flat: Option<(LightFrame, std::result::Result<std::sync::Arc<flat_field::FlatField>, String>)>,
     wb: spektrafilm_io::RawWhiteBalance,
     lens: spektrafilm_io::LensCorrection,
     lens_correction_supported: bool,
@@ -373,6 +566,7 @@ struct Source {
     colour: spektrafilm_io::InputColour,
     image: ImageBuf,
     decode_scale: f32,
+    max_source_pixels: Option<usize>,
 }
 
 impl Source {
@@ -383,13 +577,33 @@ impl Source {
         lens: spektrafilm_io::LensCorrection,
         interpretation: &spektrafilm_io::InputInterpretation,
         decode_scale: f32,
+        max_source_pixels: Option<usize>,
+        flat: Option<&LightFrame>,
     ) -> bool {
         self.path == path
+            && self.flat.as_ref().map(|(light, _)| light) == flat
+            && self.max_source_pixels == max_source_pixels
             && if spektrafilm_io::is_raw(path) {
                 self.wb == wb && self.lens == lens && self.decode_scale >= decode_scale
             } else {
                 &self.interpretation == interpretation
             }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LightFrame {
+    requested: PathBuf,
+    stamp: (u64, Option<std::time::SystemTime>),
+}
+
+impl LightFrame {
+    fn new(path: &Path) -> Self {
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .map(|metadata| (metadata.len(), metadata.modified().ok()))
+            .unwrap_or_default();
+        Self { requested: path.to_path_buf(), stamp }
     }
 }
 
@@ -425,7 +639,7 @@ fn catalog(data: &Path) -> Result<Value> {
         data.display()
     );
     catalog["protocol"] = json!(1);
-    catalog["capabilities"] = json!({"save_options": true, "crop_after_post": true, "color_space": true, "presets": true, "input_interpretation": true, "preview_color_space": true, "tone_curve": true, "place_exposure": true, "brightness_reference": true});
+    catalog["capabilities"] = json!({"save_options": true, "crop_after_post": true, "color_space": true, "presets": true, "input_interpretation": true, "preview_color_space": true, "tone_curve": true, "place_exposure": true, "brightness_reference": true, "export_tiled": true});
     // What a preset leaves as it is: a preset's thumbnail changes only with these.
     catalog["preset_kept"] = json!(presets::KEPT);
     Ok(catalog)
@@ -447,6 +661,41 @@ impl Session {
     /// Decodes `input` unless the session already holds it with these
     /// settings, and at least `max_long_side` large (0 is whole: see
     /// [`spektrafilm_io::load_image_colour_limited`]).
+    ///
+    /// A negative with a flat field (`params`, [`flat_field::requested`]) is
+    /// divided by it here, as it is read, so every render, thumbnail and
+    /// one-shot solve of the source sees the same flattened scan and none
+    /// of them pays for it again.
+    /// Drops an unhealthy GPU backend (e.g. after Vulkan device loss) so the
+    /// next call cleanly re-initializes or falls back to CPU.
+    fn refresh_backend(&mut self) {
+        if self.backend.as_ref().is_some_and(|b| !b.is_healthy()) {
+            eprintln!("WARN GPU backend reported device loss; recreating compute backend");
+            self.backend = None;
+        }
+    }
+
+    fn flat_answer(&self) -> Value {
+        let Some(source) = self.source_cache.source.as_ref() else {
+            return json!({"used": false});
+        };
+        let Some((light, field)) = &source.flat else {
+            return json!({"used": false});
+        };
+        let requested = light.requested.to_string_lossy();
+        match field {
+            Err(reason) => json!({"requested": requested, "used": false, "reason": reason}),
+            Ok(field) => {
+                let reason = field.mismatch(
+                    &flat_field::Shot::read(&source.path),
+                    (source.image.width, source.image.height),
+                );
+                json!({"requested": requested, "used": reason.is_none(), "reason": reason})
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn load_source(
         &mut self,
         input: &Path,
@@ -455,27 +704,59 @@ impl Session {
         lens: spektrafilm_io::LensCorrection,
         interpretation: spektrafilm_io::InputInterpretation,
         decode_scale: f32,
+        max_source_pixels: Option<usize>,
+        params: &RuntimeParams,
     ) -> Result<()> {
+        let requested = flat_field::requested(params).map(LightFrame::new);
         let reload = self.source_cache.generation != source_generation
             || self.source_cache.source.as_ref().is_none_or(|source| {
-                !source.current(input, wb, lens, &interpretation, decode_scale)
+                !source.current(input, wb, lens, &interpretation, decode_scale, max_source_pixels, requested.as_ref())
             });
         if reload {
             self.source_cache.transition(source_generation);
-            let loaded = spektrafilm_io::load_image_colour_scaled(
-                input,
-                spektrafilm_io::Formats::Any,
-                wb,
-                lens,
-                &interpretation,
-                decode_scale,
-            )?;
+            let mut loaded = if let Some(max_pixels) = max_source_pixels {
+                spektrafilm_io::load_image_colour_bounded(
+                    input,
+                    spektrafilm_io::Formats::Any,
+                    wb,
+                    lens,
+                    &interpretation,
+                    0,
+                    max_pixels,
+                )?
+            } else {
+                spektrafilm_io::load_image_colour_scaled(
+                    input,
+                    spektrafilm_io::Formats::Any,
+                    wb,
+                    lens,
+                    &interpretation,
+                    decode_scale,
+                )?
+            };
             let reduced = loaded.full_size != (loaded.image.width, loaded.image.height);
             let reduced_to = reduced.then_some(loaded.image.width.max(loaded.image.height));
+            let flat = requested.map(|light| {
+                let key = light_frame_key(&light.requested, params);
+                let field = self.source_cache.light_frame.as_ref()
+                    .filter(|(cached_key, _)| cached_key == &key)
+                    .map(|(_, field)| field.clone())
+                    .unwrap_or_else(|| {
+                        let loaded = flat_field::FlatField::load(&light.requested, params)
+                            .map(std::sync::Arc::new);
+                        self.source_cache.light_frame = Some((key, loaded.clone()));
+                        loaded
+                    });
+                if let Ok(field) = &field {
+                    let _ = field.flatten(&mut loaded.image, input, params);
+                }
+                (light, field)
+            });
             self.source_cache.source = Some(Source {
                 path: input.to_path_buf(),
                 full: loaded.full_size,
                 reduced_to,
+                flat,
                 wb,
                 lens,
                 lens_correction_supported: loaded.lens_correction_supported,
@@ -484,6 +765,7 @@ impl Session {
                 colour: loaded.colour,
                 image: loaded.image,
                 decode_scale,
+                max_source_pixels,
             });
             self.source_cache.source_loads = self.source_cache.source_loads.wrapping_add(1);
         }
@@ -504,6 +786,8 @@ impl Session {
             reduced_decode,
             decode_only,
             colour_space,
+            read_negative,
+            auto_negative,
         } = request;
         let started = Instant::now();
         let declared = colour_space
@@ -518,6 +802,28 @@ impl Session {
         }
         if let Some(crop) = &crop {
             crop.validate()?;
+        }
+        if let Some(read) = read_negative {
+            self.read_negative_for_tile(
+                &input,
+                source_generation,
+                &film,
+                &paper,
+                &mut params,
+                read.point,
+                data,
+            )?;
+        }
+        if let Some(auto) = auto_negative.as_ref() {
+            self.auto_negative_for_tile(
+                &input,
+                source_generation,
+                &film,
+                &paper,
+                &mut params,
+                auto.bounds,
+                data,
+            )?;
         }
         ensure!(
             RgbColourspace::find(&params.io.output_color_space).is_some(),
@@ -550,6 +856,8 @@ impl Session {
                 lens,
                 interpretation.clone(),
                 1.0,
+                None,
+                &params,
             )?;
         }
         let decoded = started.elapsed();
@@ -561,11 +869,16 @@ impl Session {
         image_size::clear(&mut params);
         let dimensions = thumbnail_dimensions(full, long_side, crop.as_ref());
         let (working, metering) = if own_decode {
+            let flat = flat_field::requested(&params).map(LightFrame::new);
             let found = self
                 .source_cache
                 .thumbnail_wb_sources
                 .iter()
-                .position(|s| s.wb == wb.effective() && s.reduced == reduced_decode);
+                .position(|s| {
+                    s.wb == wb.effective()
+                        && s.flat.as_ref() == flat.as_ref()
+                        && s.reduced == reduced_decode
+                });
             let index = match found {
                 Some(index) => index,
                 None => {
@@ -600,6 +913,9 @@ impl Session {
                     }
                     self.source_cache.thumbnail_wb_sources.push(WbSource {
                         wb: wb.effective(),
+                        flat: self.source_cache.source.as_ref()
+                            .and_then(|source| source.flat.as_ref())
+                            .map(|(light, _)| light.clone()),
                         colour: loaded.colour,
                         image,
                         metering,
@@ -675,7 +991,7 @@ impl Session {
             &params.io.output_color_space,
             params.io.output_cctf_encoding,
         );
-        let (width, height) = write_display(output, encoding, &post, &preview_path)?;
+        let (width, height) = write_display(output, encoding, &post, Some(&preview_path))?;
         // The scan can exceed white here, but finishing controls (especially
         // highlight recovery) can map those pixels below white. Preserve the
         // scan's clipping provenance beside the finished display proxy.
@@ -708,9 +1024,99 @@ impl Session {
         Ok(result)
     }
 
+    /// `params` with the base found (or read at `point`) and the print
+    /// balanced for `film`, as `negative_base` answers and the app writes
+    /// them on choosing it: what a read-as tile shows. About 0.2 s on the
+    /// analysis frame. The print exposure stays the current one: metering it
+    /// again (as the app does after) takes about 0.9 s a film, too long for
+    /// every tile of the tray, so a tile can print a little lighter or
+    /// darker than the film will once chosen.
+    #[allow(clippy::too_many_arguments)]
+    fn read_negative_for_tile(
+        &mut self,
+        input: &Path,
+        source_generation: u64,
+        film: &str,
+        paper: &str,
+        params: &mut RuntimeParams,
+        point: Option<[f64; 2]>,
+        data: &Path,
+    ) -> Result<()> {
+        let mut read = params.clone();
+        let (film, paper, frame) = self.negative_frame(input, source_generation, film, paper, &mut read, data)?;
+        let found = spektrafilm_core::negative::detect_base(&film, &read, &frame, point.map(|[x, y]| (x, y))).map_err(anyhow::Error::msg)?;
+        read.film_render.base = found.base.clone();
+        read.film_render.convert.exposure_compensation_ev = found.exposure_ev;
+        let neutral = spektrafilm_core::negative::neutral_balance(film, paper, &read, data).map_err(anyhow::Error::msg)?;
+        params.film_render.base = found.base;
+        params.film_render.convert.exposure_compensation_ev = found.exposure_ev;
+        (params.enlarger.m_filter_shift, params.enlarger.y_filter_shift) = (neutral.m_filter_shift as f32, neutral.y_filter_shift as f32);
+        Ok(())
+    }
+
+    /// A negative's tile on `paper`: the enlarger's magenta, yellow and
+    /// print exposure as Auto prints the frame there (`negative_auto`).
+    fn auto_negative_for_tile(
+        &mut self,
+        input: &Path,
+        source_generation: u64,
+        film: &str,
+        paper: &str,
+        params: &mut RuntimeParams,
+        bounds: Option<[f64; 4]>,
+        data: &Path,
+    ) -> Result<()> {
+        let bounds = picture_bounds(bounds)?;
+        let mut read = params.clone();
+        let (film, paper, frame) = self.negative_frame(input, source_generation, film, paper, &mut read, data)?;
+        let auto = spektrafilm_core::negative::auto_print(film, paper, &read, data, &frame, &bounds).map_err(anyhow::Error::msg)?;
+        params.enlarger.m_filter_shift = auto.m_filter_shift as f32;
+        params.enlarger.y_filter_shift = auto.y_filter_shift as f32;
+        params.enlarger.print_exposure = auto.print_exposure as f32;
+        Ok(())
+    }
+
+    /// The film and paper profiles and the reduced frame a negative's base
+    /// and balances read, decoding `input` if the session doesn't hold it.
+    /// `params` get the source's input colour.
+    fn negative_frame(
+        &mut self,
+        input: &Path,
+        source_generation: u64,
+        film: &str,
+        paper: &str,
+        params: &mut RuntimeParams,
+        data: &Path,
+    ) -> Result<(profile::Profile, profile::Profile, ImageBuf)> {
+        let frame = self.negative_scan(input, source_generation, params)?;
+        Ok((profile::load_profile_by_name(data, film)?, profile::load_profile_by_name(data, paper)?, frame))
+    }
+
+    /// The reduced frame of `input` a negative's base and balances read
+    /// (`negative_frame`), without the profiles.
+    fn negative_scan(&mut self, input: &Path, source_generation: u64, params: &mut RuntimeParams) -> Result<ImageBuf> {
+        ensure!(params.workflow.converts_film(), "The photograph isn't read as a negative");
+        params.io.raw_white_balance.validate()?;
+        params.io.input_interpretation.validate()?;
+        params.io.scan_film = false;
+        spektrafilm_core::illuminants::standard_illuminant_f64(&params.film_render.convert.scan_illuminant)
+            .map_err(|_| anyhow::anyhow!("Unknown scan light: {}", params.film_render.convert.scan_illuminant))?;
+        let (wb, lens) = (params.io.raw_white_balance, params.io.lens_correction);
+        let interpretation = params.io.input_interpretation.clone();
+        self.load_source(input, source_generation, wb, lens, interpretation, 1.0, None, params)?;
+        let source = self.source_cache.source.as_ref().unwrap();
+        params.io.apply_input_colour(&source.colour);
+        ensure!(RgbColourspace::find(&params.io.input_color_space).is_some(),
+            "Unknown input colour space: {}", params.io.input_color_space);
+        Ok(self.source_cache.negative_frame.get_or_insert_with(|| spektrafilm_core::negative::analysis_frame(&source.image)).clone())
+    }
+
     fn handle(&mut self, request: Request, data: &Path) -> Result<Value> {
         match request.command {
             Command::Catalog => catalog(data),
+            Command::ProcessStats => Ok(process_stats(
+                self.backend.as_ref().map(|backend| backend.name()),
+            )),
             Command::PreviewColourSpace { input } => Ok(json!({
                 "colour_space": declared_preview_colour_space(&input)?
             })),
@@ -776,6 +1182,7 @@ impl Session {
                 params,
                 limit_preview,
                 preview_path,
+                max_source_pixels,
             } => {
                 ensure!(
                     input != preview_path,
@@ -788,13 +1195,26 @@ impl Session {
                 );
                 params.io.raw_white_balance.validate()?;
                 params.io.input_interpretation.validate()?;
-                let loaded = spektrafilm_io::load_image_colour(
-                    &input,
-                    spektrafilm_io::Formats::Any,
-                    params.io.raw_white_balance,
-                    params.io.lens_correction,
-                    &params.io.input_interpretation,
-                )?;
+                let loaded = if limit_preview {
+                    spektrafilm_io::load_image_colour_bounded(
+                        &input,
+                        spektrafilm_io::Formats::Any,
+                        params.io.raw_white_balance,
+                        params.io.lens_correction,
+                        &params.io.input_interpretation,
+                        0,
+                        max_source_pixels.unwrap_or(0),
+                    )?
+                } else {
+                    spektrafilm_io::load_image_colour(
+                        &input,
+                        spektrafilm_io::Formats::Any,
+                        params.io.raw_white_balance,
+                        params.io.lens_correction,
+                        &params.io.input_interpretation,
+                    )?
+                };
+                let colour = loaded.colour;
                 let source = loaded.image;
                 // Never enlarged: an Image Size target is ignored, and the
                 // canvas fits the original to the developed photograph.
@@ -808,12 +1228,12 @@ impl Session {
                 let resized = (dimensions != (source.width, source.height))
                     .then(|| rescale_preview_input_fast(&source, dimensions));
                 let working = resized.as_ref().unwrap_or(&source);
-                let (encoding, converted) = original_encoding(&params, &loaded.colour, working);
+                let (encoding, converted) = original_encoding(&params, &colour, working);
                 let working = converted.as_ref().unwrap_or(working);
                 let (width, height) =
-                    write_display(working, encoding, &PostParams::default(), &preview_path)?;
+                    write_display(working, encoding, &PostParams::default(), Some(&preview_path))?;
                 Ok(
-                    json!({"width": width, "height": height, "input_colour": loaded.colour,
+                    json!({"width": width, "height": height, "input_colour": colour,
                           "display_color_space": DisplaySpace::of(encoding).name()}),
                 )
             }
@@ -830,6 +1250,8 @@ impl Session {
                 reduced_decode,
                 decode_only,
                 preview_colour_space,
+                read_negative,
+                auto_negative,
             } => self.thumbnail(
                 ThumbnailRequest {
                     input,
@@ -844,6 +1266,8 @@ impl Session {
                     reduced_decode,
                     decode_only,
                     colour_space: preview_colour_space,
+                    read_negative,
+                    auto_negative,
                 },
                 data,
             ),
@@ -872,6 +1296,85 @@ impl Session {
                     "elapsed_ms": ms(started.elapsed()),
                 }))
             }
+            Command::NegativeBase { input, source_generation, film, paper, mut params, point } => {
+                let started = Instant::now();
+                let (film, paper, frame) = self.negative_frame(&input, source_generation, &film, &paper, &mut params, data)?;
+                let point = point.map(|[x, y]| (x, y));
+                if let Some((x, y)) = point {
+                    ensure!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y), "The point is outside the photograph");
+                }
+                let found = spektrafilm_core::negative::detect_base(&film, &params, &frame, point).map_err(anyhow::Error::msg)?;
+                params.film_render.base = found.base.clone();
+                params.film_render.convert.exposure_compensation_ev = found.exposure_ev;
+                let neutral = spektrafilm_core::negative::neutral_balance(film, paper, &params, data).map_err(anyhow::Error::msg)?;
+                let (m, y) = (neutral.m_filter_shift, neutral.y_filter_shift);
+                // The picture inside the film's clear edges, in the decoded
+                // photograph's own frame (as `point`): the crop rectangle
+                // x0..x1, y0..y1 after straightening by angle_deg (clockwise).
+                let picture = found.verdict.picture.as_ref().map(|p| json!({
+                    "x0": p.x0, "y0": p.y0, "x1": p.x1, "y1": p.y1, "angle_deg": p.angle_deg,
+                    "edges": p.edges.iter().map(|e| e.name()).collect::<Vec<_>>(),
+                }));
+                Ok(json!({
+                    "base": found.base, "exposure_ev": found.exposure_ev,
+                    "found": found.verdict.found, "picked": found.picked,
+                    "edge": found.verdict.edge.map(|e| e.name()),
+                    "edges": found.verdict.edges.iter().map(|e| e.name()).collect::<Vec<_>>(),
+                    "picture": picture,
+                    "looks_negative": found.looks_negative,
+                    "flat_field": self.flat_answer(),
+                    "m_filter_shift": m, "y_filter_shift": y,
+                    "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+                }))
+            }
+            Command::NegativeCheck { input, source_generation, film, mut params } => {
+                let started = Instant::now();
+                // A scene's source was decoded without a light frame: keep it so.
+                if !params.workflow.converts_film() {
+                    params.film_render.convert.flat_field.clear();
+                    params.workflow.route = spektrafilm_core::params::ROUTE_CONVERT_PRINT.into();
+                }
+                let frame = self.negative_scan(&input, source_generation, &mut params)?;
+                let film = profile::load_profile_by_name(data, &film)?;
+                let found = spektrafilm_core::negative::detect_base(&film, &params, &frame, None).map_err(anyhow::Error::msg)?;
+                Ok(json!({"looks_negative": found.looks_negative, "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0}))
+            }
+            Command::NegativeAuto { input, source_generation, film, paper, mut params, bounds } => {
+                let started = Instant::now();
+                let bounds = picture_bounds(bounds)?;
+                let (film, paper, frame) = self.negative_frame(&input, source_generation, &film, &paper, &mut params, data)?;
+                let auto = spektrafilm_core::negative::auto_print(film, paper, &params, data, &frame, &bounds).map_err(anyhow::Error::msg)?;
+                Ok(json!({
+                    "m_filter_shift": auto.m_filter_shift, "y_filter_shift": auto.y_filter_shift,
+                    "print_exposure": auto.print_exposure,
+                    "flat_field": self.flat_answer(),
+                    "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+                }))
+            }
+            Command::NegativeMeter { input, source_generation, film, paper, mut params, bounds } => {
+                let started = Instant::now();
+                let bounds = picture_bounds(bounds)?;
+                let (film, paper, frame) = self.negative_frame(&input, source_generation, &film, &paper, &mut params, data)?;
+                let exposure = spektrafilm_core::negative::meter_print_exposure(film, paper, &params, data, &frame, &bounds)
+                    .map_err(anyhow::Error::msg)?;
+                Ok(json!({
+                    "print_exposure": exposure,
+                    "flat_field": self.flat_answer(),
+                    "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+                }))
+            }
+            Command::NegativeNeutral { input, source_generation, film, paper, mut params, point: [x, y] } => {
+                let started = Instant::now();
+                ensure!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y), "The point is outside the photograph");
+                let (film, paper, frame) = self.negative_frame(&input, source_generation, &film, &paper, &mut params, data)?;
+                let neutral = spektrafilm_core::negative::neutral_print(film, paper, &params, data, &frame, (x, y))
+                    .map_err(anyhow::Error::msg)?;
+                Ok(json!({
+                    "m_filter_shift": neutral.m_filter_shift, "y_filter_shift": neutral.y_filter_shift,
+                    "flat_field": self.flat_answer(),
+                    "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+                }))
+            }
             Command::ReleaseThumbnails => {
                 self.source_cache.thumbnail_source = None;
                 self.pipelines.release_unpinned();
@@ -886,7 +1389,7 @@ impl Session {
                 Ok(json!({"released_bytes": bytes}))
             }
             Command::EstimateItcwb { input, method } => {
-                let loaded = spektrafilm_io::load_image_colour_scaled(
+            let loaded = spektrafilm_io::load_image_colour_scaled(
                     &input,
                     spektrafilm_io::Formats::Any,
                     // Estimate absolute scene illuminant from a neutral D65
@@ -910,6 +1413,27 @@ impl Session {
                     "tint": estimate.tint,
                     "confidence": estimate.confidence,
                 }))
+            }
+            Command::EstimateNeutralWhiteBalance { input, x, y, method } => {
+                ensure!(spektrafilm_io::is_raw(&input), "Neutral-area white balance requires a RAW photograph");
+                let loaded = spektrafilm_io::load_image_colour_scaled(
+                    &input,
+                    spektrafilm_io::Formats::Any,
+                    spektrafilm_io::RawWhiteBalance {
+                        mode: spektrafilm_io::RawWhiteBalanceMode::Daylight,
+                        ..Default::default()
+                    },
+                    spektrafilm_io::LensCorrection::default(),
+                    &spektrafilm_io::InputInterpretation::default(),
+                    0.25,
+                )?;
+                let (temperature, tint) = spektrafilm_io::estimate_neutral_white_balance(
+                    &loaded.image,
+                    x,
+                    y,
+                    method.unwrap_or_default(),
+                )?;
+                Ok(json!({"temperature": temperature, "tint": tint}))
             }
             Command::BrightnessReference {
                 input,
@@ -981,7 +1505,9 @@ impl Session {
                             params.io.raw_white_balance,
                             params.io.lens_correction,
                             &params.io.input_interpretation,
-                            1.0
+                            1.0,
+                            source.max_source_pixels,
+                            flat_field::requested(&params).map(LightFrame::new).as_ref(),
                         ),
                     "The photograph or RAW settings changed; wait for its current preview and try again"
                 );
@@ -1027,6 +1553,7 @@ impl Session {
                 instagram,
                 crop,
                 rotate_cw,
+                flip,
                 fit,
             } => {
                 let Rendered {
@@ -1064,14 +1591,14 @@ impl Session {
                 let adjusted_before = (crop_after_post && !post.is_identity())
                     .then(|| PostProcess::new(post, encoded, encoding.space.name).applied(image));
                 let image = adjusted_before.as_ref().unwrap_or(image);
-                // Crop in the unrotated orientation, then rotate, then add the border.
+                // Crop in the unrotated orientation, then flip and rotate, then add the border.
                 let cropped = crop.map(|crop| crop.apply(image));
                 let image = cropped.as_ref().unwrap_or(image);
                 let adjusted = (!crop_after_post && !post.is_identity())
                     .then(|| PostProcess::new(post, encoded, encoding.space.name).applied(image));
                 let image = adjusted.as_ref().unwrap_or(image);
-                let rotated =
-                    (rotate_cw.rem_euclid(4) != 0).then(|| image.clone().rotated_cw(rotate_cw));
+                let rotated = (flip || rotate_cw.rem_euclid(4) != 0)
+                    .then(|| image.clone().flipped_rotated_cw(flip, rotate_cw));
                 let image = rotated.as_ref().unwrap_or(image);
                 let bordered = match border {
                     Some(style) => {
@@ -1112,6 +1639,91 @@ impl Session {
                 )?;
                 Ok(json!({"saved": output}))
             }
+            Command::ExportTiled {
+                input,
+                film,
+                paper,
+                mut params,
+                output,
+                save_options,
+                crop_after_post,
+                border,
+                border_options,
+                instagram,
+                crop,
+                rotate_cw,
+                flip,
+                fit,
+                target_tile_pixels,
+                max_halo,
+            } => {
+                // Release cached preview working copies & GPU film cache before
+                // full-resolution tiled export so low-RAM phones keep headroom.
+                self.source_cache.output = None;
+                self.source_cache.scaled = None;
+                self.source_cache.interactive = None;
+                self.source_cache.prepared_photo = Default::default();
+                self.source_cache.prepared_interactive = Default::default();
+                self.source_cache.thumbnail_source = None;
+                self.source_cache.thumbnail_wb_sources.clear();
+                self.source_cache.negative_frame = None;
+                self.source_cache.source = None;
+                self.source_cache.metering = None;
+                self.refresh_backend();
+                let backend = self.backend.get_or_insert_with(spektrafilm_gpu::select_backend);
+                backend.release_film_cache();
+                let default_pixels = if backend.is_gpu() {
+                    spektrafilm_core::tiled_export::DEFAULT_GPU_TILE_PIXELS
+                } else {
+                    spektrafilm_core::tiled_export::DEFAULT_CPU_TILE_PIXELS
+                };
+                let target_pixels = target_tile_pixels.unwrap_or(default_pixels).max(65_536);
+                let halo_cap = max_halo.unwrap_or(spektrafilm_core::tiled_export::DEFAULT_MAX_TILE_HALO);
+                let post = std::mem::take(&mut params.post);
+                let finish = spektrafilm_core::tiled_export::ExportFinish {
+                    post,
+                    crop,
+                    crop_after_post,
+                    flip,
+                    rotate_cw,
+                    border,
+                    border_options,
+                    instagram,
+                    fit,
+                    save_options,
+                };
+                let report = spektrafilm_core::tiled_export::export_tiled_to_file(
+                    &input,
+                    &output,
+                    &film,
+                    &paper,
+                    *params,
+                    finish,
+                    data,
+                    backend.as_ref(),
+                    target_pixels,
+                    halo_cap,
+                )?;
+                Ok(json!({
+                    "saved": output,
+                    "source_width": report.source_width,
+                    "source_height": report.source_height,
+                    "output_width": report.output_width,
+                    "output_height": report.output_height,
+                    "source_kind": report.source_kind,
+                    "backend": report.backend,
+                    "total_tiles": report.total_tiles,
+                    "tile_width": report.tile_width,
+                    "tile_height": report.tile_height,
+                    "halo": report.halo,
+                    "two_pass_usm": report.two_pass_usm,
+                    "decode_ms": report.decode_ms,
+                    "pass1_ms": report.pass1_ms,
+                    "render_ms": report.render_ms,
+                    "finish_ms": report.finish_ms,
+                    "elapsed_ms": report.elapsed_ms,
+                }))
+            }
             Command::Render {
                 input,
                 source_generation,
@@ -1122,6 +1734,8 @@ impl Session {
                 preview_path,
                 interactive_scale,
                 crop,
+                max_source_pixels,
+                retain_output,
             } => {
                 let started = Instant::now();
                 ensure!(
@@ -1157,6 +1771,12 @@ impl Session {
                     lens,
                     interpretation,
                     interactive_scale.unwrap_or(1.0),
+                    if limit_preview {
+                        max_source_pixels.or_else(default_preview_max_source_pixels)
+                    } else {
+                        None
+                    },
+                    &params,
                 )?;
                 let stage_timings = std::env::var_os("SPEKTRAFILM_STAGE_TIMINGS").is_some();
                 let mut stage_started = started;
@@ -1164,12 +1784,15 @@ impl Session {
                     eprintln!("native decode: {} ms", stage_started.elapsed().as_millis());
                 }
                 let Source {
+                    full: (source_width, source_height),
+                    reduced_to,
                     image: source,
                     colour: input_colour,
                     lens_correction_supported,
                     as_shot_white_balance,
                     ..
                 } = self.source_cache.source.as_ref().unwrap();
+                let source_reduced = reduced_to.is_some();
                 // RAW and decoded files are the engine's linear sRGB; manual
                 // pass-through keeps the params' input fields, as 0.8 did.
                 params.io.apply_input_colour(input_colour);
@@ -1184,22 +1807,26 @@ impl Session {
                     );
                     stage_started = Instant::now();
                 }
-                let (source_width, source_height) = (source.width, source.height);
                 // The uncapped frame an export develops, and the photograph the
                 // crop cuts from it; an invalid or too-large request fails here,
                 // before anything is allocated at that size.
                 let size =
-                    image_size::resolve(&params, (source_width, source_height), crop.as_ref())?;
+                    image_size::resolve(&params, (*source_width, *source_height), crop.as_ref())?;
                 image_size::clear(&mut params);
                 // The photograph's preview, at most 12 MP if limited; an
                 // interactive render is a smaller frame of it that never
-                // enlarges the source.
+                // enlarges the source. A bounded preview source also caps
+                // settled previews so we never upscale a 4 MP working copy.
                 let photo_dimensions = preview_cap(size.working, limit_preview);
                 let dimensions = match interactive_scale.filter(|&s| s < 1.0) {
                     Some(s) => {
-                        interactive_dimensions(photo_dimensions, s, (source_width, source_height))
+                        interactive_dimensions(photo_dimensions, s, (*source_width, *source_height))
                     }
                     None => photo_dimensions,
+                };
+                let retain = match retain_output {
+                    Some(v) => v,
+                    None => !(limit_preview && default_preview_rgba8()),
                 };
                 // The resolved size, not the crop: panning a crop, or any crop
                 // with the same working size, reuses the render.
@@ -1207,6 +1834,7 @@ impl Session {
                     "input": input, "source_generation": source_generation, "film": film,
                     "paper": paper, "params": params, "limit_preview": limit_preview,
                     "interactive_scale": interactive_scale, "working": size.working,
+                    "dimensions": dimensions,
                 });
                 let reused = self
                     .source_cache
@@ -1214,8 +1842,13 @@ impl Session {
                     .take()
                     .filter(|last| last.key == render_key);
                 if let Some(last) = reused {
-                    write_display(&last.image, last.encoding, &post, &preview_path)?;
+                    let (width, height) = match &preview_path {
+                        Some(path) => write_display(&last.image, last.encoding, &post, Some(path))?,
+                        None => (last.image.width as usize, last.image.height as usize),
+                    };
                     let mut response = last.response.clone();
+                    response["width"] = json!(width);
+                    response["height"] = json!(height);
                     // Edge rounding moves the crop's pixels with its position.
                     response["photo_crop_width"] = json!(size.photo.0);
                     response["photo_crop_height"] = json!(size.photo.1);
@@ -1372,7 +2005,7 @@ impl Session {
                     &params.io.output_color_space,
                     params.io.output_cctf_encoding,
                 );
-                let (width, height) = write_display(&output, encoding, &post, &preview_path)?;
+                let (width, height) = write_display(&output, encoding, &post, preview_path.as_deref())?;
                 if stage_timings {
                     eprintln!(
                         "native display encode: {} ms",
@@ -1383,7 +2016,7 @@ impl Session {
                 // a Fast (GPU) export, so the app can save it instead of
                 // rendering again. The display proxy's limit doesn't matter:
                 // Save uses this float output.
-                let export_resolution = (output.width, output.height) == size.working;
+                let export_resolution = !source_reduced && (output.width, output.height) == size.working;
                 let response = json!({
                     "width": width, "height": height, "output_width": output.width, "output_height": output.height,
                     "photo_width": photo_dimensions.0, "photo_height": photo_dimensions.1,
@@ -1401,7 +2034,7 @@ impl Session {
                     "film_histogram": histogram,
                     "cached_pipeline": cached_pipeline, "pipeline_ms": pipeline_ms,
                 });
-                self.source_cache.output = Some(Rendered {
+                self.source_cache.output = retain.then_some(Rendered {
                     id: request.id,
                     key: render_key,
                     response: response.clone(),
@@ -1450,6 +2083,31 @@ fn placement_reference(path: &Path, source: &ImageBuf) -> Result<ImageBuf> {
     Ok(reference)
 }
 
+/// What a light frame read for a flat field depends on: the file (its size
+/// and last change) and how it is decoded, which is how its scans are. (A
+/// RAW's white balance mixes into its colours through the camera matrix, so
+/// it changes the map; a preset keeps a negative's, so preset tiles share
+/// the light frame read.)
+fn light_frame_key(light: &Path, params: &RuntimeParams) -> String {
+    let changed = LightFrame::new(light).stamp;
+    let io = &params.io;
+    format!(
+        "{}|{changed:?}|{:?}|{:?}|{}|{}|{}",
+        light.display(),
+        io.raw_white_balance,
+        io.lens_correction,
+        serde_json::to_string(&io.input_interpretation).unwrap_or_default(),
+        io.input_color_space,
+        io.input_cctf_decoding,
+    )
+}
+
+/// A negative's picture bounds from a request, checked; the default
+/// without them.
+fn picture_bounds(bounds: Option<[f64; 4]>) -> Result<spektrafilm_core::negative::PictureBounds> {
+    bounds.map_or(Ok(Default::default()), |b| spektrafilm_core::negative::PictureBounds::new(b).map_err(anyhow::Error::msg))
+}
+
 /// A request line. Params from before `io.input_interpretation` keep the
 /// meaning of their input fields; see `infer_input_interpretation`.
 fn parse_request(line: &str) -> Result<Request> {
@@ -1467,13 +2125,15 @@ fn write_display(
     image: &ImageBuf,
     encoding: Encoding,
     post: &PostParams,
-    path: &Path,
+    path: Option<&Path>,
 ) -> Result<(usize, usize)> {
     let post = (!post.is_identity())
         .then(|| PostProcess::new(post, encoding.encoded, encoding.space.name));
     let (width, height, bytes) =
         display_rgba_with_post(image, DISPLAY_MAX_DIM, encoding, post.as_ref());
-    std::fs::write(path, bytes).context("Writing preview buffer")?;
+    if let Some(path) = path {
+        std::fs::write(path, bytes).context("Writing preview buffer")?;
+    }
     Ok((width, height))
 }
 
@@ -1508,6 +2168,45 @@ fn working_source<'a>(
         *scaled = Some((dimensions, resample(source, dimensions)));
     }
     &scaled.as_ref().unwrap().1
+}
+
+fn process_stats(backend: Option<&str>) -> Value {
+    let mut vm_hwm_kib: Option<u64> = None;
+    let mut vm_rss_kib: Option<u64> = None;
+    let mut vm_peak_kib: Option<u64> = None;
+    let mut rss_anon_kib: Option<u64> = None;
+    let mut rss_file_kib: Option<u64> = None;
+    let mut rss_shmem_kib: Option<u64> = None;
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let parse_kib = |line: &str| -> Option<u64> {
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        };
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmHWM:") {
+                vm_hwm_kib = parse_kib(&format!("VmHWM: {rest}"));
+            } else if let Some(rest) = line.strip_prefix("VmRSS:") {
+                vm_rss_kib = parse_kib(&format!("VmRSS: {rest}"));
+            } else if let Some(rest) = line.strip_prefix("VmPeak:") {
+                vm_peak_kib = parse_kib(&format!("VmPeak: {rest}"));
+            } else if let Some(rest) = line.strip_prefix("RssAnon:") {
+                rss_anon_kib = parse_kib(&format!("RssAnon: {rest}"));
+            } else if let Some(rest) = line.strip_prefix("RssFile:") {
+                rss_file_kib = parse_kib(&format!("RssFile: {rest}"));
+            } else if let Some(rest) = line.strip_prefix("RssShmem:") {
+                rss_shmem_kib = parse_kib(&format!("RssShmem: {rest}"));
+            }
+        }
+    }
+    json!({
+        "pid": std::process::id(),
+        "backend": backend,
+        "vm_hwm_kib": vm_hwm_kib,
+        "vm_rss_kib": vm_rss_kib,
+        "vm_peak_kib": vm_peak_kib,
+        "rss_anon_kib": rss_anon_kib,
+        "rss_file_kib": rss_file_kib,
+        "rss_shmem_kib": rss_shmem_kib,
+    })
 }
 
 fn main() -> Result<()> {
@@ -1701,6 +2400,30 @@ mod tests {
                 .filter(|p| !provenance(p).0)
                 .all(|p| provenance(p).1)
         );
+    }
+    #[test]
+    fn catalog_marks_the_negs_built_films() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let result = catalog(&data).unwrap();
+        let profiles = result["profiles"].as_array().unwrap();
+        let built: Vec<&str> =
+            profiles.iter().filter(|p| p["negs_built"].as_bool().unwrap()).map(|p| p["id"].as_str().unwrap()).collect();
+        // Exactly the profiles whose metadata version says Negs prepared them.
+        let mut expected = Vec::new();
+        for entry in std::fs::read_dir(data.join("profiles")).unwrap() {
+            let path = entry.unwrap().path();
+            let profile: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            if profile["metadata"]["version"].as_str().unwrap_or("").starts_with("negs-") {
+                expected.push(path.file_stem().unwrap().to_str().unwrap().to_owned());
+            }
+        }
+        let mut built_sorted: Vec<String> = built.iter().map(|s| s.to_string()).collect();
+        built_sorted.sort();
+        expected.sort();
+        assert_eq!(built_sorted, expected);
+        // Neither Fotufilm ports nor spektrafilm's own films, nor the B&W expansion.
+        assert!(profiles.iter().filter(|p| p["negs_built"].as_bool().unwrap()).all(|p| !p["fotufilm"].as_bool().unwrap()));
+        assert!(!built.contains(&"kodak_portra_400") && !built.contains(&"kodak_trix400_d76_8min"));
     }
     #[test]
     fn presets_import_over_the_current_params_and_export() {
@@ -2295,6 +3018,45 @@ mod tests {
             vec![0, 46, 255, 255]
         );
         assert_eq!(image.data[1], 0.18);
+    }
+    /// Save cuts the crop from the unmirrored render, then flips it left to
+    /// right, then turns it.
+    #[test]
+    fn save_crops_then_flips_then_turns() {
+        let dir = std::env::temp_dir().join(format!("negs-flip-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 4 × 2, each pixel's red its column and green its row (in eighths).
+        let mut source = ImageBuf::new(4, 2);
+        for y in 0..2 {
+            for x in 0..4 {
+                source.set(x, y, [x as f32 / 8.0, y as f32 / 8.0, 0.0]);
+            }
+        }
+        let mut session = Session {
+            output: Some(Rendered { id: 1, key: Value::Null, response: Value::Null,
+                source: dir.join("input.png"), film: "kodak_gold_200".into(), encoding: Encoding::from(true),
+                post: PostParams::default(), image: source }),
+            ..Default::default()
+        };
+        // The right three columns, flipped, then a quarter turn clockwise.
+        let saved = dir.join("saved.png");
+        let crop = Crop { x: 0.25, y: 0.0, width: 0.75, height: 1.0, angle: 0.0 };
+        session.handle(Request { id: 2, command: Command::Save {
+            render_id: 1, output: saved.clone(), save_options: Default::default(), crop_after_post: false, border: None,
+            border_options: BorderOptions::default(), instagram: false,
+            crop: Some(crop), rotate_cw: 1, flip: true, fit: None,
+        } }, Path::new(".")).unwrap();
+        let out = image::open(&saved).unwrap().to_rgb8();
+        assert_eq!(out.dimensions(), (2, 3));
+        let at = |x: u32, y: u32| {
+            let p = out.get_pixel(x, y);
+            ((p[0] as f32 / 255.0 * 8.0).round() as u32, (p[1] as f32 / 255.0 * 8.0).round() as u32)
+        };
+        // Flipped, the cut's columns run 3, 2, 1; the quarter turn puts its
+        // bottom row on the left and its first column at the top.
+        assert_eq!([at(0, 0), at(1, 0)], [(3, 1), (3, 0)]);
+        assert_eq!([at(0, 2), at(1, 2)], [(1, 1), (1, 0)]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn original_keeps_the_render_available_for_save() {
@@ -2983,6 +3745,7 @@ mod tests {
                 instagram: false,
                 crop: None,
                 rotate_cw: 0,
+                flip: false,
                 fit: None,
             },
         };
@@ -3018,7 +3781,7 @@ mod tests {
         let lens = spektrafilm_io::LensCorrection::default();
         let interpretation = spektrafilm_io::InputInterpretation::default();
         session
-            .load_source(&input, 1, wb, lens, interpretation.clone(), 1.0)
+            .load_source(&input, 1, wb, lens, interpretation.clone(), 1.0, None, &RuntimeParams::default())
             .unwrap();
         let source = session.source_cache.source.as_ref().unwrap();
         session.source_cache.scaled = Some(((1, 1), image.clone()));
@@ -3027,6 +3790,7 @@ mod tests {
         session.source_cache.thumbnail_source = Some(((1, 1), image.clone()));
         session.source_cache.thumbnail_wb_sources.push(WbSource {
             wb,
+            flat: None,
             colour: source.colour.clone(),
             image: image.clone(),
             metering: image.clone(),
@@ -3045,7 +3809,7 @@ mod tests {
         });
 
         session
-            .load_source(&input, 2, wb, lens, interpretation, 1.0)
+            .load_source(&input, 2, wb, lens, interpretation, 1.0, None, &RuntimeParams::default())
             .unwrap();
 
         assert_eq!(session.source_cache.generation, 2);

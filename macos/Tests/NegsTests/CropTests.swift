@@ -122,6 +122,20 @@ import XCTest
         XCTAssertEqual(session.angle, 45)
     }
 
+    func testAutoStraightenProposalRemainsAnEditableInBoundsCrop() {
+        let photo = CGSize(width: 600, height: 400)
+        let session = CropSession(start: EditState(), photo: photo, rotation: 0)
+        session.applyAutoStraighten(-5)
+        XCTAssertEqual(session.angle, -5)
+        XCTAssertTrue(CropGeometry.fits(session.shown, angle: -5, photo: photo))
+        XCTAssertTrue(session.modified)
+        session.beginStraightening()
+        session.straighten(to: -3)
+        session.endStraightening()
+        XCTAssertEqual(session.angle, -3)
+        XCTAssertTrue(CropGeometry.fits(session.shown, angle: -3, photo: photo))
+    }
+
     func testConstrainStopsAtTheTurnedEdge() {
         let photo = CGSize(width: 600, height: 400)
         let start = CropGeometry.inscribe(CGRect(x: 250, y: 150, width: 100, height: 100), angle: 10, photo: photo)
@@ -278,30 +292,68 @@ import XCTest
         let session = try XCTUnwrap(model.cropSession)
         XCTAssertFalse(model.canSave, "Saving waits until the crop is done")
         session.choose(.square)
+        session.applyAutoStraighten(-5)
         // Turning while cropping turns the square with the photograph.
         model.rotate()
         XCTAssertEqual(model.imageRotation, 1, "Turning doesn't wait for a render")
         XCTAssertTrue(model.previewCurrent)
         undo.beginUndoGrouping(); model.endCrop(apply: true); undo.endUndoGrouping()
         XCTAssertNil(model.cropSession)
-        XCTAssertEqual(model.photoSize, CGSize(width: 64, height: 64))
+        XCTAssertNotEqual(model.photoSize, CGSize(width: 64, height: 64), "The proposed angle inscribes the crop")
         XCTAssertEqual(model.state.crop.aspect, .square)
+        XCTAssertEqual(model.state.crop.angle, -5)
         XCTAssertEqual(model.value("io.rotate_cw"), .number(1))
         undo.undo()
         XCTAssertFalse(model.state.crop.cropped, "One undo removes the crop and the turn")
+        XCTAssertEqual(model.state.crop.angle, 0)
         XCTAssertEqual(model.value("io.rotate_cw"), .number(0))
         undo.redo()
-        XCTAssertEqual(model.photoSize, CGSize(width: 64, height: 64))
+        XCTAssertEqual(model.state.crop.angle, -5)
         XCTAssertEqual(model.value("io.rotate_cw"), .number(1))
 
         try await waitUntil { model.previewCurrent }
         model.beginCrop()
         model.cropSession?.reset()
         model.rotate()
+        model.cropSession?.applyAutoStraighten(4)
         model.endCrop(apply: false)
         XCTAssertEqual(model.value("io.rotate_cw"), .number(1), "Cancel restores the rotation")
+        XCTAssertEqual(model.state.crop.angle, -5, "Cancel preserves the committed auto-straighten result")
         XCTAssertEqual(model.state.crop.aspect, .square, "Cancel keeps the previous crop")
         XCTAssertEqual(model.photoSize, CGSize(width: 64, height: 64))
+    }
+
+    /// Flip lives with rotate: it starts cropping, mirrors the photograph as
+    /// shown (a quarter turn becomes three), and never renders again. Cancel
+    /// takes it back; Done keeps it with the crop as one undo step.
+    func testFlipStartsCroppingAndMirrorsAsShown() async throws {
+        guard FileManager.default.isExecutableFile(atPath: paths().helper.path) else { throw XCTSkip("Build the release helper first") }
+        let model = EditorModel()
+        defer { model.shutdown() }
+        await model.start(paths: paths())
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        model.open(fixture)
+        try await waitUntil { model.previewCurrent || model.error != nil }
+        XCTAssertNil(model.error)
+        let undo = UndoManager(); undo.groupsByEvent = false; model.undoManager = undo
+
+        model.flip()
+        XCTAssertTrue(model.cropping, "flipping starts cropping")
+        XCTAssertTrue(model.imageFlip)
+        XCTAssertTrue(model.previewCurrent, "Flipping doesn't wait for a render")
+        model.endCrop(apply: false)
+        XCTAssertFalse(model.imageFlip, "Cancel takes the flip back")
+
+        model.turn(clockwise: true)
+        model.flip()
+        XCTAssertEqual(model.value("io.rotate_cw"), .number(3), "flipped as shown, a quarter turn becomes three")
+        XCTAssertEqual(model.cropSession?.flip, true)
+        undo.beginUndoGrouping(); model.endCrop(apply: true); undo.endUndoGrouping()
+        XCTAssertEqual(model.value("io.flip"), .bool(true))
+        undo.undo()
+        XCTAssertEqual(model.value("io.flip"), .bool(false), "One undo removes the flip and the turn")
+        XCTAssertEqual(model.value("io.rotate_cw"), .number(0))
     }
 
     /// Rotate exists only while cropping (§4.10, §6.9): ⌘R and ⌥⌘R start

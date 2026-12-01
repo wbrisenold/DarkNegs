@@ -18,7 +18,7 @@ CLEAN_BUILD_CACHE="${CLEAN_BUILD_CACHE:-0}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-source_branch="studio-port-upstream-sync"
+source_branch="main"
 current_branch="$(git branch --show-current)"
 if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
     "$PYTHON" scripts/ensure_canonical_checkout.py
@@ -209,6 +209,11 @@ mkdir -p "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses"
 cp macos/ThirdPartyLicenses/Hncs-MIT.txt "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/"
 cp "$depth_source/LICENSE" "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/Depth-Anything.cpp-MIT.txt"
 cp "$depth_source/third_party/ggml/LICENSE" "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/ggml-MIT.txt"
+# Vendored RAW decoders compiled into the engine (vendor/README.md).
+cp vendor/rawler/LICENSE "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/rawler-LICENSE.txt"
+cp vendor/libraw/LICENSE.LGPL "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/LibRaw-LICENSE.LGPL.txt"
+cp vendor/libraw/LICENSE.CDDL "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/LibRaw-LICENSE.CDDL.txt"
+cp vendor/libraw/COPYRIGHT "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/LibRaw-COPYRIGHT.txt"
 # Referent is free to download but carries no redistribution grant. Bundle a
 # copy only into a local package when the user has installed their LUT; never
 # add it to source archives or the public repository.
@@ -321,7 +326,7 @@ README
 # products and local files unrelated to reproducing the app.
 COPYFILE_DISABLE=1 tar --exclude='.DS_Store' --exclude='__pycache__' --exclude='.build' --exclude='.swiftpm' \
     -czf "$DIST_DIR/SOURCE.tar.gz" AGENTS.md .gitignore Cargo.toml Cargo.lock LICENSE README.md \
-    crates macos data assets scripts docs .github release
+    crates vendor macos data assets scripts docs .github release
 
 # Ad-hoc sign our own executables and the outer app. Do not recursively
 # overwrite Sparkle's supplied signatures. No Apple account is required.

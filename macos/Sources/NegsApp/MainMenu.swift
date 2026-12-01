@@ -11,6 +11,8 @@ import SwiftUI
     private let removeAppData: () -> Void
     private let recent = NSMenu(title: "Open Recent")
     private var settings: SettingsWindowController?
+    /// File › Open in Lightroom and Open in Lightroom Classic, hidden without them.
+    private var lightroomItems: [LightroomKind: NSMenuItem] = [:]
     private var removingAppData = false
 
     init(model: EditorModel, updates: UpdateController, removeAppData: @escaping () -> Void) {
@@ -80,7 +82,9 @@ import SwiftUI
         command(view, "Library", #selector(showLibrary), "l", [.command, .shift])
         command(view, "Find Photos…", #selector(findPhotos), "f")
         hidden(view, #selector(editPhotograph), "\r")
-        command(view, "Show Grid", #selector(showGrid), "g", [])
+        command(view, "Show Grid", #selector(toggleGrid), "g", [])
+        // The two selected, side by side (ticket 46); C again stops.
+        command(view, "Compare", #selector(toggleCompare), "c", [])
         // Esc shows the grid too: `EditorWindowController.escapeToGrid`.
         command(view, "Larger Thumbnails", #selector(largerThumbnails), "+")
         hidden(view, #selector(largerThumbnails), "=", .command)
@@ -97,13 +101,31 @@ import SwiftUI
         view.addItem(.separator())
         command(view, "Fit Photograph", #selector(fitPhotograph), "0")
         command(view, "Actual Size", #selector(actualSize), "1")
-        // Rotate lives in cropping (§4.10); from here it starts cropping.
+        // Rotate and flip live in cropping (§4.10); from here they start cropping.
         command(view, "Rotate Clockwise", #selector(rotate), "r")
         command(view, "Rotate Counterclockwise", #selector(rotateLeft), "r", [.command, .option])
+        command(view, "Flip Horizontal", #selector(flip), "")
         command(view, "Crop", #selector(crop), "k")
         view.addItem(.separator())
         // ⇧⌘R is Photo › Reset Edits.
         command(view, "Reset All Adjustments", #selector(resetAdjustments), "")
+        view.addItem(.separator())
+        // The same themes as Settings › Look, the chosen one ticked.
+        let theme = NSMenu(title: "Theme")
+        view.addItem(withTitle: "Theme", action: nil, keyEquivalent: "").submenu = theme
+        for appTheme in AppTheme.allCases {
+            let item = theme.addItem(withTitle: appTheme.title, action: #selector(chooseTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = appTheme.rawValue
+        }
+        // And the sheets of Settings › Look › Viewer.
+        let sheet = NSMenu(title: "Viewer Sheet")
+        view.addItem(withTitle: "Viewer Sheet", action: nil, keyEquivalent: "").submenu = sheet
+        for viewerSheet in ViewerSheet.allCases {
+            let item = sheet.addItem(withTitle: viewerSheet.title, action: #selector(chooseSheet(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = viewerSheet.rawValue
+        }
         view.addItem(.separator())
 
         // Plain keys, as in Lightroom and Capture One. Disabled while text is
@@ -201,6 +223,28 @@ import SwiftUI
     }
 
     @objc private func showRecent() {}
+
+    @objc private func toggleGrid() {
+        model.showLibrary()
+    }
+
+    @objc private func toggleCompare() {
+        model.toggleCompare()
+    }
+
+    @objc private func flip() {
+        model.flip()
+    }
+
+    @objc private func chooseTheme(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let theme = AppTheme(rawValue: raw) else { return }
+        ThemeStore.shared.choose(theme)
+    }
+
+    @objc private func chooseSheet(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, ViewerSheet(rawValue: raw) != nil else { return }
+        UserDefaults.standard.set(raw, forKey: ViewerSheet.key)
+    }
     @objc private func openRecent(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL {
             model.open(url)

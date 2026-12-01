@@ -216,6 +216,24 @@ pub(crate) fn scan_normalization_and_white(illuminant: &[f64], n_wl: usize) -> (
     (normalization, colorspace::xy_to_xyz_f64(vx, vy))
 }
 
+/// The scanner's colour noise reduction for a `width` × `height` scan, its
+/// radius taken from µm on the film. `None` when it's off. The CPU scan and
+/// the GPU chains both use it.
+pub fn chroma_denoise_params(
+    params: &RuntimeParams,
+    width: u32,
+    height: u32,
+) -> Option<spektrafilm_gpu::chroma_denoise::ChromaDenoiseParams> {
+    let scanner = &params.scanner;
+    let pix_um = crate::stages::filming::pixel_size_um(params.camera.film_format_mm, width, height);
+    let luma = RgbColourspace::output(&params.io.output_color_space).rgb_to_xyz[1].map(|v| v as f32);
+    spektrafilm_gpu::chroma_denoise::ChromaDenoiseParams::new(
+        scanner.chroma_noise_reduction,
+        scanner.chroma_noise_radius_um / pix_um,
+        luma,
+    )
+}
+
 pub fn scan(
     density_cmy: ImageBuf,
     profile: &Profile,
@@ -223,6 +241,18 @@ pub fn scan(
     backend: &dyn ComputeBackend,
     color_ref: &crate::color_reference::ColorReference,
     gamut: &crate::gamut_compression::OutputGamutCompress,
+) -> ImageBuf {
+    scan_tiled(density_cmy, profile, params, backend, color_ref, gamut, None)
+}
+
+pub(crate) fn scan_tiled(
+    density_cmy: ImageBuf,
+    profile: &Profile,
+    params: &RuntimeParams,
+    backend: &dyn ComputeBackend,
+    color_ref: &crate::color_reference::ColorReference,
+    gamut: &crate::gamut_compression::OutputGamutCompress,
+    tile: Option<(u32, u32, u32, u32)>,
 ) -> ImageBuf {
     // Python parity — channel_density / base_density are f64 in the JSON profile.
     let channel_density: Vec<[f64; 3]> = profile
@@ -360,14 +390,26 @@ pub fn scan(
                     + base_xyz_to_rgb[2][2] * xyz_adapt[2],
             ),
         ];
-        let glare_amount = spektrafilm_model::glare::compute_random_glare_amount(
-            rgb.width,
-            rgb.height,
-            glare.percent,
-            glare.roughness,
-            glare.blur,
-            42, // fixed seed for reproducible parity tests; Python uses np.random which differs
-        );
+        let glare_amount = if let Some((fw, _, ox, oy)) = tile {
+            spektrafilm_model::glare::compute_random_glare_amount_tiled(
+                rgb.width,
+                rgb.height,
+                glare.percent,
+                glare.roughness,
+                glare.blur,
+                42,
+                (ox, oy, fw),
+            )
+        } else {
+            spektrafilm_model::glare::compute_random_glare_amount(
+                rgb.width,
+                rgb.height,
+                glare.percent,
+                glare.roughness,
+                glare.blur,
+                42, // fixed seed for reproducible parity tests; Python uses np.random which differs
+            )
+        };
         spektrafilm_model::glare::add_glare_with_amount(&mut rgb, &glare_amount, glare_rgb_offset);
     }
 
@@ -385,6 +427,12 @@ pub fn scan(
     // Lens blur
     if params.scanner.lens_blur > 0.0 {
         rgb = backend.gaussian_blur_owned(rgb, params.scanner.lens_blur);
+    }
+
+    // Colour noise reduction: the scanner software's, before it sharpens.
+    let (phys_w, phys_h) = tile.map_or((rgb.width, rgb.height), |(fw, fh, _, _)| (fw, fh));
+    if let Some(chroma) = chroma_denoise_params(params, phys_w, phys_h) {
+        spektrafilm_gpu::chroma_denoise::apply(&mut rgb, &chroma);
     }
 
     // Unsharp mask

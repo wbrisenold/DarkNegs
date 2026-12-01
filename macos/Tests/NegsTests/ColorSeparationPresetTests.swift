@@ -24,6 +24,16 @@ import XCTest
         XCTAssertEqual(model.value("post.color_separation.neutral_protection"), .number(25))
     }
 
+    func testSelectingMonochromaticPresetActivatesTheGradeWhenStrengthIsZero() {
+        let model = EditorModel(sidecars: nil)
+        defer { model.shutdown() }
+        model.set("post.color_separation.strength", .number(0))
+
+        model.applyColorSeparationPreset(.monochromatic)
+
+        XCTAssertEqual(model.value("post.color_separation.strength"), .number(72))
+    }
+
     func testSelectingTonePresetActivatesTheGradeWhenStrengthIsZero() {
         let model = EditorModel(sidecars: nil)
         defer { model.shutdown() }

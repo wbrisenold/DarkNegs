@@ -42,7 +42,7 @@ final class EditorFrameView: NSView {
         self.content = content
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.NS.bg.cgColor
+        Theme.follow(self) { [weak self] in self?.layer?.backgroundColor = Theme.NS.bg.cgColor }
     }
 
     @available(*, unavailable)

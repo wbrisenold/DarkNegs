@@ -13,6 +13,8 @@ use crate::RawWhiteBalance;
 
 mod dng;
 pub use dng::is_dng;
+#[cfg(not(target_arch = "wasm32"))]
+pub use dng::is_dng_file;
 
 #[cfg(all(target_os = "macos", feature = "apple-raw"))]
 mod apple;
@@ -28,6 +30,11 @@ pub enum RawDecoderPreference {
     Apple9,
     Apple8,
     Rawler,
+    /// LibRaw unpacks the sensor even where rawler could, with rawler's
+    /// metadata where it reads it: for comparisons.
+    LibRaw,
+    /// LibRaw's sensor and metadata, for comparisons.
+    LibRawOnly,
 }
 
 impl FromStr for RawDecoderPreference {
@@ -132,7 +139,7 @@ impl RawDecoder for RawlerDecoder {
             as_shot_white_balance: raw.as_shot_white_balance,
             reduced_from: None,
             lens_correction_supported: raw.lens.is_some(),
-            decoder_version: None,
+            decoder_version: raw.libraw,
         })
     }
 }
@@ -153,7 +160,12 @@ impl DecodedRaw {
             image: raw.image,
             as_shot_white_balance: raw.as_shot_white_balance,
             reduced_from: raw.reduced_from,
-            decoder: decoder.name(),
+            // rawler hands files it can't decode to LibRaw.
+            decoder: match &raw.decoder_version {
+                #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
+                Some(v) if decoder.name() == "rawler" && v.starts_with(crate::libraw::VERSION_PREFIX) => crate::libraw::NAME,
+                _ => decoder.name(),
+            },
             lens_correction_supported: raw.lens_correction_supported,
             decoder_version: raw.decoder_version,
         }
@@ -247,6 +259,23 @@ pub fn decode_raw(
         RawDecoderPreference::Apple | RawDecoderPreference::Apple9 | RawDecoderPreference::Apple8
     ) {
         bail!("Apple RAW decoding requires macOS and the apple-raw Cargo feature");
+    }
+    if matches!(preference, RawDecoderPreference::LibRaw | RawDecoderPreference::LibRawOnly) {
+        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
+        {
+            let unpacker = if preference == RawDecoderPreference::LibRaw { crate::Unpacker::LibRaw } else { crate::Unpacker::LibRawOnly };
+            let raw = crate::load_raw_rawler_with(path, options.apply_orientation, options.white_balance, options.lens_correction, unpacker)?;
+            let raw = RawImage {
+                image: raw.image,
+                as_shot_white_balance: raw.as_shot_white_balance,
+                reduced_from: None,
+                lens_correction_supported: false,
+                decoder_version: raw.libraw,
+            };
+            return Ok(DecodedRaw::new(raw, &RawlerDecoder));
+        }
+        #[cfg(not(all(feature = "libraw", not(target_arch = "wasm32"))))]
+        bail!("LibRaw decoding requires the libraw Cargo feature");
     }
     RawlerDecoder
         .decode(path, options)

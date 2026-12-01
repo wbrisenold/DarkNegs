@@ -102,7 +102,7 @@ final class RenderedPreviewCache: @unchecked Sendable {
               header.photoSize.width.isFinite, header.photoSize.height.isFinite,
               header.photoSize.width > 0, header.photoSize.height > 0,
               [header.sourceSize, header.workingSize]
-                  .allSatisfy({ $0.width.isFinite && $0.height.isFinite && $0.width >= 1 && $0.height >= 1 }) else { return nil }
+              .allSatisfy({ $0.width.isFinite && $0.height.isFinite && $0.width >= 1 && $0.height >= 1 }) else { return nil }
         let pixels = Data(data[(newline + 1)...])
         guard pixels.count == header.width * header.height * 4, Self.digest(pixels) == header.checksum,
               let surface = try? EditorModel.previewSurface(pixels, width: header.width, height: header.height, bgra: true,
@@ -175,7 +175,7 @@ final class RenderedPreviewCache: @unchecked Sendable {
 final class LaunchFrame: @unchecked Sendable {
     struct Loaded: @unchecked Sendable {
         var frame: RenderedPreviewCache.Frame
-        /// Both scopes, counted for this crop and rotation as the frame was read.
+        /// Both scopes, counted for this crop, rotation and flip as the frame was read.
         var scopes: ImageScopes
         var scopesCrop: CropSettings
         var scopesRotation: Int

@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-source_branch="studio-port-upstream-sync"
+source_branch="main"
 python3 scripts/ensure_canonical_checkout.py
 branch="$(git branch --show-current)"
 [[ "$branch" == "$source_branch" ]] || {
@@ -23,12 +23,28 @@ if pgrep -f '[s]wift build --package-path macos' >/dev/null \
     exit 3
 fi
 
+# A cold Intel app build needs at least 6 GiB free. Override only after checking
+# the build's actual space needs on this machine.
+min_free_gib="${NEGS_MIN_BUILD_FREE_GIB:-6}"
+if [[ ! "$min_free_gib" =~ ^[0-9]+$ ]]; then
+    echo "Build refused: NEGS_MIN_BUILD_FREE_GIB must be a whole number of GiB." >&2
+    exit 2
+fi
+available_kib="$(df -Pk "$repo_root" | awk 'END {print $4}')"
+required_kib=$((min_free_gib * 1024 * 1024))
+if ((available_kib < required_kib)); then
+    available_mib=$((available_kib / 1024))
+    echo "Build refused: ${available_mib} MiB free; needs at least ${min_free_gib} GiB." >&2
+    echo "Free disk space or set NEGS_MIN_BUILD_FREE_GIB to a lower value after confirming capacity." >&2
+    exit 3
+fi
+
 arch="x86_64"
 triple="x86_64-apple-macosx14.0"
 scratch="$repo_root/target/macos-app/swift-$triple"
 build_bin="$scratch/x86_64-apple-macosx/debug/NegsApp"
 rust_target="x86_64-apple-darwin"
-native_helper="$repo_root/target/macos-app/$rust_target/release/spektrafilm-native"
+native_helper="$repo_root/target/macos-app/$rust_target/intel-debug/spektrafilm-native"
 canonical_app="$repo_root/dist/negs-macos/Negs.app"
 dist_root="$repo_root/dist"
 running_app="$canonical_app"
@@ -39,7 +55,7 @@ mkdir -p "$(dirname "$canonical_app")" "$repo_root/target/macos-app"
 }
 
 echo "Building local $source_branch source $source_revision for Intel (dirty=$source_tree_dirty)..."
-cargo build --locked --release -p spektrafilm-native --target "$rust_target" --target-dir "$repo_root/target/macos-app"
+cargo build --locked --profile intel-debug -p spektrafilm-native --target "$rust_target" --target-dir "$repo_root/target/macos-app"
 [[ -x "$native_helper" ]] || { echo "Rust build did not produce $native_helper" >&2; exit 2; }
 helper_architectures="$(lipo -archs "$native_helper")"
 [[ " $helper_architectures " == *" $arch "* ]] || {

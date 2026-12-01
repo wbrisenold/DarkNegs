@@ -214,7 +214,10 @@
   .tip { position: fixed; inset: auto; margin: 0; max-width: min(280px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line);
     border-radius: 8px; background: #2b2b2b; color: var(--fg); font-size: 12px; line-height: 1.45; box-shadow: 0 6px 24px rgb(0 0 0 / .45); }
   .ctl.changed .head .label, .ctl.changed > label > span { color: var(--fg); }
-  .ctl.choice select { width: auto; max-width: 60%; padding: 3px 6px; }
+  /* A dropdown too wide to share its row (Athanor 2026 (Beta 2)) wraps
+     onto its own, right-aligned, instead of widening the sidebar. */
+  .ctl.choice > label { flex-wrap: wrap; row-gap: 4px; }
+  .ctl.choice select { width: auto; max-width: 100%; margin-left: auto; padding: 3px 6px; }
   .ctl.action { display: flex; justify-content: flex-end; }
   .ctl.off { opacity: .45; }
   .ctl.color input { width: 44px; height: 24px; padding: 0 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); cursor: pointer; }
@@ -228,6 +231,20 @@
   .style:disabled { cursor: default; }
   .style:disabled .swatch { opacity: .35; }
   .styles .note { margin: 6px 0 0; }
+  /* The camera's colour filter (macOS ColorFilterPicker): glass discs. */
+  .discs { display: flex; justify-content: space-between; gap: 2px; margin: 2px -4px 8px; }
+  .filter { display: grid; justify-items: center; gap: 5px; min-width: 34px; padding: 4px 2px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+  .filter .disc { position: relative; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgb(0 0 0 / .35), 0 0 0 2px transparent;
+    background: radial-gradient(circle at 34% 30%, rgb(255 255 255 / .5), rgb(255 255 255 / 0) 46%), var(--glass); }
+  .filter.none .disc { background: linear-gradient(135deg, transparent 47%, var(--muted) 47% 53%, transparent 53%), var(--field); }
+  .filter:hover { color: var(--fg); }
+  .filter[aria-checked=true] { color: var(--accent); font-weight: 600; }
+  .filter[aria-checked=true] .disc { box-shadow: inset 0 0 0 1.5px rgb(0 0 0 / .35), 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+  .filter-title { display: flex; align-items: baseline; gap: 7px; }
+  .filter-name { font-weight: 600; }
+  .filter-glass { color: var(--muted); font-style: italic; font-size: 12px; }
+  .ctl.filters .hint { margin: 3px 0 0; }
+  .hint.warning { color: var(--danger); }
   .value { font-variant-numeric: tabular-nums; font-size: 12px; min-width: 40px; text-align: right; padding: 1px 2px; border: 0; border-radius: 4px; background: none; cursor: text; }
   .value:hover:not(:disabled) { background: var(--field); }
   .value-field { width: 64px; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; background: var(--field); outline: none; }
@@ -337,7 +354,6 @@
     .switch { width: 44px; height: 26px; border-radius: 13px; }
     .switch::after { width: 22px; height: 22px; }
     .switch:checked::after { transform: translateX(18px); }
-    .ctl.choice select { max-width: 65%; }
     .style { min-height: 64px; font-size: 13px; }
     .ctl.color input { width: 56px; height: 34px; }
     .link, .dismiss { min-height: 32px; }
@@ -527,9 +543,17 @@
       <label class="row" for="previews">Film and paper previews <input type="checkbox" class="switch" id="previews" aria-describedby="previews-hint"></label>
       <p class="hint" id="previews-hint">Show each film and paper on your photograph. They use about 100 MB, and turn off if Negs runs out of memory.</p>
     </div>
+    <div class="setting" id="full-export-setting">
+      <label class="row" for="full-export">Full-resolution export <input type="checkbox" class="switch" id="full-export" aria-describedby="full-export-hint"></label>
+      <p class="hint" id="full-export-hint">Export every pixel of the photograph. Slower and uses more memory on phones; turns off if Negs runs out of memory.</p>
+    </div>
     <div class="setting">
       <label class="row" for="fotufilm-films">Fotufilm films <select id="fotufilm-films" aria-describedby="fotufilm-films-hint"><option value="all">All</option><option value="datasheets">From datasheets</option><option value="off">None</option></select></label>
       <p class="hint" id="fotufilm-films-hint">Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it.</p>
+    </div>
+    <div class="setting">
+      <label class="row" for="negs-built-films">Show Negs-built films <input type="checkbox" class="switch" id="negs-built-films" aria-describedby="negs-built-films-hint"></label>
+      <p class="hint" id="negs-built-films-hint">Films Negs prepared itself from manufacturers’ datasheets, still being checked: the Eterna cine films; Pro 160S, 160C and 800Z, Superia 1600, True Definition 400 and Reala Ace; Kodak Portra 400NC, 400VC and EXR 100T; Agfa Portrait XPS 160 and Konica Minolta Professional 160; the Velvia 100F, Provia 400F and 400X, Sensia and 64T slides; and the Eterna-CP and Agfa Print CP30 print films. Photos already using one keep it.</p>
     </div>
     <div class="setting">
       <label class="row" for="match-new-raws">Match new RAWs to camera brightness <input type="checkbox" class="switch" id="match-new-raws" aria-describedby="match-new-raws-hint"></label>

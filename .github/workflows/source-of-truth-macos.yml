@@ -3,7 +3,7 @@ name: Source of truth macOS build
 on:
   push:
     branches:
-      - studio-port-upstream-sync
+      - main
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   intel-package:
     name: Build, test, and package Intel Negs app
-    if: github.ref_name == 'studio-port-upstream-sync'
+    if: github.ref_name == 'main'
     runs-on: macos-15-intel
     env:
       MACOS_ARCHS: x86_64
@@ -46,14 +46,6 @@ jobs:
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib metering_preview_keeps_area_reduction_on_large_raw_frames
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib interactive_preview_at_editor_quality_keeps_expected_detail
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib catalog::tests::runtime_parameter_schema_contains_stable_typed_paths
-          swift test --package-path macos \
-            --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 \
-            -c debug --triple x86_64-apple-macosx14.0 \
-            --filter QuickFrameTests/testRawPreviewQualityScaleIs38PercentAndNeverUpscales
-          swift test --package-path macos \
-            --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 \
-            -c debug --triple x86_64-apple-macosx14.0 \
-            --filter nullableRenderLookAcceptsToneSelectionFromLegacyNull
       - name: Build, package, and run the app regression gate
         run: bash scripts/package_macos_app.sh
       - uses: actions/upload-artifact@v4

@@ -90,11 +90,12 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     }
 
     enum Flag: String, Codable, CaseIterable, Sendable { case pick, unflagged, reject }
+    enum Edits: String, Codable, Sendable { case any, edited, unedited }
 
     var rating: Rating = .any
     /// The flags shown; empty shows every one.
     var flags: Set<Flag> = []
-    var editedOnly = false
+    var edits: Edits = .any
 
     var active: Bool {
         self != FolderLibraryFilter()
@@ -116,7 +117,11 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
                 return false
             }
         }
-        return !editedOnly || summary.edited
+        switch edits {
+        case .any: return true
+        case .edited: return summary.edited
+        case .unedited: return !summary.edited
+        }
     }
 
     static let defaultsKey = "libraryFilter"
@@ -144,6 +149,9 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     private(set) var files: [PhotoFile] = []
     /// Each photograph's duplicates, by variant id, in the sidecar's order.
     private(set) var duplicates: [URL: [String]] = [:]
+    /// Each RAW's camera JPEG (or HEIF) of the same name, which goes with
+    /// it rather than being a photograph of its own. Empty when pairing is off.
+    private(set) var companions: [URL: URL] = [:]
     private(set) var loading = false
     private(set) var failed = false
     /// Every sidecar of the listing has been read.
@@ -159,6 +167,16 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         didSet {
             if filter != oldValue {
                 filter.save(defaults); filterChanged?()
+            }
+        }
+    }
+
+    /// A RAW's camera JPEG goes with it (Settings › Photographs › Show
+    /// camera JPEGs separately, off). Changing it lists the folder again.
+    var pairsCameraPictures: Bool {
+        didSet {
+            if pairsCameraPictures != oldValue {
+                refreshNow()
             }
         }
     }
@@ -192,11 +210,14 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     /// Photographs being deleted: never listed, even while their files are
     /// still on their way to the Trash.
     @ObservationIgnored private var hidden: Set<URL> = []
+    /// The camera JPEGs hidden with them, by photograph.
+    @ObservationIgnored private var hiddenCompanions: [URL: URL] = [:]
 
     init(store: SidecarStore? = nil, defaults: UserDefaults = .standard) {
         self.store = store
         self.defaults = defaults
         filter = FolderLibraryFilter.load(defaults)
+        pairsCameraPictures = PhotoFolder.pairsCameraPictures
     }
 
     func summary(for photo: URL) -> LibrarySummary {
@@ -284,10 +305,16 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         }
     }
 
-    /// Stops listing `photos`, with their duplicates, before their files go.
+    /// Stops listing `photos`, with their duplicates and camera JPEGs,
+    /// before their files go.
     func remove(_ photos: [URL]) {
         guard !photos.isEmpty else { return }
         hidden.formUnion(photos)
+        for photo in photos {
+            if let companion = companions[photo] {
+                hiddenCompanions[photo] = companion; hidden.insert(companion)
+            }
+        }
         let gone = Set(photos)
         files.removeAll { gone.contains($0.url) }
         for photo in photos {
@@ -302,13 +329,19 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
     /// or come back.
     func unhide(_ photos: [URL]) {
         hidden.subtract(photos)
+        for photo in photos {
+            if let companion = hiddenCompanions.removeValue(forKey: photo) {
+                hidden.remove(companion)
+            }
+        }
         refreshNow()
     }
 
     /// The photographs the strip and grid show: those the filter lets
-    /// through, and always `current`, so a filter chosen while it's open
-    /// never hides it. A rating or flag that leaves it out moves on to the
-    /// next instead (`EditorModel.changeLibrary`).
+    /// through, and always `current`, so the open photograph never vanishes
+    /// under the edit view. In the grid a filter or a rating that leaves the
+    /// current one out moves on instead (`EditorModel.filterChanged`,
+    /// `EditorModel.moveOn`).
     func shown(current: URL?) -> [PhotoFile] {
         let items = items
         guard filter.active else { return items }
@@ -340,7 +373,7 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         if self.directory != directory {
             self.directory = directory
             files = []; sidecarFiles = [:]; summariesLoaded = false; failed = false
-            duplicates = [:]
+            duplicates = [:]; companions = [:]
             // The open photograph's summary stays.
             summaries = summaries.filter { $0.key.photoFile.deletingLastPathComponent().path == directory.path }
             looks = looks.filter { $0.key.photoFile.deletingLastPathComponent().path == directory.path }
@@ -375,7 +408,7 @@ struct FolderLibraryFilter: Codable, Equatable, Sendable {
         let scan = Task.detached(priority: .utility) {
             try (PhotoFolder.listing(in: directory), !FolderPhotoLibrary.canWrite(in: directory))
         }
-        let listing: (photos: [PhotoFile], sidecars: [String: PhotoFile]), readOnly: Bool
+        let listing: PhotoFolder.Listing, readOnly: Bool
         do {
             (listing, readOnly) = try await withTaskCancellationHandler { try await scan.value } onCancel: { scan.cancel() }
             try Task.checkCancellation()

@@ -44,6 +44,8 @@ struct BatchOptions: Codable, Equatable, Sendable {
     var custom = "{name}_{film}"
     var existing = BatchExisting.number
     var lowMemory = false
+    /// Handed to Lightroom when the batch ends (ticket 48).
+    var lightroom: LightroomKind?
 
     var outputFormat: OutputFormat {
         OutputFormat(rawValue: format) ?? .jpeg
@@ -616,7 +618,7 @@ struct BatchProgressView: View {
         .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
         .frame(width: Self.width, alignment: .leading)
         .background(Theme.panel)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, Theme.colorScheme)
     }
 }
 

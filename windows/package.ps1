@@ -3,6 +3,9 @@ param(
     [string]$AppcastUrl,
     [string]$EdPublicKey,
     [string]$Iscc,
+    # The architecture of the executables: the build machine's unless given.
+    [ValidateSet('x64', 'arm64')]
+    [string]$Arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }),
     # CI builds the engine and app in parallel jobs and places them first.
     [switch]$Prebuilt
 )
@@ -42,6 +45,15 @@ foreach ($name in @('spektrafilm-native.exe', 'spektrafilm.exe', 'spektrafilm-f6
 }
 Copy-Item -LiteralPath data -Destination $stage -Recurse
 Copy-Item -LiteralPath LICENSE -Destination $stage
+# The fonts built into the executables, under the SIL Open Font License 1.1:
+# Newsreader (the interface) and Barlow Condensed (film borders).
+Copy-Item -LiteralPath macos/Fonts/OFL-Newsreader.txt -Destination $stage
+Copy-Item -LiteralPath crates/spektrafilm-io/fonts/OFL-BarlowCondensed.txt -Destination $stage
+# The vendored RAW decoders compiled into the engine (vendor/README.md).
+foreach ($pair in @(@('vendor/rawler/LICENSE', 'rawler-LICENSE.txt'), @('vendor/libraw/LICENSE.LGPL', 'LibRaw-LICENSE.LGPL.txt'),
+                    @('vendor/libraw/LICENSE.CDDL', 'LibRaw-LICENSE.CDDL.txt'), @('vendor/libraw/COPYRIGHT', 'LibRaw-COPYRIGHT.txt'))) {
+    Copy-Item -LiteralPath $pair[0] -Destination (Join-Path $stage $pair[1])
+}
 if ($WinSparkleDll) {
     Copy-Item -LiteralPath $WinSparkleDll -Destination (Join-Path $stage 'WinSparkle.dll')
     $license = Join-Path (Split-Path $WinSparkleDll -Parent) 'COPYING'
@@ -55,8 +67,8 @@ $output = Join-Path $root 'target/windows-dist'
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $output 'Negs-portable.zip') -Force
 if ($Iscc) {
-    & $Iscc "/DStageDir=$stage" "/DOutputDir=$output" (Join-Path $PSScriptRoot 'installer.iss')
+    & $Iscc "/DStageDir=$stage" "/DOutputDir=$output" "/DArch=$Arch" (Join-Path $PSScriptRoot 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 }
-Write-Output "Package: $output"
+Write-Output "Package ($Arch): $output"
 Write-Output "Staging: $stage"

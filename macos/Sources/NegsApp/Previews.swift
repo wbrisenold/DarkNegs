@@ -16,10 +16,18 @@ enum PreviewRules {
 
     /// The edit with `id` chosen, exactly as choosing it from the menu makes
     /// it. A film brings its own grain/DIR/halation presets, sets scanning for
-    /// slides, and brings its own paper unless `keepPaper` (Settings › Keep
-    /// paper when changing film); a paper keeps the film.
-    static func choosing(_ id: String, paper: Bool, keepPaper: Bool, in state: EditState, stocks: [Stock]) -> EditState {
+    /// slides, and brings its own paper unless `keepPaper` (the lock before
+    /// "printed on"); a paper keeps the film.
+    /// `negative`: the film a negative is read as (the read-as tray), so the
+    /// photograph stays a negative, on its paper; any other film choice
+    /// prints it as a photograph.
+    static func choosing(_ id: String, paper: Bool, keepPaper: Bool, in state: EditState, stocks: [Stock],
+                         negative: Bool = false) -> EditState
+    {
         var next = state
+        if !paper, !negative, state.params["workflow.route"].string == NegativeScan.route {
+            next = NegativeScan.leaving(next)
+        }
         if paper {
             next.paper = id; next.params["print_render.development_time"] = .null
             return next
@@ -37,7 +45,8 @@ enum PreviewRules {
     /// Scanning for slides, and the film's own paper unless `paper` is false.
     static func pairFilm(in state: inout EditState, stocks: [Stock], paper: Bool = true) {
         guard let film = stocks.first(where: { !$0.paper && $0.id == state.film }) else { return }
-        state.params["io.scan_film"] = .bool(film.positive)
+        // A negative is read and printed, never scanned as film.
+        state.params["io.scan_film"] = .bool(film.positive && state.params["workflow.route"].string != NegativeScan.route)
         if paper, stocks.contains(where: { $0.paper && $0.id == film.target }), state.paper != film.target {
             state.paper = film.target; state.params["print_render.development_time"] = .null
         }
@@ -64,9 +73,19 @@ enum PreviewRules {
         return command
     }
 
+    /// A negative tile's Auto print, metered in `bounds` (nil: the frame
+    /// less a border).
+    private static func autoNegative(_ bounds: JSONValue?) -> JSONValue {
+        .object(bounds.map { ["bounds": $0] } ?? [:])
+    }
+
     /// The helper request for a preset's tile, without its scratch file: the
-    /// helper applies the preset over `state` as `preset_import` does.
-    static func presetCommand(text: String, state: EditState, source: URL, generation: Int) -> [String: JSONValue] {
+    /// helper applies the preset over `state` as `preset_import` does. On a
+    /// negative, a preset with another paper prints it as Auto does there,
+    /// metered in `negativeBounds`.
+    static func presetCommand(text: String, state: EditState, source: URL, generation: Int,
+                              negativeBounds _: JSONValue? = nil) -> [String: JSONValue]
+    {
         var command: [String: JSONValue] = [
             "command": .string("thumbnail"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
@@ -93,7 +112,11 @@ enum PreviewRules {
         }
         request["params"] = subset
         // The preset brings its own film and paper.
-        request["film"] = nil; request["paper"] = nil
+        let negative = params["workflow.route"].string == NegativeScan.route
+        if !negative {
+            request["film"] = nil
+        }
+        request["paper"] = nil
         return PreviewTile.Key(generation: generation, request: request)
     }
 
@@ -164,6 +187,11 @@ enum PreviewRules {
             return .current
         }
         return shown.generation == wanted.generation ? .dimmed : .placeholder
+    }
+
+    /// Keep an in-flight request only while it is still the next useful tile.
+    static func requestIsCurrent(active: PreviewTile.Key, wanted: PreviewTile.Key?, eligible: Bool) -> Bool {
+        eligible && wanted.map { $0 == active } == true
     }
 }
 

@@ -8,8 +8,13 @@ import SwiftUI
 enum Theme {
     // MARK: Colour, sRGB
 
+    /// The chosen theme's palette.
+    static var palette: Palette {
+        ThemeStore.shared.palette
+    }
+
     /// The colour tokens as 0xRRGGBB, for the contrast tests and the hex
-    /// lookups below.
+    /// lookups below. The chosen theme's.
     enum Hex {
         /// The sheet the photograph lies on (canvas, grid).
         static let bg: UInt32 = 0x1B1B1B
@@ -36,7 +41,8 @@ enum Theme {
     static let label = color(Hex.label), paper = color(Hex.paper), accent = color(Hex.accent)
     static let warn = color(Hex.warn), onAccent = color(Hex.onAccent), blank = color(Hex.blank)
 
-    /// The same tokens for AppKit and Core Animation.
+    /// The same tokens for AppKit and Core Animation. Colours set once on a
+    /// view or layer must be set again on `Theme.didChange`.
     enum NS {
         static let bg = nsColor(Hex.bg), panel = nsColor(Hex.panel), film = nsColor(Hex.film)
         static let card = nsColor(Hex.card), cardLine = nsColor(Hex.cardLine)
@@ -45,8 +51,65 @@ enum Theme {
         static let warn = nsColor(Hex.warn), onAccent = nsColor(Hex.onAccent), blank = nsColor(Hex.blank)
     }
 
+    /// The inks on the film (the strip, the tray, the leader). The same as
+    /// the theme's, except in Contact sheet, where the film stays black.
+    enum Film {
+        static var paper: Color {
+            palette.filmColors.paper
+        }
+
+        static var label: Color {
+            palette.filmColors.label
+        }
+
+        static var dim: Color {
+            palette.filmColors.dim
+        }
+
+        static var track: Color {
+            palette.filmColors.track
+        }
+
+        static var line: Color {
+            palette.filmColors.line
+        }
+
+        static var accent: Color {
+            palette.filmColors.accent
+        }
+
+        static var blank: Color {
+            palette.filmColors.blank
+        }
+
+        static var nsPaper: NSColor {
+            palette.filmNS.paper
+        }
+
+        static var nsDim: NSColor {
+            palette.filmNS.dim
+        }
+    }
+
+    /// The appearance for menus, pop-overs and panels AppKit draws itself.
+    static var appearance: NSAppearance? {
+        NSAppearance(named: palette.dark ? .darkAqua : .aqua)
+    }
+
+    /// The same for SwiftUI.
+    static var colorScheme: ColorScheme {
+        palette.dark ? .dark : .light
+    }
+
+    /// Posted on the main thread after the theme changes, for AppKit views
+    /// and layers that set their colours once.
+    static let didChange = Notification.Name("NegsThemeDidChange")
+
     /// Text selection: the pencil at 0.32, never system blue (§4.9).
-    static let selection = accent.opacity(0.32)
+    static var selection: Color {
+        accent.opacity(0.32)
+    }
+
     /// Outside the crop box the photograph darkens with this (§4.10).
     static let cropShade = Color(.sRGB, red: 8 / 255, green: 7 / 255, blue: 6 / 255, opacity: 0.6)
     /// Disabled controls fade to this opacity (§2.1: 0.35–0.38).
@@ -289,6 +352,8 @@ enum Theme {
     /// The pencil stroke's width: 2.1 pt, not scaled with the stroke.
     static let pencilWidth: CGFloat = 2.1
     /// The pencil's height under a word: drawn 5–6 pt tall under the baseline.
+    /// The highlighter's width (Light table): r28-light.html's 11 pt band, less its round ends.
+    static let highlighterWidth: CGFloat = 8.5
     static let pencilHeight: CGFloat = 6
 }
 
@@ -302,7 +367,13 @@ struct PencilStroke: Shape {
     }
 
     /// For `CAShapeLayer`s: the same path, stretched to `rect`.
-    static func cgPath(in rect: CGRect) -> CGPath {
+    static func cgPath(in rect: CGRect, plain: Bool = Theme.palette.plain) -> CGPath {
+        if plain {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: rect.minX + 1, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX - 1, y: rect.midY))
+            return path
+        }
         let sx = rect.width / 100, sy = rect.height / 6
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
@@ -317,10 +388,31 @@ struct PencilStroke: Shape {
 }
 
 extension Shape {
-    /// Strokes this shape as the pencil: 2.1 pt in `accent` (or the sheet's
-    /// pencil, on the canvas), round caps.
-    func pencil(_ color: Color = Theme.accent, width: CGFloat = Theme.pencilWidth) -> some View {
-        stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+    /// The mark under a word: the pencil, 2.1 pt in `accent` (the film's on
+    /// the strip and tray), round caps. With no colour given, on a theme with
+    /// a highlighter (Light table) it's a yellow swipe behind the lower half
+    /// of the word instead, lifted `lift` pt from where the pencil would be.
+    @ViewBuilder
+    func pencil(_ color: Color? = nil, onFilm: Bool = false, highlighter: Bool? = nil, lift: CGFloat = 5,
+                width: CGFloat = Theme.pencilWidth) -> some View
+    {
+        if color == nil, highlighter ?? Theme.palette.highlighter {
+            stroke(Theme.color(Palette.highlighterInk, opacity: Palette.highlighterOpacity),
+                   style: StrokeStyle(lineWidth: Theme.highlighterWidth, lineCap: .round, lineJoin: .round))
+                .offset(y: -lift)
+                .blendMode(.multiply)
+        } else {
+            stroke(
+                color ?? (onFilm ? Theme.Film.accent : Theme.accent),
+                style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+
+    /// A line struck through words (skipped, not printed): always a thin
+    /// pencil line, never the highlighter.
+    func strike(_ color: Color? = nil) -> some View {
+        stroke(color ?? Theme.accent, style: StrokeStyle(lineWidth: Theme.pencilWidth, lineCap: .round, lineJoin: .round))
     }
 }
 
@@ -349,9 +441,20 @@ struct PencilRing: Shape {
     }
 
     var radii: Radii = .box
+    /// A plain rounded rectangle, or an ellipse round a number, drawn
+    /// upright (Plain).
+    var plain = Theme.palette.plain
 
-    /// The rotation a ring is drawn at: −0.8° round thumbnails, −1° round tiles.
-    static let tilt = Angle.degrees(-0.8)
+    /// The rotation a ring is drawn at: −0.8° round thumbnails, −1° round
+    /// tiles; none in Plain.
+    static var tilt: Angle {
+        tilt(-0.8)
+    }
+
+    static func tilt(_ degrees: Double) -> Angle {
+        Theme.palette.plain ? .zero : .degrees(degrees)
+    }
+
     static let lineWidth: CGFloat = 2
     /// How far a ring sits outside the picture it rings.
     static let outset = CGSize(width: 7, height: 6)
@@ -360,7 +463,11 @@ struct PencilRing: Shape {
         Path(Self.cgPath(in: rect, radii: radii))
     }
 
-    static func cgPath(in rect: CGRect, radii: Radii = .box) -> CGPath {
+    static func cgPath(in rect: CGRect, radii: Radii = .box, plain: Bool = Theme.palette.plain) -> CGPath {
+        if plain {
+            let r = radii.relative ? min(rect.width, rect.height) / 2 : min(6, rect.width / 2, rect.height / 2)
+            return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        }
         let (w, h) = (rect.width, rect.height)
         var rx = [radii.horizontal.0, radii.horizontal.1, radii.horizontal.2, radii.horizontal.3]
         var ry = [radii.vertical.0, radii.vertical.1, radii.vertical.2, radii.vertical.3]

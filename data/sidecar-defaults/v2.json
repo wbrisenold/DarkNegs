@@ -290,6 +290,8 @@
     "scanner": {
       "black_correction": false,
       "black_level": 0.009999999776482582,
+      "chroma_noise_radius_um": 40.0,
+      "chroma_noise_reduction": 0.0,
       "lens_blur": 0.0,
       "unsharp_mask": [
         0.699999988079071,

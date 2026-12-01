@@ -100,7 +100,6 @@ final class InkSliderView: NSView, InkFocusTarget {
             transform: nil
         )
         focus.fillColor = nil
-        focus.strokeColor = Theme.NS.paper.cgColor
         focus.lineWidth = Theme.Size.focusLine
         focus.isHidden = true
         for sublayer in [track, tick, fill, knob, focus] {
@@ -108,7 +107,14 @@ final class InkSliderView: NSView, InkFocusTarget {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
-        restyle()
+        Theme.follow(self) { [weak self] in
+            guard let self else { return }
+            track.backgroundColor = Theme.NS.track.cgColor
+            tick.backgroundColor = Theme.NS.dim.cgColor
+            fill.backgroundColor = Theme.NS.accent.cgColor
+            focus.strokeColor = Theme.NS.paper.cgColor
+            restyle()
+        }
     }
 
     @available(*, unavailable)

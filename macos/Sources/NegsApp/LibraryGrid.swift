@@ -21,11 +21,10 @@ struct GridSheet: View {
                 SheetGrid(model: model)
                 SheetFoot(model: model)
             }
-            .background(Theme.film)
+            .background(Theme.palette.colors.grid)
             // Where the cells report their places (`SheetFlight`).
             .coordinateSpace(.named(ThumbnailPlaces.space))
-            .overlay(alignment: .topTrailing) { SheetHandle(model: model) }
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, Theme.colorScheme)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("All photographs")
         }
@@ -99,7 +98,7 @@ enum SheetWords {
         if !flags.isEmpty {
             parts.append(Part(lead: "", word: flags.joined(separator: " or ")))
         }
-        if filter.editedOnly {
+        if filter.edits == .edited {
             parts.append(Part(lead: "", word: "edited"))
         }
         return parts
@@ -146,7 +145,7 @@ private struct FilterWord: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help("Filter photographs by rating and flag")
+        .help("Filter photographs by rating, flag and edits")
         .accessibilityLabel("Filter: \(word)")
     }
 }
@@ -159,7 +158,7 @@ private struct ClearMark: View {
 }
 
 /// The filter menu, a native menu with today's items: Rating, Flags,
-/// Edited Only and Clear Filter (⌥⌘L).
+/// Edits and Clear Filter (⌥⌘L).
 @MainActor final class FilterMenu: NSObject {
     private let model: EditorModel
     init(model: EditorModel) {
@@ -176,7 +175,7 @@ private struct ClearMark: View {
     func popUp(below view: NSView?) {
         guard let view else { return }
         let menu = NSMenu(title: "Filter")
-        menu.appearance = NSAppearance(named: .darkAqua)
+        menu.appearance = Theme.appearance
         fill(menu)
         let y = view.isFlipped ? view.bounds.maxY + 6 : view.bounds.minY - 6
         menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX - 14, y: y), in: view)
@@ -206,7 +205,9 @@ private struct ClearMark: View {
             add(title, #selector(flag(_:)), on: filter.flags.contains(flag), tag: index)
         }
         menu.addItem(.separator())
-        add("Edited Only", #selector(edited), on: filter.editedOnly)
+        menu.addItem(.sectionHeader(title: "Edits"))
+        add("Edited", #selector(edits(_:)), on: filter.edits == .edited, tag: 1)
+        add("Unedited", #selector(edits(_:)), on: filter.edits == .unedited, tag: 2)
         menu.addItem(.separator())
         let clear = menu.addItem(withTitle: "Clear Filter", action: filter.active ? #selector(clear) : nil, keyEquivalent: "l")
         clear.keyEquivalentModifierMask = [.command, .option]; clear.target = self
@@ -225,8 +226,8 @@ private struct ClearMark: View {
         }
     }
 
-    @objc private func edited() {
-        model.library.filter.editedOnly.toggle()
+    @objc private func edits(_ item: NSMenuItem) {
+        model.library.filter.edits = item.tag == 1 ? .edited : .unedited
     }
 
     @objc private func clear() {
@@ -319,6 +320,7 @@ private struct SheetGridContent: View {
         let currentRow = currentIndex.flatMap(layout.row(of:))
         // Only the cells in or near view are built, each where the layout puts it.
         let top = scroller.watch.origin.y - Self.margin
+        let visibleRect = CGRect(x: 0, y: scroller.watch.origin.y, width: viewport.width, height: viewport.height)
         let cells = layout.indices(from: top, to: top + Self.margin * 2 + ScrollWatch.step + viewport.height)
             .map { (index: $0, file: shown[$0]) }
         return ScrollView(.vertical) {
@@ -338,21 +340,17 @@ private struct SheetGridContent: View {
                         }
                     }
                 ForEach(cells, id: \.file.url) { cell in
-                    self.cell(cell.file, frame: layout.frames[cell.index], size: size)
+                    self.cell(
+                        cell.file,
+                        frame: layout.frames[cell.index],
+                        size: size,
+                        deferDecode: !layout.frames[cell.index].intersects(visibleRect)
+                    )
                 }
-                // The boxes (a pick's cream one, selection's yellow one)
-                // reach past their pictures, over the 6 pt gaps and the
-                // thumbnails beside them, so they're drawn above every
-                // thumbnail, placed as the cells are. Not by raising the
-                // boxed cells: that would move them to the end for VoiceOver.
-                // All the cream boxes first, then all the yellow ones, so a
-                // selected photograph's box is over a neighbour's pick box.
-                ForEach(cells, id: \.file.url) { cell in
-                    box(cell.file, frame: layout.frames[cell.index], selection: false)
-                }
-                ForEach(cells, id: \.file.url) { cell in
-                    box(cell.file, frame: layout.frames[cell.index], selection: true)
-                }
+                // One immediate-mode overlay draws picks then selections,
+                // preserving cross-cell layering without two more SwiftUI
+                // views per visible cell.
+                boxLayers(cells, layout: layout)
                 if let band {
                     Rectangle()
                         .fill(Theme.paper.opacity(0.06))
@@ -394,14 +392,14 @@ private struct SheetGridContent: View {
         }
     }
 
-    private func cell(_ file: PhotoFile, frame: CGRect, size: PhotoThumbnails.Size) -> some View {
+    private func cell(_ file: PhotoFile, frame: CGRect, size: PhotoThumbnails.Size, deferDecode: Bool) -> some View {
         let selection = model.selection, library = model.library
         let url = file.url
         return SheetCell(file: file, size: frame.size, thumbnail: size,
                          waiting: model.sheetWaiting.contains(url),
                          selected: SheetLayout.drawnSelected(url, selection: selection),
-                         current: url == selection.current, summary: library.summary(for: url),
-                         readOnly: library.readOnly, edited: model.editedThumbnail(for: url))
+                         current: url == selection.current, deferDecode: deferDecode, summary: library.summary(for: url),
+                         readOnly: library.readOnly, cameraJPEG: library.companions[url], edited: model.editedThumbnail(for: url))
         { visible in
             model.thumbnailShown(file, visible)
         } loaded: { image in
@@ -421,22 +419,34 @@ private struct SheetGridContent: View {
         .offset(x: frame.minX, y: frame.minY)
     }
 
-    /// A cell's boxes, where its cell is, rising with it as the grid
-    /// opens: a pick's in cream, and selection's in yellow over it.
-    private func box(_ file: PhotoFile, frame: CGRect, selection layer: Bool) -> some View {
-        let url = file.url
-        let waiting = model.sheetWaiting.contains(url)
-        let picked = model.library.summary(for: url).flag == .pick, selected = SheetLayout.drawnSelected(url, selection: model.selection)
-        return ZStack {
-            if layer ? selected : picked {
-                BoxInk(name: file.name, picked: !layer, selected: layer)
+    /// Draws all boxes above the cells, with every pick under every selection.
+    private func boxLayers(_ cells: [(index: Int, file: PhotoFile)], layout: SheetLayout) -> some View {
+        let selection = model.selection
+        return Canvas { context, _ in
+            for cell in cells {
+                let file = cell.file
+                guard !model.sheetWaiting.contains(file.url), model.library.summary(for: file.url).flag == .pick else { continue }
+                Self.drawBox(file, frame: layout.frames[cell.index], picked: true, context: context)
+            }
+            for cell in cells {
+                let file = cell.file
+                guard !model.sheetWaiting.contains(file.url), SheetLayout.drawnSelected(file.url, selection: selection) else { continue }
+                Self.drawBox(file, frame: layout.frames[cell.index], picked: false, context: context)
             }
         }
-        .frame(width: frame.width, height: frame.height)
-        .opacity(waiting ? 0 : 1)
-        .offset(x: frame.minX, y: frame.minY + (waiting ? 14 : 0))
-        .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private static func drawBox(_ file: PhotoFile, frame: CGRect, picked: Bool, context: GraphicsContext) {
+        var drawing = context
+        drawing.addFilter(.shadow(color: .black.opacity(0.95), radius: 0.75))
+        drawing.addFilter(.shadow(color: .black.opacity(0.45), radius: 2))
+        let box = picked ? PickBox.grid(in: frame.size, name: file.name) : PickBox.selection(in: frame.size, name: file.name)
+        drawing.fill(
+            box.path(in: frame.size).offsetBy(dx: frame.minX, dy: frame.minY),
+            with: .color(picked ? Theme.paper : Theme.accent)
+        )
     }
 
     /// A pinch over the grid sizes its rows, as the foot's Size does, and
@@ -704,8 +714,10 @@ private struct SheetCell: View {
     let waiting: Bool
     let selected: Bool
     let current: Bool
+    let deferDecode: Bool
     let summary: LibrarySummary
     let readOnly: Bool
+    let cameraJPEG: URL?
     let edited: EditedThumbnail?
     /// On and off screen: what's shown is developed first.
     let shown: (Bool) -> Void
@@ -716,7 +728,12 @@ private struct SheetCell: View {
     @State private var image: CGImage?
     @State private var visible = false
 
-    private struct Load: Hashable { let file: PhotoFile; let size: PhotoThumbnails.Size; let edited: EditedThumbnail? }
+    private struct Load: Hashable {
+        let file: PhotoFile
+        let size: PhotoThumbnails.Size
+        let edited: EditedThumbnail?
+        let deferDecode: Bool
+    }
 
     var body: some View {
         ZStack {
@@ -729,7 +746,7 @@ private struct SheetCell: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .opacity(summary.flag == .reject ? PhotoMarks.rejectOpacity(inStrip: false, current: current) : 1)
-        .overlay { PhotoMarks(summary: summary, name: file.name) }
+        .overlay { PhotoMarks(summary: summary, name: file.name, cameraJPEG: cameraJPEG) }
         .modifier(PlaceReport(image: image, placed: placed))
         .opacity(waiting ? 0 : 1)
         .offset(y: waiting ? 14 : 0)
@@ -737,23 +754,30 @@ private struct SheetCell: View {
         // A click selects at once; the second of a double-click opens.
         .onTapGesture(count: 2, perform: open)
         .simultaneousGesture(TapGesture().onEnded(click))
-        .help(PhotoMarks.help(file.name, summary: summary, readOnly: readOnly))
+        .help(PhotoMarks.help(file.name, summary: summary, readOnly: readOnly, cameraJPEG: cameraJPEG))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PhotoMarks.accessibilityLabel(file.name, summary: summary))
+        .accessibilityLabel(PhotoMarks.accessibilityLabel(file.name, summary: summary, cameraJPEG: cameraJPEG))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { click() }
         .accessibilityAction(named: "Edit", open)
         .onAppear { visible = true; shown(true) }
         .onDisappear { visible = false; image = nil; shown(false) }
-        .task(id: visible ? Load(file: file, size: thumbnail, edited: edited) : nil) {
+        .task(id: visible ? Load(file: file, size: thumbnail, edited: edited, deferDecode: deferDecode) : nil) {
             guard visible else { return }
-            let file = file, thumbnail = thumbnail, edited = edited
-            let request = Task.detached(priority: .utility) {
-                await PhotoThumbnails.shared.image(for: file, size: thumbnail, look: edited?.look, edited: edited?.store)
+            // Cells are kept ahead of the viewport so scrolling stays smooth.
+            // Let short-lived overscan cells disappear before queuing their
+            // serial embedded-preview decode on the shared thumbnail actor.
+            if deferDecode {
+                do {
+                    try await Task.sleep(for: .milliseconds(75))
+                } catch {
+                    return
+                }
             }
-            let result = await withTaskCancellationHandler {
-                await request.value
-            } onCancel: { request.cancel() }
+            guard !Task.isCancelled else { return }
+            let result = await PhotoThumbnails.shared.image(
+                for: file, size: thumbnail, look: edited?.look, edited: edited?.store
+            )
             guard !Task.isCancelled else { return }
             // A new size keeps the last one shown until it arrives.
             if let result {
@@ -763,7 +787,7 @@ private struct SheetCell: View {
     }
 }
 
-// MARK: The foot and the handle
+// MARK: The foot
 
 /// "12 photographs · 1 selected" on the left, and the rows' Size on the right.
 private struct SheetFoot: View {
@@ -774,6 +798,11 @@ private struct SheetFoot: View {
             // A rating or flag note takes the count's place for a moment (§4.7).
             if let note = model.libraryNote {
                 NoteWords(note: note)
+            } else if let run = model.batch, run.running {
+                // A batch started here shows its progress here too.
+                BatchProgress(run: run)
+            } else if let words = model.lightroomWords {
+                Text(words).foregroundStyle(Theme.label)
             } else {
                 Text(SheetWords.count(shown: model.shownPhotos.count, total: model.library.items.count,
                                       selected: model.selection.selected.count, filtered: model.library.filter.active))
@@ -791,31 +820,5 @@ private struct SheetFoot: View {
         .foregroundStyle(Theme.dim)
         .padding(.horizontal, 18)
         .frame(height: Theme.Size.statusLine)
-    }
-}
-
-/// The grid's handle: just the arrow, pointing down, at the top right, 14 pt
-/// from the edge and 7 below the title bar. A click (or E, Return or Esc)
-/// folds the grid back to the photograph.
-private struct SheetHandle: View {
-    let model: EditorModel
-    @State private var hovered = false
-
-    var body: some View {
-        Button { model.editCurrent() } label: {
-            // A 7 pt chevron with 1.5 pt strokes, turned to point down.
-            LeaderArrow(down: true)
-                .stroke(Theme.dim, style: StrokeStyle(lineWidth: 1.5, lineCap: .square))
-                .frame(width: 9.9, height: 4.95)
-                .offset(x: 0.5, y: hovered ? -0.5 : -3.5)
-                .frame(width: 36, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { over in withAnimation(.easeOut(duration: 0.3)) { hovered = over } }
-        .padding(.trailing, 14)
-        .padding(.top, 7)
-        .help("Edit Photograph (E)")
-        .accessibilityLabel("Edit Photograph")
     }
 }

@@ -104,6 +104,9 @@ struct FocusBox: View {
 final class FocusAnchorView: NSView, InkFocusTarget {
     var activate: (() -> Void)?
     var delete: (() -> Void)?
+    /// One of a row of choices (the theme swatches): ← → step to the
+    /// anchor beside it in the row, never out of it.
+    var row = false
     var enabled = true
     var takesKeyboardFocus: Bool {
         enabled
@@ -116,7 +119,7 @@ final class FocusAnchorView: NSView, InkFocusTarget {
         wantsLayer = true
         layer?.masksToBounds = false
         box.fillColor = nil
-        box.strokeColor = Theme.NS.paper.cgColor
+        Theme.follow(self) { [weak self] in self?.box.strokeColor = Theme.NS.paper.cgColor }
         box.lineWidth = Theme.Size.focusLine
         box.isHidden = true
         box.actions = ["hidden": NSNull(), "path": NSNull()]
@@ -174,11 +177,22 @@ final class FocusAnchorView: NSView, InkFocusTarget {
         default: super.keyDown(with: event)
         }
     }
+
+    private func stepInRow(forward: Bool) {
+        guard let root = InkKeyLoop.root(of: self) else { return }
+        let all = InkKeyLoop.targets(in: root)
+        guard let index = all.firstIndex(where: { $0 === self }) else { return }
+        let next = index + (forward ? 1 : -1)
+        guard all.indices.contains(next), let neighbour = all[next] as? FocusAnchorView, neighbour.row,
+              abs(neighbour.convert(neighbour.bounds, to: nil).midY - convert(bounds, to: nil).midY) < 4 else { return }
+        window?.makeFirstResponder(neighbour)
+    }
 }
 
 private struct FocusAnchor: NSViewRepresentable {
     let activate: (() -> Void)?
     var delete: (() -> Void)?
+    var row = false
     func makeNSView(context _: Context) -> FocusAnchorView {
         FocusAnchorView()
     }
@@ -186,6 +200,7 @@ private struct FocusAnchor: NSViewRepresentable {
     func updateNSView(_ view: FocusAnchorView, context: Context) {
         view.activate = activate
         view.delete = delete
+        view.row = row
         view.enabled = context.environment.isEnabled
     }
 }
@@ -193,9 +208,9 @@ private struct FocusAnchor: NSViewRepresentable {
 extension View {
     /// Takes keyboard focus, shows the cream box only when the keyboard
     /// moved it there, and runs `activate` on Space or Return (and `delete`,
-    /// if given, on ⌫ or ⌦).
-    func inkFocus(activate: (() -> Void)? = nil, delete: (() -> Void)? = nil) -> some View {
-        background(FocusAnchor(activate: activate, delete: delete))
+    /// if given, on ⌫ or ⌦). In a `row` of choices, ← → move between them.
+    func inkFocus(activate: (() -> Void)? = nil, delete: (() -> Void)? = nil, row: Bool = false) -> some View {
+        background(FocusAnchor(activate: activate, delete: delete, row: row))
     }
 
     /// The pencil under a word, 5 pt tall, just under its baseline.
@@ -338,7 +353,7 @@ final class ClosureMenuItem: NSMenuItem {
 @MainActor func popUpChoiceMenu(_ items: [ChoiceItem], selected: String, under view: NSView?, choose: @escaping (String) -> Void) {
     guard let view else { return }
     let menu = NSMenu()
-    menu.appearance = NSAppearance(named: .darkAqua)
+    menu.appearance = Theme.appearance
     menu.autoenablesItems = false
     for item in items {
         switch item {
@@ -531,7 +546,7 @@ struct PencilButtonStyle: ButtonStyle {
                 .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
                 .padding(.bottom, 2)
-                .background(RoundedRectangle(cornerRadius: 3).fill(Theme.accent))
+                .background(RoundedRectangle(cornerRadius: 3).fill(Theme.palette.colors.fill))
                 .brightness(configuration.isPressed ? -0.12 : hovered ? 0.05 : 0)
                 .offset(y: configuration.isPressed ? 1 : 0)
                 .contentShape(Rectangle())
@@ -656,6 +671,9 @@ struct InkModule<Content: View>: View {
     /// "Hide N controls", once "N more" was clicked, and what folding them does.
     var fewer = 0
     var showFewer: () -> Void = {}
+    /// Whether switching the module off dims its controls and blocks them.
+    /// Color Filter keeps its discs live: a click on one switches it on.
+    var disablesContent = true
     @ViewBuilder let content: Content
     @State private var hovered = false
 

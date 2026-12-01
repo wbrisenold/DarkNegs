@@ -158,12 +158,41 @@ pub const STOCKS: &[(&str, Kind, EdgePrint)] = &[
         EdgePrint::Still(&["FUJI", "200", "CA24"]),
     ),
     (
+        "fujifilm_eterna_250",
+        Kind::Negative,
+        EdgePrint::Cine { product: "8553", keykode: None },
+    ),
+    (
+        "fujifilm_eterna_250d",
+        Kind::Negative,
+        EdgePrint::Cine { product: "8563", keykode: None },
+    ),
+    (
+        "fujifilm_eterna_400",
+        Kind::Negative,
+        EdgePrint::Cine { product: "8583", keykode: None },
+    ),
+    (
         "fujifilm_eterna_500",
         Kind::Negative,
         EdgePrint::Cine {
             product: "8573",
             keykode: None,
         },
+    ),
+    ("fujifilm_eterna_cp_3513di", Kind::Negative, EdgePrint::Print("3513DI FUJI")),
+    ("fujifilm_eterna_cp_3514di", Kind::Negative, EdgePrint::Print("3514DI FUJI")),
+    ("fujifilm_eterna_cp_3521xd", Kind::Negative, EdgePrint::Print("3521XD FUJI")),
+    ("fujifilm_eterna_cp_3523xd", Kind::Negative, EdgePrint::Print("3523XD FUJI")),
+    (
+        "fujifilm_eterna_vivid_160",
+        Kind::Negative,
+        EdgePrint::Cine { product: "8543", keykode: None },
+    ),
+    (
+        "fujifilm_eterna_vivid_250d",
+        Kind::Negative,
+        EdgePrint::Cine { product: "8546", keykode: None },
     ),
     (
         "fujifilm_eterna_vivid_500",
@@ -444,6 +473,10 @@ pub struct Strip {
     pub format: FilmFormat,
     pub kind: Kind,
     pub print: EdgePrint,
+    /// The frame number printed beside the gate.
+    pub frame: u32,
+    /// Words along the top edge in place of a still film's own.
+    words: Option<Vec<String>>,
     material: Option<GrayAlphaImage>,
 }
 
@@ -459,7 +492,28 @@ impl Strip {
             format,
             kind,
             print,
+            frame: FRAME_NUMBER,
+            words: None,
             material: None,
+        }
+    }
+
+    /// This strip as a still film of `kind` printed with `words` along its
+    /// top edge (Film Borders' custom text).
+    pub fn with_words(self, kind: Kind, words: Vec<String>) -> Self {
+        Self {
+            kind,
+            print: EdgePrint::Still(&[]),
+            words: Some(words),
+            ..self
+        }
+    }
+
+    /// The words a still film prints along its top edge.
+    fn still_words<'a>(&'a self, own: &'a [&'static str]) -> Vec<&'a str> {
+        match &self.words {
+            Some(words) => words.iter().map(String::as_str).collect(),
+            None => own.to_vec(),
         }
     }
 
@@ -1035,9 +1089,10 @@ fn bell_howell(x: f32, y: f32, hx: f32, hy: f32, radius: f32) -> f32 {
 /// Draws the edge print for `strip` into its two bands.
 fn edge_print(strip: &Strip, top: &mut Band, bottom: &mut Band, length: f32, seed: u32) {
     let half = strip.format == FilmFormat::Half;
-    let n = FRAME_NUMBER;
+    let n = strip.frame;
     match strip.print {
         EdgePrint::Still(words) => {
+            let words = &strip.still_words(words);
             if half {
                 spread(top, words, 2.0, length - 1.0);
                 bottom.arrow(2.0, BOTTOM_BASELINE, false);
@@ -1113,6 +1168,33 @@ mod tests {
                 BH.2
             ) > 0.0
         );
+    }
+
+    /// The top edge band (film edge to perforations) of `strip`, rendered
+    /// at 20 px/mm.
+    fn top_edge(strip: &Strip) -> Vec<[f32; 4]> {
+        let (length, _) = Strip::size(strip.format);
+        let (w, h) = ((length * 20.0) as u32, (FILM_WIDTH * 20.0) as u32);
+        let renderer = strip.renderer(w, h, false);
+        let mut rows = vec![[0.0; 4]; w as usize * (PERF_EDGE * 20.0) as usize];
+        for (y, row) in rows.chunks_exact_mut(w as usize).enumerate() {
+            renderer.row(y as u32, row);
+        }
+        rows
+    }
+
+    #[test]
+    fn custom_words_and_frame_number_change_the_edge_print() {
+        let portra = Strip::new("kodak_portra_400", FilmFormat::Full);
+        let same = Strip::new("kodak_portra_400", FilmFormat::Full)
+            .with_words(Kind::Negative, vec!["KODAK PORTRA 400".into()]);
+        assert_eq!(top_edge(&portra), top_edge(&same));
+        let custom = Strip::new("kodak_portra_400", FilmFormat::Full)
+            .with_words(Kind::Negative, vec!["NEGS 400".into()]);
+        assert_ne!(top_edge(&portra), top_edge(&custom));
+        let mut frame = Strip::new("kodak_portra_400", FilmFormat::Full);
+        frame.frame = 7;
+        assert_ne!(top_edge(&portra), top_edge(&frame));
     }
 
     #[test]

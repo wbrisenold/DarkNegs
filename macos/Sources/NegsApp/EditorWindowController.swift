@@ -82,6 +82,8 @@ final class EdgeSplitView: NSSplitView {
     private var turnKey: UInt16?
     /// The batch export popover.
     private var batchPopover: NSPopover?
+    /// The title band's view switch, made the first time it shows.
+    private var viewSwitch: NSHostingView<ViewSwitch>?
 
     init(model: EditorModel) {
         self.model = model
@@ -140,7 +142,6 @@ final class EdgeSplitView: NSSplitView {
         }
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
-        window.backgroundColor = Theme.NS.bg
         window.isRestorable = false
         // Place the window before adding its content, so the first layout is at the final size.
         if !window.setFrameUsingName("editor") {
@@ -169,10 +170,16 @@ final class EdgeSplitView: NSSplitView {
                                       model?.showPane(.adjustments)
                                   })
         window.contentViewController = editorFrame
-        window.setFrameAutosaveName("editor")
         super.init(window: window)
+        // After super.init: NSWindowController(window:) clears the window's
+        // autosave name, so naming it earlier never saved the frame.
+        window.setFrameAutosaveName("editor")
         shouldCascadeWindows = false
         window.delegate = self
+        Theme.follow(self) { [weak window, weak split] in
+            window?.backgroundColor = Theme.NS.bg
+            split?.splitView.needsDisplay = true
+        }
 
         model.undoManager = window.undoManager
         model.presentBatch = { [weak self] view in self?.showBatchPopover(below: view) }
@@ -267,7 +274,15 @@ final class EdgeSplitView: NSSplitView {
     /// if the event was handled.
     func handleKey(_ event: NSEvent) -> Bool {
         alertKeys(event) || holdOriginal(event) || holdUpsideDown(event) || trayKeys(event) || cropKeys(event)
-            || enterInspector(event) || escapeToGrid(event) || arrowsToStep(event)
+            || whiteBalancePickerEscape(event) || enterInspector(event) || escapeToGrid(event) || compareKeys(event) || arrowsToStep(event)
+    }
+
+    private func whiteBalancePickerEscape(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 53,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              model.rawWhiteBalancePickerBusy else { return false }
+        model.cancelRawWhiteBalancePicker()
+        return true
     }
 
     /// A key let go in another window never reaches this one, so held keys
@@ -394,6 +409,24 @@ final class EdgeSplitView: NSSplitView {
         } else {
             model.showLibrary()
         }
+        return true
+    }
+
+    /// Compare's C and arrow controls belong to the two-photo compare flow.
+    /// Text fields and inspector controls keep their own keys.
+    private func compareKeys(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.window === window, model.workspace == .editor,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              !(window?.firstResponder is NSText) else { return false }
+        if event.keyCode == 8, !event.modifierFlags.contains(.shift), model.canToggleCompare {
+            model.toggleCompare()
+            return true
+        }
+        guard model.comparison != nil, event.keyCode == 123 || event.keyCode == 124 else { return false }
+        if let focused = window?.firstResponder as? NSView, InkKeyLoop.root(of: focused) != nil {
+            return false
+        }
+        model.stepCompared(by: event.keyCode == 123 ? -1 : 1)
         return true
     }
 
@@ -616,7 +649,7 @@ final class EdgeSplitView: NSSplitView {
         content.sizingOptions = .preferredContentSize
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.appearance = Theme.appearance
         popover.contentViewController = content
         popover.delegate = self
         batchPopover = popover

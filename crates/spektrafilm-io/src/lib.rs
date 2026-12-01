@@ -20,9 +20,12 @@ pub mod colour;
 pub mod crop;
 pub mod encoding;
 pub mod film35;
+mod gain_map;
 pub mod icc;
 pub mod image_size;
 pub mod lens;
+#[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
+mod libraw;
 pub mod metadata;
 pub mod raw;
 pub mod resize;
@@ -38,7 +41,7 @@ pub use white_balance::{
     CanonR5WhiteBalancePreset, DarktableCameraWhiteBalance, DarktableCameraWhiteBalancePreset,
     DarktableCameraWhiteBalanceTuning, ItcwbEstimate, RawWhiteBalance, RawWhiteBalanceMethod,
     RawWhiteBalanceMode, darktable_camera_white_balance, estimate_itcwb,
-    estimate_itcwb_with_method,
+    estimate_itcwb_with_method, estimate_neutral_white_balance,
 };
 
 /// Read the exact per-channel As Shot multipliers recorded in a RAW file.
@@ -253,6 +256,63 @@ pub fn load_image_colour_scaled(
     })
 }
 
+/// As [`load_image_colour_limited`], optionally bounding the kept working copy
+/// to at most `max_pixels` pixels (0 disables the pixel cap and matches
+/// [`load_image_colour_limited`] identically). Large Bayer/X-Trans RAWs use
+/// banded development ([`bounded`]) so a full-resolution `f32` RGB frame is
+/// never allocated; [`LoadedImage::full_size`] still reports the true upright
+/// photograph dimensions.
+pub fn load_image_colour_bounded(
+    path: &Path,
+    formats: Formats,
+    wb: RawWhiteBalance,
+    lens: LensCorrection,
+    interpretation: &InputInterpretation,
+    max_long_side: u32,
+    max_pixels: usize,
+) -> Result<LoadedImage> {
+    if max_pixels == 0 {
+        return load_image_colour_limited(path, formats, wb, lens, interpretation, max_long_side);
+    }
+    let ext = extension(path);
+    if is_raw_extension(&ext) {
+        let kept = bounded::load_raw_path_kept(
+            path,
+            wb,
+            lens,
+            max_long_side,
+            max_pixels as f64,
+            bounded::Mode::AutoBayer,
+        )?;
+        return Ok(LoadedImage {
+            image: kept.image,
+            as_shot_white_balance: kept.as_shot_white_balance,
+            colour: InputColour::raw(kept.decoder),
+            lens_correction_supported: kept.lens_correction_supported,
+            full_size: kept.full_size,
+        });
+    }
+    if formats == Formats::TiffPngRaw && !matches!(ext.as_str(), "tif" | "tiff" | "png") {
+        bail!("unsupported image format: .{ext} (supported: tiff, png, raw)");
+    }
+    let (img, info, format) = decode_no_limits(path)?;
+    let (image, colour) = colour::convert(img, &info, interpretation, format == image::ImageFormat::Png)?;
+    let full_size = (image.width, image.height);
+    let target = bounded::kept_size(full_size.0, full_size.1, max_long_side, max_pixels as f64);
+    let image = if target == full_size {
+        image
+    } else {
+        bounded::downsample_reference(&image, target)
+    };
+    Ok(LoadedImage {
+        image,
+        as_shot_white_balance: None,
+        colour,
+        lens_correction_supported: false,
+        full_size,
+    })
+}
+
 /// Decode with the `image` crate's memory limits disabled and apply the
 /// EXIF/TIFF orientation tag, keeping what the file says about its colour.
 /// The default 512 MiB cap rejects large float TIFFs (a 60 MP 32-bit RGB
@@ -347,6 +407,17 @@ pub(crate) struct RawlerImage {
     pub image: ImageBuf,
     pub as_shot_white_balance: Option<[Option<f32>; 4]>,
     pub lens: Option<lens::Source>,
+    /// LibRaw's version when it unpacked the sensor because rawler couldn't.
+    pub libraw: Option<String>,
+    /// The EXIF orientation (1 to 8), applied or not.
+    pub orientation: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unpacker {
+    Rawler,
+    LibRaw,
+    LibRawOnly,
 }
 
 fn load_raw_rawler(
@@ -355,11 +426,21 @@ fn load_raw_rawler(
     wb: RawWhiteBalance,
     lens: LensCorrection,
 ) -> Result<RawlerImage> {
+    load_raw_rawler_with(path, orient, wb, lens, Unpacker::Rawler)
+}
+
+pub(crate) fn load_raw_rawler_with(
+    path: &Path,
+    orient: bool,
+    wb: RawWhiteBalance,
+    lens: LensCorrection,
+    unpacker: Unpacker,
+) -> Result<RawlerImage> {
     use rawler::rawsource::RawSource;
     wb.validate()?;
-    let src =
-        RawSource::new(path).with_context(|| format!("opening RAW file: {}", path.display()))?;
-    develop_rawler(&src, orient, wb, lens, |_| XTransDemosaic::default())
+    let src = RawSource::new(path)
+        .with_context(|| format!("opening RAW file: {}", path.display()))?;
+    develop_rawler_with(&src, orient, wb, lens, |_| XTransDemosaic::default(), unpacker)
 }
 
 /// [`load_raw_with_wb`] from the file's bytes, with rawler: for browsers,
@@ -393,11 +474,8 @@ pub fn load_raw_bytes_unoriented_with(
 ) -> Result<(ImageBuf, u16)> {
     wb.validate()?;
     let src = rawler::rawsource::RawSource::new_from_slice(bytes);
-    let image = develop_rawler(&src, false, wb, LensCorrection::default(), xtrans)?.image;
-    Ok((
-        image,
-        raw_exif_orientation(&src, &rawler::decoders::RawDecodeParams::default()),
-    ))
+    let raw = develop_rawler(&src, false, wb, LensCorrection::default(), xtrans)?;
+    Ok((raw.image, raw.orientation))
 }
 
 fn develop_rawler(
@@ -407,40 +485,83 @@ fn develop_rawler(
     lens_correction: LensCorrection,
     xtrans: impl FnOnce(usize) -> XTransDemosaic,
 ) -> Result<RawlerImage> {
+    develop_rawler_with(src, orient, wb, lens_correction, xtrans, Unpacker::Rawler)
+}
+
+fn develop_rawler_with(
+    src: &rawler::rawsource::RawSource,
+    orient: bool,
+    wb: RawWhiteBalance,
+    lens_correction: LensCorrection,
+    xtrans: impl FnOnce(usize) -> XTransDemosaic,
+    unpacker: Unpacker,
+) -> Result<RawlerImage> {
     use rawler::decoders::RawDecodeParams;
     let decode_params = RawDecodeParams::default();
-    let raw = rawler::decode(src, &decode_params)
-        .map_err(|e| anyhow::anyhow!("RAW decode failed: {e:?}"))?;
-    let as_shot_white_balance = Some(
-        raw.wb_coeffs
-            .map(|gain| (gain.is_finite() && gain > 0.0).then_some(gain)),
-    );
+    let decoded = if unpacker == Unpacker::Rawler {
+        rawler::decode(src, &decode_params)
+    } else {
+        Err(rawler::RawlerError::DecoderFailed("LibRaw requested".into()))
+    };
+    let (raw, libraw_info): (rawler::RawImage, Option<(String, Option<u16>)>) = match decoded {
+        Ok(raw) => (raw, None),
+        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
+        Err(e) => {
+            let metadata = if unpacker == Unpacker::LibRawOnly {
+                libraw::Metadata::LibRaw
+            } else {
+                libraw::Metadata::Best
+            };
+            let unpacked = libraw::unpack(src, metadata)
+                .map_err(|other| anyhow::anyhow!("RAW decode failed: {e:?}; {other}"))?;
+            (unpacked.raw, Some((unpacked.version, unpacked.orientation)))
+        }
+        #[cfg(not(all(feature = "libraw", not(target_arch = "wasm32"))))]
+        Err(e) => bail!("RAW decode failed: {e:?}"),
+    };
+    let as_shot_white_balance = Some(raw.wb_coeffs.map(|gain| {
+        (gain.is_finite() && gain > 0.0).then_some(gain)
+    }));
+    let gain_maps = if libraw_info.is_none() {
+        gain_map::read_from(src)
+    } else {
+        Vec::new()
+    };
     let area = lens_area(&raw);
-    let xtrans = xtrans(raw.width * raw.height);
-    let mut img = develop_decoded_with(raw, wb, xtrans)?;
-    // Lens corrections are defined in sensor coordinates: before orientation.
-    let profile = lens::read_profile_from(src);
-    if lens_correction.enabled
-        && let Some(profile) = &profile
-    {
+    let demosaic = xtrans(raw.width * raw.height);
+    let mut image = develop_decoded_with(raw, wb, demosaic, &gain_maps)?;
+    // LibRaw's geometry may differ from rawler's; apply rawler lens metadata only
+    // when rawler supplied the sensor metadata.
+    let profile = if libraw_info.is_none() {
+        lens::read_profile_from(src)
+    } else {
+        None
+    };
+    if lens_correction.enabled && let Some(profile) = &profile {
         let area = area
-            .filter(|a| a.developed == (img.width as usize, img.height as usize))
+            .filter(|a| a.developed == (image.width as usize, image.height as usize))
             .map(|a| a.area);
-        lens::apply(&mut img, profile, area);
+        lens::apply(&mut image, profile, area);
     }
     let lens = profile.map(|p| p.source);
-    if !orient {
-        return Ok(RawlerImage {
-            image: img,
-            as_shot_white_balance,
-            lens,
-        });
+    let (libraw, orientation) = match libraw_info {
+        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
+        Some((version, Some(orientation))) => (Some(version), orientation),
+        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
+        Some((version, None)) => (Some(version), raw_exif_orientation(src, &decode_params)),
+        None => (None, raw_exif_orientation(src, &decode_params)),
+        #[cfg(not(all(feature = "libraw", not(target_arch = "wasm32"))))]
+        Some(_) => unreachable!(),
+    };
+    if orient {
+        image = image.oriented(orientation);
     }
-    // rawler still sets RawImage::orientation to Normal: read EXIF ourselves.
     Ok(RawlerImage {
-        image: img.oriented(raw_exif_orientation(src, &decode_params)),
+        image,
         as_shot_white_balance,
         lens,
+        libraw,
+        orientation,
     })
 }
 
@@ -468,17 +589,19 @@ fn lens_area(raw: &rawler::RawImage) -> Option<LensArea> {
     })
 }
 
-/// Develop an already decoded sensor; shared with the opt-in bounded loader.
+/// Develop an already decoded sensor; shared with the opt-in bounded loader tests.
+#[cfg(test)]
 fn develop_decoded(raw: rawler::RawImage, wb: RawWhiteBalance) -> Result<ImageBuf> {
-    develop_decoded_with(raw, wb, XTransDemosaic::default())
+    develop_decoded_with(raw, wb, XTransDemosaic::default(), &[])
 }
 
 fn develop_decoded_with(
     mut raw: rawler::RawImage,
     wb: RawWhiteBalance,
     xtrans: XTransDemosaic,
+    gain_maps: &[gain_map::GainMap],
 ) -> Result<ImageBuf> {
-    use rawler::imgop::develop::{ProcessingStep, RawDevelop};
+    use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
     let mut dev = RawDevelop {
         xtrans,
         ..RawDevelop::default()
@@ -486,6 +609,10 @@ fn develop_decoded_with(
     // Our `calibrate` replaces rawler's, which clips (see there).
     dev.steps
         .retain(|s| !matches!(s, ProcessingStep::SRgb | ProcessingStep::Calibrate));
+    let pre_gain = gain_map::has_pre_demosaic(gain_maps, &raw);
+    if pre_gain {
+        dev.steps.retain(|s| !matches!(s, ProcessingStep::Rescale));
+    }
     // rawler guards `decode` against panics but not `develop_intermediate`,
     // which still has `panic!`/`unimplemented!`/`assert!` paths for unusual
     // files (e.g. Fuji SuperCCD with an active area, non-3x3 colour matrices
@@ -493,12 +620,26 @@ fn develop_decoded_with(
     // into an error instead of taking the app down.
     let intermediate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
         white_balance::prepare(&mut raw, wb)?;
+        if pre_gain {
+            raw.apply_scaling().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            gain_map::apply_full(gain_maps, &mut raw);
+        }
         // The develop consumes the sensor data, so it never holds a second
         // copy; the rest (the matrices, the white balance) calibrates.
         let meta = without_data(&mut raw);
-        let intermediate = dev
+        let mut intermediate = dev
             .develop_intermediate_owned(raw)
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        if gain_map::has_post_demosaic_cfa(gain_maps, &meta)
+            && meta.fuji_rotation_width.is_none()
+            && let Intermediate::ThreeColor(ref mut pixels) = intermediate
+        {
+            let active = gain_map::active_rect(&meta);
+            let crop = meta.crop_area.or(meta.active_area).unwrap_or(active);
+            if pixels.width == crop.d.w && pixels.height == crop.d.h {
+                gain_map::apply_cfa_post_demosaic(gain_maps, pixels, crop.p.x, crop.p.y, active);
+            }
+        }
         let mut intermediate = calibrate(&meta, intermediate);
         white_balance::finish(&mut intermediate, wb, white_balance::is_monochrome(&meta))?;
         Ok(intermediate)

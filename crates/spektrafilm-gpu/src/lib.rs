@@ -3,11 +3,13 @@
     any(
         target_os = "windows",
         target_os = "linux",
+        target_os = "android",
         target_arch = "wasm32",
         test
     )
 ))]
 mod capacity;
+pub mod chroma_denoise;
 pub mod cpu_backend;
 #[cfg(feature = "cuda-backend")]
 pub mod cuda_backend;
@@ -217,6 +219,12 @@ pub trait ComputeBackend: MaybeSendSync {
         false
     }
 
+    /// False when a GPU backend has lost its device or timed out and should be
+    /// recreated (or replaced with CPU fallback).
+    fn is_healthy(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &str;
 }
 
@@ -225,6 +233,12 @@ pub trait PendingFilmChain {
     /// The chain's output. Waits for the GPU natively; in a browser call it
     /// after `on_mapped` has run.
     fn finish(self: Box<Self>) -> ChainResult;
+
+    /// Fallible version of [`Self::finish`]: returns `Err` instead of panicking
+    /// if the GPU device was lost or timed out during readback.
+    fn try_finish(self: Box<Self>) -> Result<ChainResult, String> {
+        Ok(self.finish())
+    }
 }
 
 /// What [`ComputeBackend::submit_film_chain`] makes of the scan.
@@ -244,6 +258,8 @@ pub enum ChainOutput {
         encoded: bool,
         post: Option<Arc<DisplayPost>>,
     },
+    /// Tiled export pass 1: sum grain USM masses over valid tile interior.
+    GrainUsmSums { crop_x: u32, crop_y: u32, crop_w: u32, crop_h: u32 },
 }
 
 /// Post adjustments for the display pass, as
@@ -328,6 +344,8 @@ pub enum ChainResult {
         width: u32,
         height: u32,
     },
+    /// Fixed-point `[sum_before_rgb, sum_after_rgb]`, scale 2^16.
+    GrainUsmSums([u64; 6]),
 }
 
 /// All inputs to the GPU-resident film chain. Bundled into a struct so the
@@ -342,6 +360,12 @@ pub struct FilmChainParams<'a> {
     /// nothing upstream of it changes (ticket 41). `None` neither uses nor
     /// disturbs what is kept.
     pub film_cache: Option<FilmCacheSlot>,
+    /// When rendering a tile of a larger full-resolution photograph:
+    /// `(origin_x, origin_y, full_width)` so per-pixel noise (grain, glare)
+    /// indexes the full photograph's coordinates and matches a single-pass
+    /// render across tile boundaries. `None` indexes the image itself from
+    /// `(0, 0)`.
+    pub tile_origin: Option<(u32, u32, u32)>,
     /// RGB → film-raw front pass (the configured upsampler).
     pub front: FrontPass<'a>,
     pub film_log_exposure: &'a [f64],
@@ -398,6 +422,10 @@ pub struct FilmChainParams<'a> {
     /// before readback). Blur σ in pixels + amount scalar; both come
     /// from `scanner.unsharp_mask`.
     pub unsharp: Option<UnsharpGpuParams>,
+    /// Optional scanner colour noise reduction on the final RGB buffer,
+    /// after the scanner lens blur and before unsharp (the CPU scanning
+    /// order). CPU reference: [`chroma_denoise::apply`].
+    pub chroma_denoise: Option<chroma_denoise::ChromaDenoiseParams>,
     /// Optional camera lens Gaussian blur on the raw film exposure buffer,
     /// after camera diffusion and before halation.
     pub camera_lens_blur_px: Option<f32>,
@@ -479,6 +507,33 @@ pub enum FrontPass<'a> {
         /// upstream's arithmetic.
         guard: bool,
     },
+    /// A scan of a real colour negative, read back to film density (the
+    /// convert-film route, ticket 33). It replaces the whole film side: the
+    /// caller sets the film's effects to `None`, and print spectral reads
+    /// the density this writes.
+    ConvertFilm(ConvertGpuParams),
+}
+
+/// The film converter (`spektrafilm_core::convert::FilmConverter`) as the
+/// convert front pass runs it: per pixel, `y = pretransform · rgb`, the
+/// analytic seed, then the box-bounded damped Gauss–Newton on the scan
+/// model `rgb = Σ_λ weight(λ) · 10^−(base(λ) + cmy · dye(λ))`. The same
+/// iteration and stopping rule as the CPU's f64 solve, in f32 (upstream's
+/// default precision).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConvertGpuParams {
+    /// Scanned linear RGB → the gained, calibrated RGB the model inverts (row-major).
+    pub pretransform: [[f64; 3]; 3],
+    /// The seed: `cmy0 + ginv · (logrgb0 − log10 y)`, boxed.
+    pub cmy0: [f64; 3],
+    pub logrgb0: [f64; 3],
+    pub ginv: [[f64; 3]; 3],
+    /// The box: each channel's density in `[0, x_hi]`.
+    pub x_hi: [f64; 3],
+    /// Per kept wavelength: the cyan, magenta and yellow dye densities and the tuned base.
+    pub dye_base: Vec<[f64; 4]>,
+    /// Per kept wavelength: its light's share of the scan RGB, `M · illuminant · cmf / norm`.
+    pub weights: Vec<[f64; 3]>,
 }
 
 /// Pre-computed plan for the GPU-resident diffusion filter. The per-channel
@@ -586,6 +641,10 @@ pub struct GrainGpuParams {
     pub blur_px: f32,
     /// Multiplicative unsharp mask `(σ px, amount)` when it is on.
     pub mult_usm: Option<[f32; 2]>,
+    /// Pre-computed global multiplicative unsharp mask `[sum_before_rgb, sum_after_rgb]`
+    /// from tiled export Pass 1, fed into `grain_finalize.wgsl` identically to
+    /// whole-frame `grain_sum_reduce` so `sums[ch] / sums[3 + ch]` is bit-identical.
+    pub mult_usm_sums_override: Option<[f32; 6]>,
     pub base_seed: u32,
     /// One shared noise field across all channels (B&W single emulsion)
     /// instead of independent per-channel RNG streams.

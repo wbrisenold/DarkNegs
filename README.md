@@ -1,5 +1,7 @@
 # Negs
 
+**English** · [简体中文](README.zh-CN.md)
+
 [![Downloads](https://img.shields.io/github/downloads/noahhaasis/negs/total)](https://github.com/noahhaasis/negs/releases)
 
 **Your photos, developed on film.**
@@ -13,11 +15,13 @@ Negs is built on two open-source projects: Andrea Volpato's [spektrafilm](https:
 
 **[▶ Try it in your browser](https://getnegs.com/try/)** · nothing to install · your photos stay on your device
 
-**[Download for Mac](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-macos-universal.dmg)** · macOS 14 or later · Apple silicon and Intel · [install steps](#macos)
+**[Download for Mac](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-macos-universal.dmg)** · macOS 14 or later · Apple silicon and Intel · [install steps](#macos)
 
-**[Download for Windows](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-windows-x64-Setup.exe)** · Windows x64 · [portable version](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-windows-x64-portable.zip) · [install steps](#windows)
+**[Download for Windows](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-Setup.exe)** · Windows x64 ([portable](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-portable.zip)) · ARM64 ([installer](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-Setup.exe), [portable](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-portable.zip)) · [install steps](#windows)
 
-**Linux** · x86_64 · [Flatpak](https://github.com/noahhaasis/negs/releases/download/v0.15.0/negs-0.15.0-linux-x86_64.flatpak) · [AppImage](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-x86_64.AppImage) · [Arch and Omarchy](#arch-and-omarchy) · [install steps](#linux)
+**Linux** · x86_64 · [Flatpak](https://github.com/noahhaasis/negs/releases/download/v0.21.0/negs-0.21.0-linux-x86_64.flatpak) · [AppImage](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-x86_64.AppImage) · [Arch and Omarchy](#arch-and-omarchy) · [install steps](#linux)
+
+**[Download for Android](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-android-arm64.apk)** · Android 10 or later (arm64-v8a, Vulkan 1.1) · [install steps](#android)
 
 [getnegs.com](https://getnegs.com)
 
@@ -27,24 +31,125 @@ Negs is built on two open-source projects: Andrea Volpato's [spektrafilm](https:
 
 ## A darkroom in a window
 
-![The Negs window: a photo of the Dolomites at dusk in a 35mm Fujifilm Superia 200 frame, with film, paper and exposure controls on the right](docs/readme/app-window.webp)
+![The Negs window: an aerial photo of surfers on a beach in a Kodak Ektar 100 frame, with film, camera and print controls on the right](docs/readme/app-window.webp)
 
 In your browser, or as a native app on Mac, Windows and Linux. Pick a film, pick a paper, drag a slider, and watch the picture change as you move.
 
-- Opens RAW files from most cameras, including Nikon HE★ (Mac only) and 60 MP medium format, plus JPEG, TIFF and PNG
-- Reads JPEG, PNG and TIFF colour profiles and previews in the chosen export colour space
-- Save, apply and share film and Lab presets, including Python spektrafilm community presets
-- Crop, straighten, and add borders with each stock's real edge print
+## macOS fork additions
+
+This fork adds a project-based Library and editing tools to the macOS app. These screenshots were captured from the running Intel macOS app using the repository's sample photographs. They show the visible controls and current behavior; they are not claims that every optional model is installed or every operation succeeds on every photograph.
+
+The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded.
+
+### Project Library
+
+Group photographs into projects, browse and filter a project, inspect photo details, then mark, rate, develop or export selected photos together.
+
+![Live Library showing the sample project, group photo count, review filters and batch actions](docs/readme/library-projects.webp)
+
+### AI culling suggestions
+
+Run on-device analysis for focus, faces and aesthetic signals. Review scores and Top Picks in the Library; suggestions help organize a selection and do not automatically decide which photographs to keep. The aesthetic model requires macOS 15 or later.
+
+![Live sample Library after AI culling, with per-photo scores and Top Picks](docs/readme/ai-culling.webp)
+
+### Editable masks
+
+Select a subject or background, paint directly on the photograph, refine the selection, and adjust exposure, temperature, tint or saturation through the mask. The screenshot shows the mask controls before a selection is created. On this sample image, Vision returned “could not create a mask”; successful mask output is therefore not shown here.
+
+![Live Masks panel with selection, brush and per-mask adjustment controls; no mask is active](docs/readme/editable-masks.webp)
+
+### Depth masks
+
+Create a mask from the photograph's estimated depth and adjust the near-to-far range. Depth estimation uses a local model runtime that may need to be installed. The screenshot verifies the near, middle and far choices; it does not show a completed depth inference.
+
+![Live depth-mask menu with near, middle and far selection options](docs/readme/depth-masks.webp)
+
+### Masked object removal
+
+Repair a selected area with the optional local LaMa model or GPT Image. LaMa downloads its model when first used. GPT Image sends the selected image area to OpenAI, requires an API key, and incurs separate API charges. Repair controls appear after a valid mask exists. Vision did not create a mask for the sample image used here, so the screenshot shows the mask entry point and no repair result; object removal is not visually verified in this capture.
+
+![Live mask entry panel used to create the selection required for repair; no repair is shown](docs/readme/object-removal.webp)
+
+### RAW white balance tools
+
+Sample a neutral area in a RAW photograph or choose a supported camera white-balance preset and fine-tune it. Camera presets are available only when Negs has matching camera data.
+
+![Live Color panel with the RAW neutral-area picker](docs/readme/raw-white-balance.webp)
+
+### Color separation and ME deSatch
+
+Choose a color-separation harmony and anchor it with a hue picker. ME deSatch controls reduce global or hue-family color density; zero leaves the image unchanged. Color-separation toning selects and shifts hues; it does not add saturation.
+
+![Live Color panel showing color separation and global and hue-family ME deSatch controls](docs/readme/color-separation-desatch.webp)
+
+### Skin Shaper
+
+Shape color and luminance adjustments around a selected skin-tone range, with controls for hue, density, saturation and range.
+
+![Live Color panel showing Skin Shaper controls](docs/readme/skin-shaper.webp)
+
+### Additional output looks
+
+Choose added AgX-based, HNCS-style and Referent output looks. AgX Base is a compact fit adapted from Filament; it is not claimed as a one-to-one Blender implementation. Referent looks require a compatible `.cube` LUT supplied by the user or installed separately.
+
+![Live Output Transform control with AgX Negs Fit selected](docs/readme/output-looks.webp)
+
+### Auto straighten
+
+Auto straighten looks for reliable straight-line evidence before changing the angle. On this portrait sample, it reported that no reliable straight lines were found and left the photo unchanged; the screenshot shows that result rather than implying every image can be auto-straightened.
+
+![Live Auto straighten result on a sample without reliable straight lines](docs/readme/auto-straighten.webp)
+
+### Film Expand
+
+Adjust the film-stage black and white points with Expand controls before the finished image is exported.
+
+![Live Light panel showing Auto straighten and Film Expand controls](docs/readme/film-expand.webp)
+
+### Saved edit versions
+
+Save two edit versions for a photograph, compare them with a wipe or three-up view, and return to either version for further edits.
+
+![Live wipe comparing saved Version 1 and Version 2 of the same sample photograph](docs/readme/edit-versions.webp)
+
+### Crop composition guides
+
+Use thirds, golden-ratio, fifths, diagonal or center guides while cropping. Guides stay on screen and do not appear in the export. For supported borders, the crop ratio can describe the finished image including its border.
+
+![Live crop screen with rule-of-thirds guide and aspect-ratio choices](docs/readme/crop-guides.webp)
+
+### Global reset defaults
+
+Choose which groups of settings a global reset should preserve, then save the current values as the reset baseline.
+
+![Live Global Reset Defaults popover with parameter-group checkboxes](docs/readme/reset-defaults.webp)
+
+More detail on these changes, their implementation limits and shared upstream features: [upstream and fork feature comparison](docs/upstream-fork-feature-comparison.md).
+
+**Open and organise**
+- Opens RAW files from most cameras, including Nikon HE and HE★ and 60 MP medium format, plus JPEG, TIFF and PNG. Reads JPEG, PNG and TIFF colour profiles
+- **Gallery (Mac and Windows):** open a folder and it is your library, with nothing to import. Browse it as a grid or a film strip, rate with stars, flag picks and rejects, filter, and see every photo developed, not as a grey thumbnail. Ratings and edits are kept in a small file beside each photo, and exports carry the rating as `xmp:Rating` for Bridge and Photo Mechanic
+- Batch export a rating, a filter or a selection in one go (Mac and Windows)
+
+**Develop**
+- Pick from over 70 film stocks and papers, with a preview of each on your own photo
+- **Prep:** highlights, shadows, contrast, lift and gain, colour boost and saturation, midtone detail, and *Match camera brightness*, which starts a RAW at the exposure your camera showed
+- **Lens corrections** in the Mac, Windows and Linux apps: distortion, vignetting and chromatic aberration are fixed from the data in the file, using Apple's decoder on Mac and the camera's own correction data for Sony, Fujifilm, OM/Olympus, Panasonic and DNG on Windows and Linux
+- RAW white balance: as shot, daylight, tungsten or a custom temperature and tint
 - Image Size enlarges a photo *before* the film, so grain and halation form at print size instead of being stretched afterwards
+- Crop, straighten, and add borders with each stock's real edge print
+- Save, apply and share film and Lab presets, including Python spektrafilm community presets
 - Undo, keyboard shortcuts, pinch to zoom: it feels at home on Mac, Windows and Linux
-- Exports PNG, TIFF or JPEG and keeps your camera's EXIF, at 8 or 16 bits per channel (JPEG with a quality slider), in sRGB, Display P3, Adobe RGB or ProPhoto RGB (16-bit only) with an embedded ICC profile
-- Export the current film and paper colors as a 33³ sRGB `.cube` LUT from File → Export LUT… on every platform. No photograph is needed; spatial effects and Post edits are excluded.
+
+**Export**
+- PNG, TIFF or JPEG (with a quality slider) that keeps your camera's EXIF, at 8 or 16 bits per channel, in sRGB, Display P3, Adobe RGB or ProPhoto RGB (16-bit only) with an embedded ICC profile
+- Fast export on the GPU or Reference export on the CPU in 64-bit, see [Speed](#speed)
+- Export the current film and paper colours as a 33³ sRGB `.cube` LUT from File → Export LUT… on every platform. No photograph is needed; spatial effects and Post edits are excluded
 - Live preview while you drag a slider, and what you see in the preview is what you export
+- The web app speaks English and Chinese (简体中文)
 
-
-
-https://github.com/user-attachments/assets/6c7997a9-04b6-45d2-9ff9-3b0b937627c9
-
+https://github.com/user-attachments/assets/25c00097-e668-48b2-8903-3299668b538e
 
 ## Chemistry, not a filter
 
@@ -97,14 +202,14 @@ Method, versions and reproduction: [benchmarks](docs/benchmarks.md).
 
 | | |
 |---|---|
-| **Colour negative** | Portra 160, Portra 400, Portra 800 (+1, +2), Ektar 100, Gold 200, Ultramax 400, Fujicolor C200, Pro 400H, Pro 160NS, Superia 200 *(approximate)*, Superia X-TRA 400, Superia Reala 100, Kodacolor 100, Aerocolor IV 2460, CineStill 800T, CineStill 400D *(approximate)*, Lomography Color 100 *(approximate)*, Harman Phoenix 200 *(approximate)*, LomoChrome Metropolis *(approximate)*, LomoChrome Turquoise *(approximate)* |
-| **Slide** | Ektachrome 100, Kodachrome 25, Kodachrome 64, Kodachrome 200, Velvia 50, Velvia 100, Provia 100F, Astia 100F, Agfachrome 50, Agfachrome 100, Agfachrome 200 |
-| **Motion picture** | Vision3 50D, Vision3 250D, Vision3 200T, Vision3 500T, Verita 200D, Eterna 500, Eterna Vivid 500, F-64D, Reala 500D |
+| **Colour negative** | Portra 160, Portra 400, Portra 800 (+1, +2), Portra 400NC, 400VC, Ektar 100, Gold 200, Ultramax 400, Fujicolor C200, Pro 160S, Pro 160C, Pro 400H, Pro 160NS, Pro 800Z, Superia 200 *(approximate)*, Superia X-TRA 400, True Definition 400, Superia 1600, Superia Reala 100, Reala Ace, Agfa Portrait XPS 160, Konica Minolta Professional 160, Kodacolor 100, Aerocolor IV 2460, CineStill 800T, CineStill 400D *(approximate)*, Lomography Color 100 *(approximate)*, Harman Phoenix 200 *(approximate)*, LomoChrome Metropolis *(approximate)*, LomoChrome Turquoise *(approximate)* |
+| **Slide** | Ektachrome 100, Kodachrome 25, Kodachrome 64, Kodachrome 200, Velvia 50, Velvia 100, Velvia 100F, Provia 100F, Provia 400F, Provia 400X, Astia 100F, Sensia 100, Sensia 200, Sensia 400, 64T Type II, Agfachrome 50, Agfachrome 100, Agfachrome 200 |
+| **Motion picture** | Vision3 50D, Vision3 250D, Vision3 200T, Vision3 500T, EXR 100T, Verita 200D, Eterna 250D, Eterna Vivid 250D, Eterna Vivid 160, Eterna 250, Eterna 400, Eterna 500, Eterna Vivid 500, F-64D, Reala 500D |
 | **Infrared** | Aerochrome III 1443 *(approximate)*, Infrared Color *(creative)* |
 | **Black & white** | Tri-X 400 *(experimental)*, Double-X 5222 *(experimental)*, HP5 Plus, FP4 Plus, Delta 3200, T-MAX 100, Acros 100 II |
-| **Papers & print film** | Portra Endura, Endura Premier, Supra Endura, Ultra Endura, Ektacolor Edge, Crystal Archive II, Ilford Multigrade RC, Vision 2383, Vision 2393 |
+| **Papers & print film** | Portra Endura, Endura Premier, Supra Endura, Ultra Endura, Ektacolor Edge, Crystal Archive II, Ilford Multigrade RC, Vision 2383, Vision 2393, Eterna-CP 3513DI, 3521XD, 3514DI, 3523XD, Agfa Print CP30 |
 
-Kodak, Fujifilm, Ilford, Agfa, Harman, Lomography and CineStill stock names are trademarks of their owners. Negs is not affiliated with them.
+Kodak, Fujifilm, Ilford, Agfa, Konica Minolta, Harman, Lomography and CineStill stock names are trademarks of their owners. Negs is not affiliated with them.
 
 ## Install
 
@@ -133,10 +238,10 @@ Native Windows app with the same film engine as the Mac app: GPU previews, crop 
 
 ![The Negs Windows app: a photo of Rome at dusk on Kodak Portra 800, with the film strip below and film and paper controls on the right](docs/readme/windows-app.webp)
 
-1. **Download** [`Negs-0.15.0-windows-x64-Setup.exe`](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-windows-x64-Setup.exe) and run it. It installs for your Windows account and adds Negs to **Open with**, without changing your default photo app.
+1. **Download** [`Negs-0.21.0-windows-x64-Setup.exe`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-Setup.exe) (or [`Negs-0.21.0-windows-arm64-Setup.exe`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-Setup.exe) for Windows on Arm) and run it. It installs for your Windows account and adds Negs to **Open with**, without changing your default photo app.
 2. **If Windows SmartScreen warns you**, click **More info → Run anyway**. Negs isn't code-signed, which needs a paid certificate.
 
-Prefer no installer? Extract [`Negs-0.15.0-windows-x64-portable.zip`](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-windows-x64-portable.zip) and run `Negs.exe`. Keep the included helper executables and `data` folder beside it.
+Prefer no installer? Extract [`Negs-0.21.0-windows-x64-portable.zip`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-portable.zip) (or [`Negs-0.21.0-windows-arm64-portable.zip`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-portable.zip)) and run `Negs.exe`. Keep the included helper executables and `data` folder beside it.
 
 Windows doesn't update itself yet: download the newer installer from the [releases page](https://github.com/noahhaasis/negs/releases) and run it over the old one. The editing panel and film strip start enabled, and F7/F6 toggle them during use.
 
@@ -148,10 +253,10 @@ Windows packages can be built from source with [`windows/package.ps1`](windows/p
 
 Native GTK4 app on the same film engine, for x86_64. There are three ways to install it; each needs a Vulkan driver for GPU acceleration (the engine falls back to the CPU without one).
 
-**Flatpak**, for any distribution with [Flatpak](https://flatpak.org/setup/). Download [`negs-0.15.0-linux-x86_64.flatpak`](https://github.com/noahhaasis/negs/releases/download/v0.15.0/negs-0.15.0-linux-x86_64.flatpak) and install it:
+**Flatpak**, for any distribution with [Flatpak](https://flatpak.org/setup/). Download [`negs-0.21.0-linux-x86_64.flatpak`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/negs-0.21.0-linux-x86_64.flatpak) and install it:
 
 ```sh
-flatpak install --user negs-0.15.0-linux-x86_64.flatpak
+flatpak install --user negs-0.21.0-linux-x86_64.flatpak
 ```
 
 Flatpak fetches the GNOME runtime from Flathub if you don't have it. Negs runs sandboxed: it sees the photos and folders you open, and nothing else. Use **Open Folder…** to see a whole folder in the film strip. To update, install the newer bundle the same way.
@@ -159,11 +264,11 @@ Flatpak fetches the GNOME runtime from Flathub if you don't have it. Negs runs s
 **AppImage**, a single file that runs on Ubuntu 24.04 or newer, current Fedora, Arch and similar distributions, without installing anything:
 
 ```sh
-chmod +x Negs-0.15.0-x86_64.AppImage
-./Negs-0.15.0-x86_64.AppImage
+chmod +x Negs-0.21.0-x86_64.AppImage
+./Negs-0.21.0-x86_64.AppImage
 ```
 
-Download [`Negs-0.15.0-x86_64.AppImage`](https://github.com/noahhaasis/negs/releases/download/v0.15.0/Negs-0.15.0-x86_64.AppImage). If your system has no FUSE, run it with `--appimage-extract-and-run`. To update, download the newer AppImage. Settings and presets are kept in `~/.config/negs` either way.
+Download [`Negs-0.21.0-x86_64.AppImage`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-x86_64.AppImage). If your system has no FUSE, run it with `--appimage-extract-and-run`. To update, download the newer AppImage. Settings and presets are kept in `~/.config/negs` either way.
 
 The AppImage prefers X11/XWayland when it's available, which avoids a GTK crash reported on some Wayland desktops. To use native Wayland anyway, run it with `GDK_BACKEND=wayland`.
 
@@ -184,6 +289,13 @@ sudo pacman -S --needed gtk4 libadwaita vulkan-icd-loader
 ```
 
 Run `negs` (or `~/.local/bin/negs` if `~/.local/bin` isn't on your `PATH`) or open it from your launcher. To update, run the command again; to remove it, run `python3 ~/.local/share/negs/install.py --uninstall`. Your settings and photos are kept.
+
+### Android
+
+Native Android app (arm64-v8a, Android 10 / Vulkan 1.1 or later) on the same film engine: live GPU previews, crop and straighten, borders, brightness match, presets, `.cube` LUT export, and full-resolution tiled GPU exports (up to 60 MP RAWs).
+
+1. **Download** [`Negs-0.21.0-android-arm64.apk`](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-android-arm64.apk) on your phone.
+2. **Install it.** Open the downloaded `.apk` and allow installing unknown apps from your browser or file manager if Android asks.
 
 ### Handy shortcuts
 
@@ -208,7 +320,7 @@ Yes. It's free to download and open source under the GPL-3.0 (see [License](#lic
 macOS shows that warning for every app that isn't notarized by Apple. Negs isn't, because notarizing needs a paid developer account. All of the source code is in this repository for anyone to check. Follow the [install steps](#macos): you only need to allow it once.
 
 **Which files can I open?**
-RAW files from most cameras, plus JPEG, TIFF and PNG. The Mac app uses Apple's RAW support with a rawler fallback; the Windows and Linux apps use rawler for RAW files.
+RAW files from most cameras, plus JPEG, TIFF and PNG. The Mac app uses Apple's RAW support with a rawler fallback; the Windows and Linux apps use rawler for RAW files. Files rawler can't read, such as Nikon's High Efficiency NEFs, are decoded with LibRaw.
 
 **Does Negs respect my photo's colour profile?**
 Yes. JPEG, PNG and TIFF files are read with their embedded ICC profile or colour tags (untagged files as sRGB), and RAW colours outside sRGB are kept. The preview develops in the colour space you export to, so on a wide-gamut display you see Display P3 or Adobe RGB colours while editing. For files with missing or wrong tags, Input Colour in the Lab tab lets you choose how they are read. A JPEG still carries its camera's tone curve and processing, which no profile undoes; RAW files give the film simulation the most to work with. Details: [colour management](docs/colour-management.md).
@@ -232,7 +344,7 @@ The film model at the heart of Negs comes from two open-source projects. Negs bu
 - **[spektrafilm](https://github.com/andreavolpato/spektrafilm)** by Andrea Volpato: the spectral simulation of film and print. The physics and the stock data come from here.
 - **[spektrafilm-rs](https://github.com/turbasvin/spektrafilm-rs)** by turbasvin: the Rust port of spektrafilm that Negs started from.
 
-The default spectral-upsampling table is by [Johannes Hanatos](https://github.com/hanatos), author of [vkdt](https://github.com/hanatos/vkdt). The optional Arctic 2026 table is by Andrea Volpato, from spektrafilm, and the Mallett 2019 table is spektrafilm's tabulation of the spectral primary decomposition by Ian Mallett and Cem Yuksel (2019). The profiles and tables from spektrafilm are under CC BY-SA 4.0 ([license](data/SPEKTRAFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 29 additional film profiles (24 colour, 5 black-and-white) are adapted from [Fotufilm](https://fotufilm.com) by MUAStudio Inc., also under CC BY-SA 4.0 ([license](data/FOTUFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). Parts of the maths are ported from numpy, scipy, scikit-image and colour-science. RAW files Apple can't read are decoded with [rawler](https://github.com/dnglab/dnglab); the Sony, Fujifilm, OM/Olympus and Panasonic lens corrections on Windows and Linux are ported from [darktable](https://www.darktable.org)'s embedded-metadata lens correction; updates are delivered with [Sparkle](https://sparkle-project.org); and the Mac app sets its names and numbers in [Newsreader](https://github.com/productiontype/Newsreader) by Production Type.
+The default spectral-upsampling table is by [Johannes Hanatos](https://github.com/hanatos), author of [vkdt](https://github.com/hanatos/vkdt). The optional Arctic 2026 table is by Andrea Volpato, from spektrafilm, the Mallett 2019 table is spektrafilm's tabulation of the spectral primary decomposition by Ian Mallett and Cem Yuksel (2019), and the optional [Athanor 2026](https://github.com/alchemy-color/athanor) table (beta 2) is by Paulo Cunha Martins - Alchemy Color, under CC BY-SA 4.0. The profiles and tables from spektrafilm are under CC BY-SA 4.0 ([license](data/SPEKTRAFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 29 additional film profiles (24 colour, 5 black-and-white) are adapted from [Fotufilm](https://fotufilm.com) by MUAStudio Inc., also under CC BY-SA 4.0 ([license](data/FOTUFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 21 Fujifilm profiles (5 Eterna cine negatives, 5 still negatives, 7 slides and 4 Eterna-CP print films), Fujifilm Reala Ace, 2 Kodak Portra NC and VC negatives, Kodak EXR 100T, Agfa Portrait XPS 160, Agfa Print CP30 and Konica Minolta Professional 160 are prepared for Negs from the manufacturers' datasheets with spektrafilm's profile-creation method by Andrea Volpato (the negatives also with its generic dye spectra; the slides and print films use the manufacturers' own), under CC BY-SA 4.0 ([how](docs/adding-film-stocks.md), [changes](data/CHANGELOG.txt)). Parts of the maths are ported from numpy, scipy, scikit-image and colour-science. RAW files Apple can't read are decoded with [rawler](https://github.com/dnglab/dnglab), and those rawler can't read (such as Nikon HE and HE★) with [LibRaw](https://www.libraw.org) by LibRaw LLC; the Sony, Fujifilm, OM/Olympus and Panasonic lens corrections on Windows and Linux are ported from [darktable](https://www.darktable.org)'s embedded-metadata lens correction; updates are delivered with [Sparkle](https://sparkle-project.org); and the Mac app sets its names and numbers in [Newsreader](https://github.com/productiontype/Newsreader) by Production Type.
 
 The Prep tab, camera brightness matching, the RGB waveform and the Apple RAW 9 → 8 fallback come from [yosoyelchris](https://github.com/yosoyelchris)'s fork of Negs ([details](docs/prep.md)).
 
@@ -247,7 +359,7 @@ That means you can use Negs for anything, including commercial work. The photos 
 - Copyright © 2026 Noah Haasis (Negs: the apps and the changes to the engine)
 - Copyright © 2026 yosoyelchris (the Prep controls, camera brightness matching and scopes)
 
-Third-party components keep their own licenses. Sparkle, the update framework bundled in the Mac app, is under the MIT license. Newsreader, the typeface bundled in the Mac app, is under the SIL Open Font License 1.1 ([license](macos/Fonts/OFL-Newsreader.txt)). The Hasselblad HNCS lightness-look implementation is adapted from [songjiun10-collab/Hncs](https://github.com/songjiun10-collab/Hncs) under MIT ([license](macos/ThirdPartyLicenses/Hncs-MIT.txt)).
+Third-party components keep their own licenses. rawler is under the LGPL-2.1, and LibRaw under the LGPL-2.1 or the CDDL-1.0 ([licenses and changes](vendor/README.md)). Sparkle, the update framework bundled in the Mac app, is under the MIT license. Newsreader, the typeface bundled in the Mac app, is under the SIL Open Font License 1.1 ([license](macos/Fonts/OFL-Newsreader.txt)). The Hasselblad HNCS lightness-look implementation is adapted from [songjiun10-collab/Hncs](https://github.com/songjiun10-collab/Hncs) under MIT ([license](macos/ThirdPartyLicenses/Hncs-MIT.txt)).
 
 ## For developers
 

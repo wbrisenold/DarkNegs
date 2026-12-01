@@ -467,6 +467,9 @@ final class EngineClient: @unchecked Sendable {
         }
         try child.run()
         launches += 1
+        // A write to a helper that just died fails (EPIPE) and says so,
+        // rather than SIGPIPE ending the app.
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process = child; input = stdin.fileHandleForWriting; output = stdout.fileHandleForReading
     }
 

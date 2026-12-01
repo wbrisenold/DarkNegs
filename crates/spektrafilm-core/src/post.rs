@@ -1389,6 +1389,84 @@ mod tests {
     }
 
     #[test]
+    fn selected_toning_style_is_visible_with_default_protection_and_no_chroma_boost() {
+        let baseline = PostProcess::new(&PostParams::default(), true, "sRGB");
+        let styles = [
+            ColorHarmonyRule::Analogous,
+            ColorHarmonyRule::Complementary,
+            ColorHarmonyRule::SplitComplementary,
+            ColorHarmonyRule::Triadic,
+            ColorHarmonyRule::Tetradic,
+            ColorHarmonyRule::Square,
+            ColorHarmonyRule::Monochromatic,
+        ];
+        let colored = test_hsv_to_rgb(52.0, 0.72, 0.68);
+        let mut outputs = Vec::with_capacity(styles.len());
+        for style in styles {
+            let mut toned = PostParams::default();
+            toned.color_separation.strength = 72.0;
+            toned.color_separation.harmony_rule = style;
+            let process = PostProcess::new(&toned, true, "sRGB");
+            let output = process.apply_rgb(colored);
+            let change = colored
+                .iter()
+                .zip(output)
+                .map(|(before, after)| (before - after).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            assert!(
+                change > 0.01,
+                "{style:?} should visibly change color: {change}"
+            );
+            assert_ne!(
+                output,
+                baseline.apply_rgb(colored),
+                "{style:?} must differ from identity"
+            );
+            outputs.push((style, output));
+        }
+        for (index, (style, output)) in outputs.iter().enumerate() {
+            for (other_style, other_output) in &outputs[index + 1..] {
+                let difference = output
+                    .iter()
+                    .zip(other_output)
+                    .map(|(left, right)| (left - right).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
+                assert!(
+                    difference > 0.001,
+                    "{style:?} and {other_style:?} should differ on same fixture: {difference}"
+                );
+            }
+        }
+
+        let neutral = [0.42, 0.42, 0.42];
+        for (style, hue) in [
+            (ColorHarmonyRule::Complementary, 52.0),
+            (ColorHarmonyRule::Monochromatic, 70.0),
+        ] {
+            let mut toned = PostParams::default();
+            toned.color_separation.strength = 72.0;
+            toned.color_separation.harmony_rule = style;
+            let process = PostProcess::new(&toned, true, "sRGB");
+            let colored = test_hsv_to_rgb(hue, 0.72, 0.68);
+            let output = process.apply_rgb(colored);
+            let neutral_output = process.apply_rgb(neutral);
+            assert!(
+                (test_srgb_to_jch(output)[1] - test_srgb_to_jch(colored)[1]) <= 0.003,
+                "{style:?} must not raise chroma: {colored:?} -> {output:?}"
+            );
+            assert!(
+                neutral_output
+                    .iter()
+                    .zip(neutral)
+                    .all(|(after, before)| (after - before).abs() < 1e-4),
+                "{style:?} should preserve neutral pixels: {neutral_output:?}"
+            );
+        }
+    }
+
+    #[test]
     fn old_color_separation_sidecars_default_to_manual_harmony() {
         let mut legacy = serde_json::to_value(ColorSeparationParams::default()).unwrap();
         legacy.as_object_mut().unwrap().remove("harmony_rule");

@@ -460,7 +460,7 @@ its painting changed.
   they are missing. **Risk:** these ordinals are not a public API and a Windows
   update could change them; the lookup fails safe to light menus. The canvas surround
   is `#2b2b2b` in dark (the photograph's pixels and colour management don't change).
-  `NEGS_THEME=light|dark` overrides the system, for tests and screenshots.
+  `NEGS_THEME=light|dark` forces Plain or Plain dark, for tests and screenshots.
 - **Windows 11** (build 22000 and later): `DWMWA_WINDOW_CORNER_PREFERENCE` = round.
   Mica is not used: it only shows where nothing paints opaquely, and the band's text,
   glyphs and toolbars are GDI, which paints opaque. Making them alpha-correct is more
@@ -815,6 +815,47 @@ Notes on the table:
   camera preview's colour space isn't supported." wasn't seen end to end. The note shows other
   refusals, such as the M11's, the same way.
 
+## Window shell (parity phase 2, 2026-11-18)
+
+The window paints from the theme's tokens (`ui/theme.rs`): View › Theme
+chooses among the six themes, stored as `appTheme` in the Windows settings
+(Darkroom when an old settings file lacks it). None follows Windows' light or
+dark: a new user starts on Plain, or Plain dark when Windows is dark, stored
+at the first launch and kept when Windows changes (2026-11-20).
+`NEGS_THEME` still forces one (a theme's name, or `light`/`dark` for Plain
+and Plain dark).
+The old GDI palette is derived from the tokens, so the inspector's controls
+take `panel` and `bg` until phase 3 repaints them.
+
+- **Title bar** (`ui/titlebar.rs`): 38 DIP of `bg` drawn with Direct2D, the
+  menu row (a toolbar control, its popups from the HMENU), the file name in
+  Newsreader 15/600, middle-truncated, and the caption buttons as lines in
+  the theme (`HTMAXBUTTON` keeps snap layouts). A `line` rule runs along the
+  band's foot over the inspector column only.
+- **No toolbar.** Shortcuts are in `docs/windows-ui-features.md` §2.
+- **Status line** (`ui/status.rs`): 28 DIP under the strip in the canvas
+  column, Segoe UI 11 `dim`; the size and develop time, the export with
+  Cancel, "Couldn’t develop"; Original ⌄, Fit and 100% on the right.
+  Right-click copies the words. The film → paper part waits for phase 4's
+  label.
+- **Alert card** (`ui/alert.rs`): a layered popup over the client area below
+  the band, dimmed, with the card 12 DIP under the band. It is modal (a
+  message loop of its own, the window disabled) and replaces the task dialogs
+  for errors, notices and the two confirmations. Windows' open, save and
+  colour dialogs and About stay native.
+- **Small states:** the empty window (`ui/empty.rs`, one painted window: trim
+  marks, Open a photograph, Recent), "drop to open it", the Developing /
+  Updating / Loading Original tag and "couldn't be developed" with Try Again
+  on the canvas, set with DirectWrite into masks the GPU colours. A failed
+  develop goes to `Model::develop_error`, not to an alert.
+- **Startup:** `d2d::prepare` runs at the top of `run()`, and its thread sets
+  the first frame's type once (`d2d::warm`), so the title bar never waits for
+  it. ABBA, 6 runs, against the presets build: first window 81.9 ms vs 86.4,
+  inspector shown 176.4 vs 181.1 (medians).
+
+Validation: 182 Windows tests pass on the PC with the release helper
+(`NEGS_REQUIRE_HELPER=1`). Screenshots in `~/.negs/windows-parity/phase2/`.
+
 ## Packaging
 
 `windows/package.ps1` builds the three engine tools separately and the app,
@@ -823,9 +864,15 @@ source archive of HEAD. Package from a committed tree so source and binary
 match. Optionally pass `-Iscc` with an Inno Setup 6 compiler to build the
 per-user installer. Its Open With registration does not select a default app.
 Pass `-WinSparkleDll`, `-AppcastUrl` and `-EdPublicKey` for a configured release;
-place WinSparkle's COPYING license beside the supplied DLL.
+place WinSparkle's COPYING license beside the supplied DLL. `-Arch x64|arm64`
+(default: the build machine's) picks the installer's architecture.
 
-The GitHub Release workflow builds Windows x64 packages alongside macOS.
+The GitHub Release workflow builds Windows x64 and ARM64 packages alongside
+macOS: ARM64 builds and tests natively on `windows-11-arm`, and both are
+packaged on x64, where Inno Setup is installed. `verify_package.py --arch`
+refuses executables built for another architecture and names the assets
+`Negs-<v>-windows-<arch>-…`; x64 keeps `SHA256SUMS-windows.txt`, ARM64 gets
+`SHA256SUMS-windows-arm64.txt`.
 Main-branch pushes and manual runs provide a `negs-windows-experimental` artifact; tagged releases
 include those assets after both platform jobs pass. Python 3.11+ can run
 `windows/verify_package.py` after packaging to check archive integrity, bundled

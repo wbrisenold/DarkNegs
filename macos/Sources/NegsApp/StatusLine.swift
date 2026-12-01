@@ -10,14 +10,21 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            StatusWords(model: model)
+            if model.comparison != nil, model.libraryNote == nil, !model.exporting, model.batch?.running != true {
+                CompareWords(model: model)
+            } else {
+                StatusWords(model: model)
+            }
             Spacer(minLength: 12)
             if let run = model.batch, run.running {
                 StatusLink(title: "Cancel", help: "Stop exporting", action: run.cancel)
             } else if model.exporting, model.canCancelExport {
                 StatusLink(title: "Cancel", help: "Stop exporting", action: model.cancelExport)
             }
-            if model.source != nil, model.mode == .photo, !model.exporting, model.batch?.running != true {
+            if model.comparison != nil, model.mode == .photo, !model.exporting, model.batch?.running != true {
+                // The tools keep their words; the summary on the left gives way.
+                CompareTools(model: model).fixedSize()
+            } else if model.source != nil, model.mode == .photo, !model.exporting, model.batch?.running != true {
                 StatusTools(model: model)
             }
         }
@@ -28,6 +35,32 @@ struct StatusBar: View {
         .frame(height: Theme.Size.statusLine)
         .background(Theme.bg)
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct CompareWords: View {
+    let model: EditorModel
+
+    var body: some View {
+        Text(model.compareSummary)
+            .foregroundStyle(Theme.label)
+            .accessibilityLabel(model.compareSummary)
+    }
+}
+
+private struct CompareTools: View {
+    let model: EditorModel
+
+    var body: some View {
+        HStack(spacing: 14) {
+            StatusLink(title: "Swap", help: "Swap compared photographs", action: model.swapCompared)
+            StatusLink(
+                title: model.comparison?.layout == .slider ? "Side by side" : "Slider",
+                help: "Change compare layout",
+                action: model.toggleCompareLayout
+            )
+            StatusLink(title: "Done", help: "Stop comparing (C)", action: model.toggleCompare)
+        }
     }
 }
 
@@ -101,9 +134,12 @@ private struct ExportProgressWords: View {
 
 /// The status line's words, apart from the views so they can be tested.
 enum StatusText {
-    /// "Exporting 5 of 12 photographs": the one under way, counted from 1.
-    static func exporting(_ finished: Int, of total: Int) -> String {
-        "Exporting \(min(finished + 1, total)) of \(total) " + (total == 1 ? "photograph" : "photographs")
+    /// "Exporting 5 of 12 photographs": the one under way, counted from 1;
+    /// "Sending 5 of 12 photographs to Lightroom" for Open in Lightroom.
+    static func exporting(_ finished: Int, of total: Int, to lightroom: LightroomKind? = nil) -> String {
+        (lightroom == nil ? "Exporting " : "Sending ") + "\(min(finished + 1, total)) of \(total) " +
+            (total == 1 ? "photograph" : "photographs")
+            + (lightroom.map { " to \($0.title)" } ?? "")
     }
 
     /// "Cropping · 3:2 · 3936 × 2624 px".
@@ -188,6 +224,20 @@ private struct BatchOutcome: View {
                 }
             }
             .background(AnchorView(anchor: anchor))
+        }
+        .foregroundStyle(Theme.label)
+    }
+}
+
+/// "Exporting 5 of 12 photographs" and the rule, in the status line and
+/// the grid's foot.
+struct BatchProgress: View {
+    let run: BatchRun
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(StatusText.exporting(run.finished, of: run.total, to: run.journal.options.lightroom))
+            ProgressRule(fraction: run.fraction)
         }
         .foregroundStyle(Theme.label)
     }
@@ -287,11 +337,14 @@ private struct ZoomWord: View {
 
 /// Press and hold to compare with the photograph before developing, like
 /// Lightroom's Show Original. The decode starts when the pointer arrives.
-/// While it's held the word is in `paper` with the pencil under it.
+/// While it's held the word is in `paper` with the pencil under it. Its ⌄
+/// (Original ⌄, ticket 46) chooses what a press does instead: a split line,
+/// or compare side by side. Holding \ always holds.
 private struct OriginalWord: View {
     let model: EditorModel
     @State private var pressed = false
     @State private var hovered = false
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
         let enabled = model.canShowOriginal

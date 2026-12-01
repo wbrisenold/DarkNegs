@@ -25,6 +25,7 @@ fn main() -> Result<()> {
                 options.decode_scale = args.next().context("missing RAW scale")?.parse()?
             }
             "--no-orient" => options.apply_orientation = false,
+            "--max-long-side" => options.max_long_side = args.next().context("missing size")?.parse()?,
             "--lens-correction" => options.lens_correction.enabled = true,
             "--wb" => {
                 options.white_balance =

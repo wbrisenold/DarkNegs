@@ -187,6 +187,18 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(PreviewRules.display(shown: nil, wanted: shown), .placeholder)
     }
 
+    func testPreviewRequestContinuesOnlyWhileItsTileRemainsNextAndEligible() {
+        let active = PreviewTile.Key(generation: 1, request: ["film": .string("gold")])
+        XCTAssertTrue(PreviewRules.requestIsCurrent(active: active, wanted: active, eligible: true))
+        XCTAssertFalse(PreviewRules.requestIsCurrent(
+            active: active,
+            wanted: .init(generation: 2, request: ["film": .string("gold")]),
+            eligible: true
+        ))
+        XCTAssertFalse(PreviewRules.requestIsCurrent(active: active, wanted: active, eligible: false))
+        XCTAssertFalse(PreviewRules.requestIsCurrent(active: active, wanted: nil, eligible: true))
+    }
+
     @MainActor func testTilesKeepTheirPictureOnlyForTheSamePhotograph() throws {
         let tile = PreviewTile()
         let image = try EditorModel.thumbnailImage(Data(repeating: 128, count: 4 * 4 * 4), width: 4, height: 4, displaySpace: "sRGB")

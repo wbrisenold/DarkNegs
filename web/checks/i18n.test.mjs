@@ -36,7 +36,7 @@ function english() {
   for (const m of sources.matchAll(/\btr\(\s*[\w.>\s()]*?\?\s*"([^"]+)"\s*:\s*"([^"]+)"/g)) add(m[1], m[2]);
   add("Original", "Loading Original"); // updateOriginal's badge
   for (const m of sources.matchAll(/fold\("[^"]+", "([^"]+)"/g)) { add(m[1], `${m[1].toLowerCase()}s`); }
-  for (const m of sources.matchAll(/return stockGroups\(\w+\(\), \[([^\]]+)\]/g)) {
+  for (const m of sources.matchAll(/return stockGroups\((?:\w+|\(all \? \w+ : \w+\))\(\), \[([^\]]+)\]/g)) {
     for (const title of m[1].matchAll(/"([^"]+)"/g)) add(title[1]);
   }
   for (const m of sources.matchAll(/what [=:] "([^"]+)"/g)) strings.add(m[1]);
@@ -54,7 +54,10 @@ function english() {
     for (const c of section.controls ?? []) for (const label of [c.label, c.bw, c.help]) if (label) strings.add(label);
     for (const group of section.groups ?? []) {
       strings.add(group.title);
-      for (const c of group.controls) for (const label of [c.label, c.bw, c.help]) if (label) strings.add(label);
+      for (const c of group.controls) {
+        for (const label of [c.label, c.bw, c.help]) if (label) strings.add(label);
+        for (const { name, effect } of Object.values(c.filters ?? {})) add(name, effect);
+      }
     }
   }
   strings.add("Stock");
@@ -95,7 +98,7 @@ const notTranslated = new Set([ // brand, model and ratio names, shown as they a
   "WebGPU", "CPU", "English", "简体中文", "negs", "35mm", "16:9", "3:2 · 35mm", "4:3 · 645",
   "5:4 · 4×5", "7:5 · 5×7", "OKLCh", "OKLrab", "CAM16-UCS", "ACES RGC", "xy Chromaticity",
   "Black Pro-Mist", "Glimmerglass", "Pro-Mist", "CineBloom", "Hanatos 2025",
-  "Arctic 2026 (Beta 04)", "Mallett 2019",
+  "Arctic 2026 (Beta 04)", "Mallett 2019", "Athanor 2026 (Beta 2)",
 ]);
 
 test("every English string the app can show is translated", () => {

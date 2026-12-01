@@ -244,7 +244,9 @@ pub(crate) fn prepare(raw: &mut RawImage, settings: RawWhiteBalance) -> Result<(
             .as_flattened()
             .to_vec();
     }
-    raw.wb_coeffs = daylight_coefficients(&matrix)?;
+    let tag = u16::from(rawler::tags::DngTag::AnalogBalance);
+    let balance = analog_balance(raw.dng_tags.get(&tag), matrix.len() / 3);
+    raw.wb_coeffs = daylight_coefficients(&matrix, balance)?;
     Ok(())
 }
 
@@ -461,6 +463,29 @@ fn normalize_camera_model(make: &str, model: &str, table_maker: &str) -> String 
     key
 }
 
+/// DNG AnalogBalance already present in stored sensor values. Invalid or
+/// incomplete tags fall back to unity for every plane.
+fn analog_balance(tag: Option<&rawler::formats::tiff::Value>, channels: usize) -> [f64; 4] {
+    let ones = [1.0; 4];
+    let Some(value) = tag else {
+        return ones;
+    };
+    if !matches!(channels, 3 | 4) || value.count() != channels {
+        return ones;
+    }
+    let mut balance = ones;
+    for (i, v) in balance.iter_mut().take(channels).enumerate() {
+        match value.get_f32(i) {
+            Ok(Some(x)) if x.is_finite() && x > 0.0 => *v = f64::from(x),
+            _ => return ones,
+        }
+    }
+    if channels == 3 {
+        balance[3] = balance[1];
+    }
+    balance
+}
+
 pub(crate) fn is_monochrome(raw: &RawImage) -> bool {
     // Monochrome DNGs can be tagged LinearRaw with one sample per pixel,
     // which rawler's is_monochrome() (BlackIsZero only) doesn't recognize.
@@ -472,7 +497,7 @@ pub(crate) fn is_monochrome(raw: &RawImage) -> bool {
             ))
 }
 
-fn daylight_coefficients(matrix: &[f32]) -> Result<[f32; 4]> {
+fn daylight_coefficients(matrix: &[f32], analog_balance: [f64; 4]) -> Result<[f32; 4]> {
     ensure!(
         matches!(matrix.len(), 9 | 12),
         "RAW WB requires a 3- or 4-channel XYZ-to-camera matrix"
@@ -492,6 +517,9 @@ fn daylight_coefficients(matrix: &[f32]) -> Result<[f32; 4]> {
     }
     if matrix.len() == 9 {
         response[3] = response[1];
+    }
+    for (r, balance) in response.iter_mut().zip(analog_balance) {
+        *r *= balance;
     }
     let wb = response.map(|v| (response[1] / v) as f32);
     ensure!(
@@ -752,6 +780,89 @@ pub fn estimate_itcwb_with_method(
     })
 }
 
+/// Estimate a corrective RAW white balance from a neutral patch centered at
+/// normalized top-left image coordinates. The bounded 7×7 decoded-pixel area
+/// is averaged after rejecting dark, clipped, and non-finite pixels.
+pub fn estimate_neutral_white_balance(
+    image: &ImageBuf,
+    x: f64,
+    y: f64,
+    method: RawWhiteBalanceMethod,
+) -> Result<(f64, f64)> {
+    ensure!(image.width > 0 && image.height > 0, "RAW WB sample needs a non-empty image");
+    ensure!(x.is_finite() && y.is_finite() && (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y),
+        "Click inside the photograph to sample white balance");
+
+    let center_x = (x * image.width as f64).floor() as i64;
+    let center_y = (y * image.height as f64).floor() as i64;
+    let mut channels: [Vec<f64>; 3] = std::array::from_fn(|_| Vec::with_capacity(49));
+    for py in (center_y - 3).max(0)..=(center_y + 3).min(image.height as i64 - 1) {
+        for px in (center_x - 3).max(0)..=(center_x + 3).min(image.width as i64 - 1) {
+            let rgb = image.get(px as u32, py as u32).map(f64::from);
+            let luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+            if !rgb.iter().all(|v| v.is_finite() && *v >= 0.0)
+                || luminance < 0.01
+                || max3(rgb) >= 0.995
+            {
+                continue;
+            }
+            for channel in 0..3 {
+                channels[channel].push(rgb[channel]);
+            }
+        }
+    }
+    let count = channels[0].len();
+    ensure!(count >= 9, "Choose a larger, well-lit neutral area without clipped highlights");
+    let mut sample = [0.0; 3];
+    for channel in 0..3 {
+        let values = &mut channels[channel];
+        values.sort_by(f64::total_cmp);
+        let trim = values.len() / 10;
+        sample[channel] = values[trim..values.len() - trim].iter().sum::<f64>()
+            / (values.len() - 2 * trim) as f64;
+    }
+    ensure!(sample.iter().all(|v| v.is_finite() && *v > 0.0), "The selected area cannot produce a reliable white balance");
+
+    // Search in mireds for uniform perceptual temperature coverage. Tint is
+    // constrained to the supported ITCWB range; refinement uses the same CAT
+    // matrix as the RAW rendering path.
+    let score = |mired: f64, tint: f64| {
+        let corrected = mv(adjustment_matrix(1_000_000.0 / mired, tint, method), sample);
+        if !corrected.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return f64::INFINITY;
+        }
+        (corrected[0] / corrected[1]).ln().powi(2)
+            + (corrected[2] / corrected[1]).ln().powi(2)
+    };
+    let mut best = (f64::INFINITY, 154.0, 1.0);
+    for mired in (40..=600).step_by(8) {
+        for tint_step in 0..=12 {
+            let tint = 0.7 + tint_step as f64 * 0.05;
+            let candidate = score(mired as f64, tint);
+            if candidate < best.0 {
+                best = (candidate, mired as f64, tint);
+            }
+        }
+    }
+    let low_mired = (best.1 - 8.0).max(40.0);
+    let high_mired = (best.1 + 8.0).min(600.0);
+    let low_tint = (best.2 - 0.05).max(0.7);
+    let high_tint = (best.2 + 0.05).min(1.3);
+    for step in 0..=32 {
+        let mired = low_mired + (high_mired - low_mired) * step as f64 / 32.0;
+        for tint_step in 0..=20 {
+            let tint = low_tint + (high_tint - low_tint) * tint_step as f64 / 20.0;
+            let candidate = score(mired, tint);
+            if candidate < best.0 {
+                best = (candidate, mired, tint);
+            }
+        }
+    }
+    ensure!(best.0.is_finite(), "The selected area cannot produce a reliable white balance");
+    ensure!(best.0 <= 0.02, "The clicked area is too strongly colored to estimate white balance");
+    Ok(((1_000_000.0 / best.1).clamp(1667.0, 25000.0), best.2.clamp(0.7, 1.3)))
+}
+
 fn max3(v: [f64; 3]) -> f64 {
     v[0].max(v[1]).max(v[2])
 }
@@ -868,7 +979,7 @@ mod tests {
     #[test]
     fn daylight_coefficients_project_white_and_normalize_green() {
         let m = [0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.75];
-        let wb = daylight_coefficients(&m).unwrap();
+        let wb = daylight_coefficients(&m, [1.0; 4]).unwrap();
         let white = whitepoint(6504.0);
         assert!((f64::from(wb[0]) * 0.5 * white[0] - 1.0).abs() < 1e-7);
         assert_eq!(wb[1], 1.0);
@@ -876,10 +987,37 @@ mod tests {
         assert_eq!(wb[3], wb[1]);
         let mut four = m.to_vec();
         four.extend_from_slice(&[0.0, 0.5, 0.0]);
-        assert_eq!(daylight_coefficients(&four).unwrap()[3], 2.0);
-        assert!(daylight_coefficients(&[0.0; 9]).is_err());
-        assert!(daylight_coefficients(&[f32::NAN; 9]).is_err());
-        assert!(daylight_coefficients(&[1.0; 6]).is_err());
+        assert_eq!(daylight_coefficients(&four, [1.0; 4]).unwrap()[3], 2.0);
+        // Stored values already carry AnalogBalance: undo it, not twice.
+        let balanced = daylight_coefficients(&m, [2.0, 1.0, 0.5, 1.0]).unwrap();
+        assert!((balanced[0] - wb[0] / 2.0).abs() < 1e-6);
+        assert!((balanced[2] - wb[2] * 2.0).abs() < 1e-6);
+        assert_eq!(balanced[1], 1.0);
+        assert!(daylight_coefficients(&[0.0; 9], [1.0; 4]).is_err());
+        assert!(daylight_coefficients(&[f32::NAN; 9], [1.0; 4]).is_err());
+        assert!(daylight_coefficients(&[1.0; 6], [1.0; 4]).is_err());
+    }
+
+    #[test]
+    fn analog_balance_needs_one_valid_value_per_plane() {
+        use rawler::formats::tiff::{Rational, SRational, Value};
+        let r = |v: &[(u32, u32)]| Value::Rational(v.iter().map(|&(n, d)| Rational::new(n, d)).collect());
+        assert_eq!(analog_balance(None, 3), [1.0; 4]);
+        let three = r(&[(5, 2), (3, 2), (7, 4)]);
+        assert_eq!(analog_balance(Some(&three), 3), [2.5, 1.5, 1.75, 1.5]);
+        let four = r(&[(5, 2), (3, 2), (7, 4), (1, 2)]);
+        assert_eq!(analog_balance(Some(&four), 4), [2.5, 1.5, 1.75, 0.5]);
+        // The count must match the matrix's planes.
+        assert_eq!(analog_balance(Some(&three), 4), [1.0; 4]);
+        assert_eq!(analog_balance(Some(&four), 3), [1.0; 4]);
+        assert_eq!(analog_balance(Some(&r(&[(1, 1); 2])), 3), [1.0; 4]);
+        // Zero, infinite, NaN, negative and non-numeric values are ignored.
+        for bad in [(0, 1), (1, 0), (0, 0)] {
+            assert_eq!(analog_balance(Some(&r(&[(1, 1), bad, (1, 1)])), 3), [1.0; 4], "{bad:?}");
+        }
+        let negative = Value::SRational(vec![SRational::new(1, 1), SRational::new(-1, 1), SRational::new(1, 1)]);
+        assert_eq!(analog_balance(Some(&negative), 3), [1.0; 4]);
+        assert_eq!(analog_balance(Some(&Value::Undefined(vec![1, 1, 1])), 3), [1.0; 4]);
     }
 
     #[test]

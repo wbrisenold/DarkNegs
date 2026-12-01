@@ -17,14 +17,14 @@ enum ColorSeparationPreset: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .manual: "Manual split tone"
-        case .monochromatic: "Single tone"
-        case .analogous: "Soft split tone"
-        case .complementary: "Cinematic complementary"
+        case .manual: "Manual"
+        case .monochromatic: "Monochromatic"
+        case .analogous: "Analogous"
+        case .complementary: "Complementary"
         case .splitComplementary: "Split complementary"
-        case .triadic: "Triadic color grade"
-        case .tetradic: "Four-tone palette"
-        case .square: "Square palette"
+        case .triadic: "Triadic"
+        case .tetradic: "Tetradic"
+        case .square: "Square"
         }
     }
 

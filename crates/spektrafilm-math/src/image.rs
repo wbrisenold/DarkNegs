@@ -29,6 +29,32 @@ impl ImageBuf {
         }
     }
 
+    /// Panics unless `data` holds exactly `width × height` RGB pixels. The
+    /// fields are public, so a struct literal or a `data` resize can break
+    /// what `from_data` checked; the pipeline asserts this at stage
+    /// boundaries, where a wrong length would otherwise misindex silently.
+    /// An empty image passes: that is an operating error (a photograph with
+    /// no pixels), which callers report rather than assert.
+    #[track_caller]
+    pub fn assert_layout(&self) {
+        assert_eq!(
+            self.data.len(),
+            self.pixel_count() * 3,
+            "ImageBuf {}×{} holds {} values",
+            self.width,
+            self.height,
+            self.data.len()
+        );
+    }
+
+    /// [`Self::assert_layout`], and the image is `width × height`: for a
+    /// stage that must keep the size it was given.
+    #[track_caller]
+    pub fn assert_size(&self, width: u32, height: u32) {
+        assert_eq!((self.width, self.height), (width, height), "stage changed the image size");
+        self.assert_layout();
+    }
+
     pub fn pixel_count(&self) -> usize {
         (self.width as usize) * (self.height as usize)
     }
@@ -167,6 +193,22 @@ impl ImageBuf {
         };
         self.oriented(tag)
     }
+
+    /// Mirrored left to right if `flip`, then turned `quarter_turns` × 90°
+    /// clockwise: every orientation a photograph can have. A mirror top to
+    /// bottom is `flip` with a half turn. Unflipped, it is `rotated_cw`.
+    pub fn flipped_rotated_cw(self, flip: bool, quarter_turns: i32) -> Self {
+        if !flip {
+            return self.rotated_cw(quarter_turns);
+        }
+        let tag = match quarter_turns.rem_euclid(4) {
+            1 => 7,
+            2 => 4,
+            3 => 5,
+            _ => 2,
+        };
+        self.oriented(tag)
+    }
 }
 
 impl std::fmt::Debug for ImageBuf {
@@ -184,6 +226,27 @@ impl std::fmt::Debug for ImageBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_assertions_accept_valid_and_empty_images() {
+        ImageBuf::new(3, 2).assert_size(3, 2);
+        // No pixels is an operating error the caller reports, not a broken invariant.
+        ImageBuf::new(0, 0).assert_layout();
+    }
+
+    #[test]
+    #[should_panic(expected = "holds 17 values")]
+    fn layout_assertion_catches_a_short_buffer() {
+        let mut image = ImageBuf::new(3, 2);
+        image.data.pop();
+        image.assert_layout();
+    }
+
+    #[test]
+    #[should_panic(expected = "stage changed the image size")]
+    fn size_assertion_catches_a_resized_stage_output() {
+        ImageBuf::new(3, 2).assert_size(2, 3);
+    }
     use crate::precision::from_f64;
 
     #[test]
@@ -276,6 +339,27 @@ mod tests {
         assert_eq!(src_at(&t, 1, 2), (2, 1));
         let tv = coord_img().oriented(7);
         assert_eq!(src_at(&tv, 0, 0), (2, 1));
+    }
+
+    #[test]
+    fn test_flip_then_turn() {
+        // Flipped alone: the top-left pixel is the old top-right.
+        let f = coord_img().flipped_rotated_cw(true, 0);
+        assert_eq!((f.width, f.height), (3, 2));
+        assert_eq!(src_at(&f, 0, 0), (2, 0));
+        // Every turn of the flipped image is the mirror, then the turn.
+        for turns in -4..8 {
+            let mirrored = coord_img().flipped_rotated_cw(true, 0);
+            assert_eq!(coord_img().flipped_rotated_cw(true, turns).data, mirrored.rotated_cw(turns).data, "{turns}");
+            assert_eq!(coord_img().flipped_rotated_cw(false, turns).data, coord_img().rotated_cw(turns).data);
+        }
+        // A mirror top to bottom is a flip and a half turn, pixel for pixel.
+        let v = coord_img().flipped_rotated_cw(true, 2);
+        for y in 0..2 {
+            for x in 0..3 {
+                assert_eq!(src_at(&v, x, y), (x, 1 - y));
+            }
+        }
     }
 
     #[test]

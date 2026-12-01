@@ -87,7 +87,7 @@ struct SessionMatch: Codable, Equatable, Sendable {
 
 extension EditState {
     /// Values a saved edit can't have: a crop outside the photograph, a
-    /// rotation that isn't a quarter turn.
+    /// rotation that isn't a quarter turn, a flip that isn't yes or no.
     func validate() throws {
         let values = [crop.rect.minX, crop.rect.minY, crop.rect.width, crop.rect.height,
                       crop.custom.width, crop.custom.height, crop.angle]

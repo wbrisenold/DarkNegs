@@ -1,0 +1,1048 @@
+//! `NEGS_FRAME_BENCH=<out.json>`: the app drives itself through the
+//! library's motion and writes how its frames went, then quits. Open a
+//! folder (the photograph or folder argument) of 60 or more photographs:
+//!
+//! 1. waits for the library and the strip's thumbnails to settle;
+//! 2. marks a few photographs (on a scratch copy only!) so the strip and
+//!    grid draw stars, picks, rejects and a selection;
+//! 3. **strip**: flings the strip back and forth for 4 s;
+//! 4. **flight**: opens and folds the grid five times (`SheetFlight`);
+//! 5. **grid**: flings the open grid down and up for 6 s (four flings each
+//!    way from 8000 DIP/s, as `windows/src/ui/grid_bench.rs`);
+//!
+//! each with every frame asked for, and writes per phase the frame
+//! intervals' and the render passes' median, p95, p99 and max (ms) and the
+//! frames over 1.5 refresh intervals of 60 Hz.
+//!
+//! `NEGS_BENCH_TOUR=large` is the pre-release check for large folders
+//! (`scripts/prerelease_bench.py`, issue #24): open a folder of thousands of
+//! photographs and, while their thumbnails are still being read and
+//! developed, it sits idle for 10 s without asking for frames, flings the
+//! strip, opens, flings and folds the grid, opens three photographs, and
+//! sits idle again. Per phase it adds the UI thread's CPU (% of one core)
+//! and its strip and grid syncs (count, median, p95, max ms) to the frame
+//! numbers: long syncs and a busy idle UI thread are what made the window
+//! sluggish and the CPU busy when nothing happened.
+//!
+//! `NEGS_BENCH_TOUR=print` instead walks the photograph view for its
+//! pictures (no timings): the print on its sheet in three themes, a black
+//! border on a black sheet (the light table), cropping and straightening,
+//! Image Only and upside down.
+//!
+//! `NEGS_BENCH_SHOTS=<dir>`: at named moments (the strip, the grid with
+//! its marks and selection, filtered, halfway through an opening and a
+//! fold held still, other themes) it writes `<dir>/<name>.ready` and holds
+//! until `<name>.done` appears (or 6 s), for a script outside to capture
+//! the window.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Window};
+use negs_app::model::{LibraryKey, dirty};
+use negs_app::theme::ThemeName;
+use negs_library::{Filter, FlagFilter, Item};
+
+use crate::NegsApp;
+use crate::grid;
+
+#[derive(Clone, Debug)]
+enum Step {
+    WaitLoaded,
+    /// Until nothing is read or developed for a second (at most `secs`).
+    WaitThumbs(f64),
+    Mark,
+    Shot(&'static str),
+    /// Flings the strip for `secs`, measured as `phase`.
+    StripFling(f64, &'static str),
+    /// The strip back on the open photograph (where the fling left it is
+    /// nowhere near the grid's cells, so nothing would fly).
+    CentreStrip,
+    OpenGrid(Option<&'static str>),
+    CloseGrid(Option<&'static str>),
+    WaitFlight,
+    /// Holds a flight at `fraction` of its run.
+    Freeze(f64),
+    Unfreeze,
+    Hold(u64),
+    Select,
+    Filtered(bool),
+    Theme(ThemeName),
+    /// Flings the open grid for `secs`, measured as `phase`.
+    GridFling(f64, &'static str),
+    /// No frames asked for `secs`: the UI thread's own work, as `phase`.
+    Idle(f64, &'static str),
+    /// Frames measured as `phase` from here (None stops).
+    Measure(Option<&'static str>),
+    /// Until the open photograph is developed and nothing's updating.
+    WaitDeveloped,
+    /// The viewer sheet, by its stored key ("" for the theme's own).
+    Sheet(&'static str),
+    /// A black border, or none.
+    BlackBorder(bool),
+    /// Begin cropping, or end it (applying or not).
+    Crop(Option<bool>),
+    Straighten(f64),
+    ImageOnly(bool),
+    UpsideDown(bool),
+    /// Compares the first two photographs (or the open one with its
+    /// original), side by side or as a slider; None leaves.
+    Compare(Option<(bool, negs_app::compare::Layout)>),
+    ZoomActual(bool),
+    /// A parameter switched on or off (grain, glare: off for pixel compares).
+    Param(&'static str, bool),
+    /// The edits written to the photograph's sidecar now.
+    SaveLibrary,
+    /// The export card opened (File › Export: a batch in the grid), or closed.
+    Card(bool),
+    /// Exports the open photograph with the remembered choices into
+    /// `NEGS_BENCH_EXPORT_DIR` under its default name, and waits for it.
+    ExportHere,
+    /// Opens the `n`th photograph shown.
+    OpenItem(usize),
+    /// A number parameter of the open photograph.
+    Num(&'static str, f64),
+    /// Crops the open photograph square and applies it.
+    CropSquare,
+    /// Rates or flags the open photograph.
+    Key(LibraryKey),
+    /// Notes what the first `n` photographs carry: marks, exposure, crop.
+    Report(usize),
+    /// Opens Settings at a page, or closes it.
+    Settings(Option<crate::settings_window::Tab>),
+    /// Opens a menu of the in-window menu bar (by title) and a submenu.
+    MenuBar(Option<(&'static str, Option<usize>)>),
+    /// Tiles off and the film's stock menu open, or tiles back on.
+    StockMenu(bool),
+    /// The film (false) or paper (true) tray opened, or closed (None).
+    Tray(Option<bool>),
+    /// The inspector's Adjustments or Presets pane.
+    Pane(negs_app::model::Pane),
+    /// Applies the `n`th preset.
+    ApplyPreset(usize),
+    /// A small state for its picture: 1 Updating, 2 a failed develop,
+    /// 3 the empty window (the photograph only hidden), 0 back to normal.
+    Small(u8),
+    Write,
+}
+
+pub struct Bench {
+    out: PathBuf,
+    shots: Option<PathBuf>,
+    steps: Vec<Step>,
+    at: usize,
+    /// The photograph hidden for the empty window's picture.
+    hidden_source: Option<PathBuf>,
+    step_started: Instant,
+    step_frames: u32,
+    /// The phase frames are being measured for, and the last frame's time.
+    phase: Option<&'static str>,
+    last_frame: Option<Instant>,
+    frame_started: Option<Instant>,
+    intervals: BTreeMap<&'static str, Vec<f64>>,
+    builds: BTreeMap<&'static str, Vec<f64>>,
+    quiet_since: Option<Instant>,
+    started: Instant,
+    notes: Vec<String>,
+    export_started: Option<Instant>,
+    theme_before: Option<ThemeName>,
+    /// The strip's scroll as a fling began.
+    origin: f64,
+    /// The phase whose UI-thread CPU and syncs are being counted: since
+    /// when, and the thread's CPU seconds then.
+    window: Option<(&'static str, Instant, Option<f64>)>,
+    /// Per phase: seconds, the UI thread's CPU seconds, syncs.
+    windows: BTreeMap<&'static str, (f64, Option<f64>, Vec<Sync>)>,
+    /// The load average as the bench began.
+    load_before: Option<f64>,
+}
+
+/// A strip and grid sync: seconds of wall time and of the UI thread's CPU.
+/// The CPU is what the sync costs; the wall time also counts the thread
+/// waiting for a core when the machine is busy.
+#[derive(Clone, Copy)]
+struct Sync {
+    wall: f64,
+    cpu: f64,
+}
+
+thread_local! {
+    /// Strip and grid syncs since the counted phase began, while one is.
+    static SYNCS: std::cell::RefCell<Option<Vec<Sync>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether syncs are being counted (a bench phase is running).
+pub fn counting() -> bool {
+    SYNCS.with(|s| s.borrow().is_some())
+}
+
+/// A strip and grid sync took `wall` seconds, `cpu` of them on the CPU
+/// (`NegsApp::after_model_update`).
+pub fn note_sync(wall: f64, cpu: f64) {
+    SYNCS.with(|s| {
+        if let Some(syncs) = s.borrow_mut().as_mut() {
+            syncs.push(Sync { wall, cpu });
+        }
+    });
+}
+
+/// The one-minute load average (Mac and Linux).
+fn load_average() -> Option<f64> {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn getloadavg(loads: *mut f64, count: i32) -> i32;
+        }
+        let mut load = 0.0;
+        (unsafe { getloadavg(&mut load, 1) } == 1).then_some(load)
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+/// The calling thread's CPU time so far, seconds.
+pub fn thread_cpu() -> Option<f64> {
+    #[cfg(unix)]
+    {
+        #[repr(C)]
+        struct Timespec {
+            sec: i64,
+            nsec: i64,
+        }
+        unsafe extern "C" {
+            fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+        }
+        #[cfg(target_os = "macos")]
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
+        #[cfg(not(target_os = "macos"))]
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+        let mut t = Timespec { sec: 0, nsec: 0 };
+        (unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0).then(|| t.sec as f64 + t.nsec as f64 * 1e-9)
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+        let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 * 1e-7;
+        Some(ticks(kernel) + ticks(user))
+    }
+    #[cfg(not(any(unix, windows)))]
+    None
+}
+
+impl Bench {
+    pub fn from_env() -> Option<Bench> {
+        let out = PathBuf::from(std::env::var_os("NEGS_FRAME_BENCH")?);
+        let shots = std::env::var_os("NEGS_BENCH_SHOTS").map(PathBuf::from);
+        if let Some(dir) = &shots {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        use Step::*;
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "hold") {
+            // The window idle for 20 s, for checks from outside (hit tests).
+            return Some(Bench::with_steps(out, shots, vec![WaitLoaded, WaitDeveloped, Hold(20_000), Write]));
+        }
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "look") {
+            // The look-parity states in every theme (`NEGS_BENCH_THEMES`,
+            // comma-separated keys, or all six): the photograph, both trays,
+            // Presets, the grid, Compare and Crop.
+            use negs_app::compare::Layout;
+            use negs_app::model::Pane;
+            let themes: Vec<ThemeName> = match std::env::var("NEGS_BENCH_THEMES") {
+                Ok(list) => list.split(',').filter_map(|k| ThemeName::parse(k.trim())).collect(),
+                Err(_) => ThemeName::ALL.to_vec(),
+            };
+            let only: Option<Vec<String>> = std::env::var("NEGS_BENCH_STATES").ok().map(|l| l.split(',').map(|s| s.trim().to_string()).collect());
+            let want = |state: &str| only.as_ref().is_none_or(|o| o.iter().any(|s| s == state));
+            let mut steps = vec![WaitLoaded, WaitDeveloped, WaitThumbs(30.0), Hold(400)];
+            for theme in themes {
+                let key = theme.key();
+                let name = |state: &str| -> &'static str { Box::leak(format!("{state}-{key}").into_boxed_str()) };
+                steps.extend([Theme(theme), Hold(400)]);
+                if want("photo") {
+                    steps.extend([Shot(name("photo"))]);
+                }
+                if want("tray-film") {
+                    steps.extend([Tray(Some(false)), WaitThumbs(20.0), Hold(800), Shot(name("tray-film")), Tray(None), Hold(200)]);
+                }
+                if want("tray-paper") {
+                    steps.extend([Tray(Some(true)), WaitThumbs(20.0), Hold(800), Shot(name("tray-paper")), Tray(None), Hold(200)]);
+                }
+                if want("presets") {
+                    steps.extend([Pane(Pane::Presets), WaitThumbs(20.0), Hold(600), Shot(name("presets")), ApplyPreset(1), WaitDeveloped, Hold(600), Shot(name("presets-applied")), Pane(Pane::Adjustments), Hold(200)]);
+                }
+                if want("grid") {
+                    steps.extend([OpenGrid(None), WaitFlight, Select, WaitThumbs(20.0), Hold(500), Shot(name("grid")), CloseGrid(None), WaitFlight, Hold(300)]);
+                }
+                if want("compare") {
+                    steps.extend([Compare(Some((false, Layout::SideBySide))), Hold(2500), Shot(name("compare")), Compare(None), Compare(Some((false, Layout::Slider))), Hold(1500), Shot(name("compare-slider")), Compare(None), Hold(300)]);
+                }
+                if want("crop") {
+                    steps.extend([Crop(None), Hold(800), Shot(name("crop")), Crop(Some(false)), WaitDeveloped, Hold(200)]);
+                }
+                if want("states") {
+                    steps.extend([Small(1), Hold(400), Shot(name("updating")), Small(0), Small(2), Hold(400), Shot(name("failed")), Small(0), WaitDeveloped, Small(3), Hold(500), Shot(name("empty")), Small(0), Hold(400)]);
+                }
+                if want("settings") {
+                    use crate::settings_window::Tab;
+                    for (tab, t) in [(Tab::Photographs, "settings-photographs"), (Tab::Speed, "settings-speed"), (Tab::Upkeep, "settings-upkeep"), (Tab::Look, "settings-look")] {
+                        steps.extend([Settings(Some(tab)), Hold(700), Shot(name(t))]);
+                    }
+                    steps.extend([Settings(Some(Tab::Photographs)), Settings(None), Hold(400)]);
+                }
+                if want("export") {
+                    steps.extend([Card(true), Hold(500), Shot(name("export-card")), Card(false), Hold(200)]);
+                }
+            }
+            steps.extend([Theme(ThemeName::Darkroom), Hold(200), Write]);
+            if shots.is_none() {
+                steps.retain(|s| !matches!(s, Shot(_)));
+            }
+            return Some(Bench::with_steps(out, shots, steps));
+        }
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "settings") {
+            // Settings' four pages, two themes on Look, and (off the Mac)
+            // the in-window menu bar's Photo › Rating open.
+            use crate::settings_window::Tab;
+            let mut steps = vec![WaitLoaded, WaitDeveloped, Hold(400)];
+            for (tab, name) in [(Tab::Photographs, "settings-photographs"), (Tab::Speed, "settings-speed"), (Tab::Upkeep, "settings-upkeep"), (Tab::Look, "settings-look")] {
+                steps.extend([Settings(Some(tab)), Hold(700), Shot(name)]);
+            }
+            steps.extend([Theme(ThemeName::LightTable), Hold(500), Shot("settings-look-light-table"), Theme(ThemeName::PlainDark), Hold(500), Shot("settings-look-plain-dark"), Theme(ThemeName::Darkroom)]);
+            steps.extend([Settings(Some(Tab::Photographs)), Settings(None), Hold(400)]);
+            // With the tiles off, the film's name opens the stock menu.
+            steps.extend([StockMenu(true), Hold(500), Shot("stock-menu-tiles-off"), StockMenu(false)]);
+            if !cfg!(target_os = "macos") {
+                steps.extend([MenuBar(Some(("Photo", Some(2)))), Hold(500), Shot("menu-photo-rating"), MenuBar(Some(("File", None))), Hold(400), Shot("menu-file"), MenuBar(None)]);
+            }
+            steps.push(Write);
+            return Some(Bench::with_steps(out, shots, steps));
+        }
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "sidecar") {
+            // The sidecar round trip (`NEGS_BENCH_SIDE`): mac1 edits, crops
+            // and rates; pc reads that, then edits two others; mac2 reads.
+            const EV: &str = "camera.exposure_compensation_ev";
+            let side = std::env::var("NEGS_BENCH_SIDE").unwrap_or_default();
+            let mut steps = vec![WaitLoaded, WaitDeveloped, Report(6)];
+            match side.as_str() {
+                "mac1" => steps.extend([OpenItem(0), WaitDeveloped, Num(EV, 0.7), CropSquare, OpenItem(1), WaitDeveloped, Key(LibraryKey::Rate(3)), OpenItem(2), WaitDeveloped, Key(LibraryKey::Pick)]),
+                "pc" => steps.extend([OpenItem(3), WaitDeveloped, Key(LibraryKey::Rate(5)), OpenItem(4), WaitDeveloped, Num(EV, -0.3), Key(LibraryKey::Reject)]),
+                _ => {}
+            }
+            steps.extend([SaveLibrary, OpenItem(0), WaitDeveloped, Report(6), OpenItem(4), WaitDeveloped, Report(6), Write]);
+            return Some(Bench::with_steps(out, shots, steps));
+        }
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "export") {
+            // The export card, single and batch, then a real export of the
+            // open photograph with grain and glare off (pixel compares).
+            let mut steps = vec![WaitLoaded, WaitDeveloped, Param("film_render.grain.active", false), Param("print_render.glare.active", false), WaitDeveloped, SaveLibrary, Hold(400)];
+            steps.extend([Card(true), Hold(500), Shot("export-card"), Card(false)]);
+            steps.extend([Theme(ThemeName::LightTable), Card(true), Hold(400), Shot("export-card-light-table"), Card(false), Theme(ThemeName::PlainDark), Card(true), Hold(400), Shot("export-card-plain-dark"), Card(false), Theme(ThemeName::Darkroom)]);
+            steps.extend([OpenGrid(None), WaitFlight, Select, Hold(300), Card(true), Hold(500), Shot("export-card-batch"), Card(false), CloseGrid(None), WaitFlight, Hold(300)]);
+            steps.extend([ExportHere, Hold(300), Write]);
+            if shots.is_none() {
+                steps.retain(|s| !matches!(s, Shot(_)));
+            }
+            return Some(Bench::with_steps(out, shots, steps));
+        }
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "print") {
+            let mut steps = vec![WaitLoaded, WaitDeveloped, Hold(600), Shot("print-darkroom")];
+            steps.extend([Theme(ThemeName::LightTable), Hold(400), Shot("print-light-table"), Theme(ThemeName::PlainDark), Hold(400), Shot("print-plain-dark")]);
+            steps.extend([Theme(ThemeName::Darkroom), Sheet("black"), BlackBorder(true), WaitDeveloped, Hold(600), Shot("print-black-border-on-black")]);
+            steps.extend([BlackBorder(false), Sheet(""), WaitDeveloped, Crop(None), Hold(800), Shot("crop"), Straighten(4.5), Hold(800), Shot("crop-straighten"), Crop(Some(false)), WaitDeveloped]);
+            steps.extend([ImageOnly(true), Hold(500), Shot("image-only"), ImageOnly(false), UpsideDown(true), Hold(500), Shot("upside-down"), UpsideDown(false), Hold(200)]);
+            use negs_app::compare::Layout;
+            steps.extend([Compare(Some((false, Layout::SideBySide))), Hold(2500), Shot("compare-side-by-side"), Compare(None), Compare(Some((false, Layout::Slider))), Hold(1500), Shot("compare-slider")]);
+            steps.extend([ZoomActual(true), Hold(1500), Shot("compare-slider-100"), ZoomActual(false), Compare(None), Compare(Some((true, Layout::SideBySide))), Hold(3000), Shot("compare-original"), Compare(None), Hold(300)]);
+            // Crop and Compare in the other two themes the gate asks for.
+            for (theme, crop, compare) in [(ThemeName::LightTable, "crop-light-table", "compare-light-table"), (ThemeName::PlainDark, "crop-plain-dark", "compare-plain-dark")] {
+                steps.extend([Theme(theme), Hold(300), Crop(None), Straighten(4.5), Hold(800), Shot(crop), Crop(Some(false)), WaitDeveloped]);
+                steps.extend([Compare(Some((false, Layout::SideBySide))), Hold(2500), Shot(compare), Compare(None), Hold(300)]);
+            }
+            steps.extend([Theme(ThemeName::Darkroom), Hold(300), Write]);
+            if shots.is_none() {
+                steps.retain(|s| !matches!(s, Shot(_)));
+            }
+            return Some(Bench::with_steps(out, shots, steps));
+        }
+        if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "large") {
+            // Nothing waits for thumbnails: the point is how the window does
+            // while they're coming. Nothing is marked either.
+            let mut steps = vec![WaitLoaded, Hold(1000), Idle(10.0, "large_idle"), StripFling(4.0, "large_strip"), CentreStrip, Hold(300)];
+            // The first opening (unmeasured) lays the grid out; a measured
+            // fling, then a measured fold and opening.
+            steps.extend([OpenGrid(None), WaitFlight, Hold(300), GridFling(6.0, "large_grid"), CloseGrid(Some("large_flight_fold")), WaitFlight, Hold(300)]);
+            steps.extend([OpenGrid(Some("large_flight_open")), WaitFlight, Hold(300), CloseGrid(None), WaitFlight, Hold(300)]);
+            steps.push(Measure(Some("large_open")));
+            for n in [1, 2, 3] {
+                steps.extend([OpenItem(n), WaitDeveloped]);
+            }
+            steps.extend([Measure(None), Idle(10.0, "large_idle_after"), Write]);
+            return Some(Bench::with_steps(out, shots, steps));
+        }
+        let mut steps = vec![WaitLoaded, WaitThumbs(150.0), Mark, Hold(400), Shot("strip"), StripFling(4.0, "strip"), CentreStrip, Hold(300)];
+        // A first opening to warm the grid's thumbnails, then settle.
+        steps.extend([OpenGrid(None), WaitFlight, WaitThumbs(150.0), CloseGrid(None), WaitFlight, Hold(500)]);
+        for _ in 0..5 {
+            steps.extend([OpenGrid(Some("flight_open")), WaitFlight, Hold(250), CloseGrid(Some("flight_fold")), WaitFlight, Hold(250)]);
+        }
+        steps.extend([OpenGrid(None), WaitFlight, Select, Hold(400), Shot("grid"), GridFling(6.0, "grid"), Hold(300)]);
+        steps.extend([Filtered(true), Hold(400), Shot("grid-filtered"), Filtered(false), Hold(200)]);
+        steps.extend([Theme(ThemeName::ContactSheet), Hold(400), Shot("grid-contact-sheet"), Theme(ThemeName::LightTable), Hold(400), Shot("grid-light-table")]);
+        steps.extend([Theme(ThemeName::Darkroom), Hold(300), CloseGrid(None), Freeze(0.45), Hold(300), Shot("fold-midflight"), Unfreeze, WaitFlight, Hold(300)]);
+        steps.extend([OpenGrid(None), Freeze(0.4), Hold(300), Shot("open-midflight"), Unfreeze, WaitFlight, Hold(200), CloseGrid(None), WaitFlight, Hold(300), Write]);
+        if shots.is_none() {
+            steps.retain(|s| !matches!(s, Shot(_)));
+        }
+        Some(Bench::with_steps(out, shots, steps))
+    }
+
+    fn with_steps(out: PathBuf, shots: Option<PathBuf>, steps: Vec<Step>) -> Bench {
+        let now = Instant::now();
+        Bench {
+            out,
+            shots,
+            steps,
+            at: 0,
+            hidden_source: None,
+            step_started: now,
+            step_frames: 0,
+            phase: None,
+            last_frame: None,
+            frame_started: None,
+            intervals: BTreeMap::new(),
+            builds: BTreeMap::new(),
+            quiet_since: None,
+            started: now,
+            notes: vec![],
+            export_started: None,
+            theme_before: None,
+            origin: 0.0,
+            window: None,
+            windows: BTreeMap::new(),
+            load_before: load_average(),
+        }
+    }
+
+    /// A render pass starts: its interval from the last one, if measured.
+    pub fn frame_start(&mut self) {
+        let now = Instant::now();
+        if let (Some(phase), Some(last)) = (self.phase, self.last_frame) {
+            self.intervals.entry(phase).or_default().push((now - last).as_secs_f64() * 1000.0);
+        }
+        self.last_frame = self.phase.map(|_| now);
+        self.frame_started = Some(now);
+    }
+
+    /// The render pass is built.
+    pub fn frame_end(&mut self) {
+        if let (Some(phase), Some(start)) = (self.phase, self.frame_started.take()) {
+            self.builds.entry(phase).or_default().push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    fn measure(&mut self, phase: Option<&'static str>) {
+        self.phase = phase;
+        self.last_frame = phase.map(|_| Instant::now());
+        self.count(phase);
+    }
+
+    /// Ends the counted phase, if one is, and begins `phase`'s.
+    fn count(&mut self, phase: Option<&'static str>) {
+        let syncs = SYNCS.with(|s| s.borrow_mut().take()).unwrap_or_default();
+        if let Some((name, since, cpu)) = self.window.take() {
+            let entry = self.windows.entry(name).or_insert((0.0, Some(0.0), vec![]));
+            entry.0 += since.elapsed().as_secs_f64();
+            entry.1 = match (entry.1, cpu, thread_cpu()) {
+                (Some(sum), Some(then), Some(now)) => Some(sum + now - then),
+                _ => None,
+            };
+            entry.2.extend(syncs);
+        }
+        if let Some(name) = phase {
+            SYNCS.with(|s| *s.borrow_mut() = Some(vec![]));
+            self.window = Some((name, Instant::now(), thread_cpu()));
+        }
+    }
+
+    fn next(&mut self) {
+        self.at += 1;
+        self.step_started = Instant::now();
+        self.step_frames = 0;
+        self.quiet_since = None;
+    }
+
+    /// Runs the current step; called at the start of every render.
+    pub fn tick(&mut self, app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+        self.step_frames += 1;
+        // Timed from the step's first frame, which may come late after an
+        // idle phase (a covered window draws nothing): a fling timed from
+        // the step before would end at once.
+        if self.step_frames == 1 {
+            self.step_started = Instant::now();
+        }
+        let in_step = self.step_started.elapsed();
+        let Some(step) = self.steps.get(self.at).cloned() else { return };
+        if !matches!(step, Step::Idle(..)) {
+            window.request_animation_frame();
+        }
+        if self.step_frames % 120 == 1 {
+            eprintln!(
+                "bench: step {} {:?} frame {} library {} source {} first_render {} failed {} strip {} outstanding {} in_grid {}",
+                self.at, step, self.step_frames, app.model.shelf.library.is_some(), app.model.source.is_some(), app.model.first_render_shown,
+                app.model.render_failed, app.strip.cells.len(), app.thumbs.outstanding(), app.model.shelf.in_grid
+            );
+        }
+        if self.started.elapsed() > Duration::from_secs(600) {
+            self.notes.push(format!("timed out at step {} ({step:?})", self.at));
+            return self.write(app, cx);
+        }
+        match step {
+            Step::WaitLoaded => {
+                if app.model.shelf.library.is_some() && app.model.source.is_some() && (app.model.first_render_shown || app.model.render_failed) && !app.strip.cells.is_empty() {
+                    self.notes.push(format!("loaded in {:.1} s, {} photographs", self.started.elapsed().as_secs_f64(), app.strip.cells.len()));
+                    self.next();
+                }
+            }
+            Step::WaitThumbs(max) => {
+                let quiet = app.thumbs.outstanding() == 0;
+                match (quiet, self.quiet_since) {
+                    (true, None) => self.quiet_since = Some(Instant::now()),
+                    (false, _) => self.quiet_since = None,
+                    _ => {}
+                }
+                let settled = self.quiet_since.is_some_and(|t| t.elapsed() > Duration::from_secs(1));
+                if settled || in_step.as_secs_f64() > max {
+                    self.notes.push(format!("thumbnails {} after {:.1} s", if settled { "settled" } else { "still coming" }, in_step.as_secs_f64()));
+                    self.next();
+                }
+            }
+            Step::Mark => {
+                mark(app);
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Select => {
+                let items: Vec<Item> = app.model.shown_items();
+                let open = app.model.library_item();
+                let selection = &mut app.model.shelf.selection;
+                if let Some(open) = open {
+                    selection.select(&open);
+                }
+                for i in [8usize, 9, 10] {
+                    if let Some(item) = items.get(i) {
+                        selection.toggle(item, Some(&items));
+                    }
+                }
+                app.model.dirty |= dirty::STRIP | dirty::CHROME;
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Shot(name) => {
+                let Some(dir) = self.shots.clone() else { return self.next() };
+                // A few frames on screen first.
+                if self.step_frames == 4 {
+                    let _ = std::fs::write(dir.join(format!("{name}.ready")), b"");
+                }
+                if dir.join(format!("{name}.done")).exists() || in_step > Duration::from_secs(6) {
+                    if in_step > Duration::from_secs(6) {
+                        self.notes.push(format!("shot {name} not taken"));
+                    }
+                    self.next();
+                }
+            }
+            Step::StripFling(secs, phase) => {
+                if self.step_frames == 1 {
+                    self.origin = app.strip.scroll;
+                    self.measure(Some(phase));
+                }
+                let t = in_step.as_secs_f64();
+                // Back and forth over the row at 2400 DIP/s.
+                let span = (app.strip.layout.width - app.strip.visible_width()).max(1.0);
+                let travel = (2400.0 * t) % (2.0 * span);
+                let x = if travel < span { travel } else { 2.0 * span - travel };
+                app.strip.set_scroll(x);
+                crate::strip::request_now(app);
+                if t >= secs {
+                    self.measure(None);
+                    self.next();
+                }
+            }
+            Step::CentreStrip => {
+                crate::strip::centre_open(app);
+                crate::strip::request_now(app);
+                self.next();
+            }
+            Step::OpenGrid(phase) => {
+                grid::open(app);
+                app.after_model_update(cx);
+                self.measure(phase);
+                self.next();
+            }
+            Step::CloseGrid(phase) => {
+                grid::close(app, true);
+                app.after_model_update(cx);
+                self.measure(phase);
+                self.next();
+            }
+            Step::WaitFlight => {
+                if app.grid.flight.is_none() {
+                    self.measure(None);
+                    self.next();
+                }
+            }
+            Step::Freeze(fraction) => {
+                if let Some(f) = app.grid.flight.as_mut() {
+                    f.freeze(Some(fraction * grid::DURATION));
+                }
+                self.next();
+            }
+            Step::Unfreeze => {
+                if let Some(f) = app.grid.flight.as_mut() {
+                    f.freeze(None);
+                }
+                self.next();
+            }
+            Step::Idle(secs, phase) => {
+                if self.step_frames == 1 {
+                    self.count(Some(phase));
+                    // Frames come only from the model's own updates now
+                    // (maybe none): a timer ends the phase and asks for one.
+                    let wait = Duration::from_secs_f64(secs);
+                    let at = self.at;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update_in(cx, |app, window, _| {
+                            if let Some(bench) = app.bench.as_mut().filter(|b| b.at == at) {
+                                bench.count(None);
+                                bench.next();
+                            }
+                            window.refresh();
+                        });
+                    })
+                    .detach();
+                }
+            }
+            Step::Measure(phase) => {
+                self.measure(phase);
+                self.next();
+            }
+            Step::Hold(ms) => {
+                if in_step >= Duration::from_millis(ms) {
+                    self.next();
+                }
+            }
+            Step::Filtered(on) => {
+                let mut filter = Filter::default();
+                if on {
+                    filter.toggle_flag(FlagFilter::Pick);
+                    filter.toggle_flag(FlagFilter::Unflagged);
+                }
+                app.model.set_library_filter(filter);
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Theme(name) => {
+                self.theme_before.get_or_insert(app.theme.name);
+                app.theme = crate::theme_gpui::GpuiTheme::from_name(name);
+                self.next();
+            }
+            Step::GridFling(secs, phase) => {
+                if self.step_frames == 1 {
+                    self.measure(Some(phase));
+                }
+                let t = in_step.as_secs_f64();
+                let max = (app.grid.layout.height - app.grid.viewport()).max(0.0);
+                app.grid.set_scroll(flung(t, max));
+                grid::request_now(app);
+                if t >= secs {
+                    self.measure(None);
+                    self.next();
+                }
+            }
+            Step::WaitDeveloped => {
+                if (app.model.image.is_some() && app.model.badge().is_none() && in_step > Duration::from_millis(300)) || app.model.render_failed || in_step > Duration::from_secs(60) {
+                    self.next();
+                }
+            }
+            Step::Sheet(key) => {
+                app.model.prefs.viewer_sheet = key.to_string();
+                app.model.dirty |= dirty::CANVAS;
+                self.next();
+            }
+            Step::BlackBorder(on) => {
+                app.model.set_border(
+                    |b| {
+                        b.enabled = on;
+                        b.style = negs_app::border::BorderStyle::Solid;
+                        b.color = negs_app::border::BorderColor::BLACK;
+                    },
+                    "Border",
+                );
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Crop(end) => {
+                match end {
+                    None => app.model.begin_crop(),
+                    Some(apply) => app.model.end_crop(apply),
+                }
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Straighten(angle) => {
+                if let Some(s) = app.model.crop_session.as_mut() {
+                    s.begin_straightening();
+                    s.straighten(angle);
+                    s.end_straightening();
+                }
+                app.model.crop_changed();
+                self.next();
+            }
+            Step::ImageOnly(on) => {
+                app.canvas.image_only = on;
+                self.next();
+            }
+            Step::UpsideDown(on) => {
+                app.canvas.upside_down = on;
+                self.next();
+            }
+            Step::Compare(how) => {
+                match how {
+                    None => crate::compare_view::leave(app),
+                    Some((true, layout)) => app.model.compare_with_original(layout),
+                    Some((false, layout)) => {
+                        let items = app.model.shown_items();
+                        if let (Some(a), Some(b)) = (items.first(), items.get(1)) {
+                            app.model.compare(a.clone(), b.clone(), negs_app::compare::Origin::Photo);
+                            app.model.set_compare_layout(layout);
+                        }
+                    }
+                }
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::ZoomActual(on) => {
+                app.model.zoom(!on);
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Param(path, on) => {
+                app.model.set(path, serde_json::Value::Bool(on));
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::SaveLibrary => {
+                if let Err(error) = app.model.library_save_now() {
+                    self.notes.push(format!("library save: {error}"));
+                }
+                self.next();
+            }
+            Step::Card(open) => {
+                if open {
+                    crate::export_card::open(app, true, cx);
+                } else {
+                    crate::export_card::close(app, cx);
+                }
+                self.next();
+            }
+            Step::ExportHere => {
+                if self.step_frames == 1 {
+                    match std::env::var_os("NEGS_BENCH_EXPORT_DIR") {
+                        Some(dir) => {
+                            let choices = crate::export_card::Choices::from_prefs(&app.model.prefs);
+                            let path = std::path::PathBuf::from(dir).join(app.model.default_name(choices.format));
+                            self.notes.push(format!("export {} with {:?}", path.display(), choices.engine));
+                            self.export_started = Some(Instant::now());
+                            app.model.export(path, choices.engine, choices.size(), choices.settings());
+                            app.after_model_update(cx);
+                        }
+                        None => self.notes.push("ExportHere: NEGS_BENCH_EXPORT_DIR unset".into()),
+                    }
+                } else if (!app.model.exporting && !app.model.saving && in_step > Duration::from_millis(500)) || in_step > Duration::from_secs(600) {
+                    if let Some(started) = self.export_started.take() {
+                        self.notes.push(format!("export ended after {:.1} s: {}", started.elapsed().as_secs_f64(), app.model.status));
+                    }
+                    self.next();
+                }
+            }
+            Step::OpenItem(n) => {
+                if let Some(item) = app.model.shown_items().get(n).cloned() {
+                    app.model.open_item(item);
+                    app.after_model_update(cx);
+                }
+                self.next();
+            }
+            Step::Num(path, v) => {
+                app.model.set(path, serde_json::json!(v));
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::CropSquare => {
+                app.model.begin_crop();
+                if let Some(session) = app.model.crop_session.as_mut() {
+                    session.choose(negs_app::crop::CropAspect::Square);
+                }
+                app.model.crop_changed();
+                app.model.end_crop(true);
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Key(key) => {
+                app.model.library_key(key);
+                app.after_model_update(cx);
+                self.next();
+            }
+            Step::Report(n) => {
+                let open = app.model.library_item();
+                let items = app.model.shown_items();
+                for item in items.iter().take(n) {
+                    let name = item.photo.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    let Some(library) = app.model.shelf.library.as_ref() else { break };
+                    let summary = library.summary(item);
+                    let mut line = format!("{name}: rating {} flag {:?} edited {}", summary.rating, summary.flag, summary.edited);
+                    if open.as_ref() == Some(item) {
+                        let c = app.model.state.crop;
+                        line += &format!(" (open: ev {} crop {:.3},{:.3} {:.3}×{:.3})", app.model.value("camera.exposure_compensation_ev"), c.rect.x, c.rect.y, c.rect.width, c.rect.height);
+                    }
+                    self.notes.push(line);
+                }
+                self.next();
+            }
+            Step::Settings(tab) => {
+                match tab {
+                    Some(tab) => {
+                        app.model.prefs.settings_tab = tab.title().into();
+                        crate::settings_window::open(app, cx);
+                    }
+                    None => {
+                        if let Some(handle) = app.settings_window.take() {
+                            let _ = handle.update(cx, |_, window, _| window.remove_window());
+                        }
+                    }
+                }
+                cx.notify();
+                self.next();
+            }
+            Step::Tray(how) => {
+                match how {
+                    Some(paper) => {
+                        if app.model.tray_shown() != Some(paper) {
+                            app.model.open_tray(paper);
+                        }
+                    }
+                    None => {
+                        if app.model.tray_shown().is_some() {
+                            app.model.end_tray(false);
+                        }
+                    }
+                }
+                app.after_model_update(cx);
+                cx.notify();
+                self.next();
+            }
+            Step::Small(n) => {
+                let m = &mut app.model;
+                match n {
+                    1 => m.shows_activity = true,
+                    2 => {
+                        m.render_failed = true;
+                        m.develop_error = Some("The RAW file couldn’t be read: it ends early.".to_string());
+                    }
+                    3 => self.hidden_source = m.source.take(),
+                    _ => {
+                        m.shows_activity = false;
+                        if let Some(source) = self.hidden_source.take() {
+                            m.source = Some(source);
+                        }
+                        if m.render_failed {
+                            m.retry_develop();
+                        }
+                    }
+                }
+                app.after_model_update(cx);
+                cx.notify();
+                self.next();
+            }
+            Step::ApplyPreset(n) => {
+                if let Some(file) = app.model.presets.get(n).cloned() {
+                    app.model.apply_preset(&file);
+                }
+                app.after_model_update(cx);
+                cx.notify();
+                self.next();
+            }
+            Step::Pane(pane) => {
+                if app.model.pane() != pane {
+                    app.toggle_pane(pane, cx);
+                }
+                cx.notify();
+                self.next();
+            }
+            Step::StockMenu(open) => {
+                if open {
+                    app.model.set_previews(false);
+                    app.open_stock_menu(false, false, gpui::point(gpui::px(320.0), gpui::px(120.0)), cx);
+                } else {
+                    app.close_menu();
+                    app.model.set_previews(true);
+                }
+                app.after_model_update(cx);
+                cx.notify();
+                self.next();
+            }
+            Step::MenuBar(open) => {
+                app.menu_bar = open.and_then(|(title, sub)| {
+                    let menu = cx.get_menus()?.iter().position(|m| crate::menu_bar::plain(m.name.as_ref()).0 == title)?;
+                    Some(crate::menu_bar::Open { menu, sub, hot: sub, ..crate::menu_bar::Open::mouse(menu) })
+                });
+                cx.notify();
+                self.next();
+            }
+            Step::Write => self.write(app, cx),
+        }
+    }
+
+    fn write(&mut self, app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+        if let Some(theme) = self.theme_before.take() {
+            app.theme = crate::theme_gpui::GpuiTheme::from_name(theme);
+        }
+        self.count(None);
+        let refresh = 1000.0 / 60.0;
+        let mut phases = serde_json::Map::new();
+        for (phase, values) in &self.intervals {
+            let over = values.iter().filter(|v| **v > refresh * 1.5).count();
+            let mut v = values.clone();
+            let mut b = self.builds.get(phase).cloned().unwrap_or_default();
+            phases.insert(
+                phase.to_string(),
+                serde_json::json!({
+                    "frames": v.len(),
+                    "interval_ms": summary(&mut v),
+                    "render_ms": summary(&mut b),
+                    "over_25ms": over,
+                    "fps": if values.is_empty() { 0.0 } else { 1000.0 * values.len() as f64 / values.iter().sum::<f64>() },
+                }),
+            );
+        }
+        for (phase, (secs, cpu, syncs)) in &self.windows {
+            let mut wall: Vec<f64> = syncs.iter().map(|s| s.wall * 1000.0).collect();
+            let mut on_cpu: Vec<f64> = syncs.iter().map(|s| s.cpu * 1000.0).collect();
+            let counted = serde_json::json!({
+                "seconds": secs,
+                "ui_cpu_percent": cpu.map(|c| 100.0 * c / secs.max(1e-9)),
+                "syncs": syncs.len(),
+                "syncs_per_s": syncs.len() as f64 / secs.max(1e-9),
+                "sync_ms": summary(&mut wall),
+                "sync_cpu_ms": summary(&mut on_cpu),
+            });
+            let entry = phases.entry(phase.to_string()).or_insert_with(|| serde_json::json!({}));
+            if let (Some(entry), serde_json::Value::Object(counted)) = (entry.as_object_mut(), counted) {
+                entry.extend(counted);
+            }
+        }
+        let report = serde_json::json!({
+            "os": std::env::consts::OS,
+            "tour": std::env::var("NEGS_BENCH_TOUR").unwrap_or_default(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "thumbs_outstanding": app.thumbs.outstanding(),
+            "cores": crate::thumbs::machine::cores(),
+            "load_average": [self.load_before, load_average()],
+            "photographs": app.strip.cells.len(),
+            "grid_viewport_and_strip_width": [app.grid.viewport(), app.strip.visible_width()],
+            "scale": f64::from(app.canvas.scale_factor),
+            "thumbs": {"read": app.thumbs.stats.read, "developed": app.thumbs.stats.developed, "filed": app.thumbs.stats.filed, "dropped_stale": app.thumbs.stats.dropped_stale},
+            "mark_sprites_made": app.sprites.made,
+            "notes": self.notes,
+            "phases": phases,
+        });
+        let _ = std::fs::write(&self.out, serde_json::to_string_pretty(&report).unwrap_or_default());
+        self.at = self.steps.len();
+        app.shutdown_cleanly();
+        cx.quit();
+    }
+}
+
+fn summary(values: &mut [f64]) -> serde_json::Value {
+    values.sort_by(f64::total_cmp);
+    let at = |q: f64| values.get(((values.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(0.0);
+    serde_json::json!({"median": at(0.5), "p95": at(0.95), "p99": at(0.99), "max": at(1.0)})
+}
+
+/// Where the grid is scrolled `t` seconds in: four flings down, four back
+/// up, each from 8000 DIP/s easing off as a touchpad's inertia does.
+fn flung(t: f64, max: f64) -> f64 {
+    const FLING: f64 = 0.75;
+    let tau = 0.35;
+    let distance = |dt: f64| 8000.0 * tau * (1.0 - (-dt / tau).exp());
+    let mut y: f64 = 0.0;
+    let mut start = 0.0;
+    for fling in 0..8 {
+        let dt = (t - start).clamp(0.0, FLING);
+        let d = distance(dt);
+        let next = if fling < 4 { (y + d).min(max) } else { (y - d).max(0.0) };
+        if t < start + FLING {
+            return next;
+        }
+        y = if fling < 4 { (y + distance(FLING)).min(max) } else { (y - distance(FLING)).max(0.0) };
+        start += FLING;
+    }
+    y
+}
+
+/// Stars, picks, rejects on a few photographs of the (scratch!) folder.
+fn mark(app: &mut NegsApp) {
+    let items = app.model.shown_items();
+    let in_grid = app.model.shelf.in_grid;
+    app.model.shelf.in_grid = true;
+    let marks: [(usize, &[LibraryKey]); 7] = [
+        (0, &[LibraryKey::Rate(3)]),
+        (1, &[LibraryKey::Pick]),
+        (2, &[LibraryKey::Reject]),
+        (3, &[LibraryKey::Rate(5), LibraryKey::Pick]),
+        (5, &[LibraryKey::Rate(2)]),
+        (6, &[LibraryKey::Rate(4), LibraryKey::Pick]),
+        (7, &[LibraryKey::Reject]),
+    ];
+    let advance = app.model.prefs.library.advance_after_rating;
+    app.model.prefs.library.advance_after_rating = false;
+    for (index, keys) in marks {
+        let Some(item) = items.get(index) else { continue };
+        app.model.shelf.selection.select(item);
+        for key in keys {
+            app.model.library_key(*key);
+        }
+    }
+    app.model.prefs.library.advance_after_rating = advance;
+    app.model.shelf.in_grid = in_grid;
+    if let Some(open) = app.model.library_item() {
+        app.model.shelf.selection.select(&open);
+    }
+    app.model.dirty |= dirty::STRIP | dirty::CHROME;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flings_go_down_then_back_up_within_the_sheet() {
+        let max = 5000.0;
+        assert_eq!(flung(0.0, max), 0.0);
+        let mut last = 0.0;
+        for i in 1..=30 {
+            let y = flung(i as f64 * 0.1, max);
+            assert!((0.0..=max).contains(&y));
+            if i as f64 * 0.1 < 3.0 {
+                assert!(y >= last - 1e-9, "down: {y} after {last}");
+            }
+            last = y;
+        }
+        assert_eq!(flung(1.6, max), max, "reaches the end");
+        assert!(flung(6.0, max) < 1.0, "and comes back up");
+    }
+}

@@ -132,6 +132,16 @@ import SwiftUI
         #endif
         updates.schedule(afterStartupOf: model)
         offerBatchResume()
+        // Which Lightroom is installed, and its copies' cleanup: off the
+        // main actor, after launch has settled (ticket 48).
+        model.refreshLightroom(delay: .seconds(2))
+    }
+
+    func applicationDidBecomeActive(_: Notification) {
+        // Not at launch: that look is already scheduled.
+        if model.lightroomDetected != nil {
+            model.refreshLightroom()
+        }
     }
 
     /// An export the last session didn't finish is offered once launch has
@@ -455,7 +465,7 @@ struct CanvasArea: View {
             } else {
                 let failure = model.developFailure
                 if failure == nil, !dropping, model.comparisonMode != .threeUp {
-                    lightTable
+                    lightTable(border: previewBorder(for: model.crop.size(of: model.imageSize)))
                 }
                 VStack(spacing: 0) {
                     Color.clear.frame(height: headerBand)
@@ -468,6 +478,9 @@ struct CanvasArea: View {
                     if model.comparisonMode != .threeUp, !dropping, model.image != nil || model.standIn != nil || model.placeholder != nil {
                         GeometryReader { proxy in marks(in: proxy.size) }
                     }
+                }
+                if model.splitting, !dropping, failure == nil, let print = shownPrint {
+                    SplitLine(model: model, print: print, zoomed: geometry.zoomed)
                 }
                 if dropping {
                     EmptyCanvas(model: model, dropping: true, print: shownPrint)
@@ -632,34 +645,22 @@ struct CanvasArea: View {
         geometry.print.width > 0 ? geometry.print.offsetBy(dx: 0, dy: headerBand) : nil
     }
 
-    /// The border on screen, as `photograph` passes it to the preview.
-    private var shownBorder: BorderSettings? {
-        if model.original == nil, let trial = model.trialImage {
-            return model.border.shown(for: Self.standInSize(trial, photo: model.photoSize))
-        } else if model.image != nil {
-            return model.border.shown(for: model.crop.size(of: model.imageSize))
-        } else if model.standIn != nil {
-            return nil
-        } else if model.placeholder != nil {
-            return model.border.shown(for: model.crop.size(of: model.placeholderSize))
-        }
-        return nil
-    }
-
     /// A light under the print when its border's edge sinks into the sheet
     /// (`LightTable`). Fitted only: zoomed in, the print has no edges on screen.
-    @ViewBuilder private var lightTable: some View {
+    @ViewBuilder private func lightTable(border: BorderSettings?) -> some View {
         if !geometry.zoomed, let print = shownPrint,
-           let light = LightTable.light(sheet: sheet.hex, edge: LightTable.edge(of: shownBorder))
+           let light = LightTable.light(sheet: sheet.hex, edge: LightTable.edge(of: border))
         {
             LightTableGlow(print: print, color: light)
         }
     }
 
-    /// Developing or Updating, at the top centre of the photograph's visible part.
+    /// Developing, Updating or Loading original, at the top centre of the photograph's visible part.
     @ViewBuilder private var developTag: some View {
         let title = DevelopTagTitle.title(source: model.source != nil, failed: model.renderFailed,
-                                          developed: model.image != nil, slow: model.showsActivity)
+                                          developed: model.image != nil, slow: model.showsActivity,
+                                          loadingOriginal: model.loadingOriginal,
+                                          original: model.originalPhrase)
         ZStack {
             if let title, !dropping, !model.cropping {
                 GeometryReader { proxy in
@@ -732,7 +733,7 @@ struct CanvasArea: View {
             // Not zoomed in: the corners are off the canvas then (§4.3).
             // Nor in Image Only, which crops nothing.
             if !geometry.zoomed, !model.imageOnly, model.image != nil, model.developFailure == nil {
-                CropTrimMarks(print: print, lit: overPrint, crop: model.beginCrop)
+                CropTrimMarks(model: model, print: print, lit: overPrint, crop: model.beginCrop)
             }
         }
     }
@@ -761,6 +762,7 @@ struct CanvasArea: View {
             backgroundMaskOverlayOpacity: CGFloat(model.backgroundMaskOverlayOpacity),
             comparisonImage: wipeComparisonImage,
             wipeFraction: model.wipePosition,
+            split: model.splitting ? model.splitOriginal.map { (original: $0, fraction: model.splitFraction) } : nil,
             zoomCommand: model.zoomCommand,
             fit: model.fitImage,
             scale: model.canvasScale,
@@ -912,5 +914,34 @@ struct CanvasArea: View {
         }
         border.export = false
         return border.shown(for: size)
+    }
+}
+
+/// The split comparison's draggable boundary, positioned in print coordinates.
+private struct SplitLine: View {
+    let model: EditorModel
+    let print: CGRect
+    let zoomed: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let x = proxy.size.width * model.splitFraction
+            Rectangle()
+                .fill(Theme.accent)
+                .frame(width: zoomed ? 2 : 1, height: proxy.size.height)
+                .overlay(alignment: .top) {
+                    Circle().fill(Theme.accent).frame(width: 11, height: 11).offset(y: -5)
+                }
+                .position(x: x, y: proxy.size.height / 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    let fraction = value.location.x / max(proxy.size.width, 1)
+                    model.splitFraction = min(max(fraction, 0), 1)
+                })
+                .accessibilityLabel("Original comparison split")
+        }
+        .frame(width: print.width, height: print.height)
+        .position(x: print.midX, y: print.midY)
     }
 }

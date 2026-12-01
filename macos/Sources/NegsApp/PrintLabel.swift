@@ -64,6 +64,7 @@ struct PrintLabel: View {
     static let gap: CGFloat = 9, inner: CGFloat = 7
     /// The space under the photograph: always two rows (§2.3).
     static let band: CGFloat = 68
+    static let lockSize: CGFloat = 13
 
     static func kind(scanning: Bool) -> String {
         scanning ? "not printed — scanning the film" : "printed on"
@@ -195,7 +196,7 @@ private struct OutputLookMenu: View {
 
 /// A stock name opens the fast grouped picker. A separate compare control
 /// opens the slower image-preview tray when visual comparison is useful.
-private struct StockName: View {
+struct StockName: View {
     enum Strike {
         /// Scanning the film: the paper is struck through at about half its height.
         case scanning
@@ -216,6 +217,7 @@ private struct StockName: View {
     let size: CGFloat
     let weight: CGFloat
     var strike: Strike?
+    var marked = false
     /// False while scanning (the paper) or holding Original: the name is only words.
     var opens = true
     var compact = false
@@ -306,9 +308,13 @@ private struct StockName: View {
     @ViewBuilder private var underline: some View {
         if !compact, strike == nil {
             if open {
-                PencilStroke().pencil(ink.accent).frame(height: 6).allowsHitTesting(false)
+                PencilStroke().pencil(ink.highlighter ? nil : ink.accent, highlighter: ink.highlighter).frame(height: 6)
+                    .allowsHitTesting(false)
             } else if hovered {
                 Rectangle().fill(ink.track).frame(height: 1.5).offset(y: -1).allowsHitTesting(false)
+            } else if marked {
+                PencilStroke().pencil(ink.highlighter ? nil : ink.accent, highlighter: ink.highlighter).frame(height: 5)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -318,7 +324,7 @@ private struct StockName: View {
             // As CSS places it: `left 54% / 88% 6px` over the name and its 5 pt below.
             GeometryReader { proxy in
                 let width = proxy.size.width * strike.width
-                PencilStroke().pencil(ink.accent)
+                PencilStroke().strike(ink.accent)
                     .frame(width: width, height: 6)
                     .position(x: width / 2, y: (proxy.size.height - 6) * strike.height + 3)
             }

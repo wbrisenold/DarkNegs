@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use spektrafilm_gpu::ComputeBackend;
 use spektrafilm_math::colorspace::{self, RgbColourspace};
 use spektrafilm_math::image::ImageBuf;
-use spektrafilm_math::precision::{from_f32, from_f64, to_f64};
+use spektrafilm_math::precision::{from_f32, from_f64, to_f32, to_f64};
 use spektrafilm_math::spectral::TcLut;
 use web_time::Instant;
 
@@ -58,6 +58,72 @@ pub fn metering_preview(image: &ImageBuf) -> ImageBuf {
     let scale = MAX_SIZE as f64 / max_dim as f64;
     let dim = |value: u32| ((value as f64 * scale).round() as u32).max(1);
     crate::preview::downsample_area(image, (dim(image.width), dim(image.height)))
+}
+
+/// Streaming counterpart of [`metering_preview`]. Uses same area weights and
+/// f32 accumulation order, with at most 128 source rows loaded at once.
+/// `extract_rows(y0, rows)` returns upright linear RGB for that full-width band.
+pub fn metering_preview_streaming<E>(
+    w: u32,
+    h: u32,
+    mut extract_rows: impl FnMut(u32, u32) -> Result<ImageBuf, E>,
+) -> Result<ImageBuf, E> {
+    const MAX_SIZE: u32 = 256;
+    const STRIP_ROWS: usize = 128;
+    let (sw, sh) = (w as usize, h as usize);
+    let max_dim = w.max(h);
+    if max_dim <= MAX_SIZE {
+        return extract_rows(0, h);
+    }
+    let scale = MAX_SIZE as f64 / max_dim as f64;
+    let dim = |value: u32| ((value as f64 * scale).round() as u32).max(1);
+    let (dw, dh) = (dim(w) as usize, dim(h) as usize);
+
+    let spans = |src: usize, dst: usize| -> Vec<(usize, Vec<f32>)> {
+        let scale = src as f64 / dst as f64;
+        (0..dst)
+            .map(|i| {
+                let (a, b) = (i as f64 * scale, ((i + 1) as f64 * scale).min(src as f64));
+                let first = a.floor() as usize;
+                let weights = (first..(b.ceil() as usize).min(src))
+                    .map(|j| ((b.min(j as f64 + 1.0) - a.max(j as f64)) / scale) as f32)
+                    .collect();
+                (first, weights)
+            })
+            .collect()
+    };
+    let (columns, rows) = (spans(sw, dw), spans(sh, dh));
+    let mut data = vec![from_f32(0.0); dw * dh * 3];
+
+    for (y, (y0, row_weights)) in rows.iter().enumerate() {
+        // Match downsample_area's source-row sum exactly. Chunking bounds the
+        // temporary decode buffer even for a very tall, narrow photograph.
+        let mut sum = vec![0.0f32; sw * 3];
+        for chunk_start in (0..row_weights.len()).step_by(STRIP_ROWS) {
+            let count = STRIP_ROWS.min(row_weights.len() - chunk_start);
+            let strip = extract_rows((y0 + chunk_start) as u32, count as u32)?;
+            for k in 0..count {
+                let weight = row_weights[chunk_start + k];
+                let row = &strip.data[k * sw * 3..(k + 1) * sw * 3];
+                for (acc, &value) in sum.iter_mut().zip(row) {
+                    *acc += weight * to_f32(value);
+                }
+            }
+        }
+        let line = &mut data[y * dw * 3..(y + 1) * dw * 3];
+        for (x, (x0, column_weights)) in columns.iter().enumerate() {
+            let mut px = [0.0f32; 3];
+            for (k, &weight) in column_weights.iter().enumerate() {
+                for c in 0..3 {
+                    px[c] += weight * sum[(x0 + k) * 3 + c];
+                }
+            }
+            for c in 0..3 {
+                line[x * 3 + c] = from_f32(px[c]);
+            }
+        }
+    }
+    Ok(ImageBuf::from_data(dw as u32, dh as u32, data))
 }
 
 /// The metering patterns [`measure_raw_autoexposure_ev`] knows.
@@ -375,7 +441,7 @@ pub(crate) fn prepare_input_from(
 #[allow(clippy::too_many_arguments)]
 pub fn expose(
     image: ImageBuf,
-    _film: &Profile,
+    film: &Profile,
     params: &RuntimeParams,
     backend: &dyn ComputeBackend,
     tc_lut: Option<&TcLut>,
@@ -383,12 +449,44 @@ pub fn expose(
     bw_filming_correction: f64,
     autoexposure_ev: f64,
 ) -> ImageBuf {
-    let pix_um = pixel_size_um(params.camera.film_format_mm, image.width, image.height);
+    expose_tiled(
+        image,
+        film,
+        params,
+        backend,
+        tc_lut,
+        front_illuminant,
+        bw_filming_correction,
+        autoexposure_ev,
+        None,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expose_tiled(
+    image: ImageBuf,
+    _film: &Profile,
+    params: &RuntimeParams,
+    backend: &dyn ComputeBackend,
+    tc_lut: Option<&TcLut>,
+    front_illuminant: &[f32],
+    bw_filming_correction: f64,
+    autoexposure_ev: f64,
+    phys_size: Option<(u32, u32)>,
+    prep_applied: bool,
+) -> ImageBuf {
+    let (phys_w, phys_h) = phys_size.unwrap_or((image.width, image.height));
+    let pix_um = pixel_size_um(params.camera.film_format_mm, phys_w, phys_h);
 
     let mut raw = {
         // Consume the input so optical scratch does not overlap an RGB copy.
-        let rgb =
-            prepare_input(image, params, autoexposure_ev).expect("Invalid Prep settings or pixels");
+        let rgb = if prep_applied {
+            image
+        } else {
+            prepare_input(image, params, autoexposure_ev)
+                .expect("Invalid Prep settings or pixels")
+        };
 
         // RGB → film raw exposure; the simplified fallback treats RGB values
         // as proportional to raw exposure.
@@ -516,23 +614,28 @@ pub fn develop(
     params: &RuntimeParams,
     backend: &dyn ComputeBackend,
 ) -> ImageBuf {
+    develop_tiled(log_raw, film, params, backend, None, None)
+}
+
+pub(crate) fn develop_pre_grain_tiled(
+    log_raw: ImageBuf,
+    film: &Profile,
+    params: &RuntimeParams,
+    backend: &dyn ComputeBackend,
+    phys_size: Option<(u32, u32)>,
+) -> ImageBuf {
     let stage_timings = stage_timings_enabled();
-    let pix_um = pixel_size_um(params.camera.film_format_mm, log_raw.width, log_raw.height);
-    // f64 chain for Python parity — curves are f64 in the profile JSON.
+    let (phys_w, phys_h) = phys_size.unwrap_or((log_raw.width, log_raw.height));
+    let pix_um = pixel_size_um(params.camera.film_format_mm, phys_w, phys_h);
     let log_exposure_f64 = film.log_exposure_f64();
     let density_curves_f64 = film.density_curves_f64();
-
-    // Filming.develop uses NORMALIZED curves (Python `develop` subtracts nanmin).
     let norm_curves_f64 =
         spektrafilm_model::density_curves::normalize_density_curves_f64(&density_curves_f64);
     let t = Instant::now();
-    // Unit gamma: the Film Curves morph is baked into the curves
-    // (`Pipeline::apply_film_curves_morph`), as upstream experimental does.
     let mut density_cmy =
         backend.density_curve_interp(&log_raw, &log_exposure_f64, &norm_curves_f64, 1.0);
     print_stage_timing(stage_timings, "filming_develop.density_interp", t);
 
-    // DIR couplers
     let dir = &params.film_render.dir_couplers;
     if dir.active {
         let t = Instant::now();
@@ -554,23 +657,49 @@ pub fn develop(
     } else {
         drop(log_raw);
     }
+    density_cmy
+}
+
+pub(crate) fn develop_tiled(
+    log_raw: ImageBuf,
+    film: &Profile,
+    params: &RuntimeParams,
+    backend: &dyn ComputeBackend,
+    tile: Option<(u32, u32, u32, u32)>,
+    grain_usm_sums: Option<[f32; 6]>,
+) -> ImageBuf {
+    let stage_timings = stage_timings_enabled();
+    let phys_size = tile.map(|(fw, fh, _, _)| (fw, fh));
+    let (phys_w, phys_h) = phys_size.unwrap_or((log_raw.width, log_raw.height));
+    let mut density_cmy = develop_pre_grain_tiled(log_raw, film, params, backend, phys_size);
 
     // Log exposure has been consumed/released before allocating grain scratch.
     crate::pipeline::dump_if_env("SPEKTRAFILM_DUMP_FILM_PRE_GRAIN", &density_cmy);
-    // Grain: upstream experimental's multilayer model on the per-sub-layer
-    // curves (`crate::grain` resolves the stock preset and the curves).
     if crate::grain::grain_active(params) {
         let t = Instant::now();
-        let pixel_size_um = grain_pixel_size_um(params, density_cmy.width, density_cmy.height);
-        density_cmy = spektrafilm_model::grain::apply_grain(
-            density_cmy,
-            pixel_size_um,
-            &crate::grain::grain_settings(film, &params.film_render.grain),
-            &crate::grain::grain_curves(film),
-            film.is_positive(),
-            params.film_render.grain.monochrome,
-            params.settings.serial_grain,
-        );
+        let pixel_size_um = grain_pixel_size_um(params, phys_w, phys_h);
+        if let Some((fw, _, ox, oy)) = tile {
+            density_cmy = spektrafilm_model::grain::apply_grain_tiled(
+                density_cmy,
+                pixel_size_um,
+                &crate::grain::grain_settings(film, &params.film_render.grain),
+                &crate::grain::grain_curves(film),
+                film.is_positive(),
+                params.film_render.grain.monochrome,
+                (ox, oy, fw),
+                grain_usm_sums,
+            );
+        } else {
+            density_cmy = spektrafilm_model::grain::apply_grain(
+                density_cmy,
+                pixel_size_um,
+                &crate::grain::grain_settings(film, &params.film_render.grain),
+                &crate::grain::grain_curves(film),
+                film.is_positive(),
+                params.film_render.grain.monochrome,
+                params.settings.serial_grain,
+            );
+        }
         print_stage_timing(stage_timings, "filming_develop.grain", t);
     }
 
@@ -650,5 +779,34 @@ mod tests {
             assert!(meter_field(&field, 2, 2, method).is_some(), "{method}");
         }
         assert!(meter_field(&field, 2, 2, "spot").is_none());
+    }
+
+    #[test]
+    fn metering_preview_streaming_is_bit_identical() {
+        for (w, h) in [(64u32, 48u32), (600, 400), (401, 603), (1000, 20)] {
+            let mut data = Vec::with_capacity((w * h * 3) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let r = ((x as f64 * 0.37 + y as f64 * 0.19).sin() * 0.5 + 0.5) * 1.3;
+                    let g = ((x as f64 * 0.13 - y as f64 * 0.41).cos() * 0.5 + 0.5) * 0.9;
+                    let b = ((x ^ y) as f64 % 97.0) / 97.0;
+                    data.extend_from_slice(&[from_f64(r), from_f64(g), from_f64(b)]);
+                }
+            }
+            let img = ImageBuf::from_data(w, h, data);
+            let want = metering_preview(&img);
+            let got = metering_preview_streaming(w, h, |y0, rows| -> Result<ImageBuf, ()> {
+                let start = y0 as usize * w as usize * 3;
+                let end = (y0 + rows) as usize * w as usize * 3;
+                Ok(ImageBuf::from_data(w, rows, img.data[start..end].to_vec()))
+            })
+            .unwrap();
+            assert_eq!((got.width, got.height), (want.width, want.height), "{w}x{h}");
+            assert_eq!(
+                got.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                want.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "bit mismatch for {w}x{h}"
+            );
+        }
     }
 }

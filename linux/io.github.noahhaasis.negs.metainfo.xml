@@ -57,6 +57,51 @@
     <binary>negs</binary>
   </provides>
   <releases>
+    <release version="0.21.0" date="2026-11-30">
+      <description>
+        <p>Athanor 2026, a new spectral upsampler by Paulo Cunha Martins (Alchemy Color), and Agfa Print CP30 colour print film.</p>
+      </description>
+    </release>
+    <release version="0.20.3" date="2026-11-26">
+      <description>
+        <p>A bugfix release: iPhone ProRAW DNGs no longer turn magenta at Daylight, Tungsten or Custom RAW white balance (issue #31).</p>
+      </description>
+    </release>
+    <release version="0.20.2" date="2026-11-26">
+      <description>
+        <p>Native Android app, Windows on Arm (ARM64) builds, DNG GainMap lens shading support across all RAW decode paths (issue #9), byte-identical shared tiled GPU export for Android and mobile Web, and a macOS canvas layout crash fix.</p>
+      </description>
+    </release>
+    <release version="0.20.1" date="2026-11-25">
+      <description>
+        <p>A bugfix release for Windows: large folders no longer make the app sluggish.</p>
+      </description>
+    </release>
+    <release version="0.20.0" date="2026-11-25">
+      <description>
+        <p>Kodak EXR 100T 5248, Agfa Portrait XPS 160 and Konica Minolta Professional 160, prepared from the manufacturers' datasheets behind Settings › Show Negs-built films.</p>
+      </description>
+    </release>
+    <release version="0.19.0" date="2026-11-24">
+      <description>
+        <p>Fujifilm Reala Ace, Kodak Portra 400NC and 400VC, and four Fujifilm Eterna-CP print films, prepared from datasheets. Linux gains Settings › Show Negs-built films, with the 17 Fujifilm films from 0.18.0 too.</p>
+      </description>
+    </release>
+    <release version="0.18.0" date="2026-11-21">
+      <description>
+        <p>LibRaw fallback opens Nikon HE and HE★ and other RAW files rawler can't read. On Windows: the Mac's interface, themes, film and paper tray, folder library, strip and grid, Compare, batch export and Open in Lightroom. Plus 17 Fujifilm films from datasheets behind Settings › Show Negs-built films on Mac, Windows and Web.</p>
+      </description>
+    </release>
+    <release version="0.17.0" date="2026-11-18">
+      <description>
+        <p>On the Mac: a lock that keeps the paper when the film changes, a dark Plain theme, and scanned negatives printed as Auto does on a new paper.</p>
+      </description>
+    </release>
+    <release version="0.16.0" date="2026-11-17">
+      <description>
+        <p>Colour noise reduction in the scanner. On the Mac: print your own scanned colour negatives, compare two photographs, five themes, RAW + JPEG pairs, Open in Lightroom and colour filters for black-and-white film.</p>
+      </description>
+    </release>
     <release version="0.15.0" date="2026-11-11">
       <description>
         <p>Sharper Fuji X-Trans RAWs, a Settings dialog and film and paper previews that keep their height on the Linux AppImage, a Windows save dialog that keeps the JPEG quality you type, and a Chinese web app.</p>

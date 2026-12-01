@@ -4,6 +4,16 @@ import SwiftUI
 import XCTest
 
 @MainActor final class InspectorLayoutTests: XCTestCase {
+    func testRAWWhiteBalanceRevealsOnlyModeRelevantDetails() {
+        XCTAssertEqual(AdjustmentInspector.rawWhiteBalanceDetails(mode: "as_shot", hasCameraProfile: true), [.chromaticAdaptation])
+        XCTAssertEqual(AdjustmentInspector.rawWhiteBalanceDetails(mode: "custom", hasCameraProfile: true),
+                       [.chromaticAdaptation, .temperatureTint])
+        XCTAssertEqual(AdjustmentInspector.rawWhiteBalanceDetails(mode: "camera_preset", hasCameraProfile: true),
+                       [.chromaticAdaptation, .cameraPresetTuning])
+        XCTAssertEqual(AdjustmentInspector.rawWhiteBalanceDetails(mode: "camera_preset", hasCameraProfile: false),
+                       [.chromaticAdaptation])
+    }
+
     func testInspectorDoesNotMoveWhenInteractivePreviewFinishes() async throws {
         try await checkInspectorLayout(limited: false)
     }
@@ -232,6 +242,32 @@ import XCTest
             "Releasing a slider must keep the inspector's scroll position"
         )
         XCTAssertEqual(sliderY(), interactiveY, accuracy: 1, "Releasing a slider must keep the slider in place")
+
+        model.setMatchesBrightness(false)
+        try await waitUntil { model.previewCurrent || model.error != nil }
+        XCTAssertNil(model.error)
+        defaults.set(InspectorTab.exposure.rawValue, forKey: "inspectorTab")
+        try await Task.sleep(for: .milliseconds(150))
+        let labels = descendants(document).compactMap { view -> (String, NSView)? in
+            guard let label = view.accessibilityLabel(), !label.isEmpty else { return nil }
+            return (label, view)
+        }
+        func centerY(named text: String) -> CGFloat? {
+            labels.first { $0.0.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(text) == .orderedSame }
+                .map { $0.1.convert($0.1.bounds, to: document).midY }
+        }
+        let expandY = try XCTUnwrap(centerY(named: "Expand"), "Expanded section heading must be visible in the inspector")
+        let lightY = try XCTUnwrap(centerY(named: "Light"), "Light section heading must be visible in the inspector")
+        let exposureY = try XCTUnwrap(centerY(named: "Auto exposure"), "Auto Exposure must remain under Light")
+        let silverY = try XCTUnwrap(centerY(named: "Silver Retention"))
+        let matchY = try XCTUnwrap(centerY(named: "Match original brightness"))
+        func precedes(_ earlier: CGFloat, _ later: CGFloat) -> Bool {
+            document.isFlipped ? earlier < later : earlier > later
+        }
+        XCTAssertTrue(precedes(expandY, lightY), "Expand appears before Light")
+        XCTAssertTrue(precedes(lightY, exposureY), "Auto Exposure remains inside Light")
+        XCTAssertTrue(precedes(exposureY, silverY), "Silver Retention follows Light")
+        XCTAssertTrue(precedes(silverY, matchY), "Brightness match follows Silver Retention")
     }
 
     private func waitUntil(_ predicate: () -> Bool) async throws {

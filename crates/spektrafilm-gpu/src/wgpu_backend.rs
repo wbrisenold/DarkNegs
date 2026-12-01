@@ -345,7 +345,7 @@ pub struct WgpuBackend {
     pipeline_cache: std::sync::Mutex<std::collections::HashMap<usize, CachedPipeline>>,
     /// Vulkan driver binaries reused between processes (Metal has its own cache).
     disk_pipeline_cache: Option<crate::pipeline_cache::DiskPipelineCache>,
-    #[cfg(any(target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
     capacity: crate::capacity::CapacityLimits,
     /// Upper bound for `WORKGROUP_SIZE` overrides: the adapter's limit, or
     /// lower with `SPEKTRAFILM_WGPU_WORKGROUP_SIZE` (a diagnostic to exercise
@@ -383,6 +383,11 @@ pub struct WgpuBackend {
     film_cache_budget: u64,
     /// Chains that reused a kept film side, for tests and diagnostics.
     film_cache_hits: std::sync::atomic::AtomicU64,
+    /// Set if the Vulkan/Metal/WebGPU device is lost, hits an internal/OOM
+    /// error, or times out waiting for readback. Checked before submitting new
+    /// work so callers fall back to CPU or recreate the backend instead of
+    /// hanging on a wedged driver context (e.g. Adreno KGSL `EDEADLK`).
+    device_lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// One kept film side: the film density after grain of the last chain
@@ -413,19 +418,32 @@ fn release(buffer: &wgpu::Buffer) {
 /// what Metal recommends this process keeps on the GPU at most (on Apple
 /// silicon, memory it shares with the system: about 2/3 of RAM on a 16 GB
 /// Mac, so ~1.3 GB, and ~0.7 GB on an 8 GB one, which then keeps no 60 MP
-/// frame). None elsewhere for now. `SPEKTRAFILM_FILM_CACHE=0` (or `off`)
-/// turns the cache off; a number sets the budget in MiB, on any platform.
+/// frame). On Windows, an eighth of the Vulkan admission budget
+/// (`capacity::vulkan_limits`: 80% of a discrete GPU's VRAM; ~600 MB on a
+/// 6 GB card, which keeps 24 and 33 MP frames but not 60 MP ones). None on
+/// shared-memory GPUs there, which have no admission budget. None on Linux
+/// (its app doesn't send `release_film_cache` yet) nor on the web.
+/// `SPEKTRAFILM_FILM_CACHE=0` (or `off`) turns the cache off; a number sets
+/// the budget in MiB, on any platform.
 #[cfg(feature = "wgpu-backend")]
-fn film_cache_budget(device: &wgpu::Device) -> u64 {
+fn film_cache_budget(device: &wgpu::Device, admission: Option<u64>) -> u64 {
     if let Ok(value) = std::env::var("SPEKTRAFILM_FILM_CACHE") {
         return value.trim().parse::<u64>().map_or(0, |mib| mib << 20);
     }
     #[cfg(target_os = "macos")]
-    return metal_threadgroups::raw_device(device)
-        .map_or(0, |raw| raw.recommended_max_working_set_size() / 8);
-    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = admission;
+        return metal_threadgroups::raw_device(device)
+            .map_or(0, |raw| raw.recommended_max_working_set_size() / 8);
+    }
+    #[cfg(target_os = "windows")]
     {
         let _ = device;
+        return admission.map_or(0, |bytes| bytes / 8);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (device, admission);
         0
     }
 }
@@ -445,6 +463,7 @@ fn film_side_signature(
         // How the input is uploaded, not what it is.
         image_key: _,
         film_cache: _,
+        tile_origin,
         front,
         film_log_exposure,
         film_density_curves_normalized,
@@ -473,6 +492,7 @@ fn film_side_signature(
         glare: _,
         gamut: _,
         unsharp: _,
+        chroma_denoise: _,
         scanner_lens_blur_px: _,
         enlarger_diffusion: _,
         print_exposure_scale: _,
@@ -485,6 +505,12 @@ fn film_side_signature(
     s.u64(image.width as u64);
     s.u64(image.height as u64);
     s.u64(image.data.len() as u64);
+    s.bool(tile_origin.is_some());
+    if let Some((ox, oy, fw)) = tile_origin {
+        s.u64(*ox as u64);
+        s.u64(*oy as u64);
+        s.u64(*fw as u64);
+    }
     match front {
         crate::FrontPass::Hanatos2025 {
             tc_lut,
@@ -501,6 +527,25 @@ fn film_side_signature(
             s.f64s(data);
             s.f64s(rgb_to_adapted_xyz.as_flattened());
             s.bool(*guard);
+        }
+        crate::FrontPass::ConvertFilm(crate::ConvertGpuParams {
+            pretransform,
+            cmy0,
+            logrgb0,
+            ginv,
+            x_hi,
+            dye_base,
+            weights,
+        }) => {
+            s.bytes(b"convert film");
+            s.f64s(pretransform.as_flattened());
+            s.f64s(cmy0);
+            s.f64s(logrgb0);
+            s.f64s(ginv.as_flattened());
+            s.f64s(x_hi);
+            s.u64(dye_base.len() as u64);
+            s.f64s(dye_base.as_flattened());
+            s.f64s(weights.as_flattened());
         }
     }
     s.f64s(film_log_exposure);
@@ -622,6 +667,7 @@ fn film_side_signature(
         micro_structure,
         blur_px,
         mult_usm,
+        mult_usm_sums_override,
         base_seed,
         monochrome,
     }) = grain
@@ -646,6 +692,10 @@ fn film_side_signature(
                 s.f32s(pair);
             }
         }
+        s.bool(mult_usm_sums_override.is_some());
+        if let Some(r) = mult_usm_sums_override {
+            s.f32s(r);
+        }
         s.f32s(&[*blur_px]);
         s.u64(*base_seed as u64);
         s.bool(*monochrome);
@@ -657,6 +707,54 @@ fn film_side_signature(
 #[cfg(feature = "wgpu-backend")]
 #[derive(Default)]
 struct Signature(Vec<u8>);
+
+#[cfg(feature = "wgpu-backend")]
+const IDENTITY3: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// `convert_film.wgsl`'s params: the pretransform's and the seed matrix's
+/// rows, the seed and the box.
+#[cfg(feature = "wgpu-backend")]
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct ConvertParams {
+    n_pixels: u32,
+    n_wavelengths: u32,
+    _pad: [u32; 2],
+    pre: [[f32; 4]; 3],
+    ginv: [[f32; 4]; 3],
+    cmy0: [f32; 4],
+    logrgb0: [f32; 4],
+    x_hi: [f32; 4],
+}
+
+#[cfg(feature = "wgpu-backend")]
+impl ConvertParams {
+    fn new(n_pixels: u32, p: &crate::ConvertGpuParams) -> Self {
+        let v4 = |v: [f64; 3]| [v[0] as f32, v[1] as f32, v[2] as f32, 0.0];
+        Self {
+            n_pixels,
+            n_wavelengths: p.dye_base.len() as u32,
+            _pad: [0; 2],
+            pre: p.pretransform.map(v4),
+            ginv: p.ginv.map(v4),
+            cmy0: v4(p.cmy0),
+            logrgb0: v4(p.logrgb0),
+            x_hi: v4(p.x_hi),
+        }
+    }
+}
+
+/// `convert_film.wgsl`'s spectra: per wavelength, the dyes and base, then
+/// the light's weight.
+#[cfg(feature = "wgpu-backend")]
+fn convert_spectra_f32(p: &crate::ConvertGpuParams) -> Vec<f32> {
+    p.dye_base
+        .iter()
+        .zip(&p.weights)
+        .flat_map(|(d, w)| [d[0], d[1], d[2], d[3], w[0], w[1], w[2], 0.0])
+        .map(|v| v as f32)
+        .collect()
+}
 
 #[cfg(feature = "wgpu-backend")]
 impl Signature {
@@ -732,7 +830,7 @@ impl WgpuBackend {
         // adapter's hardware ceiling so we can render arbitrary
         // megapixel counts (within RAM).
         let adapter_info = adapter.get_info();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         if adapter_info.device_type == wgpu::DeviceType::Cpu {
             tracing::warn!(
                 adapter = adapter_info.name,
@@ -740,7 +838,7 @@ impl WgpuBackend {
             );
             return None;
         }
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
         let capacity = crate::capacity::vulkan_limits(&adapter);
         #[cfg(target_arch = "wasm32")]
         let capacity = crate::capacity::browser_limits(&adapter);
@@ -775,7 +873,14 @@ impl WgpuBackend {
         // TODO(intel): Intel iGPUs also report IntegratedGpu, so they take the
         // mapped path. Check it renders the same as SPEKTRAFILM_WGPU_FORCE_STAGING
         // there and is actually faster.
-        let force_staging = std::env::var_os("SPEKTRAFILM_WGPU_FORCE_STAGING").is_some();
+        // On Android mobile GPUs (Adreno/Mali), pure DEVICE_LOCAL storage
+        // buffers keep full L2/UBWC caching and avoid KGSL host-mapped primary
+        // storage bugs; preview readback uses compact RGBA8 staging anyway.
+        let force_staging = match std::env::var("SPEKTRAFILM_WGPU_FORCE_STAGING").ok().as_deref() {
+            Some("0") => false,
+            Some(_) => true,
+            None => cfg!(target_os = "android"),
+        };
         let mut opt_feats =
             if adapter_info.device_type == wgpu::DeviceType::IntegratedGpu && !force_staging {
                 wgpu::Features::MAPPABLE_PRIMARY_BUFFERS & adapter.features()
@@ -800,6 +905,24 @@ impl WgpuBackend {
             .await
             .ok()?;
 
+        let device_lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let lost = device_lost.clone();
+            device.set_device_lost_callback(move |reason, message| {
+                if reason != wgpu::DeviceLostReason::Destroyed {
+                    tracing::error!(?reason, %message, "wgpu device lost");
+                    lost.store(true, std::sync::atomic::Ordering::Release);
+                }
+            });
+            let lost = device_lost.clone();
+            device.on_uncaptured_error(Box::new(move |error| {
+                tracing::error!(?error, "wgpu uncaptured error");
+                if matches!(error, wgpu::Error::OutOfMemory { .. } | wgpu::Error::Internal { .. }) {
+                    lost.store(true, std::sync::atomic::Ordering::Release);
+                }
+            }));
+        }
+
         let disk_pipeline_cache =
             cache_path.map(|path| crate::pipeline_cache::DiskPipelineCache::new(&device, path));
 
@@ -807,6 +930,13 @@ impl WgpuBackend {
         let mut max_workgroup_size = limits
             .max_compute_invocations_per_workgroup
             .min(limits.max_compute_workgroup_size_x);
+        // On Qualcomm Adreno mobile GPUs, 1024-thread workgroups spill
+        // registers on the spectral shaders and risk KGSL hangcheck timeouts;
+        // 256 matches Qualcomm's compute guidance and our grain/display passes.
+        #[cfg(target_os = "android")]
+        if adapter_info.name.contains("Adreno") {
+            max_workgroup_size = max_workgroup_size.min(256);
+        }
         if let Some(cap) = std::env::var("SPEKTRAFILM_WGPU_WORKGROUP_SIZE")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
@@ -819,11 +949,33 @@ impl WgpuBackend {
                 || std::env::var_os("SPEKTRAFILM_WGPU_PROBE_WORKGROUPS").is_some()
         });
 
-        let film_cache_budget = film_cache_budget(&device);
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+        let film_cache_budget = film_cache_budget(&device, capacity.memory_budget);
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32")))]
+        let film_cache_budget = film_cache_budget(&device, None);
+        let mappable_primary = device.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+        tracing::info!(
+            adapter = adapter_info.name,
+            backend = ?adapter_info.backend,
+            driver = adapter_info.driver,
+            driver_info = adapter_info.driver_info,
+            max_workgroup_size,
+            mappable_primary,
+            max_storage_buffer_binding_size = capacity.max_binding,
+            max_buffer_size = capacity.max_buffer,
+            memory_budget_mib = capacity.memory_budget.map(|b| b >> 20),
+            film_cache_budget,
+            "wgpu backend initialized"
+        );
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32")))]
         tracing::info!(
             adapter = adapter_info.name,
             backend = ?adapter_info.backend,
             max_workgroup_size,
+            mappable_primary,
+            max_storage_buffer_binding_size = adapter_limits.max_storage_buffer_binding_size,
+            max_buffer_size = adapter_limits.max_buffer_size,
             film_cache_budget,
             "wgpu backend initialized"
         );
@@ -833,7 +985,7 @@ impl WgpuBackend {
             queue,
             pipeline_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             disk_pipeline_cache,
-            #[cfg(any(target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
             capacity,
             max_workgroup_size,
             #[cfg(target_os = "macos")]
@@ -853,6 +1005,7 @@ impl WgpuBackend {
             film_cache: std::sync::Mutex::new(Vec::new()),
             film_cache_budget,
             film_cache_hits: std::sync::atomic::AtomicU64::new(0),
+            device_lost,
             #[cfg(target_arch = "wasm32")]
             canvas: std::sync::Mutex::new(None),
             #[cfg(target_arch = "wasm32")]
@@ -860,6 +1013,11 @@ impl WgpuBackend {
             #[cfg(target_arch = "wasm32")]
             adapter,
         })
+    }
+
+    /// True if the device has reported a loss, internal/OOM error, or timed out.
+    pub fn is_device_lost(&self) -> bool {
+        self.device_lost.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// `WORKGROUP_SIZE` for `shader_source`: its default, lowered to the
@@ -1210,6 +1368,8 @@ impl WgpuBackend {
             gp,
             w,
             h,
+            None,
+            None,
             &den,
             &scratch[0],
             &scratch[1],
@@ -1357,9 +1517,9 @@ impl WgpuBackend {
         };
 
         // buf_b holds the final RGB. With MAPPABLE_PRIMARY_BUFFERS we add
-        // MAP_READ so it can be mapped directly for a zero-copy readback,
-        // skipping the slow Private→Shared blit on unified memory.
-        let buf_b = if mappable {
+        // MAP_READ only when reading back Scan directly; Rgba8/Present use
+        // their own compact readback/canvas path and let buf_b stay unmapped.
+        let buf_b = if mappable && output == crate::ChainOutput::Scan {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("img_b"),
                 size: img_bytes as u64,
@@ -1476,6 +1636,8 @@ impl WgpuBackend {
                 rgb_to_adapted_xyz,
                 guard,
             } => (rgb_to_adapted_xyz, tc_lut.size as u32, *guard),
+            // The convert pass has its own params (below).
+            crate::FrontPass::ConvertFilm(_) => (&IDENTITY3, 0, false),
         };
         let front_params = FrontParams {
             width: image.width,
@@ -1678,7 +1840,36 @@ impl WgpuBackend {
                 });
                 (pipe, bg, tc_lut_buf)
             }
+            crate::FrontPass::ConvertFilm(convert) => {
+                let spectra = convert_spectra_f32(convert);
+                let spectra_buf = mk_storage("convert_spectra", bytemuck::cast_slice(&spectra));
+                let params_buf = mk_uniform(
+                    "convert_params",
+                    bytemuck::bytes_of(&ConvertParams::new(n_pixels, convert)),
+                );
+                let pipe = self.cached_pipeline(
+                    include_str!("../../spektrafilm-shaders/wgsl/convert_film.wgsl"),
+                    &[
+                        wgpu::BufferBindingType::Uniform,
+                        wgpu::BufferBindingType::Storage { read_only: true },
+                        wgpu::BufferBindingType::Storage { read_only: false },
+                    ],
+                );
+                // In place on buf_a: scan RGB in, film density out, where
+                // the film side leaves its density for print spectral.
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bg_convert_film"),
+                    layout: &pipe.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: spectra_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: buf_a.as_entire_binding() },
+                    ],
+                });
+                (pipe, bg, spectra_buf)
+            }
         };
+        let converting = matches!(p.front, crate::FrontPass::ConvertFilm(_));
         let guard_pass = guard_params_buf.as_ref().map(|params| {
             let pipe = self.cached_pipeline(
                 SPECTRAL_GUARD_WGSL,
@@ -1969,12 +2160,20 @@ impl WgpuBackend {
                     })
                 });
 
+        let usm_sums_crop = match output {
+            crate::ChainOutput::GrainUsmSums { crop_x, crop_y, crop_w, crop_h } => {
+                Some((crop_x, crop_y, crop_w, crop_h))
+            }
+            _ => None,
+        };
+        let sums_only = usm_sums_crop.is_some();
+
         // ── Unsharp mask state ───────────────────────────────────────────
         // Last pass before readback. Blurs buf_b → buf_c (via buf_a mid),
         // then combines: buf_b_out = (1+amount)*buf_b - amount*buf_c.
         // Since the combine writes back to buf_b in-place we need to
         // route via a temporary buffer to satisfy wgpu aliasing rules.
-        let unsharp_state = p.unsharp.as_ref().map(|up| {
+        let unsharp_state = p.unsharp.as_ref().filter(|_| !sums_only).map(|up| {
             build_unsharp_state(
                 &self.device,
                 up,
@@ -1994,6 +2193,7 @@ impl WgpuBackend {
         let gamut_state = p
             .gamut
             .as_ref()
+            .filter(|_| !sums_only)
             .map(|gp| build_gamut_state(&self.device, gp, &buf_b, n_pixels, self));
 
         // ── Glare state ──────────────────────────────────────────────────
@@ -2002,9 +2202,12 @@ impl WgpuBackend {
         // buffer, optionally blurs it, then adds `g * rgb_offset[c]` to
         // the image. Uses buf_a (free after scan_spectral consumed
         // density_cmy) and one shared scratch buffer.
-        let glare_state = p.glare.as_ref().map(|gp| build_glare_state(&frame, gp));
+        let glare_state = p
+            .glare
+            .as_ref()
+            .map(|gp| build_glare_state(&frame, gp, p.tile_origin));
 
-        let scanner_lens_blur_state = p.scanner_lens_blur_px.and_then(|sigma| {
+        let scanner_lens_blur_state = p.scanner_lens_blur_px.filter(|_| !sums_only).and_then(|sigma| {
             (sigma > 0.0).then(|| {
                 build_simple_blur_state(
                     &self.device,
@@ -2019,6 +2222,21 @@ impl WgpuBackend {
             })
         });
 
+        // ── Colour noise reduction state ─────────────────────────────────
+        // In place on buf_b after the scanner lens blur, before unsharp.
+        // Its two grids are a fraction of the image (see ChromaDenoiseParams).
+        let chroma_denoise_state = p.chroma_denoise.as_ref().filter(|_| !sums_only).map(|cp| {
+            build_chroma_denoise_state(
+                &self.device,
+                cp,
+                image.width,
+                image.height,
+                &buf_b,
+                &mut |label, bytes| images.buffer(&self.device, label, bytes, wgpu::BufferUsages::STORAGE),
+                self,
+            )
+        });
+
         // ── Grain state ──────────────────────────────────────────────────
         // Applied to buf_a (density_cmy) after DIR couplers, before
         // print_spectral. Uses buf_b (log_raw_corrected is no longer needed
@@ -2029,6 +2247,8 @@ impl WgpuBackend {
                 gp,
                 image.width,
                 image.height,
+                p.tile_origin,
+                usm_sums_crop,
                 &buf_a,
                 &buf_b,
                 &scratch[0],
@@ -2051,13 +2271,13 @@ impl WgpuBackend {
             .filter(|_| film_side)
             .map(|dp| build_dir_state(&frame, dp));
 
-        let enlarger_log_to_linear_state = p.enlarger_diffusion.as_ref().map(|_| {
+        let enlarger_log_to_linear_state = p.enlarger_diffusion.as_ref().filter(|_| !sums_only).map(|_| {
             build_log_to_linear_state(&self.device, n_pixels, print_exposure_scale, &buf_b, self)
         });
         let enlarger_diffusion_state =
             p.enlarger_diffusion
                 .as_ref()
-                .filter(|_| !p.scan_film)
+                .filter(|_| !sums_only && !p.scan_film)
                 .map(|plan| {
                     build_diffusion_state(
                         &self.device,
@@ -2080,8 +2300,9 @@ impl WgpuBackend {
         let enlarger_linear_to_log_state = p
             .enlarger_diffusion
             .as_ref()
+            .filter(|_| !sums_only)
             .map(|_| build_linear_to_log_state(&self.device, n_pixels, &buf_b, self));
-        let post_scan_state = p.output_cctf_encoding.then(|| {
+        let post_scan_state = (!sums_only && p.output_cctf_encoding).then(|| {
             build_post_scan_state(
                 &self.device,
                 n_pixels,
@@ -2112,7 +2333,16 @@ impl WgpuBackend {
         }
         let mut profiler = GpuStageProfiler::new(&self.device, &self.queue);
         profiler.mark("upload", &mut encoder);
-        if film_side {
+        if film_side && converting {
+            // The convert front pass reads the scanned negative back to film
+            // density in buf_a; the film's own stages don't apply.
+            dispatch(&mut encoder, &front_pipe, &bg_front, n_pixels);
+            profiler.mark("convert_film", &mut encoder);
+            if let Some(entry) = film_store.as_ref() {
+                encoder.copy_buffer_to_buffer(&buf_a, 0, &entry.buffer, 0, img_bytes as u64);
+                profiler.mark("film_cache_store", &mut encoder);
+            }
+        } else if film_side {
             // 1. Front pass (tc LUT lookup): buf_a (rgb in) → buf_b (raw), after
             // the spectral boundary guard in place on buf_a.
             if let Some((pipe, bg)) = guard_pass.as_ref() {
@@ -2139,9 +2369,24 @@ impl WgpuBackend {
             // 1b. Halation in-place on buf_b. Uses buf_a as blur scratch (the
             //     input RGB image is no longer needed), buf_c / buf_d for the
             //     scatter outputs and halation accumulator.
+            #[cfg(target_os = "android")]
+            let flush_android = |encoder: &mut wgpu::CommandEncoder| {
+                if n_pixels >= 256 * 256 {
+                    let finished = std::mem::replace(
+                        encoder,
+                        self.device.create_command_encoder(&Default::default()),
+                    )
+                    .finish();
+                    self.queue.submit(Some(finished));
+                }
+            };
+            #[cfg(target_os = "android")]
+            flush_android(&mut encoder);
             if let Some(hs) = halation_state.as_ref() {
                 hs.encode_passes(&mut encoder, n_pixels);
                 profiler.mark("halation", &mut encoder);
+                #[cfg(target_os = "android")]
+                flush_android(&mut encoder);
             }
             // 2. log10 in-place on buf_b: raw → log_raw (3 channels per thread).
             let (log10_pipe, log10_bg, _keepalive) = &bg_log10;
@@ -2155,6 +2400,12 @@ impl WgpuBackend {
                 ds.encode_passes(&mut encoder, n_pixels);
                 profiler.mark("dir_couplers", &mut encoder);
             }
+            // On Android Vulkan (notably Adreno 610 KGSL), a single multi-second
+            // command buffer trips the kernel hangcheck watchdog (~2 s) and
+            // permanently invalidates the context (`EDEADLK`). Flush into small
+            // per-stage submits so no individual IB approaches the watchdog.
+            #[cfg(target_os = "android")]
+            flush_android(&mut encoder);
             // 3c. Grain (buf_a in and out, via buf_b and both scratch buffers).
             if let Some(gs) = grain_state.as_ref() {
                 gs.encode_passes(&mut encoder);
@@ -2165,14 +2416,26 @@ impl WgpuBackend {
                 encoder.copy_buffer_to_buffer(&buf_a, 0, &entry.buffer, 0, img_bytes as u64);
                 profiler.mark("film_cache_store", &mut encoder);
             }
+            #[cfg(target_os = "android")]
+            flush_android(&mut encoder);
         }
         // 4 + 5. Printing: print_spectral (buf_a → buf_b) then the print
         //     density curve (buf_b → buf_a). Skipped for scan_film — the
         //     scan pass consumes the film density already in buf_a.
-        if !p.scan_film {
+        //     Also skipped when `sums_only` (tiled export Pass 1).
+        if !sums_only && !p.scan_film {
             // 4. Print spectral: buf_a → buf_b (log_raw_print)
             dispatch(&mut encoder, &print_pipe, &bg_print, n_pixels);
             profiler.mark("print_spectral", &mut encoder);
+            #[cfg(target_os = "android")]
+            if n_pixels >= 256 * 256 {
+                let finished = std::mem::replace(
+                    &mut encoder,
+                    self.device.create_command_encoder(&Default::default()),
+                )
+                .finish();
+                self.queue.submit(Some(finished));
+            }
             if let (Some(l2l), Some(ds), Some(l2g)) = (
                 enlarger_log_to_linear_state.as_ref(),
                 enlarger_diffusion_state.as_ref(),
@@ -2187,37 +2450,53 @@ impl WgpuBackend {
             dispatch(&mut encoder, &density_pipe, &bg_density_print, n_pixels);
             profiler.mark("print_density", &mut encoder);
         }
-        // 6. Scan spectral: buf_a → buf_b (linear rgb, unclamped)
-        dispatch(&mut encoder, &scan_pipe, &bg_scan, n_pixels);
-        profiler.mark("scan_spectral", &mut encoder);
-        // 6b. Glare (in place on buf_b).
-        if let Some(gs) = glare_state.as_ref() {
-            gs.encode_passes(&mut encoder, n_pixels);
-            profiler.mark("glare", &mut encoder);
-        }
-        // 6c. Output gamut compression (in place on buf_b) — after glare,
-        //     before unsharp, mirroring the CPU scanning order.
-        if let Some(gs) = gamut_state.as_ref() {
-            gs.encode_passes(&mut encoder, n_pixels);
-            profiler.mark("gamut", &mut encoder);
-        }
-        // 6d. Scanner lens blur — after glare/gamut, before unsharp.
-        if let Some(bs) = scanner_lens_blur_state.as_ref() {
-            bs.encode_passes(&mut encoder);
-            profiler.mark("scanner_lens_blur", &mut encoder);
-        }
-        // 6d. Unsharp mask — last in-flight pass. Writes the final image
-        //     back to buf_b so the readback path below is unchanged.
-        if let Some(us) = unsharp_state.as_ref() {
-            us.encode_passes(&mut encoder, n_pixels, &buf_b, img_bytes as u64);
-            profiler.mark("unsharp", &mut encoder);
-        }
-        // 6e. The sRGB encoding, unclipped, when the output is encoded. This
-        // mirrors Pipeline::apply_post_scan so the resident WGSL path needs no
-        // CPU full-frame post pass.
-        if let Some(ps) = post_scan_state.as_ref() {
-            ps.encode_passes(&mut encoder, n_pixels);
-            profiler.mark("post_scan", &mut encoder);
+        if !sums_only {
+            // 6. Scan spectral: buf_a → buf_b (linear rgb, unclamped)
+            dispatch(&mut encoder, &scan_pipe, &bg_scan, n_pixels);
+            profiler.mark("scan_spectral", &mut encoder);
+            #[cfg(target_os = "android")]
+            if n_pixels >= 256 * 256 {
+                let finished = std::mem::replace(
+                    &mut encoder,
+                    self.device.create_command_encoder(&Default::default()),
+                )
+                .finish();
+                self.queue.submit(Some(finished));
+            }
+            // 6b. Glare (in place on buf_b).
+            if let Some(gs) = glare_state.as_ref() {
+                gs.encode_passes(&mut encoder, n_pixels);
+                profiler.mark("glare", &mut encoder);
+            }
+            // 6c. Output gamut compression (in place on buf_b) — after glare,
+            //     before unsharp, mirroring the CPU scanning order.
+            if let Some(gs) = gamut_state.as_ref() {
+                gs.encode_passes(&mut encoder, n_pixels);
+                profiler.mark("gamut", &mut encoder);
+            }
+            // 6d. Scanner lens blur — after glare/gamut, before unsharp.
+            if let Some(bs) = scanner_lens_blur_state.as_ref() {
+                bs.encode_passes(&mut encoder);
+                profiler.mark("scanner_lens_blur", &mut encoder);
+            }
+            // 6d. Colour noise reduction (in place on buf_b), before unsharp.
+            if let Some(cs) = chroma_denoise_state.as_ref() {
+                cs.encode_passes(&mut encoder);
+                profiler.mark("chroma_denoise", &mut encoder);
+            }
+            // 6d. Unsharp mask — last in-flight pass. Writes the final image
+            //     back to buf_b so the readback path below is unchanged.
+            if let Some(us) = unsharp_state.as_ref() {
+                us.encode_passes(&mut encoder, n_pixels, &buf_b, img_bytes as u64);
+                profiler.mark("unsharp", &mut encoder);
+            }
+            // 6e. The sRGB encoding, unclipped, when the output is encoded. This
+            // mirrors Pipeline::apply_post_scan so the resident WGSL path needs no
+            // CPU full-frame post pass.
+            if let Some(ps) = post_scan_state.as_ref() {
+                ps.encode_passes(&mut encoder, n_pixels);
+                profiler.mark("post_scan", &mut encoder);
+            }
         }
 
         // Zero-copy path: when buf_b is mappable, skip the blit and map it
@@ -2289,6 +2568,18 @@ impl WgpuBackend {
                 encoder.copy_buffer_to_buffer(&rgba, 0, &rgba_readback, 0, bytes);
                 Some(rgba_readback)
             }
+            crate::ChainOutput::GrainUsmSums { .. } => {
+                let sums_rb = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("grain_usm_sums_readback"),
+                    size: 48,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                if let Some(src) = grain_state.as_ref().and_then(|g| g.sums_buf.as_ref()) {
+                    encoder.copy_buffer_to_buffer(src, 0, &sums_rb, 0, 48);
+                }
+                Some(sums_rb)
+            }
             _ => None,
         };
         // Everything since function entry: CPU-side param prep, buffer
@@ -2323,6 +2614,7 @@ impl WgpuBackend {
         });
         FilmChainReadback {
             device: self.device.clone(),
+            device_lost: self.device_lost.clone(),
             buffer,
             output,
             mapped: rx,
@@ -2625,6 +2917,22 @@ impl WgpuBackend {
             .iter()
             .map(|e| e.buffer.size())
             .sum()
+    }
+
+    /// Admits a working set of `bytes` (`capacity`), first letting the kept
+    /// film sides go if it fits only without them, so they never send a
+    /// large render or export to the CPU. A side this render keeps is at
+    /// most `film_cache_budget`, an eighth of the admission budget, which
+    /// leaves a fifth of the VRAM besides.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+    fn admit(&self, bytes: u64) -> Result<(), String> {
+        self.capacity.working_set(bytes)?;
+        let kept = self.film_cache_bytes();
+        if kept > 0 && self.capacity.working_set(bytes.saturating_add(kept)).is_err() {
+            tracing::debug!(bytes, kept, "film cache released to admit a render");
+            crate::ComputeBackend::release_film_cache(self);
+        }
+        Ok(())
     }
 
     /// The input with `key` on the GPU, uploaded from `data` if it isn't
@@ -3375,6 +3683,13 @@ impl WgpuBackend {
         }
     }
 
+    /// Tear down the underlying WebGPU device immediately (used by short-lived
+    /// export workers so Safari releases Metal heaps before the worker exits).
+    pub fn destroy_device(&self) {
+        self.forget_photograph();
+        self.device.destroy();
+    }
+
     /// The largest frame this GPU renders and shows: the longest side a
     /// texture may have, and the pixels an image buffer may hold.
     pub fn image_limits(&self) -> (u32, u64) {
@@ -3756,6 +4071,7 @@ impl WgpuBackend {
 #[cfg(feature = "wgpu-backend")]
 pub struct FilmChainReadback {
     device: wgpu::Device,
+    device_lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
     buffer: wgpu::Buffer,
     output: crate::ChainOutput,
     mapped: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
@@ -3773,9 +4089,51 @@ impl FilmChainReadback {
     /// The chain's output. Waits for the GPU natively; a browser maps buffers
     /// only between tasks, so there call it after `on_mapped` has run.
     pub fn finish(self) -> crate::ChainResult {
+        self.try_finish().expect("GPU film chain readback failed")
+    }
+
+    /// Fallible version of [`Self::finish`]: detects device loss or driver
+    /// hangs instead of blocking indefinitely or panicking.
+    pub fn try_finish(self) -> Result<crate::ChainResult, String> {
         let (width, height, buffer) = (self.width, self.height, &self.buffer);
-        self.device.poll(wgpu::Maintain::Wait);
-        self.mapped.recv().unwrap().unwrap();
+        #[cfg(target_os = "android")]
+        let map_result = {
+            let deadline = web_time::Instant::now() + std::time::Duration::from_secs(30);
+            let mut sleep_us = 250u64;
+            loop {
+                self.device.poll(wgpu::Maintain::Poll);
+                match self.mapped.try_recv() {
+                    Ok(res) => break res,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+                        return Err("GPU readback channel disconnected (device lost)".into());
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+                if self.device_lost.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err("GPU device lost during render".into());
+                }
+                if web_time::Instant::now() >= deadline {
+                    self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+                    tracing::error!("GPU readback timed out after 30 s; marking device lost");
+                    return Err("GPU readback timed out".into());
+                }
+                std::thread::sleep(std::time::Duration::from_micros(sleep_us));
+                sleep_us = (sleep_us * 2).min(2000);
+            }
+        };
+        #[cfg(not(target_os = "android"))]
+        let map_result = {
+            self.device.poll(wgpu::Maintain::Wait);
+            self.mapped.recv().map_err(|_| {
+                self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+                "GPU readback channel disconnected".to_string()
+            })?
+        };
+        map_result.map_err(|e| {
+            self.device_lost.store(true, std::sync::atomic::Ordering::Release);
+            format!("GPU buffer map failed: {e}")
+        })?;
         let gpu_wait_ms = self.t_start.elapsed().as_secs_f32() * 1000.0 - self.cpu_setup_ms;
         let data = buffer.slice(..).get_mapped_range();
         let out = match self.output {
@@ -3793,6 +4151,14 @@ impl FilmChainReadback {
                 rgba: data.to_vec(),
             },
             crate::ChainOutput::Present { .. } => crate::ChainResult::Presented { width, height },
+            crate::ChainOutput::GrainUsmSums { .. } => {
+                let vals: &[u32] = bytemuck::cast_slice(&data);
+                let mut sums = [0u64; 6];
+                for c in 0..6 {
+                    sums[c] = (vals[c] as u64) | ((vals[c + 6] as u64) << 32);
+                }
+                crate::ChainResult::GrainUsmSums(sums)
+            }
         };
         drop(data);
         buffer.unmap();
@@ -3806,7 +4172,7 @@ impl FilmChainReadback {
             ),
             "film chain timings"
         );
-        out
+        Ok(out)
     }
 }
 
@@ -3822,8 +4188,11 @@ impl FilmChainReadback {
 struct ImagePool(std::sync::Arc<std::sync::Mutex<Vec<ImageSet>>>);
 
 /// At most this much stays pooled: preview frames on a large display, not an
-/// export.
-#[cfg(feature = "wgpu-backend")]
+/// export. Android keeps a tighter 64 MiB cap (for interactive drag frames and
+/// `place_exposure` trials) so pooled buffers never bloat phone RAM.
+#[cfg(all(feature = "wgpu-backend", target_os = "android"))]
+const MAX_POOLED_BYTES: u64 = 64 << 20;
+#[cfg(all(feature = "wgpu-backend", not(target_os = "android")))]
 const MAX_POOLED_BYTES: u64 = 512 << 20;
 
 /// Sets up to this size (a stock preview's, the brightness match's ≤ 256 px
@@ -3887,7 +4256,7 @@ impl ImagePool {
     }
 
     fn put(&self, mut set: ImageSet) {
-        if !cfg!(target_arch = "wasm32") {
+        if !cfg!(any(target_arch = "wasm32", target_os = "android")) {
             return;
         }
         // What this render didn't reuse, and the sets that no longer fit,
@@ -3990,6 +4359,10 @@ impl ImageSet {
 impl crate::PendingFilmChain for FilmChainReadback {
     fn finish(self: Box<Self>) -> crate::ChainResult {
         FilmChainReadback::finish(*self)
+    }
+
+    fn try_finish(self: Box<Self>) -> Result<crate::ChainResult, String> {
+        FilmChainReadback::try_finish(*self)
     }
 }
 
@@ -4436,8 +4809,18 @@ impl ComputeBackend for WgpuBackend {
     }
 
     fn try_run_film_chain(&self, params: &crate::FilmChainParams<'_>) -> Option<ImageBuf> {
+        if self.is_device_lost() {
+            return None;
+        }
         self.film_chain_capacity(params).ok()?;
-        Some(self.run_film_chain(params))
+        match self.start_film_chain(params, crate::ChainOutput::Scan, Box::new(|| {})).try_finish() {
+            Ok(crate::ChainResult::Scan(image)) => Some(image),
+            Ok(_) => unreachable!("a scan was asked for"),
+            Err(err) => {
+                tracing::warn!(%err, "GPU film chain failed; falling back to CPU");
+                None
+            }
+        }
     }
 
     fn submit_film_chain(
@@ -4446,16 +4829,23 @@ impl ComputeBackend for WgpuBackend {
         output: crate::ChainOutput,
         on_mapped: Box<dyn FnOnce() + Send>,
     ) -> Option<Box<dyn crate::PendingFilmChain>> {
+        if self.is_device_lost() {
+            return None;
+        }
         self.film_chain_capacity(params).ok()?;
         Some(Box::new(self.start_film_chain(params, output, on_mapped)))
     }
 
-    #[cfg(any(target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
     fn image_capacity(&self, width: u32, height: u32) -> Result<(), String> {
-        self.capacity.image(width, height).map(|_| ())
+        if self.is_device_lost() {
+            return Err("GPU device lost".into());
+        }
+        let bytes = self.capacity.image(width, height)?;
+        self.admit(bytes)
     }
 
-    #[cfg(any(target_os = "windows", target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
     fn film_chain_capacity(&self, params: &crate::FilmChainParams<'_>) -> Result<(), String> {
         let mut bytes = self
             .capacity
@@ -4494,7 +4884,12 @@ impl ComputeBackend for WgpuBackend {
                 .and_then(|n| bytes.checked_add(n))
                 .ok_or("FFT working-set overflow")?;
         }
-        self.capacity.working_set(bytes)
+        if let Some(cp) = params.chroma_denoise.as_ref() {
+            let grid = cp.grid_bytes(params.image.width, params.image.height);
+            self.capacity.buffer(grid / 2, "colour noise grid")?;
+            bytes = bytes.checked_add(grid).ok_or("colour noise working-set overflow")?;
+        }
+        self.admit(bytes)
     }
 
     fn release_film_cache(&self) -> u64 {
@@ -4512,6 +4907,10 @@ impl ComputeBackend for WgpuBackend {
 
     fn is_gpu(&self) -> bool {
         true
+    }
+
+    fn is_healthy(&self) -> bool {
+        !self.is_device_lost()
     }
 
     fn name(&self) -> &str {
@@ -6695,6 +7094,108 @@ impl DirState {
     }
 }
 
+/// Pre-built scanner colour noise reduction: block means, the joint
+/// bilateral filter on the grid and the full-resolution joint bilateral
+/// upsampling, one dispatch each.
+///
+/// CPU reference: `crate::chroma_denoise::apply`.
+#[cfg(feature = "wgpu-backend")]
+struct ChromaDenoiseState {
+    passes: Vec<(DispatchJob, u32)>,
+}
+
+#[cfg(feature = "wgpu-backend")]
+fn build_chroma_denoise_state(
+    device: &wgpu::Device,
+    cp: &crate::chroma_denoise::ChromaDenoiseParams,
+    width: u32,
+    height: u32,
+    buf_b: &wgpu::Buffer,
+    make_buffer: &mut dyn FnMut(&str, u64) -> wgpu::Buffer,
+    backend: &WgpuBackend,
+) -> ChromaDenoiseState {
+    #[repr(C)]
+    #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+    struct Params {
+        width: u32,
+        height: u32,
+        gw: u32,
+        gh: u32,
+        factor: u32,
+        radius: u32,
+        n: u32,
+        radius_cells: f32,
+        strength: f32,
+        range_k: f32,
+        upsample_k: f32,
+        log_offset: f32,
+        luma: [f32; 4],
+    }
+    let (gw, gh) = cp.grid(width, height);
+    let cells = gw * gh;
+    let grid_bytes = u64::from(cells) * 3 * 4;
+    let means = make_buffer("chroma_means", grid_bytes);
+    let filtered = make_buffer("chroma_filtered", grid_bytes);
+    let rw = wgpu::BufferBindingType::Storage { read_only: false };
+    let ro = wgpu::BufferBindingType::Storage { read_only: true };
+    let uniform = wgpu::BufferBindingType::Uniform;
+    let job = |source: &'static str, n: u32, src: &wgpu::Buffer, dst: &wgpu::Buffer| {
+        let pipeline = backend.cached_pipeline(source, &[uniform, ro, rw]);
+        let params = Params {
+            width,
+            height,
+            gw,
+            gh,
+            factor: cp.factor,
+            radius: cp.radius,
+            n,
+            radius_cells: cp.radius_cells,
+            strength: cp.strength,
+            range_k: cp.range_k,
+            upsample_k: cp.upsample_k,
+            log_offset: crate::chroma_denoise::LOG_OFFSET,
+            luma: [cp.luma[0], cp.luma[1], cp.luma[2], 0.0],
+        };
+        let params_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("chroma_denoise_params"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("chroma_denoise_bg"),
+            layout: &pipeline.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: src.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: dst.as_entire_binding() },
+            ],
+        });
+        (DispatchJob { _params_buf: params_buf, pipeline, bg }, n)
+    };
+    ChromaDenoiseState {
+        passes: vec![
+            job(include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_down.wgsl"), cells, buf_b, &means),
+            job(include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_bilateral.wgsl"), cells, &means, &filtered),
+            job(include_str!("../../spektrafilm-shaders/wgsl/chroma_denoise_apply.wgsl"), width * height, &filtered, buf_b),
+        ],
+    }
+}
+
+#[cfg(feature = "wgpu-backend")]
+impl ChromaDenoiseState {
+    fn encode_passes(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("chroma_denoise"),
+            timestamp_writes: None,
+        });
+        for (job, n) in &self.passes {
+            pass.set_pipeline(&job.pipeline.pipeline);
+            pass.set_bind_group(0, &job.bg, &[]);
+            dispatch_linear(&mut pass, *n, job.pipeline.workgroup_size);
+        }
+    }
+}
+
 /// Pre-built unsharp mask pass — owns the blur and the combine dispatch.
 ///
 /// CPU equivalent: `spektrafilm_model::diffusion::apply_unsharp_mask`.
@@ -6847,7 +7348,11 @@ struct GlareState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-fn build_glare_state(frame: &GpuFrameContext<'_>, gp: &crate::GlareGpuParams) -> GlareState {
+fn build_glare_state(
+    frame: &GpuFrameContext<'_>,
+    gp: &crate::GlareGpuParams,
+    tile_origin: Option<(u32, u32, u32)>,
+) -> GlareState {
     let GpuFrameContext {
         device,
         width,
@@ -6858,6 +7363,7 @@ fn build_glare_state(frame: &GpuFrameContext<'_>, gp: &crate::GlareGpuParams) ->
         backend,
     } = *frame;
     let n_pixels = (width as usize) * (height as usize);
+    let (tile_origin_x, tile_origin_y, full_width) = tile_origin.unwrap_or((0, 0, width));
     let scratch = scratch[0].clone();
 
     // ── Noise generation ──────────────────────────────────────────────
@@ -6875,6 +7381,10 @@ fn build_glare_state(frame: &GpuFrameContext<'_>, gp: &crate::GlareGpuParams) ->
         base_seed: u32,
         mu: f32,
         sigma: f32,
+        tile_width: u32,
+        tile_origin_x: u32,
+        tile_origin_y: u32,
+        full_width: u32,
     }
     let gen_params = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("glare_gen_params"),
@@ -6883,6 +7393,10 @@ fn build_glare_state(frame: &GpuFrameContext<'_>, gp: &crate::GlareGpuParams) ->
             base_seed: gp.base_seed,
             mu: gp.mu,
             sigma: gp.sigma,
+            tile_width: width,
+            tile_origin_x,
+            tile_origin_y,
+            full_width,
         }),
         usage: wgpu::BufferUsages::UNIFORM,
     });
@@ -7167,6 +7681,9 @@ impl GamutState {
 struct GrainState {
     _buffers: Vec<wgpu::Buffer>,
     passes: Vec<GrainPass>,
+    /// Final 6-f32 USM `(sum_before_rgb, sum_after_rgb)` buffer when
+    /// `usm_sums_crop` was requested (allocated with `COPY_SRC`).
+    sums_buf: Option<wgpu::Buffer>,
 }
 
 #[cfg(feature = "wgpu-backend")]
@@ -7185,6 +7702,8 @@ fn build_grain_state(
     gp: &crate::GrainGpuParams,
     width: u32,
     height: u32,
+    tile_origin: Option<(u32, u32, u32)>,
+    usm_sums_crop: Option<(u32, u32, u32, u32)>,
     den: &wgpu::Buffer,
     layer_buf: &wgpu::Buffer,
     mid: &wgpu::Buffer,
@@ -7192,6 +7711,7 @@ fn build_grain_state(
     backend: &WgpuBackend,
 ) -> GrainState {
     let n_pixels = width * height;
+    let (tile_origin_x, tile_origin_y, full_width) = tile_origin.unwrap_or((0, 0, width));
     let n_layers = gp.n_layers();
     let n_samples = gp.interp_x.len();
     let storage = |read_only| wgpu::BufferBindingType::Storage { read_only };
@@ -7256,6 +7776,10 @@ fn build_grain_state(
         density_max: [f32; 4],
         n_particles_per_pixel: [f32; 4],
         grain_uniformity: [f32; 4],
+        tile_width: u32,
+        tile_origin_x: u32,
+        tile_origin_y: u32,
+        full_width: u32,
     }
     for l in 0..n_layers {
         let sigma = gp.dye_cloud_sigma_px[l];
@@ -7273,6 +7797,10 @@ fn build_grain_state(
             density_max: vec4(gp.density_max_layers[l]),
             n_particles_per_pixel: vec4(gp.n_particles_per_pixel[l]),
             grain_uniformity: vec4(gp.grain_uniformity),
+            tile_width: width,
+            tile_origin_x,
+            tile_origin_y,
+            full_width,
         };
         let out = if blurred { layer_buf } else { acc };
         passes.push(GrainPass::Linear(
@@ -7316,7 +7844,11 @@ fn build_grain_state(
             mode: u32,
             monochrome: u32,
             sigma2: f32,
-            _pad: [f32; 3],
+            tile_width: u32,
+            tile_origin_x: u32,
+            tile_origin_y: u32,
+            full_width: u32,
+            _pad: [u32; 3],
         }
         let params = |mode| MicroParams {
             n_pixels,
@@ -7324,7 +7856,11 @@ fn build_grain_state(
             mode,
             monochrome: gp.monochrome as u32,
             sigma2,
-            _pad: [0.0; 3],
+            tile_width: width,
+            tile_origin_x,
+            tile_origin_y,
+            full_width,
+            _pad: [0; 3],
         };
         if blur_px > 0.0 {
             passes.push(GrainPass::Linear(
@@ -7421,6 +7957,7 @@ fn build_grain_state(
             n_pixels,
         )
     };
+    let mut sums_buf = None;
     if let Some([sigma, amount]) = gp.mult_usm {
         let usm_pipe = backend.cached_pipeline(
             include_str!("../../spektrafilm-shaders/wgsl/grain_usm.wgsl"),
@@ -7472,60 +8009,98 @@ fn build_grain_state(
             n_pixels,
         ));
 
-        // Sums of `cur` (before) and `other` (after), level by level.
-        let reduce_pipe = backend.cached_pipeline(
-            include_str!("../../spektrafilm-shaders/wgsl/grain_sum_reduce.wgsl"),
-            &[uniform, storage(true), storage(true), storage(false)],
-        );
-        #[repr(C)]
-        #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-        struct ReduceParams {
-            n_values: u32,
-            mode: u32,
-            _pad: [u32; 2],
-        }
-        let mut values = n_pixels;
-        let mut level = 0;
-        loop {
-            let blocks = values.div_ceil(2048).max(1);
-            let out = backend.transient(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(&format!("grain_sums_{level}")),
-                size: blocks as u64 * 6 * 4,
+        if let (None, Some(sums_override)) = (usm_sums_crop, gp.mult_usm_sums_override) {
+            // Tiled export Pass 2: pass the exact whole-frame [Σbefore, Σafter]
+            // f32 sums so `grain_finalize.wgsl` divides `sums[ch] / sums[3+ch]`
+            // identically to whole-frame.
+            let ratio_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("grain_usm_sums_override"),
+                contents: bytemuck::cast_slice(&sums_override),
                 usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            }));
-            let params = ReduceParams {
-                n_values: values,
-                mode: (level > 0) as u32,
-                _pad: [0; 2],
-            };
-            let reduce = if level == 0 {
-                job(
-                    &reduce_pipe,
-                    "grain_sum_reduce",
-                    bytemuck::bytes_of(&params),
-                    &[cur, other, &out],
-                )
-            } else {
-                let prev = buffers.last().expect("previous level");
-                job(
-                    &reduce_pipe,
-                    "grain_sum_reduce",
-                    bytemuck::bytes_of(&params),
-                    &[prev, prev, &out],
-                )
-            };
-            passes.push(GrainPass::Blocks(reduce, blocks));
-            buffers.push(out);
-            if blocks == 1 {
-                break;
+            });
+            passes.push(finalize(true, other, &ratio_buf));
+            buffers.push(ratio_buf);
+        } else {
+            // Sums of `cur` (before) and `other` (after), level by level.
+            let reduce_pipe = backend.cached_pipeline(
+                include_str!("../../spektrafilm-shaders/wgsl/grain_sum_reduce.wgsl"),
+                &[uniform, storage(true), storage(true), storage(false)],
+            );
+            #[repr(C)]
+            #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+            struct ReduceParams {
+                n_values: u32,
+                mode: u32,
+                tile_width: u32,
+                crop_x: u32,
+                crop_y: u32,
+                crop_w: u32,
+                final_to_f32: u32,
+                _pad1: u32,
             }
-            values = blocks;
-            level += 1;
+            let (mut values, crop_x, crop_y, crop_w) = match usm_sums_crop {
+                Some((cx, cy, cw, ch)) => (cw * ch, cx, cy, cw),
+                None => (n_pixels, 0, 0, 0),
+            };
+            let mut level = 0;
+            loop {
+                let blocks = values.div_ceil(2048).max(1);
+                let is_last = blocks == 1;
+                let final_to_f32 = is_last && usm_sums_crop.is_none();
+                let usage = if is_last && usm_sums_crop.is_some() {
+                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC
+                } else {
+                    wgpu::BufferUsages::STORAGE
+                };
+                let out = backend.transient(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("grain_sums_{level}")),
+                    size: blocks as u64 * 12 * 4,
+                    usage,
+                    mapped_at_creation: false,
+                }));
+                let params = ReduceParams {
+                    n_values: values,
+                    mode: (level > 0) as u32,
+                    tile_width: width,
+                    crop_x: if level == 0 { crop_x } else { 0 },
+                    crop_y: if level == 0 { crop_y } else { 0 },
+                    crop_w: if level == 0 { crop_w } else { 0 },
+                    final_to_f32: final_to_f32 as u32,
+                    _pad1: 0,
+                };
+                let reduce = if level == 0 {
+                    job(
+                        &reduce_pipe,
+                        "grain_sum_reduce",
+                        bytemuck::bytes_of(&params),
+                        &[cur, other, &out],
+                    )
+                } else {
+                    let prev = buffers.last().expect("previous level");
+                    job(
+                        &reduce_pipe,
+                        "grain_sum_reduce",
+                        bytemuck::bytes_of(&params),
+                        &[prev, prev, &out],
+                    )
+                };
+                passes.push(GrainPass::Blocks(reduce, blocks));
+                if is_last && usm_sums_crop.is_some() {
+                    sums_buf = Some(out.clone());
+                }
+                buffers.push(out);
+                if is_last {
+                    break;
+                }
+                values = blocks;
+                level += 1;
+            }
+            // 5. Renormalize and remove the floor (skipped in Pass 1 sums-only).
+            if usm_sums_crop.is_none() {
+                passes.push(finalize(true, other, buffers.last().expect("sums")));
+            }
         }
-        // 5. Renormalize and remove the floor.
-        passes.push(finalize(true, other, buffers.last().expect("sums")));
-    } else {
+    } else if usm_sums_crop.is_none() {
         let unused = backend.transient(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grain_sums_unused"),
             size: 32,
@@ -7539,9 +8114,9 @@ fn build_grain_state(
     GrainState {
         _buffers: buffers,
         passes,
+        sums_buf,
     }
 }
-
 #[cfg(feature = "wgpu-backend")]
 impl GrainState {
     fn encode_passes(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -8793,6 +9368,7 @@ mod grain_tests {
             micro_structure: None,
             blur_px: 0.0,
             mult_usm: None,
+            mult_usm_sums_override: None,
             base_seed: 0,
             monochrome: false,
         };
@@ -8854,6 +9430,7 @@ mod film_cache_tests {
             image: leak(ImageBuf::new(4, 2)),
             image_key: None,
             film_cache: None,
+            tile_origin: None,
             front: crate::FrontPass::Hanatos2025 {
                 tc_lut: leak(TcLut {
                     size: 2,
@@ -8918,6 +9495,7 @@ mod film_cache_tests {
                 micro_structure: Some([0.1, 0.5]),
                 blur_px: 0.6,
                 mult_usm: None,
+                mult_usm_sums_override: None,
                 base_seed: 7,
                 monochrome: false,
             }),

@@ -304,7 +304,7 @@ private struct PresetTile: View {
             .aspectRatio(3 / 2, contentMode: .fit)
             .overlay {
                 if let image = tile?.image, invalid == nil {
-                    Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
+                    OrientedTileImage(image: image, orientation: model.shownOrientation)
                         .opacity(tile?.dimmed == true ? 0.55 : 1)
                 } else if invalid != nil {
                     Text("can’t be read").font(Theme.text(13, italic: true)).foregroundStyle(Theme.dim)
@@ -315,7 +315,7 @@ private struct PresetTile: View {
                 if applied {
                     PencilRing().pencil(width: PencilRing.lineWidth)
                         .padding(EdgeInsets(top: -6, leading: -7, bottom: -6, trailing: -7))
-                        .rotationEffect(.degrees(-1))
+                        .rotationEffect(PencilRing.tilt(-1))
                         .allowsHitTesting(false)
                 }
             }

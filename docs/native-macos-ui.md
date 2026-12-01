@@ -284,9 +284,34 @@ main run-loop pass stayed busy (keep the window on screen, as Stage Manager and
 App Nap throttle background windows):
 
 ```sh
-swift build --package-path macos --scratch-path target/swift-bench -c release -Xswiftc -DSPEKTRAFILM_BENCHMARK
-SPEKTRAFILM_ROOT=$PWD SPEKTRAFILM_BENCHMARK_PHOTO=/path/to/photo.jpg target/swift-bench/release/NegsApp
+swift build --package-path macos \
+  --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 \
+  --triple x86_64-apple-macosx14.0 -c release -Xswiftc -DSPEKTRAFILM_BENCHMARK
+SPEKTRAFILM_ROOT=$PWD SPEKTRAFILM_BENCHMARK_PHOTO=/path/to/photo.jpg \
+SPEKTRAFILM_NATIVE_HELPER=$PWD/dist/negs-macos/Negs.app/Contents/MacOS/spektrafilm-native \
+SPEKTRAFILM_F64_CLI=$PWD/dist/negs-macos/Negs.app/Contents/MacOS/spektrafilm-f64 \
+SPEKTRAFILM_F32_CLI=$PWD/dist/negs-macos/Negs.app/Contents/MacOS/spektrafilm \
+SPEKTRAFILM_DATA_DIR=$PWD/dist/negs-macos/Negs.app/Contents/Resources/data \
+  target/macos-app/swift-x86_64-apple-macosx14.0/x86_64-apple-macosx/release/NegsApp \
+  /path/to/photo.jpg
 ```
+
+For repeatable Library layout and scroll runs, prepare 1,000- and 5,000-entry
+hard-link catalogs under the ignored `target/` tree:
+
+```sh
+rtk python3 scripts/benchmark/prepare_intel_catalogs.py /path/to/known-good-photo.CR3
+```
+
+Use the printed photo path as both the app argument and
+`SPEKTRAFILM_BENCHMARK_PHOTO`, then run `SPEKTRAFILM_BENCHMARK_GRID=600:8,1500:8,4000:8`.
+The hard links keep setup small and repeatable; every entry contains the same
+source image, so these runs measure grid/layout/scheduling costs, not diverse
+decode or RAW-development throughput. Use a real known-good photo folder for
+thumbnail-development and export measurements. Keep cold and warm runs separate.
+The benchmark identifies the grid scroll view by matching its document height
+to the active `SheetLayout`; it exits with a diagnostic if that view is absent.
+Screenshot directories are created automatically.
 
 On an M-series Mac with a 10 MP JPEG, busy time per pass is about 3–5 ms
 median and 20 ms p95 (before: 32 ms median, with the main thread saturated).
@@ -310,20 +335,30 @@ afterwards delete the keys the run added and import them back.
   ("stars"), and the longest main run-loop pass after the window appeared. Run each build a few times and compare sorted runs: launch times
   often fall into two groups a few hundred milliseconds apart.
 - `SPEKTRAFILM_BENCHMARK_GRID=600:8,1500:8,4000:8` opens the grid on the
-  session's folder in a 1400 × 900 window and scrolls it on the display's clock
+  input photograph's folder in a 1400 × 900 window and scrolls it on the display's clock
   at each speed in points per second, for the given number of seconds, turning
   at either end. It reports missed frames, how long the main run loop stayed
   busy, and the app's memory. `SPEKTRAFILM_BENCHMARK_SHOTS` saves a screenshot
-  halfway through each speed.
-- `SPEKTRAFILM_BENCHMARK_GRID_FILL=1` waits for the first edited thumbnail the
-  background helper makes, copies it under every other edited photograph's
-  name and quits, so a later grid run scrolls with every edited thumbnail on
-  disk without developing them all.
+  halfway through each speed. Launch with a known-good image path as an argument
+  and set `SPEKTRAFILM_BENCHMARK_PHOTO` to that same path; this skips restoring
+  the normal saved session. Use an isolated test folder/session and known-good
+  sidecars so a stale engine variant cannot block startup. The benchmark reports
+  model readiness state and exits with a diagnostic if startup takes over 120 s.
+- `SPEKTRAFILM_BENCHMARK_GRID_FILL=1` waits for the first thumbnail the
+  background helper makes, copies it under each other missing thumbnail key,
+  and quits. A later grid run can measure layout and scrolling with the
+  thumbnail files already on disk, without developing the whole catalog.
 - `SPEKTRAFILM_BENCHMARK_THUMBNAILS=1` opens the grid the same way and times the
   background helper developing the folder's thumbnails: until the cells first
   on screen have theirs, each tenth of the folder, and the whole, with the app's
   memory. Start from an empty home for a cold cache. It quits once every
   photograph has one, or after a minute without a new one.
+
+Record host model, macOS version, x86_64 build mode, source dimensions, preview
+scale, cache state, system load, memory, and app package size beside each run.
+Keep engine-only timings separate from launch-to-visible, edit-to-preview, and
+export wall time. Do not compare runs with different source photos or cache
+states as if they were equivalent.
 
 The phase 8 numbers for the library (ticket 30) are in
 [library.md](library.md#large-folders).
@@ -366,9 +401,9 @@ filter lets through. Click a thumbnail to open it with its own edits (from its
 sidecar, see [sidecar-format.md](sidecar-format.md)); ⌘- and ⇧-clicks only
 select. The toolbar's bottom-panel button and View > Show/Hide Film Strip (⌥⌘F)
 toggle it; visibility is remembered between launches. During crop editing the
-strip is disabled until Done or Cancel. The grid (G) shows the same photographs
-in place of the canvas. Ratings, flags, the filter, the grid and selection are
-described for users in [library.md](library.md).
+strip is disabled until Done or Cancel. The grid (G, and G again to hide it)
+shows the same photographs in place of the canvas. Ratings, flags, the filter,
+the grid and selection are described for users in [library.md](library.md).
 
 Folder enumeration runs off the main thread when the strip appears, the
 folder changes, or FSEvents reports external additions, removals, renames or

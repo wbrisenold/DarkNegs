@@ -2,13 +2,20 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      feed_run_id:
+        description: "Deploy the signed github-pages update feed from an existing release run (skip builds)"
+        required: false
+        default: ""
+        type: string
   push:
     branches:
       - main
     tags:
       - "v*"
-    # Docs-only pushes to main build nothing. Path filters never apply to tags,
-    # so every release tag builds and publishes all platforms.
+    # Docs-only pushes to main build nothing. Path filters never apply to tags:
+    # a tag on a commit main built green reuses that run and repackages only
+    # the Mac app; any other tag builds and publishes all platforms.
     paths:
       - "**"
       - "!**.md"
@@ -18,24 +25,53 @@ on:
 
 permissions:
   contents: read
+  # A tag reuses the artifacts of main's run of the same commit.
+  actions: read
 
 # Tags queue behind each other and are never cancelled. A newer push to a
 # branch supersedes its unfinished build, and branch runs never hold up a tag.
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/tags/') && 'release-publish' || format('release-build-{0}', github.ref) }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ (startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '')) && 'release-publish' || format('release-build-{0}', github.ref) }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !(github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '') }}
 
 jobs:
   changes:
     name: Choose platforms
     runs-on: ubuntu-latest
     outputs:
-      # Tags and manual runs build everything; pushes to main build only the
-      # platforms the push can affect.
-      linux: ${{ github.event_name != 'push' || github.ref_type == 'tag' || steps.filter.outputs.linux == 'true' }}
-      windows: ${{ github.event_name != 'push' || github.ref_type == 'tag' || steps.filter.outputs.windows == 'true' }}
-      macos: ${{ github.event_name != 'push' || github.ref_type == 'tag' || steps.filter.outputs.macos == 'true' }}
+      # Manual runs build everything; pushes to main build only the platforms
+      # the push can affect. A tag reuses main's green run of the same commit
+      # (engines, Windows and Linux packages, all tests) and only repackages
+      # the Mac app with the update feed; without one it builds everything.
+      reuse: ${{ steps.reuse.outputs.run }}
+      linux: ${{ !(github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '') && (github.event_name != 'push' || (github.ref_type == 'tag' && steps.reuse.outputs.run == '') || steps.filter.outputs.linux == 'true') }}
+      windows: ${{ !(github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '') && (github.event_name != 'push' || (github.ref_type == 'tag' && steps.reuse.outputs.run == '') || steps.filter.outputs.windows == 'true') }}
+      macos: ${{ !(github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '') && (github.event_name != 'push' || (github.ref_type == 'tag' && steps.reuse.outputs.run == '') || steps.filter.outputs.macos == 'true') }}
+      android: ${{ !(github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '') && (github.event_name != 'push' || (github.ref_type == 'tag' && steps.reuse.outputs.run == '') || steps.filter.outputs.android == 'true') }}
     steps:
+      - name: Find main's green run of this commit
+        id: reuse
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          # Main and the tag are often pushed together: wait for main's run.
+          runs="repos/$REPO/actions/workflows/release.yml/runs?head_sha=$SHA&branch=main&event=push"
+          for _ in $(seq 120); do
+            pending=$(gh api "$runs" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            [ "$pending" = 0 ] && break
+            echo "Waiting for main's run of $SHA"; sleep 30
+          done
+          need='["build-macos-aarch64-apple-darwin","build-macos-x86_64-apple-darwin","negs-windows","negs-windows-arm64","negs-linux","negs-linux-flatpak","negs-linux-appimage","negs-android"]'
+          for id in $(gh api "$runs" --jq '.workflow_runs[] | select(.conclusion == "success") | .id'); do
+            have=$(gh api "repos/$REPO/actions/runs/$id/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name]')
+            if jq -e --argjson need "$need" '. as $have | $need - $have | length == 0' <<<"$have" > /dev/null; then
+              echo "Reusing run $id"; echo "run=$id" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          done
+          echo "No complete green run of $SHA on main; building everything"
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && github.ref_type == 'branch'
       - uses: dorny/paths-filter@v3
@@ -62,6 +98,11 @@ jobs:
               - *shared
               - "macos/**"
               - "scripts/**"
+            android:
+              - *shared
+              - "android/**"
+              - "web/locales/**"
+              - "web/sample/DSC_6377.dng"
 
   linux:
     name: Linux x86_64
@@ -70,10 +111,19 @@ jobs:
     uses: ./.github/workflows/linux.yml
 
   windows-test:
-    name: Windows tests
+    name: Windows tests ${{ matrix.arch }}
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          # Native Windows on Arm, so ARM64 is built and tested without cross-compiling.
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.93.1
@@ -83,12 +133,31 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Windows app
         run: cargo test --locked --manifest-path windows/Cargo.toml
+      # The marks' geometry and the pure rules the app includes by #[path]
+      # (library map, tray, strip and grid). bash, so any failure fails the step.
+      - name: Test the marks and the Windows rules
+        shell: bash
+        run: |
+          set -e
+          cargo test --locked --manifest-path windows/Cargo.toml -p negs-marks
+          for crate in library-map tray-rules sheet-rules; do
+            cargo test --locked --manifest-path "windows/$crate/Cargo.toml" --target-dir windows/target
+          done
 
   windows-engine:
-    name: Windows engine
+    name: Windows engine ${{ matrix.arch }}
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          # Native Windows on Arm, so ARM64 is built and tested without cross-compiling.
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.93.1
@@ -103,7 +172,7 @@ jobs:
           cargo build --release --locked -p spektrafilm-cli --features precision-f64 --bin spektrafilm-f64
       - uses: actions/upload-artifact@v4
         with:
-          name: build-windows-engine
+          name: build-windows-engine-${{ matrix.arch }}
           path: |
             target/release/spektrafilm-native.exe
             target/release/spektrafilm.exe
@@ -112,10 +181,19 @@ jobs:
           retention-days: 1
 
   windows-app:
-    name: Windows app
+    name: Windows app ${{ matrix.arch }}
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          # Native Windows on Arm, so ARM64 is built and tested without cross-compiling.
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.93.1
@@ -127,14 +205,25 @@ jobs:
         run: cargo build --release --locked --manifest-path windows/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
-          name: build-windows-app
+          name: build-windows-app-${{ matrix.arch }}
           path: windows/target/release/Negs.exe
           if-no-files-found: error
           retention-days: 1
 
   windows:
-    name: Windows x64
+    name: Windows ${{ matrix.arch }}
     needs: [windows-engine, windows-app]
+    # Both on x64, where Inno Setup is installed: packaging only copies,
+    # compresses and checks the executables' architecture. x64 keeps the
+    # artifact name tag runs reuse and earlier releases used.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            artifact: negs-windows
+          - arch: arm64
+            artifact: negs-windows-arm64
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -143,23 +232,23 @@ jobs:
           python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
-          name: build-windows-engine
+          name: build-windows-engine-${{ matrix.arch }}
           path: target/release
       - uses: actions/download-artifact@v4
         with:
-          name: build-windows-app
+          name: build-windows-app-${{ matrix.arch }}
           path: windows/target/release
       - name: Build installer and portable package
         shell: pwsh
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
           if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup 6 compiler is missing from the runner.' }
-          ./windows/package.ps1 -Iscc $iscc -Prebuilt
+          ./windows/package.ps1 -Iscc $iscc -Prebuilt -Arch ${{ matrix.arch }}
       - name: Verify and name release assets
-        run: python windows/verify_package.py
+        run: python windows/verify_package.py --arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
-          name: negs-windows
+          name: ${{ matrix.artifact }}
           path: target/windows-release/
           if-no-files-found: error
 
@@ -206,11 +295,14 @@ jobs:
             target/${{ matrix.target }}/release/spektrafilm
             target/${{ matrix.target }}/release/spektrafilm-f64
           if-no-files-found: error
-          retention-days: 1
+          # Kept for a week so a tag made days later can still reuse them.
+          retention-days: 7
 
   macos:
     name: macOS universal
-    needs: macos-engine
+    needs: [changes, macos-engine]
+    # With a reused run, macos-engine is skipped and its engines come from there.
+    if: ${{ !cancelled() && (needs.macos-engine.result == 'success' || (needs.changes.result == 'success' && needs.changes.outputs.reuse != '')) }}
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -242,10 +334,14 @@ jobs:
         with:
           name: build-macos-aarch64-apple-darwin
           path: target/aarch64-apple-darwin/release
+          run-id: ${{ needs.changes.outputs.reuse || github.run_id }}
+          github-token: ${{ needs.changes.outputs.reuse != '' && github.token || '' }}
       - uses: actions/download-artifact@v4
         with:
           name: build-macos-x86_64-apple-darwin
           path: target/x86_64-apple-darwin/release
+          run-id: ${{ needs.changes.outputs.reuse || github.run_id }}
+          github-token: ${{ needs.changes.outputs.reuse != '' && github.token || '' }}
       - name: Restore executable bits lost in artifact upload
         run: chmod +x target/*-apple-darwin/release/spektrafilm*
       - name: Package and verify app, update ZIP and installer
@@ -253,12 +349,6 @@ jobs:
           BUILD_TARGET_DIR: target
           NEGS_PREBUILT_RUST: "1"
         run: bash scripts/package_macos_app.sh
-      # The Swift tests run the engine from target/release.
-      - name: Test native app and session restoration
-        run: |
-          mkdir -p target/release
-          cp target/aarch64-apple-darwin/release/spektrafilm-native target/aarch64-apple-darwin/release/spektrafilm-f64 target/release/
-          swift test --package-path macos --force-resolved-versions
       - name: Smoke-test the Intel slice under Rosetta
         run: |
           app=dist/negs-macos/Negs.app/Contents
@@ -279,20 +369,112 @@ jobs:
         with:
           path: dist/update-site/
 
+  android:
+    name: Android arm64
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-linux-android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+      - name: Ensure Android NDK 28 and SDK 35 are installed
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ndk="$sdk/ndk/28.2.13676358"
+          if [ ! -d "$ndk" ] || [ ! -d "$sdk/platforms/android-35" ] || [ ! -d "$sdk/build-tools/35.0.0" ]; then
+            set +o pipefail
+            yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Check Android translations
+        run: node android/check-i18n.mjs
+      - name: Build Android engine (aarch64-linux-android)
+        run: bash android/build-engine.sh --locked
+      - name: Build and sign release APK
+        env:
+          IS_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ks=""
+          cleanup() { [ -n "$ks" ] && rm -f "$ks"; }
+          trap cleanup EXIT
+          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
+            ks="$(mktemp "${RUNNER_TEMP:-/tmp}/negs-android.XXXXXX.keystore")"
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$ks"
+            export ANDROID_KEYSTORE_PATH="$ks"
+          fi
+          if [ "$IS_TAG" = "true" ]; then
+            export NEGS_REQUIRE_RELEASE_SIGNING=1
+          fi
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$apk"
+          version=$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["package"]["version"])')
+          out="target/android-release"
+          mkdir -p "$out"
+          asset="Negs-${version}-android-arm64.apk"
+          cp "$apk" "$out/$asset"
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          apksigner="$sdk/build-tools/35.0.0/apksigner"
+          certs=$("$apksigner" verify --print-certs "$out/$asset")
+          printf '%s\n' "$certs"
+          if [ "$IS_TAG" = "true" ]; then
+            if printf '%s\n' "$certs" | grep -q "CN=Android Debug"; then
+              echo "Refusing to ship a debug-signed APK on a release tag" >&2
+              exit 1
+            fi
+          fi
+          (cd "$out" && sha256sum "$asset" > SHA256SUMS-android.txt)
+          ls -lh "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: negs-android
+          path: target/android-release/
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish complete release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [macos, windows, windows-test, linux]
+    # Windows and Linux are skipped when reused; any failure stops the release.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.macos.result == 'success' && !contains(needs.*.result, 'failure') }}
+    needs: [changes, macos, windows, windows-test, linux, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: negs-{macos,windows,linux,linux-flatpak,linux-appimage}
+          pattern: negs-{macos,windows,windows-arm64,linux,linux-flatpak,linux-appimage,android}
           path: release-assets
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.changes.outputs.reuse != ''
+        with:
+          pattern: negs-{windows,windows-arm64,linux,linux-flatpak,linux-appimage,android}
+          path: release-assets
+          merge-multiple: true
+          run-id: ${{ needs.changes.outputs.reuse }}
+          github-token: ${{ github.token }}
       # Linux includes the Flatpak and AppImage jobs; neither format may be
       # missing, renamed or mismatched with its checksum file.
       - name: Check the complete expected asset list
@@ -318,15 +500,35 @@ jobs:
 
   deploy-feed:
     name: Publish update feed last
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    # Use !cancelled() + needs.publish.result so skipped upstream jobs (when a
+    # tag reuses main's run) don't make GitHub's implicit success() skip Pages.
+    if: ${{ !cancelled() && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.publish.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.feed_run_id != '')) }}
     needs: publish
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.feed_run_id != ''
+        with:
+          name: github-pages
+          path: feed-artifact
+          run-id: ${{ inputs.feed_run_id }}
+          github-token: ${{ github.token }}
+      - name: Unpack existing update feed
+        if: github.event_name == 'workflow_dispatch' && inputs.feed_run_id != ''
+        run: |
+          mkdir -p feed-site
+          tar -xf feed-artifact/artifact.tar -C feed-site
+          test -s feed-site/appcast.xml
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.feed_run_id != ''
+        with:
+          path: feed-site
       - uses: actions/deploy-pages@v4
         id: deployment

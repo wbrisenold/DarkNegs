@@ -2,6 +2,39 @@
   "attribution": "Profile metadata derived from Spektrafilm profiles by Andrea Volpato and contributors, and from Fotufilm film profiles by MUAStudio Inc. (https://fotufilm.com), both CC BY-SA 4.0. See data/profiles, SPEKTRAFILM_LICENSE.txt and FOTUFILM_LICENSE.txt. Metadata extraction only; no modifications to profile values.",
   "profiles": [
     {
+      "id": "agfa_portrait_xps_160",
+      "name": "Agfa Portrait XPS 160",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "kodak_portra_endura",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.5,
+          3.5,
+          3.5
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "cinestill_400d",
       "name": "CineStill 400D",
       "paper": false,
@@ -98,6 +131,39 @@
       }
     },
     {
+      "id": "fujifilm_pro_160c",
+      "name": "Fujifilm Pro 160C",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "fujifilm_crystal_archive_typeii",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.0,
+          3.0,
+          3.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "fujifilm_pro_160ns",
       "name": "Fujifilm Pro 160NS",
       "paper": false,
@@ -130,6 +196,39 @@
       }
     },
     {
+      "id": "fujifilm_pro_160s",
+      "name": "Fujifilm Pro 160S",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "fujifilm_crystal_archive_typeii",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.0,
+          3.0,
+          3.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "fujifilm_pro_400h",
       "name": "Fujifilm Pro 400H",
       "paper": false,
@@ -160,6 +259,105 @@
           0.97
         ]
       }
+    },
+    {
+      "id": "fujifilm_pro_800z",
+      "name": "Fujifilm Pro 800Z",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "fujifilm_crystal_archive_typeii",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          5.0,
+          5.0,
+          5.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_reala_ace",
+      "name": "Fujifilm Reala Ace",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "fujifilm_crystal_archive_typeii",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          4.0,
+          4.0,
+          4.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_superia_1600",
+      "name": "Fujifilm Superia 1600",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "fujifilm_crystal_archive_typeii",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          7.0,
+          7.0,
+          7.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
     },
     {
       "id": "fujifilm_superia_200",
@@ -224,6 +422,39 @@
           0.97
         ]
       }
+    },
+    {
+      "id": "fujifilm_true_definition_400",
+      "name": "Fujifilm True Definition 400",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "fujifilm_crystal_archive_typeii",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          5.0,
+          5.0,
+          5.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
     },
     {
       "id": "fujifilm_xtra_400",
@@ -482,6 +713,72 @@
       }
     },
     {
+      "id": "kodak_portra_400nc",
+      "name": "Kodak Portra 400NC",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "kodak_portra_endura",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          4.5,
+          4.5,
+          4.5
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "kodak_portra_400vc",
+      "name": "Kodak Portra 400VC",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "kodak_portra_endura",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          4.5,
+          4.5,
+          4.5
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "kodak_portra_800",
       "name": "Kodak Portra 800",
       "paper": false,
@@ -608,6 +905,39 @@
           0.97
         ]
       }
+    },
+    {
+      "id": "konica_professional_160",
+      "name": "Konica Minolta Professional 160",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Color Negative",
+      "target": "kodak_portra_endura",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          4.0,
+          4.0,
+          4.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
     },
     {
       "id": "lomography_lomochrome_metropolis",
@@ -802,6 +1132,39 @@
       }
     },
     {
+      "id": "fujifilm_64t_type_ii",
+      "name": "Fujifilm 64T Type II",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          10.0,
+          10.0,
+          10.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "fujifilm_astia_100f",
       "name": "Fujifilm Astia 100F",
       "paper": false,
@@ -866,6 +1229,171 @@
       }
     },
     {
+      "id": "fujifilm_provia_400f",
+      "name": "Fujifilm Provia 400F",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          13.0,
+          13.0,
+          13.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_provia_400x",
+      "name": "Fujifilm Provia 400X",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          11.0,
+          11.0,
+          11.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_sensia_100",
+      "name": "Fujifilm Sensia 100",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          8.0,
+          8.0,
+          8.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_sensia_200",
+      "name": "Fujifilm Sensia 200",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          13.0,
+          13.0,
+          13.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_sensia_400",
+      "name": "Fujifilm Sensia 400",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          13.0,
+          13.0,
+          13.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "fujifilm_velvia_100",
       "name": "Fujifilm Velvia 100",
       "paper": false,
@@ -896,6 +1424,39 @@
           0.97
         ]
       }
+    },
+    {
+      "id": "fujifilm_velvia_100f",
+      "name": "Fujifilm Velvia 100F",
+      "paper": false,
+      "positive": true,
+      "bw": false,
+      "group": "Color Slide",
+      "target": "",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          8.0,
+          8.0,
+          8.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
     },
     {
       "id": "fujifilm_velvia_50",
@@ -1122,6 +1683,105 @@
       }
     },
     {
+      "id": "fujifilm_eterna_250",
+      "name": "Fujifilm Eterna 250",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture",
+      "target": "kodak_2383",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.5,
+          5.5,
+          7.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_250d",
+      "name": "Fujifilm Eterna 250D",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture",
+      "target": "kodak_2383",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.5,
+          5.5,
+          7.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_400",
+      "name": "Fujifilm Eterna 400",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture",
+      "target": "kodak_2383",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.7,
+          5.8,
+          7.4
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
       "id": "fujifilm_eterna_500",
       "name": "Fujifilm Eterna 500",
       "paper": false,
@@ -1152,6 +1812,72 @@
           0.97
         ]
       }
+    },
+    {
+      "id": "fujifilm_eterna_vivid_160",
+      "name": "Fujifilm Eterna Vivid 160",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture",
+      "target": "kodak_2383",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.5,
+          5.5,
+          7.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_vivid_250d",
+      "name": "Fujifilm Eterna Vivid 250D",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture",
+      "target": "kodak_2383",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          3.5,
+          5.5,
+          7.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
     },
     {
       "id": "fujifilm_eterna_vivid_500",
@@ -1248,6 +1974,39 @@
           0.97
         ]
       }
+    },
+    {
+      "id": "kodak_exr_100t",
+      "name": "Kodak EXR 100T",
+      "paper": false,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture",
+      "target": "kodak_2383",
+      "times": [],
+      "grain": {
+        "density_min": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "particle_scale_sublayers": [
+          1.0,
+          0.4,
+          0.25
+        ],
+        "rms_granularity": [
+          5.0,
+          7.9,
+          10.0
+        ],
+        "uniformity": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      "negs_built": true
     },
     {
       "id": "kodak_verita_200d",
@@ -1754,6 +2513,61 @@
       "group": "Color Paper",
       "target": "",
       "times": []
+    },
+    {
+      "id": "agfa_print_cp30",
+      "name": "Agfa Print CP30",
+      "paper": true,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture Print",
+      "target": "",
+      "times": [],
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_cp_3513di",
+      "name": "Fujifilm Eterna-CP 3513DI",
+      "paper": true,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture Print",
+      "target": "",
+      "times": [],
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_cp_3514di",
+      "name": "Fujifilm Eterna-CP 3514DI",
+      "paper": true,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture Print",
+      "target": "",
+      "times": [],
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_cp_3521xd",
+      "name": "Fujifilm Eterna-CP 3521XD",
+      "paper": true,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture Print",
+      "target": "",
+      "times": [],
+      "negs_built": true
+    },
+    {
+      "id": "fujifilm_eterna_cp_3523xd",
+      "name": "Fujifilm Eterna-CP 3523XD",
+      "paper": true,
+      "positive": false,
+      "bw": false,
+      "group": "Motion Picture Print",
+      "target": "",
+      "times": [],
+      "negs_built": true
     },
     {
       "id": "kodak_2383",

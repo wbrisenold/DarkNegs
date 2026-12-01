@@ -95,6 +95,7 @@ pub fn path(key: &str) -> Option<String> {
         ("Glare", "Roughness") => "print_render.glare.roughness",
         ("Glare", "Blur") => "print_render.glare.blur",
         ("Scanner", "Lens blur") => "scanner.lens_blur",
+        ("Scanner", "Color noise reduction") => "scanner.chroma_noise_reduction",
         ("Scanner", "Unsharp radius") => "scanner.unsharp_mask.0",
         ("Scanner", "Unsharp amount") => "scanner.unsharp_mask.1",
         ("Scanner", "White level") => "scanner.white_level",
@@ -319,7 +320,7 @@ pub const CHOICES: &[(&str, &str, &[&str])] = &[
     (
         "Spectral upsampling",
         "settings.rgb_to_raw_method",
-        &["hanatos2025", "arctic2026beta04", "mallett2019"],
+        &["hanatos2025", "arctic2026beta04", "mallett2019", "athanor2026beta2"],
     ),
 ];
 

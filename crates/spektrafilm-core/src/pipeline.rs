@@ -210,6 +210,16 @@ pub struct Pipeline {
     /// The backend slot and the caller's frame name for keeping the film
     /// side; see [`Self::with_film_cache`].
     film_cache: Option<(u32, u64)>,
+    /// Tile geometry when rendering a sub-rectangle of a larger full-resolution
+    /// photograph: `(full_width, full_height, origin_x, origin_y)`.
+    tile: Option<(u32, u32, u32, u32)>,
+    /// Pre-computed global multiplicative unsharp mask `[sum_before_rgb, sum_after_rgb]`
+    /// for tiled grain renormalization (`None` reduces over the image itself).
+    grain_usm_sums: Option<[f32; 6]>,
+    /// True when the caller already applied `input_cctf_decoding`,
+    /// `autoexposure_ev`, `camera.exposure_compensation_ev`, and `prep`
+    /// (e.g. via [`crate::prep::TiledPrep`]).
+    prep_applied: bool,
 }
 
 impl Pipeline {
@@ -344,6 +354,29 @@ impl Pipeline {
     /// name here; the backend compares the film stages' inputs itself.
     pub fn with_film_cache(mut self, slot: u32, frame: u64) -> Self {
         self.film_cache = Some((slot, frame));
+        self
+    }
+
+    /// Render a tile at `(origin_x, origin_y)` of a `(full_width, full_height)`
+    /// photograph. Physical pixel scale (`pixel_size_um`, grain, halation,
+    /// couplers, diffusion, chroma denoise) and per-pixel noise coordinates
+    /// follow the full photograph rather than the tile's dimensions.
+    pub fn with_tile(mut self, full_width: u32, full_height: u32, origin_x: u32, origin_y: u32) -> Self {
+        self.tile = Some((full_width, full_height, origin_x, origin_y));
+        self
+    }
+
+    /// Override the grain multiplicative unsharp mask `[sum_before_rgb, sum_after_rgb]`
+    /// with pre-computed whole-frame sums (used by tiled export Pass 2).
+    pub fn with_grain_usm_sums(mut self, sums: [f32; 6]) -> Self {
+        self.grain_usm_sums = Some(sums);
+        self
+    }
+
+    /// Mark input decoding, camera/auto exposure and Prep as already applied
+    /// to the input image (used with [`crate::prep::TiledPrep`]).
+    pub fn with_prep_applied(mut self) -> Self {
+        self.prep_applied = true;
         self
     }
 
@@ -497,6 +530,9 @@ impl Pipeline {
             autoexposure_ev: None,
             prepared_frame: None,
             film_cache: None,
+            tile: None,
+            grain_usm_sums: None,
+            prep_applied: false,
         };
         pipeline.apply_film_curves_morph();
         pipeline
@@ -589,7 +625,7 @@ impl Pipeline {
         // RGB → film raw upsampler, mirroring Python `_rgb_to_film_raw`: every
         // method builds a tc → raw LUT. `hanatos2025` integrates irradiance
         // spectra (optionally windowed); the reflectance methods
-        // (`arctic2026beta04`, `mallett2019`) relight their surfaces by the
+        // (`arctic2026beta04`, `mallett2019`, `athanor2026beta2`) relight their surfaces by the
         // film reference illuminant, and the runtime projects chromaticity
         // under their scene illuminant instead.
         let method = spectral_service::upsampling_method(&params.settings.rgb_to_raw_method)?;
@@ -692,6 +728,9 @@ impl Pipeline {
             autoexposure_ev: None,
             prepared_frame: None,
             film_cache: None,
+            tile: None,
+            grain_usm_sums: None,
+            prep_applied: false,
         };
         // The enlarger illuminant with its dichroic filters, and the preflash.
         pipeline.filter_enlarger();
@@ -929,6 +968,9 @@ impl Pipeline {
         image: ImageBuf,
         backend: &'a dyn ComputeBackend,
     ) -> Result<(ImageBuf, &'a str), SizeError> {
+        if self.params.workflow.converts_film() {
+            return self.process_convert(image, backend);
+        }
         let stage_timings = stage_timings_enabled();
         // Working-resolution rescale (Image Size, or the legacy
         // io.upscale_factor) — mirrors Python's ResizingService.crop_and_rescale.
@@ -937,12 +979,24 @@ impl Pipeline {
         // the chosen resolution. pixel_size_um is derived per-stage from the
         // image dims, so it follows automatically.
         // Auto exposure meters the full frame before the resize.
+        image.assert_layout();
         let t = Instant::now();
         let autoexposure_ev = self.frame_autoexposure_ev(&image);
         print_stage_timing(stage_timings, "autoexposure", t);
         let t = Instant::now();
         let mut image = self.rescale_working(image)?;
         print_stage_timing(stage_timings, "rescale", t);
+        let (work_w, work_h) = (image.width, image.height);
+        image.assert_layout();
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        let mut backend = backend;
+        if !backend.is_healthy() {
+            tracing::warn!("GPU backend is unhealthy; rendering on CPU");
+            backend = &CPU;
+        } else if let Err(reason) = backend.image_capacity(image.width, image.height) {
+            tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
+            backend = &CPU;
+        }
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
         let agx_output = matches!(
@@ -995,8 +1049,6 @@ impl Pipeline {
                     .log2();
             image = crate::referent::apply_color_only(&image, &lut, ev);
         }
-        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend =
-            spektrafilm_gpu::cpu_backend::CpuBackend;
         let mut backend = backend;
         if let Err(reason) = backend.image_capacity(image.width, image.height) {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
@@ -1026,6 +1078,7 @@ impl Pipeline {
             ) {
                 Ok(Some(out)) => {
                     tracing::info!("pipeline: gpu-resident fast path complete");
+                    out.assert_size(work_w, work_h);
                     return Ok((self.finish_resident(out, backend), backend.name()));
                 }
                 Err(reason) => {
@@ -1034,12 +1087,18 @@ impl Pipeline {
                     tracing::warn!(%reason, "GPU effects exceed capacity; rendering on CPU");
                     backend = &CPU;
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if !backend.is_healthy() {
+                        tracing::warn!("GPU backend lost device during film chain; rendering on CPU");
+                        backend = &CPU;
+                    }
+                }
             }
         }
 
         let t = Instant::now();
-        let log_raw = stages::filming::expose(
+        let phys_size = self.tile.map(|(fw, fh, _, _)| (fw, fh));
+        let log_raw = stages::filming::expose_tiled(
             image,
             &self.film,
             &render_params,
@@ -1048,24 +1107,36 @@ impl Pipeline {
             &select_illuminant(&self.front_illuminant),
             color_ref.filming_exposure_correction,
             autoexposure_ev,
+            phys_size,
+            self.prep_applied,
         );
         print_stage_timing(stage_timings, "filming_expose", t);
+        log_raw.assert_size(work_w, work_h);
         dump_if_env("SPEKTRAFILM_DUMP_FILM_LOG_RAW", &log_raw);
         let t = Instant::now();
-        let filmed = stages::filming::develop(log_raw, &self.film, &render_params, backend);
+        let filmed = stages::filming::develop_tiled(
+            log_raw,
+            &self.film,
+            &self.params,
+            backend,
+            self.tile,
+            self.grain_usm_sums,
+        );
         print_stage_timing(stage_timings, "filming_develop", t);
+        filmed.assert_size(work_w, work_h);
         tracing::info!("pipeline: filming complete");
         dump_if_env("SPEKTRAFILM_DUMP_FILM_DENSITY", &filmed);
 
         let mut result = if self.params.io.scan_film {
             let t = Instant::now();
-            let result = stages::scanning::process(
+            let result = stages::scanning::scan_tiled(
                 filmed,
                 &self.film,
                 &render_params,
                 backend,
                 &color_ref,
                 &output_gamut,
+                self.tile,
             );
             print_stage_timing(stage_timings, "scanning", t);
             tracing::info!("pipeline: scanning complete (film scan)");
@@ -1123,6 +1194,237 @@ impl Pipeline {
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         }
         Ok((result, backend.name()))
+    }
+
+    /// Pass-1 CPU counterpart of `ChainOutput::GrainUsmSums`: runs filming
+    /// through grain USM combine on the CPU for a tile and returns the exact
+    /// 64-bit fixed-point (scale 2^16) `[Σbefore_rgb, Σafter_rgb]` over `crop`.
+    pub fn grain_usm_sums_cpu(
+        &self,
+        image: ImageBuf,
+        crop: (u32, u32, u32, u32),
+    ) -> [u64; 6] {
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        let color_ref = crate::color_reference::ColorReference::compute(
+            &self.film,
+            &self.print,
+            &self.params,
+            &self.print_illuminant,
+            self.print_exposure_factor,
+            self.preflash_raw,
+        );
+        let autoexposure_ev = self.frame_autoexposure_ev(&image);
+        let phys_size = self.tile.map(|(fw, fh, _, _)| (fw, fh));
+        let (phys_w, phys_h) = phys_size.unwrap_or((image.width, image.height));
+        let tile_origin = self.tile.map_or((0, 0, image.width), |(fw, _, ox, oy)| (ox, oy, fw));
+        let log_raw = stages::filming::expose_tiled(
+            image,
+            &self.film,
+            &self.params,
+            &CPU,
+            self.tc_lut.as_ref(),
+            &select_illuminant(&self.front_illuminant),
+            color_ref.filming_exposure_correction,
+            autoexposure_ev,
+            phys_size,
+            self.prep_applied,
+        );
+        let density_cmy = stages::filming::develop_pre_grain_tiled(
+            log_raw,
+            &self.film,
+            &self.params,
+            &CPU,
+            phys_size,
+        );
+        let pixel_size_um = stages::filming::grain_pixel_size_um(&self.params, phys_w, phys_h);
+        spektrafilm_model::grain::grain_usm_sums_tiled(
+            &density_cmy,
+            pixel_size_um,
+            &crate::grain::grain_settings(&self.film, &self.params.film_render.grain),
+            &crate::grain::grain_curves(&self.film),
+            self.film.is_positive(),
+            self.params.film_render.grain.monochrome,
+            tile_origin,
+            crop,
+        )
+    }
+
+    /// Prints developed film density (`develop`'s scale) and scans the print.
+    fn print_and_scan(
+        &self,
+        filmed: ImageBuf,
+        backend: &dyn ComputeBackend,
+        color_ref: &crate::color_reference::ColorReference,
+    ) -> ImageBuf {
+        let stage_timings = stage_timings_enabled();
+        let (work_w, work_h) = (filmed.width, filmed.height);
+        filmed.assert_layout();
+        let t = Instant::now();
+        let printed = stages::printing::process_with_calibration(
+            filmed,
+            &self.film,
+            &self.print,
+            &self.params,
+            backend,
+            &self.print_illuminant,
+            self.print_exposure_factor,
+            self.preflash_raw,
+            color_ref.printing_exposure_correction,
+        );
+        print_stage_timing(stage_timings, "printing", t);
+        printed.assert_size(work_w, work_h);
+        tracing::info!("pipeline: printing complete");
+        dump_if_env("SPEKTRAFILM_DUMP_PRINT_DENSITY", &printed);
+        let t = Instant::now();
+        let result = stages::scanning::scan_tiled(
+            printed,
+            &self.print,
+            &self.params,
+            backend,
+            color_ref,
+            &self.output_gamut,
+            self.tile,
+        );
+        print_stage_timing(stage_timings, "scanning", t);
+        result.assert_size(work_w, work_h);
+        tracing::info!("pipeline: scanning complete");
+        result
+    }
+
+    /// The convert-film route (upstream's `input > convert-film > print >
+    /// scan`): the input is a scan of a real negative, so converting it back
+    /// to film density ([`crate::convert`]) replaces filming, and the print
+    /// and scan run as for a filmed negative. The print exposure is
+    /// calibrated on the film's own mid-grey, as upstream's is. Prep, the
+    /// camera and the film's grain, halation and couplers don't apply: the
+    /// negative already has them.
+    fn process_convert<'a>(
+        &self,
+        image: ImageBuf,
+        backend: &'a dyn ComputeBackend,
+    ) -> Result<(ImageBuf, &'a str), SizeError> {
+        let stage_timings = stage_timings_enabled();
+        let t = Instant::now();
+        image.assert_layout();
+        let mut image = self.rescale_working(image)?;
+        print_stage_timing(stage_timings, "rescale", t);
+        let (work_w, work_h) = (image.width, image.height);
+        image.assert_layout();
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        let mut backend = backend;
+        if !backend.is_healthy() {
+            tracing::warn!("GPU backend is unhealthy; rendering on CPU");
+            backend = &CPU;
+        } else if let Err(reason) = backend.image_capacity(image.width, image.height) {
+            tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
+            backend = &CPU;
+        }
+        let color_ref = crate::color_reference::ColorReference::compute(
+            &self.film,
+            &self.print,
+            &self.params,
+            &self.print_illuminant,
+            self.print_exposure_factor,
+            self.preflash_raw,
+        );
+        // GPU fast path: convert, print and scan in one command buffer.
+        let run = |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
+        match self.try_gpu_resident(
+            GpuResidentRequest {
+                image: &image,
+                image_key: None,
+                film_cache: false,
+                backend,
+                color_ref: &color_ref,
+                autoexposure_ev: 0.0,
+            },
+            run,
+        ) {
+            Ok(Some(out)) => {
+                tracing::info!("pipeline: gpu-resident convert path complete");
+                out.assert_size(work_w, work_h);
+                return Ok((self.finish_resident(out, backend), backend.name()));
+            }
+            Err(reason) => {
+                tracing::warn!(%reason, "GPU effects exceed capacity; rendering on CPU");
+                backend = &CPU;
+            }
+            Ok(None) => {
+                if !backend.is_healthy() {
+                    tracing::warn!("GPU backend lost device during convert chain; rendering on CPU");
+                    backend = &CPU;
+                }
+            }
+        }
+        let t = Instant::now();
+        self.convert_film(&mut image);
+        print_stage_timing(stage_timings, "converting", t);
+        image.assert_size(work_w, work_h);
+        dump_if_env("SPEKTRAFILM_DUMP_FILM_DENSITY", &image);
+        tracing::info!("pipeline: converting complete");
+        Ok((self.print_and_scan(image, backend, &color_ref), backend.name()))
+    }
+
+    /// The input (still in its CCTF) read back to film density, in place.
+    pub fn convert_film(&self, image: &mut ImageBuf) {
+        stages::filming::decode_input_cctf(image, &self.params);
+        self.film_converter().convert_image(image);
+    }
+
+    /// The converter for these params. A scan light the app doesn't know is
+    /// refused when the params are checked; this falls back to upstream's
+    /// default light rather than fail mid-render.
+    pub fn film_converter(&self) -> crate::convert::FilmConverter {
+        crate::convert::FilmConverter::new(&self.film, &self.params).unwrap_or_else(|e| {
+            tracing::error!(error = %e, "film converter; using the default scan light");
+            let mut params = self.params.clone();
+            params.film_render.convert = Default::default();
+            crate::convert::FilmConverter::new(&self.film, &params).expect("the default scan light")
+        })
+    }
+
+    /// Prints and scans film density `cmy` (`develop`'s scale) on the CPU,
+    /// without the post adjustments: the convert route's second half, for
+    /// the negative's print balance.
+    pub fn print_film_density(&self, cmy: ImageBuf) -> ImageBuf {
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        let color_ref = crate::color_reference::ColorReference::compute(
+            &self.film,
+            &self.print,
+            &self.params,
+            &self.print_illuminant,
+            self.print_exposure_factor,
+            self.preflash_raw,
+        );
+        self.print_and_scan(cmy, &CPU, &color_ref)
+    }
+
+    /// Films and develops linear scene RGB `image` on the CPU as the
+    /// filming route does, without auto exposure: the film density the
+    /// scene leaves (`develop`'s scale, as [`Self::convert_film`] reads a
+    /// negative back to). For a negative's neutral axis
+    /// ([`crate::negative::NeutralAxis`]).
+    pub fn film_scene(&self, image: ImageBuf) -> ImageBuf {
+        static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
+        let color_ref = crate::color_reference::ColorReference::compute(
+            &self.film,
+            &self.print,
+            &self.params,
+            &self.print_illuminant,
+            self.print_exposure_factor,
+            self.preflash_raw,
+        );
+        let log_raw = stages::filming::expose(
+            image,
+            &self.film,
+            &self.params,
+            &CPU,
+            self.tc_lut.as_ref(),
+            &select_illuminant(&self.front_illuminant),
+            color_ref.filming_exposure_correction,
+            0.0,
+        );
+        stages::filming::develop(log_raw, &self.film, &self.params, &CPU)
     }
 
     /// The CPU chain on a small image, keeping its taps: the film's log10
@@ -1407,6 +1709,21 @@ impl Pipeline {
         }
     }
 
+    /// Fallible version of [`Self::finish_submitted`]: returns `Err` when the
+    /// GPU device is lost or readback times out, letting callers fall back.
+    pub fn try_finish_submitted(
+        &self,
+        pending: Box<dyn spektrafilm_gpu::PendingFilmChain>,
+        backend: &dyn ComputeBackend,
+    ) -> Result<spektrafilm_gpu::ChainResult, String> {
+        match pending.try_finish()? {
+            spektrafilm_gpu::ChainResult::Scan(out) => Ok(spektrafilm_gpu::ChainResult::Scan(
+                self.apply_post(self.finish_resident(out, backend)),
+            )),
+            display => Ok(display),
+        }
+    }
+
     /// Whether the resident chain's display output
     /// ([`spektrafilm_gpu::ChainOutput::Rgba8`], with [`Self::display_post`])
     /// is what `preview::display_rgba` makes of the finished, post-adjusted
@@ -1461,7 +1778,10 @@ impl Pipeline {
         backend: &dyn ComputeBackend,
         run: impl FnOnce(&spektrafilm_gpu::FilmChainParams<'_>) -> Option<T>,
     ) -> Option<T> {
-        self.tc_lut.as_ref()?;
+        let converting = self.params.workflow.converts_film();
+        if !converting {
+            self.tc_lut.as_ref()?;
+        }
         let io = &self.params.io;
         let look = io.effective_render_look();
         if look == crate::params::RenderLook::ReferentOutput
@@ -1530,6 +1850,12 @@ impl Pipeline {
             color_ref,
             autoexposure_ev,
         } = request;
+        // The convert-film route (a scanned negative): the convert pass
+        // replaces the film side, which Prep, the camera and the film's
+        // effects belong to, and the film is printed.
+        let converting = self.params.workflow.converts_film();
+        let film_effects = !converting;
+        let scan_film = self.params.io.scan_film && !converting;
         // The front pass expects linear RGB. Decoded pixels aren't the
         // caller's, so they have no key.
         let decoded;
@@ -1537,13 +1863,12 @@ impl Pipeline {
         // Exposure-only Prep is a uniform gain: it joins the exposure scale
         // below (float rounding from the CPU's per-pixel multiply, approved
         // for the GPU path), so the upload keeps its source key.
-        let fold_prep_exposure = self.params.prep.is_exposure_only();
-        let prep_active = !self.params.prep.is_identity() && !fold_prep_exposure;
+        let fold_prep_exposure = !self.prep_applied && film_effects && self.params.prep.is_exposure_only();
+        let prep_active = !self.prep_applied && film_effects && !self.params.prep.is_identity() && !fold_prep_exposure;
         // Other Prep changes the upload, including through its whole-frame spatial base.
         // A source-image cache key cannot identify these newly prepared pixels;
         // a kept prepared frame has its own, so a Lab edit doesn't upload it again.
-        let mut image_key =
-            image_key.filter(|_| !self.params.io.input_cctf_decoding && !prep_active);
+        let mut image_key = image_key.filter(|_| !self.params.io.input_cctf_decoding && !prep_active && !self.prep_applied);
         let image = if prep_active {
             let key = crate::prep::PreparedKey::new(image, &self.params, autoexposure_ev);
             let cached = self
@@ -1563,7 +1888,7 @@ impl Pipeline {
                 image_key = Some(frame.put(key, prepared.clone(), upload));
             }
             &*prepared
-        } else if self.params.io.input_cctf_decoding {
+        } else if !self.prep_applied && self.params.io.input_cctf_decoding {
             let mut d = image.clone();
             stages::filming::decode_input_cctf(&mut d, &self.params);
             decoded = d;
@@ -1602,7 +1927,7 @@ impl Pipeline {
         // pass at the head of the chain. The auto exposure is metered on the
         // CPU, on the ≤256 px metering frame, by the caller.
         let mut exposure_scale_f64 = 1.0f64;
-        if !prep_active {
+        if !prep_active && !self.prep_applied {
             if autoexposure_ev != 0.0 {
                 exposure_scale_f64 *= autoexposure_ev.exp2();
             }
@@ -1631,11 +1956,11 @@ impl Pipeline {
         };
 
         // Front pass: TC LUT lookup, with the same exposure fold as the CPU
-        // `expose` dispatch.
-        let front = {
-            let Some(tc_lut) = self.tc_lut.as_ref() else {
-                return Ok(None);
-            };
+        // `expose` dispatch; or the film converter.
+        let front = if converting {
+            spektrafilm_gpu::FrontPass::ConvertFilm(self.film_converter().gpu_params())
+        } else {
+            let Some(tc_lut) = self.tc_lut.as_ref() else { return Ok(None) };
             let ref_illuminant = select_illuminant(&self.front_illuminant);
             let mut rgb_to_adapted = spektrafilm_math::spectral::build_rgb_to_adapted_xyz(
                 &self.params.io.input_color_space,
@@ -1728,7 +2053,7 @@ impl Pipeline {
         // viewing illuminant and dye-density wavelength count come from the
         // film, not the print (mirrors the CPU scanning stage, which is
         // handed `self.film` as its profile when scan_film).
-        let scan_profile = if self.params.io.scan_film {
+        let scan_profile = if scan_film {
             &self.film
         } else {
             &self.print
@@ -1736,8 +2061,9 @@ impl Pipeline {
         // The illuminant, normalization and white come from the f64 tables, as
         // in the CPU scan; the GPU rounds them, and the CMFs, to f32 once.
         let viewing_illu =
-            select_illuminant_f64(&scan_profile.info.viewing_illuminant).into_owned();
-        let n_wl = if self.params.io.scan_film {
+            select_illuminant_f64(&scan_profile.info.viewing_illuminant)
+                .into_owned();
+        let n_wl = if scan_film {
             film_channel_density.len()
         } else {
             print_channel_density.len()
@@ -1764,10 +2090,11 @@ impl Pipeline {
             }
         }
 
+        let (phys_w, phys_h) = self.tile.map_or((image.width, image.height), |(fw, fh, _, _)| (fw, fh));
         let pix_um = stages::filming::pixel_size_um(
             self.params.camera.film_format_mm,
-            image.width,
-            image.height,
+            phys_w,
+            phys_h,
         );
 
         // print_exposure_factor × print_exposure, with the B&W printing
@@ -1781,11 +2108,11 @@ impl Pipeline {
         // Halation in the resident chain — only built when the halation
         // stage is active. Mirrors `apply_halation_um` channel for channel:
         // the µm sizes are converted to pixels in f64 and clamped like the CPU.
-        let halation = if self.params.film_render.halation.active {
+        let halation = if film_effects && self.params.film_render.halation.active {
             let pix_um = stages::filming::pixel_size_um(
                 self.params.camera.film_format_mm,
-                image.width,
-                image.height,
+                phys_w,
+                phys_h,
             ) as f64;
             let h = &self.params.film_render.halation;
             let px = |um: [f64; 3], scale: f64| um.map(|v| (v * scale / pix_um).max(1e-6) as f32);
@@ -1815,11 +2142,11 @@ impl Pipeline {
         // against `log_raw - correction`.
         // Held in this binding so `&model.density_curves_0` outlives the
         // backend call.
-        let dir_inputs = self.params.film_render.dir_couplers.active.then(|| {
+        let dir_inputs = (film_effects && self.params.film_render.dir_couplers.active).then(|| {
             let pix_um = stages::filming::pixel_size_um(
                 self.params.camera.film_format_mm,
-                image.width,
-                image.height,
+                phys_w,
+                phys_h,
             );
             let dir = &self.params.film_render.dir_couplers;
             let model = stages::filming::dir_couplers_model(
@@ -1855,21 +2182,23 @@ impl Pipeline {
         // Grain in the resident chain — the same multilayer model, inputs and
         // exact Poisson/binomial algorithms as `apply_grain`; only the random
         // stream differs.
-        let grain = crate::grain::grain_active(&self.params).then(|| {
-            spektrafilm_model::grain::gpu_params(
+        let grain = (film_effects && crate::grain::grain_active(&self.params)).then(|| {
+            let mut gp = spektrafilm_model::grain::gpu_params(
                 &crate::grain::grain_curves(&self.film),
                 &crate::grain::grain_settings(&self.film, &self.params.film_render.grain),
-                stages::filming::grain_pixel_size_um(&self.params, image.width, image.height),
+                stages::filming::grain_pixel_size_um(&self.params, phys_w, phys_h),
                 self.film.is_positive(),
                 self.params.film_render.grain.monochrome,
-            )
+            );
+            gp.mult_usm_sums_override = self.grain_usm_sums;
+            gp
         });
 
         // Glare in the resident chain — applied after scan_spectral on the
         // final RGB buffer. Mirrors the CPU lognormal + blur + add. The CPU
         // scanning stage reads `film_render.glare` on the scan_film path and
         // `print_render.glare` on the print path — follow the same choice.
-        let glare_params = if self.params.io.scan_film {
+        let glare_params = if scan_film {
             &self.params.film_render.glare
         } else {
             &self.params.print_render.glare
@@ -1922,7 +2251,7 @@ impl Pipeline {
             None
         };
 
-        let camera_lens_blur_px = if self.params.camera.lens_blur_um > 0.0 {
+        let camera_lens_blur_px = if film_effects && self.params.camera.lens_blur_um > 0.0 {
             Some(self.params.camera.lens_blur_um / pix_um)
         } else {
             None
@@ -1935,7 +2264,7 @@ impl Pipeline {
         };
 
         let hboost = &self.params.film_render.halation;
-        let highlight_boost = if hboost.boost_ev != 0.0 {
+        let highlight_boost = if film_effects && hboost.boost_ev != 0.0 {
             Some(spektrafilm_gpu::HighlightBoostGpuParams {
                 boost_ev: hboost.boost_ev,
                 boost_range: hboost.boost_range,
@@ -1947,7 +2276,7 @@ impl Pipeline {
 
         // Camera diffusion filter plan (downsampled sum-of-Gaussians) for the
         // resident chain. `None` when the filter is a no-op.
-        let diffusion = if self.params.camera.diffusion_filter.active {
+        let diffusion = if film_effects && self.params.camera.diffusion_filter.active {
             spektrafilm_model::diffusion::diffusion_gpu_plan(
                 &self.params.camera.diffusion_filter.to_model(),
                 pix_um as f64,
@@ -1959,7 +2288,7 @@ impl Pipeline {
         };
 
         let enlarger_diffusion =
-            if !self.params.io.scan_film && self.params.enlarger.diffusion_filter.active {
+            if !scan_film && self.params.enlarger.diffusion_filter.active {
                 spektrafilm_model::diffusion::diffusion_gpu_plan(
                     &self.params.enlarger.diffusion_filter.to_model(),
                     pix_um as f64,
@@ -1974,6 +2303,7 @@ impl Pipeline {
             image,
             image_key,
             film_cache,
+            tile_origin: self.tile.map(|(fw, _, ox, oy)| (ox, oy, fw)),
             front,
             film_log_exposure: &film_log_exp,
             film_density_curves_normalized: &film_curves_norm,
@@ -1991,13 +2321,14 @@ impl Pipeline {
             scan_normalization: scan_norm,
             scan_xyz_to_rgb: &scan_xyz_to_rgb,
             bw_xyz_remap: color_ref.xyz_remap(),
-            scan_film: self.params.io.scan_film,
+            scan_film,
             halation,
             dir_couplers,
             grain,
             glare,
             gamut: self.output_gamut.gpu_params(),
             unsharp,
+            chroma_denoise: stages::scanning::chroma_denoise_params(&self.params, phys_w, phys_h),
             camera_lens_blur_px,
             scanner_lens_blur_px,
             highlight_boost,

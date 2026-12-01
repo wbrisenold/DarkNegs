@@ -7,7 +7,7 @@ import sys
 
 
 EXPECTED_ROOT = Path.home() / "Downloads" / "negs-main-source-truth"
-EXPECTED_BRANCH = "studio-port-upstream-sync"
+EXPECTED_BRANCH = "main"
 
 
 def git(root: Path, *args: str) -> str:

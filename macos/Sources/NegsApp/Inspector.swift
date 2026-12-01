@@ -31,6 +31,10 @@ enum InspectorSection: String, CaseIterable {
     case camera = "Camera", film = "Film", print = "Print", scan = "Scan & Color"
 }
 
+enum RawWhiteBalanceDetail: Hashable {
+    case temperatureTint, cameraPresetTuning, chromaticAdaptation
+}
+
 /// Prepare the photograph, develop the film, then finish the scan.
 enum InspectorTab: String, CaseIterable {
     case exposure = "Light", color = "Color", lab = "Film", mask = "Masks", output = "Export"
@@ -822,6 +826,9 @@ extension AdjustmentInspector {
 
     static func prepCount(_ model: EditorModel) -> Int {
         var count = brightnessCount(model)
+        if model.isRaw, model.lensCorrectionSupported, model.isModified(EditorModel.lensCorrectionPath) {
+            count += 1
+        }
         count += (prepToneControls + prepDetailControls).filter { isModified($0, model) }.count
         if model.isModified("film_render.silver_retention") {
             count += 1
@@ -831,11 +838,7 @@ extension AdjustmentInspector {
 
     static func whiteBalanceCount(_ model: EditorModel) -> Int {
         var count = whiteBalancePaths.filter(model.isModified).count
-        if model.isRaw {
-            if model.lensCorrectionSupported, model.isModified(EditorModel.lensCorrectionPath) {
-                count += 1
-            }
-        } else {
+        if !model.isRaw {
             count += inputPaths.filter(model.isModified).count
             count += ["prep.color_correction_offset"].filter(model.isModified).count
         }
@@ -1133,6 +1136,9 @@ struct AdjustmentInspector: View {
     @AppStorage("inspectorTab") private var tab = InspectorTab.exposure
     @AppStorage("negs.whiteBalance.linkTemperatureTint") private var linkTemperatureTint = false
     @AppStorage("negs.whiteBalance.fineTuneExpanded") private var fineTuneWhiteBalance = false
+    @AppStorage("negs.colorSeparation.fineTuneExpanded") private var colorSeparationFineTune = false
+    @AppStorage("negs.whiteBalance.cameraMetadataExpanded") private var cameraMetadataExpanded = false
+    @AppStorage("negs.whiteBalance.adaptationExpanded") private var adaptationExpanded = false
     /// View › Show All Controls: every control, as the Lab's Advanced
     /// controls switch did. Off, each module shows the few most photographs
     /// need, plus any setting that is off its default.
@@ -1140,6 +1146,21 @@ struct AdjustmentInspector: View {
     /// The modules and sections whose "N more" were opened.
     @AppStorage(Self.moreKey) private var moreShown = ""
     static let allControlsKey = "labAllControls", moreKey = "moreAdjustments"
+
+    static func rawWhiteBalanceDetails(mode: String, hasCameraProfile: Bool) -> Set<RawWhiteBalanceDetail> {
+        var details: Set<RawWhiteBalanceDetail> = [.chromaticAdaptation]
+        if mode == "custom" {
+            details.insert(.temperatureTint)
+        }
+        if mode == "camera_preset", hasCameraProfile {
+            details.insert(.cameraPresetTuning)
+        }
+        return details
+    }
+
+    private var negative: Bool {
+        model.value("workflow.route").string == NegativeScan.route
+    }
 
     var body: some View {
         // The histogram, film and paper, and the tabs stay put above the
@@ -1186,14 +1207,28 @@ struct AdjustmentInspector: View {
     // MARK: Exposure
 
     @ViewBuilder private var exposure: some View {
+        InkSection(
+            title: "Auto corrections",
+            edited: (model.isRaw && InspectorEdits.whiteBalancePaths.contains(where: model.isModified))
+                || (model.isRaw && model.lensCorrectionSupported && model.isModified(EditorModel.lensCorrectionPath))
+        ) {
+            WordButton(title: model.autoStraightenBusy ? "Finding lines…" : "Auto straighten",
+                       help: "Find likely straight image structure, then open an editable crop proposal.",
+                       action: model.autoStraighten)
+                .disabled(model.autoStraightenBusy || model.image == nil || model.cropping)
+            if let message = model.autoStraightenMessage {
+                HintText(message)
+            }
+            if model.isRaw {
+                if model.lensCorrectionSupported {
+                    TickRow(title: "Lens corrections", isOn: model.toggle(EditorModel.lensCorrectionPath),
+                            changed: model.isModified(EditorModel.lensCorrectionPath),
+                            help: "Corrects distortion and vignetting with the data the camera recorded for its lens.")
+                }
+            }
+        }
+        filmExpand
         InkSection(title: "Light", edited: InspectorEdits.brightnessCount(model) > 0) {
-            TickRow(title: model.isRaw ? "Match camera brightness" : "Match original brightness",
-                    isOn: Binding(get: { model.matchesBrightness }, set: model.setMatchesBrightness),
-                    changed: model.matchesBrightness != model.autoPlaceNewImages,
-                    help: model.isRaw
-                        ? "Develops the RAW about as bright as the camera’s own preview, and keeps it there when you change film, paper or a preset. Exposure adds to it."
-                        :
-                        "Develops the photograph about as bright as the file itself, and keeps it there when you change film, paper or a preset. Exposure adds to it.")
             LabeledSlider(title: "Exposure (EV)", value: model.exposureOffset, range: model.exposureOffsetRange, step: 0.05,
                           defaultValue: 0, modified: model.exposureOffsetModified, reset: model.resetExposureOffset,
                           editing: { $0 ? model.beginInteraction() : model.endInteraction() },
@@ -1236,7 +1271,13 @@ struct AdjustmentInspector: View {
                           help: ControlHelp.text(path))
                 .disabled(model.filmIsBW || model.value("io.scan_film").bool)
         }
-        filmExpand
+        TickRow(title: model.isRaw ? "Match camera brightness" : "Match original brightness",
+                isOn: Binding(get: { model.matchesBrightness }, set: model.setMatchesBrightness),
+                changed: model.matchesBrightness != model.autoPlaceNewImages,
+                help: model.isRaw
+                    ? "Develops the RAW about as bright as the camera’s own preview, and keeps it there when you change film, paper or a preset. Exposure adds to it."
+                    :
+                    "Develops the photograph about as bright as the file itself, and keeps it there when you change film, paper or a preset. Exposure adds to it.")
         controlSection("Detail", prepDetailControls)
     }
 
@@ -1277,30 +1318,24 @@ struct AdjustmentInspector: View {
                 Text("Color Separation").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
                     .padding(.top, 3)
                 HintText("Split-tone grading shifts shadow and highlight hues in perceptual UCS JCH while preserving chroma.")
-                LabeledSlider(title: "Strength", value: model.number("post.color_separation.strength", range: 0 ... 100, step: 1),
-                              range: 0 ... 100, step: 1, unit: "%", defaultValue: 0,
-                              modified: model.isModified("post.color_separation.strength"),
-                              reset: { model.resetValue("post.color_separation.strength") },
-                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                              help: "Controls the strength of the shadow-to-highlight tone grade.")
-                LabeledSlider(title: "Shadow tone", value: model.number("post.color_separation.target_hue", range: 0 ... 360, step: 1),
-                              range: 0 ... 360, step: 1, unit: "°", defaultValue: 35,
-                              modified: model.isModified("post.color_separation.target_hue"),
-                              reset: { model.resetValue("post.color_separation.target_hue") },
-                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                              help: "Sets the shadow color tone and anchors the selected toning style.")
-                ChoiceRow(title: "Toning style",
+                ChoiceRow(title: "Style",
                           items: ColorSeparationPreset.allCases.map { .option($0.title, tag: $0.rawValue) },
                           selection: ColorSeparationPreset.matching(
                               rule: model.value("post.color_separation.harmony_rule").string
                           ).rawValue,
                           changed: model.isModified("post.color_separation.harmony_rule"),
-                          help: "Choose a split-tone relationship derived from the shadow tone hue.",
+                          help: "Choose a color harmony anchored to the hue below.",
                           choose: { tag in
                               if let preset = ColorSeparationPreset(rawValue: tag) {
                                   model.applyColorSeparationPreset(preset)
                               }
                           })
+                LabeledSlider(title: "Anchor hue", value: model.number("post.color_separation.target_hue", range: 0 ... 360, step: 1),
+                              range: 0 ... 360, step: 1, unit: "°", defaultValue: 35,
+                              modified: model.isModified("post.color_separation.target_hue"),
+                              reset: { model.resetValue("post.color_separation.target_hue") },
+                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
+                              help: "Sets the anchor hue for the selected color harmony.")
                 HStack(spacing: 7) {
                     Spacer(minLength: 0)
                     Button { model.beginColorSeparationHuePick() } label: {
@@ -1324,64 +1359,81 @@ struct AdjustmentInspector: View {
                             .help(sample.hex)
                     }
                 }
-                if ColorSeparationPreset.matching(rule: model.value("post.color_separation.harmony_rule").string) == .manual {
-                    LabeledSlider(
-                        title: "Highlight tone",
-                        value: model.number("post.color_separation.complementary_hue", range: 0 ... 360, step: 1),
-                        range: 0 ... 360,
-                        step: 1,
-                        unit: "°",
-                        defaultValue: 215,
-                        modified: model.isModified("post.color_separation.complementary_hue"),
-                        reset: { model.resetValue("post.color_separation.complementary_hue") },
-                        editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                        help: "Sets the highlight color tone in Manual mode."
-                    )
-                }
-                LabeledSlider(
-                    title: "Saturation floor",
-                    value: model.number("post.color_separation.target_saturation", range: 0 ... 100, step: 1),
-                    range: 0 ... 100,
-                    step: 1,
-                    unit: "%",
-                    defaultValue: 20,
-                    modified: model.isModified("post.color_separation.target_saturation"),
-                    reset: { model.resetValue("post.color_separation.target_saturation") },
-                    editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                    help: "Sets the minimum input saturation selected for toning. This does not add saturation."
-                )
-                LabeledSlider(
-                    title: "Tone pivot",
-                    value: model.number("post.color_separation.luminance_mask", range: -100 ... 100, step: 1),
-                    range: -100 ... 100,
-                    step: 1,
-                    defaultValue: 0,
-                    modified: model.isModified("post.color_separation.luminance_mask"),
-                    reset: { model.resetValue("post.color_separation.luminance_mask") },
-                    editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                    help: "Moves the transition between shadow and highlight tones. Zero centers it on midtones."
-                )
-                LabeledSlider(
-                    title: "Protect neutrals",
-                    value: model.number("post.color_separation.neutral_protection", range: 0 ... 100, step: 1),
-                    range: 0 ... 100,
-                    step: 1,
-                    unit: "%",
-                    defaultValue: 70,
-                    modified: model.isModified("post.color_separation.neutral_protection"),
-                    reset: { model.resetValue("post.color_separation.neutral_protection") },
-                    editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                    help: "Reduces the effect on weakly colored pixels."
-                )
-                LabeledSlider(title: "Transition width", value: model.number("post.color_separation.method", range: 0 ... 100, step: 1),
-                              range: 0 ... 100, step: 1, unit: "%", defaultValue: 50,
-                              modified: model.isModified("post.color_separation.method"),
-                              reset: { model.resetValue("post.color_separation.method") },
+                LabeledSlider(title: "Strength", value: model.number("post.color_separation.strength", range: 0 ... 100, step: 1),
+                              range: 0 ... 100, step: 1, unit: "%", defaultValue: 0,
+                              modified: model.isModified("post.color_separation.strength"),
+                              reset: { model.resetValue("post.color_separation.strength") },
                               editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                              help: "Sets how smoothly the image transitions between shadow and highlight tones.")
-                TickRow(title: "Color wash", isOn: model.toggle("post.color_separation.color_wash"),
-                        changed: model.isModified("post.color_separation.color_wash"),
-                        help: "Uses the same hue for shadows and highlights.")
+                              help: "Controls the strength of the selected color harmony.")
+                DisclosureGroup("Fine tuning", isExpanded: $colorSeparationFineTune) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        if ColorSeparationPreset.matching(rule: model.value("post.color_separation.harmony_rule").string) == .manual {
+                            LabeledSlider(
+                                title: "Highlight tone",
+                                value: model.number("post.color_separation.complementary_hue", range: 0 ... 360, step: 1),
+                                range: 0 ... 360,
+                                step: 1,
+                                unit: "°",
+                                defaultValue: 215,
+                                modified: model.isModified("post.color_separation.complementary_hue"),
+                                reset: { model.resetValue("post.color_separation.complementary_hue") },
+                                editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
+                                help: "Sets the highlight color tone in Manual mode."
+                            )
+                        }
+                        LabeledSlider(
+                            title: "Saturation floor",
+                            value: model.number("post.color_separation.target_saturation", range: 0 ... 100, step: 1),
+                            range: 0 ... 100,
+                            step: 1,
+                            unit: "%",
+                            defaultValue: 20,
+                            modified: model.isModified("post.color_separation.target_saturation"),
+                            reset: { model.resetValue("post.color_separation.target_saturation") },
+                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
+                            help: "Sets the minimum input saturation selected for toning. This does not add saturation."
+                        )
+                        LabeledSlider(
+                            title: "Tone pivot",
+                            value: model.number("post.color_separation.luminance_mask", range: -100 ... 100, step: 1),
+                            range: -100 ... 100,
+                            step: 1,
+                            defaultValue: 0,
+                            modified: model.isModified("post.color_separation.luminance_mask"),
+                            reset: { model.resetValue("post.color_separation.luminance_mask") },
+                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
+                            help: "Moves the transition between shadow and highlight tones. Zero centers it on midtones."
+                        )
+                        LabeledSlider(
+                            title: "Protect neutrals",
+                            value: model.number("post.color_separation.neutral_protection", range: 0 ... 100, step: 1),
+                            range: 0 ... 100,
+                            step: 1,
+                            unit: "%",
+                            defaultValue: 70,
+                            modified: model.isModified("post.color_separation.neutral_protection"),
+                            reset: { model.resetValue("post.color_separation.neutral_protection") },
+                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
+                            help: "Reduces the effect on weakly colored pixels."
+                        )
+                        LabeledSlider(
+                            title: "Transition width",
+                            value: model.number("post.color_separation.method", range: 0 ... 100, step: 1),
+                            range: 0 ... 100,
+                            step: 1,
+                            unit: "%",
+                            defaultValue: 50,
+                            modified: model.isModified("post.color_separation.method"),
+                            reset: { model.resetValue("post.color_separation.method") },
+                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
+                            help: "Sets how smoothly the image transitions between shadow and highlight tones."
+                        )
+                        TickRow(title: "Color wash", isOn: model.toggle("post.color_separation.color_wash"),
+                                changed: model.isModified("post.color_separation.color_wash"),
+                                help: "Uses the same hue for shadows and highlights.")
+                    }
+                    .padding(.top, 5)
+                }
                 Divider().overlay(Theme.line)
                 Text("Color Density · ME deSatch").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
                     .padding(.top, 3)
@@ -1776,21 +1828,22 @@ struct AdjustmentInspector: View {
                     "io.raw_white_balance.camera_tuning",
                 ].contains(where: model.isModified)
             ) {
-                if let gains = model.asShotWhiteBalance {
-                    let channels = ["R", "G1", "B", "G2"].enumerated().compactMap { index, label in
-                        gains.indices.contains(index) ? gains[index]
-                            .map { "\(label) \($0.formatted(.number.precision(.fractionLength(0 ... 3))))×" } : nil
+                DisclosureGroup("Camera metadata", isExpanded: $cameraMetadataExpanded) {
+                    if let gains = model.asShotWhiteBalance {
+                        let channels = ["R", "G1", "B", "G2"].enumerated().compactMap { index, label in
+                            gains.indices.contains(index) ? gains[index]
+                                .map { "\(label) \($0.formatted(.number.precision(.fractionLength(0 ... 3))))×" } : nil
+                        }
+                        Text("As Shot  ·  " + channels.joined(separator: "  ·  "))
+                            .font(Theme.metadata(10)).foregroundStyle(Theme.label)
+                            .lineLimit(2).minimumScaleFactor(0.8)
+                    } else {
+                        HintText("Camera white balance recorded in this RAW.")
                     }
-                    HStack(spacing: 6) {
-                        Text("AS SHOT").font(Theme.metadata(9, weight: .semibold)).foregroundStyle(Theme.dim)
-                        Text(channels.joined(separator: "  ·  ")).font(Theme.metadata(10)).foregroundStyle(Theme.label)
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .padding(.horizontal, Theme.Size.gutter)
-                    .padding(.vertical, 5)
-                } else {
-                    HintText("Camera white balance recorded in this RAW.")
                 }
+                .font(Theme.ui(11, weight: .medium))
+                .padding(.horizontal, Theme.Size.gutter)
+                .padding(.vertical, 4)
                 ChoiceRow(title: "Target white balance", items: whiteBalanceOptions, selection: selectedWhiteBalance,
                           changed: model.isModified("io.raw_white_balance.mode"),
                           help: hasCameraWhiteBalance
@@ -1807,14 +1860,29 @@ struct AdjustmentInspector: View {
                     default: model.setWhiteBalanceMode("custom")
                     }
                 }
-                if hasCameraWhiteBalance {
+                Button(action: model.toggleRawWhiteBalancePicker) {
+                    Label(model.rawWhiteBalancePickerBusy ? "Cancel sampling" : "Pick neutral area",
+                          systemImage: model.rawWhiteBalancePickerBusy ? "xmark.circle" : "eyedropper")
+                        .font(Theme.metadata(11, weight: .medium))
+                        .foregroundStyle(model.rawWhiteBalancePickerBusy ? Theme.accent : Theme.label)
+                }
+                .buttonStyle(.plain)
+                .help("Click a neutral area in the photograph. Negs averages a small local RAW sample.")
+                .accessibilityLabel(model
+                    .rawWhiteBalancePickerBusy ? "Cancel white-balance sampling" : "Pick white balance from photograph")
+                if let message = model.rawWhiteBalancePickerMessage {
+                    HintText(message)
+                }
+                let details = Self.rawWhiteBalanceDetails(mode: whiteBalanceMode, hasCameraProfile: hasCameraWhiteBalance)
+                if details.contains(.cameraPresetTuning) {
                     cameraWhiteBalanceFineTune(active: whiteBalanceMode == "camera_preset", presets: cameraPresets,
                                                selected: selectedCameraPreset, camera: "\(cameraMakerName) \(cameraModelName)")
-                    if whiteBalanceMode == "custom" {
-                        whiteBalanceFineTune
-                    }
-                } else {
-                    ChoiceRow(title: "Chromatic adaptation", items: [
+                }
+                if details.contains(.temperatureTint) {
+                    whiteBalanceFineTune
+                }
+                DisclosureGroup("Chromatic adaptation", isExpanded: $adaptationExpanded) {
+                    ChoiceRow(title: "Method", items: [
                         .option("CAT16", tag: "cat16"),
                         .option("CAT02", tag: "cat02"),
                         .option("XYZ Scaling", tag: "xyz_scaling"),
@@ -1825,28 +1893,17 @@ struct AdjustmentInspector: View {
                     help: "Adapts the RAW illuminant to neutral in cone-response space. CAT16 is the modern CAT transform; CAT02 preserves older edits; XYZ Scaling is direct channel scaling.") {
                         model.set("io.raw_white_balance.method", .string($0))
                     }
-                    whiteBalanceFineTune
                 }
+                .font(Theme.ui(11, weight: .medium))
+                .padding(.horizontal, Theme.Size.gutter)
+                .padding(.vertical, 4)
             }
         } else {
             InkSection(title: "White Balance", edited: model.isModified("prep.color_correction_offset")) {
                 ColorCorrectionWheel(model: model)
             }
         }
-        sourceSetup
-    }
-
-    /// File interpretation and lens corrections stay with RAW development inputs.
-    @ViewBuilder private var sourceSetup: some View {
-        if model.isRaw {
-            if model.lensCorrectionSupported {
-                InkSection(title: "Input", edited: model.isModified(EditorModel.lensCorrectionPath)) {
-                    TickRow(title: "Lens corrections", isOn: model.toggle(EditorModel.lensCorrectionPath),
-                            changed: model.isModified(EditorModel.lensCorrectionPath),
-                            help: "Corrects distortion and vignetting with the data the camera recorded for its lens.")
-                }
-            }
-        } else {
+        if !model.isRaw {
             inputColour
         }
     }
@@ -2004,12 +2061,19 @@ struct AdjustmentInspector: View {
         }
         let filmStock = model.films.first { $0.id == model.film }
         InkSection(title: "Film", edited: InspectorEdits.count(.film, model) > 0) {
+            // A negative is read through the film's curves and base; what
+            // the film does as it's exposed and developed is in it already.
+            if negative {
+                HintText(
+                    "Your negative is read through the film's curves and base. Its grain, halation and couplers are skipped: the negative has them already."
+                )
+            }
             developmentTime(stock: filmStock, path: InspectorEdits.filmDevelopmentPath, label: "Development",
                             help: "How long the film develops, from the times the stock was measured at. Longer gives more density and contrast.")
-            modules(.film, ruledFirst: (filmStock?.times.count ?? 0) > 1)
+            modules(.film, ruledFirst: (filmStock?.times.count ?? 0) > 1, skippedModules: negative ? Self.negativeSkips : [])
             moreLine(.film)
         }
-        let scanSwitch = scanning || shows(section: .print)
+        let scanSwitch = !negative && (scanning || shows(section: .print))
         let paperStock = scanning ? nil : model.papers.first { $0.id == model.paper }
         let printTime = (paperStock?.times.count ?? 0) > 1
         InkSection(title: "Print", edited: InspectorEdits.count(.print, model) > 0, skipped: scanning ? "skipped" : nil) {
@@ -2261,14 +2325,22 @@ struct AdjustmentInspector: View {
 
     // MARK: Modules
 
-    @ViewBuilder private func modules(_ section: InspectorSection, ruledFirst: Bool, skipped: Bool = false) -> some View {
+    /// The film's modules a negative's read skips: they happen as film is
+    /// exposed and developed (the convert route replaces that).
+    static let negativeSkips: Set<String> = ["Grain", "Halation", "DIR Couplers"]
+
+    /// `skipped`: every module struck through; `skippedModules`: those named.
+    @ViewBuilder private func modules(_ section: InspectorSection, ruledFirst: Bool, skipped: Bool = false,
+                                      skippedModules: Set<String> = []) -> some View
+    {
         let groups = adjustmentGroups.filter { $0.section == section && shows($0) }
         ForEach(Array(groups.enumerated()), id: \.element.id) { offset, group in
             let shown = shownControls(group)
             let enabled = group.enable.map { model.toggle($0) }
             let fewer = reveal.foldable(group, visible: shown.filter(isVisible)) { InspectorEdits.isModified($0, model) }
             module(group.title, help: ControlHelp.group(group.title), enabled: enabled, summary: summary(group),
-                   edited: InspectorEdits.count(group, model) > 0, skipped: skipped, ruled: offset > 0 || ruledFirst,
+                   edited: InspectorEdits.count(group, model) > 0, skipped: skipped || skippedModules.contains(group.title),
+                   ruled: offset > 0 || ruledFirst,
                    more: visibleCount(group) - shown.count, showMore: { revealMore(group.title) },
                    fewer: fewer, showFewer: { hideMore(group.title) })
             {
@@ -2285,6 +2357,7 @@ struct AdjustmentInspector: View {
     private func module(_ title: String, help: String?, enabled: Binding<Bool>? = nil, summary: String?, edited: Bool,
                         skipped: Bool = false, ruled: Bool = true, more: Int = 0, showMore: @escaping () -> Void = {},
                         fewer: Int = 0, showFewer: @escaping () -> Void = {},
+                        disablesContent: Bool = true,
                         @ViewBuilder content: @escaping () -> some View) -> some View
     {
         let open = Binding(
@@ -2298,7 +2371,25 @@ struct AdjustmentInspector: View {
             }
         )
         return InkModule(title: title, help: help, enabled: enabled, summary: summary, edited: edited, skipped: skipped, ruled: ruled,
-                         open: open, more: more, showMore: showMore, fewer: fewer, showFewer: showFewer, content: content)
+                         open: open, more: more, showMore: showMore, fewer: fewer, showFewer: showFewer,
+                         disablesContent: disablesContent, content: content)
+    }
+
+    /// Color Filter (issue #21): a taking filter for black-and-white film,
+    /// as glass discs. A colour film shows it only while one is set (by a
+    /// preset, or kept from a B&W film), with a warning.
+    @ViewBuilder private var colorFilterModule: some View {
+        let current = model.colorFilter
+        if !model.colorFilters.isEmpty, model.filmIsBW || current != ColorFilter.none {
+            let enabled = Binding(get: { model.colorFilter != ColorFilter.none },
+                                  set: { model.setColorFilter($0 ? model.lastColorFilter : ColorFilter.none) })
+            module("Color Filter", help: ControlHelp.group("Color Filter"), enabled: enabled,
+                   summary: model.colorFilters.first { $0.key == current }?.name ?? "Off",
+                   edited: model.isModified(ColorFilter.path), disablesContent: false)
+            {
+                ColorFilterPicker(model: model)
+            }
+        }
     }
 
     /// A folded module's summary: its first slider's value.
@@ -2795,11 +2886,30 @@ struct ExportFoot: View {
                     }
                 })
                 .help(model.exportTitle == "Export Photograph…" ? "Export photograph (⇧⌘E)" : "Export the selected photographs (⇧⌘E)")
+            // Quieter than Export: words, and only with Lightroom installed (ticket 48).
+            let kinds = model.lightroomKinds
+            if !kinds.isEmpty {
+                let targets = model.exportTargets
+                HStack(spacing: 14) {
+                    ForEach(kinds, id: \.self) { kind in
+                        WordButton(title: "Open in \(kind.title)", size: 13.5,
+                                   help: Self.lightroomHelp(kind, count: targets.count)) { model.openInLightroom(kind) }
+                            .disabled(!model.canOpenInLightroom(kind, targets: targets))
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, Theme.Size.gutter)
         .padding(.top, 11)
         .padding(.bottom, 16)
         .overlay(alignment: .top) { InkRule() }
+    }
+
+    /// "Open the 12 selected photographs in Lightroom as 16-bit TIFFs (⌥⌘E)".
+    static func lightroomHelp(_ kind: LightroomKind, count: Int) -> String {
+        let what = count > 1 ? "the \(count) selected photographs" : "the photograph"
+        return "Open \(what) in \(kind.title) as full-size 16-bit TIFFs" + (kind == .cloud ? " (⌥⌘E)" : "")
     }
 
     /// "3984 × 2656 · JPEG 95 · sRGB": the photograph's size, then the

@@ -109,8 +109,14 @@
                                 "grid shown \(Int(Date().timeIntervalSince(launched) * 1000)) ms after launch, \(library.items.count) items, \(library.looks.count) edited"
                             )
                         self.phase = 1; self.phaseStart = Date()
+                    case 0 where Date().timeIntervalSince(launched) > 120:
+                        Self.report(
+                            "grid benchmark startup timed out after 120 s: ready=\(model.ready), summaries=\(library.summariesLoaded), thumbnailStamp=\(model.thumbnailStamp != nil), previewCurrent=\(model.previewCurrent), renderFailed=\(model.renderFailed), items=\(library.items.count)"
+                        )
+                        timer.invalidate()
+                        NSApp.terminate(nil)
                     case 1 where Date().timeIntervalSince(self.phaseStart) > 3:
-                        guard let scroll = Self.gridScrollView() else {
+                        guard let scroll = Self.gridScrollView(model) else {
                             Self.report("no grid scroll view")
                             timer.invalidate(); return NSApp.terminate(nil)
                         }
@@ -249,19 +255,14 @@
             return found
         }
 
-        private static func gridScrollView() -> NSScrollView? {
-            guard let root = NSApp.windows.first(where: { $0.isVisible && $0.contentViewController != nil })?.contentView
-            else { return nil }
-            var best: NSScrollView?, stack: [NSView] = [root]
-            while let view = stack.popLast() {
-                if let scroll = view as? NSScrollView, let height = scroll.documentView?.frame.height,
-                   height > best?.documentView?.frame.height ?? 0
-                {
-                    best = scroll
-                }
-                stack.append(contentsOf: view.subviews)
+        private static func gridScrollView(_ model: EditorModel) -> NSScrollView? {
+            guard let layout = model.gridLayout else { return nil }
+            let expectedHeight = layout.height
+            return scrollViews().first { scroll in
+                guard let document = scroll.documentView else { return false }
+                let expected = max(expectedHeight, scroll.contentView.bounds.height)
+                return abs(document.frame.height - expected) < 2
             }
-            return best
         }
 
         /// SPEKTRAFILM_BENCHMARK_GRID_POSITION: leaves the session's photograph
@@ -285,10 +286,7 @@
                     case 1 where Date().timeIntervalSince(shown) > 0.12, 2 where Date().timeIntervalSince(shown) > 2:
                         let shownPhotos = model.shownPhotos
                         // The grid's own scroll view: its document is as tall as the sheet's layout says.
-                        let grid = scrollViews().first { scroll in
-                            guard let layout = model.gridLayout else { return false }
-                            return abs((scroll.documentView?.frame.height ?? 0) - max(layout.height, scroll.contentView.bounds.height)) < 2
-                        }
+                        let grid = gridScrollView(model)
                         guard let scroll = grid, let layout = model.gridLayout, let current = model.selection.current,
                               let index = shownPhotos.firstIndex(where: { $0.url == current }), layout.frames.indices.contains(index)
                         else {
@@ -494,6 +492,7 @@
         /// The editor window only, without its shadow.
         private static func capture(_ url: URL, wait: Bool = true) {
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentViewController != nil }) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             task.arguments = ["-x", "-o", "-l", String(window.windowNumber), url.path]
