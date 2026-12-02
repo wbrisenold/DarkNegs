@@ -32,6 +32,11 @@
 - Never pass `--confirm` on this repository. Its rules flag required scientific CSV data and active specs, and its delete plan removes `target/**/incremental`, `target/**/examples` and `.fingerprint` entries — warm-build state, not junk. Apply only individually verified changes.
 - Protected: `target/`, `macos/.build/`, `dist/`, fixtures, licensed assets, and user files. Record remaining candidates and why they stay.
 
+## Library and sidecar metadata
+
+- A photograph's rating and flag live in its `.negs` sidecar. Edit and the Library workspace both read and write them there: `PhotoLibrary.setFlag`/`setRating` hand their change to `EditorModel.libraryFlagsChanged`, and `PhotoLibrary.reloadMetadata` takes each sidecar's values when the Library opens. The Library catalog only mirrors them. Never add a second store for ratings or flags, and never reset one view from a cached copy of the other.
+- The Library catalog's `metadataSynced` flag covers catalogs written before that sharing existed: their ratings and flags go into the sidecars once, on the first Library open, so earlier rejects aren't lost. Do not remove the migration without moving that data first.
+
 ## Preview performance contract
 
 - Keep interactive RAW previews at or below 38% of the source dimensions. `EditorModel.rawPreviewScale(requested:)` is the single clamp: requested quality may be lower, never higher. Full-resolution export stays separate from the interactive preview path.

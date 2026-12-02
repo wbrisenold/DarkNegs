@@ -25,6 +25,11 @@ In the edit view a key rates the photograph you're editing, and a brief note
 over it says what changed. In the grid it rates every selected photograph.
 Photo › Advance After Rating moves on to the next photograph after each key.
 
+The Library workspace keeps the same rating and flag: a pick or reject made
+there, in bulk or on one photograph, is written to that photograph's `.negs`
+file as one made here, and a decision made here shows there. Reviewing a
+project and dropping into Edit to look doesn't lose the review you were in.
+
 Thumbnails show the stars at the bottom, a flag or ✕ at the top left, and a
 sliders mark at the top right once a photograph has edits. Rejects are greyed.
 

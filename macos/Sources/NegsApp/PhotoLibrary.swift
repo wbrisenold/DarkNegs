@@ -321,15 +321,19 @@ private struct PhotoLibraryDocument: Codable, Sendable {
     var smartCollections: [SmartLibraryCollection] = []
     var projects: [LibraryProject] = []
     var selectedProjectID: UUID?
+    /// The catalog's own ratings and flags have gone into the sidecars, which
+    /// Edit and Library share from then on.
+    var metadataSynced = false
 
     private enum CodingKeys: String, CodingKey {
-        case schema, folders, photos, albums, smartCollections, projects, selectedProjectID
+        case schema, folders, photos, albums, smartCollections, projects, selectedProjectID, metadataSynced
     }
 
     init() {}
 
     init(schema: Int = 2, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
-         smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil)
+         smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil,
+         metadataSynced: Bool = false)
     {
         self.schema = schema
         self.folders = folders
@@ -338,6 +342,7 @@ private struct PhotoLibraryDocument: Codable, Sendable {
         self.smartCollections = smartCollections
         self.projects = projects
         self.selectedProjectID = selectedProjectID
+        self.metadataSynced = metadataSynced
     }
 
     init(from decoder: Decoder) throws {
@@ -349,6 +354,7 @@ private struct PhotoLibraryDocument: Codable, Sendable {
         smartCollections = try container.decodeIfPresent([SmartLibraryCollection].self, forKey: .smartCollections) ?? []
         projects = try container.decodeIfPresent([LibraryProject].self, forKey: .projects) ?? []
         selectedProjectID = try container.decodeIfPresent(UUID.self, forKey: .selectedProjectID)
+        metadataSynced = try container.decodeIfPresent(Bool.self, forKey: .metadataSynced) ?? false
     }
 }
 
@@ -479,6 +485,10 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     private(set) var loaded = false
+    /// The catalog's own ratings and flags still have to go into the sidecars,
+    /// which Edit and Library share from then on. A catalog written before
+    /// they were shared kept them here only, so its rejects live nowhere else.
+    private(set) var needsMetadataMigration = false
     private(set) var refreshing = false
     private(set) var refreshProgress = 0
     private(set) var refreshTotal = 0
@@ -489,6 +499,12 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private(set) var error: String?
     var importStatus: LibraryImportStatus?
     var retryableImport: LibraryImportRequest?
+    /// Where ratings and flags live beside the photographs, as Edit keeps
+    /// them; nil, with sidecars off, the catalog alone holds them.
+    @ObservationIgnored var store: SidecarStore?
+    /// Told the photographs whose rating or flag changed here, so Edit shows
+    /// the same decision now rather than after its next folder scan.
+    @ObservationIgnored var metadataChanged: ((Set<URL>) -> Void)?
     @ObservationIgnored private var scopedFolders: [UUID: URL] = [:]
     @ObservationIgnored private var loadStarted = false
     @ObservationIgnored private var sceneGroupsCache: (scope: Set<URL>, groups: [[LibraryPhoto]])?
@@ -505,6 +521,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     @ObservationIgnored private var activeRefreshProjectID: UUID?
     @ObservationIgnored private var activeRefreshID: UUID?
     @ObservationIgnored private let storeURL: URL
+    @ObservationIgnored private var metadataSynced = false
 
     private static let sceneDistanceThreshold = 0.45
 
@@ -878,6 +895,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return photo
         }
         albums = document.albums
+        metadataSynced = document.metadataSynced
+        needsMetadataMigration = !metadataSynced
         smartCollections = document.smartCollections
         projects = document.projects.map { old in
             var project = old
@@ -972,22 +991,25 @@ private struct LibraryProjectDocument: Codable, Sendable {
         await load()
         let folderURL = photoURL.deletingLastPathComponent().standardizedFileURL
         let photoPath = photoURL.standardizedFileURL.path
-        if let folder = folders.first(where: {
+        let owner = folders.first(where: {
             URL(fileURLWithPath: $0.path).standardizedFileURL == folderURL
-        }), let owner = projects.first(where: { $0.folderIDs.contains(folder.id) }) {
-            selectedProjectID = owner.id
-            selectedFolderID = nil
-            selectedAlbumID = nil
-            selectedSmartCollectionID = nil
-            filter = .all
-            return
-        }
-        if let owner = projects.first(where: { $0.photoPaths.contains(photoPath) }) {
-            selectedProjectID = owner.id
-            selectedFolderID = nil
-            selectedAlbumID = nil
-            selectedSmartCollectionID = nil
-            filter = .all
+        }).flatMap { folder in
+            projects.first { $0.folderIDs.contains(folder.id) }
+        } ?? projects.first { $0.photoPaths.contains(photoPath) }
+        if let owner {
+            // The review the user was in stands: coming back from Edit keeps
+            // the project, folder, group and filter, and only the photograph
+            // follows them here.
+            if selectedProjectID != owner.id {
+                selectedProjectID = owner.id
+                selectedFolderID = nil
+                selectedAlbumID = nil
+                selectedSmartCollectionID = nil
+                filter = .all
+            }
+            if let photo = photos.first(where: { $0.file.url.standardizedFileURL.path == photoPath }) {
+                selectedPhotoURL = photo.file.url
+            }
             return
         }
         if selectedProjectID == nil {
@@ -1301,7 +1323,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func setRating(_ rating: Int, for url: URL? = nil) {
-        update(url) { $0.rating = min(5, max(0, rating)) }
+        guard let target = url ?? selectedPhotoURL else { return }
+        setRating(rating, for: [target])
     }
 
     func setRating(_ rating: Int, for urls: [URL]) {
@@ -1313,13 +1336,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
             photos[index].rating = boundedRating
             changed = true
         }
-        if changed {
-            persist()
-        }
+        guard changed else { return }
+        persist()
+        metadataChanged?(targets)
     }
 
     func setFlag(_ flag: LibraryFlag, for url: URL? = nil) {
-        update(url) { $0.flag = flag }
+        guard let target = url ?? selectedPhotoURL else { return }
+        setFlag(flag, for: [target])
     }
 
     func setFlag(_ flag: LibraryFlag, for urls: [URL]) {
@@ -1330,8 +1354,82 @@ private struct LibraryProjectDocument: Codable, Sendable {
             photos[index].flag = flag
             changed = true
         }
+        guard changed else { return }
+        persist()
+        metadataChanged?(targets)
+    }
+
+    /// Takes rating and flag for the photographs Edit already knows here, so
+    /// a decision made there shows at once instead of after a folder scan.
+    func adopt(_ summaries: [URL: LibrarySummary]) {
+        var changed = false
+        for index in photos.indices {
+            guard let summary = summaries[photos[index].file.url] else { continue }
+            if take(summary, at: index) {
+                changed = true
+            }
+        }
         if changed {
             persist()
+        }
+    }
+
+    /// The catalog's own ratings and flags are in the sidecars now, so the
+    /// sidecar is the one decision Edit and Library share from here on.
+    func markMetadataMigrated() {
+        guard needsMetadataMigration else { return }
+        needsMetadataMigration = false
+        metadataSynced = true
+        persist()
+    }
+
+    /// Takes each photograph's rating and flag from its sidecar, where Edit
+    /// keeps them, so a reject or a pick is one decision in both views and
+    /// after a relaunch. Reads off the main actor.
+    func reloadMetadata(for urls: [URL]? = nil) async {
+        guard let store else { return }
+        let wanted = urls.map { Set($0.map(\.standardizedFileURL)) }
+        let targets = photos.filter { photo in
+            !photo.missing && (wanted?.contains(photo.file.url.standardizedFileURL) ?? true)
+        }.map(\.file.url)
+        guard !targets.isEmpty else { return }
+        let summaries = await Task.detached(priority: .utility) {
+            var read: [URL: LibrarySummary] = [:]
+            for url in targets where !Task.isCancelled {
+                guard let sidecar = try? store.read(photo: url) else { continue }
+                read[url] = sidecar.summary
+            }
+            return read
+        }.value
+        guard !summaries.isEmpty, !Task.isCancelled else { return }
+        var changed = false
+        for index in photos.indices {
+            guard let summary = summaries[photos[index].file.url] else { continue }
+            if take(summary, at: index) {
+                changed = true
+            }
+        }
+        if changed {
+            persist()
+        }
+    }
+
+    /// The catalog takes `summary`'s rating and flag for photograph `index`;
+    /// whether that changed anything. Edits stay where they belong, in the
+    /// sidecar, which this only reads for them.
+    private func take(_ summary: LibrarySummary, at index: Int) -> Bool {
+        let flag = Self.flag(summary.flag)
+        guard photos[index].rating != summary.rating || photos[index].flag != flag else { return false }
+        photos[index].rating = summary.rating
+        photos[index].flag = flag
+        return true
+    }
+
+    private static func flag(_ flag: PhotoSidecar.Flag?) -> LibraryFlag {
+        switch flag {
+        case .pick: .picked
+        case .reject: .rejected
+        case nil: .none
         }
     }
 
@@ -1716,7 +1814,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             guard let self, persistenceRevision == revision else { return }
             let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
                                                 smartCollections: smartCollections, projects: projects,
-                                                selectedProjectID: selectedProjectID)
+                                                selectedProjectID: selectedProjectID, metadataSynced: metadataSynced)
             do {
                 try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID,
                                                              revision: revision, to: storeURL)
@@ -1736,7 +1834,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let revision = persistenceRevision
         let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
                                             smartCollections: smartCollections, projects: projects,
-                                            selectedProjectID: selectedProjectID)
+                                            selectedProjectID: selectedProjectID, metadataSynced: metadataSynced)
         try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID, revision: revision, to: storeURL)
     }
 }

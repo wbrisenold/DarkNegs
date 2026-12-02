@@ -103,9 +103,12 @@ struct LibraryWorkspaceView: View {
         .buttonStyle(StudioActionButtonStyle(kind: .secondary))
         .task {
             await library.load()
+            await model.migrateLibraryMetadata()
             if let source = model.source {
                 await library.syncEditedPhoto(source)
             }
+            // Ratings and flags are each photograph's own, as Edit keeps them.
+            await library.reloadMetadata()
         }
         .onChange(of: model.source) { _, source in
             guard model.workspace == .library, let source else { return }

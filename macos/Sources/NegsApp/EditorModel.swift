@@ -549,6 +549,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             sidecarWrite?.cancel(); sidecarWrite = nil
             if !sidecarsEnabled { editsSaveState = .off }
             library.store = sidecarsEnabled ? sidecars : nil
+            photoLibrary.store = sidecarsEnabled ? sidecars : nil
             // Off, every photograph develops as new; on, once read.
             pumpThumbnails()
             // The photograph shown is saved from its next edit on.
@@ -1080,6 +1081,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         self.sidecars = sidecars
         let enabled = UserDefaults.standard.object(forKey: "sidecars") as? Bool ?? true
         library = FolderPhotoLibrary(store: enabled ? sidecars : nil)
+        photoLibrary.store = enabled ? sidecars : nil
+        // One decision in both views: a reject or a pick made in the Library
+        // goes into the photograph's `.negs` file and into Edit's library.
+        photoLibrary.metadataChanged = { [weak self] urls in self?.libraryFlagsChanged(urls) }
         recentFiles = (UserDefaults.standard.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
         library.sidecarChanged = { [weak self] photo in self?.sidecarChangedOnDisk(photo) }
         library.filterChanged = { [weak self] in self?.filterChanged() }
@@ -3468,6 +3473,59 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         registerLibraryUndo(befores, from: libraryView, to: view, action: action)
     }
 
+    /// The Library workspace rated or flagged photographs: the same decision
+    /// goes into each photograph's `.negs` file, as Edit writes it, and into
+    /// Edit's library at once, so both views and every later export agree.
+    private func libraryFlagsChanged(_ urls: Set<URL>) {
+        guard !urls.isEmpty else { return }
+        let catalog = Dictionary(photoLibrary.photos.map { ($0.file.url, $0) }, uniquingKeysWith: { first, _ in first })
+        let store = sidecarsEnabled ? sidecars : nil
+        let writes = store?.writes == true
+        var queued = false
+        for url in urls {
+            guard let photo = catalog[url], !photo.missing else { continue }
+            var summary = library.summary(for: url)
+            summary.rating = photo.rating
+            summary.flag = Self.sidecarFlag(photo.flag)
+            library.set(summary, for: url)
+            guard let store, writes, FolderPhotoLibrary.canWrite(beside: url) else { continue }
+            store.enqueue(
+                SidecarPatch(variant: SidecarRestore.newVariantID(), primary: true, rating: photo.rating,
+                             flag: .some(Self.sidecarFlag(photo.flag)), defaultsVersion: SidecarDefaults.latest,
+                             app: Self.appVersion),
+                for: url
+            )
+            queued = true
+        }
+        if queued {
+            flushLibraryChanges()
+        }
+    }
+
+    /// Before the Library reads ratings and flags from the sidecars, the ones
+    /// it kept on its own go into them, once, so its rejects aren't lost.
+    func migrateLibraryMetadata() async {
+        guard photoLibrary.needsMetadataMigration else { return }
+        let marked = photoLibrary.photos.filter { $0.flag != .none || $0.rating > 0 }
+        // A source that is offline or read-only writes nothing now, so try
+        // again next time rather than dropping its decisions.
+        guard !marked.isEmpty
+        else { photoLibrary.markMetadataMigrated(); return }
+        guard marked.allSatisfy({ !$0.missing }) else { return }
+        libraryFlagsChanged(Set(marked.map(\.file.url)))
+        guard let sidecars else { return }
+        guard await sidecars.flush().isEmpty else { return }
+        photoLibrary.markMetadataMigrated()
+    }
+
+    nonisolated static func sidecarFlag(_ flag: LibraryFlag) -> PhotoSidecar.Flag? {
+        switch flag {
+        case .picked: .pick
+        case .rejected: .reject
+        case .none: nil
+        }
+    }
+
     /// After rating or flagging `targets`: those the filter now leaves out
     /// go from the strip and the grid at once, the current photograph too.
     /// The next one shown becomes current (in the edit view it opens), or
@@ -3768,6 +3826,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func showLibrary() {
         guard !cropping else { return }
         prepareToBrowse()
+        // What this folder's sidecars gave Edit is the Library's too, at once.
+        photoLibrary.adopt(library.summaries)
         if let source {
             Task { await photoLibrary.syncEditedPhoto(source) }
         }
