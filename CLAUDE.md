@@ -1,29 +1,11 @@
 # Building
 
-Claude sessions build `--release` without LTO, with 16 codegen units and
-incremental compilation (`.claude/settings.json`). Renders are byte-identical
-to the shipping profile and within 1% as fast, and rebuilds are ~10× faster.
-CI and `web/build.sh` keep `Cargo.toml`'s shipping profile. To compare speed
-against shipped builds or older numbers, unset the `CARGO_PROFILE_RELEASE_*`
-variables for both sides.
-
-- Try the macOS app: `scripts/package_macos_app.sh --dev` gives
-  `dist/negs-macos-dev/Negs.app` (Apple silicon, ~15 s after an engine edit,
-  ~55 s after a Swift edit). For UI work that doesn't need release speed, use
-  `--dev --debug` (~25 s after a Swift edit). Run the script without `--dev`
-  (universal, DMG, source archive) only when packaging is the task. It
-  replaces `dist/negs-macos`, which may be the app Noah is running.
-- `--dev` puts `spektrafilm-native`, `spektrafilm` and `spektrafilm-f64` in
-  `target/release`, where the Swift tests look for them. Run Swift tests with
-  `swift test --package-path macos --scratch-path target/swift-native`.
-- Rust tests: run the crate or test you touched
-  (`cargo test --release -p spektrafilm-core --test prep`) before the whole
-  workspace (`cargo test --release --workspace --exclude spektrafilm-wasm`).
-- New worktrees get a copy-on-write clone of the main checkout's
-  `target/release` and `target/debug` from a post-checkout hook
-  (`scripts/seed_worktree_build.sh --install`), so only the workspace crates
-  build. Don't point a worktree's `--target-dir` at the main checkout: shared
-  build directories serialise sessions and rebuild each other's crates.
+Build, open, package and visual-acceptance commands are owned by
+[`docs/macos-app-build.md`](docs/macos-app-build.md) and AGENTS.md's "Warm
+builds" section. Use them; they are the only recipes that match this
+repository's gates. `.claude/settings.json` relaxes the release profile for
+Claude sessions only, so agents and scripts should use the documented commands
+instead of assembling their own `cargo build --release`.
 
 # Frame pipeline model
 
@@ -43,19 +25,12 @@ thumbnail shows the edits it's filed under. Run it with
 thumbnail filing, and again with `NEGS_LIBRARY_MATCH=1` (brightness match
 on, so background thumbnails solve and store matches).
 
-# Windows PC
-
-All Windows work happens in `C:\Users\Noah\Projects\negs`, which stays on
-main. `C:\Users\Noah\.negs\build-main.cmd` pulls GitHub's main and builds it:
-the app is `C:\Users\Noah\Projects\negs\windows\target\release\Negs.exe`. A
-branch gets a worktree under `negs\worktrees\<name>` with
-`C:\Users\Noah\.negs\wt.cmd <name> <mac-branch> [build]`; remove it when done.
-Don't clone the repo into `.negs` or make other `Projects\negs-*` folders.
-
 # Before a release
 
-After large changes to the GPUI app's strip, grid, thumbnails or UI-thread
-scheduling, run `scripts/prerelease_bench.py run --app <Negs> --machine mac`
-and `scripts/prerelease_bench.py pc --exe <Negs.exe>` (issue #24: a large
-folder kept the UI thread busy). Not in the development loop: the counting
-tests in `app/src/thumbs.rs` cover the known causes cheaply.
+After large changes to the strip, grid, thumbnails or UI-thread scheduling, run
+`scripts/prerelease_bench.py run --app <Negs> --machine mac` (issue #24: a large
+folder kept the UI thread busy) and, when a Windows build is available,
+`scripts/prerelease_bench.py pc --exe <Negs.exe>`. Not in the development loop:
+the counting tests in `app/src/thumbs.rs` cover the known causes cheaply.
+
+Publishing the fork's macOS Intel release: [`docs/agents/fork-release.md`](docs/agents/fork-release.md).

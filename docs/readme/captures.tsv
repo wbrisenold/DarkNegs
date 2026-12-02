@@ -1,0 +1,31 @@
+image	sample_photo	anchors	captured_sha	note
+ai-culling.webp	web/sample/DSC_2498.dng	Top Picks	a02fc50f	Sample library after on-device analysis; per-photo scores and Top Picks.
+app-window.webp	web/sample/DSC_6377.dng	Match camera brightness|Vectorscope	8ad21f54	Hero capture of the canonical debug app; the tray lists sample photographs only.
+auto-straighten.webp	web/sample/DSC_2498.dng	Auto straighten	a02fc50f	Reports no reliable straight lines on this sample; the photograph is unchanged.
+border-35mm.webp	-	-	cac77495	Rendered border sample kept from upstream, not an app capture.
+border-film.webp	-	-	0c257643	Rendered border sample kept from upstream, not an app capture.
+border-keyline.webp	-	-	0c257643	Rendered border sample kept from upstream, not an app capture.
+border-white.webp	-	-	0c257643	Rendered border sample kept from upstream, not an app capture.
+compare-after.webp	-	-	cac77495	Upstream before/after pair for the film simulation, not a fork UI capture.
+compare-before.webp	-	-	3db34a38	Upstream before/after pair for the film simulation, not a fork UI capture.
+crop-guides.webp	web/sample/DSC_2498.dng	Rule of thirds|Golden ratio	a02fc50f	Composition guides in crop mode; the guides are not exported.
+custom-vectorscope.webp	web/sample/DSC_2498.dng	Vectorscope	fc751d60	Vectorscope beside the developed photograph; retake at README width before reusing, this file is 1.3 MB.
+depth-masks.webp	web/sample/DSC_2498.dng	Depth map preview	a02fc50f	Depth-mask menu with near, middle and far; no depth inference is shown.
+edit-versions.webp	web/sample/DSC_2498.dng	Version 1	a02fc50f	Wipe comparing two saved edit versions of the same sample photograph.
+editable-masks.webp	web/sample/DSC_2498.dng	Subject|Brush	a02fc50f	Mask panel before a selection exists; Vision created no mask for this sample.
+film-expand.webp	web/sample/DSC_2498.dng	Enable Expand|Black Point	a02fc50f	Expand controls in the Light tab.
+library-projects.webp	-	PROJECT|Top Picks	a02fc50f	Library workspace with the sample project and review filters; thumbnails are the sample group.
+linux-app.webp	-	-	d1e8cf6b	Upstream Linux app capture, not built from this fork.
+me-desatch.webp	web/sample/DSC_6008.dng	ME deSatch	22bc67c1	Global and hue-family density controls.
+object-removal.webp	web/sample/DSC_2498.dng	LaMa	a02fc50f	Repair entry point only; Vision created no mask, so no repair result is shown.
+output-looks.webp	web/sample/DSC_2498.dng	AgX · Negs Fit	a02fc50f	Output Transform control with the AgX look selected.
+raw-white-balance.webp	web/sample/DSC_6008.dng	Link tint to temperature	22bc67c1	Custom white-balance wheel and neutral picker on a RAW sample.
+reset-defaults.webp	web/sample/DSC_2498.dng	GLOBAL RESET DEFAULTS	a02fc50f	Global reset defaults popover with parameter-group checkboxes.
+scope-clipping.webp	web/sample/DSC_6008.dng	Clipping indicators	8ad21f54	Clipped highlights in red and crushed shadows in blue.
+scope-false-color.webp	web/sample/DSC_6008.dng	False Color	8ad21f54	Exposure palette replacing the photograph's tones.
+scope-neutral-highlights.webp	web/sample/DSC_6008.dng	Highlight neutrals	8ad21f54	Pixels whose RGB channels are within 2% of each other.
+scope-saturation.webp	web/sample/DSC_6008.dng	Saturation overlay	8ad21f54	Colour-space-aware saturation map of the developed preview.
+scope-skin-tone.webp	web/sample/DSC_2498.dng	Skin tone overlay	8ad21f54	Skin-hue marking relative to the vectorscope skin-tone line; a hue guide, not detection.
+skin-shaper.webp	web/sample/DSC_2498.dng	Skin Shaper	a02fc50f	Skin Shaper controls in the Color tab.
+web-app.webp	-	-	f6f89ce7	Upstream browser capture, not built from this fork.
+windows-app.webp	-	-	d1e8cf6b	Upstream Windows app capture, not built from this fork.

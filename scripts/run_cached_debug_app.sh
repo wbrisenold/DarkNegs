@@ -25,27 +25,36 @@ fi
 
 # A cold Intel app build (Cargo plus SwiftPM from scratch) needs about 6 GiB
 # free; an incremental relink over warm artifacts needs about 1 GiB. Keep the
-# warm trees under target/macos-app so the smaller floor applies.
-if [[ -n "${NEGS_MIN_BUILD_FREE_GIB:-}" ]]; then
-    min_free_gib="$NEGS_MIN_BUILD_FREE_GIB"
-elif [[ -x "$repo_root/target/macos-app/x86_64-apple-darwin/intel-debug/spektrafilm-native" \
+# warm trees under target/macos-app so the smaller floor applies. The floor is
+# a minimum, not a target: NEGS_MIN_BUILD_FREE_GIB may raise it and never lower
+# it, because a build that runs the disk out evicts the warm trees it needs.
+if [[ -x "$repo_root/target/macos-app/x86_64-apple-darwin/intel-debug/spektrafilm-native" \
     && -x "$repo_root/target/macos-app/swift-x86_64-apple-macosx14.0/x86_64-apple-macosx/debug/NegsApp" ]]; then
-    min_free_gib=1
+    adaptive_free_gib=1
 else
-    min_free_gib=6
+    adaptive_free_gib=6
 fi
-if [[ ! "$min_free_gib" =~ ^[0-9]+$ ]]; then
-    echo "Build refused: NEGS_MIN_BUILD_FREE_GIB must be a whole number of GiB." >&2
-    exit 2
+min_free_gib=$adaptive_free_gib
+if [[ -n "${NEGS_MIN_BUILD_FREE_GIB:-}" ]]; then
+    if [[ ! "$NEGS_MIN_BUILD_FREE_GIB" =~ ^[0-9]+$ ]]; then
+        echo "Build refused: NEGS_MIN_BUILD_FREE_GIB must be a whole number of GiB." >&2
+        exit 2
+    fi
+    if ((NEGS_MIN_BUILD_FREE_GIB < adaptive_free_gib)); then
+        echo "Ignoring NEGS_MIN_BUILD_FREE_GIB=$NEGS_MIN_BUILD_FREE_GIB: ${adaptive_free_gib} GiB is the floor for this tree, not an overridable target." >&2
+    else
+        min_free_gib=$NEGS_MIN_BUILD_FREE_GIB
+    fi
 fi
 available_kib="$(df -Pk "$repo_root" | awk 'END {print $4}')"
 required_kib=$((min_free_gib * 1024 * 1024))
 if ((available_kib < required_kib)); then
     available_mib=$((available_kib / 1024))
     echo "Build refused: ${available_mib} MiB free; needs at least ${min_free_gib} GiB." >&2
-    echo "Free disk space or set NEGS_MIN_BUILD_FREE_GIB to a lower value after confirming capacity." >&2
+    echo "Stop builds and reclaim space from duplicate trees (target/debug) before retrying." >&2
     exit 3
 fi
+echo "Disk: $((available_kib / 1024)) MiB free; floor ${min_free_gib} GiB."
 
 arch="x86_64"
 triple="x86_64-apple-macosx14.0"
@@ -141,4 +150,5 @@ running_command="$(ps -p "$pid" -o command=)"
 }
 launch_verified=1
 rm -rf "$previous_app"
+echo "Disk: $(( $(df -Pk "$repo_root" | awk 'END {print $4}') / 1024 )) MiB free after the build."
 echo "Running canonical app: pid $pid ($architectures, source $source_revision)"

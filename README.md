@@ -34,7 +34,7 @@ Each overlay, as it appears on the developed, cropped preview:
 
 **Highlight neutrals** marks pixels whose RGB channels are each within 2% of one another and whose mean brightness exceeds 10%, which finds neutral highlights worth judging for colour casts.
 
-The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded.
+The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
 
 ### Project Library
 
@@ -155,7 +155,7 @@ These are upstream Negs builds, not this fork's Intel-only macOS app.
 
 ## A darkroom in a window
 
-![The Negs window: an aerial photo of surfers on a beach in a Kodak Ektar 100 frame, with film, camera and print controls on the right](docs/readme/app-window.webp)
+![The Negs window: a canal at dusk in a Fujifilm Pro 400H frame, with film, paper and print controls on the right](docs/readme/app-window.webp)
 
 In your browser, or as a native app on Mac, Windows and Linux. Pick a film, pick a paper, drag a slider, and watch the picture change as you move.
 

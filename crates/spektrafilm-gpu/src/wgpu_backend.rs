@@ -433,13 +433,13 @@ fn film_cache_budget(device: &wgpu::Device, admission: Option<u64>) -> u64 {
     #[cfg(target_os = "macos")]
     {
         let _ = admission;
-        return metal_threadgroups::raw_device(device)
-            .map_or(0, |raw| raw.recommended_max_working_set_size() / 8);
+        metal_threadgroups::raw_device(device)
+            .map_or(0, |raw| raw.recommended_max_working_set_size() / 8)
     }
     #[cfg(target_os = "windows")]
     {
         let _ = device;
-        return admission.map_or(0, |bytes| bytes / 8);
+        admission.map_or(0, |bytes| bytes / 8)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -4960,7 +4960,6 @@ struct RefBlur {
 /// Amplitude and σ/λ ratio of the three Gaussians that approximate an
 /// exponential PSF. Same table as `exponential_filter_channel` (Python
 /// `_EXPONENTIAL_GAUSSIAN_FITS[3]`).
-#[cfg(feature = "wgpu-backend")]
 #[cfg(feature = "wgpu-backend")]
 const EXPONENTIAL_GAUSSIAN_FIT: [(f64, f64); 3] =
     [(0.1633, 0.5360), (0.6496, 1.5236), (0.1870, 2.7684)];

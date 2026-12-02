@@ -50,7 +50,7 @@ For every user-visible UI change:
 
 Keep screenshots in `target/`; they are verification artifacts, not source or release files.
 
-For the fork's GitHub README, every fork-specific user-facing feature needs its own current screenshot captured from the canonical app with CUA Driver. Store these intentional documentation images in `docs/readme/`, embed each beside its feature description, and use repository sample photos rather than private library photos. Keep the sample's attribution with the screenshots.
+For the fork's GitHub README, every fork-specific user-facing feature needs its own current screenshot captured from the canonical app with CUA Driver. Store these intentional documentation images in `docs/readme/`, embed each beside its feature description, and use repository sample photos rather than private library photos. Keep the sample's attribution with the screenshots. The capture procedure, the CUA Driver gotchas and the `docs/readme/captures.tsv` manifest rule are in [`agents/readme-captures.md`](agents/readme-captures.md).
 
 ## Regression gate and retained build
 

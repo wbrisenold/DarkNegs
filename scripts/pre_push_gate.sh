@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Local push gate: run the checks CI runs first, for the crates this push touches.
+#
+# CI's "Run Intel preview regression gates" step starts with
+# `cargo clippy --workspace --all-targets ... -D warnings`, and that step has
+# failed on pushed commits while the local app build stayed green: the app
+# runner never lints a library target. This gate closes that gap before the
+# push instead of after it.
+#
+# Scope: only the crates the push touches, so unrelated pre-existing lints
+# cannot block a push. README screenshot validation always runs; it is cheap
+# and it catches captures that no longer match the app.
+#
+# `NEGS_SKIP_PREPUSH=1` bypasses the gate for an emergency push. Say why.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+if [[ "${NEGS_SKIP_PREPUSH:-0}" == "1" ]]; then
+    echo "pre-push gate skipped (NEGS_SKIP_PREPUSH=1)." >&2
+    exit 0
+fi
+
+changed_files=""
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+    # An all-zero local SHA deletes the remote ref; nothing to check.
+    [[ "$local_sha" =~ ^0+$ ]] && continue
+    if [[ "$remote_sha" =~ ^0+$ ]]; then
+        # New branch: compare against the merge base with main when there is one.
+        base="$(git merge-base "$local_sha" origin/main 2>/dev/null || true)"
+        [[ -n "$base" ]] || continue
+    else
+        base="$remote_sha"
+    fi
+    changed_files+="$(git diff --name-only "$base" "$local_sha" || true)"$'\n'
+done
+
+echo "== README screenshots and capture manifest =="
+python3 scripts/check_readme_screenshots.py
+
+if [[ -z "${changed_files//[$' \n']/}" ]]; then
+    echo "== Rust lint gate: no changed files outside the pushed refs; nothing to lint =="
+    exit 0
+fi
+
+packages=()
+while read -r path; do
+    [[ "$path" =~ ^crates/([^/]+)/ ]] || continue
+    crate="${BASH_REMATCH[1]}"
+    [[ -f "crates/$crate/Cargo.toml" ]] || continue
+    name="$(sed -n 's/^name = "\(.*\)"/\1/p' "crates/$crate/Cargo.toml" | head -1)"
+    [[ -n "$name" ]] || continue
+    for existing in ${packages[@]+"${packages[@]}"}; do
+        [[ "$existing" == "$name" ]] && continue 2
+    done
+    packages+=("$name")
+done <<<"$changed_files"
+
+if [[ ${#packages[@]} -eq 0 ]]; then
+    echo "== Rust lint gate: no crate sources changed =="
+else
+    # CI pins Rust 1.93.1; a newer local toolchain can both miss CI lints and
+    # add lints CI never sees. Prefer the pinned toolchain when it is installed.
+    cargo_cmd=(cargo)
+    if rustup run 1.93.1 rustc --version >/dev/null 2>&1; then
+        cargo_cmd=(cargo +1.93.1)
+    else
+        echo "note: Rust 1.93.1 (CI's toolchain) is not installed; linting with $(rustc --version)." >&2
+        echo "      rustup toolchain install 1.93.1 --component clippy matches CI." >&2
+    fi
+    target_flags=()
+    if rustup target list --installed 2>/dev/null | grep -qx x86_64-apple-darwin; then
+        target_flags=(--target x86_64-apple-darwin)
+    fi
+    echo "== Rust lint gate: ${packages[*]} =="
+    if [[ "${NEGS_GATE_DRY_RUN:-0}" == "1" ]]; then
+        echo "dry run: ${cargo_cmd[*]} clippy --locked --release ${target_flags[*]} -p ${packages[*]} --all-targets -- -D warnings"
+        exit 0
+    fi
+    "${cargo_cmd[@]}" clippy --locked --release "${target_flags[@]}" \
+        $(for p in "${packages[@]}"; do printf -- '-p %s ' "$p"; done) \
+        --all-targets -- -D warnings
+fi
+
+if grep -qE '^macos/' <<<"$changed_files"; then
+    echo "note: Swift/UI changed. Run 'rtk scripts/run_cached_debug_app.sh' and check the screen before pushing." >&2
+fi
