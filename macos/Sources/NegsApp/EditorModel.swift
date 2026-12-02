@@ -547,6 +547,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         didSet {
             UserDefaults.standard.set(sidecarsEnabled, forKey: "sidecars")
             sidecarWrite?.cancel(); sidecarWrite = nil
+            if !sidecarsEnabled { editsSaveState = .off }
             library.store = sidecarsEnabled ? sidecars : nil
             // Off, every photograph develops as new; on, once read.
             pumpThumbnails()
@@ -1007,6 +1008,39 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// keeps them.
     @ObservationIgnored private let libraryUndo = LibraryUndoTarget()
 
+    /// Whether the open photograph's edits are in its sidecar. The status
+    /// line shows it, so an edit that can't be saved is never silent.
+    enum EditsSaveState: Equatable {
+        /// Nothing beside this photograph stores its edits: sidecars are off,
+        /// or it has no edits.
+        case off
+        /// In its sidecar, as of the last write.
+        case saved
+        /// Changed, and the write is waiting.
+        case pending
+        /// The last write failed, with the reason to show.
+        case failed(String)
+
+        var isFailure: Bool {
+            if case .failed = self { return true }
+            return false
+        }
+    }
+
+    private(set) var editsSaveState: EditsSaveState = .off
+
+    var editsSaveFailed: Bool { editsSaveState.isFailure }
+
+    /// The status line's note about saving the open photograph, when there is
+    /// one to add to the status text.
+    var saveNote: String? {
+        switch editsSaveState {
+        case .off, .saved: nil
+        case .pending: "Saving edits…"
+        case let .failed(reason): reason
+        }
+    }
+
     private struct PhotoSidecarContext {
         var photo: URL
         var variant: String
@@ -1024,6 +1058,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var written: JSONValue?
         /// Why it isn't written: unreadable, from a newer Negs, unwritable.
         var blocked: String?
+        /// Why the last write of these edits failed. Unlike `blocked` it is
+        /// retryable: the next edit or leave writes them again.
+        var writeFailure: String?
         /// Its edits are read again once the catalog arrives; until then
         /// they aren't written. Ratings and flags are.
         var awaitingCatalog = false
@@ -1103,8 +1140,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// launch, so the caller continues as if it had never happened.
     private func discardLaunchRestore() {
         guard let (_, before) = launchRestore else { return }
+        // The photograph may have been edited while the helper started: those
+        // edits go to its sidecar before the restore is undone.
+        flushSidecar()
         launchRestore = nil; launchFrame = nil
-        // Nothing of the undone restore is written to its sidecar.
+        // The session's saved edits are not written again; only edits made
+        // since it opened are, as its being left commits them.
         // A different catalog can arrive once the window is shown and the
         // restored photograph is being cropped, compared or edited.
         forgetPhotograph()
@@ -1122,6 +1163,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         endTray(keep: true)
         trialImage = nil
         photoSidecar = nil; sidecarWrite?.cancel(); sidecarWrite = nil
+        editsSaveState = .off
         sourceGeneration += 1
         photoFacts = nil
         cameraWhiteBalance = .null
@@ -1155,7 +1197,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 // restored with the cached one is undone and restored under
                 // this catalog, as without a cached one.
                 if let (session, _) = launchRestore, source == session.source {
+                    let photo = session.source, variant = session.variant
+                    // Commits the edits made while the helper started.
                     discardLaunchRestore()
+                    // Read again, so an edit committed just now comes back
+                    // rather than the sidecar as it was at launch.
+                    var session = session
+                    session.sidecar = readSidecar(photo, variant: variant)
                     restoration = Task { session }
                 }
                 apply(catalog: catalog)
@@ -1203,8 +1251,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     private func apply(catalog: JSONValue) {
-        // The reset below is no edit: a write still waiting must not save it.
-        sidecarWrite?.cancel(); sidecarWrite = nil
+        // The reset below is no edit, but an edit still waiting is the
+        // photographer's: commit it before the catalog resets `state`.
+        flushSidecar()
         self.catalog = catalog
         parameterSchema = ParameterSchema(catalog: catalog)
         stocks = catalog["profiles"].array.map(Stock.init)
@@ -2914,7 +2963,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 state = solved
             }
         }
-        guard let restore else { photoSidecar = nil; return }
+        guard let restore else {
+            photoSidecar = nil
+            editsSaveState = .off
+            return
+        }
         library.opened(
             sourceItem ?? url,
             summary: LibrarySummary(rating: restore.rating, flag: restore.flag, edited: restore.edits != nil, problem: restore.problem)
@@ -2933,6 +2986,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             context.awaitingCatalog = true
         }
         photoSidecar = context
+        // What the photograph shows is what its sidecar holds; nothing waits.
+        editsSaveState = context.editedAtOpen && context.blocked == nil ? .saved : .off
         if let problem = restore.problem {
             error = problem
         }
@@ -3154,6 +3209,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// Writes the open photograph's sidecar 1 s after the last edit.
     private func scheduleSidecarWrite() {
         guard photoSidecar != nil, !closing else { return }
+        // A failed write is retried: this edit includes what it held.
+        photoSidecar?.writeFailure = nil
+        if photoSidecar?.blocked == nil, photoSidecar?.awaitingCatalog == false {
+            editsSaveState = .pending
+        }
         sidecarWrite?.cancel()
         sidecarWrite = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -3162,19 +3222,29 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The edits the open photograph's sidecar would be sent now: once the
-    /// user has edited it, or always if it had edits (nil inside removes
-    /// them). Nil when nothing changed.
-    private func sidecarEditsToSend(_ context: PhotoSidecarContext) -> JSONValue?? {
+    /// The photograph's edits as stored, including a crop being drawn so the
+    /// user needn't press Done first.
+    private var currentEditState: EditState {
         var current = state
-        // Include a crop being drawn, without forcing the user to press Done.
         if let cropSession {
             current.crop = cropSession.settings
         }
-        let edited = Self.userEdits(current) != context.opened
+        return current
+    }
+
+    /// Whether the photograph has edits its sidecar should hold: made since
+    /// it opened, or stored already.
+    private func hasEditsToStore(_ context: PhotoSidecarContext) -> Bool {
+        context.editedAtOpen || Self.userEdits(currentEditState) != context.opened
+    }
+
+    /// The edits the open photograph's sidecar would be sent now: once the
+    /// user has edited it, or always if it had edits (nil inside removes
+    /// them). Nil when nothing changed or the sidecar's table can't be read.
+    private func sidecarEditsToSend(_ context: PhotoSidecarContext) -> JSONValue?? {
         let edits: JSONValue?
-        if edited || context.editedAtOpen {
-            guard let stored = storedEdits(current, context) else { return nil }
+        if hasEditsToStore(context) {
+            guard let stored = storedEdits(currentEditState, context) else { return nil }
             edits = stored
         } else {
             edits = nil
@@ -3184,17 +3254,39 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// Sends the open photograph's edits to its sidecar now, if they changed.
     /// Back where it started, edits this visit saved are removed again.
+    /// Commits without waiting for the catalog: the sidecar stores edits
+    /// against its own defaults table, so a slow helper must never be the
+    /// reason an edit is lost.
     @discardableResult private func flushSidecar() -> Task<Void, Never>? {
         sidecarWrite?.cancel(); sidecarWrite = nil
-        guard sidecarsEnabled, let sidecars, sidecars.writes, var context = photoSidecar, context.blocked == nil, !context.awaitingCatalog,
-              context.photo == source, hasCatalog, !closing, let edits = sidecarEditsToSend(context) else { return nil }
-        let photo = context.photo
-        let known: [String: [JSONValue]]
-        if let data = sidecarLookup?.data, let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) {
-            known = ["params": [table.params, defaults], "crop": [table.crop], "border": [table.border]]
-        } else {
+        guard sidecarsEnabled, let sidecars, sidecars.writes, var context = photoSidecar,
+              context.photo == source, !closing else { return nil }
+        if context.awaitingCatalog {
+            // The edits can't be read before the catalog; they go in once it
+            // arrives, so say they're waiting rather than dropping them here.
+            if hasEditsToStore(context) { editsSaveState = .pending }
             return nil
         }
+        guard context.blocked == nil else { return nil }
+        guard let data = sidecarLookup?.data,
+              let table = try? SidecarDefaults.load(version: context.defaultsVersion, data: data) else {
+            guard hasEditsToStore(context) else { return nil }
+            context.writeFailure = "its sidecar defaults couldn’t be read"
+            photoSidecar = context
+            editsSaveState = .failed("Edits aren’t saved: Negs couldn’t read the sidecar defaults.")
+            return nil
+        }
+        guard let edits = sidecarEditsToSend(context) else {
+            // Nothing to write: the sidecar already holds this photograph.
+            editsSaveState = context.editedAtOpen || context.written != nil ? .saved : .off
+            return nil
+        }
+        let photo = context.photo
+        // Before the catalog there is no engine defaults table; the sidecar's
+        // own table lists the same keys, so nothing is treated as unknown.
+        let known = hasCatalog
+            ? ["params": [table.params, defaults], "crop": [table.crop], "border": [table.border]]
+            : ["params": [table.params], "crop": [table.crop], "border": [table.border]]
         sidecars.enqueue(SidecarPatch(variant: context.variant, primary: context.variantIsNew, edits: edits, known: known,
                                       defaultsVersion: context.defaultsVersion, app: Self.appVersion), for: photo)
         var summary = library.summary(for: photo)
@@ -3203,13 +3295,20 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // Its look too, which names its edited thumbnail.
         library.reload(photo)
         context.written = edits; context.migrating = false
+        context.writeFailure = nil
         context.exists = edits != nil || summary.rating > 0 || summary.flag != nil
         photoSidecar = context
+        editsSaveState = .pending
         return Task { [weak self] in
             let failures = await sidecars.flush()
             for (failed, reason) in failures {
                 self?.sidecarFailed(failed, reason)
             }
+            // Only if the photograph hasn't changed again while this write
+            // ran: a newer edit is still waiting, so it stays pending.
+            guard let self, failures[photo] == nil, let context = self.photoSidecar,
+                  context.photo == photo, self.sidecarEditsToSend(context) == nil else { return }
+            self.editsSaveState = .saved
         }
     }
 
@@ -3226,7 +3325,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     private func sidecarFailed(_ photo: URL, _ reason: String) {
         if photoSidecar?.photo.standardizedFileURL == photo.standardizedFileURL {
-            photoSidecar?.blocked = reason
+            // The file doesn't hold these edits: forget what was written so
+            // the next edit or leave sends them again, and say why.
+            photoSidecar?.written = nil
+            photoSidecar?.writeFailure = reason
+            editsSaveState = .failed("Edits aren’t saved: \(reason)")
         }
         let folder = photo.deletingLastPathComponent().standardizedFileURL
         guard !closing, unwritableFolders.insert(folder).inserted else { return }
@@ -8950,6 +9053,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func shutdown() {
+        // Closing the window ends the visit: its edits go to the sidecar first.
+        flushSidecar()
         cancelRawWhiteBalancePicker()
         cancelBrightnessMatch()
         matchCache.flush()

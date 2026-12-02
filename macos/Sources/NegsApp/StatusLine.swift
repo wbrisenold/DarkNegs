@@ -95,6 +95,16 @@ private struct StatusWords: View {
             }
             .foregroundStyle(Theme.label)
             .accessibilityElement(children: .combine)
+        } else if let note = model.saveNote {
+            HStack(spacing: 6) {
+                Text(model.status)
+                Text("·").foregroundStyle(Theme.dim)
+                Text(note)
+                    .foregroundStyle(model.editsSaveFailed ? Theme.paper : Theme.dim)
+                    .fontWeight(model.editsSaveFailed ? .semibold : .regular)
+            }
+            .textSelection(.enabled)
+            .accessibilityElement(children: .combine)
         } else {
             Text(model.status).textSelection(.enabled)
         }

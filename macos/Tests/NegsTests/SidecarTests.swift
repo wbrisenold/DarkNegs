@@ -667,4 +667,88 @@ final class SidecarFormatTests: XCTestCase {
         XCTAssertEqual(relaunched.crop.rect, saved.crop.rect)
         XCTAssertFalse(relaunched.inspectorVisible)
     }
+
+    /// Leaving for the Library commits the open photograph's edits, so the
+    /// grid can open another photograph and this one keeps them.
+    func testLeavingToTheLibraryCommitsEdits() async throws {
+        guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
+        preferences(match: false)
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let photo = try fixture(in: dir, "photo.png")
+        let store = SidecarStore()
+        let model = await model(store: store)
+        model.open(photo)
+        model.set("prep.highlights", .number(-55))
+        XCTAssertEqual(model.editsSaveState, .pending)
+        model.showLibrary()
+        await store.flush()
+        let edits = try XCTUnwrap(try store.read(photo: photo)?.variants.first?.edits)
+        XCTAssertEqual(edits["params.prep.highlights"], .number(-55))
+        try await waitUntil { model.editsSaveState == .saved }
+    }
+
+    /// Closing the window ends the visit: the last edit is still written.
+    func testClosingTheWindowCommitsEdits() async throws {
+        guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
+        preferences(match: false)
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let photo = try fixture(in: dir, "photo.png")
+        let store = SidecarStore()
+        let model = await model(store: store)
+        model.open(photo)
+        model.set("prep.shadows", .number(35))
+        model.shutdown()
+        await store.flush()
+        let edits = try XCTUnwrap(try store.read(photo: photo)?.variants.first?.edits)
+        XCTAssertEqual(edits["params.prep.shadows"], .number(35))
+    }
+
+    /// A write that fails is reported and retried by the next edit, rather
+    /// than leaving the photograph unsaved for the rest of the visit.
+    func testAFailedWriteIsReportedAndRetried() async throws {
+        guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
+        preferences(match: false)
+        let dir = try folder()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let photo = try fixture(in: dir, "photo.png")
+        let store = SidecarStore()
+        let model = await model(store: store)
+        model.open(photo)
+        // The folder can't take a new file: the write fails.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        model.set("prep.highlights", .number(-45))
+        try await waitUntil { model.editsSaveFailed }
+        XCTAssertNil(try store.read(photo: photo))
+        // Writable again, the next edit writes what it holds now.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        model.set("prep.highlights", .number(-50))
+        await store.flush()
+        let edits = try XCTUnwrap(try store.read(photo: photo)?.variants.first?.edits)
+        XCTAssertEqual(edits["params.prep.highlights"], .number(-50))
+        try await waitUntil { model.editsSaveState == .saved }
+    }
+
+    /// Undoing every edit leaves an unedited photograph with nothing beside it.
+    func testUndoingEveryEditLeavesNoSidecar() async throws {
+        guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
+        preferences(match: false)
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let photo = try fixture(in: dir, "photo.png")
+        let store = SidecarStore()
+        let model = await model(store: store)
+        model.open(photo)
+        let before = model.value("prep.highlights")
+        model.set("prep.highlights", .number(-40))
+        await store.flush()
+        XCTAssertNotNil(try store.read(photo: photo))
+        model.set("prep.highlights", before)
+        await store.flush()
+        XCTAssertNil(try store.read(photo: photo))
+    }
 }
