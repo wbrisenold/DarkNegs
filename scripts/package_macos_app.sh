@@ -198,6 +198,10 @@ cp "$binary_dir/spektrafilm-native" "$APP_BUNDLE/Contents/MacOS/spektrafilm-nati
 cp "$binary_dir/spektrafilm" "$APP_BUNDLE/Contents/MacOS/spektrafilm"
 cp "$binary_dir/spektrafilm-f64" "$APP_BUNDLE/Contents/MacOS/spektrafilm-f64"
 cp "$depth_cli" "$APP_BUNDLE/Contents/MacOS/da3-cli"
+# Replace the data directory, never copy into an older one: `cp -R data
+data/` nests and leaves the previous snapshot in place, so a reused bundle
+keeps stale tables and profiles.
+rm -rf "$APP_BUNDLE/Contents/Resources/data"
 cp -R data "$APP_BUNDLE/Contents/Resources/data"
 # Newsreader, subset by scripts/subset_newsreader.sh, with its licence (OFL 1.1).
 mkdir -p "$APP_BUNDLE/Contents/Resources/Fonts"

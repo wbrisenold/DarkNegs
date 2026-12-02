@@ -104,6 +104,11 @@ trap cleanup EXIT
 ditto "$canonical_app" "$staged_app"
 cp "$build_bin" "$staged_app/Contents/MacOS/NegsApp"
 cp "$native_helper" "$staged_app/Contents/MacOS/spektrafilm-native"
+# The app's data is part of the build, not a one-off seed: a stale snapshot
+# silently drops resources the code now expects (a newer sidecar defaults
+# table, for one), which reads as every photograph opening unedited.
+rm -rf "$staged_app/Contents/Resources/data"
+cp -R "$repo_root/data" "$staged_app/Contents/Resources/data"
 mkdir -p "$staged_app/Contents/Resources/ThirdPartyLicenses"
 rm -rf "$staged_app/Contents/Resources/RapidRetouch"
 python3 scripts/verify_macos_app.py stamp --app "$staged_app" \
