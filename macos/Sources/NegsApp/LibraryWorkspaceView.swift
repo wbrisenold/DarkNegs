@@ -39,6 +39,7 @@ struct LibraryWorkspaceView: View {
     @State private var pendingProjectRemoval: ProjectRemovalRequest?
     @State private var showingProjectDeleteConfirmation = false
     @State private var projectToDelete: UUID?
+    @State private var showingRejectedRemovalConfirmation = false
     @State private var showingGroupDeleteConfirmation = false
     @State private var categoryToDelete: UUID?
     @State private var bulkActionSummary: LibraryBulkActionSummary?
@@ -58,6 +59,10 @@ struct LibraryWorkspaceView: View {
 
     private var hasLocationScope: Bool {
         library.selectedFolderID != nil || library.selectedProjectID != nil
+    }
+
+    private var rejectedCount: Int {
+        library.scopePhotos.filter { $0.flag == .rejected }.count
     }
 
     private func displayedPhotos(from visiblePhotos: [LibraryPhoto], topPicks: Set<URL>? = nil) -> [LibraryPhoto] {
@@ -155,6 +160,18 @@ struct LibraryWorkspaceView: View {
         } message: {
             let count = pendingProjectRemoval?.photos.count ?? 0
             Text("Remove \(count) selected photo\(count == 1 ? "" : "s") from this project only. Original files and edits stay on disk.")
+        }
+        .confirmationDialog("Remove all rejected photographs from this Library view?",
+                            isPresented: $showingRejectedRemovalConfirmation, titleVisibility: .visible)
+        {
+            Button("Remove \(rejectedCount) Rejected", role: .destructive) {
+                library.removeRejected()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "They leave this project’s Library view; the original files and their edits stay on disk. Add their folders again to bring them back."
+            )
         }
         .confirmationDialog("Delete this project?", isPresented: $showingProjectDeleteConfirmation,
                             titleVisibility: .visible)
@@ -399,6 +416,14 @@ struct LibraryWorkspaceView: View {
                     Task { await library.refresh() }
                 }
                 .disabled(library.refreshing)
+                Divider()
+                Button("Remove All Rejected…", systemImage: "xmark.circle", role: .destructive) {
+                    showingRejectedRemovalConfirmation = true
+                }
+                .disabled(rejectedCount == 0)
+                .help(rejectedCount == 0
+                    ? "No rejected photographs in this Library view."
+                    : "Remove \(rejectedCount) rejected photographs from this Library view. Original files stay on disk.")
                 Divider()
                 Slider(value: $thumbnailSize, in: 120 ... 256) { Text("Thumbnail Size") }
             } label: {

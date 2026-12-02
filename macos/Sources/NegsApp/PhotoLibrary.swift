@@ -135,7 +135,7 @@ enum CullFilterChip: CaseIterable, Hashable, Sendable {
         case .aiScore: "Cull Score 70+"
         case .topPicks: "Top Picks"
         case .burstLeads: "Burst Leads"
-        case .rejects: "Rejects"
+        case .rejects: "AI Rejects"
         }
     }
 
@@ -1653,6 +1653,26 @@ private struct LibraryProjectDocument: Codable, Sendable {
         projects[index].photoPaths.formUnion(photos.map(\.file.url.standardizedFileURL.path))
         projects[index].excludedPhotoPaths.subtract(photos.map(\.file.url.standardizedFileURL.path))
         persist()
+    }
+
+    /// Takes every rejected photograph in the current scope out of the
+    /// Library. The originals and their edits stay on disk: the project
+    /// excludes them, so a source refresh doesn't list them again.
+    @discardableResult
+    func removeRejected() -> Int {
+        let rejected = scopePhotos.filter { $0.flag == .rejected }
+        guard !rejected.isEmpty else { return 0 }
+        for index in projects.indices {
+            let owned = rejected.filter { projects[index].folderIDs.contains($0.folderID) }
+                .map { $0.file.url.standardizedFileURL.path }
+            guard !owned.isEmpty else { continue }
+            projects[index].excludedPhotoPaths.formUnion(owned)
+        }
+        let paths = Set(rejected.map { $0.file.url.standardizedFileURL.path })
+        photos.removeAll { paths.contains($0.file.url.standardizedFileURL.path) }
+        pruneGridSelection(to: filteredPhotos().map(\.file.url))
+        persist()
+        return rejected.count
     }
 
     func remove(_ photos: [LibraryPhoto], from projectID: UUID) {
