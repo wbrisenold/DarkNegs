@@ -53,6 +53,9 @@
 - For Rust-only feedback without a Swift relink, build into the same warm tree: `cargo build --locked --profile intel-debug -p spektrafilm-native --target x86_64-apple-darwin --target-dir target/macos-app`. Do not run whole-workspace builds into `target/debug`; that compiles a second, unrelated tree and doubles disk use.
 - For Swift-only edits, relink incrementally with `swift build --package-path macos --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 -c debug --triple x86_64-apple-macosx14.0`.
 - When space must be reclaimed, stop builds, prefer duplicate or disposable trees such as `target/debug` before the warm app or release caches, and rebuild once immediately after so the next iteration stays incremental.
+- Ship the debug app for fork releases. Once the app built by `rtk scripts/run_cached_debug_app.sh` passes the owner's manual checks, package `dist/negs-macos/Negs.app` as it stands and publish it; do not rerun `scripts/package_macos_app.sh` unless an optimized package is explicitly requested. Re-run the app runner first only when source changed after the last build, so the bundle's manifest names the commit it was built from.
+- Build the fork release assets directly from that bundle: `ditto -c -k --keepParent dist/negs-macos/Negs.app <name>.zip`, an `hdiutil` DMG around a copy of the bundle plus an `/Applications` symlink, `git archive` of the same commit for the GPL source, and `shasum -a 256` over all of them.
+- Always pass `--repo wbrisenold/DarkNegs` to `gh release` and `gh api`: this checkout has an `upstream` remote, so `gh` otherwise resolves release commands to `noahhaasis/negs`. Release notes must say the build is macOS Intel only and give build steps for the other platforms.
 
 ## Build and package
 
