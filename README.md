@@ -1,43 +1,16 @@
-# Negs
+# DarkNegs — custom Intel macOS fork of Negs
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Downloads](https://img.shields.io/github/downloads/noahhaasis/negs/total)](https://github.com/noahhaasis/negs/releases)
-
-**Your photos, developed on film.**
-
-Negs is a **free** photo app for your browser, Mac, Windows and Linux that runs your pictures through a **physical simulation of film**: the dyes, the print paper, the glow around highlights, the grain. They come out looking shot on film, not filtered to look like it.
-
-Negs is built on two open-source projects: Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm), the spectral film simulation behind every stock, and turbasvin's [spektrafilm-rs](https://github.com/turbasvin/spektrafilm-rs), the Rust port that runs it on the GPU. Negs improves on both: the GPU engine now matches the 64-bit reference render closely enough that exports run on the GPU by default, several times faster. It also adds Apple's RAW decoder and lab-style borders, and wraps it all in a web app and native apps for macOS, Windows and Linux.
-
-> [!TIP]
-> **Film simulation that keeps up with you.** Every slider updates live. Faster than spektrafilm-rs; dramatically faster than Python spektrafilm.
-
-**[▶ Try it in your browser](https://getnegs.com/try/)** · nothing to install · your photos stay on your device
-
-**[Download for Mac](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-macos-universal.dmg)** · macOS 14 or later · Apple silicon and Intel · [install steps](#macos)
-
-**[Download for Windows](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-Setup.exe)** · Windows x64 ([portable](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-portable.zip)) · ARM64 ([installer](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-Setup.exe), [portable](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-portable.zip)) · [install steps](#windows)
-
-**Linux** · x86_64 · [Flatpak](https://github.com/noahhaasis/negs/releases/download/v0.21.0/negs-0.21.0-linux-x86_64.flatpak) · [AppImage](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-x86_64.AppImage) · [Arch and Omarchy](#arch-and-omarchy) · [install steps](#linux)
-
-**[Download for Android](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-android-arm64.apk)** · Android 10 or later (arm64-v8a, Vulkan 1.1) · [install steps](#android)
-
-[getnegs.com](https://getnegs.com)
-
-| RAW · Apple default | Negs · Kodak Ektar 100 |
-|---|---|
-| ![Rome at dusk, the RAW as macOS renders it by default](docs/readme/compare-before.webp) | ![The same photo developed on Ektar 100 in Negs](docs/readme/compare-after.webp) |
-
-## A darkroom in a window
-
-![The Negs window: an aerial photo of surfers on a beach in a Kodak Ektar 100 frame, with film, camera and print controls on the right](docs/readme/app-window.webp)
-
-In your browser, or as a native app on Mac, Windows and Linux. Pick a film, pick a paper, drag a slider, and watch the picture change as you move.
-
 ## macOS fork additions
 
-This fork adds a project-based Library and editing tools to the macOS app. These screenshots were captured from the running Intel macOS app using the repository's sample photographs. They show the visible controls and current behavior; they are not claims that every optional model is installed or every operation succeeds on every photograph.
+**DarkNegs is a custom Intel macOS fork of Negs.** It keeps Negs' upstream film engine and attribution while adding a project-based Library, editing tools and custom scopes to the native Mac app. The repository retains Negs' shared browser and platform workflows. The screenshots below document visible macOS controls and current behavior; they do not claim that every optional model is installed or every operation succeeds on every photograph.
+
+### Custom scopes and analysis
+
+The macOS inspector includes a vectorscope, skin analysis and a click-to-sample color picker alongside the upstream histogram and RGB waveform. The vectorscope shows chroma distribution and can isolate skin-range samples. Skin analysis reports hue deviation within Vision face rectangles; its skin-tone overlay is a hue guide, not semantic skin detection. Other custom overlays mark clipping, exposure false color, saturation, the skin-tone hue guide and highlight neutrals. Scope results come from the developed, cropped preview and sample at most 1,048,576 pixels.
+
+![Negs custom vectorscope displayed beside the developed photo in the Intel macOS app](docs/readme/custom-vectorscope.webp)
 
 The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded.
 
@@ -126,6 +99,43 @@ Choose which groups of settings a global reset should preserve, then save the cu
 ![Live Global Reset Defaults popover with parameter-group checkboxes](docs/readme/reset-defaults.webp)
 
 More detail on these changes, their implementation limits and shared upstream features: [upstream and fork feature comparison](docs/upstream-fork-feature-comparison.md).
+
+**Your photos, developed on film.**
+
+Negs is a **free** photo app for your browser, Mac, Windows and Linux that runs your pictures through a **physical simulation of film**: the dyes, the print paper, the glow around highlights, the grain. They come out looking shot on film, not filtered to look like it.
+
+Negs is built on two open-source projects: Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm), the spectral film simulation behind every stock, and turbasvin's [spektrafilm-rs](https://github.com/turbasvin/spektrafilm-rs), the Rust port that runs it on the GPU. Negs improves on both: the GPU engine now matches the 64-bit reference render closely enough that exports run on the GPU by default, several times faster. It also adds Apple's RAW decoder and lab-style borders, and wraps it all in a web app and native apps for macOS, Windows and Linux.
+
+> [!TIP]
+> **Film simulation that keeps up with you.** Every slider updates live. Faster than spektrafilm-rs; dramatically faster than Python spektrafilm.
+
+**[▶ Try it in your browser](https://getnegs.com/try/)** · nothing to install · your photos stay on your device
+
+### Original Negs releases
+
+These are upstream Negs builds, not this fork's Intel-only macOS app.
+
+[![Upstream Negs downloads](https://img.shields.io/github/downloads/noahhaasis/negs/total)](https://github.com/noahhaasis/negs/releases)
+
+**[Download original Negs for Mac](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-macos-universal.dmg)** · macOS 14 or later · Apple silicon and Intel · [install steps](#macos)
+
+**[Download for Windows](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-Setup.exe)** · Windows x64 ([portable](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-x64-portable.zip)) · ARM64 ([installer](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-Setup.exe), [portable](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-windows-arm64-portable.zip)) · [install steps](#windows)
+
+**Linux** · x86_64 · [Flatpak](https://github.com/noahhaasis/negs/releases/download/v0.21.0/negs-0.21.0-linux-x86_64.flatpak) · [AppImage](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-x86_64.AppImage) · [Arch and Omarchy](#arch-and-omarchy) · [install steps](#linux)
+
+**[Download for Android](https://github.com/noahhaasis/negs/releases/download/v0.21.0/Negs-0.21.0-android-arm64.apk)** · Android 10 or later (arm64-v8a, Vulkan 1.1) · [install steps](#android)
+
+[getnegs.com](https://getnegs.com)
+
+| RAW · Apple default | Negs · Kodak Ektar 100 |
+|---|---|
+| ![Rome at dusk, the RAW as macOS renders it by default](docs/readme/compare-before.webp) | ![The same photo developed on Ektar 100 in Negs](docs/readme/compare-after.webp) |
+
+## A darkroom in a window
+
+![The Negs window: an aerial photo of surfers on a beach in a Kodak Ektar 100 frame, with film, camera and print controls on the right](docs/readme/app-window.webp)
+
+In your browser, or as a native app on Mac, Windows and Linux. Pick a film, pick a paper, drag a slider, and watch the picture change as you move.
 
 **Open and organise**
 - Opens RAW files from most cameras, including Nikon HE and HE★ and 60 MP medium format, plus JPEG, TIFF and PNG. Reads JPEG, PNG and TIFF colour profiles
