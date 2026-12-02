@@ -46,13 +46,15 @@ Repair a selected area with the optional local LaMa model or GPT Image. LaMa dow
 
 ### RAW white balance tools
 
-Sample a neutral area in a RAW photograph or choose a supported camera white-balance preset and fine-tune it. Camera presets are available only when Negs has matching camera data.
+Sample a neutral area in a RAW photograph or choose a supported camera white-balance preset and fine-tune it. Camera presets are available only when Negs has matching camera data. The custom wheel moves temperature horizontally, from cool to warm, and tint vertically, from magenta to green; **Link tint to temperature** keeps tint following the camera's preview.
 
-![Live Color panel with the RAW neutral-area picker](docs/readme/raw-white-balance.webp)
+![Live Color panel with the RAW neutral-area picker, temperature and tint, and the custom white-balance wheel](docs/readme/raw-white-balance.webp)
 
 ### ME deSatch
 
-ME deSatch controls reduce global or hue-family color density; zero leaves the image unchanged.
+ME deSatch controls reduce global or hue-family color density; zero leaves the image unchanged. The master slider applies to every hue family, and each family slider reduces density only in its own hues.
+
+![Live Color panel with the global and hue-family ME deSatch controls](docs/readme/me-desatch.webp)
 
 ### Skin Shaper
 

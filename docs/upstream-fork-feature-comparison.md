@@ -50,17 +50,19 @@ UI: Repair provider controls depend on an active mask. Vision failed on the samp
 
 ### RAW white-balance sampling and camera presets
 
-For RAW files, users can click a neutral patch to sample a local RAW area. Camera preset choices and fine tuning are available when matching camera data exists. The feature does not imply support for every camera. The source also contains an ITCWB estimation action, but no connected user-facing control was found in this review, so that action is not advertised here.
+For RAW files, users can click a neutral patch to sample a local RAW area. Camera preset choices and fine tuning are available when matching camera data exists. A custom wheel sets temperature horizontally, from cool to warm, and tint vertically, from magenta to green, and **Link tint to temperature** follows the camera's preview. The feature does not imply support for every camera. The source also contains an ITCWB estimation action, but no connected user-facing control was found in this review, so that action is not advertised here.
 
 UI: Color tab, **RAW White Balance** section; capture the neutral-area picker and a supported camera preset state. Sources: `macos/Sources/NegsApp/Inspector.swift`, `EditorModel.swift`, `crates/spektrafilm-io/src/darktable_wb_presets.json`, `crates/spektrafilm-io/src/white_balance.rs`.
 
-![Live Color panel showing the RAW neutral-area picker](readme/raw-white-balance.webp)
+![Live Color panel showing the RAW neutral-area picker, temperature and tint, and the custom white-balance wheel](readme/raw-white-balance.webp)
 
 ### ME deSatch
 
 ME deSatch adds global and hue-family color-density controls; zero is identity and the controls reduce color density. The implementation adapts inferred controls because the original DCTL is opaque. Behavior and source licensing are documented in `docs/me-desatch-notice.md`.
 
 UI: Color tab, **Color Density · ME deSatch** section. Sources: `macos/Sources/NegsApp/Inspector.swift`, `crates/spektrafilm-core/src/post.rs`.
+
+![Live Color panel with the global and hue-family ME deSatch controls](readme/me-desatch.webp)
 
 ### Skin Shaper
 
