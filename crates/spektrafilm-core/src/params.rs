@@ -676,7 +676,9 @@ pub struct WorkflowParams {
 
 impl Default for WorkflowParams {
     fn default() -> Self {
-        Self { route: ROUTE_PRINT.into() }
+        Self {
+            route: ROUTE_PRINT.into(),
+        }
     }
 }
 
@@ -744,6 +746,24 @@ impl Default for CurvesMorphParams {
     }
 }
 
+/// Blender's AgX contrast looks, baked from its OCIO configuration in the
+/// `AgX Log` process space and applied before the AgX Base formation LUT.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AgxLook {
+    #[default]
+    None,
+    Punchy,
+    Greyscale,
+    VeryHighContrast,
+    HighContrast,
+    MediumHighContrast,
+    BaseContrast,
+    MediumLowContrast,
+    LowContrast,
+    VeryLowContrast,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RenderLook {
@@ -752,6 +772,13 @@ pub enum RenderLook {
     /// AgX Base tone mapping in the Rec.2020 working primaries.
     #[serde(rename = "agx")]
     Agx,
+    /// Blender's reference AgX Base view transform, matching Blender 4.5.0's
+    /// OCIO `AgX` view rather than the compact Negs fit above.
+    #[serde(rename = "blender_agx_base")]
+    BlenderAgxBase,
+    /// Khronos PBR Neutral, Blender 4.5.0's OCIO view of the same name.
+    #[serde(rename = "khronos_pbr_neutral")]
+    KhronosPbrNeutral,
     #[serde(
         alias = "hasselblad_hncs_learned",
         // Output looks this fork removed. Sidecars and presets that still
@@ -759,6 +786,9 @@ pub enum RenderLook {
         // instead of failing to develop the photograph.
         alias = "darktable_agx",
         alias = "blender_agx",
+        // False Color is a scope overlay now, not an output transform; a
+        // params file that still names it keeps loading.
+        alias = "agx_false_color",
         alias = "referent_color_only",
         alias = "referent_color_hncs",
         alias = "referent_output",
@@ -769,6 +799,17 @@ pub enum RenderLook {
     HasselbladHncs,
     /// Smooth global-lightness variant that omits the upstream local CLAHE.
     HasselbladHncsSmooth,
+}
+
+impl RenderLook {
+    /// Whether this look replaces the scan's output rendering transform, so
+    /// the pipeline must keep the scan linear and apply it on the CPU.
+    pub fn replaces_output_transform(self) -> bool {
+        matches!(
+            self,
+            Self::Agx | Self::BlenderAgxBase | Self::KhronosPbrNeutral
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -796,6 +837,10 @@ pub struct IoParams {
     /// Explicit look/rendering choice. `None` uses the default look.
     #[serde(default)]
     pub render_look: Option<RenderLook>,
+    /// Contrast look applied by `RenderLook::BlenderAgxBase`; ignored by the
+    /// other output transforms.
+    #[serde(default)]
+    pub blender_agx_look: AgxLook,
     /// Set by the loader; rendered JPEG/PNG sources are not scene-referred.
     #[serde(default)]
     pub input_scene_referred: bool,
@@ -848,6 +893,7 @@ impl Default for IoParams {
             input_color_space: "ProPhoto RGB".into(),
             input_cctf_decoding: false,
             render_look: None,
+            blender_agx_look: AgxLook::default(),
             input_scene_referred: false,
             output_color_space: "sRGB".into(),
             output_cctf_encoding: true,
@@ -870,6 +916,8 @@ impl IoParams {
         match self.render_look {
             Some(RenderLook::Off) => RenderLook::Off,
             Some(RenderLook::Agx) => RenderLook::Agx,
+            Some(RenderLook::BlenderAgxBase) => RenderLook::BlenderAgxBase,
+            Some(RenderLook::KhronosPbrNeutral) => RenderLook::KhronosPbrNeutral,
             Some(RenderLook::HasselbladHncs) => RenderLook::HasselbladHncs,
             Some(RenderLook::HasselbladHncsSmooth) => RenderLook::HasselbladHncsSmooth,
             _ => RenderLook::HasselbladHncs,

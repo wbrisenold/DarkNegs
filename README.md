@@ -8,7 +8,7 @@
 
 ### Custom scopes and analysis
 
-The macOS inspector includes a vectorscope, skin analysis and a click-to-sample color picker alongside the upstream histogram and RGB waveform. The vectorscope shows chroma distribution and can isolate skin-range samples. Skin analysis reports hue deviation within Vision face rectangles; its skin-tone overlay is a hue guide, not semantic skin detection. Other custom overlays mark clipping, exposure false color, saturation, the skin-tone hue guide and highlight neutrals. Scope results come from the developed, cropped preview and sample at most 1,048,576 pixels.
+The macOS inspector includes a vectorscope, skin analysis and a click-to-sample color picker alongside the upstream histogram and RGB waveform. The vectorscope plots a hue-coloured density trace with computed Rec.709 75% targets, 1×/2×/4× gain and a hover Cb/Cr readout, and can isolate skin-range samples. Skin analysis reports hue deviation within Vision face rectangles; its skin-tone overlay is a hue guide, not semantic skin detection. Other custom overlays mark clipping, exposure false color, saturation, the skin-tone hue guide and highlight neutrals. Scope results come from the developed, cropped preview and sample at most 1,048,576 pixels.
 
 ![Negs custom vectorscope displayed beside the developed photo in the Intel macOS app](docs/readme/custom-vectorscope.webp)
 
@@ -64,7 +64,7 @@ Create a mask from the photograph's estimated depth and adjust the near-to-far r
 
 Repair a selected area with the optional local LaMa model or GPT Image. LaMa downloads its model when first used. GPT Image sends the selected image area to OpenAI, requires an API key, and incurs separate API charges. Repair controls appear after a valid mask exists. Vision did not create a mask for the sample image used here, so the screenshot shows the mask entry point and no repair result; object removal is not visually verified in this capture.
 
-![Live mask entry panel used to create the selection required for repair; no repair is shown](docs/readme/object-removal.webp)
+![Live Masks panel used as the mask entry point required for repair; no repair is shown, and this is the same capture as Editable masks](docs/readme/editable-masks.webp)
 
 ### RAW white balance tools
 
@@ -86,7 +86,7 @@ Shape color and luminance adjustments around a selected skin-tone range, with co
 
 ### Additional output looks
 
-Choose added AgX-based and HNCS-style output looks. The HNCS looks are Hasselblad-inspired lightness treatments: they lift darker and middle tones, then roll off highlights with a film-style shoulder. **HNCS Reference** also applies 8×8 CLAHE local contrast; **HNCS Smooth** leaves CLAHE out and applies the lightness curve globally, so its result does not depend on image size. These are adaptations of the open-source HNCS approximation by [songjiun10-collab](https://github.com/songjiun10-collab/Hncs), not Hasselblad's proprietary pipeline or an exact reproduction. See its [`apply_hncs` implementation](https://github.com/songjiun10-collab/Hncs/blob/main/brands/hasselblad/look.py) and the [MIT license](macos/ThirdPartyLicenses/Hncs-MIT.txt). AgX Base is a compact fit adapted from Filament; it is not claimed as a one-to-one Blender implementation.
+Choose Blender AgX, Khronos PBR Neutral, or HNCS-style output looks. The HNCS looks are Hasselblad-inspired lightness treatments: they lift darker and middle tones, then roll off highlights with a film-style shoulder. **HNCS Reference** also applies 8×8 CLAHE local contrast; **HNCS Smooth** leaves CLAHE out and applies the lightness curve globally, so its result does not depend on image size. These are adaptations of the open-source HNCS approximation by [songjiun10-collab](https://github.com/songjiun10-collab/Hncs), not Hasselblad's proprietary pipeline or an exact reproduction. See its [`apply_hncs` implementation](https://github.com/songjiun10-collab/Hncs/blob/main/brands/hasselblad/look.py) and the [MIT license](macos/ThirdPartyLicenses/Hncs-MIT.txt). **AgX · Negs Fit** is a compact fit adapted from Filament, not a one-to-one Blender implementation. **AgX · Blender Base** is Blender's own AgX Base view transform, built from the official OCIO configuration of Blender 4.5 and its 57³ formation LUT; with sRGB output the base matches Blender's rendered pixels within f32 rounding, and other output spaces receive that image in their primaries. The same configuration adds Blender's **AgX contrast looks** (Punchy, Greyscale, Very High through Very Low Contrast, baked at 45³ (65³ for the two strongest contrast looks) and accurate to about 0.003 in sRGB) and **Khronos PBR Neutral** for neutral-preserving highlight roll-off. The contrast look sits with the tone controls in **Light › Tone**. The pinned data, generated look tables and GPL notice are in [`Blender-AgX-GPL.txt`](macos/ThirdPartyLicenses/Blender-AgX-GPL.txt).
 
 ![Live Output Transform control with AgX Negs Fit selected](docs/readme/output-looks.webp)
 

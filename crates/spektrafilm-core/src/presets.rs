@@ -131,6 +131,7 @@ pub const KEPT: &[&str] = &[
     "io.raw_white_balance.camera_preset_index",
     "io.raw_white_balance.camera_tuning",
     "io.render_look",
+    "io.blender_agx_look",
     "io.output_color_space",
     "io.output_cctf_encoding",
     "io.crop",

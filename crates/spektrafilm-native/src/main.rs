@@ -1964,10 +1964,11 @@ impl Session {
                 let backend = self
                     .backend
                     .get_or_insert_with(spektrafilm_gpu::select_backend);
-                let requires_agx_output = matches!(
-                    pipeline.params.io.effective_render_look(),
-                    spektrafilm_core::params::RenderLook::Agx
-                );
+                let requires_agx_output = pipeline
+                    .params
+                    .io
+                    .effective_render_look()
+                    .replaces_output_transform();
                 let (output, used_backend) = if requires_agx_output
                     || (pipeline.params.io.scan_film && pipeline.film.is_positive())
                 {

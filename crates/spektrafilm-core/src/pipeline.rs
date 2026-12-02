@@ -989,17 +989,15 @@ impl Pipeline {
         }
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
-        let agx_output = matches!(
-            render_look,
-            crate::params::RenderLook::Agx
-        );
-        if agx_output {
-            // AgX replaces the scan's output rendering transform. Keep the scan
-            // linear until AgX is applied.
+        let agx_output = matches!(render_look, crate::params::RenderLook::Agx);
+        let custom_output = render_look.replaces_output_transform();
+        if custom_output {
+            // These looks replace the scan's output rendering transform. Keep
+            // the scan linear until the look is applied.
             render_params.io.output_cctf_encoding = false;
             render_params.io.output_gamut_compress.algorithm = "off".into();
         }
-        let output_gamut = if agx_output {
+        let output_gamut = if custom_output {
             crate::gamut_compression::OutputGamutCompress::identity()
         } else {
             self.output_gamut.clone()
@@ -1025,7 +1023,7 @@ impl Pipeline {
         // extended resident chain, including camera/scanner lens blur,
         // highlight boost, and enlarger diffusion. Backends that do not
         // implement the resident chain return `None` and fall through.
-        if self.tc_lut.is_some() && !agx_output {
+        if self.tc_lut.is_some() && !custom_output {
             let run =
                 |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
             match self.try_gpu_resident(
@@ -1135,6 +1133,16 @@ impl Pipeline {
         };
         if agx_output {
             crate::agx::apply(&mut result, &render_params.io.output_color_space);
+            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
+        } else if render_look == crate::params::RenderLook::BlenderAgxBase {
+            crate::agx_blender::apply(
+                &mut result,
+                &render_params.io.output_color_space,
+                render_params.io.blender_agx_look,
+            );
+            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
+        } else if render_look == crate::params::RenderLook::KhronosPbrNeutral {
+            crate::pbr_neutral::apply(&mut result, &render_params.io.output_color_space);
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         }
         Ok((result, backend.name()))
@@ -1390,15 +1398,13 @@ impl Pipeline {
         );
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
-        let agx_output = matches!(
-            render_look,
-            crate::params::RenderLook::Agx
-        );
-        if agx_output {
+        let agx_output = matches!(render_look, crate::params::RenderLook::Agx);
+        let custom_output = render_look.replaces_output_transform();
+        if custom_output {
             render_params.io.output_cctf_encoding = false;
             render_params.io.output_gamut_compress.algorithm = "off".into();
         }
-        let output_gamut = if agx_output {
+        let output_gamut = if custom_output {
             crate::gamut_compression::OutputGamutCompress::identity()
         } else {
             self.output_gamut.clone()
@@ -1406,6 +1412,16 @@ impl Pipeline {
         let finish_scan = |mut scan: ImageBuf| {
             if agx_output {
                 crate::agx::apply(&mut scan, &render_params.io.output_color_space);
+                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
+            } else if render_look == crate::params::RenderLook::BlenderAgxBase {
+                crate::agx_blender::apply(
+                    &mut scan,
+                    &render_params.io.output_color_space,
+                    render_params.io.blender_agx_look,
+                );
+                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
+            } else if render_look == crate::params::RenderLook::KhronosPbrNeutral {
+                crate::pbr_neutral::apply(&mut scan, &render_params.io.output_color_space);
                 stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
             }
             if matches!(
@@ -1539,7 +1555,7 @@ impl Pipeline {
         image: &ImageBuf,
         backend: &dyn ComputeBackend,
     ) -> Option<ImageBuf> {
-        if self.params.io.effective_render_look() == crate::params::RenderLook::Agx {
+        if self.params.io.effective_render_look().replaces_output_transform() {
             return None;
         }
         let run =
@@ -1563,7 +1579,7 @@ impl Pipeline {
         output: spektrafilm_gpu::ChainOutput,
         on_mapped: Box<dyn FnOnce() + Send>,
     ) -> Option<Box<dyn spektrafilm_gpu::PendingFilmChain>> {
-        if self.params.io.effective_render_look() == crate::params::RenderLook::Agx {
+        if self.params.io.effective_render_look().replaces_output_transform() {
             return None;
         }
         let submit = |params: &spektrafilm_gpu::FilmChainParams<'_>| {
@@ -1611,10 +1627,10 @@ impl Pipeline {
             &self.params.io.output_color_space,
         );
         backend.resident_chain_applies_post_scan()
+            && !self.params.io.effective_render_look().replaces_output_transform()
             && !matches!(
                 self.params.io.effective_render_look(),
-                crate::params::RenderLook::Agx
-                    | crate::params::RenderLook::HasselbladHncs
+                crate::params::RenderLook::HasselbladHncs
                     | crate::params::RenderLook::HasselbladHncsSmooth
             )
             && output.name == spektrafilm_math::colorspace::SRGB.name
@@ -1658,7 +1674,7 @@ impl Pipeline {
         }
         let io = &self.params.io;
         let look = io.effective_render_look();
-        if look == crate::params::RenderLook::Agx {
+        if look.replaces_output_transform() {
             return None;
         }
         if io.photo_long_side_px.is_some() || (io.upscale_factor - 1.0).abs() >= 1e-6 {

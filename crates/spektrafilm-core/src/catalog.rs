@@ -33,6 +33,7 @@ fn parameter_schema() -> Vec<Value> {
                 // `io.render_look` is an optional enum: null preserves the
                 // legacy sidecar behavior; clients may set a named look.
                 "io.render_look" => "string_or_null",
+                "io.blender_agx_look" => "string",
                 "film_render.grain.density_min"
                 | "film_render.grain.particle_scale_sublayers"
                 | "film_render.grain.rms_granularity"

@@ -33,11 +33,6 @@ MANIFEST_COLUMNS = ("image", "sample_photo", "anchors", "captured_sha", "note")
 APP_SOURCES = ROOT / "macos/Sources/NegsApp"
 MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
-# Temporary issue #62 baseline; remove after both files hold fresh app captures.
-KNOWN_DUPLICATE = (
-    "15533e6a484febb866d05a33c95811cf510e50bf9b11d6790e57c25f3b61d07c",
-    frozenset({"editable-masks.webp", "object-removal.webp"}),
-)
 
 
 def git(*args):
@@ -86,11 +81,7 @@ def check() -> int:
     for digest, names in hashes.items():
         if len(names) < 2:
             continue
-        pair = frozenset(names)
-        if (digest, pair) == KNOWN_DUPLICATE:
-            print(f"KNOWN DUPLICATE (issue #62 remains open): {', '.join(sorted(names))} ({digest})")
-        else:
-            errors.append(f"duplicate screenshot bytes: {', '.join(sorted(names))} ({digest})")
+        errors.append(f"duplicate screenshot bytes: {', '.join(sorted(names))} ({digest})")
 
     if not MANIFEST.is_file():
         errors.append(f"missing capture manifest: {MANIFEST.relative_to(ROOT)}")

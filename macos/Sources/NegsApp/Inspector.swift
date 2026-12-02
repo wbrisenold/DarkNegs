@@ -36,8 +36,10 @@ enum RawWhiteBalanceDetail: Hashable {
 }
 
 /// Prepare the photograph, develop the film, then finish the scan.
-enum InspectorTab: String, CaseIterable {
+enum InspectorTab: String, CaseIterable, Identifiable {
     case exposure = "Light", color = "Color", lab = "Film", mask = "Masks", output = "Export"
+
+    var id: String { rawValue }
 
     var title: String {
         switch self {
@@ -57,6 +59,97 @@ enum InspectorTab: String, CaseIterable {
         case .mask: "person.crop.rectangle"
         case .output: "square.and.arrow.up"
         }
+    }
+}
+
+/// The reorderable blocks of the inspector. Settings › Look lists them per
+/// tab and saves an order; the inspector renders that order and appends any
+/// block the saved order doesn't name, so an update never hides a section.
+enum InspectorBlock: String, CaseIterable, Identifiable {
+    case autoCorrections, expand, light, tone, silverRetention, matchBrightness, detail
+    case whiteBalance, color, skinShaper, scanAndColor, outputTransform
+    case selection, maskAdjustments
+    case camera, film, print
+    case imageSize, border
+
+    var id: String { rawValue }
+
+    var tab: InspectorTab {
+        switch self {
+        case .autoCorrections, .expand, .light, .tone, .silverRetention, .matchBrightness, .detail:
+            .exposure
+        case .whiteBalance, .color, .skinShaper, .scanAndColor, .outputTransform:
+            .color
+        case .selection, .maskAdjustments:
+            .mask
+        case .camera, .film, .print:
+            .lab
+        case .imageSize, .border:
+            .output
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .autoCorrections: "Auto corrections"
+        case .expand: "Expand"
+        case .light: "Light"
+        case .tone: "Tone"
+        case .silverRetention: "Silver Retention"
+        case .matchBrightness: "Match brightness"
+        case .detail: "Detail"
+        case .whiteBalance: "White Balance"
+        case .color: "Color"
+        case .skinShaper: "Skin Shaper"
+        case .scanAndColor: "Scan & Color"
+        case .outputTransform: "Output Transform"
+        case .selection: "Selection"
+        case .maskAdjustments: "Selected Mask Adjustments"
+        case .camera: "Camera"
+        case .film: "Film"
+        case .print: "Print"
+        case .imageSize: "Image Size"
+        case .border: "Border"
+        }
+    }
+}
+
+/// The inspector's saved arrangement: the tabs' order and, per tab, its
+/// section blocks. Settings › Look writes it; the inspector reads it as it
+/// lays out, so both use this one reader.
+enum InspectorOrder {
+    static let tabsKey = "inspectorTabOrder"
+    static let blocksKey = "inspectorBlockOrder"
+
+    static func tabs(_ stored: String) -> [InspectorTab] {
+        var order: [InspectorTab] = []
+        for name in stored.split(separator: ",") {
+            if let tab = InspectorTab(rawValue: String(name)), !order.contains(tab) {
+                order.append(tab)
+            }
+        }
+        return order + InspectorTab.allCases.filter { !order.contains($0) }
+    }
+
+    static func blocks(_ stored: String, in tab: InspectorTab) -> [InspectorBlock] {
+        var order: [InspectorBlock] = []
+        for entry in stored.split(separator: "|") {
+            let parts = entry.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, InspectorTab(rawValue: String(parts[0])) == tab else { continue }
+            for name in parts[1].split(separator: ",") {
+                guard let block = InspectorBlock(rawValue: String(name)), block.tab == tab,
+                      !order.contains(block) else { continue }
+                order.append(block)
+            }
+        }
+        return order + InspectorBlock.allCases.filter { $0.tab == tab && !order.contains($0) }
+    }
+
+    static func storing(blocks order: [InspectorBlock], for tab: InspectorTab, in stored: String) -> String {
+        let kept = stored.split(separator: "|").map(String.init)
+            .filter { !$0.hasPrefix(tab.rawValue + ":") }
+        let entry = tab.rawValue + ":" + order.map(\.rawValue).joined(separator: ",")
+        return (kept + [entry]).joined(separator: "|")
     }
 }
 
@@ -996,9 +1089,12 @@ struct PaneHeader: View {
 struct InspectorTabs: View {
     let model: EditorModel
     @Binding var tab: InspectorTab
+    /// Settings › Look: the tabs' saved order.
+    @AppStorage(InspectorOrder.tabsKey) private var tabOrder = ""
 
     var body: some View {
-        TabRow(counts: Dictionary(uniqueKeysWithValues: InspectorTab.allCases.map { ($0, InspectorEdits.count($0, model)) }), tab: $tab,
+        TabRow(tabs: InspectorOrder.tabs(tabOrder),
+               counts: Dictionary(uniqueKeysWithValues: InspectorTab.allCases.map { ($0, InspectorEdits.count($0, model)) }), tab: $tab,
                edits: { item, dismiss in AnyView(TabEditsList(model: model, tab: item, dismiss: dismiss)) })
     }
 }
@@ -1007,6 +1103,7 @@ struct InspectorTabs: View {
 /// the last ink of one, its count if it has one, to the next), on one
 /// baseline, their capitals centred between the rules.
 struct TabRow: View {
+    var tabs: [InspectorTab] = InspectorTab.allCases
     let counts: [InspectorTab: Int]
     @Binding var tab: InspectorTab
     /// What a click on a tab's count shows: its edits, with ↺ and Reset.
@@ -1014,7 +1111,7 @@ struct TabRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
-            ForEach(InspectorTab.allCases, id: \.self) { item in
+            ForEach(tabs, id: \.self) { item in
                 TabWord(title: item.title, symbol: item.symbol, chosen: tab == item, count: counts[item] ?? 0,
                         edits: edits.map { make in { dismiss in make(item, dismiss) } }) { tab = item }
             }
@@ -1123,6 +1220,9 @@ struct AdjustmentInspector: View {
     let model: EditorModel
     @AppStorage("expandedAdjustments") private var expanded = "Enlarger"
     @AppStorage("inspectorTab") private var tab = InspectorTab.exposure
+    /// Settings › Look: the saved tab and section order.
+    @AppStorage(InspectorOrder.tabsKey) private var tabOrder = ""
+    @AppStorage(InspectorOrder.blocksKey) private var blockOrder = ""
     @AppStorage("negs.whiteBalance.linkTemperatureTint") private var linkTemperatureTint = false
     @AppStorage("negs.whiteBalance.fineTuneExpanded") private var fineTuneWhiteBalance = false
     @AppStorage("negs.whiteBalance.cameraMetadataExpanded") private var cameraMetadataExpanded = false
@@ -1194,7 +1294,40 @@ struct AdjustmentInspector: View {
 
     // MARK: Exposure
 
+    /// The tab's blocks, in the order saved in Settings › Look.
     @ViewBuilder private var exposure: some View {
+        ForEach(InspectorOrder.blocks(blockOrder, in: .exposure)) { block in
+            blockView(block)
+        }
+    }
+
+    /// Every section block in the inspector, so each tab renders its own
+    /// saved order without carrying its own dispatch.
+    @ViewBuilder private func blockView(_ block: InspectorBlock) -> some View {
+        switch block {
+        case .autoCorrections: autoCorrectionsSection
+        case .expand: expandSection
+        case .light: lightSection
+        case .tone: toneSection
+        case .silverRetention: silverRetentionSection
+        case .matchBrightness: matchBrightnessRow
+        case .detail: detailSection
+        case .whiteBalance: wb
+        case .color: colorSection
+        case .skinShaper: skinShaperSection
+        case .scanAndColor: scanAndColorSection
+        case .outputTransform: outputTransform
+        case .selection: selectionSection
+        case .maskAdjustments: maskAdjustmentsSection
+        case .camera: cameraSection
+        case .film: filmSection
+        case .print: printSection
+        case .imageSize: ImageSizeSection(model: model)
+        case .border: borderSection
+        }
+    }
+
+    @ViewBuilder private var autoCorrectionsSection: some View {
         InkSection(
             title: "Auto corrections",
             edited: (model.isRaw && InspectorEdits.whiteBalancePaths.contains(where: model.isModified))
@@ -1215,7 +1348,13 @@ struct AdjustmentInspector: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var expandSection: some View {
         filmExpand
+    }
+
+    @ViewBuilder private var lightSection: some View {
         InkSection(title: "Light", edited: InspectorEdits.brightnessCount(model) > 0) {
             LabeledSlider(title: "Exposure (EV)", value: model.exposureOffset, range: model.exposureOffsetRange, step: 0.05,
                           defaultValue: 0, modified: model.exposureOffsetModified, reset: model.resetExposureOffset,
@@ -1247,7 +1386,37 @@ struct AdjustmentInspector: View {
                 }
             }
         }
-        controlSection("Tone", prepToneControls)
+    }
+
+    /// The Blender AgX contrast looks sit with the tone controls, where the
+    /// Light tab opens, so switching one never means leaving the tab.
+    @ViewBuilder private var toneSection: some View {
+        InkSection(title: "Tone", edited: prepToneControls.contains { InspectorEdits.isModified($0, model) }
+            || model.isModified("io.blender_agx_look"))
+        {
+            ForEach(prepToneControls) { control($0) }
+            ChoiceRow(
+                title: "AgX Look",
+                items: [
+                    .option("None", tag: "none"),
+                    .option("Punchy", tag: "punchy"),
+                    .option("Greyscale", tag: "greyscale"),
+                    .option("Very High Contrast", tag: "very_high_contrast"),
+                    .option("High Contrast", tag: "high_contrast"),
+                    .option("Medium High Contrast", tag: "medium_high_contrast"),
+                    .option("Base Contrast", tag: "base_contrast"),
+                    .option("Medium Low Contrast", tag: "medium_low_contrast"),
+                    .option("Low Contrast", tag: "low_contrast"),
+                    .option("Very Low Contrast", tag: "very_low_contrast"),
+                ],
+                selection: model.value("io.blender_agx_look").string,
+                changed: model.isModified("io.blender_agx_look"),
+                help: "Blender 4.5’s AgX contrast look, applied between the log allocation and the formation LUT. It applies with the AgX · Blender Base output look in Color › Scan & Color › Output Transform; the other looks ignore it.",
+                choose: { model.set("io.blender_agx_look", .string($0)) })
+        }
+    }
+
+    @ViewBuilder private var silverRetentionSection: some View {
         InkSection(title: "Silver Retention", edited: model.isModified("film_render.silver_retention")) {
             let path = "film_render.silver_retention"
             LabeledSlider(title: "Silver retention",
@@ -1259,6 +1428,9 @@ struct AdjustmentInspector: View {
                           help: ControlHelp.text(path))
                 .disabled(model.filmIsBW || model.value("io.scan_film").bool)
         }
+    }
+
+    @ViewBuilder private var matchBrightnessRow: some View {
         TickRow(title: model.isRaw ? "Match camera brightness" : "Match original brightness",
                 isOn: Binding(get: { model.matchesBrightness }, set: model.setMatchesBrightness),
                 changed: model.matchesBrightness != model.autoPlaceNewImages,
@@ -1266,15 +1438,22 @@ struct AdjustmentInspector: View {
                     ? "Develops the RAW about as bright as the camera’s own preview, and keeps it there when you change film, paper or a preset. Exposure adds to it."
                     :
                     "Develops the photograph about as bright as the file itself, and keeps it there when you change film, paper or a preset. Exposure adds to it.")
+    }
+
+    @ViewBuilder private var detailSection: some View {
         controlSection("Detail", prepDetailControls)
     }
 
     // MARK: Color
 
-    private var color: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            wb
-            InkSection(title: "Color", edited: ["prep.color_correction_saturation"].contains(where: model.isModified)
+    @ViewBuilder private var color: some View {
+        ForEach(InspectorOrder.blocks(blockOrder, in: .color)) { block in
+            blockView(block)
+        }
+    }
+
+    @ViewBuilder private var colorSection: some View {
+        InkSection(title: "Color", edited: ["prep.color_correction_saturation"].contains(where: model.isModified)
                 || prepColorControls.contains { InspectorEdits.isModified($0, model) }
                 || ["master", "red", "yellow", "green", "cyan", "blue", "magenta"]
                 .contains { model.isModified("post.color_density.\($0)") })
@@ -1312,9 +1491,12 @@ struct AdjustmentInspector: View {
                 }
                 HintText("ME deSatch behavior · SpektraFilm Studio · GPL-3.0")
             }
-            let skinShaperFields = ["global_sat", "global_dens", "hue_rotate", "hue_center", "hue_range",
-                                    "sigmoid_shift", "bellcurve_width", "phighlighter"]
-            InkSection(title: "Skin Shaper", edited: skinShaperFields.contains { model.isModified("post.skin_shaper.\($0)") }) {
+    }
+
+    @ViewBuilder private var skinShaperSection: some View {
+        let skinShaperFields = ["global_sat", "global_dens", "hue_rotate", "hue_center", "hue_range",
+                                "sigmoid_shift", "bellcurve_width", "phighlighter"]
+        InkSection(title: "Skin Shaper", edited: skinShaperFields.contains { model.isModified("post.skin_shaper.\($0)") }) {
                 HintText("Shapes a soft hue and luminance range around skin tones in the developed image.")
                 LabeledSlider(title: "Skin saturation", value: model.number("post.skin_shaper.global_sat", range: -1 ... 1, step: 0.001),
                               range: -1 ... 1, step: 0.001, defaultValue: 0,
@@ -1367,9 +1549,12 @@ struct AdjustmentInspector: View {
                         changed: model.isModified("post.skin_shaper.phighlighter"),
                         help: "Shows the selected hue and luminance range against a dim neutral image.")
             }
-            let outputChanged = InspectorEdits.outputCount(model) > 0
-            let outputShown = outputChanged || shows(section: .scan)
-            InkSection(title: "Scan & Color", edited: InspectorEdits.count(.scan, model) > 0) {
+    }
+
+    @ViewBuilder private var scanAndColorSection: some View {
+        let outputChanged = InspectorEdits.outputCount(model) > 0
+        let outputShown = outputChanged || shows(section: .scan)
+        InkSection(title: "Scan & Color", edited: InspectorEdits.count(.scan, model) > 0) {
                 modules(.scan, ruledFirst: false)
                 if outputShown {
                     module("Output", help: ControlHelp.group("Output"), summary: model.previewSpace, edited: outputChanged,
@@ -1390,15 +1575,18 @@ struct AdjustmentInspector: View {
                 }
                 moreLine(.scan, loose: outputChanged ? [] : ["Output"])
             }
-            outputTransform
-        }
     }
 
     // MARK: AI Masks
 
-    private var mask: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            InkSection(title: "Selection", edited: model.hasBackgroundMask) {
+    @ViewBuilder private var mask: some View {
+        ForEach(InspectorOrder.blocks(blockOrder, in: .mask)) { block in
+            blockView(block)
+        }
+    }
+
+    @ViewBuilder private var selectionSection: some View {
+        InkSection(title: "Selection", edited: model.hasBackgroundMask) {
                 HStack(spacing: 7) {
                     Menu {
                         ForEach(BackgroundMask.Selection.allCases.filter { $0 != .custom }) { selection in
@@ -1614,7 +1802,10 @@ struct AdjustmentInspector: View {
                         : "Inpaint the selected area on this Mac with LaMa")
                 }
             }
-            InkSection(title: "Selected Mask Adjustments", edited: ["exposure_ev", "temperature", "tint", "saturation"]
+    }
+
+    @ViewBuilder private var maskAdjustmentsSection: some View {
+        InkSection(title: "Selected Mask Adjustments", edited: ["exposure_ev", "temperature", "tint", "saturation"]
                 .contains { model.isModified(model.backgroundMaskPath($0)) })
             {
                 let exposurePath = model.backgroundMaskPath("exposure_ev")
@@ -1643,7 +1834,6 @@ struct AdjustmentInspector: View {
                               help: "Increase or reduce colour within this mask.")
             }
             .disabled(!model.hasBackgroundMask)
-        }
     }
 
     // MARK: White Balance
@@ -1895,7 +2085,6 @@ struct AdjustmentInspector: View {
     // MARK: Lab
 
     @ViewBuilder private var lab: some View {
-        let scanning = model.value("io.scan_film").bool
         // Show All Controls is a menu item, and the Lab's old Advanced
         // controls switch set the same default: say so where it shows,
         // with the way back.
@@ -1907,6 +2096,12 @@ struct AdjustmentInspector: View {
             }
             .padding(.top, 10)
         }
+        ForEach(InspectorOrder.blocks(blockOrder, in: .lab)) { block in
+            blockView(block)
+        }
+    }
+
+    @ViewBuilder private var cameraSection: some View {
         InkSection(title: "Camera", edited: InspectorEdits.count(.camera, model) > 0) {
             control(.slider("Negative exposure (EV)", "camera.exposure_compensation_ev", -5 ... 5, 0.1))
             let lensBlur = shows("camera.lens_blur_um", section: .camera)
@@ -1916,6 +2111,9 @@ struct AdjustmentInspector: View {
             modules(.camera, ruledFirst: true)
             moreLine(.camera, loose: model.isModified("camera.lens_blur_um") ? [] : ["Lens blur"])
         }
+    }
+
+    @ViewBuilder private var filmSection: some View {
         let filmStock = model.films.first { $0.id == model.film }
         InkSection(title: "Film", edited: InspectorEdits.count(.film, model) > 0) {
             // A negative is read through the film's curves and base; what
@@ -1930,6 +2128,10 @@ struct AdjustmentInspector: View {
             modules(.film, ruledFirst: (filmStock?.times.count ?? 0) > 1, skippedModules: negative ? Self.negativeSkips : [])
             moreLine(.film)
         }
+    }
+
+    @ViewBuilder private var printSection: some View {
+        let scanning = model.value("io.scan_film").bool
         let scanSwitch = !negative && (scanning || shows(section: .print))
         let paperStock = scanning ? nil : model.papers.first { $0.id == model.paper }
         let printTime = (paperStock?.times.count ?? 0) > 1
@@ -1985,14 +2187,18 @@ struct AdjustmentInspector: View {
         let renderLook = [
             "off",
             "agx",
+            "blender_agx_base",
+            "khronos_pbr_neutral",
             "hasselblad_hncs",
             "hasselblad_hncs_smooth",
         ].contains(storedRenderLook)
             ? storedRenderLook
             : "hasselblad_hncs"
         InkSection(title: "Output Transform",
-                   edited: model.isModified(renderLookPath) || model
-                       .isModified("post.hncs.clahe_strength") || model.isModified("post.hncs.skin_protection"))
+                   edited: model.isModified(renderLookPath)
+                       || model.isModified("io.blender_agx_look")
+                       || model.isModified("post.hncs.clahe_strength")
+                       || model.isModified("post.hncs.skin_protection"))
         {
             ChoiceRow(title: "Output look",
                       items: [
@@ -2005,6 +2211,16 @@ struct AdjustmentInspector: View {
                               "AgX · Negs Fit",
                               tag: "agx",
                               help: "Applies Negs’ compact polynomial fit inspired by AgX Base in Rec.2020, then encodes to the selected output space. It is an approximation, not Blender’s reference transform."
+                          ),
+                          .optionHelp(
+                              "AgX · Blender Base",
+                              tag: "blender_agx_base",
+                              help: "Applies Blender 4.5’s reference AgX Base view transform from its bundled OCIO configuration, including the original 57³ formation LUT. With sRGB output it matches Blender’s render within f32 rounding."
+                          ),
+                          .optionHelp(
+                              "Khronos PBR Neutral",
+                              tag: "khronos_pbr_neutral",
+                              help: "Applies Khronos PBR Neutral from Blender 4.5’s OCIO configuration: a neutral-preserving highlight roll-off for product and PBR rendering. It leaves saturation and hue mostly alone."
                           ),
                           .optionHelp(
                               "HNCS Reference",
@@ -2025,6 +2241,10 @@ struct AdjustmentInspector: View {
                 HintText("Uses Negs’ original output path without the AgX or HNCS tone mapping.")
             } else if renderLook == "agx" {
                 HintText("Uses Negs’ compact AgX Base fit for a fast comparison. Film, print, and scan stages remain active.")
+            } else if renderLook == "blender_agx_base" {
+                HintText("Uses Blender 4.5’s reference AgX Base transform and formation LUT. Exact Blender parity applies to sRGB output; other output spaces receive the same image in their primaries. The AgX contrast look is chosen in Light › Tone.")
+            } else if renderLook == "khronos_pbr_neutral" {
+                HintText("Applies Blender 4.5’s Khronos PBR Neutral view transform. It preserves hue and saturation while rolling highlights toward white.")
             } else if renderLook == "hasselblad_hncs" || renderLook == "hasselblad_hncs_smooth" {
                 HintText(renderLook == "hasselblad_hncs"
                     ? "Applies the reference HNCS-style gamma lift, local CLAHE contrast, and film curve to finished-image luminance."
@@ -2273,7 +2493,12 @@ struct AdjustmentInspector: View {
 
     /// Delivery sizing and framing stay together after the film workflow.
     @ViewBuilder private var output: some View {
-        ImageSizeSection(model: model)
+        ForEach(InspectorOrder.blocks(blockOrder, in: .output)) { block in
+            blockView(block)
+        }
+    }
+
+    @ViewBuilder private var borderSection: some View {
         InkSection(title: "Border", edited: model.border.enabled) {
             TickRow(title: "Add border", isOn: model.border(\.enabled), changed: model.border.enabled,
                     help: "Frames the photograph in a mat or a film frame. The preview always shows it; Include in export decides whether files get it.")

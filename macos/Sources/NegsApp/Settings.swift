@@ -121,6 +121,7 @@ struct SettingsView: View {
     @State private var openAIAPIKey = ""
     @State private var openAIKeySaved = OpenAIImageInpainting.hasAPIKey
     @State private var openAIKeyMessage = ""
+    @State private var showingLayout = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -227,6 +228,18 @@ struct SettingsView: View {
                 "The colour behind the photograph. Theme’s own follows the theme; a grey is fairer for judging a photograph. The caption and the label under it change their ink to suit."
             )
         }
+        InkSection(title: "Inspector") {
+            ButtonRow {
+                FigureText(figure: "Tabs and sections")
+            } button: {
+                Button("Arrange…") { showingLayout = true }
+                    .buttonStyle(OutlinedButtonStyle())
+            }
+            HintText(
+                "Choose the order of the inspector’s tabs, and of the sections inside each tab. Nothing here changes a photograph."
+            )
+        }
+        .sheet(isPresented: $showingLayout) { InspectorLayoutEditor() }
     }
 
     // MARK: Speed
@@ -407,6 +420,119 @@ struct SettingsView: View {
     /// A stock menu's items, one section per group.
     static func items(_ groups: [StockGroup]) -> [ChoiceItem] {
         groups.flatMap { group in [ChoiceItem.header(group.title)] + group.stocks.map { .stock($0.name, tag: $0.id, help: $0.guidance) } }
+    }
+}
+
+/// Settings › Look › Arrange…: the inspector's tabs and the sections inside
+/// them. A sheet keeps a long list on a small screen; nothing of it shows in
+/// the inspector itself.
+private struct InspectorLayoutEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(InspectorOrder.tabsKey) private var tabOrder = ""
+    @AppStorage(InspectorOrder.blocksKey) private var blockOrder = ""
+    @AppStorage("inspectorLayoutTab") private var chosen = InspectorTab.exposure
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Inspector Layout").font(Theme.text(18, italic: true)).foregroundStyle(Theme.paper)
+                Spacer(minLength: 8)
+                Button("Done") { dismiss() }.buttonStyle(OutlinedButtonStyle())
+            }
+            .padding(.horizontal, Theme.Size.gutter)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    let tabs = InspectorOrder.tabs(tabOrder)
+                    InkSection(title: "Tabs") {
+                        ForEach(Array(tabs.enumerated()), id: \.element) { index, item in
+                            OrderRow(title: item.title, symbol: item.symbol,
+                                     canMoveUp: index > 0, canMoveDown: index < tabs.count - 1,
+                                     up: { move(tabs, index, -1) }, down: { move(tabs, index, 1) })
+                        }
+                        HintText("The words above the adjustments, in this order.")
+                    }
+                    InkSection(title: "Sections") {
+                        ChoiceRow(title: "Tab", items: InspectorTab.allCases.map { .option($0.title, tag: $0.rawValue) },
+                                  selection: chosen.rawValue,
+                                  help: "Which tab’s sections to arrange.") {
+                            chosen = InspectorTab(rawValue: $0) ?? .exposure
+                        }
+                        let blocks = InspectorOrder.blocks(blockOrder, in: chosen)
+                        ForEach(Array(blocks.enumerated()), id: \.element) { index, block in
+                            OrderRow(title: block.title, symbol: nil,
+                                     canMoveUp: index > 0, canMoveDown: index < blocks.count - 1,
+                                     up: { moveBlocks(blocks, index, -1) }, down: { moveBlocks(blocks, index, 1) })
+                        }
+                        HintText("Sections scroll in this order inside \(chosen.title), which has \(blocks.count).")
+                        ButtonRow {
+                            EmptyView()
+                        } button: {
+                            Button("Reset Order") {
+                                tabOrder = ""
+                                blockOrder = ""
+                            }
+                            .buttonStyle(OutlinedButtonStyle())
+                            .inkDisabled(tabOrder.isEmpty && blockOrder.isEmpty)
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.automatic)
+        }
+        .frame(width: 380, height: 520)
+        .background(Theme.panel)
+        .environment(\.colorScheme, Theme.colorScheme)
+    }
+
+    private func move(_ order: [InspectorTab], _ index: Int, _ offset: Int) {
+        var moved = order
+        let target = index + offset
+        guard moved.indices.contains(target) else { return }
+        moved.swapAt(index, target)
+        tabOrder = moved.map(\.rawValue).joined(separator: ",")
+    }
+
+    private func moveBlocks(_ order: [InspectorBlock], _ index: Int, _ offset: Int) {
+        var moved = order
+        let target = index + offset
+        guard moved.indices.contains(target) else { return }
+        moved.swapAt(index, target)
+        blockOrder = InspectorOrder.storing(blocks: moved, for: chosen, in: blockOrder)
+    }
+}
+
+/// One item in the layout lists: its name and a step up or down.
+private struct OrderRow: View {
+    let title: String
+    var symbol: String?
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let up: () -> Void
+    let down: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(Theme.dim).frame(width: 16)
+            }
+            RowLabel(title: title)
+            Spacer(minLength: 8)
+            Button(action: up) { Image(systemName: "chevron.up") }
+                .buttonStyle(.borderless)
+                .disabled(!canMoveUp)
+                .accessibilityLabel("Move \(title) up")
+                .help("Move \(title) up one place")
+            Button(action: down) { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless)
+                .disabled(!canMoveDown)
+                .accessibilityLabel("Move \(title) down")
+                .help("Move \(title) down one place")
+        }
+        .padding(.horizontal, Theme.Size.gutter)
+        .frame(minHeight: Theme.Size.row)
+        .controlSize(.small)
     }
 }
 

@@ -106,6 +106,8 @@ struct PrintLabel: View {
 private enum RenderLook: String, CaseIterable, Identifiable {
     case original = "off"
     case agx
+    case blenderAgx = "blender_agx_base"
+    case pbrNeutral = "khronos_pbr_neutral"
     case hncs = "hasselblad_hncs"
     case hncsSmooth = "hasselblad_hncs_smooth"
 
@@ -117,6 +119,8 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         switch self {
         case .original: "Original Tone"
         case .agx: "AgX · Negs Fit"
+        case .blenderAgx: "AgX · Blender Base"
+        case .pbrNeutral: "Khronos PBR Neutral"
         case .hncs: "HNCS · Reference"
         case .hncsSmooth: "HNCS · Smooth"
         }
@@ -126,6 +130,8 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         switch self {
         case .original: "Original Tone Mapper"
         case .agx: "AgX · Negs Fit · Rec.2020 Base"
+        case .blenderAgx: "AgX · Blender Base · OCIO 4.5"
+        case .pbrNeutral: "Khronos PBR Neutral · OCIO 4.5"
         case .hncs: "HNCS Lightness Look · Reference (CLAHE)"
         case .hncsSmooth: "HNCS Lightness Look · Smooth (no local contrast)"
         }

@@ -87,6 +87,7 @@ pub fn preview_pipeline_cache_key(
         "input_color_space": params.io.input_color_space,
         "input_cctf_decoding": params.io.input_cctf_decoding,
         "render_look": params.io.render_look,
+        "blender_agx_look": params.io.blender_agx_look,
         "input_scene_referred": params.io.input_scene_referred,
         "input_gamut": params.io.input_gamut_compress,
         "camera_color_filter": params.camera.color_filter,

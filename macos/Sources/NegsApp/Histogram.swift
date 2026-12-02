@@ -850,6 +850,8 @@ struct ScopePanelView: View {
     var neutralCandidatesEnabled = false
     var setNeutralCandidatesEnabled: (Bool) -> Void = { _ in }
     @AppStorage("scopeMode") private var mode = ScopeMode.histogram
+    /// Vectorscope trace gain, so low-saturation detail is readable near neutral.
+    @AppStorage("vectorscopeGain") private var vectorGain = 1.0
     /// Dragged with the handle below the scope; remembered.
     @AppStorage("scopeHeight.compactInspector") private var height = ScopePanelView.defaultHeight
     /// The height while the handle is dragged, saved to `height` when it's let go.
@@ -881,7 +883,7 @@ struct ScopePanelView: View {
                     switch mode {
                     case .histogram: HistogramView(histogram: histogram)
                     case .waveform: WaveformView(waveform: waveform)
-                    case .vectorscope: VectorscopeView(vectorscope: vectorscope, skinOnly: false)
+                    case .vectorscope: VectorscopeView(vectorscope: vectorscope, skinOnly: false, gain: vectorGain)
                     case .skin: VectorscopeView(vectorscope: vectorscope, skinOnly: true, skinAnalysis: skinAnalysis)
                     case .picker: ColorPickerScopeView(sample: colorSample)
                     }
@@ -976,6 +978,19 @@ struct ScopePanelView: View {
             .accessibilityLabel("Highlight neutrals")
             .help("Highlight pixels whose RGB channels are each within 2% and whose mean brightness exceeds 10%.")
             Spacer()
+            if mode == .vectorscope {
+                ForEach([1.0, 2.0, 4.0], id: \.self) { value in
+                    Button {
+                        vectorGain = value
+                    } label: {
+                        Text("\(Int(value))×")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(vectorGain == value ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Vectorscope gain: magnify low-saturation detail around neutral.")
+                }
+            }
             Text(mode.signalLabel)
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .tracking(0.5)
@@ -1176,109 +1191,51 @@ private struct VectorscopeView: View {
     let vectorscope: Vectorscope?
     let skinOnly: Bool
     var skinAnalysis: SkinAnalysis?
+    var gain: Double = 1
+    @State private var hover: VectorHover?
+
+    /// Rec.709 chroma targets for the 75% color bars, computed from the same
+    /// matrix the bins use instead of hand-placed angles.
+    private static let targets: [(label: String, cb: Double, cr: Double)] = {
+        func chroma(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double) {
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return ((b - luma) / 1.8556, (r - luma) / 1.5748)
+        }
+        let bars: [(String, Double, Double, Double)] = [
+            ("R", 0.75, 0, 0), ("Y", 0.75, 0.75, 0), ("G", 0, 0.75, 0),
+            ("C", 0, 0.75, 0.75), ("B", 0, 0, 0.75), ("M", 0.75, 0, 0.75),
+        ]
+        return bars.map { label, r, g, b in
+            let (cb, cr) = chroma(r, g, b)
+            return (label, cb, cr)
+        }
+    }()
 
     var body: some View {
         VStack(spacing: StudioStyle.Space.compact) {
-            Canvas { context, size in
-                let side = min(size.width, size.height)
-                let origin = CGPoint(x: (size.width - side) / 2, y: (size.height - side) / 2)
+            GeometryReader { geometry in
+                let side = min(geometry.size.width, geometry.size.height)
+                let origin = CGPoint(x: (geometry.size.width - side) / 2,
+                                     y: (geometry.size.height - side) / 2)
                 let center = CGPoint(x: origin.x + side / 2, y: origin.y + side / 2)
-                // Use more of the scope well so the actual signal is easy to
-                // read at the compact inspector size.
                 let radius = side * 0.435
-                let plot = CGRect(x: center.x - radius, y: center.y - radius,
-                                  width: radius * 2, height: radius * 2)
-                context.fill(Path(ellipseIn: plot), with: .color(StudioStyle.plot))
-
-                let targets: [(String, Double, Double)] = [
-                    ("R", 103, 0), ("Y", 167, 1.0 / 6), ("G", 241, 2.0 / 6),
-                    ("C", 283, 3.0 / 6), ("B", 347, 4.0 / 6), ("M", 61, 5.0 / 6),
-                ]
-                for fraction in [0.25, 0.5, 0.75, 1.0] {
-                    let rect = CGRect(x: center.x - radius * fraction, y: center.y - radius * fraction,
-                                      width: radius * fraction * 2, height: radius * fraction * 2)
-                    let opacity = fraction == 1 ? 0.48 : fraction == 0.75 ? 0.34 : 0.14
-                    context.stroke(Path(ellipseIn: rect), with: .color(.primary.opacity(opacity)),
-                                   lineWidth: fraction == 1 ? 0.9 : 0.65)
+                Canvas { context, _ in
+                    draw(scope: context, side: side, center: center, radius: radius)
                 }
-                var ticks = Path()
-                for index in 0 ..< 72 {
-                    let angle = Double(index) * .pi / 36
-                    let major = index % 6 == 0
-                    let inner = radius - (major ? 7.0 : 3.5)
-                    ticks.move(to: CGPoint(x: center.x + cos(angle) * inner,
-                                           y: center.y - sin(angle) * inner))
-                    ticks.addLine(to: CGPoint(x: center.x + cos(angle) * radius,
-                                              y: center.y - sin(angle) * radius))
-                }
-                context.stroke(ticks, with: .color(Color(red: 0.58, green: 0.46, blue: 0.12).opacity(0.8)), lineWidth: 0.65)
-                var cross = Path()
-                cross.move(to: CGPoint(x: center.x - radius, y: center.y)); cross.addLine(to: CGPoint(x: center.x + radius, y: center.y))
-                cross.move(to: CGPoint(x: center.x, y: center.y - radius)); cross.addLine(to: CGPoint(x: center.x, y: center.y + radius))
-                context.stroke(cross, with: .color(.primary.opacity(0.28)), lineWidth: 0.8)
-
-                for (label, degrees, _) in targets {
-                    let angle = degrees * .pi / 180
-                    let tint = Color(red: 0.62, green: 0.49, blue: 0.15)
-                    var spoke = Path()
-                    spoke.move(to: center)
-                    spoke.addLine(to: CGPoint(x: center.x + cos(angle) * radius,
-                                              y: center.y - sin(angle) * radius))
-                    context.stroke(spoke, with: .color(tint.opacity(0.08)), lineWidth: 0.55)
-
-                    // The small outlined squares mark the broadcast 75% hue targets.
-                    let targetCenter = CGPoint(x: center.x + cos(angle) * radius * 0.75,
-                                               y: center.y - sin(angle) * radius * 0.75)
-                    let targetSize = max(7, side * 0.035)
-                    let targetRect = CGRect(x: targetCenter.x - targetSize / 2,
-                                            y: targetCenter.y - targetSize / 2,
-                                            width: targetSize, height: targetSize)
-                    context.stroke(Path(roundedRect: targetRect, cornerRadius: 1.5),
-                                   with: .color(tint.opacity(0.84)), lineWidth: 0.8)
-                    let labelCenter = CGPoint(x: center.x + cos(angle) * radius * 1.13,
-                                              y: center.y - sin(angle) * radius * 1.13)
-                    context.draw(Text(label).font(.system(size: 8, weight: .bold, design: .monospaced))
-                        .foregroundColor(tint.opacity(0.95)), at: labelCenter)
-                }
-
-                guard let vectorscope else { return }
-                let counts = skinOnly ? vectorscope.skinBins : vectorscope.bins
-                guard counts.count == vectorscope.size * vectorscope.size,
-                      (skinOnly ? vectorscope.skinSampleCount : vectorscope.sampleCount) > 0
-                else {
-                    context.draw(Text("No chroma samples")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.secondary), at: center)
-                    return
-                }
-                let occupied = counts.filter { $0 > 0 }.sorted()
-                let reference = Double(occupied.isEmpty ? 1 : occupied[min(occupied.count - 1, Int(Double(occupied.count - 1) * 0.98))])
-                for y in 0 ..< vectorscope.size {
-                    for x in 0 ..< vectorscope.size {
-                        let count = counts[y * vectorscope.size + x]
-                        guard count > 0 else { continue }
-                        let nx = Double(x) / Double(vectorscope.size - 1) * 2 - 1
-                        let ny = Double(y) / Double(vectorscope.size - 1) * 2 - 1
-                        guard nx * nx + ny * ny <= 1.05 else { continue }
-                        let point = CGPoint(x: center.x + nx * radius, y: center.y + ny * radius)
-                        // Fine, softly weighted points preserve sparse chroma
-                        // detail without filling the whole gamut cloud into a
-                        // hard-edged, opaque blob.
-                        let dot = max(1.35, side / CGFloat(vectorscope.size) * 0.92)
-                        let rect = CGRect(x: point.x - dot / 2, y: point.y - dot / 2, width: dot, height: dot)
-                        let density = min(1, Double(count) / reference)
-                        let strength = min(0.92, 0.10 + pow(density, 0.55) * 0.78)
-                        let tint = skinOnly ? Color(red: 1.0, green: 0.84, blue: 0.28) : .white
-                        context.fill(Path(ellipseIn: rect), with: .color(tint.opacity(strength)))
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point):
+                        let nx = Double((point.x - center.x) / radius)
+                        let ny = Double((point.y - center.y) / radius)
+                        guard nx * nx + ny * ny <= 1.25 else {
+                            hover = nil
+                            return
+                        }
+                        hover = VectorHover(point: point,
+                                            cb: nx / (2 * gain), cr: -ny / (2 * gain))
+                    case .ended:
+                        hover = nil
                     }
-                }
-                if skinOnly {
-                    let angle = 123 * Double.pi / 180
-                    var reference = Path()
-                    reference.move(to: center)
-                    reference.addLine(to: CGPoint(x: center.x + cos(angle) * radius, y: center.y - sin(angle) * radius))
-                    context.stroke(reference, with: .color(StudioStyle.warning.opacity(0.95)),
-                                   style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                 }
             }
             if skinOnly, let skinAnalysis {
@@ -1292,6 +1249,22 @@ private struct VectorscopeView: View {
                 .padding(.horizontal, 8)
                 Text("Face-box chroma estimate against the skin-tone reference line")
                     .font(.system(size: 9)).foregroundStyle(.tertiary).padding(.horizontal, 8)
+            } else {
+                HStack(spacing: 8) {
+                    if let hover {
+                        Text(String(format: "Cb %+.03f", hover.cb))
+                        Text(String(format: "Cr %+.03f", hover.cr))
+                        Text(String(format: "%3.0f°", hover.angle))
+                        Text(String(format: "%.0f%%", min(100, hover.saturation)))
+                    } else {
+                        Text("Hover the trace to read Cb / Cr")
+                    }
+                    Spacer()
+                    Text(gain > 1 ? String(format: "GAIN %.0f×", gain) : "GAIN 1×")
+                }
+                .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .lineLimit(1).minimumScaleFactor(0.75)
             }
         }
         .padding(StudioStyle.Space.compact)
@@ -1302,6 +1275,151 @@ private struct VectorscopeView: View {
         }
         .accessibilityElement().accessibilityLabel(skinOnly ? "Skin tone vectorscope" : "Vectorscope")
         .accessibilityValue(skinOnly ? skinAnalysis?
-            .status ?? "No developed photograph" : "Chroma distribution of the developed photograph")
+            .status ?? "No developed photograph" : "Chroma distribution of the developed photograph, \(Int(gain)) times gain")
+    }
+
+    private func draw(scope context: GraphicsContext, side: CGFloat,
+                      center: CGPoint, radius: CGFloat) {
+        let plot = CGRect(x: center.x - radius, y: center.y - radius,
+                          width: radius * 2, height: radius * 2)
+        context.fill(Path(ellipseIn: plot), with: .color(StudioStyle.plot))
+
+        for fraction in [0.25, 0.5, 0.75, 1.0] {
+            let rect = CGRect(x: center.x - radius * fraction, y: center.y - radius * fraction,
+                              width: radius * fraction * 2, height: radius * fraction * 2)
+            let opacity = fraction == 1 ? 0.48 : fraction == 0.75 ? 0.30 : 0.14
+            context.stroke(Path(ellipseIn: rect), with: .color(.primary.opacity(opacity)),
+                           lineWidth: fraction == 1 ? 0.9 : 0.65)
+        }
+        var ticks = Path()
+        for index in 0 ..< 72 {
+            let angle = Double(index) * .pi / 36
+            let major = index % 6 == 0
+            let inner = radius - (major ? 7.0 : 3.5)
+            ticks.move(to: CGPoint(x: center.x + cos(angle) * inner, y: center.y - sin(angle) * inner))
+            ticks.addLine(to: CGPoint(x: center.x + cos(angle) * radius, y: center.y - sin(angle) * radius))
+        }
+        context.stroke(ticks, with: .color(Color(red: 0.58, green: 0.46, blue: 0.12).opacity(0.8)), lineWidth: 0.65)
+        var cross = Path()
+        cross.move(to: CGPoint(x: center.x - radius, y: center.y))
+        cross.addLine(to: CGPoint(x: center.x + radius, y: center.y))
+        cross.move(to: CGPoint(x: center.x, y: center.y - radius))
+        cross.addLine(to: CGPoint(x: center.x, y: center.y + radius))
+        context.stroke(cross, with: .color(.primary.opacity(0.28)), lineWidth: 0.8)
+
+        let tint = Color(red: 0.62, green: 0.49, blue: 0.15)
+        let labelStyle = Text("Cb").font(.system(size: 7, weight: .bold, design: .monospaced))
+        context.draw(labelStyle.foregroundColor(.primary.opacity(0.45)),
+                     at: CGPoint(x: center.x + radius - 9, y: center.y + 8))
+        context.draw(Text("Cr").font(.system(size: 7, weight: .bold, design: .monospaced))
+            .foregroundColor(.primary.opacity(0.45)),
+            at: CGPoint(x: center.x + 10, y: center.y - radius + 8))
+
+        for target in Self.targets {
+            let nx = 2 * target.cb
+            let ny = -2 * target.cr
+            let angle = atan2(ny, nx)
+            var spoke = Path()
+            spoke.move(to: center)
+            spoke.addLine(to: CGPoint(x: center.x + cos(angle) * radius,
+                                      y: center.y + sin(angle) * radius))
+            context.stroke(spoke, with: .color(tint.opacity(0.07)), lineWidth: 0.55)
+
+            // 75% bar boxes sit where the 75% chroma vector lands, not at a
+            // decorative radius; 100% targets are ticks on the outer ring.
+            let targetCenter = CGPoint(x: center.x + nx * radius, y: center.y + ny * radius)
+            let targetSize = max(7, side * 0.035)
+            let targetRect = CGRect(x: targetCenter.x - targetSize / 2,
+                                    y: targetCenter.y - targetSize / 2,
+                                    width: targetSize, height: targetSize)
+            context.stroke(Path(roundedRect: targetRect, cornerRadius: 1.5),
+                           with: .color(tint.opacity(0.84)), lineWidth: 0.8)
+            var outer = Path()
+            let inner = radius - 4, outside = radius + 3
+            outer.move(to: CGPoint(x: center.x + nx / 0.77 * inner, y: center.y + ny / 0.77 * inner))
+            outer.addLine(to: CGPoint(x: center.x + nx / 0.77 * outside, y: center.y + ny / 0.77 * outside))
+            context.stroke(outer, with: .color(tint.opacity(0.7)), lineWidth: 1.1)
+            let labelCenter = CGPoint(x: center.x + nx / 0.77 * radius * 1.12,
+                                      y: center.y + ny / 0.77 * radius * 1.12)
+            context.draw(Text(target.label).font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundColor(tint.opacity(0.95)), at: labelCenter)
+        }
+
+        // The skin-tone reference line is useful even outside skin mode.
+        let skinAngle = 123 * Double.pi / 180
+        var skinLine = Path()
+        skinLine.move(to: center)
+        skinLine.addLine(to: CGPoint(x: center.x + cos(skinAngle) * radius,
+                                     y: center.y + sin(skinAngle) * radius))
+        context.stroke(skinLine, with: .color(StudioStyle.warning.opacity(skinOnly ? 0.95 : 0.35)),
+                       style: StrokeStyle(lineWidth: skinOnly ? 1.2 : 0.8, dash: [4, 3]))
+
+        guard let vectorscope else { return }
+        let counts = skinOnly ? vectorscope.skinBins : vectorscope.bins
+        guard counts.count == vectorscope.size * vectorscope.size,
+              (skinOnly ? vectorscope.skinSampleCount : vectorscope.sampleCount) > 0
+        else {
+            context.draw(Text("No chroma samples")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(.secondary), at: center)
+            return
+        }
+        let peak = Double(counts.max() ?? 1)
+        let peakLog = log1p(peak)
+        for y in 0 ..< vectorscope.size {
+            for x in 0 ..< vectorscope.size {
+                let count = counts[y * vectorscope.size + x]
+                guard count > 0 else { continue }
+                let nx = Double(x) / Double(vectorscope.size - 1) * 2 - 1
+                let ny = Double(y) / Double(vectorscope.size - 1) * 2 - 1
+                let rawRadius = (nx * nx + ny * ny).squareRoot()
+                guard rawRadius <= 1.05 else { continue }
+                let point = CGPoint(x: center.x + nx * gain * radius,
+                                    y: center.y + ny * gain * radius)
+                guard abs(point.x - center.x) <= radius, abs(point.y - center.y) <= radius else { continue }
+                // Log density keeps sparse chroma visible without turning a
+                // dense frame into an opaque disc.
+                let density = peakLog > 0 ? log1p(Double(count)) / peakLog : 0
+                let dot = max(1.2, side / CGFloat(vectorscope.size) * 0.95) * (0.8 + 0.45 * density)
+                let rect = CGRect(x: point.x - dot / 2, y: point.y - dot / 2, width: dot, height: dot)
+                let strength = min(0.95, 0.12 + pow(density, 0.65) * 0.83)
+                let color = skinOnly ? Color(red: 1.0, green: 0.84, blue: 0.28) : hueColor(nx: nx, ny: ny)
+                context.fill(Path(ellipseIn: rect), with: .color(color.opacity(strength)))
+            }
+        }
+
+        if let hover {
+            var cursor = Path()
+            cursor.move(to: CGPoint(x: hover.point.x - 5, y: hover.point.y))
+            cursor.addLine(to: CGPoint(x: hover.point.x + 5, y: hover.point.y))
+            cursor.move(to: CGPoint(x: hover.point.x, y: hover.point.y - 5))
+            cursor.addLine(to: CGPoint(x: hover.point.x, y: hover.point.y + 5))
+            context.stroke(cursor, with: .color(.white.opacity(0.85)), lineWidth: 0.9)
+        }
+    }
+
+    /// Hue from the chroma angle, desaturated toward neutral so the centre
+    /// stays white and the trace reads like a colour wheel. The vectorscope's
+    /// red target is at about 103°, so shift the angle onto the colour wheel's
+    /// red axis before turning it into an HSB hue.
+    private func hueColor(nx: Double, ny: Double) -> Color {
+        let angle = atan2(-ny, nx) - 103 * .pi / 180
+        let hue = (angle / (2 * .pi) + 1).truncatingRemainder(dividingBy: 1)
+        let radius = min(1, (nx * nx + ny * ny).squareRoot())
+        return Color(hue: hue, saturation: min(1, radius * 1.25), brightness: 1)
+    }
+}
+
+private struct VectorHover {
+    let point: CGPoint
+    let cb: Double
+    let cr: Double
+
+    var angle: Double {
+        atan2(cr, cb) * 180 / .pi
+    }
+
+    var saturation: Double {
+        min(1.0, (cb * cb + cr * cr).squareRoot() / 0.5) * 100
     }
 }
