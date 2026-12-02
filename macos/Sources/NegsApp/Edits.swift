@@ -25,6 +25,9 @@ enum EditGroup: String, CaseIterable, Codable, Sendable {
         "scan_film": .filmAndPaper,
         "raw_white_balance": .prep,
         "output_gamut_compress": .lab, "input_gamut_compress": .lab,
+        // The output transform is a look, not how the file was read: it
+        // belongs with Lab, as the HNCS settings beside it do.
+        "render_look": .lab, "blender_agx_look": .lab,
         "photo_long_side_px": .output, "upscale_factor": .output, "output_color_space": .output, "output_cctf_encoding": .output,
         "rotate_cw": .cropAndRotation, "flip": .cropAndRotation, "crop": .cropAndRotation, "crop_center": .cropAndRotation,
         "crop_size": .cropAndRotation,

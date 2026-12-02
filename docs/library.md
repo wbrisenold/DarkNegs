@@ -79,8 +79,10 @@ match depends on changed.
 These are in the Photo menu and in the context menu of the film strip and the
 grid. ⌘C and ⌘V are Edit › Copy and Paste: in a text field they copy and paste
 text, as everywhere. A plain Copy Edits takes the film and paper, Prep, Lab,
-the border, Image Size and output colour; not the crop and rotation, nor lens
-correction and input interpretation, which belong to each file. Match camera brightness is
+the border, Image Size and output colour; the output transform and AgX look
+are part of Lab, as they change the look rather than how the file is read. It
+does not take the crop and rotation, nor lens correction and input
+interpretation, which belong to each file. Match camera brightness is
 solved again for each photograph it's pasted onto, when that photograph opens.
 Edits copied from an unedited photograph are none: pasted onto an unedited
 photograph they leave it unedited, and onto an edited one they take away its
