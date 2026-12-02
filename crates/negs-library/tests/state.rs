@@ -192,25 +192,25 @@ fn violations(library: &Library, tables: &Tables, folder: &Path, left: &HashMap<
             }
         }
     }
-    if let (Some(open), Some(state)) = (library.open_item(), library.state()) {
-        if open.photo.exists() {
-            match saved_edits(library, tables, open) {
-                Ok(Some(saved)) if saved != state.user_edits() => {
-                    found.push(format!("ShownIsSaved: {} shows edits its sidecar doesn't have: {}", library.name(open), difference(&state.user_edits(), &saved)))
-                }
-                Err(e) => found.push(format!("ShownIsSaved: {e}")),
-                _ => {}
+    if let (Some(open), Some(state)) = (library.open_item(), library.state())
+        && open.photo.exists()
+    {
+        match saved_edits(library, tables, open) {
+            Ok(Some(saved)) if saved != state.user_edits() => {
+                found.push(format!("ShownIsSaved: {} shows edits its sidecar doesn't have: {}", library.name(open), difference(&state.user_edits(), &saved)))
             }
+            Err(e) => found.push(format!("ShownIsSaved: {e}")),
+            _ => {}
         }
     }
     for (item, edits) in left {
         if Some(item) == library.open_item() || !item.photo.exists() {
             continue;
         }
-        if let Ok(Some(saved)) = saved_edits(library, tables, item) {
-            if saved != *edits {
-                found.push(format!("LeftIsSaved: {} was left showing edits its sidecar doesn't have: {}", library.name(item), difference(edits, &saved)));
-            }
+        if let Ok(Some(saved)) = saved_edits(library, tables, item)
+            && saved != *edits
+        {
+            found.push(format!("LeftIsSaved: {} was left showing edits its sidecar doesn't have: {}", library.name(item), difference(edits, &saved)));
         }
     }
     found
@@ -506,13 +506,13 @@ fn relaunch(library: &mut Library, folder: &Path, bin: &Path, seed: u64, film: &
     if now != before {
         return Err(now.difference(&before));
     }
-    if let (Some(item), Some(shown)) = (open, shown) {
-        if item.photo.exists() {
-            again.open(&item);
-            let reopened = again.state().unwrap().user_edits();
-            if reopened != shown {
-                return Err(format!("{} opens with {}", again.name(&item), difference(&reopened, &shown)));
-            }
+    if let (Some(item), Some(shown)) = (open, shown)
+        && item.photo.exists()
+    {
+        again.open(&item);
+        let reopened = again.state().unwrap().user_edits();
+        if reopened != shown {
+            return Err(format!("{} opens with {}", again.name(&item), difference(&reopened, &shown)));
         }
     }
     *library = again;

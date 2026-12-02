@@ -319,10 +319,10 @@ impl Patch {
         let index = index.expect("a variant");
         top.insert("app".into(), Json::string(&self.app));
         let mut fields = variants[index].as_object().cloned().unwrap_or_default();
-        if let Some(expected) = &self.only_if_edits {
-            if fields.get("edits") != expected.as_ref() {
-                return Ok(raw.cloned());
-            }
+        if let Some(expected) = &self.only_if_edits
+            && fields.get("edits") != expected.as_ref()
+        {
+            return Ok(raw.cloned());
         }
         if let Some(edits) = &self.edits {
             let previous = fields.get("edits").and_then(Json::as_object).cloned().unwrap_or_default();

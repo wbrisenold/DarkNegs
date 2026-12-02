@@ -621,10 +621,10 @@ impl Library {
                 self.reload(&file.path);
             }
         }
-        if let Some(open) = &self.open {
-            if changed.contains(&open.item.photo) {
-                outcome = self.sidecar_changed_on_disk(interacting);
-            }
+        if let Some(open) = &self.open
+            && changed.contains(&open.item.photo)
+        {
+            outcome = self.sidecar_changed_on_disk(interacting);
         }
         (changed, outcome)
     }
@@ -704,10 +704,10 @@ impl Library {
     /// Saves the open photograph and closes it, as at quit.
     pub fn close(&mut self) -> Result<(), String> {
         let saved = self.save();
-        if let Some(open) = self.open.take() {
-            if open.written.is_some() {
-                self.previous = Some(open.state.user_edits());
-            }
+        if let Some(open) = self.open.take()
+            && open.written.is_some()
+        {
+            self.previous = Some(open.state.user_edits());
         }
         saved
     }
@@ -770,15 +770,15 @@ impl Library {
     fn stored_edits(&self, state: &EditState, open: &Open) -> Option<Json> {
         let table = self.tables.get(open.defaults_version).ok()?;
         let mut saved = state.clone();
-        if let Some((name, shown)) = &open.missing_film {
-            if saved.film == *shown {
-                saved.film = name.clone();
-            }
+        if let Some((name, shown)) = &open.missing_film
+            && saved.film == *shown
+        {
+            saved.film = name.clone();
         }
-        if let Some((name, shown)) = &open.missing_paper {
-            if saved.paper == *shown {
-                saved.paper = name.clone();
-            }
+        if let Some((name, shown)) = &open.missing_paper
+            && saved.paper == *shown
+        {
+            saved.paper = name.clone();
         }
         let solved = state.brightness_match.as_ref().is_some_and(|m| m.ev.is_some() && m.solved);
         Some(encode_edits(&saved, solved, &table))
@@ -947,10 +947,10 @@ impl Library {
     /// photograph's sidecar isn't written again, and the folder's problem
     /// is said once (`sidecarFailed`).
     fn failed_write(&mut self, photo: &Path, reason: String, outcome: &mut Outcome) {
-        if let Some(open) = &mut self.open {
-            if open.item.photo == photo {
-                open.blocked = Some(reason.clone());
-            }
+        if let Some(open) = &mut self.open
+            && open.item.photo == photo
+        {
+            open.blocked = Some(reason.clone());
         }
         self.reload(photo);
         let folder = photo.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -1600,11 +1600,11 @@ impl Library {
         let mut recorder = Recorder::default();
         for change in changes {
             let current = sidecar::read_bytes(&change.photo).ok().flatten();
-            if let Some(bytes) = &current {
-                if current != change.after && Sidecar::from_bytes(bytes).is_err() {
-                    outcome.error.get_or_insert(format!("The .negs file of {} changed and is left as it is.", file_name(&change.photo)));
-                    continue;
-                }
+            if let Some(bytes) = &current
+                && current != change.after && Sidecar::from_bytes(bytes).is_err()
+            {
+                outcome.error.get_or_insert(format!("The .negs file of {} changed and is left as it is.", file_name(&change.photo)));
+                continue;
             }
             recorder.touch(&change.photo);
             if let Err(e) = sidecar::write_bytes(&change.photo, change.before.as_deref()) {
@@ -1612,18 +1612,18 @@ impl Library {
             }
             self.reload(&change.photo);
         }
-        if let Some(open) = self.open.clone() {
-            if recorder.photos().contains(&open.item.photo) {
-                let duplicate_gone = open.item.variant.as_ref().is_some_and(|id| !self.duplicates(&open.item.photo).contains(id));
-                if duplicate_gone {
-                    self.open = None;
-                    outcome.open_gone = true;
-                    outcome.open = Some(Item::photo(&open.item.photo));
-                } else {
-                    let restore = self.restore(&open.item.photo, open.item.variant.as_deref());
-                    self.adopt(&open.item, restore, &open.state);
-                    outcome.open_changed = true;
-                }
+        if let Some(open) = self.open.clone()
+            && recorder.photos().contains(&open.item.photo)
+        {
+            let duplicate_gone = open.item.variant.as_ref().is_some_and(|id| !self.duplicates(&open.item.photo).contains(id));
+            if duplicate_gone {
+                self.open = None;
+                outcome.open_gone = true;
+                outcome.open = Some(Item::photo(&open.item.photo));
+            } else {
+                let restore = self.restore(&open.item.photo, open.item.variant.as_deref());
+                self.adopt(&open.item, restore, &open.state);
+                outcome.open_changed = true;
             }
         }
         recorder.finish()

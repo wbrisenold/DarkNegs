@@ -737,7 +737,7 @@ mod tests {
             (0.30000000000000004, "0.30000000000000004"),
             (12345678.9, "12345678.9"),
             // Halfway between two shortest forms: Swift takes the even one.
-            (1072269968822823.25, "1072269968822823.2"),
+            (1_072_269_968_822_823.3, "1072269968822823.2"),
         ];
         for (value, text) in cases {
             assert_eq!(json_number(value), text, "{value:e}");

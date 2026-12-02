@@ -129,10 +129,10 @@ fn embed_jpeg(data: &[u8], rating: i32) -> Option<Vec<u8>> {
             return None;
         }
         let range = at..at + 2 + length;
-        if marker == 0xE0 || (marker == 0xE1 && !data[at + 4..range.end].starts_with(JPEG_XMP)) {
-            if insert == range.start {
-                insert = range.end;
-            }
+        if (marker == 0xE0 || (marker == 0xE1 && !data[at + 4..range.end].starts_with(JPEG_XMP)))
+            && insert == range.start
+        {
+            insert = range.end;
         }
         segments.push(range);
         at += 2 + length;

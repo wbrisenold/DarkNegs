@@ -268,7 +268,7 @@ mod tests {
         let plan = DeletePlan::new(&[a.clone(), a2.clone(), a3.clone(), b2.clone(), a.clone()], ids, jpeg);
         assert_eq!(plan.items, [a.clone(), b2.clone()], "a duplicate of a photograph that goes goes with it");
         assert_eq!(plan.files, [PathBuf::from("/p/a.CR3")], "with all its duplicates, the file goes");
-        assert_eq!(plan.duplicates, [b2.clone()]);
+        assert_eq!(plan.duplicates, std::slice::from_ref(&b2));
         assert_eq!(plan.following, 2);
         assert!(plan.renamed.is_empty());
         assert_eq!(plan.action_name("Recycle Bin"), "Move to Recycle Bin");
@@ -285,9 +285,9 @@ mod tests {
         assert_eq!(q.button, "Delete");
 
         // A photograph whose duplicates stay leaves its sidecar; the first left takes its place.
-        let kept = DeletePlan::new(&[a.clone()], ids, jpeg);
+        let kept = DeletePlan::new(std::slice::from_ref(&a), ids, jpeg);
         assert!(kept.files.is_empty() && kept.companions.is_empty());
-        assert_eq!(kept.duplicates, [a.clone()]);
+        assert_eq!(kept.duplicates, std::slice::from_ref(&a));
         assert_eq!(kept.renamed, [(a2.clone(), a.clone())]);
         assert_eq!(kept.after(&a2), a);
         assert_eq!(kept.after(&a3), a3);
@@ -299,7 +299,7 @@ mod tests {
             "Its rating and edits are removed from its .negs file; the file stays, and its duplicate “a.CR3 (d1)” takes its place. You can put it back with Undo."
         );
         assert_eq!(q.button, "Remove");
-        assert!(!DeletePlan::new(&[a.clone()], ids, jpeg).question(name, true, "Trash").message.contains("permanently"));
+        assert!(!DeletePlan::new(std::slice::from_ref(&a), ids, jpeg).question(name, true, "Trash").message.contains("permanently"));
         let some = DeletePlan::new(&[a.clone(), a2.clone()], ids, jpeg);
         assert_eq!(some.renamed, [(a3.clone(), a.clone())]);
         assert_eq!(some.question(name, false, "Trash").message, "Remove 1 photograph and 1 duplicate?");
@@ -312,7 +312,7 @@ mod tests {
         let q = one.question(name, true, "Trash");
         assert_eq!(q.message, "Delete “c.jpg” permanently?");
         assert_eq!(q.information, "This volume has no Trash, so the photograph’s file and its Negs rating and edits are deleted at once. This can’t be undone.");
-        let copies = DeletePlan::new(&[b2.clone()], ids, jpeg);
+        let copies = DeletePlan::new(std::slice::from_ref(&b2), ids, jpeg);
         assert_eq!(copies.action_name("Trash"), "Remove Duplicate");
         let q = copies.question(name, false, "Trash");
         assert_eq!(q.message, "Remove the duplicate “b.CR3 (d2)”?");
