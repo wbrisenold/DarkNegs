@@ -1,8 +1,24 @@
 import AppKit
 
-/// Finds a long, near-horizontal or near-vertical edge and returns the
-/// clockwise correction in degrees. Images are expected to be reduced first.
+/// Finds the long, near-horizontal or near-vertical direction the photograph
+/// is turned from, and returns the clockwise correction in degrees.
+/// Images are expected to be reduced first.
+///
+/// Each candidate angle projects the near-axis edge energy onto the axis
+/// across lines at that angle. The edges of one line stack into one bin, so a
+/// photograph with straight structure shows a sharp spike there and its angle
+/// is the sharpest one. Counting accumulated edge energy, rather than one vote
+/// per edge direction, keeps stair-stepped and anti-aliased edges voting for
+/// the whole line instead of splitting the vote between their steps.
 enum AutoStraighten {
+    /// The correction is offered within this many degrees of level.
+    private static let limit = 15.0
+    private static let step = 0.25
+    /// How much sharper than the middle angle the best one must be, and how
+    /// many near-axis edges there must be, to believe in a proposal.
+    private static let confidence = 1.8
+    private static let leastEdges = 200
+
     static func angle(in image: CGImage) -> Double? {
         let width = image.width, height = image.height
         guard width >= 64, height >= 64 else { return nil }
@@ -19,57 +35,65 @@ enum AutoStraighten {
         }
         guard drawn else { return nil }
 
-        let thetaCount = 61
-        let thetaStep = Double.pi / 180
-        let thetaLimit = 15 * thetaStep
-        let diagonal = Int(hypot(Double(width), Double(height)))
-        let rhoCount = diagonal * 2 + 1
-        var votes = [Int](repeating: 0, count: thetaCount * rhoCount)
-        var edgeCount = 0
         func gray(_ x: Int, _ y: Int) -> Int {
-            let i = y * rowBytes + x * 4
-            return (Int(pixels[i]) * 77 + Int(pixels[i + 1]) * 150 + Int(pixels[i + 2]) * 29) >> 8
+            Int(pixels[y * rowBytes + x * 4])
         }
-        for y in 2 ..< height - 2 where y % 2 == 0 {
-            for x in 2 ..< width - 2 where x % 2 == 0 {
-                let gx = gray(x + 1, y) - gray(x - 1, y)
-                let gy = gray(x, y + 1) - gray(x, y - 1)
-                guard abs(gx) + abs(gy) >= 48 else { continue }
-                edgeCount += 1
-                var lineAngle = atan2(Double(gy), Double(gx)) + .pi / 2
-                while lineAngle > .pi / 2 {
-                    lineAngle -= .pi
-                }
-                while lineAngle < -.pi / 2 {
-                    lineAngle += .pi
-                }
-                // Treat vertical and horizontal edges as the same orientation.
-                if lineAngle > .pi / 4 {
-                    lineAngle -= .pi / 2
-                }
-                if lineAngle < -.pi / 4 {
-                    lineAngle += .pi / 2
-                }
-                guard abs(lineAngle) <= thetaLimit else { continue }
-                let center = Int(((lineAngle + thetaLimit) / thetaStep).rounded())
-                for bin in max(0, center - 2) ... min(thetaCount - 1, center + 2) {
-                    let theta = -thetaLimit + Double(bin) * thetaStep
-                    let rho = Int((Double(x) * -sin(theta) + Double(y) * cos(theta)).rounded()) + diagonal
-                    votes[bin * rhoCount + rho] += 1
-                }
+        // The near-axis edges, once: where each is, and how strongly its
+        // brightness changes across it.
+        var edges: [(x: Double, y: Double, weight: Double)] = []
+        for y in 2 ..< height - 2 {
+            for x in 2 ..< width - 2 {
+                let gx = gray(x + 2, y) - gray(x - 2, y)
+                let gy = gray(x, y + 2) - gray(x, y - 2)
+                let weight = Double(abs(gx) + abs(gy))
+                guard weight >= 40 else { continue }
+                // A line's direction, with its 90° complement folded onto it:
+                // a vertical and a horizontal edge both say how far from an
+                // axis the photograph is turned. Only near-axis edges can.
+                var direction = atan2(Double(gy), Double(gx)) + .pi / 2
+                while direction > .pi / 2 { direction -= .pi }
+                while direction < -.pi / 2 { direction += .pi }
+                if direction > .pi / 4 { direction -= .pi / 2 }
+                if direction < -.pi / 4 { direction += .pi / 2 }
+                guard abs(direction) <= 20 * .pi / 180 else { continue }
+                edges.append((Double(x), Double(y), weight))
             }
         }
-        guard edgeCount > 0 else { return nil }
-        var best = 0, bestTheta = 0
-        for theta in 0 ..< thetaCount {
-            let base = theta * rhoCount
-            for rho in 0 ..< rhoCount where votes[base + rho] > best {
-                best = votes[base + rho]
-                bestTheta = theta
+        guard edges.count >= leastEdges else { return nil }
+
+        let diagonal = Int(hypot(Double(width), Double(height)).rounded()) + 2
+        var bins = [Double](repeating: 0, count: diagonal)
+        var scores: [Double] = []
+        var bestScore = -Double.infinity, best = 0
+        var angle = -limit
+        while angle <= limit + 1e-9 {
+            for i in 0 ..< bins.count { bins[i] = 0 }
+            let s = sin(angle * .pi / 180), c = cos(angle * .pi / 180)
+            for edge in edges {
+                let bin = Int((edge.x * s + edge.y * c).rounded())
+                if bin >= 0, bin < bins.count { bins[bin] += edge.weight }
+            }
+            // The spike over the average bin: lines aligned with the axis make
+            // one bin far brighter, where misaligned ones smear across many.
+            let mean = bins.reduce(0, +) / Double(bins.count)
+            let score = mean > 0 ? (bins.max() ?? 0) / mean : 0
+            scores.append(score)
+            if score > bestScore { bestScore = score; best = scores.count - 1 }
+            angle += step
+        }
+        let sorted = scores.sorted()
+        let median = sorted[sorted.count / 2]
+        guard median > 0, bestScore >= median * confidence else { return nil }
+        // Between samples: a parabola through the peak and its neighbours.
+        var refined = -limit + Double(best) * step
+        if best > 0, best < scores.count - 1 {
+            let (before, peak, after) = (scores[best - 1], scores[best], scores[best + 1])
+            let curvature = before - 2 * peak + after
+            if curvature < 0 {
+                let offset = 0.5 * (before - after) / curvature
+                refined += max(-1, min(1, offset)) * step
             }
         }
-        guard best >= max(32, edgeCount / 30) else { return nil }
-        let selectedAngle = -15 + Double(bestTheta)
-        return -selectedAngle
+        return (refined * 10).rounded() / 10
     }
 }

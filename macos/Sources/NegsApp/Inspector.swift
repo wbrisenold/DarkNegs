@@ -1336,7 +1336,7 @@ struct AdjustmentInspector: View {
             WordButton(title: model.autoStraightenBusy ? "Finding lines…" : "Auto straighten",
                        help: "Find likely straight image structure, then open an editable crop proposal.",
                        action: model.autoStraighten)
-                .disabled(model.autoStraightenBusy || model.image == nil || model.cropping)
+                .disabled(model.autoStraightenBusy || model.image == nil || !model.previewCurrent || model.cropping)
             if let message = model.autoStraightenMessage {
                 HintText(message)
             }

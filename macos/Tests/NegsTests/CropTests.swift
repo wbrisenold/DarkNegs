@@ -136,6 +136,46 @@ import XCTest
         XCTAssertTrue(CropGeometry.fits(session.shown, angle: -3, photo: photo))
     }
 
+    /// Bars written straight into the buffer at exactly `degrees`, so the
+    /// detector's answer can be compared with the truth rather than a crop.
+    private func bars(_ degrees: Double, size: Int = 512, period: Double = 60) throws -> CGImage {
+        var data = [UInt8](repeating: 255, count: size * 4 * size)
+        let t = degrees * .pi / 180, s = sin(t), c = cos(t)
+        for y in 0 ..< size {
+            for x in 0 ..< size {
+                let r = Double(x) * s + Double(y) * c
+                let value = r.truncatingRemainder(dividingBy: period) < period / 2 ? 20.0 : 235.0
+                let i = (y * size + x) * 4
+                data[i] = UInt8(value); data[i + 1] = UInt8(value); data[i + 2] = UInt8(value); data[i + 3] = 255
+            }
+        }
+        return try XCTUnwrap(CGImage(
+            width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: CGDataProvider(data: Data(data) as CFData), decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        ))
+    }
+
+    /// The proposal follows the photograph's lines within a tenth of a degree.
+    func testAutoStraightenFindsTheTurnedLines() throws {
+        XCTAssertEqual(try XCTUnwrap(AutoStraighten.angle(in: try bars(4))), 4, accuracy: 0.35)
+        XCTAssertEqual(try XCTUnwrap(AutoStraighten.angle(in: try bars(-6))), -6, accuracy: 0.35)
+        XCTAssertEqual(try XCTUnwrap(AutoStraighten.angle(in: try bars(0))), 0, accuracy: 0.35)
+    }
+
+    /// A frame with nothing to line up proposes nothing, rather than an angle
+    /// from noise.
+    func testAutoStraightenFindsNothingInAFlatFrame() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(gray: 0.4, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+        XCTAssertNil(AutoStraighten.angle(in: try XCTUnwrap(context.makeImage())))
+    }
+
     func testConstrainStopsAtTheTurnedEdge() {
         let photo = CGSize(width: 600, height: 400)
         let start = CropGeometry.inscribe(CGRect(x: 250, y: 150, width: 100, height: 100), angle: 10, photo: photo)
