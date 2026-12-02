@@ -752,7 +752,20 @@ pub enum RenderLook {
     /// AgX Base tone mapping in the Rec.2020 working primaries.
     #[serde(rename = "agx")]
     Agx,
-    #[serde(alias = "hasselblad_hncs_learned")]
+    #[serde(
+        alias = "hasselblad_hncs_learned",
+        // Output looks this fork removed. Sidecars and presets that still
+        // name one keep loading and fall back to the current default look
+        // instead of failing to develop the photograph.
+        alias = "darktable_agx",
+        alias = "blender_agx",
+        alias = "referent_color_only",
+        alias = "referent_color_hncs",
+        alias = "referent_output",
+        alias = "referent_output_hncs_tone",
+        alias = "referent_output_hncs_learned_tone",
+        alias = "referent_output_hncs_smooth_tone"
+    )]
     HasselbladHncs,
     /// Smooth global-lightness variant that omits the upstream local CLAHE.
     HasselbladHncsSmooth,
@@ -1273,6 +1286,29 @@ mod input_interpretation_tests {
         let saved = serde_json::to_value(params).unwrap();
         assert_eq!(saved["io"]["render_look"], "off");
         assert!(saved["io"].get("three_dcf").is_none());
+    }
+
+    #[test]
+    fn removed_output_looks_fall_back_to_the_default_look() {
+        for legacy in [
+            "darktable_agx",
+            "blender_agx",
+            "referent_color_only",
+            "referent_color_hncs",
+            "referent_output",
+            "referent_output_hncs_tone",
+            "referent_output_hncs_smooth_tone",
+        ] {
+            let params: RuntimeParams = serde_json::from_value(json!({
+                "io": {"render_look": legacy}
+            }))
+            .unwrap_or_else(|error| panic!("{legacy} should still load: {error}"));
+            assert_eq!(
+                params.io.effective_render_look(),
+                RenderLook::HasselbladHncs,
+                "{legacy}"
+            );
+        }
     }
 
     fn parse(mut value: serde_json::Value) -> RuntimeParams {
