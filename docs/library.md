@@ -30,12 +30,12 @@ there, in bulk or on one photograph, is written to that photograph's `.negs`
 file as one made here, and a decision made here shows there. Reviewing a
 project and dropping into Edit to look doesn't lose the review you were in.
 
-Library › More (⋯) › Remove All Rejected… takes every rejected photograph in
-the current Library view out of the project, after asking. The originals and
-their `.negs` files stay on disk, and the project remembers not to list them
-again; add their folder again to bring them back. This is separate from
-Photo › Delete Rejected Photographs…, which moves the open folder's rejected
-originals to the Trash.
+The Rejected view offers Remove All Rejected…, which takes every rejected
+photograph in the current view out of its folder's listing after asking. They
+stay rejected, so Rejected still lists them and Put Back in Folder returns
+them; the originals and their `.negs` edits stay on disk. This is separate
+from Photo › Delete Rejected Photographs…, which moves the open folder's
+rejected originals to the Trash.
 
 Thumbnails show the stars at the bottom, a flag or ✕ at the top left, and a
 sliders mark at the top right once a photograph has edits. Rejects are greyed.

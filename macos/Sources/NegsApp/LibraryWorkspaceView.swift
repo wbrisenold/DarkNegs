@@ -62,7 +62,11 @@ struct LibraryWorkspaceView: View {
     }
 
     private var rejectedCount: Int {
-        library.scopePhotos.filter { $0.flag == .rejected }.count
+        library.scopePhotos.filter { $0.flag == .rejected && $0.removedFromFolder != true }.count
+    }
+
+    private var restorableCount: Int {
+        library.scopePhotos.filter { $0.removedFromFolder == true }.count
     }
 
     private func displayedPhotos(from visiblePhotos: [LibraryPhoto], topPicks: Set<URL>? = nil) -> [LibraryPhoto] {
@@ -161,16 +165,16 @@ struct LibraryWorkspaceView: View {
             let count = pendingProjectRemoval?.photos.count ?? 0
             Text("Remove \(count) selected photo\(count == 1 ? "" : "s") from this project only. Original files and edits stay on disk.")
         }
-        .confirmationDialog("Remove all rejected photographs from this Library view?",
+        .confirmationDialog("Remove all rejected photographs from their folders?",
                             isPresented: $showingRejectedRemovalConfirmation, titleVisibility: .visible)
         {
-            Button("Remove \(rejectedCount) Rejected", role: .destructive) {
-                library.removeRejected()
+            Button("Remove \(rejectedCount) from Folder", role: .destructive) {
+                library.removeRejectedFromFolders()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "They leave this project’s Library view; the original files and their edits stay on disk. Add their folders again to bring them back."
+                "They leave their folders’ listings but stay under Rejected, so you can still review them or put them back. The original files and their .negs edits stay on disk."
             )
         }
         .confirmationDialog("Delete this project?", isPresented: $showingProjectDeleteConfirmation,
@@ -417,14 +421,6 @@ struct LibraryWorkspaceView: View {
                 }
                 .disabled(library.refreshing)
                 Divider()
-                Button("Remove All Rejected…", systemImage: "xmark.circle", role: .destructive) {
-                    showingRejectedRemovalConfirmation = true
-                }
-                .disabled(rejectedCount == 0)
-                .help(rejectedCount == 0
-                    ? "No rejected photographs in this Library view."
-                    : "Remove \(rejectedCount) rejected photographs from this Library view. Original files stay on disk.")
-                Divider()
                 Slider(value: $thumbnailSize, in: 120 ... 256) { Text("Thumbnail Size") }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -616,6 +612,24 @@ struct LibraryWorkspaceView: View {
                     } clearAll: {
                         _ = LibraryWorkflow.perform(.clearAllFilters, in: library)
                         librarySearchInput = ""
+                    }
+                    if library.filter == .rejected {
+                        if rejectedCount > 0 {
+                            Button("Remove All Rejected…", systemImage: "xmark.circle") {
+                                showingRejectedRemovalConfirmation = true
+                            }
+                            .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                            .help(
+                                "Remove \(rejectedCount) rejected photograph\(rejectedCount == 1 ? "" : "s") from their folders. They stay under Rejected and the originals stay on disk."
+                            )
+                        }
+                        if restorableCount > 0 {
+                            Button("Put \(restorableCount) Back in Folder", systemImage: "arrow.uturn.backward") {
+                                library.restoreRejectedToFolders()
+                            }
+                            .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                            .help("Put rejected photographs removed from their folders back into those folders’ listings.")
+                        }
                     }
                     Button {
                         showingTopPickOptions = true

@@ -222,6 +222,9 @@ struct LibraryPhoto: Codable, Hashable, Identifiable, Sendable {
     var clientPicked = false
     var selectedForExport = false
     var missing = false
+    /// Removed from its folder's listing while staying in the Library, where
+    /// Rejected still lists it. Optional so catalogs written before it decode.
+    var removedFromFolder: Bool? = nil
     var albumIDs = Set<UUID>()
     var cull: CullAnalysis?
     var id: URL {
@@ -541,19 +544,22 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }, by: { $0.0 })
         var counts = LibrarySidebarCounts()
         for photo in photos {
-            counts.folders[photo.folderID, default: 0] += 1
-            for albumID in photo.albumIDs {
-                counts.albums[albumID, default: 0] += 1
-            }
-            let path = photo.file.url.standardizedFileURL.path
-            let ownerID = projectByFolder[photo.folderID]
-            if let ownerID, let owner = projectsByID[ownerID], !owner.excludedPhotoPaths.contains(path) {
-                counts.projects[ownerID, default: 0] += 1
-                counts.projectFolders[ownerID, default: [:]][photo.folderID, default: 0] += 1
-            }
-            for (_, projectID) in legacyProjectsByPath[path] ?? [] where projectID != ownerID {
-                if let project = projectsByID[projectID], !project.excludedPhotoPaths.contains(path) {
-                    counts.projects[projectID, default: 0] += 1
+            let removed = photo.removedFromFolder == true
+            if !removed {
+                counts.folders[photo.folderID, default: 0] += 1
+                for albumID in photo.albumIDs {
+                    counts.albums[albumID, default: 0] += 1
+                }
+                let path = photo.file.url.standardizedFileURL.path
+                let ownerID = projectByFolder[photo.folderID]
+                if let ownerID, let owner = projectsByID[ownerID], !owner.excludedPhotoPaths.contains(path) {
+                    counts.projects[ownerID, default: 0] += 1
+                    counts.projectFolders[ownerID, default: [:]][photo.folderID, default: 0] += 1
+                }
+                for (_, projectID) in legacyProjectsByPath[path] ?? [] where projectID != ownerID {
+                    if let project = projectsByID[projectID], !project.excludedPhotoPaths.contains(path) {
+                        counts.projects[projectID, default: 0] += 1
+                    }
                 }
             }
             for filter in LibraryFilter.allCases where filter != .missing {
@@ -619,7 +625,13 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let category = smartCollections.first { $0.id == selectedSmartCollectionID }?.filter ?? filter
         let scoped = selectedProjectID != nil
         guard category != .missing || scoped else { return [] }
-        return scopePhotos.filter { $0.matches(category) && (scoped || !$0.missing) }
+        return scopePhotos.filter { photo in
+            guard photo.matches(category), scoped || !photo.missing else { return false }
+            // Removed from its folder, it stays under Rejected so the cull
+            // can still be reviewed and put back.
+            guard photo.removedFromFolder == true else { return true }
+            return category == .rejected
+        }
     }
 
     /// The same Library and AI filters, applied to a caller's current scope.
@@ -833,7 +845,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 if photo.missing {
                     counts[.missing, default: 0] += 1
                 }
+                let removed = photo.removedFromFolder == true
                 for category in LibraryFilter.allCases where category != .missing && photo.matches(category) {
+                    if removed, category != .rejected { continue }
                     counts[category, default: 0] += 1
                 }
             }
@@ -1655,24 +1669,35 @@ private struct LibraryProjectDocument: Codable, Sendable {
         persist()
     }
 
-    /// Takes every rejected photograph in the current scope out of the
-    /// Library. The originals and their edits stay on disk: the project
-    /// excludes them, so a source refresh doesn't list them again.
+    /// Removes every rejected photograph in the current scope from its
+    /// folder's listing, keeping the reject. Rejected still lists them, so
+    /// the cull can be reviewed or put back, and the file, its sidecar and
+    /// the catalog entry stay as they are.
     @discardableResult
-    func removeRejected() -> Int {
-        let rejected = scopePhotos.filter { $0.flag == .rejected }
-        guard !rejected.isEmpty else { return 0 }
-        for index in projects.indices {
-            let owned = rejected.filter { projects[index].folderIDs.contains($0.folderID) }
-                .map { $0.file.url.standardizedFileURL.path }
-            guard !owned.isEmpty else { continue }
-            projects[index].excludedPhotoPaths.formUnion(owned)
+    func removeRejectedFromFolders() -> Int {
+        let targets = scopePhotos.filter { $0.flag == .rejected && $0.removedFromFolder != true }
+        guard !targets.isEmpty else { return 0 }
+        let urls = Set(targets.map(\.file.url))
+        for index in photos.indices where urls.contains(photos[index].file.url) {
+            photos[index].removedFromFolder = true
         }
-        let paths = Set(rejected.map { $0.file.url.standardizedFileURL.path })
-        photos.removeAll { paths.contains($0.file.url.standardizedFileURL.path) }
         pruneGridSelection(to: filteredPhotos().map(\.file.url))
         persist()
-        return rejected.count
+        return targets.count
+    }
+
+    /// Puts every rejected photograph removed from its folder in the current
+    /// scope back into that folder's listing. The reject is unchanged.
+    @discardableResult
+    func restoreRejectedToFolders() -> Int {
+        let targets = scopePhotos.filter { $0.removedFromFolder == true }
+        guard !targets.isEmpty else { return 0 }
+        let urls = Set(targets.map(\.file.url))
+        for index in photos.indices where urls.contains(photos[index].file.url) {
+            photos[index].removedFromFolder = nil
+        }
+        persist()
+        return targets.count
     }
 
     func remove(_ photos: [LibraryPhoto], from projectID: UUID) {
