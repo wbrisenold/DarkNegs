@@ -12,6 +12,28 @@ The macOS inspector includes a vectorscope, skin analysis and a click-to-sample 
 
 ![Negs custom vectorscope displayed beside the developed photo in the Intel macOS app](docs/readme/custom-vectorscope.webp)
 
+Each overlay, as it appears on the developed, cropped preview:
+
+![Clipping indicators marking clipped highlights in red and crushed shadows in blue on a portrait](docs/readme/scope-clipping.webp)
+
+**Clipping indicators** paints clipped highlights red and near-black or crushed shadows blue.
+
+![False Color exposure map replacing the photograph's tones with an exposure palette](docs/readme/scope-false-color.webp)
+
+**False Color** replaces the photograph with an exposure palette so clipping and banding are visible across the frame.
+
+![Saturation overlay mapping colour-space-aware saturation across the photograph](docs/readme/scope-saturation.webp)
+
+**Saturation overlay** maps the preview's colour-space-aware saturation, so muted and oversaturated regions separate clearly.
+
+![Skin tone overlay marking skin-hue pixels relative to the vectorscope skin-tone line](docs/readme/scope-skin-tone.webp)
+
+**Skin tone overlay** marks skin-hue pixels by their position relative to the vectorscope skin-tone line. It is a hue guide, not semantic skin detection.
+
+![Highlight neutrals marking pixels whose RGB channels are within 2% of each other](docs/readme/scope-neutral-highlights.webp)
+
+**Highlight neutrals** marks pixels whose RGB channels are each within 2% of one another and whose mean brightness exceeds 10%, which finds neutral highlights worth judging for colour casts.
+
 The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded.
 
 ### Project Library
