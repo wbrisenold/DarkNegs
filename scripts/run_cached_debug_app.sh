@@ -23,9 +23,17 @@ if pgrep -f '[s]wift build --package-path macos' >/dev/null \
     exit 3
 fi
 
-# A cold Intel app build needs at least 6 GiB free. Override only after checking
-# the build's actual space needs on this machine.
-min_free_gib="${NEGS_MIN_BUILD_FREE_GIB:-6}"
+# A cold Intel app build (Cargo plus SwiftPM from scratch) needs about 6 GiB
+# free; an incremental relink over warm artifacts needs about 1 GiB. Keep the
+# warm trees under target/macos-app so the smaller floor applies.
+if [[ -n "${NEGS_MIN_BUILD_FREE_GIB:-}" ]]; then
+    min_free_gib="$NEGS_MIN_BUILD_FREE_GIB"
+elif [[ -x "$repo_root/target/macos-app/x86_64-apple-darwin/intel-debug/spektrafilm-native" \
+    && -x "$repo_root/target/macos-app/swift-x86_64-apple-macosx14.0/x86_64-apple-macosx/debug/NegsApp" ]]; then
+    min_free_gib=1
+else
+    min_free_gib=6
+fi
 if [[ ! "$min_free_gib" =~ ^[0-9]+$ ]]; then
     echo "Build refused: NEGS_MIN_BUILD_FREE_GIB must be a whole number of GiB." >&2
     exit 2

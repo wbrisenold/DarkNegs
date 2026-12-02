@@ -46,6 +46,14 @@
 
 - Report measured timings with the host, build mode, image dimensions, preview scale, and whether the number is engine-only or end-to-end. A single local result is not a general performance promise. Verify user-visible RAW behavior separately from unit tests and meter microbenchmarks.
 
+## Warm builds and fast iteration
+
+- Keep the local artifact trees warm and never clear them between iterations. The Intel debug app loop lives in `target/macos-app` (`x86_64-apple-darwin/intel-debug` for Cargo and `swift-x86_64-apple-macosx14.0` for SwiftPM); the release test cache lives in `target/x86_64-apple-darwin/release`.
+- Iterate with `rtk scripts/run_cached_debug_app.sh`: it rebuilds only changed crates, relinks incrementally, promotes, and opens `dist/negs-macos/Negs.app`. The runner requires 6 GiB free for a cold tree and 1 GiB once its warm artifacts exist; keep at least 1 GiB free and stop builds before reclaiming space.
+- For Rust-only feedback without a Swift relink, build into the same warm tree: `cargo build --locked --profile intel-debug -p spektrafilm-native --target x86_64-apple-darwin --target-dir target/macos-app`. Do not run whole-workspace builds into `target/debug`; that compiles a second, unrelated tree and doubles disk use.
+- For Swift-only edits, relink incrementally with `swift build --package-path macos --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 -c debug --triple x86_64-apple-macosx14.0`.
+- When space must be reclaimed, stop builds, prefer duplicate or disposable trees such as `target/debug` before the warm app or release caches, and rebuild once immediately after so the next iteration stays incremental.
+
 ## Build and package
 
 - Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before building or opening Negs. It defines the only supported source branch, build commands, canonical app path, promotion checks, and GitHub artifact gate.
