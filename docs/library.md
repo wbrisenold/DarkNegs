@@ -37,6 +37,21 @@ them; the originals and their `.negs` edits stay on disk. This is separate
 from Photo › Delete Rejected Photographs…, which moves the open folder's
 rejected originals to the Trash.
 
+## The guided Library workflow
+
+The Library workspace walks a shoot through three steps in order, and shows one
+at a time: **Review**, **Select**, and **Deliver**. The step bar above the grid
+names the current step, ticks the steps that are done, and carries the one action
+that leaves the step — *Continue to Select*, then *Continue to Deliver* — with
+*Back* to return without losing the selection or the narrowing. A step cannot be
+entered until the one before it has something to work with: Select needs at least
+one photograph in the current scope, Deliver needs a selection or the explicit
+*Deliver All Visible* choice, and a disabled step says which is missing. Review
+holds the AI analysis, sort and filters; Select holds mark, rate, collect and
+remove from project; Deliver holds develop, queue and export. The step is kept
+between launches, and changing the scope never silently drops photographs you
+selected that still match.
+
 Thumbnails show the stars at the bottom, a flag or ✕ at the top left, and a
 sliders mark at the top right once a photograph has edits. Rejects are greyed.
 

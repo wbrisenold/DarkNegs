@@ -131,6 +131,57 @@ struct LibraryWorkflowEmptyState: Equatable {
     let nextStep: LibraryWorkflowNextStep
 }
 
+enum LibraryReviewStep: String, CaseIterable, Identifiable {
+    case review
+    case select
+    case deliver
+
+    var id: String { rawValue }
+
+    var number: String {
+        switch self {
+        case .review: "01"
+        case .select: "02"
+        case .deliver: "03"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .review: "Review"
+        case .select: "Select"
+        case .deliver: "Deliver"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .review: "Rank and narrow this scope"
+        case .select: "Choose the photographs to keep"
+        case .deliver: "Develop, queue, or export"
+        }
+    }
+}
+
+struct LibraryGuidedStep: Identifiable, Equatable {
+    let step: LibraryReviewStep
+    let isCurrent: Bool
+    let isComplete: Bool
+    let isEnabled: Bool
+
+    var id: LibraryReviewStep { step }
+}
+
+/// One step at a time, with the single action that leaves it.
+struct LibraryGuidedFlow: Equatable {
+    let current: LibraryReviewStep
+    let steps: [LibraryGuidedStep]
+    let nextTitle: String?
+    let canAdvance: Bool
+    let advanceExplanation: String?
+    let backTarget: LibraryReviewStep?
+}
+
 struct LibraryTopPickSummary: Equatable {
     let scopePhotoCount: Int
     let analyzedPhotoCount: Int
@@ -363,6 +414,82 @@ struct LibraryWorkflowVisibleState: Equatable {
             cullAnalysisSummary: library.cullAnalysisSummary,
             topPickSummary: topPickSummary,
             bulkActionSummary: bulkActionSummary
+        )
+    }
+
+    /// The linear Review → Select → Deliver flow, derived from what the scope holds.
+    /// A step is only enterable once the step before it has something to work with.
+    static func guidedFlow(
+        step requested: LibraryReviewStep,
+        visibleCount: Int,
+        selectedCount: Int,
+        deliveringAllVisible: Bool
+    ) -> LibraryGuidedFlow {
+        let hasVisiblePhotos = visibleCount > 0
+        let selectionReady = selectedCount > 0 || deliveringAllVisible
+        let current: LibraryReviewStep = if !hasVisiblePhotos {
+            .review
+        } else if requested == .deliver, !selectionReady {
+            .select
+        } else {
+            requested
+        }
+        let selectComplete = hasVisiblePhotos && selectionReady
+
+        func stepState(_ step: LibraryReviewStep) -> LibraryGuidedStep {
+            let isComplete: Bool
+            let isEnabled: Bool
+            switch step {
+            case .review:
+                isComplete = hasVisiblePhotos
+                isEnabled = true
+            case .select:
+                isComplete = selectComplete
+                isEnabled = hasVisiblePhotos
+            case .deliver:
+                isComplete = false
+                isEnabled = selectComplete
+            }
+            return LibraryGuidedStep(
+                step: step,
+                isCurrent: step == current,
+                isComplete: isComplete,
+                isEnabled: isEnabled
+            )
+        }
+
+        let nextTitle: String?
+        let canAdvance: Bool
+        let advanceExplanation: String?
+        switch current {
+        case .review:
+            nextTitle = "Continue to Select"
+            canAdvance = hasVisiblePhotos
+            advanceExplanation = hasVisiblePhotos ? nil : "Add photographs to this scope before selecting."
+        case .select:
+            nextTitle = "Continue to Deliver"
+            canAdvance = selectComplete
+            advanceExplanation = selectComplete ? nil : "Select at least one photograph, or choose Deliver All Visible."
+        case .deliver:
+            nextTitle = nil
+            canAdvance = false
+            advanceExplanation = nil
+        }
+
+        let backTarget: LibraryReviewStep?
+        switch current {
+        case .review: backTarget = nil
+        case .select: backTarget = .review
+        case .deliver: backTarget = .select
+        }
+
+        return LibraryGuidedFlow(
+            current: current,
+            steps: LibraryReviewStep.allCases.map(stepState),
+            nextTitle: nextTitle,
+            canAdvance: canAdvance,
+            advanceExplanation: advanceExplanation,
+            backTarget: backTarget
         )
     }
 

@@ -25,6 +25,8 @@ struct LibraryWorkspaceView: View {
     @Bindable private var library: PhotoLibrary
     @AppStorage("negs.library.thumbnailSize") private var thumbnailSize = 176.0
     @AppStorage("negs.library.showInspector") private var showInspector = false
+    @AppStorage("negs.library.reviewStep") private var reviewStep: LibraryReviewStep = .review
+    @State private var deliveringAllVisible = false
     @State private var librarySearchInput: String
     @State private var showingProjectSheet = false
     @State private var showingProjectRenameSheet = false
@@ -334,10 +336,17 @@ struct LibraryWorkspaceView: View {
             editableCount: editablePhotos.count,
             offlineCount: offlineCount
         )
+        let guidedFlow = LibraryWorkflow.guidedFlow(
+            step: reviewStep,
+            visibleCount: displayedPhotos.count,
+            selectedCount: selectedPhotos.count,
+            deliveringAllVisible: deliveringAllVisible
+        )
         return VStack(spacing: 0) {
             libraryHeader(workflowState: workflowState)
             libraryNotices(workflowState: workflowState)
-            librarySelectionToolbar(workflowState: workflowState, selection: selection, topPickLabel: topPickLabel)
+            libraryGuidedStepPanel(flow: guidedFlow, workflowState: workflowState, selection: selection,
+                                   topPickLabel: topPickLabel)
             libraryPhotoContent(displayedPhotos: displayedPhotos, workflowState: workflowState, topPickURLs: topPickURLs)
         }
         .onAppear { library.pruneGridSelection(to: displayedPhotos.map(\.file.url)) }
@@ -694,34 +703,101 @@ struct LibraryWorkspaceView: View {
         }
     }
 
-    private func librarySelectionToolbar(
+    private func libraryGuidedStepPanel(
+        flow: LibraryGuidedFlow,
         workflowState: LibraryWorkflowVisibleState,
         selection: LibrarySelectionActionContext,
         topPickLabel: String
     ) -> some View {
-        let review = libraryReviewCard(workflowState: workflowState, topPickLabel: topPickLabel)
-        let selectionStep = librarySelectionCard(workflowState: workflowState, selection: selection)
-        let handoff = libraryHandoffCard(selection: selection)
-        return VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: StudioStyle.Space.standard) {
-                    review.frame(minWidth: 320, maxWidth: .infinity)
-                    selectionStep.frame(minWidth: 330, maxWidth: .infinity)
-                    handoff.frame(minWidth: 270, maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: StudioStyle.Space.standard) {
+            HStack(spacing: 6) {
+                ForEach(flow.steps) { step in
+                    libraryStepChip(step)
                 }
-                VStack(spacing: StudioStyle.Space.standard) {
-                    review
-                    selectionStep
-                    handoff
+                Spacer(minLength: 8)
+                if let backTarget = flow.backTarget {
+                    Button {
+                        reviewStep = backTarget
+                    } label: {
+                        Label("Back to \(backTarget.title)", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                    .help("Return to \(backTarget.title) without losing the selection or narrowing.")
+                }
+                if let nextTitle = flow.nextTitle {
+                    Button {
+                        reviewStep = flow.current == .review ? .select : .deliver
+                    } label: {
+                        Label(nextTitle, systemImage: "chevron.right")
+                    }
+                    .buttonStyle(StudioActionButtonStyle(kind: .primary))
+                    .disabled(!flow.canAdvance)
+                    .help(flow.advanceExplanation ?? nextTitle)
                 }
             }
-            .padding(.horizontal, StudioStyle.Space.section)
-            .padding(.vertical, StudioStyle.Space.standard)
-            Divider()
+            .controlSize(.small)
+            switch flow.current {
+            case .review:
+                libraryReviewStepPanel(workflowState: workflowState, topPickLabel: topPickLabel)
+            case .select:
+                librarySelectStepPanel(workflowState: workflowState, selection: selection, deliverAllVisible: {
+                    deliveringAllVisible = true
+                    reviewStep = .deliver
+                })
+            case .deliver:
+                libraryDeliverStepPanel(selection: selection)
+            }
+        }
+        .padding(.horizontal, StudioStyle.Space.section)
+        .padding(.vertical, StudioStyle.Space.standard)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func libraryStepChip(_ step: LibraryGuidedStep) -> some View {
+        Button {
+            reviewStep = step.step
+        } label: {
+            HStack(spacing: 5) {
+                Text(step.step.number)
+                    .font(Theme.text(9.5, weight: 700)).monospacedDigit()
+                    .foregroundStyle(step.isCurrent ? Theme.onAccent : Theme.dim)
+                    .frame(width: 20, height: 20)
+                    .background(step.isCurrent ? Theme.accent : Theme.panel,
+                                in: RoundedRectangle(cornerRadius: 4))
+                Text(step.step.title)
+                    .font(Theme.text(10, weight: 700)).tracking(0.6)
+                    .foregroundStyle(step.isCurrent ? Theme.paper : Theme.dim)
+                if step.isComplete, !step.isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(Theme.ui(9, weight: .bold)).foregroundStyle(StudioStyle.positive)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(step.isCurrent ? Theme.accent.opacity(0.12) : .clear,
+                        in: RoundedRectangle(cornerRadius: StudioStyle.Radius.control, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: StudioStyle.Radius.control, style: .continuous)
+                    .strokeBorder(step.isCurrent ? Theme.accent.opacity(0.7) : .clear, lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WordActionStyle())
+        .disabled(!step.isEnabled)
+        .help(libraryStepHelp(step))
+        .accessibilityLabel("Step \(step.step.number), \(step.step.title)")
+        .accessibilityAddTraits(step.isCurrent ? .isSelected : [])
+    }
+
+    private func libraryStepHelp(_ step: LibraryGuidedStep) -> String {
+        if step.isEnabled { return step.step.detail }
+        switch step.step {
+        case .review: return step.step.detail
+        case .select: return "Add a photograph to this scope before selecting."
+        case .deliver: return "Select a photograph, or choose Deliver All Visible, before delivering."
         }
     }
 
-    private func libraryReviewCard(
+    private func libraryReviewStepPanel(
         workflowState: LibraryWorkflowVisibleState,
         topPickLabel: String
     ) -> some View {
@@ -729,43 +805,44 @@ struct LibraryWorkspaceView: View {
         let hasOnlinePhotos = scope.contains { !$0.missing }
         let hasAnalysis = scope.contains { $0.cull != nil }
         return VStack(alignment: .leading, spacing: StudioStyle.Space.standard) {
-            libraryStepHeading("01", title: "REVIEW", detail: "Filter and rank this scope")
-            Button {
-                beginCullAnalysis(in: Set(scope.map(\.file.url)), replacingExisting: scope.allSatisfy { $0.cull != nil })
-            } label: {
-                Label(library.analyzingCull ? "Analyzing…" : hasAnalysis ? "Re-analyze with AI" : "Analyze with AI",
-                      systemImage: library.analyzingCull ? "hourglass" : "sparkles")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(StudioActionButtonStyle(kind: .secondary))
-            .disabled(library.analyzingCull || !hasOnlinePhotos)
-            .help(hasOnlinePhotos
-                ? "Analyze online photos in the current Library scope. AI scores and Top Picks ranking rules are unchanged."
-                : "No online photos are available to analyze in this Library scope.")
-            .accessibilityLabel(library
-                .analyzingCull ? "Photo analysis running" : hasAnalysis ? "Re-analyze photos with AI" : "Analyze photos with AI")
-            if !hasOnlinePhotos {
-                Text("No online photos in this scope are available for analysis.")
-                    .font(Theme.ui(10)).foregroundStyle(Theme.dim)
-                    .accessibilityLabel("AI analysis unavailable: no online photos in this scope")
-            }
-            Menu {
-                ForEach(LibrarySort.allCases) { sort in
-                    Button {
-                        _ = LibraryWorkflow.perform(.setSort(sort), in: library)
-                    } label: {
-                        if library.sort == sort {
-                            Label(sort.title, systemImage: "checkmark")
-                        } else {
-                            Text(sort.title)
+            HStack(spacing: StudioStyle.Space.compact) {
+                Button {
+                    beginCullAnalysis(in: Set(scope.map(\.file.url)), replacingExisting: scope.allSatisfy { $0.cull != nil })
+                } label: {
+                    Label(library.analyzingCull ? "Analyzing…" : hasAnalysis ? "Re-analyze with AI" : "Analyze with AI",
+                          systemImage: library.analyzingCull ? "hourglass" : "sparkles")
+                }
+                .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                .disabled(library.analyzingCull || !hasOnlinePhotos)
+                .help(hasOnlinePhotos
+                    ? "Analyze online photos in the current Library scope. AI scores and Top Picks ranking rules are unchanged."
+                    : "No online photos are available to analyze in this Library scope.")
+                .accessibilityLabel(library
+                    .analyzingCull ? "Photo analysis running" : hasAnalysis ? "Re-analyze photos with AI" : "Analyze photos with AI")
+                if !hasOnlinePhotos {
+                    Text("No online photos to analyze in this scope.")
+                        .font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                        .accessibilityLabel("AI analysis unavailable: no online photos in this scope")
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    ForEach(LibrarySort.allCases) { sort in
+                        Button {
+                            _ = LibraryWorkflow.perform(.setSort(sort), in: library)
+                        } label: {
+                            if library.sort == sort {
+                                Label(sort.title, systemImage: "checkmark")
+                            } else {
+                                Text(sort.title)
+                            }
                         }
                     }
+                } label: {
+                    Label("Sort · \(library.sort.title)", systemImage: "arrow.up.arrow.down")
                 }
-            } label: {
-                Label("Sort · \(library.sort.title)", systemImage: "arrow.up.arrow.down")
+                .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                .help("Sort photos in the current scope")
             }
-            .buttonStyle(StudioActionButtonStyle(kind: .secondary))
-            .help("Sort photos in the current scope")
             libraryFilterStrip(workflowState: workflowState, topPickLabel: topPickLabel)
         }
         .padding(StudioStyle.Space.section)
@@ -773,17 +850,24 @@ struct LibraryWorkspaceView: View {
         .studioWorkspacePane(surface: Theme.panel)
     }
 
-    private func librarySelectionCard(
+    private func librarySelectStepPanel(
         workflowState: LibraryWorkflowVisibleState,
-        selection: LibrarySelectionActionContext
+        selection: LibrarySelectionActionContext,
+        deliverAllVisible: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: StudioStyle.Space.standard) {
-            libraryStepHeading("02", title: "SELECT & ORGANIZE",
-                               detail: "\(workflowState.selectedCount) selected · \(selection.selectedReady.count) ready · \(selection.selectedOfflineCount) offline")
+            Text(selection.selectedPhotos.isEmpty
+                ? "Select photo cards to mark, rate, collect, or deliver a chosen set."
+                : "\(workflowState.selectedCount) selected · \(selection.selectedReady.count) ready · \(selection.selectedOfflineCount) offline")
+                .font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
             if selection.selectedPhotos.isEmpty {
-                Text("Select photo cards to mark, rate, group, or develop a chosen set.")
-                    .font(Theme.ui(10)).foregroundStyle(Theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
+                Button("Deliver All \(selection.editableCount) Visible", systemImage: "square.and.arrow.up") {
+                    deliverAllVisible()
+                }
+                .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                .disabled(selection.editableCount == 0)
+                .help("Deliver every online photograph in this scope without choosing a subset.")
             } else {
                 let onlineCount = selection.selectedReady.count
                 HStack(spacing: StudioStyle.Space.compact) {
@@ -896,12 +980,10 @@ struct LibraryWorkspaceView: View {
             .bulkActionSummary
     }
 
-    private func libraryHandoffCard(selection: LibrarySelectionActionContext) -> some View {
+    private func libraryDeliverStepPanel(selection: LibrarySelectionActionContext) -> some View {
         VStack(alignment: .leading, spacing: StudioStyle.Space.standard) {
             let targetCount = selection.developHandoff.targetURLs.count
             let isExplicitSelection = selection.developHandoff.scope == .selected
-            libraryStepHeading("03", title: "DEVELOP / EXPORT",
-                               detail: isExplicitSelection ? "Actions apply to selected photos" : "Actions apply to all visible photos")
             if targetCount > 0 {
                 Button {
                     guard !selection.developHandoff.targetURLs.isEmpty else { return }
@@ -978,23 +1060,6 @@ struct LibraryWorkspaceView: View {
         .padding(StudioStyle.Space.section)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .studioWorkspacePane(surface: Theme.panel)
-    }
-
-    private func libraryStepHeading(_ number: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: StudioStyle.Space.compact) {
-            Text(number)
-                .font(Theme.text(10, weight: 700)).monospacedDigit()
-                .foregroundStyle(Theme.onAccent)
-                .frame(width: 24, height: 24)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: StudioStyle.Radius.control))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.text(10, weight: 700)).tracking(0.65).foregroundStyle(Theme.label)
-                Text(detail).font(Theme.ui(9.5)).foregroundStyle(Theme.dim)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func libraryPhotoContent(
