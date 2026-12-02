@@ -37,7 +37,7 @@ Verify Swift app code with the app runner, which uses `swift build` and reuses t
 rtk scripts/run_cached_debug_app.sh
 ```
 
-CI verifies Swift app code through its app build and package steps. Do not invoke XCTest or `swift test` in CI for this repository.
+CI verifies Swift app code through its app build and package steps. Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run: the selected Command Line Tools do not ship XCTest, so the test target fails with `no such module 'XCTest'`. That failure is the environment, not the change. A Swift change is verified by the app build above plus the UI acceptance check below; do not list XCTest as pending verification.
 
 ## UI acceptance
 

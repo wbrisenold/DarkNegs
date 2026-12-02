@@ -66,7 +66,7 @@
 - Local Rust is newer than CI's `1.93.1`, so a local lint result can disagree with CI in both directions. `rustup toolchain install 1.93.1 --component clippy` reproduces CI, and the gate prefers that toolchain when it is present.
 - A push is not checked by a build: run `rtk scripts/run_cached_debug_app.sh` for Swift/UI work and look at the screen. A green app build never lints a library target, which is how lint errors reached `main`.
 - Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before building or opening Negs; it owns build commands, the canonical app path, promotion checks, and visual acceptance. For app-wide UI consistency work or screenshot-based bugs, follow the screen audit in [`docs/native-macos-ui.md`](docs/native-macos-ui.md).
-- Do not invoke XCTest or `swift test` in CI for this repository. CI verifies Swift through its build and package steps.
+- Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run either. This workstation has Command Line Tools only, so the test target fails with `no such module 'XCTest'`; that is expected, not a blocker. Verify Swift through the app build and the screen check, and never report an XCTest run as a missing or pending verification.
 
 ## Build and package
 
