@@ -83,9 +83,10 @@ impl ScanModel {
         let cmf_at = |w: usize| [CMF_X_F64[w], CMF_Y_F64[w], CMF_Z_F64[w]];
         let norm: f64 = (0..n).map(|w| illuminant[w] * CMF_Y_F64[w]).sum();
         let mut white = [0.0; 3];
-        for w in 0..n {
-            for k in 0..3 {
-                white[k] += illuminant[w] * cmf_at(w)[k];
+        for (w, &illum) in illuminant.iter().take(n).enumerate() {
+            let cmf = cmf_at(w);
+            for (channel, &c) in white.iter_mut().zip(cmf.iter()) {
+                *channel += illum * c;
             }
         }
         let white = white.map(|v| v / norm);
@@ -94,11 +95,15 @@ impl ScanModel {
         let cat = chromatic_adaptation_matrix_f64(illuminant_xyz, colourspace.whitepoint_xyz);
         let m = mul(&colourspace.xyz_to_rgb, &cat);
         let mut model = Self { illum: Vec::new(), cmf: Vec::new(), dye: Vec::new(), index: Vec::new(), norm, m };
-        for w in 0..n {
-            let row = &film.data.channel_density[w];
+        for (w, (&illum, row)) in illuminant
+            .iter()
+            .take(n)
+            .zip(&film.data.channel_density)
+            .enumerate()
+        {
             let dye = [0, 1, 2].map(|c| row.get(c).copied().unwrap_or(f64::NAN));
             if dye.iter().all(|v| v.is_finite()) {
-                model.illum.push(illuminant[w]);
+                model.illum.push(illum);
                 model.cmf.push(cmf_at(w));
                 model.dye.push(dye);
                 model.index.push(w);
@@ -235,9 +240,9 @@ impl FilmConverter {
         let rgb = apply(&m.m, xyz);
         let scale = -LN10 / m.norm;
         let mut j = [[0.0; 3]; 3];
-        for i in 0..3 {
-            for c in 0..3 {
-                j[i][c] = scale * (m.m[i][0] * dxyz[0][c] + m.m[i][1] * dxyz[1][c] + m.m[i][2] * dxyz[2][c]);
+        for (i, row) in j.iter_mut().enumerate() {
+            for (c, value) in row.iter_mut().enumerate() {
+                *value = scale * (m.m[i][0] * dxyz[0][c] + m.m[i][1] * dxyz[1][c] + m.m[i][2] * dxyz[2][c]);
             }
         }
         (rgb, j)
@@ -595,8 +600,10 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
         b.swap(col, pivot);
         for row in col + 1..n {
             let factor = a[row][col] / a[col][col];
-            for k in col..n {
-                a[row][k] -= factor * a[col][k];
+            let (head, tail) = a.split_at_mut(row);
+            let pivot_row = &head[col][col..n];
+            for (value, &pivot) in tail[0][col..n].iter_mut().zip(pivot_row) {
+                *value -= factor * pivot;
             }
             b[row] -= factor * b[col];
         }
@@ -706,8 +713,8 @@ mod tests {
             for x in 0..w {
                 let i = ((y * w + x) * 3) as usize;
                 let rgb = if x < 6 { [0.8, 0.45, 0.25] } else { [0.3 + 0.002 * x as f64, 0.15, 0.05 + 0.001 * y as f64] };
-                for c in 0..3 {
-                    image.data[i + c] = from_f64(rgb[c]);
+                for (dst, &src) in image.data[i..i + 3].iter_mut().zip(&rgb) {
+                    *dst = from_f64(src);
                 }
             }
         }
@@ -723,8 +730,8 @@ mod tests {
                 let i = ((y * w + x) * 3) as usize;
                 let t = ((x as f64 - 50.0).powi(2) + (y as f64 - 30.0).powi(2)).sqrt() / 60.0;
                 let rgb = [0.6 - 0.3 * t, 0.3 - 0.1 * t * (x as f64 / 100.0), 0.1 + 0.05 * (y as f64 / 60.0)];
-                for c in 0..3 {
-                    picture.data[i + c] = from_f64(rgb[c]);
+                for (dst, &src) in picture.data[i..i + 3].iter_mut().zip(&rgb) {
+                    *dst = from_f64(src);
                 }
             }
         }

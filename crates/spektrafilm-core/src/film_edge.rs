@@ -275,10 +275,10 @@ impl Grid {
         (0..depth)
             .map(|t| {
                 let mut out = [0.0; 3];
-                for c in 0..3 {
+                for (c, channel) in out.iter_mut().enumerate() {
                     values.clear();
                     values.extend((a..b).map(|s| self.log[self.index(edge, s, t)][c]));
-                    out[c] = median(&mut values);
+                    *channel = median(&mut values);
                 }
                 out
             })
@@ -696,7 +696,7 @@ fn consensus_line(points: &[(usize, f64, f64)]) -> Option<(f64, f64)> {
                 continue;
             }
             let slope = (b.2 - a.2) / (b.1 - a.1);
-            if !(slope.abs() <= MAX_SLOPE) {
+            if !slope.abs().le(&MAX_SLOPE) {
                 continue;
             }
             let intercept = a.2 - slope * a.1;
@@ -786,8 +786,8 @@ mod tests {
             for x in 0..w {
                 let rgb = f(x as f64 + 0.5, y as f64 + 0.5);
                 let i = ((y * w + x) * 3) as usize;
-                for c in 0..3 {
-                    image.data[i + c] = from_f64(rgb[c]);
+                for (dst, &src) in image.data[i..i + 3].iter_mut().zip(&rgb) {
+                    *dst = from_f64(src);
                 }
             }
         }

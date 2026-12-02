@@ -299,6 +299,7 @@ impl GainMap {
 
     /// Bilinear interpolation at precomputed row/col indices for `map_plane`.
     #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
     fn sample_at(
         &self,
         r0: usize,
@@ -527,9 +528,9 @@ pub(crate) fn apply_cfa_post_demosaic(
                 let h = ((col - left) as f64 + 0.5) * inv_w;
                 let (c0, c1, fc) = axis_index(h, map.origin_h, map.spacing_h, map.points_h);
                 let px = &mut rgb.data[row_base + local_x];
-                for c in c_start..c_end {
-                    let mp = if map.map_planes == 1 { 0 } else { c - c_start };
-                    px[c] *= map.sample_at(r0, r1, fr, c0, c1, fc, mp);
+                for (offset, channel) in px[c_start..c_end].iter_mut().enumerate() {
+                    let mp = if map.map_planes == 1 { 0 } else { offset };
+                    *channel *= map.sample_at(r0, r1, fr, c0, c1, fc, mp);
                 }
             }
         }
@@ -647,8 +648,8 @@ pub(crate) fn apply_rgb_pixel(
             || row >= bottom
             || col < left
             || col >= right
-            || (row - top) % map.row_pitch != 0
-            || (col - left) % map.col_pitch != 0
+            || !(row - top).is_multiple_of(map.row_pitch)
+            || !(col - left).is_multiple_of(map.col_pitch)
         {
             continue;
         }
@@ -658,9 +659,9 @@ pub(crate) fn apply_rgb_pixel(
         let (c0, c1, fc) = axis_index(h, map.origin_h, map.spacing_h, map.points_h);
         let c_start = map.plane;
         let c_end = (map.plane + map.planes).min(3);
-        for c in c_start..c_end {
-            let mp = if map.map_planes == 1 { 0 } else { c - c_start };
-            px[c] *= map.sample_at(r0, r1, fr, c0, c1, fc, mp);
+        for (offset, channel) in px[c_start..c_end].iter_mut().enumerate() {
+            let mp = if map.map_planes == 1 { 0 } else { offset };
+            *channel *= map.sample_at(r0, r1, fr, c0, c1, fc, mp);
         }
     }
 }

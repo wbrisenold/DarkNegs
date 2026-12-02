@@ -373,8 +373,7 @@ fn extract(rgb: &RgbImage, geometry: &Registration, u0: f32) -> GrayAlphaImage {
             let row = in_row(geometry.perf_edge + ph / 2.0)
                 || in_row(FILM_WIDTH - geometry.perf_edge - ph / 2.0);
             (row && du.abs() <= pw / 2.0 + pad)
-                || v < 0.1
-                || v > FILM_WIDTH - 0.1
+                || !(0.1..=FILM_WIDTH - 0.1).contains(&v)
                 || scan[k].iter().all(|&c| c > 235.0)
         })
         .collect();

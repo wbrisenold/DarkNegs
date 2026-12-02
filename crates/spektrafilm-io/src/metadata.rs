@@ -218,18 +218,17 @@ pub fn read_exif_blob(blob: &[u8]) -> Option<ImageMetadata> {
 }
 
 fn read_metadata_bytes_impl(bytes: &[u8]) -> Option<ImageMetadata> {
-    if !crate::raw::is_dng(bytes) {
-        if let Ok(reader) = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format() {
-            if let Some(fmt) = reader.format() {
-                if fmt == image::ImageFormat::Tiff {
-                    return parse_tiff_metadata(&mut Cursor::new(bytes));
-                }
-                if let Ok(mut decoder) = reader.into_decoder() {
-                    if let Ok(Some(blob)) = image::ImageDecoder::exif_metadata(&mut decoder) {
-                        return parse_tiff_metadata(&mut Cursor::new(blob));
-                    }
-                }
-            }
+    if !crate::raw::is_dng(bytes)
+        && let Ok(reader) = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()
+        && let Some(fmt) = reader.format()
+    {
+        if fmt == image::ImageFormat::Tiff {
+            return parse_tiff_metadata(&mut Cursor::new(bytes));
+        }
+        if let Ok(mut decoder) = reader.into_decoder()
+            && let Ok(Some(blob)) = image::ImageDecoder::exif_metadata(&mut decoder)
+        {
+            return parse_tiff_metadata(&mut Cursor::new(blob));
         }
     }
     let src = rawler::rawsource::RawSource::new_from_slice(bytes);

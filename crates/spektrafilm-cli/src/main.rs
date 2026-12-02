@@ -31,6 +31,9 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+// Parsed once at startup and never collected, so the inline subcommand fields
+// cost less than boxing every argument.
+#[allow(clippy::large_enum_variant)]
 enum Commands {
     /// Process an image through the film simulation pipeline.
     Process {
@@ -723,100 +726,7 @@ fn cmd_export_lut(
     Ok(())
 }
 
-#[cfg(test)]
-mod raw_wb_tests {
-    use super::*;
-    use spektrafilm_io::{RawWhiteBalance, RawWhiteBalanceMode};
 
-    struct RemoveParamsFile(std::path::PathBuf);
-
-    impl Drop for RemoveParamsFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    #[test]
-    fn read_params_accepts_agx_output_look() {
-        let path = std::env::temp_dir().join(format!(
-            "negs-agx-params-{}-{}.json",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
-        ));
-        let _cleanup = RemoveParamsFile(path.clone());
-        std::fs::write(&path, r#"{"io":{"render_look":"agx"}}"#).unwrap();
-
-        let params = read_params(&path).expect("AgX params file should deserialize");
-
-        assert_eq!(
-            params.io.effective_render_look(),
-            spektrafilm_core::params::RenderLook::Agx
-        );
-    }
-
-    #[test]
-    fn old_params_default_to_as_shot_and_export_json_preserves_selection() {
-        for json in ["{}", r#"{"io":{}}"#] {
-            let p: RuntimeParams = serde_json::from_str(json).unwrap();
-            assert_eq!(p.io.raw_white_balance, RawWhiteBalance::default());
-        }
-        let mut p: RuntimeParams = serde_json::from_str(r#"{"io":{"raw_white_balance":{"mode":"custom","temperature":4200,"tint":0.9}},"scanner":{"white_correction":true}}"#).unwrap();
-        let selected = p.io.raw_white_balance;
-        apply_raw_wb_overrides(&mut p.io.raw_white_balance, None, None, None).unwrap();
-        assert_eq!(p.io.raw_white_balance, selected);
-        assert!(p.scanner.white_correction);
-        apply_raw_wb_overrides(&mut p.io.raw_white_balance, Some("daylight"), None, None).unwrap();
-        assert_eq!(p.io.raw_white_balance.mode, RawWhiteBalanceMode::Daylight);
-        assert_eq!(p.io.raw_white_balance.temperature, 4200.0);
-        assert!(p.scanner.white_correction);
-    }
-
-    #[test]
-    fn cli_parses_custom_wb_and_rejects_invalid_combinations() {
-        let base = [
-            "spektrafilm",
-            "process",
-            "input.NEF",
-            "-o",
-            "out.png",
-            "--film",
-            "kodak_gold_200",
-        ];
-        let cli = Cli::try_parse_from(base.into_iter().chain([
-            "--raw-wb",
-            "custom",
-            "--raw-temperature",
-            "3200",
-            "--raw-tint",
-            "0.85",
-        ]))
-        .unwrap();
-        let Commands::Process {
-            raw_wb,
-            raw_temperature,
-            raw_tint,
-            ..
-        } = cli.command
-        else {
-            panic!()
-        };
-        let mut wb = RawWhiteBalance::default();
-        apply_raw_wb_overrides(&mut wb, raw_wb.as_deref(), raw_temperature, raw_tint).unwrap();
-        assert_eq!(
-            wb,
-            RawWhiteBalance {
-                mode: RawWhiteBalanceMode::Custom,
-                temperature: 3200.0,
-                tint: 0.85,
-                ..Default::default()
-            }
-        );
-        assert!(Cli::try_parse_from(base.into_iter().chain(["--raw-wb", "auto"])).is_err());
-        assert!(Cli::try_parse_from(base.into_iter().chain(["--raw-tint", "0.8"])).is_err());
-        assert!(apply_raw_wb_overrides(&mut wb, Some("daylight"), Some(3200.0), None).is_err());
-        assert!(apply_raw_wb_overrides(&mut wb, Some("custom"), Some(0.0), None).is_err());
-    }
-}
 
 
 /// `--negative` and its options.
@@ -927,5 +837,100 @@ impl NegativeOptions {
         }
         eprintln!("Negative prepared: {} ms", t.elapsed().as_millis());
         Ok(picture.filter(|crop| crop.validate().is_ok()))
+    }
+}
+
+#[cfg(test)]
+mod raw_wb_tests {
+    use super::*;
+    use spektrafilm_io::{RawWhiteBalance, RawWhiteBalanceMode};
+
+    struct RemoveParamsFile(std::path::PathBuf);
+
+    impl Drop for RemoveParamsFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_params_accepts_agx_output_look() {
+        let path = std::env::temp_dir().join(format!(
+            "negs-agx-params-{}-{}.json",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _cleanup = RemoveParamsFile(path.clone());
+        std::fs::write(&path, r#"{"io":{"render_look":"agx"}}"#).unwrap();
+
+        let params = read_params(&path).expect("AgX params file should deserialize");
+
+        assert_eq!(
+            params.io.effective_render_look(),
+            spektrafilm_core::params::RenderLook::Agx
+        );
+    }
+
+    #[test]
+    fn old_params_default_to_as_shot_and_export_json_preserves_selection() {
+        for json in ["{}", r#"{"io":{}}"#] {
+            let p: RuntimeParams = serde_json::from_str(json).unwrap();
+            assert_eq!(p.io.raw_white_balance, RawWhiteBalance::default());
+        }
+        let mut p: RuntimeParams = serde_json::from_str(r#"{"io":{"raw_white_balance":{"mode":"custom","temperature":4200,"tint":0.9}},"scanner":{"white_correction":true}}"#).unwrap();
+        let selected = p.io.raw_white_balance;
+        apply_raw_wb_overrides(&mut p.io.raw_white_balance, None, None, None).unwrap();
+        assert_eq!(p.io.raw_white_balance, selected);
+        assert!(p.scanner.white_correction);
+        apply_raw_wb_overrides(&mut p.io.raw_white_balance, Some("daylight"), None, None).unwrap();
+        assert_eq!(p.io.raw_white_balance.mode, RawWhiteBalanceMode::Daylight);
+        assert_eq!(p.io.raw_white_balance.temperature, 4200.0);
+        assert!(p.scanner.white_correction);
+    }
+
+    #[test]
+    fn cli_parses_custom_wb_and_rejects_invalid_combinations() {
+        let base = [
+            "spektrafilm",
+            "process",
+            "input.NEF",
+            "-o",
+            "out.png",
+            "--film",
+            "kodak_gold_200",
+        ];
+        let cli = Cli::try_parse_from(base.into_iter().chain([
+            "--raw-wb",
+            "custom",
+            "--raw-temperature",
+            "3200",
+            "--raw-tint",
+            "0.85",
+        ]))
+        .unwrap();
+        let Commands::Process {
+            raw_wb,
+            raw_temperature,
+            raw_tint,
+            ..
+        } = cli.command
+        else {
+            panic!()
+        };
+        let mut wb = RawWhiteBalance::default();
+        apply_raw_wb_overrides(&mut wb, raw_wb.as_deref(), raw_temperature, raw_tint).unwrap();
+        assert_eq!(
+            wb,
+            RawWhiteBalance {
+                mode: RawWhiteBalanceMode::Custom,
+                temperature: 3200.0,
+                tint: 0.85,
+                ..Default::default()
+            }
+        );
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--raw-wb", "auto"])).is_err());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--raw-tint", "0.8"])).is_err());
+        assert!(apply_raw_wb_overrides(&mut wb, Some("daylight"), Some(3200.0), None).is_err());
+        assert!(apply_raw_wb_overrides(&mut wb, Some("custom"), Some(0.0), None).is_err());
     }
 }

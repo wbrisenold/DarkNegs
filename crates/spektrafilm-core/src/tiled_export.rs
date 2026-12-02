@@ -80,6 +80,11 @@ pub const DEFAULT_CPU_TILE_PIXELS: u64 = 1_800_000;
 pub const DEFAULT_MAX_TILE_HALO: u32 = 384;
 
 /// Compact source abstraction for tiled full-resolution export.
+///
+/// `Full` keeps its `ImageBuf` inline on purpose: one handle is built per
+/// export and moved a handful of times, so the few kilobytes the variant adds
+/// cost less than indirection on every access to the full-frame buffer.
+#[allow(clippy::large_enum_variant)]
 pub enum ExportSource {
     CompactRaw(CompactRawSensor),
     RasterRgb8 {
@@ -132,10 +137,10 @@ impl ExportSource {
         xtrans_bilinear_above: usize,
         compact_min_pixels: usize,
     ) -> Result<(Self, InputColour)> {
-        if !spektrafilm_io::raw::is_dng(bytes) {
-            if let Ok(result) = decode_raster_bytes_compact(bytes, &InputInterpretation::default()) {
-                return Ok(result);
-            }
+        if !spektrafilm_io::raw::is_dng(bytes)
+            && let Ok(result) = decode_raster_bytes_compact(bytes, &InputInterpretation::default())
+        {
+            return Ok(result);
         }
         wb.validate()?;
         if let Some(sensor) = CompactRawSensor::try_open_bytes(bytes, wb, compact_min_pixels)? {
@@ -359,15 +364,16 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
     };
     let mut halo = 0.0_f64;
 
-    if film_effects && params.camera.diffusion_filter.active {
-        if let Some(plan) = spektrafilm_model::diffusion::diffusion_gpu_plan(
+    if film_effects
+        && params.camera.diffusion_filter.active
+        && let Some(plan) = spektrafilm_model::diffusion::diffusion_gpu_plan(
             &params.camera.diffusion_filter.to_model(),
             pix_um,
             full_w,
             full_h,
-        ) {
-            halo += plan.psf.radius as f64;
-        }
+        )
+    {
+        halo += plan.psf.radius as f64;
     }
     if film_effects && params.camera.lens_blur_um > 0.0 {
         halo += gauss_radius(params.camera.lens_blur_um as f64 / pix_um);
@@ -418,15 +424,16 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
             halo += gauss_radius(sigma as f64);
         }
     }
-    if !scan_film && params.enlarger.diffusion_filter.active {
-        if let Some(plan) = spektrafilm_model::diffusion::diffusion_gpu_plan(
+    if !scan_film
+        && params.enlarger.diffusion_filter.active
+        && let Some(plan) = spektrafilm_model::diffusion::diffusion_gpu_plan(
             &params.enlarger.diffusion_filter.to_model(),
             pix_um,
             full_w,
             full_h,
-        ) {
-            halo += plan.psf.radius as f64;
-        }
+        )
+    {
+        halo += plan.psf.radius as f64;
     }
     let glare = if scan_film { &params.film_render.glare } else { &params.print_render.glare };
     if glare.active && glare.percent > 0.0 && glare.blur > 0.0 {
@@ -1253,10 +1260,8 @@ pub fn export_tiled_to_file(
             let (mut scan, ub) = render_tile_scan(&tpipe, tile_buf, slide_scan, backend);
             used_backend = ub;
             clip_to_display(&mut scan, encoding.encoded);
-            if finish.crop_after_post {
-                if let Some(pp) = &post_cpu {
-                    pp.apply(&mut scan);
-                }
+            if finish.crop_after_post && let Some(pp) = &post_cpu {
+                pp.apply(&mut scan);
             }
             let (ix0, iy0, ix1, iy1) = (tile.ix0 as usize, tile.iy0 as usize, tile.ix1 as usize, tile.iy1 as usize);
             let (ox, oy, tw) = (tile.ox as usize, tile.oy as usize, scan.width as usize);
@@ -1291,10 +1296,8 @@ pub fn export_tiled_to_file(
 
         let t_fin = Instant::now();
         let mut image = ImageBuf::from_data(cw, ch, cropped_data);
-        if !finish.crop_after_post {
-            if let Some(pp) = &post_cpu {
-                pp.apply(&mut image);
-            }
+        if !finish.crop_after_post && let Some(pp) = &post_cpu {
+            pp.apply(&mut image);
         }
         let (w, h) = finish_and_save_f32(
             image,
@@ -1403,10 +1406,12 @@ fn render_tile_scan(
     slide_scan: bool,
     backend: &dyn ComputeBackend,
 ) -> (ImageBuf, String) {
-    if !slide_scan && backend.is_gpu() && backend.is_healthy() {
-        if let Some(scan) = tpipe.process_resident_borrowed(&tile_buf, backend) {
-            return (scan, backend.name().to_owned());
-        }
+    if !slide_scan
+        && backend.is_gpu()
+        && backend.is_healthy()
+        && let Some(scan) = tpipe.process_resident_borrowed(&tile_buf, backend)
+    {
+        return (scan, backend.name().to_owned());
     }
     let (scan, ub) = tpipe.process_with_backend(tile_buf, &CpuBackend);
     (scan, ub.to_owned())
@@ -1435,10 +1440,10 @@ fn finish_and_save_f32(
             bordered
         };
     }
-    if let Some(fit) = finish.fit {
-        if let Some(resized) = resize::fit(&image, fit, encoding) {
-            image = resized;
-        }
+    if let Some(fit) = finish.fit
+        && let Some(resized) = resize::fit(&image, fit, encoding)
+    {
+        image = resized;
     }
     if target_space.name != encoding.space.name {
         stages::scanning::convert_output(&mut image, encoding.space.name, target_space.name, encoding.encoded);

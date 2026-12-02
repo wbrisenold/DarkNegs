@@ -570,6 +570,7 @@ struct Source {
 }
 
 impl Source {
+    #[allow(clippy::too_many_arguments)]
     fn current(
         &self,
         path: &Path,
@@ -1056,6 +1057,7 @@ impl Session {
 
     /// A negative's tile on `paper`: the enlarger's magenta, yellow and
     /// print exposure as Auto prints the frame there (`negative_auto`).
+    #[allow(clippy::too_many_arguments)]
     fn auto_negative_for_tile(
         &mut self,
         input: &Path,
@@ -1447,10 +1449,10 @@ impl Session {
                 );
                 ensure!(
                     input != reference_path
-                        && !std::fs::canonicalize(&reference_path)
+                        && std::fs::canonicalize(&reference_path)
                             .ok()
-                            .is_some_and(|output| std::fs::canonicalize(&input).ok().as_ref()
-                                == Some(&output)),
+                            .is_none_or(|output| std::fs::canonicalize(&input).ok().as_ref()
+                                != Some(&output)),
                     "The brightness reference must not replace the original photograph"
                 );
                 match spektrafilm_io::brightness::reference(
@@ -2515,6 +2517,8 @@ mod tests {
                             reduced_decode: false,
                             decode_only: false,
                             preview_colour_space: false,
+                            read_negative: None,
+                            auto_negative: None,
                         },
                     },
                     &data,
@@ -2650,6 +2654,8 @@ mod tests {
                             reduced_decode,
                             decode_only: false,
                             preview_colour_space: false,
+                            read_negative: None,
+                            auto_negative: None,
                         },
                     },
                     &data,
@@ -2689,6 +2695,8 @@ mod tests {
                         reduced_decode: true,
                         decode_only: true,
                         preview_colour_space: true,
+                        read_negative: None,
+                        auto_negative: None,
                     },
                 },
                 &data,
@@ -2741,6 +2749,8 @@ mod tests {
                             reduced_decode: true,
                             decode_only,
                             preview_colour_space: decode_only,
+                            read_negative: None,
+                            auto_negative: None,
                         },
                     },
                     &data,
@@ -2841,6 +2851,8 @@ mod tests {
                                     reduced_decode: false,
                                     decode_only: true,
                                     preview_colour_space: true,
+                                    read_negative: None,
+                                    auto_negative: None,
                                 },
                             },
                             &data,
@@ -2863,9 +2875,11 @@ mod tests {
                                     paper: "kodak_supra_endura".into(),
                                     params: Box::new(params.clone()),
                                     limit_preview: false,
-                                    preview_path: dir.join("render.rgba"),
+                                    preview_path: Some(dir.join("render.rgba")),
                                     interactive_scale: None,
                                     crop: None,
+                                    max_source_pixels: None,
+                                    retain_output: None,
                                 },
                             },
                             &data,
@@ -2954,6 +2968,8 @@ mod tests {
                             reduced_decode,
                             decode_only: false,
                             preview_colour_space: false,
+                            read_negative: None,
+                            auto_negative: None,
                         },
                     },
                     &data,
@@ -3017,9 +3033,12 @@ mod tests {
             }
         }
         let mut session = Session {
-            output: Some(Rendered { id: 1, key: Value::Null, response: Value::Null,
-                source: dir.join("input.png"), film: "kodak_gold_200".into(), encoding: Encoding::from(true),
-                post: PostParams::default(), image: source }),
+            source_cache: SourceCache {
+                output: Some(Rendered { id: 1, key: Value::Null, response: Value::Null,
+                    source: dir.join("input.png"), film: "kodak_gold_200".into(), encoding: Encoding::from(true),
+                    post: PostParams::default(), image: source }),
+                ..Default::default()
+            },
             ..Default::default()
         };
         // The right three columns, flipped, then a quarter turn clockwise.
@@ -3076,6 +3095,7 @@ mod tests {
                         params,
                         limit_preview: false,
                         preview_path: preview.clone(),
+                        max_source_pixels: None,
                     },
                 },
                 Path::new("."),
@@ -3102,6 +3122,7 @@ mod tests {
                         instagram: false,
                         crop: None,
                         rotate_cw: 0,
+                        flip: false,
                         fit: None,
                     },
                 },
@@ -3130,6 +3151,7 @@ mod tests {
                         instagram: false,
                         crop: None,
                         rotate_cw: 0,
+                        flip: false,
                         fit: None,
                     },
                 },
@@ -3181,9 +3203,11 @@ mod tests {
             paper: "kodak_portra_endura".into(),
             params,
             limit_preview: false,
-            preview_path: preview.clone(),
+            preview_path: Some(preview.clone()),
             interactive_scale: None,
             crop: None,
+            max_source_pixels: None,
+            retain_output: None,
         };
         let response = session
             .handle(
@@ -3225,6 +3249,7 @@ mod tests {
                             instagram: false,
                             crop: None,
                             rotate_cw: 0,
+                            flip: false,
                             fit: None,
                         },
                     },
@@ -3254,6 +3279,7 @@ mod tests {
                         params,
                         limit_preview: false,
                         preview_path: dir.join("original.rgba"),
+                        max_source_pixels: None,
                     },
                 },
                 &data,
@@ -3282,9 +3308,11 @@ mod tests {
             paper: "kodak_portra_endura".into(),
             params: Box::new(params),
             limit_preview: false,
-            preview_path: preview.into(),
+            preview_path: Some(preview.to_path_buf()),
             interactive_scale,
             crop,
+            max_source_pixels: None,
+            retain_output: None,
         }
     }
 
@@ -3315,9 +3343,11 @@ mod tests {
                 paper: "kodak_portra_endura".into(),
                 params,
                 limit_preview: false,
-                preview_path: preview.clone(),
+                preview_path: Some(preview.clone()),
                 interactive_scale,
                 crop: None,
+                max_source_pixels: None,
+                retain_output: None,
             }
         };
         let settled = |quick_first: bool| {
@@ -3401,9 +3431,11 @@ mod tests {
                 paper: "kodak_portra_endura".into(),
                 params,
                 limit_preview: false,
-                preview_path: preview.clone(),
+                preview_path: Some(preview.clone()),
                 interactive_scale,
                 crop: None,
+                max_source_pixels: None,
+                retain_output: None,
             }
         };
         let settled = |decode_first: bool| {
@@ -3429,6 +3461,8 @@ mod tests {
                                 reduced_decode: false,
                                 decode_only: true,
                                 preview_colour_space: false,
+                                read_negative: None,
+                                auto_negative: None,
                             },
                         },
                         &data,
@@ -3528,7 +3562,6 @@ mod tests {
             (Some(120), Some(40))
         );
         assert_eq!(full["export_resolution"], true);
-        drop(send);
         let image = session
             .source_cache
             .output
@@ -3548,7 +3581,6 @@ mod tests {
         let reused = send(2, render(&input, &preview, Some(60), Some(panned), None)).unwrap();
         assert_eq!(reused["photo_crop_width"].as_u64(), Some(60));
         assert_eq!(reused["output_width"].as_u64(), Some(120));
-        drop(send);
         let retained = session.source_cache.output.as_ref().unwrap();
         assert_eq!((retained.id, retained.image.data.as_ptr()), (2, image));
 
@@ -3591,9 +3623,11 @@ mod tests {
                 paper: "kodak_portra_endura".into(),
                 params,
                 limit_preview: false,
-                preview_path: preview.clone(),
+                preview_path: Some(preview.clone()),
                 interactive_scale: None,
                 crop: None,
+                max_source_pixels: None,
+                retain_output: None,
             }
         };
         assert!(
@@ -3614,6 +3648,7 @@ mod tests {
                 },
                 limit_preview: false,
                 preview_path: preview.clone(),
+                max_source_pixels: None,
             },
         )
         .unwrap();
@@ -3621,7 +3656,6 @@ mod tests {
             (original["width"].as_u64(), original["height"].as_u64()),
             (Some(40), Some(30))
         );
-        drop(send);
         assert_eq!(session.source_cache.output.as_ref().unwrap().id, 3);
         assert_ne!(
             session
@@ -3820,6 +3854,7 @@ mod tests {
                 instagram: false,
                 crop: None,
                 rotate_cw: 0,
+                flip: false,
                 fit: None,
             },
         };

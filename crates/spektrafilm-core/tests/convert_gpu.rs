@@ -76,7 +76,8 @@ fn a_scanned_negative_keeps_its_film_side_while_only_the_print_changes() {
         return;
     };
     let source = negative(96, 64);
-    let steps: Vec<(&str, bool, Box<dyn Fn(&mut RuntimeParams)>)> = vec![
+    type Step = (&'static str, bool, Box<dyn Fn(&mut RuntimeParams)>);
+    let steps: Vec<Step> = vec![
         ("first render", false, Box::new(|_| {})),
         ("magenta filter", true, Box::new(|p| p.enlarger.m_filter_shift = 4.0)),
         ("print exposure", true, Box::new(|p| p.enlarger.print_exposure = 1.2)),

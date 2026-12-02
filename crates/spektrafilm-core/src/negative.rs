@@ -250,8 +250,10 @@ impl NeutralAxis {
             .collect();
         // Never thinner for more light, so it inverts.
         for i in 1..count {
-            for c in 0..3 {
-                density[i][c] = density[i][c].max(density[i - 1][c]);
+            let (previous, rest) = density.split_at_mut(i);
+            let thinner = previous[i - 1];
+            for (value, &prev) in rest[0].iter_mut().zip(&thinner) {
+                *value = (*value).max(prev);
             }
         }
         Self { density }
@@ -263,7 +265,7 @@ impl NeutralAxis {
         let last = self.density.len() - 1;
         [0, 1, 2].map(|c| {
             let d = cmy[c];
-            if !(d > self.density[0][c]) {
+            if d.is_nan() || d <= self.density[0][c] {
                 return STOPS.0;
             }
             if d >= self.density[last][c] {
@@ -391,8 +393,8 @@ pub fn meter(axis: &NeutralAxis, density: &ImageBuf, density_range: [f64; 3], bo
             let zone = &mut light[((y - ys.start) / side) * nx + (x - xs.start) / side];
             zone.2 += 1;
             if picture_density(cmy, density_range) {
-                for c in 0..3 {
-                    zone.0[c] += 10f64.powf(-cmy[c]);
+                for (total, &d) in zone.0.iter_mut().zip(&cmy) {
+                    *total += 10f64.powf(-d);
                 }
                 zone.1 += 1;
             }
@@ -608,8 +610,8 @@ mod tests {
                 };
                 let rgb = converter.forward(cmy).map(|v| v * 0.6);
                 let i = ((y * w + x) * 3) as usize;
-                for c in 0..3 {
-                    image.data[i + c] = from_f64(rgb[c]);
+                for (dst, &src) in image.data[i..i + 3].iter_mut().zip(&rgb) {
+                    *dst = from_f64(src);
                 }
             }
         }
@@ -655,8 +657,8 @@ mod tests {
                 let (t, s) = (x as f64 / w as f64, y as f64 / h as f64);
                 let rgb = if t > 0.9 { [0.95, 0.95, 0.95] } else { [0.05 + 0.6 * t, 0.1 + 0.5 * s, 0.4 - 0.3 * t * s] };
                 let i = ((y * w + x) * 3) as usize;
-                for c in 0..3 {
-                    photo.data[i + c] = from_f64(rgb[c]);
+                for (dst, &src) in photo.data[i..i + 3].iter_mut().zip(&rgb) {
+                    *dst = from_f64(src);
                 }
             }
         }
@@ -677,8 +679,8 @@ mod tests {
             for x in 0..w {
                 let i = ((y * w + x) * 3) as usize;
                 let v = scene(x, y);
-                for c in 0..3 {
-                    rgb.data[i + c] = from_f64(v[c]);
+                for (dst, &src) in rgb.data[i..i + 3].iter_mut().zip(&v) {
+                    *dst = from_f64(src);
                 }
             }
         }
@@ -690,8 +692,8 @@ mod tests {
                 let i = ((y * w + x) * 3) as usize;
                 let cmy = if rebate && x < w / 5 { [0.0; 3] } else { [0, 1, 2].map(|c| to_f64(density.data[i + c])) };
                 let scan = converter.forward(cmy);
-                for c in 0..3 {
-                    image.data[i + c] = from_f64(scan[c]);
+                for (dst, &src) in image.data[i..i + 3].iter_mut().zip(&scan) {
+                    *dst = from_f64(src);
                 }
             }
         }

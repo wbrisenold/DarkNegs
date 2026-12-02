@@ -1010,7 +1010,6 @@ impl Pipeline {
             self.print_exposure_factor,
             self.preflash_raw,
         );
-        let mut backend = backend;
         if let Err(reason) = backend.image_capacity(image.width, image.height) {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
@@ -1448,7 +1447,6 @@ impl Pipeline {
             }
             scan
         };
-        let image = image;
         let log_film = stages::filming::expose(
             image,
             &self.film,

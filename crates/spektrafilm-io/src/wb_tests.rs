@@ -272,7 +272,7 @@ fn daylight_undoes_analog_balance() {
     let balanced = write_dng(&balanced, Some(balance));
     let bytes = std::fs::read(&balanced.0).unwrap();
     for mode in RawWhiteBalanceMode::ALL {
-        let wb = RawWhiteBalance { mode, temperature: 3200.0, tint: 0.85 };
+        let wb = RawWhiteBalance { mode, temperature: 3200.0, tint: 0.85, ..Default::default() };
         let expected = load_raw_with_wb(&plain.0, wb).unwrap().data;
         for actual in [load_raw_with_wb(&balanced.0, wb).unwrap().data, load_raw_bytes(&bytes, wb).unwrap().data] {
             assert_eq!(actual.len(), expected.len());

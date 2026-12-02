@@ -109,9 +109,11 @@ fn tiled_gpu_matches_whole_frame_byte_for_byte_with_grain_usm_glare_unsharp_prep
     params.prep.midtone_detail = 30.0;
     params.prep.exposure_ev = -0.25;
 
-    let mut post = PostParams::default();
-    post.contrast = 12.0;
-    post.saturation = 8.0;
+    let post = PostParams {
+        contrast: 12.0,
+        saturation: 8.0,
+        ..PostParams::default()
+    };
 
     let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
     let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
@@ -204,9 +206,11 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
     // Write a 16-bit PNG input with synthetic EXIF metadata.
     let input_img = synthetic_scene(480, 320);
     let input_path = tmp.join("input.png");
-    let mut meta = ImageMetadata::default();
-    meta.make = Some("Leica Camera AG".to_owned());
-    meta.model = Some("Q3".to_owned());
+    let meta = ImageMetadata {
+        make: Some("Leica Camera AG".to_owned()),
+        model: Some("Q3".to_owned()),
+        ..ImageMetadata::default()
+    };
     save_image_with_options(
         &input_img,
         &input_path,
@@ -272,7 +276,7 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             flip: true,
             rotate_cw: 1,
             border: Some(BorderStyle::Solid),
-            border_options: border_opts.clone(),
+            border_options: border_opts,
             instagram: false,
             fit: None,
             save_options: save_jpg.clone(),
@@ -402,6 +406,7 @@ fn compact_linear_raw_sensor_matches_full_decode_on_bundled_dng() {
             white_balance: RawWhiteBalance::default(),
             apply_orientation: true,
             lens_correction: LensCorrection::default(),
+            decode_scale: 1.0,
             max_long_side: 0,
         },
         RawDecoderPreference::Rawler,

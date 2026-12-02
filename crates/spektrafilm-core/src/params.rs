@@ -1146,7 +1146,7 @@ impl Default for SettingsParams {
 }
 
 /// Top-level runtime parameters. Combines all sub-parameter groups.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RuntimeParams {
     /// Scene preparation before the film model; see [`crate::prep`].
     #[serde(default)]
@@ -1170,23 +1170,6 @@ pub struct RuntimeParams {
     pub post: crate::post::PostParams,
     #[serde(default)]
     pub workflow: WorkflowParams,
-}
-
-impl Default for RuntimeParams {
-    fn default() -> Self {
-        Self {
-            prep: crate::prep::PrepParams::default(),
-            camera: CameraParams::default(),
-            enlarger: EnlargerParams::default(),
-            scanner: ScannerParams::default(),
-            film_render: FilmRenderingParams::default(),
-            print_render: PrintRenderingParams::default(),
-            io: IoParams::default(),
-            settings: SettingsParams::default(),
-            post: crate::post::PostParams::default(),
-            workflow: WorkflowParams::default(),
-        }
-    }
 }
 
 /// Fields that hold `null` but default to a value, so the dotted paths

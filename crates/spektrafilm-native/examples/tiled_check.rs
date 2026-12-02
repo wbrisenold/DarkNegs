@@ -1,5 +1,8 @@
 //! Compare whole-frame vs shared tiled export natively (byte-identity & RSS).
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use spektrafilm_core::{
     params::RuntimeParams,
@@ -54,8 +57,8 @@ fn build_params(args: &[String]) -> RuntimeParams {
 }
 
 fn run_whole(
-    data: &PathBuf,
-    photo: &PathBuf,
+    data: &Path,
+    photo: &Path,
     params: &RuntimeParams,
     backend: &dyn ComputeBackend,
 ) -> (u32, u32, Vec<u8>) {
@@ -66,6 +69,7 @@ fn run_whole(
             white_balance: RawWhiteBalance::default(),
             apply_orientation: true,
             lens_correction: LensCorrection::default(),
+            decode_scale: 1.0,
             max_long_side: 0,
         },
         RawDecoderPreference::Rawler,
@@ -111,8 +115,8 @@ fn run_whole(
 }
 
 fn run_tiled(
-    data: &PathBuf,
-    photo: &PathBuf,
+    data: &Path,
+    photo: &Path,
     params: &RuntimeParams,
     backend: &dyn ComputeBackend,
 ) -> (u32, u32, Vec<u8>) {
