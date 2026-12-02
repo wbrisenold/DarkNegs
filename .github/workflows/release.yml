@@ -414,7 +414,9 @@ jobs:
         run: |
           set -euo pipefail
           ks=""
-          cleanup() { [ -n "$ks" ] && rm -f "$ks"; }
+          # An EXIT trap's last command decides the job's status: without a
+          # keystore the test is false, so end the trap on an always-zero one.
+          cleanup() { if [ -n "$ks" ]; then rm -f "$ks"; fi; }
           trap cleanup EXIT
           if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
             ks="$(mktemp "${RUNNER_TEMP:-/tmp}/negs-android.XXXXXX.keystore")"

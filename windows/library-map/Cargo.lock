@@ -1373,7 +1373,6 @@ dependencies = [
  "rand_mt",
  "rayon",
  "rustfft",
- "thiserror",
 ]
 
 [[package]]
