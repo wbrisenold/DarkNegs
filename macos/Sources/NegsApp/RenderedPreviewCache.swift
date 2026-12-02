@@ -57,13 +57,6 @@ final class RenderedPreviewCache: @unchecked Sendable {
         }
         do {
             var files = try [stamp(source), stamp(paths.helper), stamp(paths.data)]
-            // A custom LUT can be replaced without changing its path or edits.
-            // Include its identity so launch never restores pixels from the
-            // previous contents of that LUT.
-            let lutPath = state.params["io.referent_logc3_path"].string
-            if !lutPath.isEmpty {
-                try files.append(stamp(URL(fileURLWithPath: lutPath)))
-            }
             guard let items = FileManager.default.enumerator(at: paths.data, includingPropertiesForKeys: [.isRegularFileKey])
             else { return nil }
             for case let url as URL in items {

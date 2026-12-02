@@ -16,8 +16,7 @@ __pycache__/
 # machine-local and not shared through git.
 .beads/
 
-# Cullen Kelly Referent is user licensed; local package builds may bundle it,
-# but never commit or publish the LUT itself.
+# Local packaging assets; never commit or publish them.
 local-assets/
 
 # Diagnostic outputs from local runs (test renders, exports).

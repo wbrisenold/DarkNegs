@@ -98,18 +98,7 @@ struct TabEdit: Identifiable, Equatable {
                 target: .param("prep.color_correction_offset")
             ))
         }
-        for field in [
-            "strength",
-            "target_hue",
-            "complementary_hue",
-            "target_saturation",
-            "luminance_mask",
-            "neutral_protection",
-            "method",
-            "color_wash",
-        ] {
-            path("Color separation · \(words(field))", "post.color_separation.\(field)")
-        }
+
         for field in ["master", "red", "yellow", "green", "cyan", "blue", "magenta"] {
             path("Color density · \(words(field))", "post.color_density.\(field)")
         }

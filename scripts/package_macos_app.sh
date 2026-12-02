@@ -214,14 +214,6 @@ cp vendor/rawler/LICENSE "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/rawl
 cp vendor/libraw/LICENSE.LGPL "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/LibRaw-LICENSE.LGPL.txt"
 cp vendor/libraw/LICENSE.CDDL "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/LibRaw-LICENSE.CDDL.txt"
 cp vendor/libraw/COPYRIGHT "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/LibRaw-COPYRIGHT.txt"
-# Referent is free to download but carries no redistribution grant. Bundle a
-# copy only into a local package when the user has installed their LUT; never
-# add it to source archives or the public repository.
-referent_lut="${REFERENT_LUT_PATH:-/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/Luma Production LUTs/Viewing and Output/Referent/Referent_LogC3_to_Rec709.cube}"
-if [[ -f "$referent_lut" ]]; then
-    mkdir -p "$APP_BUNDLE/Contents/Resources/LUTs"
-    cp "$referent_lut" "$APP_BUNDLE/Contents/Resources/LUTs/Referent_LogC3_to_Rec709.cube"
-fi
 chmod +x "$APP_BUNDLE/Contents/MacOS/NegsApp" \
     "$APP_BUNDLE/Contents/MacOS/spektrafilm-native" \
     "$APP_BUNDLE/Contents/MacOS/spektrafilm" \
@@ -260,13 +252,6 @@ For ZIP downloads, unzip the app and move it to Applications.
 No Rust, Homebrew, or separate data download is needed.
 The native SwiftUI interface requires macOS 14 or newer and runs natively on
 the architecture or architectures included in this package.
-
-Referent input transform:
-- When the locally licensed Referent LogC3 LUT is installed in DaVinci Resolve,
-  local app packages bundle it and use that bundled copy by default.
-- The LUT is third-party material and is not included in source archives or
-  public CI releases. Install your licensed copy at Resolve's standard LUT path
-  or choose it in Input Transform settings.
 
 Native interface:
 - Standard macOS menus, toolbar, adjustment inspector, and open/save dialogs.

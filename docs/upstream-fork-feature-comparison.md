@@ -56,13 +56,11 @@ UI: Color tab, **RAW White Balance** section; capture the neutral-area picker an
 
 ![Live Color panel showing the RAW neutral-area picker](readme/raw-white-balance.webp)
 
-### Color separation and ME deSatch
+### ME deSatch
 
-Color separation adds selectable harmony styles, an anchor-hue picker and strength/fine-tuning controls. ME deSatch adds global and hue-family color-density controls; zero is identity and the controls reduce color density. Color separation chooses and shifts tonal hues; it does not add saturation. The implementation adapts inferred controls because the original DCTL is opaque. ME deSatch behavior and source licensing are documented in `docs/me-desatch-notice.md`.
+ME deSatch adds global and hue-family color-density controls; zero is identity and the controls reduce color density. The implementation adapts inferred controls because the original DCTL is opaque. Behavior and source licensing are documented in `docs/me-desatch-notice.md`.
 
-UI: Color tab, **Color Separation** and **Color Density · ME deSatch** sections. Sources: `macos/Sources/NegsApp/ColorSeparationPreset.swift`, `Inspector.swift`, `crates/spektrafilm-core/src/post.rs`, `color_harmonizer.rs`.
-
-![Live Color panel showing color separation and global and hue-family ME deSatch controls](readme/color-separation-desatch.webp)
+UI: Color tab, **Color Density · ME deSatch** section. Sources: `macos/Sources/NegsApp/Inspector.swift`, `crates/spektrafilm-core/src/post.rs`.
 
 ### Skin Shaper
 
@@ -74,9 +72,9 @@ UI: Color tab, **Skin Shaper** section. Sources: `macos/Sources/NegsApp/Inspecto
 
 ### Added output looks
 
-Output Transform includes Negs AgX Base, a darktable-inspired AgX transform, and Referent/HNCS combinations. Negs AgX Base is a compact approximation adapted from the published Filament fit; it is not a one-to-one Blender transform. The darktable option is inspired by darktable's implementation and is not claimed as exact parity. HNCS is explicitly an approximation, not Hasselblad's proprietary rendering. Referent requires a compatible `.cube` LUT supplied by the user or installed separately; it is not bundled in source or release archives.
+Output Transform includes Negs AgX Base and HNCS options. Negs AgX Base is a compact approximation adapted from the published Filament fit; it is not a one-to-one Blender transform. HNCS is explicitly an approximation, not Hasselblad's proprietary rendering.
 
-UI: **Scan & Color → Output Transform**, selector and LUT status/actions. Sources: `macos/Sources/NegsApp/Inspector.swift`, `crates/spektrafilm-core/src/agx.rs`, `darktable_agx.rs`, `hncs.rs`, `referent.rs`; HNCS attribution in `macos/ThirdPartyLicenses/Hncs-MIT.txt`.
+UI: **Scan & Color → Output Transform**, selector. Sources: `macos/Sources/NegsApp/Inspector.swift`, `crates/spektrafilm-core/src/agx.rs`, `hncs.rs`; HNCS attribution in `macos/ThirdPartyLicenses/Hncs-MIT.txt`.
 
 ![Live Output Transform control with AgX Negs Fit selected](readme/output-looks.webp)
 

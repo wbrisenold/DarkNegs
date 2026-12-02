@@ -13,7 +13,6 @@
 //! The arithmetic is f32 even in the f64 build: the tables already limit
 //! accuracy to about 2e-7, far below a 16-bit output step, and the f64
 //! build's purpose, parity with the Python reference, doesn't cover Post.
-use crate::color_harmonizer::ColorHarmonizer;
 use base64::Engine as _;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -39,9 +38,6 @@ pub struct PostParams {
     /// Scales colourfulness at constant luminance; -100 is monochrome.
     #[serde(default)]
     pub saturation: f32,
-    /// Inferred color separation controls; the original DCTL source is opaque.
-    #[serde(default)]
-    pub color_separation: ColorSeparationParams,
     /// Mono Shaper style skin hue and luminance shaping controls.
     #[serde(default)]
     pub skin_shaper: SkinShaperParams,
@@ -231,45 +227,6 @@ impl Default for FilmExpandParams {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct ColorSeparationParams {
-    #[serde(default)]
-    pub strength: f32,
-    #[serde(default = "default_target_hue")]
-    pub target_hue: f32,
-    #[serde(default = "default_complementary_hue")]
-    pub complementary_hue: f32,
-    #[serde(default = "default_target_saturation")]
-    pub target_saturation: f32,
-    #[serde(default)]
-    pub luminance_mask: f32,
-    #[serde(default)]
-    pub neutral_protection: f32,
-    #[serde(default)]
-    pub method: f32,
-    #[serde(default)]
-    pub color_wash: bool,
-    #[serde(default)]
-    pub harmony_rule: ColorHarmonyRule,
-}
-
-/// Harmony geometry for Color Separation. Unknown sidecar values fall back to
-/// the legacy manual target/complement pair.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ColorHarmonyRule {
-    Monochromatic,
-    Analogous,
-    Complementary,
-    SplitComplementary,
-    Triadic,
-    Tetradic,
-    Square,
-    #[default]
-    #[serde(other)]
-    Manual,
-}
-
 /// Skin shaper controls shared by the CPU post pass and resident display shader.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SkinShaperParams {
@@ -323,16 +280,6 @@ impl SkinShaperParams {
             && self.hue_rotate == 0.0
             && !self.phighlighter
     }
-}
-
-fn default_target_hue() -> f32 {
-    35.0
-}
-fn default_complementary_hue() -> f32 {
-    215.0
-}
-fn default_target_saturation() -> f32 {
-    20.0
 }
 
 fn density_control(value: f32) -> f32 {
@@ -400,22 +347,6 @@ fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] 
     .map(|v| v.clamp(0.0, 1.0))
 }
 
-impl Default for ColorSeparationParams {
-    fn default() -> Self {
-        Self {
-            strength: 0.0,
-            target_hue: 35.0,
-            complementary_hue: 215.0,
-            target_saturation: 20.0,
-            luminance_mask: 0.0,
-            neutral_protection: 70.0,
-            method: 50.0,
-            color_wash: false,
-            harmony_rule: ColorHarmonyRule::Manual,
-        }
-    }
-}
-
 impl PostParams {
     pub fn is_identity(&self) -> bool {
         self.brightness == 0.0
@@ -423,7 +354,6 @@ impl PostParams {
             && self.whites == 0.0
             && self.blacks == 0.0
             && self.saturation == 0.0
-            && self.color_separation.strength == 0.0
             && self.skin_shaper.is_identity()
             && self.color_density.is_identity()
             && (self.background_mask_png_base64.is_empty()
@@ -675,8 +605,6 @@ pub struct PostProcess {
     encode: Vec<f32>,
     /// Linear luminance → adjusted linear luminance, sampled on √Y.
     tone: Vec<f32>,
-    color_separation: ColorSeparationParams,
-    color_harmonizer: ColorHarmonizer,
     skin_shaper: SkinShaperParams,
     color_density: ColorDensityParams,
     film_compression: FilmCompressionParams,
@@ -846,7 +774,6 @@ impl PostProcess {
         }
         let decode = samples(&|v| space.decode(v));
         let encode = samples(&|s| space.encode(s * s));
-        let color_harmonizer = ColorHarmonizer::new(params.color_separation, target_space, &decode);
         Self {
             saturation: params.saturation / 100.0,
             luma: luminance_weights(color_space),
@@ -854,8 +781,6 @@ impl PostProcess {
             decode,
             encode,
             tone: samples(&|s| srgb_decode(tone(params, srgb_encode(s * s)))),
-            color_separation: params.color_separation,
-            color_harmonizer,
             skin_shaper: params.skin_shaper,
             color_density: params.color_density,
             film_compression: params.film_compression,
@@ -903,13 +828,12 @@ impl PostProcess {
         }
         c = c.map(|v| (y2 + (v - y2) * f).clamp(0.0, 1.0));
         // Hue is a perceptual control selected from the displayed scan. Run
-        // the hue-band operation in the output's encoded RGB space so its
-        // angle matches the hue seen in the image and in the picker. The
-        // surrounding tone work stays linear and the separation result is
-        // decoded before returning to the rest of the pipeline.
+        // the display-referred operations in the output's encoded RGB space
+        // so hue angles match the image and the picker. The surrounding tone
+        // work stays linear and the result is decoded before returning to the
+        // rest of the pipeline.
         if (self.film_expand.enabled && self.film_expand.impact > 0.0)
             || (self.film_compression.enabled && self.film_compression.impact > 0.0)
-            || self.color_separation.strength > 0.0
             || !self.skin_shaper.is_identity()
             || !self.color_density.is_identity()
         {
@@ -955,14 +879,7 @@ impl PostProcess {
                         display.map(|v| (target + (v - y) * target / y * density).clamp(0.0, 1.0));
                 }
             }
-            if self.color_separation.strength > 0.0 {
-                display = self.color_harmonizer.apply(
-                    display,
-                    self.color_separation,
-                    &self.decode,
-                    &self.encode,
-                );
-            }
+
             if !self.skin_shaper.is_identity() {
                 display = apply_skin_shaper(display, self.skin_shaper);
             }
@@ -1018,20 +935,6 @@ impl PostProcess {
             decode: self.decode.clone(),
             encode: self.encode.clone(),
             tone: self.tone.clone(),
-            color_separation: spektrafilm_gpu::DisplayColorSeparation {
-                strength: self.color_separation.strength,
-                target_hue: self.color_separation.target_hue,
-                complementary_hue: self.color_separation.complementary_hue,
-                target_saturation: self.color_separation.target_saturation,
-                luminance_mask: self.color_separation.luminance_mask,
-                neutral_protection: self.color_separation.neutral_protection,
-                method: self.color_separation.method,
-                color_wash: self.color_separation.color_wash,
-                output_to_xyz_d65: self.color_harmonizer.output_to_xyz_d65(),
-                xyz_d65_to_output: self.color_harmonizer.xyz_d65_to_output(),
-                harmony_nodes: self.color_harmonizer.nodes(),
-                harmony_node_count: self.color_harmonizer.node_count(),
-            },
             skin_shaper: spektrafilm_gpu::DisplaySkinShaper {
                 global_sat: self.skin_shaper.global_sat,
                 global_dens: self.skin_shaper.global_dens,
@@ -1237,304 +1140,6 @@ mod tests {
         assert!(out.iter().all(|v| (0.0..=1.0).contains(v)));
         assert!((luma(out) - luma([0.9, 0.3, 0.1])).abs() < 1e-3);
         assert!(out[0] - out[2] > 0.8);
-    }
-
-    #[test]
-    fn split_toning_visibly_moves_toward_the_highlight_tone_and_keeps_jch_chroma() {
-        let edit = PostParams {
-            color_separation: ColorSeparationParams {
-                strength: 100.0,
-                target_hue: 30.0,
-                complementary_hue: 210.0,
-                target_saturation: 0.0,
-                luminance_mask: 0.0,
-                neutral_protection: 0.0,
-                method: 100.0,
-                color_wash: true,
-                harmony_rule: ColorHarmonyRule::Manual,
-            },
-            ..Default::default()
-        };
-        let process = PostProcess::new(&edit, true, "sRGB");
-        let original = test_hsv_to_rgb(48.0, 0.72, 0.68);
-        let anchor = test_hsv_to_rgb(30.0, 0.8, 0.72);
-        let output = process.apply_rgb(original);
-        let hue_distance = |a: f32, b: f32| {
-            let d = (a - b).rem_euclid(std::f32::consts::TAU);
-            d.min(std::f32::consts::TAU - d)
-        };
-        let original_jch = test_srgb_to_jch(original);
-        let output_jch = test_srgb_to_jch(output);
-        let anchor_jch = test_srgb_to_jch(anchor);
-        let visible_change = original
-            .iter()
-            .zip(output)
-            .map(|(before, after)| (before - after).powi(2))
-            .sum::<f32>()
-            .sqrt();
-        assert!(
-            visible_change > 0.08,
-            "tone should make a visible change: {visible_change}"
-        );
-        let hue = |jch: [f32; 3]| jch[2].rem_euclid(std::f32::consts::TAU);
-        assert!(
-            hue_distance(hue(output_jch), hue(anchor_jch))
-                < hue_distance(hue(original_jch), hue(anchor_jch)),
-            "output must move perceptually toward the selected anchor"
-        );
-        assert!((output_jch[1] - original_jch[1]).abs() < 0.002);
-    }
-
-    #[test]
-    fn split_toning_keeps_a_matching_tone_and_neutrals_stable() {
-        let edit = PostParams {
-            color_separation: ColorSeparationParams {
-                strength: 100.0,
-                target_hue: 30.0,
-                complementary_hue: 210.0,
-                target_saturation: 0.0,
-                luminance_mask: 0.0,
-                neutral_protection: 100.0,
-                method: 100.0,
-                color_wash: true,
-                harmony_rule: ColorHarmonyRule::Manual,
-            },
-            ..Default::default()
-        };
-        let process = PostProcess::new(&edit, true, "sRGB");
-        let anchor = test_hsv_to_rgb(30.0, 0.8, 0.72);
-        let neutral = [0.42, 0.42, 0.42];
-        let anchor_output = process.apply_rgb(anchor);
-        let neutral_output = process.apply_rgb(neutral);
-        for channel in 0..3 {
-            assert!(
-                (anchor_output[channel] - anchor[channel]).abs() < 1e-4,
-                "anchor output {anchor_output:?} differs from {anchor:?}"
-            );
-            assert!(
-                (neutral_output[channel] - neutral[channel]).abs() < 1e-4,
-                "neutral output {neutral_output:?} differs from {neutral:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn color_toning_styles_and_controls_change_post_render_output() {
-        let colours = [
-            test_hsv_to_rgb(12.0, 0.72, 0.78),
-            test_hsv_to_rgb(34.0, 0.72, 0.64),
-            test_hsv_to_rgb(92.0, 0.72, 0.50),
-            test_hsv_to_rgb(176.0, 0.72, 0.38),
-            test_hsv_to_rgb(228.0, 0.72, 0.24),
-        ];
-        let base = params(|p| {
-            p.color_separation = ColorSeparationParams {
-                strength: 82.0,
-                target_hue: 30.0,
-                complementary_hue: 220.0,
-                target_saturation: 0.0,
-                luminance_mask: 0.0,
-                neutral_protection: 0.0,
-                method: 40.0,
-                color_wash: false,
-                harmony_rule: ColorHarmonyRule::Manual,
-            };
-        });
-        let render = |settings: &PostParams, space: &str| {
-            let process = PostProcess::new(settings, true, space);
-            colours.map(|colour| process.apply_rgb(colour))
-        };
-        let baseline = render(&base, "sRGB");
-        type ParamChange = (&'static str, fn(&mut PostParams));
-        let changes: [ParamChange; 8] = [
-            ("strength", |p| p.color_separation.strength = 28.0),
-            ("target hue", |p| p.color_separation.target_hue = 75.0),
-            ("complementary hue", |p| {
-                p.color_separation.complementary_hue = 265.0
-            }),
-            ("saturation floor", |p| {
-                p.color_separation.target_saturation = 68.0
-            }),
-            ("tone pivot", |p| p.color_separation.luminance_mask = -75.0),
-            ("neutral protection", |p| {
-                p.color_separation.neutral_protection = 85.0
-            }),
-            ("transition width", |p| p.color_separation.method = 90.0),
-            ("color wash", |p| p.color_separation.color_wash = true),
-        ];
-        for (name, change) in changes {
-            let mut candidate = base.clone();
-            change(&mut candidate);
-            assert_ne!(
-                render(&candidate, "sRGB"),
-                baseline,
-                "{name} must affect rendered color"
-            );
-        }
-
-        let mut triadic = base.clone();
-        triadic.color_separation.harmony_rule = ColorHarmonyRule::Triadic;
-        assert_ne!(
-            render(&triadic, "sRGB"),
-            baseline,
-            "the selected tone style must affect output"
-        );
-        let wide_gamut = render(&base, "Rec.2020");
-        assert!(
-            wide_gamut
-                .iter()
-                .flatten()
-                .all(|channel| channel.is_finite() && (0.0..=1.0).contains(channel))
-        );
-    }
-
-    #[test]
-    fn selected_toning_style_is_visible_with_default_protection_and_no_chroma_boost() {
-        let baseline = PostProcess::new(&PostParams::default(), true, "sRGB");
-        let styles = [
-            ColorHarmonyRule::Analogous,
-            ColorHarmonyRule::Complementary,
-            ColorHarmonyRule::SplitComplementary,
-            ColorHarmonyRule::Triadic,
-            ColorHarmonyRule::Tetradic,
-            ColorHarmonyRule::Square,
-            ColorHarmonyRule::Monochromatic,
-        ];
-        let colored = test_hsv_to_rgb(52.0, 0.72, 0.68);
-        let mut outputs = Vec::with_capacity(styles.len());
-        for style in styles {
-            let mut toned = PostParams::default();
-            toned.color_separation.strength = 72.0;
-            toned.color_separation.harmony_rule = style;
-            let process = PostProcess::new(&toned, true, "sRGB");
-            let output = process.apply_rgb(colored);
-            let change = colored
-                .iter()
-                .zip(output)
-                .map(|(before, after)| (before - after).powi(2))
-                .sum::<f32>()
-                .sqrt();
-            assert!(
-                change > 0.01,
-                "{style:?} should visibly change color: {change}"
-            );
-            assert_ne!(
-                output,
-                baseline.apply_rgb(colored),
-                "{style:?} must differ from identity"
-            );
-            outputs.push((style, output));
-        }
-        for (index, (style, output)) in outputs.iter().enumerate() {
-            for (other_style, other_output) in &outputs[index + 1..] {
-                let difference = output
-                    .iter()
-                    .zip(other_output)
-                    .map(|(left, right)| (left - right).powi(2))
-                    .sum::<f32>()
-                    .sqrt();
-                assert!(
-                    difference > 0.001,
-                    "{style:?} and {other_style:?} should differ on same fixture: {difference}"
-                );
-            }
-        }
-
-        let neutral = [0.42, 0.42, 0.42];
-        for (style, hue) in [
-            (ColorHarmonyRule::Complementary, 52.0),
-            (ColorHarmonyRule::Monochromatic, 70.0),
-        ] {
-            let mut toned = PostParams::default();
-            toned.color_separation.strength = 72.0;
-            toned.color_separation.harmony_rule = style;
-            let process = PostProcess::new(&toned, true, "sRGB");
-            let colored = test_hsv_to_rgb(hue, 0.72, 0.68);
-            let output = process.apply_rgb(colored);
-            let neutral_output = process.apply_rgb(neutral);
-            assert!(
-                (test_srgb_to_jch(output)[1] - test_srgb_to_jch(colored)[1]) <= 0.003,
-                "{style:?} must not raise chroma: {colored:?} -> {output:?}"
-            );
-            assert!(
-                neutral_output
-                    .iter()
-                    .zip(neutral)
-                    .all(|(after, before)| (after - before).abs() < 1e-4),
-                "{style:?} should preserve neutral pixels: {neutral_output:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn old_color_separation_sidecars_default_to_manual_harmony() {
-        let mut legacy = serde_json::to_value(ColorSeparationParams::default()).unwrap();
-        legacy.as_object_mut().unwrap().remove("harmony_rule");
-        let decoded: ColorSeparationParams = serde_json::from_value(legacy).unwrap();
-        assert_eq!(decoded.harmony_rule, ColorHarmonyRule::Manual);
-
-        let mut unknown = serde_json::to_value(ColorSeparationParams::default()).unwrap();
-        unknown["harmony_rule"] = serde_json::Value::String("future_rule".into());
-        let decoded: ColorSeparationParams = serde_json::from_value(unknown).unwrap();
-        assert_eq!(decoded.harmony_rule, ColorHarmonyRule::Manual);
-    }
-
-    fn test_hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
-        let chroma = value * saturation;
-        let x = chroma * (1.0 - ((hue / 60.0).rem_euclid(2.0) - 1.0).abs());
-        let m = value - chroma;
-        let rgb = if hue < 60.0 {
-            [chroma, x, 0.0]
-        } else if hue < 120.0 {
-            [x, chroma, 0.0]
-        } else if hue < 180.0 {
-            [0.0, chroma, x]
-        } else if hue < 240.0 {
-            [0.0, x, chroma]
-        } else if hue < 300.0 {
-            [x, 0.0, chroma]
-        } else {
-            [chroma, 0.0, x]
-        };
-        rgb.map(|channel| channel + m)
-    }
-
-    fn test_srgb_to_jch(rgb: [f32; 3]) -> [f32; 3] {
-        let linear = rgb.map(|v| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        let xyz = [
-            0.4124564 * linear[0] + 0.3575761 * linear[1] + 0.1804375 * linear[2],
-            0.2126729 * linear[0] + 0.7151522 * linear[1] + 0.0721750 * linear[2],
-            0.0193339 * linear[0] + 0.119_192 * linear[1] + 0.9503041 * linear[2],
-        ];
-        let sum = xyz[0] + xyz[1] + xyz[2];
-        let x = xyz[0] / sum;
-        let y = xyz[1] / sum;
-        let uvd = [
-            -0.783941 * x + 0.27751298 * y + 0.15383658,
-            0.74527353 * x - 0.20537587 * y - 0.16547838,
-            0.3187073 * x + 2.167437 * y + 0.29132056,
-        ];
-        let u = uvd[0] / uvd[2];
-        let v = uvd[1] / uvd[2];
-        let us = 1.3965623 * u / (u.abs() + 1.4921736);
-        let vs = 1.4513954 * v / (v.abs() + 1.5248864);
-        let up = -1.1249839 * us - 0.9804837 * vs;
-        let vp = 1.8632332 * us + 1.9718531 * vs;
-        let y_hat = xyz[1].powf(0.63165134);
-        let ls = 2.0988838 * y_hat / (y_hat + 1.1242677);
-        let lw = 2.0988838 / (1.0 + 1.1242677);
-        let m2 = up * up + vp * vp;
-        [
-            ls / lw,
-            15.932994 * ls.powf(0.652_399_8) * m2.powf(0.6007557) / lw,
-            vp.atan2(up),
-        ]
     }
 
     #[test]

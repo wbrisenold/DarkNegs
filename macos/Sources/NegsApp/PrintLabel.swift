@@ -12,7 +12,7 @@ struct PrintLabel: View {
         let scanning = model.value("io.scan_film").bool
         let original = model.original != nil
         let kind = PrintLabelLayout.kind(scanning: scanning)
-        let look = RenderLook(rawValue: model.value("io.render_look").string) ?? .referentOutput
+        let look = RenderLook(rawValue: model.value("io.render_look").string) ?? .hncs
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "camera.aperture").font(.system(size: 10, weight: .semibold))
@@ -106,12 +106,8 @@ struct PrintLabel: View {
 private enum RenderLook: String, CaseIterable, Identifiable {
     case original = "off"
     case agx
-    case darktableAgx = "darktable_agx"
     case hncs = "hasselblad_hncs"
     case hncsSmooth = "hasselblad_hncs_smooth"
-    case referentOutput = "referent_output"
-    case referentOutputHNCS = "referent_output_hncs_tone"
-    case referentOutputHNCSSmooth = "referent_output_hncs_smooth_tone"
 
     var id: String {
         rawValue
@@ -121,12 +117,8 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         switch self {
         case .original: "Original Tone"
         case .agx: "AgX · Negs Fit"
-        case .darktableAgx: "AgX · darktable"
         case .hncs: "HNCS · Reference"
         case .hncsSmooth: "HNCS · Smooth"
-        case .referentOutput: "Full Output"
-        case .referentOutputHNCS: "Full Output + HNCS · Reference"
-        case .referentOutputHNCSSmooth: "Full Output + HNCS · Smooth"
         }
     }
 
@@ -134,12 +126,8 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         switch self {
         case .original: "Original Tone Mapper"
         case .agx: "AgX · Negs Fit · Rec.2020 Base"
-        case .darktableAgx: "AgX · darktable · Rec.2020 Base"
         case .hncs: "HNCS Lightness Look · Reference (CLAHE)"
         case .hncsSmooth: "HNCS Lightness Look · Smooth (no local contrast)"
-        case .referentOutput: "Referent Full Output Transform"
-        case .referentOutputHNCS: "Referent Full Output + HNCS Tone · Reference (CLAHE)"
-        case .referentOutputHNCSSmooth: "Referent Full Output + HNCS Tone · Smooth"
         }
     }
 }

@@ -11,14 +11,7 @@ struct Post {
     on: u32,
     encoded: u32,
     saturation: f32,
-    color_strength: f32,
     luma: vec4<f32>,
-    color: vec4<f32>,
-    color_flags: vec4<f32>,
-    output_to_xyz_d65: array<vec4<f32>, 3>,
-    xyz_d65_to_output: array<vec4<f32>, 3>,
-    harmony_nodes: vec4<f32>,
-    harmony_meta: vec4<u32>,
     film_compression: vec4<f32>,
     film_expand: vec4<f32>,
     skin: vec4<f32>,
@@ -107,54 +100,6 @@ fn post_hue_distance(hue_a: f32, hue_b: f32) -> f32 {
 
 fn post_is_in_gamut(rgb: vec3<f32>) -> bool {
     return all(rgb >= vec3<f32>(0.0)) && all(rgb <= vec3<f32>(1.0));
-}
-
-fn post_color_separation(rgb: vec3<f32>) -> vec3<f32> {
-    let node_count = min(post.harmony_meta.x, 4u);
-    if post.color_strength <= 0.0 || node_count == 0u { return rgb; }
-    let linear_output = vec3<f32>(post_lookup(0u, rgb.r), post_lookup(0u, rgb.g), post_lookup(0u, rgb.b));
-    let xyz = post_matrix_rgb(post.output_to_xyz_d65, linear_output);
-    var jch = post_xyz_to_jch(xyz);
-    let chroma = jch.y;
-    if chroma <= 1e-7 { return rgb; }
-    let hsv = post_rgb_to_hsv(rgb);
-    let neutral = clamp(post.color_flags.x, 0.0, 1.0);
-    let chroma_protection = chroma / (chroma + neutral * neutral * neutral * 0.03 + 1e-5);
-    let saturation_mask = clamp((hsv.y - clamp(post.color.z, 0.0, 1.0)) / 0.35, 0.0, 1.0);
-    let transition_width = 0.08 + clamp(post.color_flags.y, 0.0, 1.0) * 0.52;
-    let pivot = clamp(0.5 + post.color.w * 0.5, 0.1, 0.9);
-    let highlight_mix = smoothstep(pivot - transition_width * 0.5,
-                                   pivot + transition_width * 0.5, jch.x);
-    let shadow_hue = post.harmony_nodes[0];
-    let highlight_hue = post.harmony_nodes[node_count - 1u];
-    let toned_hue = shadow_hue + post_hue_delta(shadow_hue, highlight_hue) * highlight_mix;
-    let amount = post.color_strength * chroma_protection * saturation_mask;
-    let hue_shift = post_hue_delta(jch.z, toned_hue) * amount;
-    if abs(hue_shift) < 1e-7 { return rgb; }
-    jch.z = (jch.z + hue_shift + 3.14159265359) % 6.28318530718 - 3.14159265359;
-    let candidate = post_matrix_rgb(post.xyz_d65_to_output, post_jch_to_xyz(jch));
-    var mapped = candidate;
-    if !post_is_in_gamut(candidate) {
-        var low = 0.0;
-        var high = chroma;
-        var neutral_jch = jch;
-        neutral_jch.y = 0.0;
-        mapped = post_matrix_rgb(post.xyz_d65_to_output, post_jch_to_xyz(neutral_jch));
-        for (var iteration = 0; iteration < 8; iteration++) {
-            let mid = (low + high) * 0.5;
-            var test_jch = jch;
-            test_jch.y = mid;
-            let rgb_mid = post_matrix_rgb(post.xyz_d65_to_output, post_jch_to_xyz(test_jch));
-            if post_is_in_gamut(rgb_mid) {
-                low = mid;
-                mapped = rgb_mid;
-            } else {
-                high = mid;
-            }
-        }
-    }
-    let output = clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec3<f32>(post_lookup(1u, sqrt(output.r)), post_lookup(1u, sqrt(output.g)), post_lookup(1u, sqrt(output.b)));
 }
 
 fn post_rgb_to_hsl(rgb: vec3<f32>) -> vec3<f32> {
@@ -313,14 +258,13 @@ fn post_rgb(rgb: vec3<f32>) -> vec3<f32> {
     c = clamp(y2 + (c - y2) * f, vec3<f32>(0.0), vec3<f32>(1.0));
     // Hue selection is perceptual/display-referred, matching the visible
     // image and picker. Keep tone work linear; encode only around this stage.
-    if post.film_expand.w > 0.0 || post.film_compression.x > 0.0 || post.color_strength > 0.0
+    if post.film_expand.w > 0.0 || post.film_compression.x > 0.0
         || post.skin.x != 0.0 || post.skin.y != 0.0 || post.skin.z != 0.0 || post.skin_flags.w > 0.5 {
         var display = vec3<f32>(post_lookup(1u, sqrt(max(c.r, 0.0))),
                                 post_lookup(1u, sqrt(max(c.g, 0.0))),
                                 post_lookup(1u, sqrt(max(c.b, 0.0))));
         if post.film_expand.w > 0.0 { display = post_film_expand(display); }
         if post.film_compression.x > 0.0 { display = post_film_compression(display); }
-        if post.color_strength > 0.0 { display = post_color_separation(display); }
         if post.skin.x != 0.0 || post.skin.y != 0.0 || post.skin.z != 0.0 || post.skin_flags.w > 0.5 {
             display = post_skin_shaper(display);
         }

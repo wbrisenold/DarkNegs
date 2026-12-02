@@ -280,7 +280,6 @@ pub struct DisplayPost {
     pub encode: Vec<f32>,
     /// Linear luminance → adjusted linear luminance, sampled on √Y.
     pub tone: Vec<f32>,
-    pub color_separation: DisplayColorSeparation,
     pub skin_shaper: DisplaySkinShaper,
     pub film_compression: DisplayFilmCompression,
     pub film_expand: DisplayFilmExpand,
@@ -296,22 +295,6 @@ pub struct DisplaySkinShaper {
     pub sigmoid_shift: f32,
     pub bellcurve_width: f32,
     pub phighlighter: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct DisplayColorSeparation {
-    pub strength: f32,
-    pub target_hue: f32,
-    pub complementary_hue: f32,
-    pub target_saturation: f32,
-    pub luminance_mask: f32,
-    pub neutral_protection: f32,
-    pub method: f32,
-    pub color_wash: bool,
-    pub output_to_xyz_d65: [[f32; 4]; 3],
-    pub xyz_d65_to_output: [[f32; 4]; 3],
-    pub harmony_nodes: [f32; 4],
-    pub harmony_node_count: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

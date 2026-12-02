@@ -755,25 +755,6 @@ mod raw_wb_tests {
     }
 
     #[test]
-    fn read_params_accepts_legacy_blender_agx_output_look() {
-        let path = std::env::temp_dir().join(format!(
-            "negs-blender-agx-params-{}-{}.json",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::write(&path, r#"{"io":{"render_look":"blender_agx"}}"#).unwrap();
-        let params = read_params(&path).expect("Blender AgX params file should deserialize");
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(
-            params.io.effective_render_look(),
-            spektrafilm_core::params::RenderLook::DarktableAgx
-        );
-    }
-
-    #[test]
     fn old_params_default_to_as_shot_and_export_json_preserves_selection() {
         for json in ["{}", r#"{"io":{}}"#] {
             let p: RuntimeParams = serde_json::from_str(json).unwrap();

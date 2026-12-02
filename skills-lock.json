@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "caveman": {
+      "source": "Radzievskyi/caveman-codex",
+      "commit": "c8d2c891ef70d0a1bb97756aa473cbf0d0431db1",
+      "sourceType": "github",
+      "skillPath": "caveman/SKILL.md",
+      "computedHash": "33adf9e9552bd9344c613ebf19f15c3e324f02c0b59d503fc8aaf17789133d2e"
+    }
+  }
+}

@@ -752,20 +752,10 @@ pub enum RenderLook {
     /// AgX Base tone mapping in the Rec.2020 working primaries.
     #[serde(rename = "agx")]
     Agx,
-    /// Native darktable-inspired AgX tone mapping.
-    #[serde(rename = "darktable_agx", alias = "blender_agx")]
-    DarktableAgx,
-    ReferentColorOnly,
-    ReferentOutput,
     #[serde(alias = "hasselblad_hncs_learned")]
     HasselbladHncs,
     /// Smooth global-lightness variant that omits the upstream local CLAHE.
     HasselbladHncsSmooth,
-    ReferentColorHncs,
-    #[serde(alias = "referent_output_hncs_learned_tone")]
-    ReferentOutputHncsTone,
-    /// Referent output transform followed by smooth global HNCS-style tone.
-    ReferentOutputHncsSmoothTone,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -790,20 +780,10 @@ pub struct IoParams {
     pub input_color_space: String,
     #[serde(default)]
     pub input_cctf_decoding: bool,
-    /// Legacy switch for sidecars that predate `render_look`.
-    #[serde(default = "default_true")]
-    pub referent_logc3_enabled: bool,
-    /// Explicit look/rendering choice. `None` reads older sidecars through the
-    /// legacy Referent toggle until the user chooses a mode.
+    /// Explicit look/rendering choice. `None` uses the default look.
     #[serde(default)]
     pub render_look: Option<RenderLook>,
-    /// Desaturates only deep shadows after the darktable AgX tone curve.
-    #[serde(default)]
-    pub darktable_agx_shadow_desaturation: f64,
-    #[serde(default = "default_referent_path")]
-    pub referent_logc3_path: String,
-    /// Set by the loader; rendered JPEG/PNG sources must not be treated as
-    /// scene-referred merely because the Referent option is enabled.
+    /// Set by the loader; rendered JPEG/PNG sources are not scene-referred.
     #[serde(default)]
     pub input_scene_referred: bool,
     #[serde(default = "default_srgb")]
@@ -854,10 +834,7 @@ impl Default for IoParams {
             input_interpretation: spektrafilm_io::InputInterpretation::default(),
             input_color_space: "ProPhoto RGB".into(),
             input_cctf_decoding: false,
-            referent_logc3_enabled: true,
             render_look: None,
-            darktable_agx_shadow_desaturation: 0.0,
-            referent_logc3_path: default_referent_path(),
             input_scene_referred: false,
             output_color_space: "sRGB".into(),
             output_cctf_encoding: true,
@@ -880,17 +857,9 @@ impl IoParams {
         match self.render_look {
             Some(RenderLook::Off) => RenderLook::Off,
             Some(RenderLook::Agx) => RenderLook::Agx,
-            Some(RenderLook::DarktableAgx) => RenderLook::DarktableAgx,
-            Some(RenderLook::ReferentColorOnly) => RenderLook::ReferentColorOnly,
-            Some(RenderLook::ReferentColorHncs) => RenderLook::ReferentColorHncs,
             Some(RenderLook::HasselbladHncs) => RenderLook::HasselbladHncs,
             Some(RenderLook::HasselbladHncsSmooth) => RenderLook::HasselbladHncsSmooth,
-            Some(RenderLook::ReferentOutput) => RenderLook::ReferentOutput,
-            Some(RenderLook::ReferentOutputHncsTone) => RenderLook::ReferentOutputHncsTone,
-            Some(RenderLook::ReferentOutputHncsSmoothTone) => {
-                RenderLook::ReferentOutputHncsSmoothTone
-            }
-            _ => RenderLook::ReferentOutput,
+            _ => RenderLook::HasselbladHncs,
         }
     }
 
@@ -904,26 +873,6 @@ impl IoParams {
             self.input_cctf_decoding = false;
         }
     }
-}
-
-fn default_referent_path() -> String {
-    const LUT_NAME: &str = "Referent_LogC3_to_Rec709.cube";
-
-    // A locally built macOS app may bundle the user's licensed LUT beside its
-    // resources. Resolve that before the standard Resolve installation path;
-    // source and CI builds remain usable without shipping this third-party LUT.
-    if let Ok(executable) = std::env::current_exe()
-        && let Some(contents) = executable.parent().and_then(std::path::Path::parent)
-    {
-        let bundled = contents.join("Resources/LUTs").join(LUT_NAME);
-        if bundled.is_file() {
-            return bundled.to_string_lossy().into_owned();
-        }
-    }
-
-    format!(
-        "/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/Luma Production LUTs/Viewing and Output/Referent/{LUT_NAME}"
-    )
 }
 
 /// Params JSON (a whole params object, or one with an `io` object) from

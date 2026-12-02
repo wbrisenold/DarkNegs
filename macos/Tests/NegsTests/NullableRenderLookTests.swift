@@ -8,6 +8,6 @@ func nullableRenderLookAcceptsToneSelectionFromLegacyNull() {
     ])]))
 
     #expect(schema.path("io.render_look", accepts: .null) != nil)
-    #expect(schema.path("io.render_look", accepts: .string("darktable_agx")) != nil)
+    #expect(schema.path("io.render_look", accepts: .string("agx")) != nil)
     #expect(schema.path("io.render_look", accepts: .number(1)) == nil)
 }

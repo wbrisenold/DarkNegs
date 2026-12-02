@@ -1964,25 +1964,11 @@ impl Session {
                 let backend = self
                     .backend
                     .get_or_insert_with(spektrafilm_gpu::select_backend);
-                let requires_pre_film_cpu_stage = matches!(
-                    pipeline.params.io.effective_render_look(),
-                    spektrafilm_core::params::RenderLook::ReferentColorOnly
-                        | spektrafilm_core::params::RenderLook::ReferentColorHncs
-                ) && pipeline.params.io.input_scene_referred;
-                let requires_referent_output = pipeline.params.io.effective_render_look()
-                    == spektrafilm_core::params::RenderLook::ReferentOutput
-                    || matches!(
-                        pipeline.params.io.effective_render_look(),
-                        spektrafilm_core::params::RenderLook::ReferentOutputHncsTone
-                    );
                 let requires_agx_output = matches!(
                     pipeline.params.io.effective_render_look(),
                     spektrafilm_core::params::RenderLook::Agx
-                        | spektrafilm_core::params::RenderLook::DarktableAgx
                 );
-                let (output, used_backend) = if requires_pre_film_cpu_stage
-                    || requires_referent_output
-                    || requires_agx_output
+                let (output, used_backend) = if requires_agx_output
                     || (pipeline.params.io.scan_film && pipeline.film.is_positive())
                 {
                     pipeline.process_with_backend(working.clone(), backend.as_ref())
@@ -2257,15 +2243,12 @@ mod tests {
         let mut params = RuntimeParams::default();
         params.post.hncs.clahe_strength = 17.0;
         params.post.hncs.skin_protection = 83.0;
-        params.post.color_separation.strength = 64.0;
-
         let display_post = take_display_post(&mut params);
 
         assert_eq!(display_post.hncs.clahe_strength, 17.0);
         assert_eq!(display_post.hncs.skin_protection, 83.0);
         assert_eq!(params.post.hncs.clahe_strength, 17.0);
         assert_eq!(params.post.hncs.skin_protection, 83.0);
-        assert_eq!(params.post.color_separation.strength, 0.0);
     }
 
     #[test]

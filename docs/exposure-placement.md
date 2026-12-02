@@ -7,9 +7,8 @@ change when judging the finished print.
 
 **Match camera brightness** uses the RAW's embedded camera preview as a
 brightness reference. It solves one absolute Prep exposure within ±6 EV
-through the selected film and paper. The wider range lets layered output looks,
-including the complete Referent transform followed by HNCS, reach the camera
-preview's brightness without bypassing either look. Repeating the action replaces that value;
+through the selected film and paper. The wider range lets layered output looks reach the camera preview's
+brightness without bypassing them. Repeating the action replaces that value;
 it does not add exposure to the previous result. The resulting value is saved
 with the edit and used by preview, Fast export and Reference export.
 

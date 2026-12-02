@@ -884,18 +884,8 @@ impl Pipeline {
     fn apply_post(&self, mut image: ImageBuf) -> ImageBuf {
         match self.params.io.effective_render_look() {
             crate::params::RenderLook::HasselbladHncs
-            | crate::params::RenderLook::ReferentColorHncs
-            | crate::params::RenderLook::ReferentOutputHncsTone => {
+            | crate::params::RenderLook::HasselbladHncsSmooth => {
                 crate::hncs::apply_reference(
-                    &mut image,
-                    &self.params.io.output_color_space,
-                    self.params.io.output_cctf_encoding,
-                    &self.params.post.hncs,
-                );
-            }
-            crate::params::RenderLook::HasselbladHncsSmooth
-            | crate::params::RenderLook::ReferentOutputHncsSmoothTone => {
-                crate::hncs::apply(
                     &mut image,
                     &self.params.io.output_color_space,
                     self.params.io.output_cctf_encoding,
@@ -918,8 +908,8 @@ impl Pipeline {
         image
     }
 
-    /// Keystone's Color / Bleach stage runs after its Referent output transform.
-    /// Apply the same display-referred operation after Negs' scan/output transform:
+    /// Keystone's Color / Bleach stage is a display-referred operation.
+    /// Apply it after Negs' scan/output transform:
     /// partial desaturation, then a luminance-dependent multiply/screen blend.
     fn apply_silver_retention(&self, image: &mut ImageBuf) {
         let strength = self.params.film_render.silver_retention.clamp(0.0, 1.0) as f64;
@@ -984,7 +974,7 @@ impl Pipeline {
         let autoexposure_ev = self.frame_autoexposure_ev(&image);
         print_stage_timing(stage_timings, "autoexposure", t);
         let t = Instant::now();
-        let mut image = self.rescale_working(image)?;
+        let image = self.rescale_working(image)?;
         print_stage_timing(stage_timings, "rescale", t);
         let (work_w, work_h) = (image.width, image.height);
         image.assert_layout();
@@ -1001,22 +991,11 @@ impl Pipeline {
         let render_look = render_params.io.effective_render_look();
         let agx_output = matches!(
             render_look,
-            crate::params::RenderLook::Agx | crate::params::RenderLook::DarktableAgx
+            crate::params::RenderLook::Agx
         );
-        let referent_color_only = matches!(
-            render_look,
-            crate::params::RenderLook::ReferentColorOnly
-                | crate::params::RenderLook::ReferentColorHncs
-        ) && render_params.io.input_scene_referred;
-        let referent_output = matches!(
-            render_look,
-            crate::params::RenderLook::ReferentOutput
-                | crate::params::RenderLook::ReferentOutputHncsTone
-                | crate::params::RenderLook::ReferentOutputHncsSmoothTone
-        );
-        if referent_output || agx_output {
-            // The selected look replaces the scan's output rendering
-            // transform. Keep the scan linear until Referent or AgX is applied.
+        if agx_output {
+            // AgX replaces the scan's output rendering transform. Keep the scan
+            // linear until AgX is applied.
             render_params.io.output_cctf_encoding = false;
             render_params.io.output_gamut_compress.algorithm = "off".into();
         }
@@ -1033,22 +1012,6 @@ impl Pipeline {
             self.print_exposure_factor,
             self.preflash_raw,
         );
-        if referent_color_only {
-            let lut = crate::referent::load_cube(std::path::Path::new(
-                &render_params.io.referent_logc3_path,
-            ))
-            .map_err(spektrafilm_io::image_size::SizeError::InvalidInputTransform)?;
-            // Use the same exposed scene values to select Referent's color
-            // mapping, but remove its display tone curve before the film model.
-            let ev = autoexposure_ev
-                + render_params.camera.exposure_compensation_ev as f64
-                + render_params.prep.exposure_ev as f64
-                + color_ref
-                    .filming_exposure_correction
-                    .max(f64::MIN_POSITIVE)
-                    .log2();
-            image = crate::referent::apply_color_only(&image, &lut, ev);
-        }
         let mut backend = backend;
         if let Err(reason) = backend.image_capacity(image.width, image.height) {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
@@ -1062,7 +1025,7 @@ impl Pipeline {
         // extended resident chain, including camera/scanner lens blur,
         // highlight boost, and enlarger diffusion. Backends that do not
         // implement the resident chain return `None` and fall through.
-        if self.tc_lut.is_some() && !referent_color_only && !referent_output && !agx_output {
+        if self.tc_lut.is_some() && !agx_output {
             let run =
                 |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
             match self.try_gpu_resident(
@@ -1170,27 +1133,8 @@ impl Pipeline {
             tracing::info!("pipeline: scanning complete");
             result
         };
-        if referent_output {
-            let lut = crate::referent::load_cube(std::path::Path::new(
-                &render_params.io.referent_logc3_path,
-            ))
-            .map_err(spektrafilm_io::image_size::SizeError::InvalidInputTransform)?;
-            crate::referent::apply_output_transform(
-                &mut result,
-                &lut,
-                &render_params.io.output_color_space,
-            );
-            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
-        } else if agx_output {
-            if render_look == crate::params::RenderLook::DarktableAgx {
-                crate::darktable_agx::apply(
-                    &mut result,
-                    &render_params.io.output_color_space,
-                    render_params.io.darktable_agx_shadow_desaturation,
-                );
-            } else {
-                crate::agx::apply(&mut result, &render_params.io.output_color_space);
-            }
+        if agx_output {
+            crate::agx::apply(&mut result, &render_params.io.output_color_space);
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         }
         Ok((result, backend.name()))
@@ -1448,16 +1392,9 @@ impl Pipeline {
         let render_look = render_params.io.effective_render_look();
         let agx_output = matches!(
             render_look,
-            crate::params::RenderLook::Agx | crate::params::RenderLook::DarktableAgx
-        );
-        if matches!(
-            render_look,
             crate::params::RenderLook::Agx
-                | crate::params::RenderLook::DarktableAgx
-                | crate::params::RenderLook::ReferentOutput
-                | crate::params::RenderLook::ReferentOutputHncsTone
-                | crate::params::RenderLook::ReferentOutputHncsSmoothTone
-        ) {
+        );
+        if agx_output {
             render_params.io.output_cctf_encoding = false;
             render_params.io.output_gamut_compress.algorithm = "off".into();
         }
@@ -1467,55 +1404,17 @@ impl Pipeline {
             self.output_gamut.clone()
         };
         let finish_scan = |mut scan: ImageBuf| {
-            if matches!(
-                render_look,
-                crate::params::RenderLook::ReferentOutput
-                    | crate::params::RenderLook::ReferentOutputHncsTone
-                    | crate::params::RenderLook::ReferentOutputHncsSmoothTone
-            ) && let Ok(lut) = crate::referent::load_cube(std::path::Path::new(
-                &render_params.io.referent_logc3_path,
-            )) {
-                crate::referent::apply_output_transform(
-                    &mut scan,
-                    &lut,
-                    &render_params.io.output_color_space,
-                );
-                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
-            }
             if agx_output {
-                if render_look == crate::params::RenderLook::DarktableAgx {
-                    crate::darktable_agx::apply(
-                        &mut scan,
-                        &render_params.io.output_color_space,
-                        render_params.io.darktable_agx_shadow_desaturation,
-                    );
-                } else {
-                    crate::agx::apply(&mut scan, &render_params.io.output_color_space);
-                }
+                crate::agx::apply(&mut scan, &render_params.io.output_color_space);
                 stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
             }
             if matches!(
                 render_look,
                 crate::params::RenderLook::HasselbladHncs
                     | crate::params::RenderLook::HasselbladHncsSmooth
-                    | crate::params::RenderLook::ReferentColorHncs
-                    | crate::params::RenderLook::ReferentOutputHncsTone
-                    | crate::params::RenderLook::ReferentOutputHncsSmoothTone
             ) {
-                let encoded = if matches!(
-                    render_look,
-                    crate::params::RenderLook::ReferentOutputHncsTone
-                        | crate::params::RenderLook::ReferentOutputHncsSmoothTone
-                ) {
-                    true
-                } else {
-                    render_params.io.output_cctf_encoding
-                };
-                if matches!(
-                    render_look,
-                    crate::params::RenderLook::HasselbladHncsSmooth
-                        | crate::params::RenderLook::ReferentOutputHncsSmoothTone
-                ) {
+                let encoded = render_params.io.output_cctf_encoding;
+                if render_look == crate::params::RenderLook::HasselbladHncsSmooth {
                     crate::hncs::apply(
                         &mut scan,
                         &render_params.io.output_color_space,
@@ -1533,28 +1432,7 @@ impl Pipeline {
             }
             scan
         };
-        let image = if matches!(
-            render_params.io.effective_render_look(),
-            crate::params::RenderLook::ReferentColorOnly
-                | crate::params::RenderLook::ReferentColorHncs
-        ) && render_params.io.input_scene_referred
-        {
-            if let Ok(lut) = crate::referent::load_cube(std::path::Path::new(
-                &render_params.io.referent_logc3_path,
-            )) {
-                let ev = render_params.camera.exposure_compensation_ev as f64
-                    + render_params.prep.exposure_ev as f64
-                    + color_ref
-                        .filming_exposure_correction
-                        .max(f64::MIN_POSITIVE)
-                        .log2();
-                crate::referent::apply_color_only(&image, &lut, ev)
-            } else {
-                image
-            }
-        } else {
-            image
-        };
+        let image = image;
         let log_film = stages::filming::expose(
             image,
             &self.film,
@@ -1735,13 +1613,9 @@ impl Pipeline {
         backend.resident_chain_applies_post_scan()
             && !matches!(
                 self.params.io.effective_render_look(),
-                crate::params::RenderLook::ReferentOutput
-                    | crate::params::RenderLook::Agx
+                crate::params::RenderLook::Agx
                     | crate::params::RenderLook::HasselbladHncs
                     | crate::params::RenderLook::HasselbladHncsSmooth
-                    | crate::params::RenderLook::ReferentColorHncs
-                    | crate::params::RenderLook::ReferentOutputHncsTone
-                    | crate::params::RenderLook::ReferentOutputHncsSmoothTone
             )
             && output.name == spektrafilm_math::colorspace::SRGB.name
             && self.params.film_render.silver_retention == 0.0
@@ -1784,12 +1658,7 @@ impl Pipeline {
         }
         let io = &self.params.io;
         let look = io.effective_render_look();
-        if look == crate::params::RenderLook::ReferentOutput
-            || look == crate::params::RenderLook::ReferentColorHncs
-            || look == crate::params::RenderLook::ReferentOutputHncsTone
-            || look == crate::params::RenderLook::ReferentOutputHncsSmoothTone
-            || (look == crate::params::RenderLook::ReferentColorOnly && io.input_scene_referred)
-        {
+        if look == crate::params::RenderLook::Agx {
             return None;
         }
         if io.photo_long_side_px.is_some() || (io.upscale_factor - 1.0).abs() >= 1e-6 {

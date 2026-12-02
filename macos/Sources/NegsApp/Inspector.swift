@@ -850,29 +850,18 @@ extension AdjustmentInspector {
     }
 
     static func colorCount(_ model: EditorModel) -> Int {
-        let separation = [
-            "strength",
-            "target_hue",
-            "complementary_hue",
-            "target_saturation",
-            "luminance_mask",
-            "neutral_protection",
-            "method",
-            "color_wash",
-        ]
         let density = ["master", "red", "yellow", "green", "cyan", "blue", "magenta"]
         let skinShaper = ["global_sat", "global_dens", "hue_rotate", "hue_center", "hue_range",
                           "sigmoid_shift", "bellcurve_width", "phighlighter"]
         let colorPaths = ["prep.color_correction_saturation", "io.render_look",
                           "post.hncs.clahe_strength", "post.hncs.skin_protection"]
         let colorPathCount = colorPaths.filter { model.isModified($0) }.count
-        let separationCount = separation.filter { model.isModified("post.color_separation.\($0)") }.count
         let densityCount = density.filter { model.isModified("post.color_density.\($0)") }.count
         let skinShaperCount = skinShaper.filter { model.isModified("post.skin_shaper.\($0)") }.count
         let correctionOffsetCount = model.isRaw && model.isModified("prep.color_correction_offset") ? 1 : 0
         let prepColorCount = prepColorControls.filter { isModified($0, model) }.count
         return whiteBalanceCount(model) + prepColorCount + colorPathCount + correctionOffsetCount
-            + separationCount + densityCount + skinShaperCount + count(.scan, model)
+            + densityCount + skinShaperCount + count(.scan, model)
     }
 
     static func maskCount(_ model: EditorModel) -> Int {
@@ -1136,7 +1125,6 @@ struct AdjustmentInspector: View {
     @AppStorage("inspectorTab") private var tab = InspectorTab.exposure
     @AppStorage("negs.whiteBalance.linkTemperatureTint") private var linkTemperatureTint = false
     @AppStorage("negs.whiteBalance.fineTuneExpanded") private var fineTuneWhiteBalance = false
-    @AppStorage("negs.colorSeparation.fineTuneExpanded") private var colorSeparationFineTune = false
     @AppStorage("negs.whiteBalance.cameraMetadataExpanded") private var cameraMetadataExpanded = false
     @AppStorage("negs.whiteBalance.adaptationExpanded") private var adaptationExpanded = false
     /// View › Show All Controls: every control, as the Lab's Advanced
@@ -1288,17 +1276,6 @@ struct AdjustmentInspector: View {
             wb
             InkSection(title: "Color", edited: ["prep.color_correction_saturation"].contains(where: model.isModified)
                 || prepColorControls.contains { InspectorEdits.isModified($0, model) }
-                || [
-                    "strength",
-                    "target_hue",
-                    "complementary_hue",
-                    "target_saturation",
-                    "luminance_mask",
-                    "neutral_protection",
-                    "method",
-                    "color_wash",
-                ]
-                .contains { model.isModified("post.color_separation.\($0)") }
                 || ["master", "red", "yellow", "green", "cyan", "blue", "magenta"]
                 .contains { model.isModified("post.color_density.\($0)") })
             {
@@ -1314,126 +1291,6 @@ struct AdjustmentInspector: View {
                     help: "Adjust overall colour saturation before the film scan."
                 )
                 ForEach(prepColorControls) { control($0) }
-                Divider().overlay(Theme.line)
-                Text("Color Separation").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
-                    .padding(.top, 3)
-                HintText("Split-tone grading shifts shadow and highlight hues in perceptual UCS JCH while preserving chroma.")
-                ChoiceRow(title: "Style",
-                          items: ColorSeparationPreset.allCases.map { .option($0.title, tag: $0.rawValue) },
-                          selection: ColorSeparationPreset.matching(
-                              rule: model.value("post.color_separation.harmony_rule").string
-                          ).rawValue,
-                          changed: model.isModified("post.color_separation.harmony_rule"),
-                          help: "Choose a color harmony anchored to the hue below.",
-                          choose: { tag in
-                              if let preset = ColorSeparationPreset(rawValue: tag) {
-                                  model.applyColorSeparationPreset(preset)
-                              }
-                          })
-                LabeledSlider(title: "Anchor hue", value: model.number("post.color_separation.target_hue", range: 0 ... 360, step: 1),
-                              range: 0 ... 360, step: 1, unit: "°", defaultValue: 35,
-                              modified: model.isModified("post.color_separation.target_hue"),
-                              reset: { model.resetValue("post.color_separation.target_hue") },
-                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                              help: "Sets the anchor hue for the selected color harmony.")
-                HStack(spacing: 7) {
-                    Spacer(minLength: 0)
-                    Button { model.beginColorSeparationHuePick() } label: {
-                        Image(systemName: "eyedropper")
-                            .foregroundStyle(model.colorSeparationHuePickActive ? Theme.accent : Theme.label)
-                            .frame(width: 24, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Pick the shadow tone hue from the photograph")
-                    .accessibilityLabel("Pick shadow tone hue from photograph")
-                    if let sample = model.colorSample {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color(
-                                red: Double(sample.red) / 255,
-                                green: Double(sample.green) / 255,
-                                blue: Double(sample.blue) / 255
-                            ))
-                            .frame(width: 28, height: 16)
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.line, lineWidth: 1))
-                            .help(sample.hex)
-                    }
-                }
-                LabeledSlider(title: "Strength", value: model.number("post.color_separation.strength", range: 0 ... 100, step: 1),
-                              range: 0 ... 100, step: 1, unit: "%", defaultValue: 0,
-                              modified: model.isModified("post.color_separation.strength"),
-                              reset: { model.resetValue("post.color_separation.strength") },
-                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                              help: "Controls the strength of the selected color harmony.")
-                DisclosureGroup("Fine tuning", isExpanded: $colorSeparationFineTune) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        if ColorSeparationPreset.matching(rule: model.value("post.color_separation.harmony_rule").string) == .manual {
-                            LabeledSlider(
-                                title: "Highlight tone",
-                                value: model.number("post.color_separation.complementary_hue", range: 0 ... 360, step: 1),
-                                range: 0 ... 360,
-                                step: 1,
-                                unit: "°",
-                                defaultValue: 215,
-                                modified: model.isModified("post.color_separation.complementary_hue"),
-                                reset: { model.resetValue("post.color_separation.complementary_hue") },
-                                editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                                help: "Sets the highlight color tone in Manual mode."
-                            )
-                        }
-                        LabeledSlider(
-                            title: "Saturation floor",
-                            value: model.number("post.color_separation.target_saturation", range: 0 ... 100, step: 1),
-                            range: 0 ... 100,
-                            step: 1,
-                            unit: "%",
-                            defaultValue: 20,
-                            modified: model.isModified("post.color_separation.target_saturation"),
-                            reset: { model.resetValue("post.color_separation.target_saturation") },
-                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                            help: "Sets the minimum input saturation selected for toning. This does not add saturation."
-                        )
-                        LabeledSlider(
-                            title: "Tone pivot",
-                            value: model.number("post.color_separation.luminance_mask", range: -100 ... 100, step: 1),
-                            range: -100 ... 100,
-                            step: 1,
-                            defaultValue: 0,
-                            modified: model.isModified("post.color_separation.luminance_mask"),
-                            reset: { model.resetValue("post.color_separation.luminance_mask") },
-                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                            help: "Moves the transition between shadow and highlight tones. Zero centers it on midtones."
-                        )
-                        LabeledSlider(
-                            title: "Protect neutrals",
-                            value: model.number("post.color_separation.neutral_protection", range: 0 ... 100, step: 1),
-                            range: 0 ... 100,
-                            step: 1,
-                            unit: "%",
-                            defaultValue: 70,
-                            modified: model.isModified("post.color_separation.neutral_protection"),
-                            reset: { model.resetValue("post.color_separation.neutral_protection") },
-                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                            help: "Reduces the effect on weakly colored pixels."
-                        )
-                        LabeledSlider(
-                            title: "Transition width",
-                            value: model.number("post.color_separation.method", range: 0 ... 100, step: 1),
-                            range: 0 ... 100,
-                            step: 1,
-                            unit: "%",
-                            defaultValue: 50,
-                            modified: model.isModified("post.color_separation.method"),
-                            reset: { model.resetValue("post.color_separation.method") },
-                            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Color Separation") },
-                            help: "Sets how smoothly the image transitions between shadow and highlight tones."
-                        )
-                        TickRow(title: "Color wash", isOn: model.toggle("post.color_separation.color_wash"),
-                                changed: model.isModified("post.color_separation.color_wash"),
-                                help: "Uses the same hue for shadows and highlights.")
-                    }
-                    .padding(.top, 5)
-                }
                 Divider().overlay(Theme.line)
                 Text("Color Density · ME deSatch").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
                     .padding(.top, 3)
@@ -2124,27 +1981,18 @@ struct AdjustmentInspector: View {
     /// colour-space controls. Export sizing and borders live in the Export tab.
     @ViewBuilder private var outputTransform: some View {
         let renderLookPath = "io.render_look"
-        let legacyReferentEnabled = "io.referent_logc3_enabled"
         let storedRenderLook = model.value(renderLookPath).string
-        let renderLookValue = storedRenderLook == "blender_agx" ? "darktable_agx" : storedRenderLook
         let renderLook = [
             "off",
             "agx",
-            "darktable_agx",
             "hasselblad_hncs",
             "hasselblad_hncs_smooth",
-            "referent_output",
-            "referent_output_hncs_tone",
-            "referent_output_hncs_smooth_tone",
-        ].contains(renderLookValue)
-            ? renderLookValue
-            : "referent_output"
-        let referentPath = model.value("io.referent_logc3_path").string
+        ].contains(storedRenderLook)
+            ? storedRenderLook
+            : "hasselblad_hncs"
         InkSection(title: "Output Transform",
-                   edited: model.isModified(renderLookPath) || model.isModified(legacyReferentEnabled) || model
-                       .isModified("io.referent_logc3_path")
-                       || model.isModified("io.darktable_agx_shadow_desaturation")
-                       || model.isModified("post.hncs.clahe_strength") || model.isModified("post.hncs.skin_protection"))
+                   edited: model.isModified(renderLookPath) || model
+                       .isModified("post.hncs.clahe_strength") || model.isModified("post.hncs.skin_protection"))
         {
             ChoiceRow(title: "Output look",
                       items: [
@@ -2159,11 +2007,6 @@ struct AdjustmentInspector: View {
                               help: "Applies Negs’ compact polynomial fit inspired by AgX Base in Rec.2020, then encodes to the selected output space. It is an approximation, not Blender’s reference transform."
                           ),
                           .optionHelp(
-                              "AgX · darktable",
-                              tag: "darktable_agx",
-                              help: "Applies darktable’s native AgX tone curve in Rec.2020 with scene-referred log mapping, gamut pre-compression, and hue preservation. It is not Blender parity or a port of darktable’s UI."
-                          ),
-                          .optionHelp(
                               "HNCS Reference",
                               tag: "hasselblad_hncs",
                               help: "Applies an 8-bit Lab lightness lift, 8×8 CLAHE local contrast, and film shoulder to the scanned image. Rust color conversion approximates the reference; it is not pixel-exact."
@@ -2173,62 +2016,15 @@ struct AdjustmentInspector: View {
                               tag: "hasselblad_hncs_smooth",
                               help: "Applies a global Lab lightness lift and film shoulder to scanned-image luminance. No tile-based CLAHE; result is scale-independent."
                           ),
-                          .optionHelp(
-                              "Full Output Transform",
-                              tag: "referent_output",
-                              help: "Applies the selected Referent LogC3/AWG3-to-BT.1886 3D LUT after the scan, then encodes for the selected output space."
-                          ),
-                          .optionHelp(
-                              "Full Output + HNCS",
-                              tag: "referent_output_hncs_tone",
-                              help: "Applies the Referent LUT, then HNCS reference lightness lift, 8×8 CLAHE, and film shoulder. Both output tone transforms remain active."
-                          ),
-                          .optionHelp(
-                              "Full Output + HNCS Smooth",
-                              tag: "referent_output_hncs_smooth_tone",
-                              help: "Applies the Referent LUT, then a global HNCS-style lightness lift and film shoulder without CLAHE. Both output tone transforms remain active."
-                          ),
                       ],
                       selection: renderLook,
-                      changed: model.isModified(renderLookPath) || model.isModified(legacyReferentEnabled),
+                      changed: model.isModified(renderLookPath),
                       help: "Choose the transform applied after the film scan. The preview updates immediately.",
                       choose: { model.set(renderLookPath, .string($0)) })
-            if ["referent_output", "referent_output_hncs_tone", "referent_output_hncs_smooth_tone"].contains(renderLook) {
-                ReadoutRow(
-                    title: "Referent LUT",
-                    value: referentPath.isEmpty ? "Not selected" : URL(fileURLWithPath: referentPath).lastPathComponent
-                )
-                WordButton(title: "Choose .cube…", help: "Choose the Referent LogC3-to-Rec.709 3D LUT", action: model.chooseReferentLUT)
-                if !referentPath.isEmpty, !FileManager.default.fileExists(atPath: referentPath) {
-                    HintText("Referent LUT not found. Choose the installed Referent_LogC3_to_Rec709.cube file.", warning: true)
-                }
-                if renderLook == "referent_output" {
-                    HintText("Applies the complete LogC3/AWG3-to-BT.1886 LUT after the film scan.")
-                } else if renderLook == "referent_output_hncs_tone" {
-                    HintText(
-                        "Applies the Referent LUT, then the reference HNCS tone with local CLAHE contrast. Both tone mappings remain active."
-                    )
-                } else {
-                    HintText("Applies the Referent LUT, then a smooth global HNCS-style tone without local CLAHE contrast.")
-                }
-            } else if renderLook == "off" {
-                HintText("Uses Negs’ original output path without the Referent transform or HNCS tone mapping.")
+            if renderLook == "off" {
+                HintText("Uses Negs’ original output path without the AgX or HNCS tone mapping.")
             } else if renderLook == "agx" {
                 HintText("Uses Negs’ compact AgX Base fit for a fast comparison. Film, print, and scan stages remain active.")
-            } else if renderLook == "darktable_agx" {
-                HintText("Uses darktable-style AgX native tone mapping. Film, print, and scan stages remain active.")
-                LabeledSlider(
-                    title: "Shadow desaturation",
-                    value: model.number("io.darktable_agx_shadow_desaturation", range: 0 ... 100, step: 1),
-                    range: 0 ... 100,
-                    step: 1,
-                    unit: "%",
-                    defaultValue: 0,
-                    modified: model.isModified("io.darktable_agx_shadow_desaturation"),
-                    reset: { model.resetValue("io.darktable_agx_shadow_desaturation") },
-                    editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Adjust shadow desaturation") },
-                    help: "Reduces color only in deep shadows to clean up colored blacks. Darktable’s filmic RGB exposes a related extreme-luminance saturation control; this Negs control is shadow-only."
-                )
             } else if renderLook == "hasselblad_hncs" || renderLook == "hasselblad_hncs_smooth" {
                 HintText(renderLook == "hasselblad_hncs"
                     ? "Applies the reference HNCS-style gamma lift, local CLAHE contrast, and film curve to finished-image luminance."

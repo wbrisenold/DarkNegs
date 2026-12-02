@@ -96,8 +96,7 @@ enum ResetKeepGroup: String, CaseIterable, Identifiable, Codable {
         case .filmStock: false
         case .paperStock: false
         case .lookTransform:
-            path == "io.render_look" || path == "io.referent_logc3_enabled" || path == "io.referent_logc3_path"
-                || path == "io.darktable_agx_shadow_desaturation"
+            path == "io.render_look"
         case .input: path.hasPrefix("io.input")
         case .output: path.hasPrefix("io.output_") || path == ImageSize.targetPath
         }
@@ -298,7 +297,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private(set) var vectorscope: Vectorscope?
     private(set) var skinAnalysis: SkinAnalysis?
     private(set) var colorSample: ColorSample?
-    private(set) var colorSeparationHuePickActive = false
     private(set) var rawWhiteBalancePickerActive = false
     private(set) var rawWhiteBalancePickerMessage: String?
     var rawWhiteBalancePickerBusy: Bool {
@@ -1724,7 +1722,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if let interactionEndTask {
             interactionEndTask.cancel()
             self.interactionEndTask = nil
-            endInteraction(action: "Change Color Separation")
+            endInteraction(action: "Change Color")
         }
         if interactionStart == nil {
             interactionStart = state
@@ -5642,52 +5640,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         updateHistogram()
     }
 
-    func applyColorSeparationPreset(_ preset: ColorSeparationPreset) {
-        let target = value("post.color_separation.target_hue").double
-        var next = state
-        next.params["post.color_separation.harmony_rule"] = .string(preset.rawValue)
-        if preset != .manual, preset != .monochromatic {
-            next.params["post.color_separation.complementary_hue"] = .number(
-                preset.complementaryHue(target: target)
-            )
-        }
-        if preset != .manual,
-           abs(value("post.color_separation.strength").double) < 1e-6
-        {
-            next.params["post.color_separation.strength"] = .number(72)
-        }
-        apply(next, action: "Set Color Separation Preset")
-    }
-
-    func beginColorSeparationHuePick() {
-        if rawWhiteBalancePickerActive || rawWhiteBalancePickTask != nil {
-            cancelRawWhiteBalancePicker()
-        }
-        if colorSeparationHuePickActive {
-            cancelColorSeparationHuePick()
-            return
-        }
-        colorSeparationHuePickPreviousScope = requestedScopeMode
-        colorSeparationHuePickActive = true
-        scopeModeChanged(.picker)
-    }
-
-    private var colorSeparationHuePickPreviousScope: ScopeMode?
-    private func cancelColorSeparationHuePick() {
-        colorSeparationHuePickActive = false
-        if let previous = colorSeparationHuePickPreviousScope {
-            colorSeparationHuePickPreviousScope = nil
-            scopeModeChanged(previous)
-        }
-    }
-
     func toggleRawWhiteBalancePicker() {
         if rawWhiteBalancePickerActive || rawWhiteBalancePickTask != nil {
             cancelRawWhiteBalancePicker()
             return
         }
         guard isRaw else { return }
-        if colorSeparationHuePickActive { cancelColorSeparationHuePick() }
         rawWhiteBalancePickPreviousScope = requestedScopeMode
         rawWhiteBalancePickerActive = true
         rawWhiteBalancePickerMessage = "Click a neutral patch. Negs averages a small local area; Escape cancels."
@@ -5774,14 +5732,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         guard let image, let sample = ImageScopes.sample(image, sourcePoint: sourcePoint) else { return }
         colorSample = sample
-        guard colorSeparationHuePickActive else { return }
-        if let hue = sample.hueDegrees {
-            var next = state
-            next.params["post.color_separation.target_hue"] = .number(hue)
-            next.params["post.color_separation.complementary_hue"] = .number((hue + 180).truncatingRemainder(dividingBy: 360))
-            apply(next, action: "Pick Color Separation Hue")
-        }
-        cancelColorSeparationHuePick()
     }
 
     private func updateDiagnosticOverlay() {
@@ -7908,26 +7858,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             guard response == .OK, let url = panel.url, let self else { return }
             UserDefaults.standard.set(url.deletingLastPathComponent().path, forKey: "lastLUTFolder")
             Task { await self.exportLUT(to: url) }
-        }
-    }
-
-    func chooseReferentLUT() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Referent Input LUT"
-        panel.prompt = "Choose"
-        panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        let current = value("io.referent_logc3_path").string
-        if !current.isEmpty {
-            let url = URL(fileURLWithPath: current)
-            panel.directoryURL = url.deletingLastPathComponent()
-            panel.nameFieldStringValue = url.lastPathComponent
-        }
-        panel.begin { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            self?.set("io.referent_logc3_path", .string(url.path))
         }
     }
 

@@ -50,11 +50,9 @@ Sample a neutral area in a RAW photograph or choose a supported camera white-bal
 
 ![Live Color panel with the RAW neutral-area picker](docs/readme/raw-white-balance.webp)
 
-### Color separation and ME deSatch
+### ME deSatch
 
-Choose a color-separation harmony and anchor it with a hue picker. ME deSatch controls reduce global or hue-family color density; zero leaves the image unchanged. Color-separation toning selects and shifts hues; it does not add saturation.
-
-![Live Color panel showing color separation and global and hue-family ME deSatch controls](docs/readme/color-separation-desatch.webp)
+ME deSatch controls reduce global or hue-family color density; zero leaves the image unchanged.
 
 ### Skin Shaper
 
@@ -64,7 +62,7 @@ Shape color and luminance adjustments around a selected skin-tone range, with co
 
 ### Additional output looks
 
-Choose added AgX-based, HNCS-style and Referent output looks. AgX Base is a compact fit adapted from Filament; it is not claimed as a one-to-one Blender implementation. Referent looks require a compatible `.cube` LUT supplied by the user or installed separately.
+Choose added AgX-based and HNCS-style output looks. The HNCS looks are Hasselblad-inspired lightness treatments: they lift darker and middle tones, then roll off highlights with a film-style shoulder. **HNCS Reference** also applies 8×8 CLAHE local contrast; **HNCS Smooth** leaves CLAHE out and applies the lightness curve globally, so its result does not depend on image size. These are adaptations of the open-source HNCS approximation by [songjiun10-collab](https://github.com/songjiun10-collab/Hncs), not Hasselblad's proprietary pipeline or an exact reproduction. See its [`apply_hncs` implementation](https://github.com/songjiun10-collab/Hncs/blob/main/brands/hasselblad/look.py) and the [MIT license](macos/ThirdPartyLicenses/Hncs-MIT.txt). AgX Base is a compact fit adapted from Filament; it is not claimed as a one-to-one Blender implementation.
 
 ![Live Output Transform control with AgX Negs Fit selected](docs/readme/output-looks.webp)
 
@@ -369,7 +367,7 @@ That means you can use Negs for anything, including commercial work. The photos 
 - Copyright © 2026 Noah Haasis (Negs: the apps and the changes to the engine)
 - Copyright © 2026 yosoyelchris (the Prep controls, camera brightness matching and scopes)
 
-Third-party components keep their own licenses. rawler is under the LGPL-2.1, and LibRaw under the LGPL-2.1 or the CDDL-1.0 ([licenses and changes](vendor/README.md)). Sparkle, the update framework bundled in the Mac app, is under the MIT license. Newsreader, the typeface bundled in the Mac app, is under the SIL Open Font License 1.1 ([license](macos/Fonts/OFL-Newsreader.txt)). The Hasselblad HNCS lightness-look implementation is adapted from [songjiun10-collab/Hncs](https://github.com/songjiun10-collab/Hncs) under MIT ([license](macos/ThirdPartyLicenses/Hncs-MIT.txt)).
+Third-party components keep their own licenses. rawler is under the LGPL-2.1, and LibRaw under the LGPL-2.1 or the CDDL-1.0 ([licenses and changes](vendor/README.md)). Sparkle, the update framework bundled in the Mac app, is under the MIT license. Newsreader, the typeface bundled in the Mac app, is under the SIL Open Font License 1.1 ([license](macos/Fonts/OFL-Newsreader.txt)). **HNCS look credit:** the HNCS-inspired lightness treatment is adapted from [`apply_hncs`](https://github.com/songjiun10-collab/Hncs/blob/main/brands/hasselblad/look.py) in [songjiun10-collab/Hncs](https://github.com/songjiun10-collab/Hncs), Copyright © songjiun10-collab, used under the MIT License ([full license text](macos/ThirdPartyLicenses/Hncs-MIT.txt)). Negs adapts the treatment for its Rust image pipeline and also provides a global smooth variant; these changes do not make it Hasselblad's proprietary rendering or an exact port.
 
 ## For developers
 
