@@ -225,7 +225,9 @@ const PROFILE_TOLERANCE: f64 = 2.5e-4;
 fn the_same_colours_in_any_tagged_space_load_alike() {
     let dir = std::env::temp_dir().join(format!("negs-colour-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for name in ASSUMABLE {
+    // ARRI LogC3 over AWG3 is a log curve, which an ICC profile cannot tag:
+    // `assume` decodes it itself, so only the plain RGB spaces are tagged here.
+    for name in ASSUMABLE.into_iter().filter(|name| *name != LOGC3_AWG3) {
         let cs = space(name);
         for linear in [false, true] {
             let codes = encoded(cs, linear);

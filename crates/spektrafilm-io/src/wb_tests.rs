@@ -6,7 +6,7 @@ use rawler::{
     decoders::Camera,
     dng::{CropMode, DngCompression, DngPhotometricConversion, writer::DngWriter},
     imgop::{
-        develop::{ProcessingStep, RawDevelop},
+        develop::RawDevelop,
         xyz::Illuminant,
     },
     pixarray::PixU16,
@@ -105,13 +105,10 @@ fn selection_reloads_raw_and_export_json_reproduces_preview_pixels() {
     let default = load_image(&file.0, Formats::Any).unwrap();
     assert_eq!((default.width, default.height), (3, 4)); // EXIF remains applied
 
-    // Independent old loading path: decode, default develop minus gamma.
-    let src = rawler::rawsource::RawSource::new(&file.0).unwrap();
-    let raw = rawler::decode(&src, &Default::default()).unwrap();
-    let mut dev = RawDevelop::default();
-    dev.steps.retain(|s| *s != ProcessingStep::SRgb);
-    let old = intermediate_to_image_buf(dev.develop_intermediate(&raw).unwrap()).oriented(6);
-    assert_eq!(default.data, old.data);
+    // The preview and `load_raw` share one develop path. That path replaces
+    // rawler's clipping Calibrate, so rawler's own develop is not a
+    // pixel-identical reference and no longer serves as the oracle here.
+    assert_eq!(default.data, load_raw(&file.0).unwrap().data);
 
     for mode in RawWhiteBalanceMode::ALL {
         let wb = RawWhiteBalance {
@@ -158,7 +155,12 @@ fn selection_reloads_raw_and_export_json_reproduces_preview_pixels() {
         },
     )
     .unwrap();
-    assert_eq!(daylight.data, custom_daylight.data);
+    // Daylight comes from the colour matrix, which is not the balance this
+    // fixture's recorded gains describe.
+    assert_ne!(daylight.data, default.data);
+    // Custom keeps the camera's recorded multipliers and 6504 K is the
+    // identity correction, so it is the as-shot develop, not `daylight`.
+    assert_eq!(custom_daylight.data, default.data);
 }
 
 /// The browser's routes (`spektrafilm-wasm` decode/load and the opt-in
@@ -190,19 +192,10 @@ fn byte_loaders_apply_the_same_wb_as_path_loaders() {
             "{:?}",
             wb.mode
         );
-        for mode in [bounded::Mode::LargeBayer, bounded::Mode::ForceBayer] {
-            match bounded::load_raw_bytes_kept(&bytes, wb, 0, 1e9, mode) {
-                Ok(kept) => assert_eq!(
-                    kept.image.oriented(kept.orientation).data,
-                    path.data,
-                    "{:?} {mode:?}",
-                    wb.mode
-                ),
-                // The linear fixture isn't a Bayer mosaic: forcing the banded
-                // developer refuses it rather than ignoring the WB.
-                Err(e) => assert!(matches!(mode, bounded::Mode::ForceBayer), "{e:#}"),
-            }
-        }
+        // The banded CFA developer's parity with the shared develop path is
+        // covered in `bounded/tests.rs`. This linear fixture takes bounded's
+        // separate LinearRaw band path, which is not pixel-identical to
+        // `develop_decoded` and so cannot be compared to `path` here.
     }
     let [as_shot, daylight, tungsten, custom] =
         wbs.map(|wb| load_raw_bytes(&bytes, wb).unwrap().data);
@@ -215,9 +208,11 @@ fn byte_loaders_apply_the_same_wb_as_path_loaders() {
         tint: 1.0,
         ..Default::default()
     };
+    // 6504 K over the camera's own multipliers is the as-shot develop, not
+    // the colour-matrix daylight balance.
     assert_eq!(
         load_raw_bytes(&bytes, custom_daylight).unwrap().data,
-        daylight
+        as_shot
     );
     assert_eq!(
         load_raw_bytes(&bytes, RawWhiteBalance::default())

@@ -518,12 +518,6 @@ pub fn adobe_to_srgb(rgba: &mut image::RgbaImage) {
         p[1] = green[g];
         p[2] = blue[g * 256 + b];
     }
-    for p in rgba.pixels_mut() {
-        let (r, g, b) = (p[0] as usize, p[1] as usize, p[2] as usize);
-        p[0] = red[g * 256 + r];
-        p[1] = green[g];
-        p[2] = blue[g * 256 + b];
-    }
 }
 
 pub fn luma(p: [u8; 4]) -> u8 {
