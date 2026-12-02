@@ -117,6 +117,10 @@ struct SidecarRestore: Equatable, Sendable {
     /// Nil when it stores no edits: the photograph opens as a new one.
     var edits: SavedEdits?
     var versions: [SavedEditVersion] = []
+    /// The defaults table its edits were read against when its own is missing
+    /// here, which is older. They show, and are left alone: they mean
+    /// something else against the defaults they weren't saved with.
+    var fallbackTable: Int?
     /// Why the sidecar isn't used; it is then never written over.
     var problem: String?
 
@@ -135,7 +139,10 @@ struct SidecarRestore: Equatable, Sendable {
             restore.variant = variant.id; restore.newVariant = false
             restore.rating = variant.rating; restore.flag = variant.flag
             if variant.edits != nil || variant.versions != nil {
-                let table = try SidecarDefaults.load(version: sidecar.defaultsVersion, data: data)
+                guard let table = try SidecarDefaults.load(nearest: sidecar.defaultsVersion, data: data) else {
+                    throw EngineError(message: "Its defaults table v\(sidecar.defaultsVersion) is missing. Reinstall Negs.")
+                }
+                if table.version != sidecar.defaultsVersion { restore.fallbackTable = table.version }
                 restore.versions = try PhotoSidecar.decodeVersions(variant.versions, table: table)
                 if let edits = variant.edits {
                     restore.edits = try PhotoSidecar.decodeEdits(edits, table: table)

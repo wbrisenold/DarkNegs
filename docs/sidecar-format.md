@@ -32,9 +32,12 @@ which every reader is tested against: [sidecar-fixtures/](sidecar-fixtures/).
   erase what a newer one stored.
 - **Merge with the file as it is now,** not as it was when the photo opened,
   so a rating set elsewhere meanwhile stays.
-- **Never write over a file you can't read:** invalid JSON, a newer `negs`
-  schema, or a `defaultsVersion` this build has no table for. Open the photo
-  with the defaults, say why, and leave the file alone.
+- **Never write over a file you can't read:** invalid JSON or a newer `negs`
+  schema opens the photo with the defaults, says why, and leaves the file
+  alone. A `defaultsVersion` this build has no table for is read instead
+  against the newest older table it does have, so the photo keeps its edits;
+  say why and leave the file alone, since those edits mean something else
+  against the defaults they weren't saved with.
 - **Remove the file** when a write leaves one variant with nothing in it
   (no rating, flag, edits or saved versions) and no other keys in the file.
   A duplicate may hold nothing but its `id` (a copy of an unedited photo);
@@ -100,7 +103,9 @@ paper, which are always written.
 
 ### Reading the edits
 
-1. Load the table named by `defaultsVersion`.
+1. Load the table named by `defaultsVersion`; if this build has no such
+   table, use the newest older one it has, and treat the photo's edits as
+   read-only.
 2. Lay `params`, `crop` and `border` over the table's (`overlay`: objects
    merge key by key, anything else replaces).
 3. Fill in the engine's current defaults for parameters the table doesn't

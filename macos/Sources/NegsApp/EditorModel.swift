@@ -2974,6 +2974,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         )
         var context = sidecarContext(for: url, restore: restore)
         context.missingFilm = missingFilm; context.missingPaper = missingPaper
+        if let table = restore.fallbackTable {
+            // Its own frozen table isn't in this build: the edits show against
+            // the closest older one, and the file is left alone rather than
+            // rewritten against defaults they weren't saved with.
+            context.blocked = "its defaults table v\(restore.defaultsVersion) isn’t in this build"
+            error = "\(url.lastPathComponent) was edited with a defaults table (v\(restore.defaultsVersion)) this version doesn’t have. "
+                + "Its edits show against v\(table), and aren’t saved over."
+        }
         if legacy != nil {
             // Written once launch settles, if it holds anything a new
             // photograph wouldn't have; it wins over a sidecar already there.

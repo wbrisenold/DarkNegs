@@ -154,6 +154,41 @@ final class SidecarFormatTests: XCTestCase {
 
     /// The fixtures in docs/sidecar-fixtures, which the Windows and Linux
     /// readers are checked against too.
+    /// A table this build doesn't have: the edits still read, against the
+    /// newest older table, so the photograph doesn't arrive as a new one.
+    func testASidecarWhoseTableIsMissingReadsAgainstTheNewestOlderTable() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let older = dir.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: older.appendingPathComponent("sidecar-defaults"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: SidecarDefaults.url(version: 1, data: data), to: SidecarDefaults.url(version: 1, data: older))
+        let photo = dir.appendingPathComponent("photo.png")
+        try Data(#"{"negs": 1, "defaultsVersion": 2, "variants": [{"id": "d1", "edits": {"film": "kodak_gold_200", "paper": "kodak_portra_endura", "params": {"prep": {"lift": 5}}}}]}"#
+            .utf8)
+            .write(to: PhotoSidecar.url(for: photo))
+        let restore = SidecarRestore.read(photo: photo, store: SidecarStore(), data: older)
+        XCTAssertNil(restore.problem)
+        XCTAssertEqual(restore.defaultsVersion, 2)
+        XCTAssertEqual(restore.fallbackTable, 1, "read against the newest table there is")
+        XCTAssertEqual(restore.edits?.state.params["prep.lift"], .number(5))
+    }
+
+    /// No table at all: the sidecar says why, rather than the photograph
+    /// opening without its edits and without a word.
+    func testASidecarWithNoTableAtAllSaysWhy() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let none = dir.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: none.appendingPathComponent("sidecar-defaults"), withIntermediateDirectories: true)
+        let photo = dir.appendingPathComponent("photo.png")
+        try Data(#"{"negs": 1, "defaultsVersion": 2, "variants": [{"id": "d1", "edits": {"film": "kodak_gold_200", "paper": "kodak_portra_endura"}}]}"#
+            .utf8)
+            .write(to: PhotoSidecar.url(for: photo))
+        let restore = SidecarRestore.read(photo: photo, store: SidecarStore(), data: none)
+        XCTAssertNotNil(restore.problem)
+        XCTAssertNil(restore.edits)
+    }
+
     func testFixtures() throws {
         let fixtures = root.appendingPathComponent("docs/sidecar-fixtures")
         func read(_ name: String) throws -> PhotoSidecar {

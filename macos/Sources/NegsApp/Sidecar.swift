@@ -111,6 +111,21 @@ struct SidecarDefaults: Equatable, Sendable {
         return table
     }
 
+    /// The table for `version`, or the newest older one this data folder has
+    /// when that file is missing: a sidecar saved against a table this build
+    /// doesn't ship still reads, against the closest defaults there are.
+    /// Nil when there is no table at all; a damaged one still throws.
+    static func load(nearest version: Int, data: URL) throws -> SidecarDefaults? {
+        if FileManager.default.fileExists(atPath: url(version: version, data: data).path) {
+            return try load(version: version, data: data)
+        }
+        for older in stride(from: min(version, latest) - 1, through: 1, by: -1)
+        where FileManager.default.fileExists(atPath: url(version: older, data: data).path) {
+            return try load(version: older, data: data)
+        }
+        return nil
+    }
+
     init(json: JSONValue, version: Int) throws {
         guard json["defaultsVersion"].integer == version, case let .string(film) = json["film"], case let .string(paper) = json["paper"],
               case .object = json["params"], case .object = json["border"], case .object = json["crop"]
