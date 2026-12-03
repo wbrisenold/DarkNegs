@@ -147,7 +147,7 @@ struct LibraryWorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 section("LIBRARY") {
-                    row("All Photos", "square.grid.2x2", count: scopedPhotos.count,
+                    row("All Photos", "square.grid.2x2", count: library.photos.count,
                         selected: library.selectedFolderID == nil && library.selectedAlbumID == nil && library.filter == .all)
                     {
                         library.selectedFolderID = nil
@@ -222,43 +222,7 @@ struct LibraryWorkspaceView: View {
                 }
             }
             .padding(.leading, CGFloat(entry.depth) * 16)
-            if entry.depth == 0, selectedInSubtree {
-                collectionFilters
-                    .padding(.leading, 30)
-            }
         }
-    }
-
-    /// Only Collections get filters here; the Library keeps just All Photos.
-    private var collectionFilters: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            ForEach(LibraryFilter.allCases.filter { $0 != .all && $0 != .missing }) { filter in
-                filterRow(filter)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func filterRow(_ filter: LibraryFilter) -> some View {
-        let count = scopedPhotos.filter { $0.matches(filter) }.count
-        let selected = library.filter == filter
-        return Button {
-            library.selectReviewFilter(filter)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: filter.symbol).font(.system(size: 9)).frame(width: 12)
-                Text(filter.title).font(Theme.ui(10.5))
-                Spacer(minLength: 4)
-                Text("\(count)").font(Theme.ui(9.5)).monospacedDigit()
-                    .foregroundStyle(selected ? Theme.accent : Theme.dim)
-            }
-            .padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 3)
-            .foregroundStyle(selected ? Theme.accent : Theme.dim)
-            .background(selected ? Theme.accent.opacity(0.12) : .clear,
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func section(
@@ -317,6 +281,11 @@ struct LibraryWorkspaceView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            // Review filters belong to the selected album, never to the Library.
+            if library.selectedAlbumID != nil || library.selectedFolderID != nil {
+                filterBar
+                Divider()
+            }
             if !library.loaded {
                 ProgressView("Loading Library…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if photos.isEmpty {
@@ -340,6 +309,37 @@ struct LibraryWorkspaceView: View {
                 }
             }
         }
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(LibraryFilter.allCases.filter { $0 != .missing }) { filter in
+                    let count = filter == .all
+                        ? scopedPhotos.count
+                        : scopedPhotos.filter { $0.matches(filter) }.count
+                    let selected = library.filter == filter
+                    Button {
+                        library.selectReviewFilter(filter)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: filter.symbol).font(.system(size: 9))
+                            Text(filter.title).font(Theme.ui(10.5))
+                            Text("\(count)").font(Theme.ui(9.5)).monospacedDigit()
+                                .foregroundStyle(selected ? Theme.onAccent.opacity(0.8) : Theme.dim)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.label)
+                        .background(selected ? Theme.accent : Theme.panel,
+                                    in: Capsule(style: .continuous))
+                        .overlay(Capsule().stroke(Theme.line, lineWidth: selected ? 0 : 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 7)
+        }
+        .background(Theme.bg)
     }
 
     private var header: some View {
