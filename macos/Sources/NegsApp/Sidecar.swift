@@ -480,6 +480,43 @@ final class SidecarStore: Sendable {
     static let forApp: SidecarStore? = NSClassFromString("XCTestCase") != nil ? nil
         : SidecarStore(writes: ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_PHOTO"] == nil)
 
+    /// The last sidecar this store read or wrote, so that editing a masked
+    /// photograph doesn't re-read and re-parse tens of megabytes of mask PNG
+    /// for every slider change. The entry is only used while the file on disk
+    /// still has the size and date it was read with, so anything else that
+    /// changes the file wins; one entry bounds what it costs in memory.
+    private static let recent = Recent()
+
+    private final class Recent: @unchecked Sendable {
+        struct Entry {
+            var size: Int
+            var modified: Date
+            var raw: JSONValue
+        }
+
+        private let lock = NSLock()
+        private var entries: [URL: Entry] = [:]
+        private let limit = 1
+
+        func entry(for file: URL) -> Entry? {
+            lock.withLock { entries[file] }
+        }
+
+        func store(_ entry: Entry, for file: URL) {
+            lock.withLock {
+                entries[file] = entry
+                while entries.count > limit {
+                    // Keep the newest; the rest are re-read from disk if asked.
+                    entries.removeValue(forKey: entries.keys.first { $0 != file } ?? file)
+                }
+            }
+        }
+
+        func forget(_ file: URL) {
+            lock.withLock { entries[file] = nil }
+        }
+    }
+
     private final class Queue: @unchecked Sendable {
         private let lock = NSLock()
         private var pending: [URL: [SidecarPatch]] = [:]
@@ -540,19 +577,41 @@ final class SidecarStore: Sendable {
     /// The file's JSON, or nil if there's none.
     static func readRaw(photo: URL) throws -> JSONValue? {
         let file = PhotoSidecar.url(for: photo)
+        if let recent = unchanged(file) { return recent.raw }
         let data: Data
         do {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
             data = try handle.read(upToCount: PhotoSidecar.maximumSize + 1) ?? Data()
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            Self.recent.forget(file)
             return nil
         } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            Self.recent.forget(file)
             return nil
         } catch {
             throw PhotoSidecar.Problem.unreadable(error.localizedDescription)
         }
-        return try PhotoSidecar(data: data).raw
+        let sidecar = try PhotoSidecar(data: data)
+        if let stamp = stamp(of: file) {
+            Self.recent.store(.init(size: stamp.size, modified: stamp.modified, raw: sidecar.raw), for: file)
+        }
+        return sidecar.raw
+    }
+
+    /// The cached read of `file`, while the file still has the size and date
+    /// it was read with.
+    private static func unchanged(_ file: URL) -> Recent.Entry? {
+        guard let entry = Self.recent.entry(for: file), let stamp = stamp(of: file),
+              stamp.size == entry.size, stamp.modified == entry.modified else { return nil }
+        return entry
+    }
+
+    private static func stamp(of file: URL) -> (size: Int, modified: Date)? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let size = (attributes[.size] as? NSNumber)?.intValue,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        return (size, modified)
     }
 
     /// Queues `patch`; `flush` writes it.
@@ -587,18 +646,31 @@ final class SidecarStore: Sendable {
         }
         let file = PhotoSidecar.url(for: photo)
         guard let raw else {
+            Self.recent.forget(file)
             do { try FileManager.default.removeItem(at: file) } catch CocoaError.fileNoSuchFile {}
             return
         }
+        let data = try PhotoSidecar.encode(raw)
+        // Never write a file this build would refuse to read back: the reader's
+        // cap is the writer's cap, and a sidecar over it would open with the
+        // defaults on the next launch instead of the edits just made.
+        guard data.count <= PhotoSidecar.maximumSize else {
+            throw EngineError(
+                message: "The edits for \(photo.lastPathComponent) need \(data.count) bytes, more than Negs can read back, so they weren’t saved. Its .negs file is left as it is."
+            )
+        }
         let temporary = PhotoSidecar.temporaryURL(for: photo)
         do {
-            try PhotoSidecar.encode(raw).write(to: temporary)
+            try data.write(to: temporary)
             guard rename(temporary.path, file.path) == 0 else {
                 throw EngineError(message: String(cString: strerror(errno)))
             }
         } catch {
             try? FileManager.default.removeItem(at: temporary)
             throw error
+        }
+        if let stamp = stamp(of: file) {
+            Self.recent.store(.init(size: stamp.size, modified: stamp.modified, raw: raw), for: file)
         }
     }
 }
