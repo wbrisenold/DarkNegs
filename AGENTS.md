@@ -1,5 +1,12 @@
 # Negs project guidance
 
+## Verification: headless checks only
+
+- Run the headless checks: `cargo test` for the crate you touched, the regression-gate commands below, `cargo clippy`, and the `scripts/` checks the pre-push gate drives. Builds are fine to run: `cargo build`, `swift build`, and `rtk scripts/run_cached_debug_app.sh`.
+- The user verifies the app: they open it and try the change. Ask for that, and wait for their verdict.
+- Describe each headless result for what it proves, and say plainly that behaviour stays unverified until the user tests it. A build, a passing test or a screenshot you took is not a UI pass.
+- Do not drive the app yourself: no CUA Driver, no accessibility-tree reads or screenshots of the running app, no `osascript` or System Events, no synthetic clicks, drags or keystrokes. A check only UI automation could have run stays unrun and reported as such.
+
 ## Targets and repository boundaries
 
 - The only Negs checkout is `/Users/A1990/Downloads/negs-main-source-truth` on branch `main`, with one Git worktree. `scripts/ensure_canonical_checkout.py` is the enforcement and the full rule: debug builds may carry local uncommitted changes, release packaging needs a clean pushed commit.
@@ -60,27 +67,13 @@
 - For Rust-only feedback, build into the same warm tree: `cargo build --locked --profile intel-debug -p spektrafilm-native --target x86_64-apple-darwin --target-dir target/macos-app`. A whole-workspace build into `target/debug` compiles a second tree and doubles disk use.
 - For Swift-only edits: `swift build --package-path macos --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 -c debug --triple x86_64-apple-macosx14.0`.
 
-## UI verification: Cua Driver only
-
-- Drive and inspect the running app with Cua Driver (`cua-driver`, installed at `~/.local/bin/cua-driver`). It reads the accessibility tree and a screenshot from a window in the background and can click, drag, scroll and type without moving the user's pointer.
-- Element tokens belong to one read and one process: act on them through a batch, which re-reads and targets by role and name.
-
-  ```sh
-  cua-driver call get_window_state '{"pid":P,"window_id":W}'
-  cua-driver call run_steps '{"app":"dev.negs.app","steps":[{"click":{"role":"button","name":"Add light"}}],"observe":{}}'
-  ```
-
-  A one-shot `call click` with an `element_token` from another invocation is refused as stale, and a pixel `drag` needs a `get_window_state` in the same session; both work inside `run_steps`.
-- All UI checks, screenshots and interaction tests use Cua Driver. Do not substitute `osascript` or System Events clicks, `screencapture`, or moving the pointer by hand, and do not add a second automation dependency: there is no fallback. A check Cua Driver cannot run stays unrun and is reported as such rather than passing by another route.
-- Keep the setup working: after an update run `cua-driver permissions status` and `cua-driver doctor`, and keep the app reachable by bundle id `dev.negs.app` with a real accessibility tree for the controls under test.
-
 ## Checks before a push
 
-- Install the local push gate once per clone: `git config core.hooksPath .githooks`. `.githooks/pre-push` runs CI's first step (`cargo clippy` with `-D warnings`) on the crates the push touches, then `scripts/check_readme_screenshots.py`. Run `bash scripts/pre_push_gate.sh` by hand when a hook is not installed. `NEGS_SKIP_PREPUSH=1` bypasses it.
+- Install the local push gate once per clone: `git config core.hooksPath .githooks`. `.githooks/pre-push` runs CI's first step (`cargo clippy` with `-D warnings`) on the crates the push touches, then `scripts/check_readme_screenshots.py` and `scripts/check_sidecar_size_limit.py` (sidecars carry mask PNGs, so their size cap must stay above them). Run `bash scripts/pre_push_gate.sh` by hand when a hook is not installed. `NEGS_SKIP_PREPUSH=1` bypasses it.
 - Local Rust is newer than CI's `1.93.1`, so a local lint result can disagree with CI in both directions. `rustup toolchain install 1.93.1 --component clippy` reproduces CI, and the gate prefers that toolchain when it is present.
-- A push is not checked by a build: run `rtk scripts/run_cached_debug_app.sh` for Swift/UI work and look at the screen. A green app build never lints a library target, which is how lint errors reached `main`.
-- Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before building or opening Negs; it owns build commands, the canonical app path, promotion checks, and visual acceptance. For app-wide UI consistency work or screenshot-based bugs, follow the screen audit in [`docs/native-macos-ui.md`](docs/native-macos-ui.md).
-- Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run either. This workstation has Command Line Tools only, so the test target fails with `no such module 'XCTest'`; that is expected, not a blocker. Verify Swift through the app build and the screen check, and never report an XCTest run as a missing or pending verification.
+- A green app build proves compilation, not behaviour: it never lints a library target, which is how lint errors reached `main`. The gate covers the lint; the user covers the screen.
+- Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before building or opening Negs; it owns build commands and the canonical app path. Its UI acceptance section is the user's to run; [`docs/native-macos-ui.md`](docs/native-macos-ui.md) is reference for what they should look at.
+- Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run either. This workstation has Command Line Tools only, so the test target fails with `no such module 'XCTest'`; that is expected, not a blocker. Verify Swift through the app build, and never report an XCTest run as a missing or pending verification.
 
 ## Build and package
 

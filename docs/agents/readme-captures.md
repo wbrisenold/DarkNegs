@@ -30,31 +30,19 @@ image	sample_photo	anchors	captured_sha	note
 `python3 scripts/check_readme_screenshots.py` validates all of it, and the
 pre-push gate runs it.
 
-## Capturing
+## Capturing (the user's)
 
-1. Build and open the canonical app with `rtk scripts/run_cached_debug_app.sh`,
-   and confirm it reports the expected source SHA and
-   `dist/negs-macos/Negs.app`.
-2. Open the sample photograph by path:
-   `open -a "$PWD/dist/negs-macos/Negs.app" "$PWD/web/sample/DSC_6008.dng"`.
-   The film-strip and tray thumbnails are not in the accessibility tree, so
-   clicking them through the driver does not work; opening by path does.
-3. Set the control state the capture is meant to show, then capture the window
-   only (no menu bar, no desktop).
-4. Downscale to about 1200 px wide and save as WebP in `docs/readme/`. A full
-   retina grab left un-downscaled is over 1 MB and slows the README.
-5. Add the row to `docs/readme/captures.tsv`, then run the check.
+1. Build the canonical app with `rtk scripts/run_cached_debug_app.sh`; the
+   runner prints the source SHA and the `dist/negs-macos/Negs.app` path.
+2. Ask the user to open the sample photograph, set the control state the
+   capture shows, and screenshot the window only: no menu bar, no desktop.
+3. Ask them to downscale to about 1200 px wide and save WebP in `docs/readme/`
+   (a full retina grab is over 1 MB and slows the README).
+4. Add the row to `docs/readme/captures.tsv` and run
+   `python3 scripts/check_readme_screenshots.py`.
 
-### CUA Driver gotchas
-
-- `cua-driver serve` dies with the shell that started it, so serve and the
-  capture calls must run in the same command.
-- `element_token` values are scoped to one snapshot session; pass the same
-  session name to the snapshot and the click, or re-read the window after each
-  act (`since:"latest"` returns only the diff).
-- Capture the window with `get_window_state` for that pid and window id. It
-  returns the accessibility tree plus the screenshot; ask for the screenshot
-  only when the tree is not needed.
+An agent does not drive the app or take the screenshot (see `AGENTS.md`); a
+capture the user did not supply stays missing and is reported as such.
 
 ## What the captures must not claim
 

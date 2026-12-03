@@ -37,20 +37,17 @@ Verify Swift app code with the app runner, which uses `swift build` and reuses t
 rtk scripts/run_cached_debug_app.sh
 ```
 
-CI verifies Swift app code through its app build and package steps. Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run: the selected Command Line Tools do not ship XCTest, so the test target fails with `no such module 'XCTest'`. That failure is the environment, not the change. A Swift change is verified by the app build above plus the UI acceptance check below; do not list XCTest as pending verification.
+CI verifies Swift app code through its app build and package steps. Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run: the selected Command Line Tools do not ship XCTest, so the test target fails with `no such module 'XCTest'`. That failure is the environment, not the change. A Swift change is verified by the app build above; do not list XCTest as pending verification.
 
-## UI acceptance
+## UI acceptance (the user runs it)
 
 For every user-visible UI change:
 
-1. Run `rtk scripts/run_cached_debug_app.sh` from the canonical checkout to build and inspect local changes. Commit and push only after the local result passes.
-2. Confirm the runner reports the expected source SHA, `x86_64`, and the canonical `dist/negs-macos/Negs.app` process path.
-3. Open the affected screen in that launched app. Capture a fresh screenshot under `target/macos-app/` and compare it with the accepted design/spec using the same view and representative content.
-4. Name the visible differences and exercise each changed control or workflow. If the screenshot or interaction check is unavailable, report that part as unverified; a compile, merged PR, or process launch is not visual acceptance.
+1. Run `rtk scripts/run_cached_debug_app.sh` from the canonical checkout and confirm the runner reports the expected source SHA, `x86_64`, and the canonical `dist/negs-macos/Negs.app` process path.
+2. Ask the user to open the affected screen in that build and try each changed control or workflow.
+3. Record their verdict. Report the parts they could not try as unverified; a compile, a merged PR, a process launch, or a screenshot the agent took is not visual acceptance.
 
-Keep screenshots in `target/`; they are verification artifacts, not source or release files.
-
-For the fork's GitHub README, every fork-specific user-facing feature needs its own current screenshot captured from the canonical app with CUA Driver. Store these intentional documentation images in `docs/readme/`, embed each beside its feature description, and use repository sample photos rather than private library photos. Keep the sample's attribution with the screenshots. The capture procedure, the CUA Driver gotchas and the `docs/readme/captures.tsv` manifest rule are in [`agents/readme-captures.md`](agents/readme-captures.md).
+For the fork's GitHub README, every fork-specific user-facing feature needs its own current screenshot of the canonical app, supplied by the user. Store these documentation images in `docs/readme/`, embed each beside its feature description, and use repository sample photos rather than private library photos. Keep the sample's attribution with the screenshots. The capture format and the `docs/readme/captures.tsv` manifest rule are in [`agents/readme-captures.md`](agents/readme-captures.md).
 
 ## Regression gate and retained build
 

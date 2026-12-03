@@ -39,6 +39,9 @@ done
 echo "== README screenshots and capture manifest =="
 python3 scripts/check_readme_screenshots.py
 
+echo "== Sidecar size guard =="
+python3 scripts/check_sidecar_size_limit.py
+
 if [[ -z "${changed_files//[$' \n']/}" ]]; then
     echo "== Rust lint gate: no changed files outside the pushed refs; nothing to lint =="
     exit 0
