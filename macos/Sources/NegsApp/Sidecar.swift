@@ -153,7 +153,11 @@ struct SavedEdits: Equatable, Sendable {
 struct PhotoSidecar: Equatable, Sendable {
     static let schema = 1
     static let fileExtension = "negs"
-    static let maximumSize = 1_048_576
+    /// Masks are stored inline as base64 PNGs (`post.background_masks`),
+    /// including the inpainted patch, so a photograph with a painted or
+    /// generated background mask legitimately runs to tens of megabytes. The
+    /// cap only rejects files that cannot be one of ours.
+    static let maximumSize = 134_217_728
 
     enum Flag: String, Sendable { case pick, reject }
 
