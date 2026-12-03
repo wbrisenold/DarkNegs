@@ -101,7 +101,6 @@ struct LibraryWorkspaceView: View {
                !library.folders.contains(where: { $0.id == folderID }) {
                 library.selectedFolderID = nil
             }
-            if library.selectedFolderID == nil, library.selectedAlbumID == nil { library.selectReviewFilter(.all) }
         }
         .onAppear { showingInspector = showInspector }
         .onChange(of: library.selectedProjectID) { _, project in
@@ -320,7 +319,8 @@ struct LibraryWorkspaceView: View {
                         : scopedPhotos.filter { $0.matches(filter) }.count
                     let selected = library.filter == filter
                     Button {
-                        library.selectReviewFilter(filter)
+                        // A filter narrows the grid; it must not leave the album.
+                        library.filter = filter
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: filter.symbol).font(.system(size: 9))

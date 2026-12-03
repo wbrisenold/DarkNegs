@@ -326,18 +326,24 @@ private struct PhotoLibraryDocument: Codable, Sendable {
     var smartCollections: [SmartLibraryCollection] = []
     var projects: [LibraryProject] = []
     var selectedProjectID: UUID?
+    /// Where the Library was last left: album, folder and review filter.
+    var selectedAlbumID: UUID?
+    var selectedFolderID: UUID?
+    var filter: LibraryFilter = .all
     /// The catalog's own ratings and flags have gone into the sidecars, which
     /// Edit and Library share from then on.
     var metadataSynced = false
 
     private enum CodingKeys: String, CodingKey {
-        case schema, folders, photos, albums, smartCollections, projects, selectedProjectID, metadataSynced
+        case schema, folders, photos, albums, smartCollections, projects, selectedProjectID,
+             selectedAlbumID, selectedFolderID, filter, metadataSynced
     }
 
     init() {}
 
     init(schema: Int = 2, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
          smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil,
+         selectedAlbumID: UUID? = nil, selectedFolderID: UUID? = nil, filter: LibraryFilter = .all,
          metadataSynced: Bool = false)
     {
         self.schema = schema
@@ -347,6 +353,9 @@ private struct PhotoLibraryDocument: Codable, Sendable {
         self.smartCollections = smartCollections
         self.projects = projects
         self.selectedProjectID = selectedProjectID
+        self.selectedAlbumID = selectedAlbumID
+        self.selectedFolderID = selectedFolderID
+        self.filter = filter
         self.metadataSynced = metadataSynced
     }
 
@@ -359,6 +368,9 @@ private struct PhotoLibraryDocument: Codable, Sendable {
         smartCollections = try container.decodeIfPresent([SmartLibraryCollection].self, forKey: .smartCollections) ?? []
         projects = try container.decodeIfPresent([LibraryProject].self, forKey: .projects) ?? []
         selectedProjectID = try container.decodeIfPresent(UUID.self, forKey: .selectedProjectID)
+        selectedAlbumID = try container.decodeIfPresent(UUID.self, forKey: .selectedAlbumID)
+        selectedFolderID = try container.decodeIfPresent(UUID.self, forKey: .selectedFolderID)
+        filter = try container.decodeIfPresent(LibraryFilter.self, forKey: .filter) ?? .all
         metadataSynced = try container.decodeIfPresent(Bool.self, forKey: .metadataSynced) ?? false
     }
 }
@@ -457,14 +469,20 @@ private struct LibraryProjectDocument: Codable, Sendable {
         didSet { sidebarCountsCache = nil }
     }
 
-    var filter: LibraryFilter = .all
+    var filter: LibraryFilter = .all {
+        didSet { if loaded { persist() } }
+    }
     /// Shared culling filters stay active as the user moves between Library and Edit.
     var cullFilters = Set<CullFilterChip>()
     var sort: LibrarySort = .name
     var searchText = ""
-    var selectedFolderID: UUID?
+    var selectedFolderID: UUID? {
+        didSet { if loaded { persist() } }
+    }
     var selectedProjectID: UUID?
-    var selectedAlbumID: UUID?
+    var selectedAlbumID: UUID? {
+        didSet { if loaded { persist() } }
+    }
     var selectedSmartCollectionID: UUID?
     var selectedPhotoURL: URL?
     /// Transient grid selection; the catalog's selected photo remains the inspector focus.
@@ -921,6 +939,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return photo
         }
         albums = document.albums
+        // Older catalogs mirrored every source folder as an album. In the
+        // Albums model those are ordinary albums, so drop the mirror link.
+        for index in albums.indices where albums[index].sourceFolderID != nil {
+            albums[index].sourceFolderID = nil
+        }
         metadataSynced = document.metadataSynced
         needsMetadataMigration = !metadataSynced
         smartCollections = document.smartCollections
@@ -937,6 +960,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         migrateProjectCategories()
         selectedProjectID = document.selectedProjectID.flatMap { id in projects.contains(where: { $0.id == id }) ? id : nil }
             ?? projects.first?.id
+        selectedAlbumID = document.selectedAlbumID.flatMap { id in albums.contains(where: { $0.id == id }) ? id : nil }
+        selectedFolderID = document.selectedFolderID.flatMap { id in folders.contains(where: { $0.id == id }) ? id : nil }
+        filter = document.filter
         beginFolderAccess()
         await refresh()
         dropDuplicateRows()
@@ -1029,10 +1055,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
             // follows them here.
             if selectedProjectID != owner.id {
                 selectedProjectID = owner.id
-                selectedFolderID = nil
-                selectedAlbumID = nil
-                selectedSmartCollectionID = nil
-                filter = .all
+                // Keep the Library where the user left it; only clear a stale
+                // scope when there is no album, folder or filter to preserve.
+                if selectedAlbumID == nil, selectedFolderID == nil, filter == .all {
+                    selectedSmartCollectionID = nil
+                }
             }
             if let photo = photos.first(where: { $0.file.url.standardizedFileURL.path == photoPath }) {
                 selectedPhotoURL = photo.file.url
@@ -1093,11 +1120,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
             }
         }
 
-        for project in projects {
-            for folderID in project.folderIDs {
-                ensureSourceCategory(folderID, projectID: project.id)
-            }
-        }
+        // Source folders no longer create mirror albums: folders live inside
+        // albums now, so importing a folder files its photographs explicitly.
     }
 
     private func ensureSourceCategory(_ folderID: UUID, projectID: UUID?) {
@@ -1921,7 +1945,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
             guard let self, persistenceRevision == revision else { return }
             let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
                                                 smartCollections: smartCollections, projects: projects,
-                                                selectedProjectID: selectedProjectID, metadataSynced: metadataSynced)
+                                                selectedProjectID: selectedProjectID,
+                                                selectedAlbumID: selectedAlbumID, selectedFolderID: selectedFolderID,
+                                                filter: filter, metadataSynced: metadataSynced)
             do {
                 try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID,
                                                              revision: revision, to: storeURL)
@@ -1942,7 +1968,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let revision = persistenceRevision
         let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
                                             smartCollections: smartCollections, projects: projects,
-                                            selectedProjectID: selectedProjectID, metadataSynced: metadataSynced)
+                                            selectedProjectID: selectedProjectID,
+                                            selectedAlbumID: selectedAlbumID, selectedFolderID: selectedFolderID,
+                                            filter: filter, metadataSynced: metadataSynced)
         try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID, revision: revision, to: storeURL)
     }
 }
