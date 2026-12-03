@@ -2291,9 +2291,9 @@ struct AdjustmentInspector: View {
                               help: "Applies Khronos PBR Neutral from Blender 4.5’s OCIO configuration: a neutral-preserving highlight roll-off for product and PBR rendering. It leaves saturation and hue mostly alone."
                           ),
                           .optionHelp(
-                              "AgX · Referent Colour",
+                              "AgX · Referent Hue",
                               tag: "referent_agx",
-                              help: "Keeps Blender AgX’s tone curve but takes hue and chroma from Cullen Kelly’s Referent viewing LUT. Referent is loaded from your Resolve LUT folder at render time; without it this falls back to AgX Blender Base. The AgX contrast look is ignored."
+                              help: "Keeps Blender AgX’s tone curve and saturation level but takes hue from Cullen Kelly’s Referent viewing LUT. Referent is loaded from your Resolve LUT folder at render time; without it this falls back to AgX Blender Base. The AgX contrast look is ignored."
                           ),
                           .optionHelp(
                               "HNCS Reference",
@@ -2319,7 +2319,7 @@ struct AdjustmentInspector: View {
             } else if renderLook == "khronos_pbr_neutral" {
                 HintText("Applies Blender 4.5’s Khronos PBR Neutral view transform. It preserves hue and saturation while rolling highlights toward white.")
             } else if renderLook == "referent_agx" {
-                HintText("Blender AgX supplies contrast, shoulder and toe; Referent’s LogC3 viewing LUT supplies hue and chroma, rescaled to AgX’s luminance. Referent must be installed for Resolve (or chosen with NEGS_REFERENT_LUT); otherwise the image renders with AgX Blender Base and the AgX contrast look is not applied.")
+                HintText("Blender AgX supplies contrast, shoulder, toe and the saturation level; Referent’s LogC3 viewing LUT supplies hue only, at AgX’s luminance. Referent must be installed for Resolve (or chosen with NEGS_REFERENT_LUT); otherwise the image renders with AgX Blender Base and the AgX contrast look is not applied.")
             } else if renderLook == "hasselblad_hncs" || renderLook == "hasselblad_hncs_smooth" {
                 HintText(renderLook == "hasselblad_hncs"
                     ? "Applies the reference HNCS-style gamma lift, local CLAHE contrast, and film curve to finished-image luminance."

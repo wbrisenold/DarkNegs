@@ -779,9 +779,10 @@ pub enum RenderLook {
     /// Khronos PBR Neutral, Blender 4.5.0's OCIO view of the same name.
     #[serde(rename = "khronos_pbr_neutral")]
     KhronosPbrNeutral,
-    /// Blender AgX Base's tone with Referent's colour: AgX owns contrast and
-    /// roll-off, the installed Referent viewing LUT owns hue and chroma (see
-    /// [`crate::referent`]). Requires the user's Referent LUT at runtime.
+    /// Blender AgX Base's tone and saturation with Referent's hues: AgX owns
+    /// contrast, roll-off and chroma magnitude, the installed Referent viewing
+    /// LUT owns hue (see [`crate::referent`]). Requires the user's Referent LUT
+    /// at runtime.
     #[serde(rename = "referent_agx")]
     ReferentAgx,
     #[serde(

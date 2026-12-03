@@ -3,11 +3,10 @@
 //! Referent (Cullen Kelly Color) is a viewing LUT: its output is a finished
 //! Rec.709 / BT.1886 image, with its own tone curve baked into the colour. AgX
 //! and Referent therefore cannot be stacked — that renders the image twice.
-//! This mode splits Referent along its neutral axis instead: evaluate the LUT
-//! in its intended LogC3 / AWG3 encoding, decode the Rec.709 result to
-//! BT.1886-linear light, then rescale that colour by the ratio that makes its
-//! luminance match AgX's. AgX owns contrast and roll-off; Referent owns hue
-//! and chroma.
+//! This mode splits Referent instead: evaluate the LUT in its intended
+//! LogC3 / AWG3 encoding, decode the Rec.709 result to BT.1886-linear light,
+//! and transplant its hue onto AgX's pixel. AgX owns contrast, roll-off and
+//! the saturation level; Referent owns hue.
 //!
 //! The LUT is a third-party product that is free but not redistributable, so
 //! it is never vendored or baked into `data/`: it is loaded at runtime from
@@ -219,24 +218,122 @@ fn referent_linear(lut: &Lut3d, linear_rec709: [f64; 3]) -> [f64; 3] {
     rendered.map(|value| value.max(0.0).powf(2.4))
 }
 
-/// Give Referent's colour AgX's luminance.
+/// Give Referent's hue AgX's tone and saturation.
 ///
-/// AgX contributes exactly one number here — its display luminance, which is
-/// the mode's tone — and none of its RGB reaches the output. Referent's colour
-/// is scaled by that ratio, so the rendered chromaticity is Referent's, not a
-/// blend of the two: every neutral lands on AgX's tone curve while hue and
-/// chroma are entirely Referent's. Black and non-finite input falls back to
-/// AgX itself, which at that level is the black point rather than a colour.
+/// `referent` is Referent's display-linear colour and `agx` AgX's for the same
+/// pixel. AgX supplies two numbers — its luminance, which is the mode's tone,
+/// and its chroma magnitude, which is the saturation level. Hue comes from
+/// Referent, so its colour mapping survives without the higher chroma and the
+/// separate tone that made it unstackable.
+///
+/// The split happens in OKLab, where hue and chroma are independent: keep
+/// Referent's hue angle, set the chroma distance to AgX's, and take AgX's
+/// lightness. The linear result is then scaled to AgX's luminance exactly, so
+/// neutrals and coloured pixels both sit on AgX's tone curve, and anything a
+/// borrowed hue pushes outside the display range is desaturated toward its
+/// neutral rather than clipped. Black, neutral and non-finite input falls back
+/// to AgX, which at that level is the black point rather than a colour.
 fn transplant(referent: [f64; 3], agx: [f64; 3]) -> [f64; 3] {
     let referent_y = luminance(referent);
-    if !referent_y.is_finite() || referent_y <= 1e-6 {
+    let agx_y = luminance(agx);
+    if !referent_y.is_finite() || referent_y <= 1e-6 || !agx_y.is_finite() {
         return agx;
     }
-    let scale = luminance(agx) / referent_y;
-    if !scale.is_finite() {
+    // Referent's colour at AgX's luminance: only its hue direction is used.
+    let referent = referent.map(|value| (value * (agx_y / referent_y)).max(0.0));
+    let [_, referent_a, referent_b] = oklab(referent);
+    let referent_chroma = referent_a.hypot(referent_b);
+    if !referent_chroma.is_finite() || referent_chroma <= 1.0e-9 {
         return agx;
     }
-    referent.map(|value| (value * scale).max(0.0))
+    let [agx_l, agx_a, agx_b] = oklab(agx);
+    let chroma = agx_a.hypot(agx_b);
+    let (hue_cos, hue_sin) = (
+        referent_a / referent_chroma,
+        referent_b / referent_chroma,
+    );
+    let mut out = from_oklab([agx_l, chroma * hue_cos, chroma * hue_sin]);
+    // Setting chroma moves linear luminance, and pinning luminance moves
+    // chroma back by a few percent; four passes converge to both at once.
+    for _ in 0..4 {
+        let y = luminance(out);
+        if !y.is_finite() || y <= 1.0e-9 {
+            return agx;
+        }
+        let scaled = out.map(|value| value * (agx_y / y));
+        let [lightness, a, b] = oklab(scaled);
+        let current = a.hypot(b);
+        if !current.is_finite() || current <= 1.0e-12 {
+            return agx;
+        }
+        out = from_oklab([lightness, chroma * a / current, chroma * b / current]);
+    }
+    fit_display_gamut(out, agx_y).unwrap_or(agx)
+}
+
+/// Set the colour's luminance to `target_y` and desaturate it in OKLab until
+/// it fits `[0, 1]`. The scale is applied *before* the test, so the returned
+/// colour has exactly `target_y` and no channel outside the display range.
+/// Reducing chroma at a fixed hue angle keeps the hue, where clipping the
+/// channels would flatten them and rotate it; a hue borrowed from Referent can
+/// sit a few percent outside the range even at AgX's chroma, so this is the
+/// usual case rather than an edge case.
+fn fit_display_gamut(rgb: [f64; 3], target_y: f64) -> Option<[f64; 3]> {
+    let scaled = |colour: [f64; 3]| -> Option<[f64; 3]> {
+        let y = luminance(colour);
+        if !y.is_finite() || y <= 1.0e-12 {
+            return None;
+        }
+        let colour = colour.map(|value| value * (target_y / y));
+        let high = colour.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let low = colour.iter().copied().fold(f64::INFINITY, f64::min);
+        (high <= 1.0 + 1.0e-12 && low >= -1.0e-12).then_some(colour)
+    };
+    if let Some(fitted) = scaled(rgb) {
+        return Some(fitted);
+    }
+    let [lightness, a, b] = oklab(rgb);
+    let (mut inside, mut outside) = (0.0f64, 1.0f64);
+    for _ in 0..32 {
+        let mid = 0.5 * (inside + outside);
+        if scaled(from_oklab([lightness, a * mid, b * mid])).is_some() {
+            inside = mid;
+        } else {
+            outside = mid;
+        }
+    }
+    if inside <= 0.0 {
+        return None;
+    }
+    scaled(from_oklab([lightness, a * inside, b * inside]))
+}
+
+/// Linear Rec.709 to OKLab, whose a/b axes separate hue from chroma.
+#[inline]
+fn oklab(rgb: [f64; 3]) -> [f64; 3] {
+    let l = 0.412_221_470_8 * rgb[0] + 0.536_332_536_3 * rgb[1] + 0.051_445_992_9 * rgb[2];
+    let m = 0.211_903_498_2 * rgb[0] + 0.680_699_545_1 * rgb[1] + 0.107_396_956_6 * rgb[2];
+    let s = 0.088_302_461_9 * rgb[0] + 0.281_718_837_6 * rgb[1] + 0.629_978_700_5 * rgb[2];
+    let (l, m, s) = (l.cbrt(), m.cbrt(), s.cbrt());
+    [
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ]
+}
+
+/// OKLab back to linear Rec.709.
+#[inline]
+fn from_oklab(lab: [f64; 3]) -> [f64; 3] {
+    let l = lab[0] + 0.396_337_777_4 * lab[1] + 0.215_803_757_3 * lab[2];
+    let m = lab[0] - 0.105_561_345_8 * lab[1] - 0.063_854_172_8 * lab[2];
+    let s = lab[0] - 0.089_484_177_5 * lab[1] - 1.291_485_548_0 * lab[2];
+    let (l, m, s) = (l * l * l, m * m * m, s * s * s);
+    [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s,
+    ]
 }
 
 #[inline]
@@ -348,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn referent_colour_replaces_agx_colour_instead_of_mixing() {
+    fn referent_hue_survives_at_agx_saturation() {
         let path = tinted_cube("tint", 4);
         let lut = load_cube(&path).unwrap();
         let scene = [0.02, 0.03, 0.5];
@@ -361,45 +458,77 @@ mod tests {
         ];
         let agx = crate::agx_blender::tone(scene);
         let referent = referent_linear(&lut, scene);
-        let scale = luminance(agx) / luminance(referent);
+        let referent = referent.map(|value| value * (luminance(agx) / luminance(referent)));
+        let [_, ra, rb] = oklab(referent);
+        let [_, aa, ab] = oklab(agx);
+        let [_, oa, ob] = oklab(rendered);
 
-        // Referent's colour, at AgX's luminance, exactly.
-        for channel in 0..3 {
-            assert!(
-                (rendered[channel] - referent[channel] * scale).abs() < 1e-4,
-                "channel {channel}: {rendered:?} is not Referent {:?} scaled by AgX's luminance",
-                referent.map(|value| value * scale)
-            );
-        }
-
-        // AgX's own colour is nowhere in the result, at any common brightness:
-        // a mix would leave the channels between the two. The blue scene pixel
-        // renders warm from Referent, while AgX renders it blue.
+        // The test LUT is much warmer than AgX renders this blue pixel, so the
+        // hue must follow the LUT and the chroma must follow AgX.
+        let referent_chroma = ra.hypot(rb);
+        let agx_chroma = aa.hypot(ab);
         assert!(
-            referent[0] > referent[2] * 2.0,
-            "test LUT should make the blue pixel warm: {referent:?}"
+            (referent_chroma - agx_chroma).abs() > 1.0e-2,
+            "test needs distinct chroma: referent {referent_chroma}, AgX {agx_chroma}"
         );
-        let agx_scale = luminance(rendered) / luminance(agx);
-        let gap = (0..3)
-            .map(|channel| (rendered[channel] - agx[channel] * agx_scale).abs())
-            .fold(0.0, f64::max);
+        // AgX's saturation level, reduced only where the LUT's hue cannot
+        // reach it inside the display gamut at AgX's lightness. Either way it
+        // must sit nearer AgX's strength than the LUT's own.
+        let rendered_chroma = oa.hypot(ob);
         assert!(
-            gap > 1e-3,
-            "output sits on AgX's colour: {rendered:?} vs {agx:?}"
+            rendered_chroma <= agx_chroma + 1.0e-3,
+            "saturation exceeded AgX's: {rendered_chroma} vs {agx_chroma}"
+        );
+        assert!(
+            (rendered_chroma - agx_chroma).abs() < (rendered_chroma - referent_chroma).abs(),
+            "saturation followed Referent ({referent_chroma}) more than AgX ({agx_chroma}): {rendered_chroma}"
+        );
+        assert!(
+            rendered.iter().all(|value| *value <= 1.0 + 1.0e-6),
+            "output left the display gamut: {rendered:?}"
+        );
+        let cosine = (ra * oa + rb * ob) / (referent_chroma * oa.hypot(ob));
+        assert!(
+            cosine > 1.0 - 1.0e-3,
+            "hue did not come from Referent: cosine {cosine}"
+        );
+        // The pixel path stores f32, so allow its rounding, not more.
+        assert!(
+            (luminance(rendered) - luminance(agx)).abs() < 1.0e-6,
+            "tone did not come from AgX: {rendered:?} vs {agx:?}"
         );
         fs::remove_file(path).ok();
     }
 
     #[test]
-    fn transplant_keeps_agx_luminance_and_referent_chroma() {
+    fn transplant_keeps_agx_luminance_and_referent_hue() {
         let referent = [0.18, 0.05, 0.02];
         let agx = [0.32, 0.25, 0.22];
         let out = transplant(referent, agx);
         assert!((luminance(out) - luminance(agx)).abs() < 1.0e-9);
-        let scale = luminance(agx) / luminance(referent);
-        for channel in 0..3 {
-            assert!((out[channel] - referent[channel] * scale).abs() < 1.0e-12);
-        }
+
+        let [_, ra, rb] = oklab(referent.map(|v| v * (luminance(agx) / luminance(referent))));
+        let [_, aa, ab] = oklab(agx);
+        let [_, oa, ob] = oklab(out);
+        assert!(
+            (oa.hypot(ob) - aa.hypot(ab)).abs() < 1.0e-3,
+            "saturation should be AgX's: {} vs {}",
+            oa.hypot(ob),
+            aa.hypot(ab)
+        );
+        let cosine = (ra * oa + rb * ob) / (ra.hypot(rb) * oa.hypot(ob));
+        assert!(cosine > 1.0 - 1.0e-4, "hue should be Referent's: {cosine}");
+    }
+
+    #[test]
+    fn saturated_colours_stay_inside_the_display_gamut() {
+        // Referent's own chroma here is far past white; taking AgX's chroma
+        // must bring it back inside the display range instead of clipping it.
+        let out = transplant([4.0, 0.05, 0.02], [0.95, 0.60, 0.35]);
+        assert!(
+            out.iter().all(|value| *value <= 1.0 + 1.0e-6),
+            "transplant left the display gamut: {out:?}"
+        );
     }
 
     #[test]

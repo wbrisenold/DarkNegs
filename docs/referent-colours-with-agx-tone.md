@@ -6,10 +6,10 @@ Map mode?
 
 **Answer.** Yes. Referent is a display rendering transform that bundles tone and
 colour, so its output cannot simply be stacked under AgX — that would render the
-image twice. It can, however, be split along its neutral axis: evaluate the LUT
-on the scene pixel, then rescale the result so that the luminance follows AgX's
-response instead of Referent's. That keeps Referent's hue and chroma mapping
-while AgX owns contrast, shoulder and toe. The transform is measured below: the
+image twice. It can, however, be split: evaluate the LUT on the scene pixel,
+then take its hue and give it AgX's luminance and saturation. That keeps
+Referent's hue mapping while AgX owns contrast, shoulder, toe and the
+saturation level. The transform is measured below: the
 installed V2 LUT's neutral axis is strictly monotone (0 reversals in 2049
 samples), which is exactly what that rescale needs.
 
@@ -133,24 +133,28 @@ it), at exposure gain *g* = 2^EV:
    `Y_r = 0.2126 r_R + 0.7152 r_G + 0.0722 r_B`.
 2. **AgX path.** `a = agx_blender::blender_agx(c)` — the existing, referenced
    function, unchanged. `Y_a` = its luminance.
-3. **Transplant.** `out = r · (Y_a / Y_r)`, falling back to `a` when
-   `Y_r ≤ 1e-6` or non-finite.
+3. **Transplant.** Scale `r` to AgX's luminance, `r' = r · (Y_a / Y_r)`, then
+   work in OKLab: keep `r'`'s hue angle `h`, take AgX's chroma `C_a` and
+   lightness `L_a`, rebuild the colour, and scale the linear result back to
+   `Y_a`. Falls back to `a` when `Y_r ≤ 1e-6`, `C_r` is zero, or a value is
+   non-finite.
 4. Encode the output space once, as every look already does.
 
 This is the same shape as the removed `referent::apply_color_only`, which
-rescaled to the *source* luminance; the only change is that the luminance it
-rescales to comes from AgX instead of the scan. Because the rescale is a
-per-pixel scalar on RGB, Referent's hue and its hue-dependent chroma are kept,
-while every neutral in the image lands exactly on AgX's tone curve.
+rescaled to the *source* luminance; the change is that the luminance now comes
+from AgX and the chroma distance is AgX's too. OKLab keeps hue and chroma on
+independent axes, so taking one from each transform does not mix them, and the
+final scalar makes the luminance exactly AgX's.
 
 Two consequences worth stating up front:
 
-- Coloured pixels do not land exactly on AgX's curve (their luminance is
-  AgX's, their chromaticity is Referent's, so their display value can leave the
-  curve at the gamut edges). This is the same trade the removed colour-only mode
-  documented, and it is what "keep the colours" costs.
-- The exposure *g* only chooses which part of the LUT is sampled; it is divided
-  out again by the ratio, so EV placement does not double-apply.
+- Every pixel, neutral or coloured, lands on AgX's tone curve with AgX's
+  saturation. Referent contributes the hue rotation each colour receives, not
+  its chroma; that is what makes the result look like AgX in strength while
+  keeping Referent's colour relationships.
+- The exposure *g* only chooses which part of the LUT is sampled; its luminance
+  is divided out again, and only the hue survives the transplant, so EV
+  placement does not double-apply.
 
 ## Where it lands in the code
 
