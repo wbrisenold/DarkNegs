@@ -67,6 +67,9 @@ final class EdgeSplitView: NSSplitView {
     /// the editor remains alive underneath so returning to it is immediate.
     private var libraryWorkspace: NSHostingView<LibraryWorkspaceView>?
     private var libraryWorkspaceShown = false
+    /// The content area both workspaces live in; remembered because the editor
+    /// view leaves the window while the Library shows.
+    private weak var libraryContainer: NSView?
     /// The alert sheet's window and the dimming, made the first time one shows.
     private var alertPresenter: AlertPresenter?
     /// The narrowest canvas, and the narrowest the content can be with the
@@ -541,27 +544,32 @@ final class EdgeSplitView: NSSplitView {
         }
     }
 
+    /// The Library and the editor share the content area by swapping which
+    /// view is in the window. The editor's model and caches stay warm; its
+    /// view leaves, so no hidden Develop control can take a Library click.
     private func showLibraryWorkspace(_ show: Bool) {
         guard show != libraryWorkspaceShown else { return }
+        if libraryContainer == nil { libraryContainer = root.superview }
+        guard let container = libraryContainer else { return }
         libraryWorkspaceShown = show
-        // No Develop menu may float over the Library.
-        if show { ChoiceMenuTracker.cancelOpenMenu() }
         if libraryWorkspace == nil {
             let host = NSHostingView(rootView: LibraryWorkspaceView(model: model))
             host.identifier = NSUserInterfaceItemIdentifier("library-workspace")
             host.sizingOptions = []
             host.safeAreaRegions = []
-            host.frame = root.bounds
-            host.autoresizingMask = [.width, .height]
-            root.addSubview(host, positioned: .above, relativeTo: nil)
             libraryWorkspace = host
         }
-        libraryWorkspace?.isHidden = !show
-        if show, let host = libraryWorkspace {
+        guard let host = libraryWorkspace else { return }
+        if show {
+            host.frame = root.frame
+            host.autoresizingMask = [.width, .height]
+            container.addSubview(host, positioned: .above, relativeTo: nil)
+            root.removeFromSuperview()
             window?.makeFirstResponder(host)
-        } else if let host = libraryWorkspace, let responder = window?.firstResponder as? NSView,
-                  responder === host || responder.isDescendant(of: host)
-        {
+        } else {
+            host.removeFromSuperview()
+            container.addSubview(root, positioned: .above, relativeTo: nil)
+            (container as? EditorFrameView)?.place()
             window?.makeFirstResponder(canvasView)
         }
     }

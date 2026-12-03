@@ -397,7 +397,6 @@ struct ChoiceRow: View {
     var help: String?
     let choose: (String) -> Void
     @State private var hovered = false
-    @State private var anchor = MenuAnchor()
 
     private var current: String {
         for item in items {
@@ -415,29 +414,57 @@ struct ChoiceRow: View {
         HStack(spacing: 8) {
             RowLabel(title: title, bright: changed || hovered)
             Spacer(minLength: 8)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(current).font(Theme.ui(13, weight: changed ? .semibold : .regular)).foregroundStyle(Theme.paper).lineLimit(1)
-                    .pencilUnderline(changed)
-                Text("⌄").font(Theme.ui(11)).foregroundStyle(hovered ? Theme.paper : Theme.dim).offset(y: -2)
+            // A SwiftUI menu leaves with its row, so a workspace switch cannot
+            // leave the Output look list floating over the Library.
+            Menu {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    choiceItem(item)
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(current).font(Theme.ui(13, weight: changed ? .semibold : .regular))
+                        .foregroundStyle(Theme.paper).lineLimit(1)
+                        .pencilUnderline(changed)
+                    Text("⌄").font(Theme.ui(11)).foregroundStyle(hovered ? Theme.paper : Theme.dim).offset(y: -2)
+                }
             }
-            .background(AnchorView(anchor: anchor))
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
         .padding(.horizontal, Theme.Size.gutter)
         .frame(height: Theme.Size.row)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
-        .onTapGesture(perform: open)
-        .inkFocus(activate: open)
         .tooltip(help)
-        .accessibilityElement()
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
         .accessibilityValue(current)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(.default, open)
     }
 
-    private func open() {
-        popUpChoiceMenu(items, selected: selection, under: anchor.view, choose: choose)
+    @ViewBuilder
+    private func choiceItem(_ item: ChoiceItem) -> some View {
+        switch item {
+        case let .option(title, tag):
+            choice(title, tag: tag, help: nil)
+        case let .optionHelp(title, tag, help):
+            choice(title, tag: tag, help: help)
+        case let .stock(title, tag, help):
+            choice(title, tag: tag, help: help)
+        case let .header(title):
+            Text(title)
+        case .divider:
+            Divider()
+        }
+    }
+
+    private func choice(_ title: String, tag: String, help: String?) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { tag == selection },
+            set: { _ in choose(tag) }
+        ))
+        .help(help ?? "")
     }
 }
 
