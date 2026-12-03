@@ -500,8 +500,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private(set) var cullTotal = 0
     private(set) var cullAnalysisSummary: CullAnalysisSummary?
     private(set) var error: String?
-    var importStatus: LibraryImportStatus?
-    var retryableImport: LibraryImportRequest?
     /// Where ratings and flags live beside the photographs, as Edit keeps
     /// them; nil, with sidecars off, the catalog alone holds them.
     @ObservationIgnored var store: SidecarStore?
@@ -1204,20 +1202,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 results.append(result)
                 refreshProgress += 1
                 onProgress?(refreshProgress, refreshTotal)
-                if let status = importStatus, status.phase == .importing,
-                   status.projectID == projectID
-                {
-                    importStatus = LibraryImportStatus(
-                        projectID: status.projectID,
-                        destinationName: status.destinationName,
-                        phase: status.phase,
-                        importedCount: status.importedCount,
-                        progress: refreshProgress,
-                        total: refreshTotal,
-                        message: status.message,
-                        canRetry: status.canRetry
-                    )
-                }
                 if nextSource < sources.count {
                     let (id, url) = sources[nextSource]
                     nextSource += 1
