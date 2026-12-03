@@ -14,7 +14,7 @@ depth-masks.webp	web/sample/DSC_2498.dng	Depth map preview	a02fc50f	Depth-mask m
 edit-versions.webp	web/sample/DSC_2498.dng	Version 1	a02fc50f	Wipe comparing two saved edit versions of the same sample photograph.
 editable-masks.webp	web/sample/DSC_2498.dng	Subject|Brush	a02fc50f	Mask panel before a selection exists; Vision created no mask for this sample. Also the only mask-entry evidence for masked object removal, which has no separate capture.
 film-expand.webp	web/sample/DSC_2498.dng	Enable Expand|Black Point	a02fc50f	Expand controls in the Light tab.
-library-projects.webp	-	PROJECT|Top Picks	a02fc50f	Library workspace with the sample project and review filters; thumbnails are the sample group.
+library-projects.webp	-	ALBUMS|Add Folder|Picked	-	Library workspace with albums, nested folders, scoped review filters and the inspector; thumbnails are the sample group.
 linux-app.webp	-	-	d1e8cf6b	Upstream Linux app capture, not built from this fork.
 me-desatch.webp	web/sample/DSC_6008.dng	ME deSatch	22bc67c1	Global and hue-family density controls.
 output-looks.webp	web/sample/DSC_2498.dng	AgX · Negs Fit	a02fc50f	Output Transform control with the AgX look selected.

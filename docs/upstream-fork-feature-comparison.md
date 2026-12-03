@@ -14,7 +14,7 @@ Project and group organization with a dedicated Library workspace; project-scope
 
 UI: Library workspace showing the sample group, project photo count, review filters, and batch actions. Sources: `macos/Sources/NegsApp/LibraryWorkspaceView.swift`, `LibraryWorkflow.swift`, `PhotoLibrary.swift`, `EditorWindowController.swift`, `TitleBar.swift`.
 
-![Live Library showing the sample project, group photo count, review filters and batch actions](readme/library-projects.webp)
+![Live Library showing albums, nested folders, scoped review filters and the photo inspector](readme/library-projects.webp)
 
 ### AI culling suggestions
 

@@ -40,7 +40,7 @@ The screenshots use repository sample photographs. The portrait `DSC_2498.dng` i
 
 Group photographs into projects, browse and filter a project, inspect photo details, then mark, rate, develop or export selected photos together.
 
-![Live Library showing the sample project, group photo count, review filters and batch actions](docs/readme/library-projects.webp)
+![Live Library showing albums, nested folders, scoped review filters and the photo inspector](docs/readme/library-projects.webp)
 
 ### AI culling suggestions
 
