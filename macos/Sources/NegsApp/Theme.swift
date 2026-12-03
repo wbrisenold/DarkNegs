@@ -157,8 +157,8 @@ enum Theme {
         /// Fitted to the longest slider label (“Developer exhaustion”, 122 pt)
         /// and the widest value in bold, so the track gets the rest (round 26);
         /// `InspectorLayoutTests` checks every slider still fits.
-        static let sliderLabel: CGFloat = 132
-        static let valueWidth: CGFloat = 46
+        static let sliderLabel: CGFloat = 96
+        static let valueWidth: CGFloat = 40
         static let strip: CGFloat = 132
         static let stripTopPadding: CGFloat = 6
         static let stripRebate: CGFloat = 12

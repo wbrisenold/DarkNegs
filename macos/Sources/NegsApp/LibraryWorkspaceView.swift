@@ -390,18 +390,54 @@ struct LibraryWorkspaceView: View {
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "photo.on.rectangle.angled").font(.system(size: 30, weight: .light)).foregroundStyle(Theme.dim)
-            Text(library.photos.isEmpty ? "No photos yet" : "No photos match").font(Theme.text(17, weight: 500))
-            Text(library.photos.isEmpty
-                ? "Add a folder. Negs reads the photographs where they are and never moves them."
-                : "Clear the search or choose All Photos.")
+            Text(emptyTitle).font(Theme.text(17, weight: 500))
+            Text(emptyMessage)
                 .font(Theme.ui(11)).foregroundStyle(Theme.dim)
+                .multilineTextAlignment(.center).frame(maxWidth: 440)
             if library.photos.isEmpty {
+                Button("Add Folder…") {
+                    collectionEditor = CollectionEditor(parentID: selectedCollectionRoot?.id, importing: true)
+                }.buttonStyle(StudioActionButtonStyle(kind: .primary))
+            } else if library.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                Button("Clear Search") {
+                    searchText = ""
+                    library.searchText = ""
+                }.buttonStyle(StudioActionButtonStyle(kind: .primary))
+            } else if library.filter != .all {
+                Button("Show All Photos") {
+                    library.filter = .all
+                }.buttonStyle(StudioActionButtonStyle(kind: .primary))
+            } else if selectedCollectionRoot != nil {
                 Button("Add Folder…") {
                     collectionEditor = CollectionEditor(parentID: selectedCollectionRoot?.id, importing: true)
                 }.buttonStyle(StudioActionButtonStyle(kind: .primary))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var searchQuery: String {
+        library.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var emptyTitle: String {
+        if library.photos.isEmpty { return "No photos yet" }
+        if !searchQuery.isEmpty { return "No photos match “\(searchQuery)”" }
+        if library.filter != .all { return "No \(library.filter.title) in \(breadcrumb)" }
+        return "\(breadcrumb) is empty"
+    }
+
+    private var emptyMessage: String {
+        if library.photos.isEmpty {
+            return "Add a folder. Negs reads the photographs where they are and never moves them."
+        }
+        if !searchQuery.isEmpty {
+            return "Search covers every album. Clearing it returns to \(breadcrumb)."
+        }
+        if library.filter != .all {
+            return "\(breadcrumb) has no photographs with this filter. Other filters may still have some."
+        }
+        return "Add a folder with photographs. Originals stay where they are."
     }
 
     private var grid: some View {
@@ -479,7 +515,7 @@ struct LibraryWorkspaceView: View {
             }
         }
         if targets.count == 1 {
-            Button("Open in Darkroom") { model.openLibraryPhoto(photo.file.url) }
+            Button("Open in Develop") { model.openLibraryPhoto(photo.file.url) }
         }
     }
 
@@ -560,7 +596,7 @@ struct LibraryWorkspaceView: View {
                         }
                         .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                     }
-                    Button("Open in Darkroom") { model.openLibraryPhoto(photo.file.url) }
+                    Button("Open in Develop") { model.openLibraryPhoto(photo.file.url) }
                         .buttonStyle(StudioActionButtonStyle(kind: .primary))
                         .disabled(photo.missing)
                 } else {
@@ -897,7 +933,7 @@ private struct LibraryCard: View {
         .buttonStyle(.plain)
         .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen))
         .onHover { hovered = $0 }
-        .help("Click to select · Double-click to open in Darkroom")
+        .help("Click to select · Double-click to open in Develop")
         .task(id: request.1) {
             guard !photo.missing else { image = nil; return }
             let file = photo.file

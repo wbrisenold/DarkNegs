@@ -79,6 +79,7 @@ final class InkSliderView: NSView, InkFocusTarget {
     private var dragging = false {
         didSet { restyle() }
     }
+    private var lastDragX: CGFloat = 0
 
     private static let knobSize: CGFloat = 9
     private static let inset: CGFloat = 5
@@ -202,14 +203,21 @@ final class InkSliderView: NSView, InkFocusTarget {
             onReset()
             return
         }
+        // Dragging is relative: a click never jumps the value to the pointer.
         dragging = true
+        lastDragX = convert(event.locationInWindow, from: nil).x
         onEditing(true)
-        onChange(value(at: convert(event.locationInWindow, from: nil).x))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard dragging else { return }
-        onChange(value(at: convert(event.locationInWindow, from: nil).x))
+        let x = convert(event.locationInWindow, from: nil).x
+        let span = range.upperBound - range.lowerBound
+        // Shift slows the drag to a quarter speed for fine adjustments.
+        let scale = event.modifierFlags.contains(.shift) ? 0.25 : 1.0
+        let delta = Double((x - lastDragX) / trackRect.width) * span * scale
+        lastDragX = x
+        onChange(min(max(value + delta, range.lowerBound), range.upperBound))
     }
 
     override func mouseUp(with _: NSEvent) {

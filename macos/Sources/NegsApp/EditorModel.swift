@@ -3710,7 +3710,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func openLibraryPhoto(_ url: URL) {
-        let scope = Set(photoLibrary.filteredPhotos().map(\.file.url))
+        // Develop inherits the album or folder the photograph was opened from,
+        // ignoring the review filter so the whole album stays browsable.
+        let scope = Set(photoLibrary.scopePhotos.map(\.file.url))
         open(url)
         libraryCullScope = scope.isEmpty ? nil : scope
         selection.select(url)

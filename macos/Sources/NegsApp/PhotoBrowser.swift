@@ -514,10 +514,10 @@ struct PhotoRail: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Button { model.showLibrary() } label: {
-                    Label("All Photos", systemImage: "square.grid.2x2")
+                    Label(model.photoLibrary.scopeTitle, systemImage: "square.grid.2x2")
                 }
                 .buttonStyle(OutlinedButtonStyle())
-                .help("Show the full photo library (G)")
+                .help("Show this album or folder in the Library (G)")
                 .accessibilityLabel("Show all photographs")
                 Spacer(minLength: 0)
                 Text("\(shown.count)")

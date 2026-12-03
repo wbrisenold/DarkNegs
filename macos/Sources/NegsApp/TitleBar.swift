@@ -74,7 +74,8 @@ final class EditorFrameView: NSView {
 /// its unused background still lets the window drag and zoom.
 final class TitleBand: NSView {
     let name = NSTextField(labelWithString: "Negs")
-    private let workspaceSwitcher = NSSegmentedControl(labels: ["Library", "Develop"], trackingMode: .selectOne, target: nil, action: nil)
+    private let libraryButton = NSButton(title: "Library", target: nil, action: nil)
+    private let developButton = NSButton(title: "Develop", target: nil, action: nil)
     private let exportButton = NSButton(title: "Export", target: nil, action: nil)
     private let showAdjustmentsButton = NSButton(title: "Adjustments", target: nil, action: nil)
     var onSelectWorkspace: ((EditorWorkspace) -> Bool)?
@@ -107,7 +108,8 @@ final class TitleBand: NSView {
 
     var showsStudioControls = true {
         didSet {
-            workspaceSwitcher.isHidden = !showsStudioControls
+            libraryButton.isHidden = !showsStudioControls
+            developButton.isHidden = !showsStudioControls
             exportButton.isHidden = !showsStudioControls
             showAdjustmentsButton.isHidden = !showsStudioControls || !showsAdjustmentReopen
             needsLayout = true
@@ -130,27 +132,26 @@ final class TitleBand: NSView {
         // The window's title says it; VoiceOver reads that.
         name.setAccessibilityElement(false)
         addSubview(name)
-        workspaceSwitcher.setImage(NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Library"), forSegment: 0)
-        workspaceSwitcher.setImage(NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Develop"), forSegment: 1)
-        workspaceSwitcher.segmentStyle = .capsule
-        workspaceSwitcher.controlSize = .small
-        workspaceSwitcher.selectedSegmentBezelColor = Theme.NS.accent
-        workspaceSwitcher.setWidth(88, forSegment: 0)
-        workspaceSwitcher.setWidth(88, forSegment: 1)
-        workspaceSwitcher.setToolTip("Browse and organize photographs", forSegment: 0)
-        workspaceSwitcher.setToolTip("Develop the selected photograph", forSegment: 1)
-        workspaceSwitcher.setAccessibilityLabel("Workspace")
-        workspaceSwitcher.setAccessibilityIdentifier("workspace-switcher")
-        workspaceSwitcher.toolTip = "Choose Library or Develop"
-        workspaceSwitcher.target = self
-        workspaceSwitcher.action = #selector(selectWorkspace(_:))
-        addSubview(workspaceSwitcher)
+        for (index, button) in [libraryButton, developButton].enumerated() {
+            button.tag = index
+            button.isBordered = false
+            button.wantsLayer = true
+            button.font = Theme.textFont(12, weight: 600) as NSFont
+            button.target = self
+            button.action = #selector(selectWorkspace(_:))
+            button.toolTip = index == 0 ? "Browse and organize photographs" : "Develop the selected photograph"
+            button.setAccessibilityIdentifier(index == 0 ? "library-workspace-button" : "develop-workspace-button")
+            addSubview(button)
+        }
+        libraryButton.setAccessibilityLabel("Library")
+        developButton.setAccessibilityLabel("Develop")
+        updateWorkspaceButtons()
         exportButton.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Export")
         exportButton.imagePosition = .imageLeading
         exportButton.target = self
         exportButton.action = #selector(export)
         exportButton.isEnabled = exportEnabled
-        configureToolbarButton(exportButton, title: "Export", symbol: "square.and.arrow.up", help: exportHelp, selected: true)
+        configureToolbarButton(exportButton, title: "Export", symbol: "square.and.arrow.up", help: exportHelp)
         exportButton.setAccessibilityLabel("Export photograph or selection")
         addSubview(exportButton)
         showAdjustmentsButton.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Show Adjustments")
@@ -181,20 +182,24 @@ final class TitleBand: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        return showsStudioControls && (hit === workspaceSwitcher || hit === exportButton
+        return showsStudioControls && (hit === libraryButton || hit === developButton || hit === exportButton
             || (showsAdjustmentReopen && hit === showAdjustmentsButton)) ? hit : nil
     }
 
-    @objc private func selectWorkspace(_ sender: NSSegmentedControl) {
-        let requested: EditorWorkspace
-        switch sender.selectedSegment {
-        case 0: requested = .library
-        case 1: requested = .editor
-        default: return
+    @objc private func selectWorkspace(_ sender: NSButton) {
+        let requested: EditorWorkspace = sender.tag == 0 ? .library : .editor
+        _ = onSelectWorkspace?(requested)
+        updateWorkspaceButtons()
+    }
+
+    private func updateWorkspaceButtons() {
+        for (button, selected) in [(libraryButton, showingLibrary), (developButton, !showingLibrary)] {
+            button.contentTintColor = selected ? Theme.NS.paper : Theme.NS.dim
+            button.layer?.backgroundColor = selected
+                ? Theme.NS.accent.withAlphaComponent(0.16).cgColor
+                : NSColor.clear.cgColor
+            button.layer?.cornerRadius = 5
         }
-        let previousSelection = showingLibrary ? 0 : 1
-        let transitionSucceeded = onSelectWorkspace?(requested) ?? false
-        sender.selectedSegment = transitionSucceeded ? (requested == .library ? 0 : 1) : previousSelection
     }
 
     @objc private func export(_ sender: NSButton) {
@@ -219,11 +224,11 @@ final class TitleBand: NSView {
         button.font = Theme.textFont(12, weight: 600) as NSFont
         button.toolTip = help
         button.bezelColor = selected ? Theme.NS.accent : Theme.NS.panel
-        button.contentTintColor = selected ? Theme.NS.onAccent : Theme.NS.label
+        button.contentTintColor = selected ? Theme.NS.onAccent : Theme.NS.paper
     }
 
     private func synchronizeWorkspaceSelection() {
-        workspaceSwitcher.selectedSegment = showingLibrary ? 0 : 1
+        updateWorkspaceButtons()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -249,9 +254,12 @@ final class TitleBand: NSView {
             left = convert(zoom.bounds, from: zoom).maxX + Self.gap
             middle = convert(close.bounds, from: close).midY
         }
-        let switcherSize = workspaceSwitcher.fittingSize
-        workspaceSwitcher.frame = NSRect(x: left.rounded(), y: (middle - switcherSize.height / 2).rounded(),
-                                         width: switcherSize.width, height: switcherSize.height)
+        let librarySize = libraryButton.fittingSize
+        let developSize = developButton.fittingSize
+        libraryButton.frame = NSRect(x: left.rounded(), y: (middle - librarySize.height / 2).rounded(),
+                                     width: librarySize.width + 10, height: librarySize.height)
+        developButton.frame = NSRect(x: libraryButton.frame.maxX + 2, y: (middle - developSize.height / 2).rounded(),
+                                     width: developSize.width + 10, height: developSize.height)
         let exportSize = exportButton.fittingSize
         exportButton.frame = NSRect(x: bounds.width - exportSize.width - Theme.Size.gutter,
                                     y: (bounds.midY - exportSize.height / 2).rounded(),
@@ -260,7 +268,7 @@ final class TitleBand: NSView {
         showAdjustmentsButton.frame = NSRect(x: exportButton.frame.minX - adjustmentsSize.width - 8,
                                              y: (bounds.midY - adjustmentsSize.height / 2).rounded(),
                                              width: adjustmentsSize.width, height: adjustmentsSize.height)
-        let titleLeft = showsStudioControls ? workspaceSwitcher.frame.maxX + 14 : left
+        let titleLeft = showsStudioControls ? developButton.frame.maxX + 14 : left
         let nameMaxX = showsStudioControls
             ? (showsAdjustmentReopen ? showAdjustmentsButton.frame.minX : exportButton.frame.minX) - 16
             : bounds.width - Theme.Size.gutter

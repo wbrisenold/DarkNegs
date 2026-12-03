@@ -102,7 +102,7 @@ final class EdgeSplitView: NSSplitView {
         panel = NSHostingController(rootView: InspectorPanel(model: model, built: false))
         panel.sizingOptions = []
         panel.safeAreaRegions = []
-        panel.view.frame.size = NSSize(width: 360, height: 860)
+        panel.view.frame.size = NSSize(width: 400, height: 860)
         panel.view.identifier = InkKeyLoop.inspectorIdentifier
         let canvasItem = NSSplitViewItem(viewController: canvas)
         // Keep the photo usable while allowing a narrower trailing inspector.
@@ -112,10 +112,10 @@ final class EdgeSplitView: NSSplitView {
         inspector = NSSplitViewItem(viewController: panel)
         inspector.canCollapse = true
         // The canvas takes a window's resizing; the inspector keeps its width.
-        inspector.holdingPriority = .init(260)
+        inspector.holdingPriority = .init(300)
         // The adjustment rows stay readable while giving the photo more room.
-        inspector.minimumThickness = 340
-        inspector.maximumThickness = 380
+        inspector.minimumThickness = 380
+        inspector.maximumThickness = 440
         inspector.isCollapsed = !model.inspectorVisible
         let split = NSSplitViewController()
         split.splitView = EdgeSplitView()
@@ -123,13 +123,13 @@ final class EdgeSplitView: NSSplitView {
         split.addSplitViewItem(inspector)
         // Give the left-rail layout a fresh divider preference so an older
         // narrow inspector width cannot clip its controls on first launch.
-        split.splitView.autosaveName = "editor-develop-compact-inspector"
+        split.splitView.autosaveName = "editor-develop-wide-inspector"
         root = split.view
         canvasView = canvas.view
         canvasMinimum = canvasItem.minimumThickness
         columnsMinimum = canvasItem.minimumThickness + inspector.minimumThickness + split.splitView.dividerThickness
 
-        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860),
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 860),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered,
                                   defer: true)
         window.title = "Negs"

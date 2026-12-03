@@ -647,6 +647,20 @@ private struct LibraryProjectDocument: Codable, Sendable {
         return sorted
     }
 
+    /// What the develop filmstrip is narrowed to: folder, album or the whole
+    /// library, matching the Library's current selection.
+    var scopeTitle: String {
+        if let folderID = selectedFolderID,
+           let folder = folders.first(where: { $0.id == folderID }) {
+            return folder.name
+        }
+        if let albumID = selectedAlbumID,
+           let album = albums.first(where: { $0.id == albumID }) {
+            return album.name
+        }
+        return "All Photos"
+    }
+
     var visiblePhotos: [LibraryPhoto] {
         let category = smartCollections.first { $0.id == selectedSmartCollectionID }?.filter ?? filter
         let scoped = selectedProjectID != nil
