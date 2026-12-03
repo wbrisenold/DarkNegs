@@ -401,7 +401,7 @@ fn develop_bands_linear_rgb(
         if !gain_maps.is_empty() {
             crate::gain_map::apply_rgb_rect(gain_maps, &mut flat, crop.p.x, start_y, bw, bh, active);
         }
-        let pixels: Vec<[f32; 3]> = flat.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        let pixels: Vec<[f32; 3]> = flat.as_chunks::<3>().0.to_vec();
         drop(flat);
         let mut rgb = crate::calibrate(&raw, Intermediate::ThreeColor(Color2D::new_with(pixels, bw, bh)));
         white_balance::finish(&mut rgb, wb, false)?;
@@ -1089,7 +1089,7 @@ impl CompactRawSensor {
                         }
                     });
                 }
-                let pixels: Vec<[f32; 3]> = flat.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+                let pixels: Vec<[f32; 3]> = flat.as_chunks::<3>().0.to_vec();
                 drop(flat);
                 let mut rgb = crate::calibrate(raw, Intermediate::ThreeColor(Color2D::new_with(pixels, tw, th)));
                 white_balance::finish(&mut rgb, *wb, false)?;

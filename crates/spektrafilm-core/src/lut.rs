@@ -33,6 +33,13 @@ impl Lut3d {
         }
     }
 
+    /// Build a table from RGB triples in the format's red-fastest order.
+    pub(crate) fn from_triplets(size: usize, data: Vec<f32>) -> Self {
+        assert!(size >= 2, "3D LUT size must be at least 2");
+        assert_eq!(data.len(), size * size * size * 3, "3D LUT data length");
+        Self { size, data }
+    }
+
     pub(crate) fn sample(&self, t: [f64; 3]) -> [f64; 3] {
         let last = (self.size - 1) as f64;
         let positions = [
@@ -84,7 +91,9 @@ impl Lut3d {
 
 fn decode(bytes: &[u8]) -> Vec<f32> {
     bytes[HEADER..]
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
         .collect()
 }

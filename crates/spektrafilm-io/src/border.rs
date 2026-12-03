@@ -276,8 +276,8 @@ fn centered_rgb8(src: &[u8], w: u32, h: u32, cw: u32, ch: u32, fill: [u8; 3]) ->
     let (x0, y0) = ((cw - w) / 2, (ch - h) / 2);
     let mut data = vec![0u8; cw * ch * 3];
     data.par_chunks_exact_mut(cw * 3).enumerate().for_each(|(y, row)| {
-        for p in row.chunks_exact_mut(3) {
-            p.copy_from_slice(&fill);
+        for p in row.as_chunks_mut::<3>().0 {
+            *p = fill;
         }
         if y >= y0 && y < y0 + h {
             let s = &src[(y - y0) * w * 3..][..w * 3];
@@ -302,12 +302,15 @@ fn framed_rgb8(
     let mut data = vec![0u8; cw * ch * 3];
     let ring = margin as usize..ch - margin as usize;
     data.par_chunks_exact_mut(cw * 3).enumerate().for_each(|(y, row)| {
-        for p in row.chunks_exact_mut(3) {
-            p.copy_from_slice(&fill);
+        for p in row.as_chunks_mut::<3>().0 {
+            *p = fill;
         }
         if line > 0 && ring.contains(&y) {
-            for p in row[margin as usize * 3..(cw - margin as usize) * 3].chunks_exact_mut(3) {
-                p.copy_from_slice(&line_color);
+            for p in row[margin as usize * 3..(cw - margin as usize) * 3]
+                .as_chunks_mut::<3>()
+                .0
+            {
+                *p = line_color;
             }
         }
         if (offset..offset + h).contains(&y) {
@@ -336,7 +339,7 @@ fn overlay_nine_patch_rgb8(out: &mut [u8], dw: u32, dh: u32, mut texture: RgbaIm
     out.par_chunks_exact_mut(dw as usize * 3)
         .zip(ys.par_iter())
         .for_each(|(row, &(y0, y1, fy))| {
-            for (pixel, &(x0, x1, fx)) in row.chunks_exact_mut(3).zip(&xs) {
+            for (pixel, &(x0, x1, fx)) in row.as_chunks_mut::<3>().0.iter_mut().zip(&xs) {
                 let taps = [
                     ((y0 * tw + x0) * 4, (1.0 - fx) * (1.0 - fy)),
                     ((y0 * tw + x1) * 4, fx * (1.0 - fy)),
@@ -362,7 +365,7 @@ fn overlay_strip_rgb8(out: &mut [u8], width: u32, _height: u32, renderer: &Rende
     out.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
         let mut strip = vec![[0.0; 4]; w];
         renderer.row(y as u32, &mut strip);
-        for (pixel, &[r, g, b, alpha]) in row.chunks_exact_mut(3).zip(&strip) {
+        for (pixel, &[r, g, b, alpha]) in row.as_chunks_mut::<3>().0.iter_mut().zip(&strip) {
             if alpha <= 0.0 {
                 continue;
             }

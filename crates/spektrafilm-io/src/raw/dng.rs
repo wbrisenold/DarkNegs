@@ -88,7 +88,7 @@ pub fn is_dng_file(path: &std::path::Path) -> bool {
         }
         let mut entries = vec![0u8; count * 12];
         f.read_exact(&mut entries).ok()?;
-        Some(entries.chunks_exact(12).any(|e| {
+        Some(entries.as_chunks::<12>().0.iter().any(|e| {
             let tag = [e[0], e[1]];
             (if little { u16::from_le_bytes(tag) } else { u16::from_be_bytes(tag) }) == 50706
         }))

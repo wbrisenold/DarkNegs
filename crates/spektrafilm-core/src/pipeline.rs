@@ -1140,6 +1140,18 @@ impl Pipeline {
                 render_params.io.blender_agx_look,
             );
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
+        } else if render_look == crate::params::RenderLook::ReferentAgx {
+            if let Err(reason) =
+                crate::referent::apply(&mut result, &render_params.io.output_color_space)
+            {
+                tracing::warn!(%reason, "Referent LUT unavailable; using Blender AgX Base");
+                crate::agx_blender::apply(
+                    &mut result,
+                    &render_params.io.output_color_space,
+                    crate::params::AgxLook::None,
+                );
+            }
+            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         } else if render_look == crate::params::RenderLook::KhronosPbrNeutral {
             crate::pbr_neutral::apply(&mut result, &render_params.io.output_color_space);
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
@@ -1418,6 +1430,18 @@ impl Pipeline {
                     &render_params.io.output_color_space,
                     render_params.io.blender_agx_look,
                 );
+                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
+            } else if render_look == crate::params::RenderLook::ReferentAgx {
+                if let Err(reason) =
+                    crate::referent::apply(&mut scan, &render_params.io.output_color_space)
+                {
+                    tracing::warn!(%reason, "Referent LUT unavailable; using Blender AgX Base");
+                    crate::agx_blender::apply(
+                        &mut scan,
+                        &render_params.io.output_color_space,
+                        crate::params::AgxLook::None,
+                    );
+                }
                 stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
             } else if render_look == crate::params::RenderLook::KhronosPbrNeutral {
                 crate::pbr_neutral::apply(&mut scan, &render_params.io.output_color_space);

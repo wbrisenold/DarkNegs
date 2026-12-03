@@ -59,6 +59,11 @@ struct TabEdit: Identifiable, Equatable {
         for control in prepToneControls + prepDetailControls {
             append(control, group: nil, model, &out)
         }
+        // The Light tab shows these modules although their controls belong to
+        // another section (Print Curves shapes tone).
+        for group in adjustmentGroups where InspectorEdits.lightTabGroups.contains(group.title) {
+            groupEdits(group, model, &out)
+        }
         return out
     }
 
@@ -178,15 +183,21 @@ struct TabEdit: Identifiable, Equatable {
             }
             path("Encode with the colour space’s curve", "io.output_cctf_encoding")
         }
-        for group in adjustmentGroups where group.section == section {
-            if let enable = group.enable, model.isModified(enable) {
-                out.append(TabEdit(title: group.title, value: model.value(enable).bool ? "On" : "Off", target: .param(enable)))
-            }
-            for control in group.controls {
-                append(control, group: group.title, model, &out)
-            }
+        for group in adjustmentGroups
+            where group.section == section && !InspectorEdits.lightTabGroups.contains(group.title)
+        {
+            groupEdits(group, model, &out)
         }
         return out
+    }
+
+    private static func groupEdits(_ group: AdjustmentGroup, _ model: EditorModel, _ out: inout [TabEdit]) {
+        if let enable = group.enable, model.isModified(enable) {
+            out.append(TabEdit(title: group.title, value: model.value(enable).bool ? "On" : "Off", target: .param(enable)))
+        }
+        for control in group.controls {
+            append(control, group: group.title, model, &out)
+        }
     }
 
     private static func outputEdits(_ model: EditorModel) -> [TabEdit] {

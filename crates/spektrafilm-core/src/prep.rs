@@ -801,7 +801,7 @@ impl TiledPrep {
                 || true,
                 |mut finite, (ly, row)| {
                     let gy = oy + ly;
-                    for (lx, p) in row.chunks_exact_mut(3).enumerate() {
+                    for (lx, p) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                         let mut rgb = [0.0f64; 3];
                         for c in 0..3 {
                             let mut v = if decode { from_f64(cctf.decode(to_f64(p[c]))) } else { p[c] };

@@ -202,7 +202,7 @@ impl Grid {
             (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| pixel(x as u32, y as u32)).collect()
         } else if w < image.width as usize {
             let reduced = crate::preview::downsample_area(image, (w as u32, h as u32));
-            reduced.data.chunks_exact(3).map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect()
+            reduced.data.as_chunks::<3>().0.iter().map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect()
         } else {
             // Enlarged by nearest neighbour: a step stays a step.
             let (sx, sy) = (image.width as f64 / w as f64, image.height as f64 / h as f64);

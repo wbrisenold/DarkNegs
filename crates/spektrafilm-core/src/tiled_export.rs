@@ -1516,8 +1516,10 @@ pub fn copy_rgba_interior_to_rgb8(
         let src_start = (sy * tile_w + src_dx) * 4;
         let dst_start = (dy * full_w + tile.ix0 as usize) * 3;
         for (s, d) in rgba[src_start..src_start + copy_w * 4]
-            .chunks_exact(4)
-            .zip(out_rgb[dst_start..dst_start + copy_w * 3].chunks_exact_mut(3))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(out_rgb[dst_start..dst_start + copy_w * 3].as_chunks_mut::<3>().0.iter_mut())
         {
             d[0] = s[0];
             d[1] = s[1];

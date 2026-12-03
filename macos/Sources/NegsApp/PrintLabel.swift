@@ -108,6 +108,7 @@ private enum RenderLook: String, CaseIterable, Identifiable {
     case agx
     case blenderAgx = "blender_agx_base"
     case pbrNeutral = "khronos_pbr_neutral"
+    case referentAgx = "referent_agx"
     case hncs = "hasselblad_hncs"
     case hncsSmooth = "hasselblad_hncs_smooth"
 
@@ -121,6 +122,7 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         case .agx: "AgX · Negs Fit"
         case .blenderAgx: "AgX · Blender Base"
         case .pbrNeutral: "Khronos PBR Neutral"
+        case .referentAgx: "AgX · Referent Colour"
         case .hncs: "HNCS · Reference"
         case .hncsSmooth: "HNCS · Smooth"
         }
@@ -132,6 +134,7 @@ private enum RenderLook: String, CaseIterable, Identifiable {
         case .agx: "AgX · Negs Fit · Rec.2020 Base"
         case .blenderAgx: "AgX · Blender Base · OCIO 4.5"
         case .pbrNeutral: "Khronos PBR Neutral · OCIO 4.5"
+        case .referentAgx: "AgX · Referent Colour · LogC3 ODT"
         case .hncs: "HNCS Lightness Look · Reference (CLAHE)"
         case .hncsSmooth: "HNCS Lightness Look · Smooth (no local contrast)"
         }

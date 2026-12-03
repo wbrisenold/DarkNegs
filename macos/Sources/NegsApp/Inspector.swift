@@ -66,7 +66,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 /// tab and saves an order; the inspector renders that order and appends any
 /// block the saved order doesn't name, so an update never hides a section.
 enum InspectorBlock: String, CaseIterable, Identifiable {
-    case autoCorrections, expand, light, tone, silverRetention, matchBrightness, detail
+    case autoCorrections, expand, light, tone, printCurves, silverRetention, matchBrightness, detail
     case whiteBalance, color, skinShaper, scanAndColor, outputTransform
     case selection, maskAdjustments
     case camera, film, print
@@ -76,7 +76,7 @@ enum InspectorBlock: String, CaseIterable, Identifiable {
 
     var tab: InspectorTab {
         switch self {
-        case .autoCorrections, .expand, .light, .tone, .silverRetention, .matchBrightness, .detail:
+        case .autoCorrections, .expand, .light, .tone, .printCurves, .silverRetention, .matchBrightness, .detail:
             .exposure
         case .whiteBalance, .color, .skinShaper, .scanAndColor, .outputTransform:
             .color
@@ -95,6 +95,7 @@ enum InspectorBlock: String, CaseIterable, Identifiable {
         case .expand: "Expand"
         case .light: "Light"
         case .tone: "Tone"
+        case .printCurves: "Print Curves"
         case .silverRetention: "Silver Retention"
         case .matchBrightness: "Match brightness"
         case .detail: "Detail"
@@ -876,8 +877,14 @@ extension AdjustmentInspector {
         (group.enable.map(model.isModified) == true ? 1 : 0) + group.controls.filter { isModified($0, model) }.count
     }
 
+    /// Modules the Light tab shows although their controls are grouped under
+    /// another section for edit counting: Print Curves shapes tone.
+    static let lightTabGroups: Set<String> = ["Print Curves"]
+
     static func count(_ section: InspectorSection, _ model: EditorModel) -> Int {
-        var count = adjustmentGroups.filter { $0.section == section }.map { Self.count($0, model) }.reduce(0, +)
+        var count = adjustmentGroups
+            .filter { $0.section == section && !lightTabGroups.contains($0.title) }
+            .map { Self.count($0, model) }.reduce(0, +)
         switch section {
         case .camera: count += ["camera.exposure_compensation_ev", FilmFormatPicker.path, "camera.lens_blur_um"].filter(model.isModified)
             .count
@@ -929,6 +936,8 @@ extension AdjustmentInspector {
             count += 1
         }
         count += (prepToneControls + prepDetailControls).filter { isModified($0, model) }.count
+        count += adjustmentGroups.filter { lightTabGroups.contains($0.title) }
+            .map { Self.count($0, model) }.reduce(0, +)
         if model.isModified("film_render.silver_retention") {
             count += 1
         }
@@ -1316,6 +1325,7 @@ struct AdjustmentInspector: View {
             lightSection
             relightSection
         case .tone: toneSection
+        case .printCurves: printCurvesSection
         case .silverRetention: silverRetentionSection
         case .matchBrightness: matchBrightnessRow
         case .detail: detailSection
@@ -1460,6 +1470,16 @@ struct AdjustmentInspector: View {
                 help: "Blender 4.5’s AgX contrast look, applied between the log allocation and the formation LUT. It applies with the AgX · Blender Base output look in Color › Scan & Color › Output Transform; the other looks ignore it.",
                 choose: { model.set("io.blender_agx_look", .string($0)) })
         }
+    }
+
+    /// The paper's density curves. They shape the print's tone, so they sit
+    /// with the Light tab's tone controls rather than in the Print section
+    /// they are grouped under for edit counting.
+    @ViewBuilder private var printCurvesSection: some View {
+        // Struck through when scanning film directly: there is no paper to
+        // develop, so its curves do nothing.
+        modules(.print, ruledFirst: false, skipped: model.value("io.scan_film").bool,
+                only: ["Print Curves"])
     }
 
     @ViewBuilder private var silverRetentionSection: some View {
@@ -2192,9 +2212,10 @@ struct AdjustmentInspector: View {
             if scanning {
                 HintText("Printing and the paper are skipped while scanning film directly.")
             }
-            modules(.print, ruledFirst: scanSwitch || printTime, skipped: scanning)
+            modules(.print, ruledFirst: scanSwitch || printTime, skipped: scanning,
+                    excluding: InspectorEdits.lightTabGroups)
             if !scanning {
-                moreLine(.print, loose: ["Scan film directly"])
+                moreLine(.print, loose: ["Scan film directly"], excluding: InspectorEdits.lightTabGroups)
             }
         }
     }
@@ -2235,6 +2256,7 @@ struct AdjustmentInspector: View {
             "agx",
             "blender_agx_base",
             "khronos_pbr_neutral",
+            "referent_agx",
             "hasselblad_hncs",
             "hasselblad_hncs_smooth",
         ].contains(storedRenderLook)
@@ -2269,6 +2291,11 @@ struct AdjustmentInspector: View {
                               help: "Applies Khronos PBR Neutral from Blender 4.5’s OCIO configuration: a neutral-preserving highlight roll-off for product and PBR rendering. It leaves saturation and hue mostly alone."
                           ),
                           .optionHelp(
+                              "AgX · Referent Colour",
+                              tag: "referent_agx",
+                              help: "Keeps Blender AgX’s tone curve but takes hue and chroma from Cullen Kelly’s Referent viewing LUT. Referent is loaded from your Resolve LUT folder at render time; without it this falls back to AgX Blender Base. The AgX contrast look is ignored."
+                          ),
+                          .optionHelp(
                               "HNCS Reference",
                               tag: "hasselblad_hncs",
                               help: "Applies an 8-bit Lab lightness lift, 8×8 CLAHE local contrast, and film shoulder to the scanned image. Rust color conversion approximates the reference; it is not pixel-exact."
@@ -2291,6 +2318,8 @@ struct AdjustmentInspector: View {
                 HintText("Uses Blender 4.5’s reference AgX Base transform and formation LUT. Exact Blender parity applies to sRGB output; other output spaces receive the same image in their primaries. The AgX contrast look is chosen in Light › Tone.")
             } else if renderLook == "khronos_pbr_neutral" {
                 HintText("Applies Blender 4.5’s Khronos PBR Neutral view transform. It preserves hue and saturation while rolling highlights toward white.")
+            } else if renderLook == "referent_agx" {
+                HintText("Blender AgX supplies contrast, shoulder and toe; Referent’s LogC3 viewing LUT supplies hue and chroma, rescaled to AgX’s luminance. Referent must be installed for Resolve (or chosen with NEGS_REFERENT_LUT); otherwise the image renders with AgX Blender Base and the AgX contrast look is not applied.")
             } else if renderLook == "hasselblad_hncs" || renderLook == "hasselblad_hncs_smooth" {
                 HintText(renderLook == "hasselblad_hncs"
                     ? "Applies the reference HNCS-style gamma lift, local CLAHE contrast, and film curve to finished-image luminance."
@@ -2370,9 +2399,13 @@ struct AdjustmentInspector: View {
     /// modules and rows it keeps back (round 11, B). Once clicked, the same
     /// place reads "Hide Scanner, Color Management" to fold them back.
     /// `loose` names the section's rows that hide when folded (unchanged).
-    @ViewBuilder private func moreLine(_ section: InspectorSection, loose: [String] = []) -> some View {
+    @ViewBuilder private func moreLine(_ section: InspectorSection, loose: [String] = [],
+                                      excluding: Set<String> = []) -> some View
+    {
         let key = InspectorReveal.sectionKey(section)
-        let modules = adjustmentGroups.filter { $0.section == section }
+        let modules = adjustmentGroups.filter {
+            $0.section == section && !excluding.contains($0.title)
+        }
         let hidden = modules.filter { !shows($0) }.map(\.title) + loose
         // What folding would hide: the expert modules nobody changed.
         let foldable = modules.filter { $0.basic == 0 && InspectorEdits.count($0, model) == 0 }.map(\.title) + loose
@@ -2393,9 +2426,13 @@ struct AdjustmentInspector: View {
 
     /// `skipped`: every module struck through; `skippedModules`: those named.
     @ViewBuilder private func modules(_ section: InspectorSection, ruledFirst: Bool, skipped: Bool = false,
-                                      skippedModules: Set<String> = []) -> some View
+                                      skippedModules: Set<String> = [], only: Set<String>? = nil,
+                                      excluding: Set<String> = []) -> some View
     {
-        let groups = adjustmentGroups.filter { $0.section == section && shows($0) }
+        let groups = adjustmentGroups.filter { group in
+            group.section == section && shows(group) && !excluding.contains(group.title)
+                && (only.map { $0.contains(group.title) } ?? true)
+        }
         ForEach(Array(groups.enumerated()), id: \.element.id) { offset, group in
             let shown = shownControls(group)
             let enabled = group.enable.map { model.toggle($0) }

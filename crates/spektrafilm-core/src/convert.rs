@@ -323,7 +323,7 @@ impl FilmConverter {
     /// Converts a linear input image to film density, in place.
     pub fn convert_image(&self, image: &mut ImageBuf) {
         image.data.par_chunks_mut(3 * 64).for_each(|chunk| {
-            for p in chunk.chunks_exact_mut(3) {
+            for p in chunk.as_chunks_mut::<3>().0.iter_mut() {
                 let cmy = self.convert([to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]);
                 for c in 0..3 {
                     p[c] = from_f64(cmy[c]);
@@ -463,7 +463,7 @@ pub fn base_verdict(image: &ImageBuf, percentile: f64) -> BaseVerdict {
             picture: found.picture,
         },
         None => {
-            let pixels: Vec<[f64; 3]> = image.data.chunks_exact(3).map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect();
+            let pixels: Vec<[f64; 3]> = image.data.as_chunks::<3>().0.iter().map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect();
             BaseVerdict { rgb: sample_base_rgb(&pixels, percentile), found: false, edge: None, edges: Vec::new(), picture: None }
         }
     }

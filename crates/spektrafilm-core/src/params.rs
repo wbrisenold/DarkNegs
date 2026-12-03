@@ -779,6 +779,11 @@ pub enum RenderLook {
     /// Khronos PBR Neutral, Blender 4.5.0's OCIO view of the same name.
     #[serde(rename = "khronos_pbr_neutral")]
     KhronosPbrNeutral,
+    /// Blender AgX Base's tone with Referent's colour: AgX owns contrast and
+    /// roll-off, the installed Referent viewing LUT owns hue and chroma (see
+    /// [`crate::referent`]). Requires the user's Referent LUT at runtime.
+    #[serde(rename = "referent_agx")]
+    ReferentAgx,
     #[serde(
         alias = "hasselblad_hncs_learned",
         // Output looks this fork removed. Sidecars and presets that still
@@ -807,7 +812,7 @@ impl RenderLook {
     pub fn replaces_output_transform(self) -> bool {
         matches!(
             self,
-            Self::Agx | Self::BlenderAgxBase | Self::KhronosPbrNeutral
+            Self::Agx | Self::BlenderAgxBase | Self::KhronosPbrNeutral | Self::ReferentAgx
         )
     }
 }
@@ -838,7 +843,8 @@ pub struct IoParams {
     #[serde(default)]
     pub render_look: Option<RenderLook>,
     /// Contrast look applied by `RenderLook::BlenderAgxBase`; ignored by the
-    /// other output transforms.
+    /// other output transforms, and by `RenderLook::ReferentAgx` because its
+    /// AgX tone is applied after the colour transplant.
     #[serde(default)]
     pub blender_agx_look: AgxLook,
     /// Set by the loader; rendered JPEG/PNG sources are not scene-referred.
@@ -918,6 +924,7 @@ impl IoParams {
             Some(RenderLook::Agx) => RenderLook::Agx,
             Some(RenderLook::BlenderAgxBase) => RenderLook::BlenderAgxBase,
             Some(RenderLook::KhronosPbrNeutral) => RenderLook::KhronosPbrNeutral,
+            Some(RenderLook::ReferentAgx) => RenderLook::ReferentAgx,
             Some(RenderLook::HasselbladHncs) => RenderLook::HasselbladHncs,
             Some(RenderLook::HasselbladHncsSmooth) => RenderLook::HasselbladHncsSmooth,
             _ => RenderLook::HasselbladHncs,
@@ -1348,6 +1355,21 @@ mod input_interpretation_tests {
                 "{legacy}"
             );
         }
+    }
+
+    #[test]
+    fn referent_agx_has_a_stable_sidecar_name_and_replaces_the_output() {
+        assert_eq!(
+            serde_json::to_string(&RenderLook::ReferentAgx).unwrap(),
+            "\"referent_agx\""
+        );
+        let params: RuntimeParams = serde_json::from_value(json!({
+            "io": {"render_look": "referent_agx"}
+        }))
+        .unwrap();
+        assert_eq!(params.io.effective_render_look(), RenderLook::ReferentAgx);
+        assert!(RenderLook::ReferentAgx.replaces_output_transform());
+        assert!(!RenderLook::HasselbladHncs.replaces_output_transform());
     }
 
     fn parse(mut value: serde_json::Value) -> RuntimeParams {

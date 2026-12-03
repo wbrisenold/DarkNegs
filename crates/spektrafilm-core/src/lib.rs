@@ -31,6 +31,7 @@ pub mod presets;
 pub mod print_balance;
 pub mod print_morph;
 pub mod profile;
+pub mod referent;
 pub mod spectral_service;
 pub mod stages;
 pub mod tone_curve;

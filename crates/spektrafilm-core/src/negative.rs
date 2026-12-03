@@ -443,7 +443,7 @@ fn patch(cmy: [f64; 3]) -> ImageBuf {
 
 fn mean_rgb(image: &ImageBuf) -> [f64; 3] {
     let mut acc = [0.0; 3];
-    for p in image.data.chunks_exact(3) {
+    for p in image.data.as_chunks::<3>().0 {
         for c in 0..3 {
             acc[c] += to_f64(p[c]);
         }

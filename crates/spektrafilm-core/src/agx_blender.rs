@@ -86,6 +86,13 @@ fn blender_agx(linear_rec709: [f64; 3], lut: &Lut3d, look: Option<&Lut3d>) -> [f
     ]
 }
 
+/// AgX Base's display-linear Rec.709 output for one scene-linear Rec.709
+/// pixel, without a contrast look: the tone half of the transform, for modes
+/// that pair AgX's tone with another transform's colour.
+pub(crate) fn tone(linear_rec709: [f64; 3]) -> [f64; 3] {
+    blender_agx(linear_rec709, lut(), None)
+}
+
 /// OCIO's `lg2` allocation: log2 over the configured stop range, clamped to
 /// the LUT's [0, 1] domain. Zero and negative scene values land at the floor.
 #[inline]

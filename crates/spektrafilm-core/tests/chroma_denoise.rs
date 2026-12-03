@@ -86,8 +86,10 @@ fn removes_the_colour_and_keeps_the_luminance() {
         let (a, b) = (pipeline(p0).process(image(), &CpuBackend), pipeline(p1).process(image(), &CpuBackend));
         let worst = a
             .data
-            .chunks_exact(3)
-            .zip(b.data.chunks_exact(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(b.data.as_chunks::<3>().0)
             .map(|(a, b)| (luminance(a) - luminance(b)).abs() / luminance(a).max(1e-3))
             .fold(0.0, f64::max);
         assert!(worst < 1e-4, "scan_film {scan_film}: luminance moved by {worst}");

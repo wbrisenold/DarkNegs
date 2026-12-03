@@ -77,7 +77,7 @@ fn max_diff(a: &[u8], b: &[u8]) -> (u8, usize) {
     assert_eq!(a.len(), b.len());
     let mut max_d = 0u8;
     let mut diff_px = 0usize;
-    for (pa, pb) in a.chunks_exact(3).zip(b.chunks_exact(3)) {
+    for (pa, pb) in a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0) {
         let d = pa[0].abs_diff(pb[0]).max(pa[1].abs_diff(pb[1])).max(pa[2].abs_diff(pb[2]));
         if d > 0 {
             diff_px += 1;
