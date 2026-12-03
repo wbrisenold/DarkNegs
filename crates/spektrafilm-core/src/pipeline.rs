@@ -1746,8 +1746,14 @@ impl Pipeline {
         // Exposure-only Prep is a uniform gain: it joins the exposure scale
         // below (float rounding from the CPU's per-pixel multiply, approved
         // for the GPU path), so the upload keeps its source key.
-        let fold_prep_exposure = !self.prep_applied && film_effects && self.params.prep.is_exposure_only();
-        let prep_active = !self.prep_applied && film_effects && !self.params.prep.is_identity() && !fold_prep_exposure;
+        let relight_active = !self.params.relight.is_identity();
+        let fold_prep_exposure = !self.prep_applied
+            && film_effects
+            && self.params.prep.is_exposure_only()
+            && !relight_active;
+        let prep_active = !self.prep_applied
+            && film_effects
+            && ((!self.params.prep.is_identity() && !fold_prep_exposure) || relight_active);
         // Other Prep changes the upload, including through its whole-frame spatial base.
         // A source-image cache key cannot identify these newly prepared pixels;
         // a kept prepared frame has its own, so a Lab edit doesn't upload it again.
@@ -1799,6 +1805,10 @@ impl Pipeline {
                         .to_le_bytes(),
                 );
                 name.extend(format!("{:?}", self.params.prep).as_bytes());
+                name.extend(self.params.relight.digest().to_le_bytes());
+                if let Some(map) = self.params.relight_map.as_deref() {
+                    name.extend(map.digest().to_le_bytes());
+                }
             }
             spektrafilm_gpu::FilmCacheSlot { slot, image: name }
         });

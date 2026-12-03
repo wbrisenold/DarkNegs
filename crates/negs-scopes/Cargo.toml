@@ -1,0 +1,11 @@
+[package]
+name = "negs-scopes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Histogram and 256x256 waveform, parade and vectorscope rasters for Negs's Develop panel"
+
+# Dependency free on purpose: the scope maths must be testable in CI where
+# SwiftUI is not, and the crate has to land upstream without touching Cargo.lock
+# beyond its own membership line.
+[dependencies]

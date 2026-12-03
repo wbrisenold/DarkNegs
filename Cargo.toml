@@ -12,6 +12,9 @@ members = [
     "crates/negs-borders-wasm",
     "crates/negs-library",
     "crates/negs-libraw",
+    "crates/negs-scopes",
+    "crates/negs-relight",
+    "crates/negs-cull",
 ]
 exclude = ["vendor"]
 

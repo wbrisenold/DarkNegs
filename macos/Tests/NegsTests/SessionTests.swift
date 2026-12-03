@@ -612,7 +612,7 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(model.image)
         model.finishLaunching(waitingUpTo: 5)
         XCTAssertNotNil(model.image)
-        XCTAssertNotNil(model.histogram)
+        // The scopes are asked of the engine once the restored frame shows.
         XCTAssertEqual(model.imageSize, CGSize(width: 96, height: 64))
         XCTAssertNil(model.launchFrame)
     }

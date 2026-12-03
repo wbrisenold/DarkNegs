@@ -1,0 +1,264 @@
+//! Virtual lights on an estimated surface-normal map.
+//!
+//! One small map (a unit normal and a relative depth per pixel) and a list of
+//! lights go in; a per-pixel gain comes out, to multiply linear scene RGB
+//! before the film is exposed. The shading is the documented behaviour of
+//! RapidRAW's Relight tool — wrapped Lambert plus Blinn specular, distance
+//! attenuation, a spot cone, and optional cast shadows — re-implemented for
+//! Negs; see `NOTICE`.
+//!
+//! ```no_run
+//! use negs_relight::{Gain, Map, Params};
+//!
+//! # fn run(map: Map) {
+//! let params = Params::default();
+//! let gain = Gain::compute(&params, &map, 512).at(0.5, 0.5);
+//! let linear = [0.2f32, 0.2, 0.2];
+//! let lit = [linear[0] * gain[0], linear[1] * gain[1], linear[2] * gain[2]];
+//! # let _ = lit;
+//! # }
+//! ```
+//!
+//! # Contract
+//!
+//! * Input is a **linear** scene: the gain multiplies linear RGB, so it is
+//!   applied before tone, colour or print adjustments.
+//! * `Params::is_identity` is true when the tool is off or has no lights;
+//!   neither case changes a single pixel.
+//! * Gain is never negative and never not-finite for validated parameters.
+//! * The map is sampled bilinearly with clamped edges; a map smaller than the
+//!   frame is expected — the shading runs at its own resolution.
+
+#![forbid(unsafe_code)]
+
+mod color;
+mod gain;
+mod map;
+mod params;
+
+pub use gain::{Gain, WORK_LONG_SIDE};
+pub use map::Map;
+pub use params::{Light, LightKind, Params};
+
+#[cfg(test)]
+mod tests {
+    use crate::{Gain, Light, LightKind, Map, Params};
+
+    /// A flat surface facing the camera, one pixel per map cell.
+    fn flat_map(depth: f32) -> Map {
+        Map::new(4, 4, vec![[0.0, 0.0, 1.0]; 16], vec![depth; 16]).unwrap()
+    }
+
+    /// A light straight at the camera, white, at full intensity.
+    fn facing_light(intensity: f32) -> Light {
+        Light {
+            kind: LightKind::Directional,
+            intensity,
+            angle: 90.0,
+            elevation: 90.0,
+            ..Light::default()
+        }
+    }
+
+    fn params(lights: Vec<Light>) -> Params {
+        Params {
+            enabled: true,
+            ambient: -50.0,
+            softness: 0.0,
+            shine: 0.0,
+            shadows: false,
+            shadow_softness: 15.0,
+            lights,
+        }
+    }
+
+    /// The gain of a single work cell, so the sample is a cell centre.
+    fn one_pixel(params: &Params, map: &Map) -> f32 {
+        let gain = Gain::compute(params, map, 1).at(0.5, 0.5);
+        (gain[0] + gain[1] + gain[2]) / 3.0
+    }
+
+    fn lum(c: [f32; 3]) -> f32 {
+        0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    }
+
+    #[test]
+    fn default_ambient_halves_the_scene() {
+        let p = Params::default();
+        assert_eq!(2f32.powf(p.ambient / 50.0), 0.5);
+    }
+
+    #[test]
+    fn intensity_100_adds_four_to_a_facing_surface() {
+        let map = flat_map(0.5);
+        let p = params(vec![facing_light(100.0)]);
+        assert!((one_pixel(&p, &map) - (0.5 + 4.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_default_intensity_adds_one_point_six() {
+        let map = flat_map(0.5);
+        let p = params(vec![facing_light(40.0)]);
+        assert!((one_pixel(&p, &map) - (0.5 + 1.6)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn softness_wraps_the_terminator() {
+        // A surface edge-on to a light coming from the right.
+        let map = Map::new(2, 2, vec![[1.0, 0.0, 0.0]; 4], vec![0.5; 4]).unwrap();
+        let mut light = Light {
+            kind: LightKind::Directional,
+            intensity: 100.0,
+            angle: 90.0,
+            elevation: 0.0,
+            ..Light::default()
+        };
+        // Straight at the camera: no light reaches a sideways surface.
+        light.elevation = 90.0;
+        let mut hard = params(vec![light.clone()]);
+        hard.softness = 0.0;
+        assert!(one_pixel(&hard, &map) < 0.5 + 1e-4);
+        let mut soft = params(vec![light]);
+        soft.softness = 100.0;
+        // Wrapped Lambert at N·L = 0 gives half of the face-on light.
+        assert!((one_pixel(&soft, &map) - (0.5 + 2.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn point_attenuation_follows_the_documented_radius() {
+        // A point light at Depth 0 sits one long-side unit in front of the
+        // surface, so the distance is exactly 1.0.
+        let map = flat_map(0.5);
+        let light = Light {
+            kind: LightKind::Point,
+            intensity: 100.0,
+            position: [0.5, 0.5],
+            depth: 0.0,
+            falloff: 30.0,
+            ..Light::default()
+        };
+        let radius = 0.05 + 1.45 * 0.30;
+        let attenuation = radius * radius / (radius * radius + 1.0);
+        let p = params(vec![light]);
+        let expected = 0.5 + 4.0 * attenuation;
+        assert!(
+            (one_pixel(&p, &map) - expected).abs() < 1e-3,
+            "expected {expected}, got {}",
+            one_pixel(&p, &map)
+        );
+    }
+
+    #[test]
+    fn a_spot_cone_cuts_the_light_off_outside_it() {
+        let map = Map::new(16, 16, vec![[0.0, 0.0, 1.0]; 256], vec![0.5; 256]).unwrap();
+        let light = Light {
+            kind: LightKind::Spot,
+            intensity: 100.0,
+            position: [0.5, 0.5],
+            aim: [0.5, 0.5],
+            cone: 0.0,
+            feather: 0.0,
+            ..Light::default()
+        };
+        // Aimed at the middle from above: the centre still receives light.
+        let p = params(vec![light.clone()]);
+        let centre = one_pixel(&p, &map);
+        assert!(centre > 0.5, "the aimed spot must light the centre: {centre}");
+        // A pixel far from the aim is outside the 5° cone.
+        let gain = Gain::compute(&p, &map, 16);
+        let middle = gain.at(0.5, 0.5);
+        let edge = gain.at(0.02, 0.5);
+        assert!(
+            lum(edge) < lum(middle),
+            "outside the cone must be darker: {edge:?} vs {middle:?}"
+        );
+    }
+
+    #[test]
+    fn light_colour_changes_hue_not_brightness() {
+        let map = flat_map(0.5);
+        let white = params(vec![facing_light(100.0)]);
+        let mut warm_light = facing_light(100.0);
+        warm_light.color = [1.0, 0.62, 0.32];
+        let warm = params(vec![warm_light]);
+        let white_gain = Gain::compute(&white, &map, 1).at(0.5, 0.5);
+        let warm_gain = Gain::compute(&warm, &map, 1).at(0.5, 0.5);
+        assert!(
+            (lum(white_gain) - lum(warm_gain)).abs() < 1e-3,
+            "colour must not change brightness: {white_gain:?} vs {warm_gain:?}"
+        );
+        assert!(warm_gain[0] > warm_gain[2], "warm light must stay warmer");
+    }
+
+    #[test]
+    fn an_occluder_casts_a_shadow() {
+        // Left half near the camera, right half far: a light on the left
+        // cannot reach the far half.
+        let normals = vec![[0.0, 0.0, 1.0]; 16];
+        let mut depth = vec![0.6f32; 16];
+        for x in 0..2 {
+            for y in 0..4 {
+                depth[y * 4 + x] = 0.55;
+            }
+        }
+        let map = Map::new(4, 4, normals, depth).unwrap();
+        let light = Light {
+            kind: LightKind::Directional,
+            intensity: 100.0,
+            angle: 180.0,
+            elevation: 30.0,
+            ..Light::default()
+        };
+        let mut p = params(vec![light]);
+        p.shadows = false;
+        let unshadowed = lum(Gain::compute(&p, &map, 16).at(0.9, 0.5));
+        p.shadows = true;
+        let shadowed = lum(Gain::compute(&p, &map, 16).at(0.9, 0.5));
+        assert!(shadowed < unshadowed, "{shadowed} should be darker than {unshadowed}");
+    }
+
+    #[test]
+    fn rgba_maps_decode_to_unit_normals_and_depth() {
+        // A normal pointing right, depth a quarter of the way out.
+        let bytes: Vec<u8> = [255u8, 127, 127, 64].repeat(4);
+        let map = Map::decode_rgba8(&bytes, 2, 2).unwrap();
+        let (normal, depth) = map.sample(0.5, 0.5);
+        assert!(normal[0] > 0.99 && normal[1].abs() < 0.02);
+        assert!((depth - 64.0 / 255.0).abs() < 1e-3);
+        assert!((length(normal) - 1.0).abs() < 1e-4);
+    }
+
+    fn length(v: [f32; 3]) -> f32 {
+        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    }
+
+    #[test]
+    fn identity_cases_leave_the_scene_alone() {
+        assert!(Params::default().is_identity());
+        assert!(params(Vec::new()).is_identity());
+        let mut off = params(vec![facing_light(100.0)]);
+        off.enabled = false;
+        assert!(off.is_identity());
+    }
+
+    #[test]
+    fn out_of_range_settings_are_rejected() {
+        let mut p = params(vec![facing_light(40.0)]);
+        p.ambient = 400.0;
+        assert!(p.validate().is_err());
+        let mut p = params(vec![facing_light(40.0)]);
+        p.lights[0].intensity = -1.0;
+        assert!(p.validate().is_err());
+        let mut p = params(vec![facing_light(40.0)]);
+        p.lights[0].position = [f32::NAN, 0.5];
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn a_disable_to_enable_switch_changes_the_digest() {
+        let mut p = params(vec![facing_light(40.0)]);
+        let before = p.digest();
+        p.lights[0].intensity = 41.0;
+        assert_ne!(before, p.digest());
+    }
+}

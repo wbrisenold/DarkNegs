@@ -5,15 +5,6 @@ import IOSurface
 import XCTest
 
 final class EngineScopeRegressionTests: XCTestCase {
-    func testDenseNeutralVectorscopeBinSaturatesInsteadOfDisappearing() throws {
-        // Exactly two UInt16 ranges used to wrap the only occupied bin to 0.
-        let data = Data(repeating: 128, count: 512 * 256 * 4)
-        let surface = try EditorModel.previewSurface(data, width: 512, height: 256, bgra: true)
-        let scope = ImageScopes.of(surface, crop: CropSettings(), mode: .vectorscope)
-        XCTAssertEqual(scope.vectorscope.bins.max(), UInt32.max as UInt32?)
-        XCTAssertGreaterThan(scope.vectorscope.sampleCount, 0)
-    }
-
     func testCancelledDiagnosticWorkReturnsWithoutCreatingImages() async throws {
         let surface = try EditorModel.previewSurface(Data(repeating: 128, count: 16 * 16 * 4), width: 16, height: 16)
         let result = await Task.detached {
@@ -30,7 +21,6 @@ final class EngineScopeRegressionTests: XCTestCase {
         ]))
         XCTAssertNil(ImageScopes.clippingOverlay(surface, low: 0.02, high: 0.98))
         XCTAssertNil(ImageScopes.falseColorOverlay(surface))
-        XCTAssertEqual(ImageScopes.of(surface, crop: CropSettings()).histogram.red.reduce(0, +), 0)
     }
 
     func testFitSizeRejectsNonfiniteAndUnrepresentableGeometry() {

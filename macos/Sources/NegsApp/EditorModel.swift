@@ -286,16 +286,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// The undeveloped photograph, shown in place of `image` while the
     /// Original button is held.
     private(set) var original: IOSurface?
-    /// The tones of `image` within the crop; nil until it develops.
-    private(set) var histogram: Histogram?
+    /// The five ported scopes for `image` within the crop, counted by the
+    /// engine; nil until it develops.
+    private(set) var scopes: ScopeRaster?
     /// The tone graph's curve for the current film, paper and settings
     /// (or the last ones, until the next arrives); nil while hidden.
     private(set) var toneCurve: ToneCurveData?
     /// The photograph's film exposure, from the last render.
     private(set) var filmHistogram: FilmHistogram?
-    private(set) var waveform: Waveform?
-    private(set) var vectorscope: Vectorscope?
-    private(set) var skinAnalysis: SkinAnalysis?
     private(set) var colorSample: ColorSample?
     private(set) var rawWhiteBalancePickerActive = false
     private(set) var rawWhiteBalancePickerMessage: String?
@@ -858,8 +856,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @ObservationIgnored private var stripRequest: (film: String, format: FilmFormat)?
     @ObservationIgnored private var histogramRequest = 0
     @ObservationIgnored private var histogramTask: Task<Void, Never>?
-    @ObservationIgnored private var requestedScopeMode = ScopeMode(rawValue: UserDefaults.standard.string(forKey: "scopeMode") ?? ScopeMode
-        .histogram.rawValue) ?? .histogram
+    @ObservationIgnored private var requestedScopeMode =
+        ScopeMode(rawValue: UserDefaults.standard.string(forKey: "scopeMode") ?? "") ?? .luma
     @ObservationIgnored private var rawWhiteBalancePickPreviousScope: ScopeMode?
     @ObservationIgnored private var rawWhiteBalancePickTask: Task<Void, Never>?
     @ObservationIgnored private var autoStraightenTask: Task<Void, Never>?
@@ -1162,7 +1160,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if recentFiles != before.recentFiles {
             recentFiles = before.recentFiles; saveRecents()
         }
-        updateHistogram()
+        updateScopes()
     }
 
     /// No photograph open, and nothing of the last one written to its sidecar.
@@ -1379,12 +1377,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             border = state.border
         }
         if crop != state.crop {
-            crop = state.crop; updateHistogram()
+            crop = state.crop; updateScopes()
         }
         let rotation = Int(state.params["io.rotate_cw"].double)
         if imageRotation != rotation {
             imageRotation = rotation
-            updateHistogram()
+            updateScopes()
             cropSession?.update(photo: shownImageSize, rotation: rotation, flip: imageFlip)
         }
         updateFilmStrip()
@@ -2521,7 +2519,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         sourceSize = .zero; workingSize = .zero; previewScale = 1
         showingCachedPreview = false
-        updateHistogram()
+        updateScopes()
         interactionStart = nil; cropSession = nil
         original = nil; originalCache = nil; originalLoad?.cancel(); originalLoad = nil; holdingOriginal = false
         comparisonOriginal = nil
@@ -2564,17 +2562,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // Read off the main actor at once, with its histogram. At launch the
         // main actor stays busy building the window, which takes the frame
         // through `finishLaunching` before it first appears.
-        let crop = state.crop, rotation = Int(state.params["io.rotate_cw"].double), scopeMode = requestedScopeMode
         let cachedFrame = session != nil ? paths.map { paths in
             LaunchFrame {
                 guard let frame = await cache.load(source: url, state: snapshot, paths: paths) else { return nil }
-                return LaunchFrame.Loaded(
-                    frame: frame,
-                    scopes: ImageScopes.of(frame.surface, crop: crop, rotation: rotation, mode: scopeMode),
-                    scopesCrop: crop,
-                    scopesRotation: rotation,
-                    scopesMode: scopeMode
-                )
+                return LaunchFrame.Loaded(frame: frame)
             }
         } : nil
         launchFrame = restoringAtLaunch ? cachedFrame.map { ($0, generation, snapshot.rendered) } : nil
@@ -2641,15 +2632,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         #if DEBUG
             shownFrame = (FrameID(revision: revision, generation: generation), nil)
         #endif
-        // Counted with the frame for the crop it was read with.
-        if crop == cached.scopesCrop, imageRotation == cached.scopesRotation, requestedScopeMode == cached.scopesMode {
-            histogramTask?.cancel(); histogramTask = nil
-            histogramRequest += 1; histogram = cached.scopes.histogram; waveform = cached.scopes.waveform
-            vectorscope = cached.scopes.vectorscope; skinAnalysis = cached.scopes.skinAnalysis; scopesUpdating = false
-            updateDiagnosticOverlay()
-        } else {
-            updateHistogram()
-        }
+        // Counted from the restored surface: its preview buffer is gone.
+        updateScopes(persisting: frame.surface)
         updateFilmStrip()
         return true
     }
@@ -5644,12 +5628,23 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             guard isCurrent(frame) else { return scheduleRender() }
         }
         let buffer = engine.directory.appendingPathComponent("preview.rgba")
+        // Relight shades only once its surface is estimated for this
+        // photograph; until then the frame renders as it does without it.
+        var renderParams = snapshot.params
+        var relightMap: String?
+        if renderParams["relight.enabled"].bool {
+            if relightMapFor == source.path { relightMap = relightMapPath }
+            if relightMap == nil { renderParams["relight.enabled"] = .bool(false) }
+        }
         var command: [String: JSONValue] = [
             "command": .string("render"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
-            "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": snapshot.params,
+            "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": renderParams,
             "limit_preview": .bool(snapshot.limitPreview), "preview_path": .string(buffer.path),
         ]
+        if let relightMap {
+            command["relight_map"] = .string(relightMap)
+        }
         // The target describes the cropped photograph; the helper sizes the frame from the crop.
         if ImageSize.mode(of: snapshot.params) == .longestSide, let crop = Self.cropJSON(snapshot.crop) {
             command["crop"] = crop
@@ -5778,7 +5773,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 if isCurrent(frame) {
                     trialImage = nil
                 }
-                updateHistogram()
+                updateScopes()
                 let film = FilmHistogram(result["film_histogram"])
                 if film != filmHistogram {
                     filmHistogram = film
@@ -5880,15 +5875,19 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         )
     }
 
-    /// Counts the preview's tones off the main thread. A newer preview or
-    /// crop supersedes a count still running.
-    private func updateHistogram() {
+    /// Counts the scopes off the main thread. A newer preview, crop or mode
+    /// supersedes a count still running; one engine packet carries all four
+    /// rasters, so the ported modes switch without counting again.
+    ///
+    /// `persisting` is a restored surface whose preview buffer is gone: it is
+    /// copied out first, BGRA, so the engine counts the frame on screen.
+    private func updateScopes(persisting surface: IOSurface? = nil) {
         histogramRequest += 1
         histogramTask?.cancel()
         guard let image else {
             histogramTask = nil; scopesUpdating = false
             clippingMask = nil
-            histogram = nil; waveform = nil; vectorscope = nil; skinAnalysis = nil; diagnosticOverlay = nil
+            scopes = nil; diagnosticOverlay = nil
             colorSample = nil
             backgroundMaskRequest += 1
             backgroundMaskTask?.cancel(); backgroundMaskTask = nil
@@ -5898,19 +5897,81 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             return
         }
         let request = histogramRequest, crop = crop, rotation = imageRotation, mode = requestedScopeMode
+        guard mode != .picker, let engine else {
+            histogramTask = nil; scopesUpdating = false
+            return
+        }
         scopesUpdating = true
+        let directory = engine.directory
+        let packetURL = directory.appendingPathComponent("scopes.packet")
+        let copiedURL = directory.appendingPathComponent("scopes-surface.rgba")
+        let width = image.width, height = image.height
         histogramTask = Task.detached(priority: .utility) { [weak self] in
-            let counted = ImageScopes.of(image, crop: crop, rotation: rotation, mode: mode)
-            guard !Task.isCancelled else { return }
-            await self?.showHistogram(counted, request: request)
+            var preview = directory.appendingPathComponent("preview.rgba")
+            var bgra = false
+            if let surface, Self.writeSurface(surface, to: copiedURL) {
+                preview = copiedURL
+                bgra = true
+            }
+            guard !Task.isCancelled,
+                  let data = try? await Self.scopePacket(
+                      engine: engine, preview: preview, bgra: bgra, width: width, height: height,
+                      crop: crop, rotation: rotation, output: packetURL
+                  ),
+                  !Task.isCancelled, let raster = ScopeRaster.decode(data) else { return }
+            await self?.showScopes(raster, request: request)
         }
         updateDiagnosticOverlay()
+    }
+
+    /// The engine's scope packet for one displayed frame.
+    nonisolated private static func scopePacket(
+        engine: EngineClient, preview: URL, bgra: Bool, width: Int, height: Int,
+        crop: CropSettings, rotation: Int, output: URL
+    ) async throws -> Data {
+        var command: [String: JSONValue] = [
+            "command": .string("scopes"),
+            "preview_path": .string(preview.path),
+            "width": .number(Double(width)),
+            "height": .number(Double(height)),
+            "rotate_cw": .number(Double(rotation)),
+            "output": .string(output.path),
+        ]
+        if let crop = cropJSON(crop) {
+            command["crop"] = crop
+        }
+        if bgra {
+            command["bgra"] = .bool(true)
+        }
+        _ = try await engine.request(command)
+        return try Data(contentsOf: output)
+    }
+
+    /// Copies an IOSurface's rows out in the display buffer's order (BGRA, opaque).
+    nonisolated static func writeSurface(_ surface: IOSurface, to url: URL) -> Bool {
+        guard surface.width > 0, surface.height > 0, surface.bytesPerElement == 4,
+              surface.planeCount <= 1 else { return false }
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        var data = Data(count: surface.width * surface.height * 4)
+        data.withUnsafeMutableBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            for y in 0 ..< surface.height {
+                memcpy(base.advanced(by: y * surface.width * 4),
+                       surface.baseAddress.advanced(by: y * surface.bytesPerRow),
+                       surface.width * 4)
+            }
+        }
+        return (try? data.write(to: url, options: .atomic)) != nil
     }
 
     func scopeModeChanged(_ mode: ScopeMode) {
         guard requestedScopeMode != mode else { return }
         requestedScopeMode = mode
-        updateHistogram()
+        // The packet carries every ported raster; only the extras count again.
+        if mode == .picker || scopes == nil {
+            updateScopes()
+        }
     }
 
     func toggleRawWhiteBalancePicker() {
@@ -6079,6 +6140,199 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         } else {
             addBackgroundMask()
         }
+    }
+
+    // MARK: Relight
+
+    /// Relight shades the frame with lights placed on the photograph's
+    /// estimated surface. Its settings live in the usual dotted-path store, so
+    /// they save, copy and paste with the edit; only the surface map is a
+    /// per-photograph artefact and stays in the engine's working directory.
+    var relightEnabled: Bool { value("relight.enabled").bool }
+
+    /// The lights as the store holds them.
+    var relightLights: [JSONValue] { value("relight.lights").array }
+
+    private(set) var relightMapBusy = false
+    private(set) var relightStatus = ""
+
+    /// The surface map the render reads, once it is estimated.
+    var relightMapPath: String? { relightMapURL?.path }
+
+    private var relightMapURL: URL?
+    private var relightMapTask: Task<Void, Never>?
+    /// The photograph the map belongs to, so a new one estimates its own.
+    private var relightMapFor: String?
+
+    func setRelightEnabled(_ on: Bool) {
+        guard set("relight.enabled", .bool(on)) else { return }
+        guard on else { return }
+        if relightLights.isEmpty { addRelightLight() }
+        prepareRelightMap()
+    }
+
+    /// A new light starts on the helper's documented defaults, so it lights the
+    /// frame at once instead of waiting to be dialed in.
+    func addRelightLight() {
+        var lights = relightLights
+        lights.append(Relight.defaultLight)
+        relightSelection = lights.count - 1
+        writeRelightLights(lights, action: "Add Relight Light")
+    }
+
+    func removeRelightLight(at index: Int) {
+        var lights = relightLights
+        guard lights.indices.contains(index) else { return }
+        lights.remove(at: index)
+        relightSelection = min(relightSelection, max(lights.count - 1, 0))
+        writeRelightLights(lights, action: "Remove Relight Light")
+    }
+
+    /// One light as the store holds it.
+    func relightLight(_ index: Int) -> JSONValue {
+        let lights = relightLights
+        return lights.indices.contains(index) ? lights[index] : .null
+    }
+
+    /// A light's number, by field path (`intensity`, `position.0`).
+    func relightLightValue(_ index: Int, _ field: String) -> Double {
+        relightLight(index)[field].double
+    }
+
+    /// Lights are an array, which the dotted-path editor doesn't model, so a
+    /// light's fields are written straight into the store.
+    func setRelightLight(_ index: Int, _ field: String, _ value: Double) {
+        var lights = relightLights
+        guard lights.indices.contains(index) else { return }
+        var light = lights[index]
+        let parts = field.split(separator: ".")
+        if parts.count == 2, let component = Int(parts[1]) {
+            let key = String(parts[0])
+            var values = light[key].array.map(\.double)
+            while values.count < 2 { values.append(0.5) }
+            values[component] = value
+            light[key] = .array(values.map { .number($0) })
+        } else {
+            light[field] = .number(value)
+        }
+        lights[index] = light
+        writeRelightLights(lights, action: "Change Relight Light")
+    }
+
+    func setRelightLightKind(_ index: Int, _ kind: String) {
+        var lights = relightLights
+        guard lights.indices.contains(index) else { return }
+        var light = lights[index]
+        light["kind"] = .string(kind)
+        lights[index] = light
+        writeRelightLights(lights, action: "Change Relight Light")
+    }
+
+    func relightLightColor(_ index: Int) -> [Double] {
+        relightLight(index)["color"].array.map(\.double)
+    }
+
+    func setRelightLightColor(_ index: Int, _ rgb: [Double]) {
+        var lights = relightLights
+        guard lights.indices.contains(index) else { return }
+        var light = lights[index]
+        light["color"] = .array(rgb.map { .number($0) })
+        lights[index] = light
+        writeRelightLights(lights, action: "Change Relight Light")
+    }
+
+    private func writeRelightLights(_ lights: [JSONValue], action: String) {
+        var next = state
+        next.params["relight.lights"] = .array(lights)
+        apply(next, action: action)
+    }
+
+    /// The light the canvas handles and the panel edit.
+    var relightSelection = 0
+
+    /// What the canvas draws: every light's place, and the selected one.
+    var relightOverlay: RelightOverlay? {
+        guard relightEnabled else { return nil }
+        let lights = relightLights
+        guard !lights.isEmpty else { return nil }
+        return RelightOverlay(
+            lights: lights.map { light in
+                let position = light["position"].array.map(\.double)
+                let aim = light["aim"].array.map(\.double)
+                return RelightOverlay.Light(
+                    position: CGPoint(
+                        x: position.count == 2 ? position[0] : 0.5,
+                        y: position.count == 2 ? position[1] : 0.5
+                    ),
+                    aim: CGPoint(x: aim.count == 2 ? aim[0] : 0.5, y: aim.count == 2 ? aim[1] : 0.5),
+                    spot: light["kind"].string == "spot",
+                    halfAngle: 5 + 0.8 * CGFloat(light["cone"].double)
+                )
+            },
+            selection: min(relightSelection, lights.count - 1)
+        )
+    }
+
+    func selectRelight(_ index: Int) {
+        guard !relightLights.isEmpty else { return }
+        relightSelection = min(max(index, 0), relightLights.count - 1)
+    }
+
+    /// A dragged handle: the light's place on the photograph, or a spot's aim.
+    func moveRelight(_ index: Int, aim: Bool, to point: CGPoint) {
+        var lights = relightLights
+        guard lights.indices.contains(index) else { return }
+        var light = lights[index]
+        light[aim ? "aim" : "position"] = .array([.number(Double(point.x)), .number(Double(point.y))])
+        lights[index] = light
+        writeRelightLights(lights, action: "Move Relight Light")
+    }
+
+    /// Estimates the surface map once per photograph: the render samples its
+    /// normals and relative depth for every light.
+    func prepareRelightMap() {
+        // The light is what the tool does: a saved edit that arrives switched on
+        // with an empty scene gets its first one here rather than doing nothing.
+        if relightEnabled, relightLights.isEmpty { addRelightLight() }
+        guard let surface = image, !relightMapBusy, relightMapFor != source?.path else { return }
+        relightMapBusy = true
+        relightStatus = "Estimating the surface from depth…"
+        let preset = depthMaskPreset
+        relightMapTask?.cancel()
+        relightMapTask = Task.detached(priority: .utility) { [weak self] in
+            do {
+                let result = try await DepthMask.estimate(for: surface, preset: preset)
+                guard !Task.isCancelled else { return }
+                guard let map = Relight.surfaceMap(depthPNGBase64: result.depthMapPNGBase64) else {
+                    throw Relight.MapError.depthUnreadable
+                }
+                await self?.finishRelightMap(map)
+            } catch {
+                guard !Task.isCancelled else { return }
+                await self?.failRelightMap(error)
+            }
+        }
+    }
+
+    private func finishRelightMap(_ map: Data) {
+        guard let engine else { return }
+        let url = engine.directory.appendingPathComponent("relight-map.bin")
+        do {
+            try map.write(to: url, options: .atomic)
+        } catch {
+            failRelightMap(error)
+            return
+        }
+        relightMapURL = url
+        relightMapFor = source?.path
+        relightMapBusy = false
+        relightStatus = ""
+        scheduleRender()
+    }
+
+    private func failRelightMap(_ error: Error) {
+        relightMapBusy = false
+        relightStatus = "The surface could not be estimated: \(error.localizedDescription)"
     }
 
     private func activeBackgroundMaskOverlay() -> CGImage? {
@@ -6504,13 +6758,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         diagnosticOverlay = diagnosticOverlayMode == .off ? nil : overlay
     }
 
-    private func showHistogram(_ counted: ImageScopes, request: Int) {
+    private func showScopes(_ raster: ScopeRaster, request: Int) {
         guard !closing, request == histogramRequest else { return }
         histogramTask = nil; scopesUpdating = false
-        histogram = counted.histogram
-        waveform = counted.waveform
-        vectorscope = counted.vectorscope
-        skinAnalysis = counted.skinAnalysis
+        scopes = raster
     }
 
     // MARK: Tone graph
@@ -6922,20 +7173,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 report(error)
             }
         }
-    }
-
-    /// Makes one conservative tint correction from the skin vectorscope.
-    /// Requires enough face-bounded chroma coverage for the one-step correction.
-    func whiteBalanceToSkin() {
-        guard isRaw, let skinAnalysis,
-              skinAnalysis.candidatePixels > 0, skinAnalysis.coveragePercent >= 5,
-              let deviation = skinAnalysis.meanDeviationDegrees else { return }
-        var next = state
-        let currentMode = next.params["io.raw_white_balance.mode"].string
-        let currentTint = currentMode == "custom" ? next.params["io.raw_white_balance.tint"].double : 1
-        next.params["io.raw_white_balance.mode"] = .string("custom")
-        next.params["io.raw_white_balance.tint"] = .number(min(4, max(0.01, currentTint - deviation * 0.004)))
-        apply(next, action: "White Balance to Skin")
     }
 
     /// What the match depends on: everything that changes how bright the

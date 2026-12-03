@@ -1,0 +1,13 @@
+[package]
+name = "negs-cull"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "On-device culling engine ported 1:1 from Facet (MIT), usable by every Negs target"
+
+[dependencies]
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"

@@ -168,11 +168,6 @@ final class RenderedPreviewCache: @unchecked Sendable {
 final class LaunchFrame: @unchecked Sendable {
     struct Loaded: @unchecked Sendable {
         var frame: RenderedPreviewCache.Frame
-        /// Both scopes, counted for this crop, rotation and flip as the frame was read.
-        var scopes: ImageScopes
-        var scopesCrop: CropSettings
-        var scopesRotation: Int
-        var scopesMode: ScopeMode
     }
 
     private let done = DispatchSemaphore(value: 0)

@@ -396,6 +396,7 @@ pub(crate) fn prepare_input(
     }
     let exp_comp = from_f32(exp2_f32(params.camera.exposure_compensation_ev));
     rgb.data.par_iter_mut().for_each(|v| *v *= exp_comp);
+    crate::prep::apply_relight(&mut rgb, params)?;
     crate::prep::apply_linear(&mut rgb, &params.prep, &params.io.input_color_space)?;
     Ok(rgb)
 }
@@ -428,6 +429,7 @@ pub(crate) fn prepare_input_from(
         })
         .collect();
     let mut rgb = ImageBuf::from_data(image.width, image.height, data);
+    crate::prep::apply_relight(&mut rgb, params)?;
     crate::prep::apply_linear(&mut rgb, &params.prep, &params.io.input_color_space)?;
     Ok(rgb)
 }

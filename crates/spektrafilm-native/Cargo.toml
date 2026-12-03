@@ -5,10 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+negs-relight = { path = "../negs-relight" }
 spektrafilm-core.workspace = true
 spektrafilm-gpu.workspace = true
 spektrafilm-math.workspace = true
 spektrafilm-io.workspace = true
+# The Develop panel's scopes, counted where the preview buffer is.
+negs-scopes = { path = "../negs-scopes" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

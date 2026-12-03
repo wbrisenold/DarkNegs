@@ -1449,6 +1449,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "negs-cull"
+version = "0.21.0"
+dependencies = [
+ "base64",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "negs-library"
 version = "0.21.0"
 
@@ -1458,6 +1467,17 @@ version = "0.21.0"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "negs-relight"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "negs-scopes"
+version = "0.21.0"
 
 [[package]]
 name = "no_std_io2"
@@ -2198,6 +2218,7 @@ dependencies = [
  "cblas",
  "image",
  "libm",
+ "negs-relight",
  "rayon",
  "rustfft",
  "serde",
@@ -2284,6 +2305,8 @@ version = "0.21.0"
 dependencies = [
  "anyhow",
  "image",
+ "negs-relight",
+ "negs-scopes",
  "serde",
  "serde_json",
  "spektrafilm-core",

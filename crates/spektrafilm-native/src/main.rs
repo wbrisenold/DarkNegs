@@ -29,6 +29,7 @@ use std::{
 };
 
 mod pipelines;
+mod scopes;
 
 /// EditorModel.readPreview rejects larger preview buffers.
 const DISPLAY_MAX_DIM: usize = 8192;
@@ -176,6 +177,11 @@ enum Command {
         /// sRGB renders read back compact 4 B/px RGBA8 directly from the GPU.
         #[serde(default)]
         retain_output: Option<bool>,
+        /// The surface map this render shades with (Relight): an 8-byte
+        /// little-endian `width`, `height` header, then RGBA8 with the unit
+        /// normal in RGB and the relative depth in alpha.
+        #[serde(default)]
+        relight_map: Option<PathBuf>,
     },
     /// A small render of the current source with another film/paper or a
     /// preset, for the stock and preset previews. Independent of the main render: it never replaces the
@@ -289,6 +295,22 @@ enum Command {
         paper: String,
         params: Box<RuntimeParams>,
         point: [f64; 2],
+    },
+    /// The Develop panel's scopes for one displayed frame: the preview buffer
+    /// this helper wrote, cut to the crop and turned as the canvas shows it.
+    /// Writes one fixed packet (four histograms and four 256×256 rasters).
+    Scopes {
+        preview_path: PathBuf,
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        crop: Option<Crop>,
+        #[serde(default)]
+        rotate_cw: i32,
+        /// The client copied its own surface, which is BGRA, not RGBA.
+        #[serde(default)]
+        bgra: bool,
+        output: PathBuf,
     },
     /// Frees the thumbnails' caches (the previews were turned off).
     ReleaseThumbnails,
@@ -1116,6 +1138,33 @@ impl Session {
     fn handle(&mut self, request: Request, data: &Path) -> Result<Value> {
         match request.command {
             Command::Catalog => catalog(data),
+            Command::Scopes {
+                preview_path,
+                width,
+                height,
+                crop,
+                rotate_cw,
+                bgra,
+                output,
+            } => {
+                let started = Instant::now();
+                let preview = std::fs::read(&preview_path).with_context(|| {
+                    format!("Reading the preview buffer {}", preview_path.display())
+                })?;
+                scopes::write_packet(
+                    &preview,
+                    width as usize,
+                    height as usize,
+                    crop.as_ref(),
+                    rotate_cw,
+                    bgra,
+                    &output,
+                )?;
+                Ok(json!({
+                    "bytes": scopes::PACKET_BYTES,
+                    "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+                }))
+            }
             Command::ProcessStats => Ok(process_stats(
                 self.backend.as_ref().map(|backend| backend.name()),
             )),
@@ -1738,6 +1787,7 @@ impl Session {
                 crop,
                 max_source_pixels,
                 retain_output,
+                relight_map,
             } => {
                 let started = Instant::now();
                 ensure!(
@@ -1759,6 +1809,18 @@ impl Session {
                 params.io.raw_white_balance.validate()?;
                 params.settings.serial_grain = false;
                 params.prep.validate().map_err(anyhow::Error::msg)?;
+                params.relight.validate().map_err(anyhow::Error::msg)?;
+                if let Some(path) = relight_map.as_deref() {
+                    let bytes = std::fs::read(path)
+                        .with_context(|| format!("reading relight map {}", path.display()))?;
+                    let map = spektrafilm_core::prep::read_relight_map(&bytes)
+                        .map_err(anyhow::Error::msg)?;
+                    params.relight_map = Some(std::sync::Arc::new(map));
+                }
+                ensure!(
+                    params.relight.is_identity() || params.relight_map.is_some(),
+                    "Relight needs a surface map"
+                );
                 // Display post controls run after the scan. HNCS settings stay
                 // in the pipeline because the selected output look consumes them.
                 let post = take_display_post(&mut params);
@@ -2880,6 +2942,7 @@ mod tests {
                                     crop: None,
                                     max_source_pixels: None,
                                     retain_output: None,
+                                    relight_map: None,
                                 },
                             },
                             &data,
@@ -3208,6 +3271,7 @@ mod tests {
             crop: None,
             max_source_pixels: None,
             retain_output: None,
+            relight_map: None,
         };
         let response = session
             .handle(
@@ -3313,6 +3377,7 @@ mod tests {
             crop,
             max_source_pixels: None,
             retain_output: None,
+            relight_map: None,
         }
     }
 
@@ -3348,6 +3413,7 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
+                relight_map: None,
             }
         };
         let settled = |quick_first: bool| {
@@ -3436,6 +3502,7 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
+                relight_map: None,
             }
         };
         let settled = |decode_first: bool| {
@@ -3628,6 +3695,7 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
+                relight_map: None,
             }
         };
         assert!(

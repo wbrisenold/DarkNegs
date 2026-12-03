@@ -328,8 +328,20 @@ fn read_params(path: &Path) -> Result<RuntimeParams> {
     let mut value: serde_json::Value =
         serde_json::from_str(&text).context("parsing params file")?;
     spektrafilm_core::params::infer_input_interpretation(&mut value);
-    let params: RuntimeParams = serde_json::from_value(value).context("parsing params file")?;
+    // A Relight surface map travels beside the params as a path, never inside
+    // them: it is per-run scene data, not an edit.
+    let map_path = value
+        .get("relight_map_path")
+        .and_then(|path| path.as_str())
+        .map(str::to_owned);
+    let mut params: RuntimeParams = serde_json::from_value(value).context("parsing params file")?;
     params.prep.validate().map_err(anyhow::Error::msg)?;
+    params.relight.validate().map_err(anyhow::Error::msg)?;
+    if let Some(path) = map_path {
+        let bytes = std::fs::read(&path).with_context(|| format!("reading relight map {path}"))?;
+        let map = spektrafilm_core::prep::read_relight_map(&bytes).map_err(anyhow::Error::msg)?;
+        params.relight_map = Some(std::sync::Arc::new(map));
+    }
     Ok(params)
 }
 

@@ -1,0 +1,10 @@
+[package]
+name = "negs-relight"
+version = "0.1.0"
+edition = "2021"
+description = "Virtual lights on an estimated surface-normal map, for Negs's Develop panel"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

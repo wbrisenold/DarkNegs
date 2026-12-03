@@ -160,6 +160,12 @@ let prepToneControls: [Adjustment] = [
     .slider("Lift", "prep.lift", -100 ... 100, 1),
     .slider("Gain", "prep.gain", -100 ... 100, 1),
 ]
+/// Relight's global sliders; each light's own controls follow its type.
+let relightControls: [Adjustment] = [
+    .slider("Ambient", "relight.ambient", -100 ... 100, 1),
+    .slider("Softness", "relight.softness", 0 ... 100, 1),
+    .slider("Shine", "relight.shine", 0 ... 100, 1),
+]
 let prepColorControls: [Adjustment] = [
     .slider("Color Boost", "prep.color_boost", -100 ... 100, 1),
     .slider("Saturation", "prep.saturation", -100 ... 100, 1),
@@ -1254,8 +1260,7 @@ struct AdjustmentInspector: View {
         // The histogram, film and paper, and the tabs stay put above the
         // tab's scrolling sections, so every tab opens with the stocks in view.
         VStack(spacing: 0) {
-            ScopePanelView(histogram: model.histogram, waveform: model.waveform,
-                           vectorscope: model.vectorscope, skinAnalysis: model.skinAnalysis,
+            ScopePanelView(raster: model.scopes,
                            colorSample: model.colorSample,
                            isUpdating: model.scopesUpdating,
                            setScopeMode: { model.scopeModeChanged($0) },
@@ -1307,7 +1312,9 @@ struct AdjustmentInspector: View {
         switch block {
         case .autoCorrections: autoCorrectionsSection
         case .expand: expandSection
-        case .light: lightSection
+        case .light:
+            lightSection
+            relightSection
         case .tone: toneSection
         case .silverRetention: silverRetentionSection
         case .matchBrightness: matchBrightnessRow
@@ -1385,6 +1392,45 @@ struct AdjustmentInspector: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Relight: virtual lights on the photograph's estimated surface.
+    @ViewBuilder private var relightSection: some View {
+        InkSection(title: "Relight", edited: model.isModified("relight.enabled")) {
+            TickRow(
+                title: "Relight",
+                isOn: Binding(get: { model.relightEnabled }, set: model.setRelightEnabled),
+                changed: model.isModified("relight.enabled"),
+                help: "Lights the photograph as if a lamp stood over the scene, shading it from its estimated depth. The first time costs one depth estimate on this Mac."
+            )
+            if model.relightEnabled {
+                RevealedRows {
+                    ForEach(relightControls) { control($0) }
+                    TickRow(
+                        title: "Cast shadows",
+                        isOn: model.toggle("relight.shadows"),
+                        changed: model.isModified("relight.shadows"),
+                        help: "Lets the lights cast shadows, softened by Shadow softness."
+                    )
+                    if model.value("relight.shadows").bool {
+                        control(.slider("Shadow softness", "relight.shadow_softness", 0 ... 100, 1))
+                    }
+                    if !model.relightStatus.isEmpty {
+                        HintText(model.relightStatus)
+                    }
+                    ForEach(model.relightLights.indices, id: \.self) { index in
+                        Divider().opacity(0.2)
+                        RelightLightEditor(model: model, index: index)
+                    }
+                    WordButton(title: "Add light") { model.addRelightLight() }
+                }
+            }
+        }
+        // A saved edit can arrive with Relight on; its surface is per run, so
+        // estimate it here rather than waiting for the next toggle.
+        .onAppear {
+            if model.relightEnabled { model.prepareRelightMap() }
         }
     }
 

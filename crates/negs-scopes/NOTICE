@@ -1,0 +1,25 @@
+# Provenance
+
+`negs-scopes` reproduces the *behaviour and appearance* of the analytics
+(scopes) panel in RapidRAW:
+
+- Project: RapidRAW — <https://github.com/CyberTimon/RapidRAW>
+- Licence: AGPL-3.0
+
+RapidRAW was used as a design reference only. **No RapidRAW source code was
+copied, transcribed or mechanically translated into this crate.** The geometry,
+colouring, density mapping and interaction model were taken from the published
+panel and from a written specification, and every line here was written for
+Negs.
+
+That distinction is deliberate. Negs is GPL-3.0-only. AGPL-3.0 text cannot be
+absorbed into a GPL-3.0-only tree without those files staying AGPL-3.0, which
+would make this repository undistributable under its stated licence and would
+block upstream. A reimplementation from a specification keeps the same pixels
+without importing the licence.
+
+The specification this crate implements is Negs issue #68,
+"Spec: port RapidRAW's scope panel (behavioural, licence-clean)", at
+<https://github.com/wbrisenold/DarkNegs/issues/68>.
+
+No RapidRAW assets, screenshots, fonts or icons are bundled here.

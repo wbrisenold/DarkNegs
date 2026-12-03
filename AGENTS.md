@@ -60,6 +60,20 @@
 - For Rust-only feedback, build into the same warm tree: `cargo build --locked --profile intel-debug -p spektrafilm-native --target x86_64-apple-darwin --target-dir target/macos-app`. A whole-workspace build into `target/debug` compiles a second tree and doubles disk use.
 - For Swift-only edits: `swift build --package-path macos --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 -c debug --triple x86_64-apple-macosx14.0`.
 
+## UI verification: Cua Driver only
+
+- Drive and inspect the running app with Cua Driver (`cua-driver`, installed at `~/.local/bin/cua-driver`). It reads the accessibility tree and a screenshot from a window in the background and can click, drag, scroll and type without moving the user's pointer.
+- Element tokens belong to one read and one process: act on them through a batch, which re-reads and targets by role and name.
+
+  ```sh
+  cua-driver call get_window_state '{"pid":P,"window_id":W}'
+  cua-driver call run_steps '{"app":"dev.negs.app","steps":[{"click":{"role":"button","name":"Add light"}}],"observe":{}}'
+  ```
+
+  A one-shot `call click` with an `element_token` from another invocation is refused as stale, and a pixel `drag` needs a `get_window_state` in the same session; both work inside `run_steps`.
+- All UI checks, screenshots and interaction tests use Cua Driver. Do not substitute `osascript` or System Events clicks, `screencapture`, or moving the pointer by hand, and do not add a second automation dependency: there is no fallback. A check Cua Driver cannot run stays unrun and is reported as such rather than passing by another route.
+- Keep the setup working: after an update run `cua-driver permissions status` and `cua-driver doctor`, and keep the app reachable by bundle id `dev.negs.app` with a real accessibility tree for the controls under test.
+
 ## Checks before a push
 
 - Install the local push gate once per clone: `git config core.hooksPath .githooks`. `.githooks/pre-push` runs CI's first step (`cargo clippy` with `-D warnings`) on the crates the push touches, then `scripts/check_readme_screenshots.py`. Run `bash scripts/pre_push_gate.sh` by hand when a hook is not installed. `NEGS_SKIP_PREPUSH=1` bypasses it.

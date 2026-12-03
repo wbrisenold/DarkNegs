@@ -1,0 +1,24 @@
+# Provenance
+
+`negs-relight` reproduces the *behaviour* of the Relight tool in RapidRAW:
+
+- Project: RapidRAW — <https://github.com/CyberTimon/RapidRAW>
+- Licence: AGPL-3.0
+- Behaviour reference: RapidRAW's public panel documentation and its
+  technical reference for depth effects (wrapped Lambert, Blinn specular,
+  distance attenuation, spot cone, light-colour normalisation).
+
+RapidRAW was used as a design reference only. **No RapidRAW source code was
+copied, transcribed or mechanically translated into this crate.** Every line
+here was written for Negs from the documented behaviour and from the
+specification in Negs issue #69.
+
+That distinction is deliberate: Negs is GPL-3.0-only, and AGPL-3.0 text
+cannot be absorbed into a GPL-3.0-only tree without those files staying
+AGPL-3.0.
+
+The specification this crate implements is Negs issue #69,
+"Spec: port RapidRAW's Relight panel (behavioural, licence-clean)", at
+<https://github.com/wbrisenold/DarkNegs/issues/69>.
+
+No RapidRAW assets, screenshots, fonts or icons are bundled here.

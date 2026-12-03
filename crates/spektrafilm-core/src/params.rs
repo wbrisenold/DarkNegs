@@ -1170,6 +1170,14 @@ pub struct RuntimeParams {
     pub post: crate::post::PostParams,
     #[serde(default)]
     pub workflow: WorkflowParams,
+    /// Virtual lights on the estimated surface map; see [`crate::prep`]
+    /// and the `negs-relight` crate.
+    #[serde(default)]
+    pub relight: negs_relight::Params,
+    /// The surface map this render shades with. A per-render artefact:
+    /// it is never serialised into an edit or a preset.
+    #[serde(skip)]
+    pub relight_map: Option<std::sync::Arc<negs_relight::Map>>,
 }
 
 /// Fields that hold `null` but default to a value, so the dotted paths
