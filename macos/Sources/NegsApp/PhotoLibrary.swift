@@ -268,6 +268,8 @@ struct LibraryFolder: Codable, Hashable, Identifiable, Sendable {
 struct LibraryAlbum: Codable, Hashable, Identifiable, Sendable {
     var id: UUID
     var name: String
+    /// A folder inside a collection: e.g. Events and Portraits inside Portfolio.
+    var parentID: UUID? = nil
     var projectID: UUID? = nil
     /// Source folder used only to place newly discovered photos in the
     /// category created when that folder was added to a project.
@@ -381,6 +383,8 @@ private struct LibraryPhotoScope: Equatable {
     let projectID: UUID?
     let folderID: UUID?
     let albumID: UUID?
+    /// Collections change shape when a folder is added or removed.
+    let albumCount: Int
     let searchText: String
     let sort: LibrarySort
 }
@@ -584,6 +588,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         _ = photos; _ = folders
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let scope = LibraryPhotoScope(projectID: selectedProjectID, folderID: selectedFolderID, albumID: selectedAlbumID,
+                                      albumCount: albums.count,
                                       searchText: query, sort: sort)
         if let cached = scopePhotosCache, cached.scope == scope {
             return cached.photos
@@ -595,10 +600,15 @@ private struct LibraryProjectDocument: Codable, Sendable {
             let projectMatches = project.map { ($0.folderIDs.contains(photo.folderID) || $0.photoPaths.contains(path))
                 && !$0.excludedPhotoPaths.contains(path)
             } ?? true
-            let albumMatches = selectedAlbumID.map { photo.albumIDs.contains($0) } ?? true
-            let folderMatches = selectedFolderID.map { $0 == photo.folderID } ?? true
-            let textMatches = query.isEmpty || photo.file.name.localizedCaseInsensitiveContains(query)
+            // Search is the one library-wide filter: a hit must be found wherever it lives.
+            let searching = !query.isEmpty
+            let albumScope = searching ? nil : selectedAlbumID.map(collectionIDs(in:))
+            let albumMatches = albumScope.map { !photo.albumIDs.isDisjoint(with: $0) } ?? true
+            let folderMatches = searching ? true : (selectedFolderID.map { $0 == photo.folderID } ?? true)
+            let albumNames = albums.filter { photo.albumIDs.contains($0.id) }.map(\.name)
+            let textMatches = !searching || photo.file.name.localizedCaseInsensitiveContains(query)
                 || (folderNames[photo.folderID]?.localizedCaseInsensitiveContains(query) ?? false)
+                || albumNames.contains { $0.localizedCaseInsensitiveContains(query) }
             return projectMatches && albumMatches && folderMatches && textMatches
         }
         let sorted: [LibraryPhoto] = switch sort {
@@ -1463,24 +1473,67 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
     }
 
-    func createAlbum(named name: String) {
+    /// Creates a top-level collection, or a folder inside one when `parentID`
+    /// is given. Collections belong to the Library, not to a project.
+    @discardableResult
+    func createAlbum(named name: String, parentID: UUID? = nil) -> UUID? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let projectID = selectedProjectID, !name.isEmpty,
-              !albums.contains(where: { $0.projectID == projectID && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
-        else { return }
-        let album = LibraryAlbum(id: UUID(), name: name, projectID: projectID)
+        guard !name.isEmpty,
+              !albums.contains(where: { $0.parentID == parentID
+                      && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+              })
+        else { return nil }
+        let album = LibraryAlbum(id: UUID(), name: name, parentID: parentID)
         albums.append(album)
         selectedAlbumID = album.id
         selectedFolderID = nil
         selectedSmartCollectionID = nil
         filter = .all
         persist()
+        return album.id
+    }
+
+    /// The top-level collection a folder belongs to.
+    func collectionRootID(of id: UUID) -> UUID {
+        var current = id
+        while let album = albums.first(where: { $0.id == current }), let parent = album.parentID {
+            current = parent
+        }
+        return current
+    }
+
+    /// Files a selection under `targetID`, replacing its membership in `sourceID`'s
+    /// subtree. Cross-collection moves are the caller's decision to confirm.
+    func move(_ urls: Set<URL>, from sourceID: UUID?, to targetID: UUID) {
+        guard !urls.isEmpty, albums.contains(where: { $0.id == targetID }) else { return }
+        let removed = sourceID.map(collectionIDs(in:)) ?? []
+        for index in photos.indices where urls.contains(photos[index].file.url) {
+            photos[index].albumIDs.subtract(removed)
+            photos[index].albumIDs.insert(targetID)
+        }
+        if let sourceID, selectedAlbumID == sourceID {
+            selectedAlbumID = targetID
+        }
+        persist()
+    }
+
+    /// Every collection below `id`, including `id` itself.
+    func collectionIDs(in id: UUID) -> Set<UUID> {
+        var ids: Set<UUID> = [id]
+        var frontier = [id]
+        while let current = frontier.popLast() {
+            for album in albums where album.parentID == current && !ids.contains(album.id) {
+                ids.insert(album.id)
+                frontier.append(album.id)
+            }
+        }
+        return ids
     }
 
     func renameCategory(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = albums.firstIndex(where: { $0.id == id }),
-              !albums.contains(where: { $0.id != id && $0.projectID == albums[index].projectID
+              !albums.contains(where: { $0.id != id && $0.parentID == albums[index].parentID
                       && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
               }) else { return }
         albums[index].name = name
@@ -1488,12 +1541,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func deleteAlbum(_ id: UUID) {
-        albums.removeAll { $0.id == id }
+        // A collection takes its folders with it; membership goes too.
+        let doomed = collectionIDs(in: id)
+        albums.removeAll { doomed.contains($0.id) }
         for index in photos.indices {
-            photos[index].albumIDs.remove(id)
+            photos[index].albumIDs.subtract(doomed)
         }
-        if selectedAlbumID == id {
-            selectedAlbumID = nil
+        if let selectedAlbumID, doomed.contains(selectedAlbumID) {
+            self.selectedAlbumID = nil
         }
         persist()
     }

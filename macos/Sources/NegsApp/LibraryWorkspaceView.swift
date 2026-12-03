@@ -11,6 +11,8 @@ struct LibraryWorkspaceView: View {
     @AppStorage("negs.library.showInspector") private var showInspector = true
     @State private var searchText = ""
     @State private var showingInspector = true
+    @State private var collectionEditor: CollectionEditor?
+    @State private var pendingTransfer: PendingTransfer?
     @FocusState private var gridFocused: Bool
     @Environment(\.displayScale) private var displayScale
 
@@ -71,6 +73,33 @@ struct LibraryWorkspaceView: View {
         }
         .onAppear { showingInspector = showInspector }
         .onChange(of: showingInspector) { _, value in showInspector = value }
+        .alert(pendingTransfer?.title ?? "Change collection?", isPresented: Binding(
+            get: { pendingTransfer != nil },
+            set: { if !$0 { pendingTransfer = nil } }
+        ), presenting: pendingTransfer) { transfer in
+            Button("Cancel", role: .cancel) { pendingTransfer = nil }
+            Button(transfer.moving ? "Move" : "Add") {
+                if transfer.moving {
+                    library.move(Set(transfer.urls), from: transfer.sourceID, to: transfer.targetID)
+                } else {
+                    library.addToBin(library.photos.filter { transfer.urls.contains($0.file.url) }, binID: transfer.targetID)
+                }
+                pendingTransfer = nil
+            }
+        } message: { transfer in
+            Text(transfer.message)
+        }
+        .sheet(item: $collectionEditor) { editor in
+            CollectionEditorSheet(editor: editor) { name in
+                if let target = editor.target {
+                    library.renameCategory(target.id, to: name)
+                } else if let id = library.createAlbum(named: name, parentID: editor.parentID) {
+                    if !selectedURLs.isEmpty {
+                        library.addToBin(library.photos.filter { selectedURLs.contains($0.file.url) }, binID: id)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Sidebar
@@ -79,19 +108,17 @@ struct LibraryWorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 section("LIBRARY") {
-                    row("All Photos", "square.grid.2x2", count: library.photos.count,
-                        selected: library.selectedFolderID == nil && library.selectedAlbumID == nil && library.filter == .all)
+                    row("All Photos", "square.grid.2x2", count: scopedPhotos.count,
+                        selected: library.selectedFolderID == nil && library.filter == .all)
                     {
                         library.selectedFolderID = nil
-                        library.selectedAlbumID = nil
                         library.selectReviewFilter(.all)
                     }
                     ForEach(LibraryFilter.allCases.filter { $0 != .all && $0 != .missing }) { filter in
-                        row(filter.title, filter.symbol, count: library.photos.filter { $0.matches(filter) }.count,
-                            selected: library.filter == filter && library.selectedAlbumID == nil)
+                        row(filter.title, filter.symbol, count: scopedPhotos.filter { $0.matches(filter) }.count,
+                            selected: library.filter == filter)
                         {
                             library.selectedFolderID = nil
-                            library.selectedAlbumID = nil
                             library.selectReviewFilter(filter)
                         }
                     }
@@ -115,19 +142,32 @@ struct LibraryWorkspaceView: View {
 
                 section("COLLECTIONS", action: "New Collection…", actionSymbol: "plus", perform: newCollection) {
                     if collections.isEmpty {
-                        prompt("Collect related photographs. Nothing on disk moves.")
+                        prompt("Portfolio, then folders inside it for Events, Portraits, and so on.")
                     }
-                    ForEach(collections) { album in
-                        row(album.name, "rectangle.stack", count: count(in: album),
-                            selected: library.selectedAlbumID == album.id)
+                    ForEach(collectionRows, id: \.album.id) { entry in
+                        row(entry.album.name, entry.depth == 0 ? "rectangle.stack" : "folder",
+                            count: count(in: entry.album),
+                            selected: library.selectedAlbumID == entry.album.id)
                         {
                             library.selectedFolderID = nil
                             library.filter = .all
-                            library.selectedAlbumID = album.id
+                            // A second click on the selected collection returns to the whole Library.
+                            library.selectedAlbumID = library.selectedAlbumID == entry.album.id ? nil : entry.album.id
                         }
+                        .padding(.leading, CGFloat(entry.depth) * 14)
                         .contextMenu {
-                            Button("Delete Collection", systemImage: "trash", role: .destructive) {
-                                library.deleteAlbum(album.id)
+                            if entry.depth == 0 {
+                                Button("New Folder…", systemImage: "folder.badge.plus") {
+                                    collectionEditor = CollectionEditor(parentID: entry.album.id)
+                                }
+                            }
+                            Button("Rename…", systemImage: "pencil") {
+                                collectionEditor = CollectionEditor(target: entry.album, name: entry.album.name)
+                            }
+                            Divider()
+                            Button(entry.depth == 0 ? "Delete Collection" : "Delete Folder",
+                                   systemImage: "trash", role: .destructive) {
+                                library.deleteAlbum(entry.album.id)
                             }
                         }
                     }
@@ -227,7 +267,7 @@ struct LibraryWorkspaceView: View {
                     .font(Theme.ui(10)).foregroundStyle(Theme.dim).monospacedDigit()
             }
             Spacer(minLength: 8)
-            TextField("Search", text: $searchText)
+            TextField("Search all photos", text: $searchText)
                 .textFieldStyle(.roundedBorder).controlSize(.small).frame(width: 150)
                 .onChange(of: searchText) { _, value in library.searchText = value }
             Menu {
@@ -283,6 +323,10 @@ struct LibraryWorkspaceView: View {
                     size: thumbnailSize,
                     displayScale: displayScale,
                     onSelect: {
+                        if !searchText.isEmpty {
+                            reveal(photo)
+                            return
+                        }
                         let mode: LibrarySelectionMode = NSEvent.modifierFlags.contains(.shift) ? .range
                             : NSEvent.modifierFlags.contains(.command) ? .additive : .single
                         _ = LibraryWorkflow.perform(.select(photo.file.url, mode), in: library)
@@ -344,14 +388,30 @@ struct LibraryWorkspaceView: View {
                     }
                     Divider()
                     if !selectedURLs.isEmpty {
+                        Menu("Move to Folder") {
+                            let folders = collectionRows.filter { $0.depth > 0 }
+                            if folders.isEmpty {
+                                Text("Create a folder inside a collection first.")
+                            }
+                            ForEach(folders, id: \.album.id) { entry in
+                                Button(qualifiedName(entry.album)) {
+                                    requestTransfer(urls: Array(selectedURLs), sourceID: library.selectedAlbumID,
+                                                    targetID: entry.album.id, moving: true)
+                                }
+                            }
+                        }
+                        .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                        .disabled(collectionRows.allSatisfy { $0.depth == 0 })
+
                         Menu("Add to Collection") {
-                            ForEach(collections) { album in
-                                Button(album.name) {
-                                    library.addToBin(library.photos.filter { selectedURLs.contains($0.file.url) }, binID: album.id)
+                            ForEach(collectionRows, id: \.album.id) { entry in
+                                Button(qualifiedName(entry.album)) {
+                                    requestTransfer(urls: Array(selectedURLs), sourceID: library.selectedAlbumID,
+                                                    targetID: entry.album.id, moving: false)
                                 }
                             }
                             Divider()
-                            Button("New Collection…") { newCollection() }
+                            Button("New Collection…") { collectionEditor = CollectionEditor() }
                         }
                         .buttonStyle(StudioActionButtonStyle(kind: .secondary))
                     }
@@ -387,12 +447,103 @@ struct LibraryWorkspaceView: View {
 
     // MARK: Actions
 
+    /// Filters, counts, and moves all act inside the selected collection.
+    private var scopedPhotos: [LibraryPhoto] {
+        if let albumID = library.selectedAlbumID {
+            let ids = library.collectionIDs(in: albumID)
+            return library.photos.filter { !$0.albumIDs.isDisjoint(with: ids) }
+        }
+        if let folderID = library.selectedFolderID {
+            return library.photos.filter { $0.folderID == folderID && $0.removedFromFolder != true }
+        }
+        return library.photos
+    }
+
     private func count(in folder: LibraryFolder) -> Int {
         library.photos.filter { $0.folderID == folder.id && $0.removedFromFolder != true }.count
     }
 
     private func count(in album: LibraryAlbum) -> Int {
-        library.photos.filter { $0.albumIDs.contains(album.id) }.count
+        let ids = library.collectionIDs(in: album.id)
+        return library.photos.filter { !$0.albumIDs.isDisjoint(with: ids) }.count
+    }
+
+    /// Collections at depth 0, each followed by the folders inside it.
+    private var collectionRows: [(album: LibraryAlbum, depth: Int)] {
+        let children = Dictionary(grouping: collections.filter { $0.parentID != nil }) { $0.parentID! }
+        let roots = collections.filter { $0.parentID == nil }
+        var rows: [(LibraryAlbum, Int)] = []
+        func walk(_ parent: UUID?, _ depth: Int) {
+            let level = parent.map { children[$0] ?? [] } ?? roots
+            for album in level.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+                rows.append((album, depth))
+                walk(album.id, depth + 1)
+            }
+        }
+        walk(nil, 0)
+        return rows
+    }
+
+    /// A search hit opens where the photograph lives, inside its folder and
+    /// collection, instead of leaving the user in a flat result list.
+    private func reveal(_ photo: LibraryPhoto) {
+        let homes = photo.albumIDs.compactMap { id in collections.first { $0.id == id } }
+        let target = homes.max { depth(of: $0) < depth(of: $1) }
+        searchText = ""
+        library.searchText = ""
+        library.filter = .all
+        library.selectedFolderID = target == nil ? photo.folderID : nil
+        library.selectedAlbumID = target?.id
+        _ = LibraryWorkflow.perform(.select(photo.file.url, .single), in: library)
+        gridFocused = true
+    }
+
+    private func depth(of album: LibraryAlbum) -> Int {
+        var depth = 0
+        var current = album
+        while let parentID = current.parentID,
+              let parent = library.albums.first(where: { $0.id == parentID }), depth < 16 {
+            depth += 1
+            current = parent
+        }
+        return depth
+    }
+
+    /// A move inside one collection happens at once; anything that crosses
+    /// collections is confirmed in words first.
+    private func requestTransfer(urls: [URL], sourceID: UUID?, targetID: UUID, moving: Bool) {
+        guard !urls.isEmpty,
+              let target = library.albums.first(where: { $0.id == targetID }) else { return }
+        let sourceRoot = sourceID.map { library.collectionRootID(of: $0) }
+            ?? library.photos.first { urls.contains($0.file.url) }?
+                .albumIDs.first.map { library.collectionRootID(of: $0) }
+        let targetRoot = library.collectionRootID(of: targetID)
+        if sourceRoot == nil || sourceRoot == targetRoot {
+            if moving {
+                library.move(Set(urls), from: sourceID, to: targetID)
+            } else {
+                library.addToBin(library.photos.filter { urls.contains($0.file.url) }, binID: targetID)
+            }
+            return
+        }
+        let sourceName = library.albums.first { $0.id == sourceRoot }?.name ?? "this collection"
+        let targetName = library.albums.first { $0.id == targetRoot }?.name ?? "another collection"
+        let count = urls.count
+        let photos = "\(count) photo\(count == 1 ? "" : "s")"
+        pendingTransfer = PendingTransfer(
+            urls: urls, sourceID: sourceID, targetID: targetID, moving: moving,
+            title: moving ? "Move to another collection?" : "Add to another collection?",
+            message: moving
+                ? "\(photos) will leave \(sourceName) and move into \(targetName) → \(target.name)."
+                : "\(photos) will also appear in \(targetName) → \(target.name). \(sourceName) keeps them."
+        )
+    }
+
+    private func qualifiedName(_ album: LibraryAlbum) -> String {
+        guard album.parentID != nil else { return album.name }
+        let root = library.collectionRootID(of: album.id)
+        let rootName = library.albums.first { $0.id == root }?.name ?? ""
+        return rootName.isEmpty ? album.name : "\(rootName) · \(album.name)"
     }
 
     private func importFolder() {
@@ -410,10 +561,7 @@ struct LibraryWorkspaceView: View {
     }
 
     private func newCollection() {
-        let name = "Collection \(library.albums.count + 1)"
-        library.createAlbum(named: name)
-        guard let album = library.albums.last, !selectedURLs.isEmpty else { return }
-        library.addToBin(library.photos.filter { selectedURLs.contains($0.file.url) }, binID: album.id)
+        collectionEditor = CollectionEditor()
     }
 }
 
@@ -436,6 +584,69 @@ enum LibrarySelectionMode: Equatable {
 
     enum Intent {
         case select(URL, LibrarySelectionMode)
+    }
+}
+
+private struct PendingTransfer: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+    let sourceID: UUID?
+    let targetID: UUID
+    let moving: Bool
+    let title: String
+    let message: String
+}
+
+private struct CollectionEditor: Identifiable {
+    let id = UUID()
+    var target: LibraryAlbum?
+    var parentID: UUID?
+    var name = ""
+}
+
+private struct CollectionEditorSheet: View {
+    let editor: CollectionEditor
+    let commit: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(editor: CollectionEditor, commit: @escaping (String) -> Void) {
+        self.editor = editor
+        self.commit = commit
+        _name = State(initialValue: editor.name)
+    }
+
+    private var title: String {
+        if editor.target != nil { return "Rename" }
+        return editor.parentID == nil ? "New Collection" : "New Folder"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(Theme.text(15, weight: 600))
+            TextField(editor.parentID == nil ? "Collection name" : "Folder name", text: $name)
+                .textFieldStyle(.roundedBorder).frame(width: 300)
+            Text(editor.parentID == nil
+                ? "A collection holds related folders. Nothing on disk moves."
+                : "This folder sits inside its collection, for example Events or Portraits.")
+                .font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true).frame(width: 300, alignment: .leading)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(editor.target != nil ? "Rename" : "Create") {
+                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    commit(trimmed)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .background(Theme.panel)
+        .preferredColorScheme(.dark)
     }
 }
 
