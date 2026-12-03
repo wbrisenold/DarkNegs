@@ -513,8 +513,8 @@ struct PhotoRail: View {
         let selected = model.selection.selected
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Button { model.showLibrary() } label: {
-                    Label(model.photoLibrary.scopeTitle, systemImage: "square.grid.2x2")
+                Button { model.openLibraryScope() } label: {
+                    Label(model.railScopeTitle, systemImage: "square.grid.2x2")
                 }
                 .buttonStyle(OutlinedButtonStyle())
                 .help("Show this album or folder in the Library (G)")

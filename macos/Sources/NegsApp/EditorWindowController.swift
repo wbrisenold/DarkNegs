@@ -537,6 +537,9 @@ final class EdgeSplitView: NSSplitView {
                 model.editLibrarySelection(targets); return
             }
             guard model.source != nil else { return }
+            // Develop opens on the Library's album or folder, even with no
+            // photograph selected there.
+            model.followLibraryScope()
             model.workspace = .editor
         }
         if model.mode == .grid {

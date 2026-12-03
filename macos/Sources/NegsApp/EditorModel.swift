@@ -697,6 +697,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private(set) var selection = LibrarySelection()
     /// Temporary set carried from the Library cull view into its edit grid.
     private var libraryCullScope: Set<URL>?
+    /// The strip shows the Library's album or folder as it stands now, so
+    /// photographs added to that album appear without reopening one.
+    private var followsLibraryScope = false
     /// The width of the grid's photographs, in points.
     var gridCellSize = UserDefaults.standard.object(forKey: "gridThumbnailSize") as? Double ?? SheetLayout.defaultSize {
         didSet {
@@ -2471,6 +2474,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         explicitOpenRequested = true
         libraryCullScope = nil
+        followsLibraryScope = false
         mode = .photo
         // During launch it undoes a restore at launch; later it supersedes it.
         if launching {
@@ -3684,6 +3688,18 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// The photographs the strip and grid show: those the filter lets
     /// through, the current one, and those just rated.
     var shownPhotos: [PhotoFile] {
+        if stripFollowsLibraryLive {
+            // The scope is already the album or folder: do not narrow it again
+            // with the review filter, and read it live rather than keeping the
+            // set the album held when its first photograph was opened.
+            let scoped = photoLibrary.scopePhotos.map(\.file)
+            if sourceItem == nil || scoped.contains(where: { $0.url == sourceItem }) {
+                // The grid keeps its own review filter; the rail shows the
+                // album whole.
+                guard mode == .grid, library.filter.active else { return scoped }
+                return scoped.filter { library.filter.includes(library.summary(for: $0.url)) }
+            }
+        }
         if let libraryCullScope {
             // The scope is already the album or folder: do not narrow it again
             // with the review filter, or only the opened frame survives.
@@ -3702,8 +3718,50 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let targets = urls.filter { seen.insert($0).inserted }
         guard let first = targets.first, !targets.isEmpty else { return }
         open(first)
-        libraryCullScope = Set(targets)
+        // The Library's album or folder comes along whole, not just the
+        // clicked photographs; they are selected inside it.
+        if !followLibraryScope() {
+            followsLibraryScope = false
+            libraryCullScope = Set(targets)
+        }
         selection.select(targets)
+    }
+
+    /// The strip is reading the Library's album or folder now, rather than
+    /// the folder the photographs were opened from.
+    private var stripFollowsLibraryLive: Bool {
+        guard followsLibraryScope else { return false }
+        guard let sourceItem else { return true }
+        return photoLibrary.scopePhotos.contains { $0.file.url == sourceItem }
+    }
+
+    /// Whether the strip's scope is the Library's at all, as a cull selection
+    /// still is.
+    private var stripUsesLibraryScope: Bool {
+        stripFollowsLibraryLive || libraryCullScope != nil
+    }
+
+    /// What the rail header names: the Library's album or folder when the
+    /// strip reads it, else the folder the photographs were opened from.
+    var railScopeTitle: String {
+        if stripUsesLibraryScope {
+            return photoLibrary.scopeTitle
+        }
+        if let name = library.directory?.lastPathComponent, !name.isEmpty {
+            return name
+        }
+        return photoLibrary.scopeTitle
+    }
+
+    /// Points the strip at the Library's album or folder when the open
+    /// photograph is part of it; returns whether it did.
+    @discardableResult
+    func followLibraryScope() -> Bool {
+        guard let sourceItem,
+              photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) else { return false }
+        followsLibraryScope = true
+        libraryCullScope = nil
+        return true
     }
 
     /// The Library reads and writes the same `.negs` sidecars as Edit.
@@ -3713,11 +3771,45 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     func openLibraryPhoto(_ url: URL) {
         // Develop inherits the album or folder the photograph was opened from,
-        // ignoring the review filter so the whole album stays browsable.
-        let scope = Set(photoLibrary.scopePhotos.map(\.file.url))
+        // ignoring the review filter so the whole album stays browsable. It
+        // follows that album rather than a copy of it taken now.
         open(url)
-        libraryCullScope = scope.isEmpty ? nil : scope
+        followsLibraryScope = true
+        libraryCullScope = nil
         selection.select(url)
+    }
+
+    /// The Develop rail's header: the Library, showing the album or folder the
+    /// strip is scoped to.
+    func openLibraryScope() {
+        guard !cropping else { return }
+        guard stripUsesLibraryScope else {
+            // The strip shows the folder the photographs were opened from.
+            let directory = library.directory
+            showLibrary()
+            guard let directory,
+                  let folder = photoLibrary.folders.first(where: {
+                      URL(fileURLWithPath: $0.path).standardizedFileURL == directory.standardizedFileURL
+                  }) else { return }
+            photoLibrary.selectedFolderID = folder.id
+            photoLibrary.selectedAlbumID = nil
+            photoLibrary.selectedSmartCollectionID = nil
+            return
+        }
+        let albumID = photoLibrary.selectedAlbumID
+        let folderID = photoLibrary.selectedFolderID
+        followLibraryScope()
+        showLibrary()
+        // The Library may have dropped a scope that no longer resolves while
+        // it switched; the album or folder the header named still opens.
+        if let albumID, photoLibrary.albums.contains(where: { $0.id == albumID }) {
+            photoLibrary.selectedAlbumID = albumID
+            photoLibrary.selectedFolderID = nil
+        } else if let folderID, photoLibrary.folders.contains(where: { $0.id == folderID }) {
+            photoLibrary.selectedFolderID = folderID
+            photoLibrary.selectedAlbumID = nil
+        }
+        photoLibrary.selectedSmartCollectionID = nil
     }
 
     func chooseLibraryFilter(_ filter: LibraryFilter) {
@@ -3854,7 +3946,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if let sourceItem, selection.current == nil {
             selection.select(sourceItem)
         }
-        if let sourceItem, libraryCullScope == nil, photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) {
+        if let sourceItem, libraryCullScope == nil, !followsLibraryScope,
+           photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) {
             libraryCullScope = Set(photoLibrary.scopePhotos.map(\.file.url))
         }
     }
