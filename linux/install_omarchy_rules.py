@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Install only Negs's opacity exception into the user's existing Hyprland config."""
-from pathlib import Path
+
 import os
 import shutil
 import time
+from pathlib import Path
 
 source = Path(__file__).resolve().parent / "omarchy/negs-window-rules.lua"
 config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "hypr"
@@ -16,6 +17,7 @@ text = main.read_text()
 rules = source.read_text()
 stamp = str(time.time_ns())
 
+
 def write_with_backup(path, data):
     if path.exists() and path.read_text() == data:
         return
@@ -27,8 +29,12 @@ def write_with_backup(path, data):
         shutil.copymode(path, temporary)
     temporary.replace(path)
 
+
 write_with_backup(target, rules)
 if include not in text.splitlines():
-    write_with_backup(main, text.rstrip() + "\n\n-- Keep Negs photographs fully opaque.\n" + include + "\n")
+    write_with_backup(
+        main,
+        text.rstrip() + "\n\n-- Keep Negs photographs fully opaque.\n" + include + "\n",
+    )
 print(f"Installed {target}")
 print("Reload Hyprland and check configerrors before using the application.")

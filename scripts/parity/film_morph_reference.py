@@ -14,8 +14,8 @@ Usage: python film_morph_reference.py <experimental-checkout> < request.json
 """
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def main():
@@ -25,7 +25,10 @@ def main():
     import numpy as np
     import spektrafilm
     from spektrafilm.data.profiles_loader import DensityCurvesModel
-    from spektrafilm.utils.morph_curves import FilmChemistryParams, apply_print_curves_morph_with_layers
+    from spektrafilm.utils.morph_curves import (
+        FilmChemistryParams,
+        apply_print_curves_morph_with_layers,
+    )
 
     if not Path(spektrafilm.__file__).resolve().is_relative_to(source):
         raise RuntimeError(f"wrong reference imported: {spektrafilm.__file__}")
@@ -46,7 +49,10 @@ def main():
         FilmChemistryParams(**request["morph"]),
         profile_type=request["profile_type"],
     )
-    json.dump({"curves": np.asarray(total).tolist(), "import": spektrafilm.__file__}, sys.stdout)
+    json.dump(
+        {"curves": np.asarray(total).tolist(), "import": spektrafilm.__file__},
+        sys.stdout,
+    )
 
 
 if __name__ == "__main__":

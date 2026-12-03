@@ -8,6 +8,7 @@ Builds the parameters from the GUI's default state for the stock pair
 the full-resolution simulation in float64 like the GUI's Scan, and saves a
 16-bit sRGB TIFF. The input is linear ProPhoto RGB (prepare_inputs.py).
 """
+
 import sys
 import time
 
@@ -21,14 +22,23 @@ from spektrafilm_gui.state import build_default_gui_state  # noqa: E402
 
 start = time.monotonic()
 image = np.double(load_image_oiio(input_path)[..., :3])
-params = build_params_from_state(build_default_gui_state(film_stock=film, print_paper=paper))
+params = build_params_from_state(
+    build_default_gui_state(film_stock=film, print_paper=paper)
+)
 params.settings.preview_mode = False
-params.io.input_color_space = 'ProPhoto RGB'
+params.io.input_color_space = "ProPhoto RGB"
 params.io.input_cctf_decoding = False
 loaded = time.monotonic()
 result = simulate(image, params, print_timings=True)
 simulated = time.monotonic()
-save_image_oiio(output_path, result[..., :3], bit_depth=16,
-                color_space=params.io.output_color_space, cctf_encoding=params.io.output_cctf_encoding)
+save_image_oiio(
+    output_path,
+    result[..., :3],
+    bit_depth=16,
+    color_space=params.io.output_color_space,
+    cctf_encoding=params.io.output_cctf_encoding,
+)
 saved = time.monotonic()
-print(f'load {loaded - start:.2f} s, simulate {simulated - loaded:.2f} s, save {saved - simulated:.2f} s')
+print(
+    f"load {loaded - start:.2f} s, simulate {simulated - loaded:.2f} s, save {saved - simulated:.2f} s"
+)

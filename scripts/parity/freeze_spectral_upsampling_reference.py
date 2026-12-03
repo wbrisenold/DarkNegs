@@ -12,6 +12,7 @@ Usage:
   spektrafilm-env/bin/python -I scripts/parity/freeze_spectral_upsampling_reference.py \
       --experimental <28bf883 git-archive tree> --output <fixture.json>
 """
+
 import argparse
 import json
 import os
@@ -24,7 +25,11 @@ parser.add_argument("--output", required=True, type=Path)
 args = parser.parse_args()
 
 EXP = args.experimental.resolve()
-for var, folder in [("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "mpl"), ("XDG_CACHE_HOME", "cache")]:
+for var, folder in [
+    ("NUMBA_CACHE_DIR", "numba"),
+    ("MPLCONFIGDIR", "mpl"),
+    ("XDG_CACHE_HOME", "cache"),
+]:
     os.environ.setdefault(var, f"/tmp/spektrafilm-exp-data-{folder}")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(EXP / "src"))
@@ -42,23 +47,31 @@ STRIDE = 13  # sampled cells: every 13th row/column of the 192 x 192 table
 
 
 def load_profile(stock):
-    return profile_from_dict(json.loads((NEGS_DATA / f"profiles/{stock}.json").read_text()))
+    return profile_from_dict(
+        json.loads((NEGS_DATA / f"profiles/{stock}.json").read_text())
+    )
 
 
 def tc_lut(film, method):
-    sensitivity = np.nan_to_num(10 ** film.data.log_sensitivity)
+    sensitivity = np.nan_to_num(10**film.data.log_sensitivity)
     if method == "hanatos2025":
         adaptation = film.hanatos2025_adaptation()
         adaptation.apply_window = True
         adaptation.apply_surface = False
         return su.compute_tc_lut(method, sensitivity, hanatos2025_adaptation=adaptation)
-    return su.compute_tc_lut(method, sensitivity, reference_illuminant=film.info.reference_illuminant)
+    return su.compute_tc_lut(
+        method, sensitivity, reference_illuminant=film.info.reference_illuminant
+    )
 
 
 def neutral_tc(method, film):
     if method == "hanatos2025":
         return su._tri2quad(su._illuminant_to_xy(film.info.reference_illuminant))
-    return su._tri2quad(su._illuminant_to_xy(su.lut_descriptor(method)["reflectance"]["scene_illuminant"]))
+    return su._tri2quad(
+        su._illuminant_to_xy(
+            su.lut_descriptor(method)["reflectance"]["scene_illuminant"]
+        )
+    )
 
 
 luts = []
@@ -71,14 +84,16 @@ for stock in ["kodak_portra_400", "fujifilm_provia_100f", "kodak_doublex"]:
         idx = list(range(0, size, STRIDE)) + [size - 1]
         tc = np.asarray(neutral_tc(method, film)).reshape(1, 1, 2)
         neutral = su.apply_lut_cubic_2d(lut, tc)[0, 0]
-        luts.append({
-            "stock": stock,
-            "method": method,
-            "size": size,
-            "indices": idx,
-            "cells": [[lut[i, j].tolist() for j in idx] for i in idx],
-            "neutral_raw": neutral.tolist(),
-        })
+        luts.append(
+            {
+                "stock": stock,
+                "method": method,
+                "size": size,
+                "indices": idx,
+                "cells": [[lut[i, j].tolist() for j in idx] for i in idx],
+                "neutral_raw": neutral.tolist(),
+            }
+        )
 
 filters = []
 for film, paper in [
@@ -96,18 +111,29 @@ for film, paper in [
     params.print = load_profile(paper)
     params.settings.neutral_print_filters_from_database = True
     params = apply_database_neutral_print_filters(params)
-    filters.append({
-        "film": film,
-        "paper": paper,
-        "illuminant": params.enlarger.illuminant,
-        "cmy": [params.enlarger.c_filter_neutral, params.enlarger.m_filter_neutral,
-                params.enlarger.y_filter_neutral],
-    })
+    filters.append(
+        {
+            "film": film,
+            "paper": paper,
+            "illuminant": params.enlarger.illuminant,
+            "cmy": [
+                params.enlarger.c_filter_neutral,
+                params.enlarger.m_filter_neutral,
+                params.enlarger.y_filter_neutral,
+            ],
+        }
+    )
 
-args.output.write_text(json.dumps({
-    "source": "spektrafilm experimental 28bf883 "
-              "(scripts/parity/freeze_spectral_upsampling_reference.py)",
-    "tc_luts": luts,
-    "neutral_print_filters": filters,
-}, separators=(",", ":")) + "\n")
+args.output.write_text(
+    json.dumps(
+        {
+            "source": "spektrafilm experimental 28bf883 "
+            "(scripts/parity/freeze_spectral_upsampling_reference.py)",
+            "tc_luts": luts,
+            "neutral_print_filters": filters,
+        },
+        separators=(",", ":"),
+    )
+    + "\n"
+)
 print(f"wrote {args.output} ({args.output.stat().st_size} bytes)")

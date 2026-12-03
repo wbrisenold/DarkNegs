@@ -10,7 +10,9 @@ from pathlib import Path
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "photo", type=Path, help="known-good JPEG, TIFF, or RAW used as each catalog entry"
+        "photo",
+        type=Path,
+        help="known-good JPEG, TIFF, or RAW used as each catalog entry",
     )
     parser.add_argument(
         "--output",

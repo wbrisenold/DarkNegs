@@ -1,12 +1,16 @@
 import base64
-from pathlib import Path
 import plistlib
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 from macos_release import metadata, write_plist
-from prepare_macos_update import check_archive_configuration, check_previous_feed, SPARKLE
+from prepare_macos_update import (
+    SPARKLE,
+    check_archive_configuration,
+    check_previous_feed,
+)
 
 
 class ReleaseTests(unittest.TestCase):
@@ -17,12 +21,22 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             metadata(env={"RELEASE_TAG": f"v{version}"})
         with self.assertRaises(ValueError):
-            metadata(env={"UPDATE_FEED_URL": "http://example.com/appcast.xml", "SPARKLE_PUBLIC_KEY": "bad"})
+            metadata(
+                env={
+                    "UPDATE_FEED_URL": "http://example.com/appcast.xml",
+                    "SPARKLE_PUBLIC_KEY": "bad",
+                }
+            )
 
     def test_packaged_version_and_update_policy(self):
         key = base64.b64encode(bytes(range(32))).decode()
-        meta = metadata(env={"RELEASE_REPOSITORY": "owner/negs", "SPARKLE_PUBLIC_KEY": key,
-                             "RELEASE_TAG": f"v{metadata(env={})['version']}"})
+        meta = metadata(
+            env={
+                "RELEASE_REPOSITORY": "owner/negs",
+                "SPARKLE_PUBLIC_KEY": key,
+                "RELEASE_TAG": f"v{metadata(env={})['version']}",
+            }
+        )
         self.assertEqual(meta["feed"], "https://owner.github.io/negs/appcast.xml")
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "Info.plist"
@@ -44,7 +58,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_archive_must_contain_the_configured_key_and_version(self):
         key = base64.b64encode(bytes(range(32))).decode()
-        meta = metadata(env={"RELEASE_REPOSITORY": "owner/negs", "SPARKLE_PUBLIC_KEY": key})
+        meta = metadata(
+            env={"RELEASE_REPOSITORY": "owner/negs", "SPARKLE_PUBLIC_KEY": key}
+        )
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "Info.plist"
             archive = Path(temp) / "app.zip"
@@ -52,7 +68,11 @@ class ReleaseTests(unittest.TestCase):
             with zipfile.ZipFile(archive, "w") as zipped:
                 zipped.write(file, "Negs.app/Contents/Info.plist")
             check_archive_configuration(archive, meta)
-            for field, value in [("public_key", base64.b64encode(bytes(32)).decode()), ("build", "999"), ("feed", "https://wrong.example/feed.xml")]:
+            for field, value in [
+                ("public_key", base64.b64encode(bytes(32)).decode()),
+                ("build", "999"),
+                ("feed", "https://wrong.example/feed.xml"),
+            ]:
                 with self.assertRaises(ValueError):
                     check_archive_configuration(archive, dict(meta, **{field: value}))
 

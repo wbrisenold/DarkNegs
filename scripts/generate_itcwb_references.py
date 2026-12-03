@@ -29,13 +29,22 @@ def main() -> None:
     end = source.index("};", start)
     names_text = re.sub(r"/\*.*?\*/|//[^\n]*", "", source[start + 1 : end], flags=re.S)
     array_names = set(re.findall(r"ColorTemp::\s*(\w+)\[97\]", source))
-    ordered_names = [name for name in re.findall(r"\b[A-Za-z_]\w*\b", names_text) if name in array_names]
+    ordered_names = [
+        name
+        for name in re.findall(r"\b[A-Za-z_]\w*\b", names_text)
+        if name in array_names
+    ]
 
     arrays = {}
-    pattern = re.compile(r"const double\s+ColorTemp::\s*(\w+)\[97\]\s*=\s*\{(.*?)\};", re.S)
+    pattern = re.compile(
+        r"const double\s+ColorTemp::\s*(\w+)\[97\]\s*=\s*\{(.*?)\};", re.S
+    )
     for name, body in pattern.findall(source):
         body = re.sub(r"/\*.*?\*/|//[^\n]*", "", body, flags=re.S)
-        values = [float(item) for item in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", body)]
+        values = [
+            float(item)
+            for item in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", body)
+        ]
         if len(values) <= 97:
             arrays[name] = values + [0.0] * (97 - len(values))
     if any(name not in arrays for name in ordered_names):
@@ -43,7 +52,9 @@ def main() -> None:
         raise SystemExit(f"Missing spectral samples for: {missing}")
     spectra = [arrays[name] for name in ordered_names]
     if len(spectra) != 429:
-        raise SystemExit(f"Expected RawTherapee's 429 reference colors, found {len(spectra)}")
+        raise SystemExit(
+            f"Expected RawTherapee's 429 reference colors, found {len(spectra)}"
+        )
 
     observer = colour.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"]
     d65 = colour.SDS_ILLUMINANTS["D65"]
@@ -52,12 +63,16 @@ def main() -> None:
     illuminant = [float(d65[wavelength]) for wavelength in wavelengths]
     denominator = sum(illuminant[i] * cmf[i][1] for i in range(97))
 
-    output = Path(__file__).resolve().parents[1] / "crates/spektrafilm-io/src/itcwb_reference_xy.bin"
+    output = (
+        Path(__file__).resolve().parents[1]
+        / "crates/spektrafilm-io/src/itcwb_reference_xy.bin"
+    )
     with output.open("wb") as handle:
         handle.write(struct.pack("<I", len(spectra)))
         for reflectance in spectra:
             xyz = [
-                sum(illuminant[i] * reflectance[i] * cmf[i][channel] for i in range(97)) / denominator
+                sum(illuminant[i] * reflectance[i] * cmf[i][channel] for i in range(97))
+                / denominator
                 for channel in range(3)
             ]
             total = sum(xyz)

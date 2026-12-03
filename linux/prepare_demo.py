@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Make display-only UI fixtures from the transferred validation photos, under target/."""
-from pathlib import Path
+
 import subprocess
+from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 out = root / "target/linux-validation/ui-demo"
@@ -17,8 +18,21 @@ while (i := raw.find(b"\xff\xd8\xff", start)) >= 0:
 for source in sorted((root / "target/golden/inputs").glob("photo_*.tif")):
     if "4990" in source.stem:
         continue
-    subprocess.run([
-        "magick", str(source), "-set", "colorspace", "RGB", "-colorspace", "sRGB",
-        "-resize", "2000x2000>", "-quality", "90", str(out / (source.stem.removeprefix("photo_") + ".jpg"))
-    ], check=True)
+    subprocess.run(
+        [
+            "magick",
+            str(source),
+            "-set",
+            "colorspace",
+            "RGB",
+            "-colorspace",
+            "sRGB",
+            "-resize",
+            "2000x2000>",
+            "-quality",
+            "90",
+            str(out / (source.stem.removeprefix("photo_") + ".jpg")),
+        ],
+        check=True,
+    )
 print(out)

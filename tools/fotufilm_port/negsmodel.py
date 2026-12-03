@@ -1,6 +1,9 @@
 """Minimal Python view of the Negs/spektrafilm quantities the converter needs."""
-import json, math
+
+import json
+import math
 from pathlib import Path
+
 import numpy as np
 
 NEGS_DATA = Path("/home/noah/Work/Negs-fotufilm/data")
@@ -22,13 +25,22 @@ def sample_bilinear(lut, tx, ty):
     i0, j0 = int(math.floor(fx)), int(math.floor(fy))
     i1, j1 = min(i0 + 1, s), min(j0 + 1, s)
     a, b = fx - i0, fy - j0
-    return ((1 - a) * (1 - b) * lut[i0, j0] + a * (1 - b) * lut[i1, j0]
-            + (1 - a) * b * lut[i0, j1] + a * b * lut[i1, j1])
+    return (
+        (1 - a) * (1 - b) * lut[i0, j0]
+        + a * (1 - b) * lut[i1, j0]
+        + (1 - a) * b * lut[i0, j1]
+        + a * b * lut[i1, j1]
+    )
 
 
 def negs_sensitivity(profile):
-    ls = np.array([[np.nan if v is None else v for v in r] for r in profile["data"]["log_sensitivity"]])
-    return np.nan_to_num(10.0 ** ls)
+    ls = np.array(
+        [
+            [np.nan if v is None else v for v in r]
+            for r in profile["data"]["log_sensitivity"]
+        ]
+    )
+    return np.nan_to_num(10.0**ls)
 
 
 def load_negs(stock):

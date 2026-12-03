@@ -1,17 +1,28 @@
 """Checks that the parity gate detects drift and invalid output, and that
 parameters reach both upstream APIs under the right names."""
 
-from dataclasses import dataclass, field
-from pathlib import Path
 import sys
 import unittest
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_parity import (  # noqa: E402
-    CASES, EXPERIMENTAL, MAIN, apply_params, expand_bw_stage, make_fixtures, metrics,
-    parse_args, python_overrides, reference_api, shared_params, summarize, summary_markdown,
+    CASES,
+    EXPERIMENTAL,
+    MAIN,
+    apply_params,
+    expand_bw_stage,
+    make_fixtures,
+    metrics,
+    parse_args,
+    python_overrides,
+    reference_api,
+    shared_params,
+    summarize,
+    summary_markdown,
 )
 
 
@@ -24,7 +35,9 @@ class ComparisonTests(unittest.TestCase):
         actual[0, 0, 2] += 0.01
         self.assertFalse(metrics(actual, expanded, 1e-6, np)["passed"])
         with self.assertRaises(ValueError):
-            metrics(actual, expand_bw_stage(expected, actual.shape, False, np), 1e-6, np)
+            metrics(
+                actual, expand_bw_stage(expected, actual.shape, False, np), 1e-6, np
+            )
 
     def test_tolerance_is_distinct_from_byte_equality(self):
         expected = np.array([0.25], dtype=np.float64)
@@ -47,7 +60,10 @@ class ComparisonTests(unittest.TestCase):
         for value in [np.inf, -np.inf]:
             with self.assertRaises(ValueError):
                 metrics(np.array([value]), np.array([value]), 1e-6, np)
-        for actual, expected in [([np.nan, 0.0], [0.0, 0.0]), ([0.0, 0.0], [np.nan, 0.0])]:
+        for actual, expected in [
+            ([np.nan, 0.0], [0.0, 0.0]),
+            ([0.0, 0.0], [np.nan, 0.0]),
+        ]:
             with self.assertRaises(ValueError):
                 metrics(np.array(actual), np.array(expected), 1e-6, np)
         with self.assertRaises(ValueError):
@@ -59,7 +75,9 @@ class ComparisonTests(unittest.TestCase):
         result = metrics(np.array([np.nan, 0.5, 0.25 + 1e-7]), expected, 1e-6, np)
         self.assertTrue(result["passed"])
         self.assertEqual(result["nan_count"], 1)
-        self.assertFalse(metrics(np.array([np.nan, 0.5, 0.26]), expected, 1e-6, np)["passed"])
+        self.assertFalse(
+            metrics(np.array([np.nan, 0.5, 0.26]), expected, 1e-6, np)["passed"]
+        )
 
 
 # Minimal stand-ins for the two upstream schemas.
@@ -122,28 +140,48 @@ class ParameterMappingTests(unittest.TestCase):
 
     def test_experimental_names(self):
         shared = {
-            "film_render": {"development_time": 4.0, "density_curves_morph": {"active": True, "gamma_factor": 1.4}},
+            "film_render": {
+                "development_time": 4.0,
+                "density_curves_morph": {"active": True, "gamma_factor": 1.4},
+            },
             "print_render": {"development_time": 2.0},
-            "io": {"scan_film": True, "input_gamut_compress": {"algorithm": "off", "center": "D65"}},
+            "io": {
+                "scan_film": True,
+                "input_gamut_compress": {"algorithm": "off", "center": "D65"},
+            },
         }
         python = python_overrides(shared, EXPERIMENTAL)
         self.assertEqual(python["workflow"], {"route": "input > film > scan"})
-        self.assertEqual(python["film_render"],
-                         {"chemistry": {"development_time": 4.0, "active": True, "gamma_factor": 1.4}})
-        self.assertEqual(python["print_render"], {"chemistry": {"development_time": 2.0}})
+        self.assertEqual(
+            python["film_render"],
+            {
+                "chemistry": {
+                    "development_time": 4.0,
+                    "active": True,
+                    "gamma_factor": 1.4,
+                }
+            },
+        )
+        self.assertEqual(
+            python["print_render"], {"chemistry": {"development_time": 2.0}}
+        )
         self.assertEqual(python["io"], {"input_gamut_compress": {"active": False}})
         # The Rust JSON keeps its own names.
         self.assertEqual(shared["io"]["scan_film"], True)
         self.assertIn("density_curves_morph", shared["film_render"])
 
     def test_main_names(self):
-        shared = {"film_render": {"density_curves_morph": {"active": True}},
-                  "print_render": {"density_curves_morph": {"active": True}},
-                  "io": {"scan_film": False}}
+        shared = {
+            "film_render": {"density_curves_morph": {"active": True}},
+            "print_render": {"density_curves_morph": {"active": True}},
+            "io": {"scan_film": False},
+        }
         python = python_overrides(shared, MAIN)
         # Main has no film morph parameter (the caller bakes the curves).
         self.assertEqual(python["film_render"], {})
-        self.assertEqual(python["print_render"], {"density_curves_morph": {"active": True}})
+        self.assertEqual(
+            python["print_render"], {"density_curves_morph": {"active": True}}
+        )
         self.assertEqual(python["io"], {"scan_film": False})
         with self.assertRaises(ValueError):
             python_overrides({"film_render": {"development_time": 4.0}}, MAIN)
@@ -151,11 +189,17 @@ class ParameterMappingTests(unittest.TestCase):
     def test_frozen_groups_are_replaced(self):
         params = ExperimentalParams()
         original = params.film_render.chemistry
-        result = apply_params(params, {
-            "film_render": {"chemistry": {"development_time": 4.0}, "grain": {"active": False}},
-            "io": {"input_gamut_compress": {"active": False}},
-            "workflow": {"route": "input > film > scan"},
-        })
+        result = apply_params(
+            params,
+            {
+                "film_render": {
+                    "chemistry": {"development_time": 4.0},
+                    "grain": {"active": False},
+                },
+                "io": {"input_gamut_compress": {"active": False}},
+                "workflow": {"route": "input > film > scan"},
+            },
+        )
         self.assertIs(result, params)
         self.assertEqual(params.film_render.chemistry, Chemistry(development_time=4.0))
         self.assertIsNot(params.film_render.chemistry, original)
@@ -164,8 +208,10 @@ class ParameterMappingTests(unittest.TestCase):
         self.assertEqual(params.workflow.route, "input > film > scan")
 
     def test_unknown_names_are_errors(self):
-        for overrides in [{"film_render": {"density_curve_gamma": 1.0}},
-                          {"film_render": {"chemistry": {"gamma": 1.0}}}]:
+        for overrides in [
+            {"film_render": {"density_curve_gamma": 1.0}},
+            {"film_render": {"chemistry": {"gamma": 1.0}}},
+        ]:
             with self.assertRaises(AttributeError):
                 apply_params(ExperimentalParams(), overrides)
 
@@ -177,34 +223,88 @@ class OptionTests(unittest.TestCase):
         self.assertFalse(params["film_render"]["halation"]["active"])
         self.assertFalse(params["film_render"]["dir_couplers"]["active"])
         self.assertEqual(params["scanner"]["unsharp_mask"], [0.0, 0.0])
-        params = shared_params(False, dir_couplers=True, halation=True, auto_exposure=True,
-                               scanner_usm=True, lens_blur=[2.0, 1.0, 0.5])
+        params = shared_params(
+            False,
+            dir_couplers=True,
+            halation=True,
+            auto_exposure=True,
+            scanner_usm=True,
+            lens_blur=[2.0, 1.0, 0.5],
+        )
         self.assertTrue(params["camera"]["auto_exposure"])
         self.assertTrue(params["film_render"]["halation"]["active"])
         self.assertTrue(params["film_render"]["dir_couplers"]["active"])
         self.assertEqual(params["scanner"]["unsharp_mask"], [0.7, 0.7])
-        self.assertEqual((params["camera"]["lens_blur_um"], params["enlarger"]["lens_blur"],
-                          params["scanner"]["lens_blur"]), (2.0, 1.0, 0.5))
+        self.assertEqual(
+            (
+                params["camera"]["lens_blur_um"],
+                params["enlarger"]["lens_blur"],
+                params["scanner"]["lens_blur"],
+            ),
+            (2.0, 1.0, 0.5),
+        )
 
     def test_defaults_only_switch_off_grain_and_glare(self):
         params = shared_params(False, defaults=True)
         self.assertEqual(set(params), {"film_render", "print_render", "io", "settings"})
-        self.assertEqual(params["film_render"], {"grain": {"active": False}, "glare": {"active": False}})
+        self.assertEqual(
+            params["film_render"],
+            {"grain": {"active": False}, "glare": {"active": False}},
+        )
         self.assertEqual(params["print_render"], {"glare": {"active": False}})
 
     def test_named_cases(self):
-        _, args = parse_args(["--python-source", "x", "--output-dir", "y", "--case", "all"])
+        _, args = parse_args(
+            ["--python-source", "x", "--output-dir", "y", "--case", "all"]
+        )
         self.assertEqual([r[0] for r in args.routes], list(CASES))
         self.assertEqual(args.fixtures, ["midgray", "gradient4", "ramp16", "scene"])
-        _, args = parse_args(["--python-source", "x", "--output-dir", "y", "--case", "provia-scan",
-                              "--fixture", "scene", "--gamut-stress"])
-        self.assertEqual(args.routes, [("provia-scan", "fujifilm_provia_100f", "kodak_portra_endura", True)])
+        _, args = parse_args(
+            [
+                "--python-source",
+                "x",
+                "--output-dir",
+                "y",
+                "--case",
+                "provia-scan",
+                "--fixture",
+                "scene",
+                "--gamut-stress",
+            ]
+        )
+        self.assertEqual(
+            args.routes,
+            [("provia-scan", "fujifilm_provia_100f", "kodak_portra_endura", True)],
+        )
         self.assertEqual(args.fixtures, ["scene", "gamut-stress4"])
-        _, args = parse_args(["--python-source", "x", "--output-dir", "y", "--film", "kodak_trix", "--scan-film"])
-        self.assertEqual(args.routes, [("kodak_trix--scan", "kodak_trix", "kodak_portra_endura", True)])
+        _, args = parse_args(
+            [
+                "--python-source",
+                "x",
+                "--output-dir",
+                "y",
+                "--film",
+                "kodak_trix",
+                "--scan-film",
+            ]
+        )
+        self.assertEqual(
+            args.routes,
+            [("kodak_trix--scan", "kodak_trix", "kodak_portra_endura", True)],
+        )
         with self.assertRaises(SystemExit):
-            parse_args(["--python-source", "x", "--output-dir", "y", "--case", "portra-endura",
-                        "--film", "kodak_gold_200"])
+            parse_args(
+                [
+                    "--python-source",
+                    "x",
+                    "--output-dir",
+                    "y",
+                    "--case",
+                    "portra-endura",
+                    "--film",
+                    "kodak_gold_200",
+                ]
+            )
 
     def test_scene_fixture_has_structure_and_highlight(self):
         scene = make_fixtures(["scene"], np)["scene"]
@@ -221,21 +321,48 @@ class SummaryTests(unittest.TestCase):
     def test_first_failing_stage_follows_pipeline_order(self):
         def stage(max_abs):
             return {"max_abs": max_abs, "passed": max_abs <= 1e-6}
-        report = {"cases": [
-            {"route": "r", "lut": "off", "fixture": "a",
-             "stages": {"log_e_film": stage(0), "cmy_film": stage(0), "rgb_out": stage(1e-3)},
-             "quantized_linear_rgb": {"max_levels": 2}},
-            {"route": "r", "lut": "off", "fixture": "b",
-             "stages": {"log_e_film": stage(0), "cmy_film": stage(5e-6), "rgb_out": stage(1e-7)},
-             "quantized_linear_rgb": {"max_levels": 0}},
-            {"route": "r", "lut": "on", "fixture": "a", "stages": {}, "error": "RuntimeError: x"},
-        ]}
+
+        report = {
+            "cases": [
+                {
+                    "route": "r",
+                    "lut": "off",
+                    "fixture": "a",
+                    "stages": {
+                        "log_e_film": stage(0),
+                        "cmy_film": stage(0),
+                        "rgb_out": stage(1e-3),
+                    },
+                    "quantized_linear_rgb": {"max_levels": 2},
+                },
+                {
+                    "route": "r",
+                    "lut": "off",
+                    "fixture": "b",
+                    "stages": {
+                        "log_e_film": stage(0),
+                        "cmy_film": stage(5e-6),
+                        "rgb_out": stage(1e-7),
+                    },
+                    "quantized_linear_rgb": {"max_levels": 0},
+                },
+                {
+                    "route": "r",
+                    "lut": "on",
+                    "fixture": "a",
+                    "stages": {},
+                    "error": "RuntimeError: x",
+                },
+            ]
+        }
         summary = summarize(report)
         self.assertEqual(summary[0]["first_failing_stage"], "cmy_film")
         self.assertEqual(summary[0]["stages"]["rgb_out"], 1e-3)
         self.assertEqual(summary[0]["max_8bit"], 2)
         table = summary_markdown(summary)
-        self.assertIn("| r | off | cmy_film | 0.0e+00 | 5.0e-06 | — | 1.0e-03 | 2 |", table)
+        self.assertIn(
+            "| r | off | cmy_film | 0.0e+00 | 5.0e-06 | — | 1.0e-03 | 2 |", table
+        )
         self.assertIn("error: a: RuntimeError: x", table)
 
 

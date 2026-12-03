@@ -22,6 +22,7 @@ Usage: python -I build_positive.py --recipe recipe.json --stock <id> --packet <s
          --corpus <spectral datasets dir> [--negs-data data] [--residual upstream|relative]
          [--no-refine] --out <dir>
 """
+
 import argparse
 import copy
 import json
@@ -91,14 +92,31 @@ def metameric_check(dye_density, amounts, viewing):
     as at runtime (D3) and in balance_metameric_neutral."""
     spd = pl.illuminant_spd(viewing)
     D = dye_density[:, 3] + dye_density[:, 0:3] @ np.asarray(amounts, float)
-    XYZ = (np.nan_to_num(10 ** -D) * spd) @ pl.CMF / (spd @ pl.CMF[:, 1])
+    XYZ = (np.nan_to_num(10**-D) * spd) @ pl.CMF / (spd @ pl.CMF[:, 1])
     W = spd @ pl.CMF / (spd @ pl.CMF[:, 1])
-    return {"Y": float(XYZ[1]), "xy": (XYZ[:2] / XYZ.sum()).round(5).tolist(), "white_xy": (W[:2] / W.sum()).round(5).tolist()}
+    return {
+        "Y": float(XYZ[1]),
+        "xy": (XYZ[:2] / XYZ.sum()).round(5).tolist(),
+        "white_xy": (W[:2] / W.sum()).round(5).tolist(),
+    }
 
 
 def run_refine(args, film_json, out_json, evaluate_only=False):
-    cmd = [args.refine_python, "-I", str(TOOL / "refine_positive.py"), "--python-source", args.python_source,
-           "--film", str(film_json), "--trust", str(args.trust), "--residual", args.residual, "--out", str(out_json)]
+    cmd = [
+        args.refine_python,
+        "-I",
+        str(TOOL / "refine_positive.py"),
+        "--python-source",
+        args.python_source,
+        "--film",
+        str(film_json),
+        "--trust",
+        str(args.trust),
+        "--residual",
+        args.residual,
+        "--out",
+        str(out_json),
+    ]
     if evaluate_only:
         cmd.append("--evaluate-only")
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
@@ -109,15 +127,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--recipe", required=True)
     ap.add_argument("--stock", required=True)
-    ap.add_argument("--packet", required=True, help="folder holding <stock>/ and densitometer/")
+    ap.add_argument(
+        "--packet", required=True, help="folder holding <stock>/ and densitometer/"
+    )
     ap.add_argument("--stock-dir", help="raw CSVs, default <packet>/<stock>")
     ap.add_argument("--python-source", required=True)
     ap.add_argument("--refine-python", required=True)
     ap.add_argument("--corpus", required=True)
     ap.add_argument("--negs-data", default=str(TOOL.parents[1] / "data"))
-    ap.add_argument("--trust", type=float, help="override the recipe's data_trustability")
+    ap.add_argument(
+        "--trust", type=float, help="override the recipe's data_trustability"
+    )
     ap.add_argument("--residual", choices=("upstream", "relative"), default="upstream")
-    ap.add_argument("--no-refine", action="store_true", help="stop after stage 9 (calibration)")
+    ap.add_argument(
+        "--no-refine", action="store_true", help="stop after stage 9 (calibration)"
+    )
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     recipe = json.loads(Path(args.recipe).read_text())["stocks"][args.stock]
@@ -127,7 +151,10 @@ def main():
     args.trust = recipe["data_trustability"] if args.trust is None else args.trust
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    lut_path = Path(args.negs_data) / "luts/spectral_upsampling/hanatos2025_irradiance_xy_tc.npy"
+    lut_path = (
+        Path(args.negs_data)
+        / "luts/spectral_upsampling/hanatos2025_irradiance_xy_tc.npy"
+    )
     lut = np.load(lut_path).astype(np.float64)
     ill = recipe["reference_illuminant"]
     rep = {"stock": args.stock, "trust": args.trust, "residual": args.residual}
@@ -135,59 +162,119 @@ def main():
     raw = create_profile(stock_dir, recipe)
     raw_ls = np.copy(raw.data.log_sensitivity)
     au = process_positive_profile(raw)
-    np.savez(out / "steps1_7.npz", log_sensitivity=au.data.log_sensitivity, dye_density=au.data.dye_density,
-             density_curves=au.data.density_curves, log_exposure=au.data.log_exposure,
-             density_midscale_neutral=np.atleast_1d(au.info.density_midscale_neutral))
-    d_green = float(au.info.density_midscale_neutral)  # equal amounts after the metameric scaling
+    np.savez(
+        out / "steps1_7.npz",
+        log_sensitivity=au.data.log_sensitivity,
+        dye_density=au.data.dye_density,
+        density_curves=au.data.density_curves,
+        log_exposure=au.data.log_exposure,
+        density_midscale_neutral=np.atleast_1d(au.info.density_midscale_neutral),
+    )
+    d_green = float(
+        au.info.density_midscale_neutral
+    )  # equal amounts after the metameric scaling
     p8 = up.densitometer_normalization(pl.clone(au))
-    norm = np.diag(up.compute_densitometer_crosstalk_matrix(
-        up.load_densitometer_data(au.info.densitometer), au.data.dye_density[:, 0:3]))
+    norm = np.diag(
+        up.compute_densitometer_crosstalk_matrix(
+            up.load_densitometer_data(au.info.densitometer), au.data.dye_density[:, 0:3]
+        )
+    )
     d_mid = d_green * norm
-    params = up.fit_density_curves(p8.data.log_exposure, p8.data.density_curves, type="positive")
+    params = up.fit_density_curves(
+        p8.data.log_exposure, p8.data.density_curves, type="positive"
+    )
     model = pl.model_from_params(params)
     dc, _ = pl.eval_model(model, p8.data.log_exposure, positive=True)
     # check 4 against the data, not the earlier fit: the unmixed curves, moved by
     # balance_sensitivity's log E correction and scaled as the normalisation scales them
     shift = np.nanmedian(au.data.log_sensitivity - raw_ls, axis=0)
     unf = au.data.density_curves_unfitted
-    data = np.stack([np.interp(p8.data.log_exposure, p8.data.log_exposure + shift[i], unf[:, i],
-                               left=np.nan, right=np.nan) for i in range(3)], 1) * norm
+    data = (
+        np.stack(
+            [
+                np.interp(
+                    p8.data.log_exposure,
+                    p8.data.log_exposure + shift[i],
+                    unf[:, i],
+                    left=np.nan,
+                    right=np.nan,
+                )
+                for i in range(3)
+            ],
+            1,
+        )
+        * norm
+    )
     fit_res = float(np.nanmax(np.abs(dc - data)))
-    M = up.compute_densitometer_crosstalk_matrix(up.load_densitometer_data(au.info.densitometer),
-                                                 p8.data.dye_density[:, 0:3])
-    rep.update({"check4_curve_fit_max_D": fit_res, "check4_pass": fit_res <= 0.02,
-                "metameric_amounts_after_normalisation": d_mid.tolist(),
-                "densitometer_normalisation_coefficients": norm.tolist(),
-                "check_metameric_neutral": metameric_check(p8.data.dye_density, d_mid, recipe["viewing_illuminant"]),
-                "crosstalk_matrix": M.round(4).tolist(),
-                "density_max": np.nanmax(p8.data.density_curves, 0).round(4).tolist()})
+    M = up.compute_densitometer_crosstalk_matrix(
+        up.load_densitometer_data(au.info.densitometer), p8.data.dye_density[:, 0:3]
+    )
+    rep.update(
+        {
+            "check4_curve_fit_max_D": fit_res,
+            "check4_pass": fit_res <= 0.02,
+            "metameric_amounts_after_normalisation": d_mid.tolist(),
+            "densitometer_normalisation_coefficients": norm.tolist(),
+            "check_metameric_neutral": metameric_check(
+                p8.data.dye_density, d_mid, recipe["viewing_illuminant"]
+            ),
+            "crosstalk_matrix": M.round(4).tolist(),
+            "density_max": np.nanmax(p8.data.density_curves, 0).round(4).tolist(),
+        }
+    )
 
     ls, model, n9 = pl.normalise(p8.data.log_sensitivity, model, lut, ill)
     model, x_align = align_model(model, d_mid)
     raw = pl.raw_midgray(ls, lut, ill)
-    rep.update({"normalisation": n9, "align_log_exposure": x_align.tolist(), "check5_raw_midgray": raw.tolist(),
-                "check5_pass": bool(np.all(np.abs(raw - 1) <= 5e-4))})
+    rep.update(
+        {
+            "normalisation": n9,
+            "align_log_exposure": x_align.tolist(),
+            "check5_raw_midgray": raw.tolist(),
+            "check5_pass": bool(np.all(np.abs(raw - 1) <= 5e-4)),
+        }
+    )
     rep["window"] = pl.fit_window(ls, ill, args.corpus, lut_path)
     window = rep["window"]["params"]
     dd = p8.data.dye_density
     stage9 = pl.negs_profile(recipe, ls, dd, model, window, recipe.get("metadata", {}))
     pl.dump(stage9, out / "stage9.json")
     if args.no_refine:
-        rep["ramp_stage9"] = run_refine(args, out / "stage9.json", out / "stage9_ramp.json", evaluate_only=True)["before"]
+        rep["ramp_stage9"] = run_refine(
+            args, out / "stage9.json", out / "stage9_ramp.json", evaluate_only=True
+        )["before"]
         pl.dump(rep, out / "report.json")
         return
     ref = run_refine(args, out / "stage9.json", out / "refine.json")
     model10 = pl.shift_model(model, ref["log_exposure_shift"], ref["density_scale"])
-    stage10 = pl.negs_profile(recipe, ls, dd, model10, window, recipe.get("metadata", {}))
+    stage10 = pl.negs_profile(
+        recipe, ls, dd, model10, window, recipe.get("metadata", {})
+    )
     pl.dump(stage10, out / "stage10.json")
-    final = run_refine(args, out / "stage10.json", out / "final_ramp.json", evaluate_only=True)
-    rep.update({"refine_density_scale": ref["density_scale"], "refine_log_exposure_shift": ref["log_exposure_shift"],
-                "ramp_stage9": ref["before"], "ramp_final": final["before"]})
+    final = run_refine(
+        args, out / "stage10.json", out / "final_ramp.json", evaluate_only=True
+    )
+    rep.update(
+        {
+            "refine_density_scale": ref["density_scale"],
+            "refine_log_exposure_shift": ref["log_exposure_shift"],
+            "ramp_stage9": ref["before"],
+            "ramp_final": final["before"],
+        }
+    )
     (out / f"{args.stock}.json").write_text((out / "stage10.json").read_text())
     pl.dump(rep, out / "report.json")
-    print(args.stock, "neutrality (EV -1..2) stage9 %.4f final %.4f" % (
-        ref["before"]["mean_neutrality_error_ev_fit"], final["before"]["mean_neutrality_error_ev_fit"]),
-        "scale", np.round(ref["density_scale"], 4), "shift", np.round(ref["log_exposure_shift"], 4))
+    print(
+        args.stock,
+        "neutrality (EV -1..2) stage9 {:.4f} final {:.4f}".format(
+            ref["before"]["mean_neutrality_error_ev_fit"],
+            final["before"]["mean_neutrality_error_ev_fit"],
+        ),
+        "scale",
+        np.round(ref["density_scale"], 4),
+        "shift",
+        np.round(ref["log_exposure_shift"], 4),
+    )
 
 
 if __name__ == "__main__":

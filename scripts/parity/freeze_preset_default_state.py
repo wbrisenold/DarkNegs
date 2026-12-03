@@ -16,19 +16,27 @@ Usage, from the repository root:
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--python-source", type=Path, required=True, help="upstream experimental tree")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--python-source", type=Path, required=True, help="upstream experimental tree"
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     source = args.python_source.resolve()
     cache = Path(tempfile.mkdtemp(prefix="freeze-preset-default-"))
-    for variable, folder in [("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "mpl"), ("XDG_CACHE_HOME", "cache")]:
+    for variable, folder in [
+        ("NUMBA_CACHE_DIR", "numba"),
+        ("MPLCONFIGDIR", "mpl"),
+        ("XDG_CACHE_HOME", "cache"),
+    ]:
         os.environ.setdefault(variable, str(cache / folder))
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     sys.dont_write_bytecode = True

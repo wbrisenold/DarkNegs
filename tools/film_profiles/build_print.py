@@ -31,6 +31,7 @@ Tails: "none" leaves sensitivity 0 beyond the drawn ends (the public creator); "
 continues each end along its last 10 nm; a stock name (recipe {"donor": "kodak_2383"})
 continues each end with that shipped profile's sensitivity shape, joined at the drawn end.
 """
+
 import argparse
 import copy
 import json
@@ -48,11 +49,14 @@ from creator import upstream_positive as upp  # noqa: E402
 
 WL = up.SPECTRAL_SHAPE.wavelengths
 MIDGRAY = 0.184
-SEGMENT_GAP_NM = 30.0  # a jump this wide inside one sensitivity file separates two drawn segments
+SEGMENT_GAP_NM = (
+    30.0  # a jump this wide inside one sensitivity file separates two drawn segments
+)
 TAIL_FIT_NM = 10.0
 
 
 # ---------------------------------------------------------------- loading
+
 
 def csv(path):
     a = up.load_csv_path(path)  # (2, n)
@@ -118,9 +122,14 @@ def donor_extend(x, y, wl, donor, towards=(False, False)):
 
 def donor_sensitivity(name):
     """A shipped profile's log sensitivity on WL (the shape only matters)."""
-    d = json.loads((TOOL.parent.parent / "data" / "profiles" / f"{name}.json").read_text())["data"]
+    d = json.loads(
+        (TOOL.parent.parent / "data" / "profiles" / f"{name}.json").read_text()
+    )["data"]
     w = np.array(d["wavelengths"], float)
-    s = np.array([[np.nan if v is None else v for v in row] for row in d["log_sensitivity"]], float)
+    s = np.array(
+        [[np.nan if v is None else v for v in row] for row in d["log_sensitivity"]],
+        float,
+    )
     return np.array([np.interp(WL, w, s[:, i]) for i in range(3)]).T
 
 
@@ -128,15 +137,22 @@ def load_sensitivity(stock_dir, ch, tails):
     """The channel's drawn segments (log_sensitivity_<ch>.csv and any
     log_sensitivity_<ch>_*.csv), each interpolated alone; with tails, summed in linear
     sensitivity after each is extended over 380-780 nm. Returns (log S, segments info)."""
-    files = [stock_dir / f"log_sensitivity_{ch}.csv"] + sorted(stock_dir.glob(f"log_sensitivity_{ch}_*.csv"))
+    files = [stock_dir / f"log_sensitivity_{ch}.csv"] + sorted(
+        stock_dir.glob(f"log_sensitivity_{ch}_*.csv")
+    )
     segs = [s for f in files for s in segments(csv(f))]
     info, lin = [], np.zeros(WL.size)
     drawn = np.zeros(WL.size, bool)
     for s in segs:
         x, y = s
         if isinstance(tails, dict):
-            towards = (any(o[0][-1] < x[0] for o in segs), any(o[0][0] > x[-1] for o in segs))
-            v = donor_extend(x, y, WL, donor_sensitivity(tails["donor"])[:, "rgb".index(ch)], towards)
+            towards = (
+                any(o[0][-1] < x[0] for o in segs),
+                any(o[0][0] > x[-1] for o in segs),
+            )
+            v = donor_extend(
+                x, y, WL, donor_sensitivity(tails["donor"])[:, "rgb".index(ch)], towards
+            )
         elif tails == "extrapolate":
             v = tail_extend(x, y, WL)
         else:
@@ -144,7 +160,7 @@ def load_sensitivity(stock_dir, ch, tails):
             inside = (WL >= x[0]) & (WL <= x[-1])
             v[inside] = up.interpolate_to_common_axis(s, WL[inside])
         drawn |= (WL >= x[0]) & (WL <= x[-1])
-        lin += np.nan_to_num(10.0 ** v)
+        lin += np.nan_to_num(10.0**v)
         info.append({"nm": [float(x[0]), float(x[-1])], "log_S_peak": float(y.max())})
     with np.errstate(divide="ignore"):
         ls = np.where(lin > 0, np.log10(lin), np.nan)
@@ -166,14 +182,22 @@ def create_profile(stock_dir, recipe, tails):
         curves[ch] = c
     le = np.copy(up.LOG_EXPOSURE)
     le_shift = (np.max(curves["g"][0]) + np.min(curves["g"][0])) / 2
-    dc = np.array([up.interpolate_to_common_axis(curves[ch], le + le_shift) for ch in "rgb"]).T
+    dc = np.array(
+        [up.interpolate_to_common_axis(curves[ch], le + le_shift) for ch in "rgb"]
+    ).T
     dd = np.zeros((WL.size, 5))
     dye_scale = float(recipe.get("dye_chart_density", 1.0))
     for i, ch in enumerate("cmy"):
-        dd[:, i] = up.interpolate_to_common_axis(csv(stock_dir / f"dye_density_{ch}.csv"), WL) / dye_scale
+        dd[:, i] = (
+            up.interpolate_to_common_axis(csv(stock_dir / f"dye_density_{ch}.csv"), WL)
+            / dye_scale
+        )
     gray = None
     if (stock_dir / "dye_density_gray.csv").exists():
-        gray = up.interpolate_to_common_axis(csv(stock_dir / "dye_density_gray.csv"), WL) / dye_scale
+        gray = (
+            up.interpolate_to_common_axis(csv(stock_dir / "dye_density_gray.csv"), WL)
+            / dye_scale
+        )
     p = DotMap()
     p.info.stock = recipe["stock"]
     p.info.name = recipe["name"]
@@ -194,22 +218,31 @@ def create_profile(stock_dir, recipe, tails):
 
 # ---------------------------------------------------------------- Fujifilm dye preparation
 
+
 def implied_base(stock_dir):
     """The base under a brochure's dye curves: Fujifilm draws each dye with the film base
     under it and Gray as the three dyes at the drawn amounts plus base, so where all four
     are drawn Y + M + C - Gray = 2 x base. Smoothed (Gaussian, 20 nm, as upstream smooths
     its synthesised base) and held flat beyond the drawn range. Only meaningful for a
     chart whose four curves agree (3513DI: 0.03-0.08 D, the size of its D-min)."""
-    d = {k: up.interpolate_to_common_axis(csv(Path(stock_dir) / f"dye_density_{k}.csv"), WL) for k in ("c", "m", "y", "gray")}
+    d = {
+        k: up.interpolate_to_common_axis(
+            csv(Path(stock_dir) / f"dye_density_{k}.csv"), WL
+        )
+        for k in ("c", "m", "y", "gray")
+    }
     v = 0.5 * (d["c"] + d["m"] + d["y"] - d["gray"])
     ok = np.isfinite(v)
     full = np.interp(WL, WL[ok], v[ok])
     full = scipy_gaussian(full, 20 / 5)
-    return full, {int(w): round(float(x), 4) for w, x in zip(WL[ok], v[ok]) if w % 20 == 0}
+    return full, {
+        int(w): round(float(x), 4) for w, x in zip(WL[ok], v[ok]) if w % 20 == 0
+    }
 
 
 def scipy_gaussian(v, sigma_points):
     import scipy.ndimage
+
     return scipy.ndimage.gaussian_filter1d(v, sigma_points, mode="nearest")
 
 
@@ -237,12 +270,25 @@ def prepare_dyes(p, gray, prep, packet, recipes):
     base = p.data.dye_density[:, 3]
     raw = p.data.dye_density[:, 0:3].copy()
     under, implied_pts = implied_base(Path(packet) / prep["base_from"])
-    rep = {"base_under_dyes_from": prep["base_from"], "base_under_dyes_points": implied_pts,
-           "base_under_dyes_smoothed": {int(w): round(float(v), 4) for w, v in zip(WL, under) if w % 20 == 0 and 400 <= w <= 700},
-           "profile_base_synthesised": {int(w): round(float(v), 4) for w, v in zip(WL, base) if w % 20 == 0 and 400 <= w <= 700}}
+    rep = {
+        "base_under_dyes_from": prep["base_from"],
+        "base_under_dyes_points": implied_pts,
+        "base_under_dyes_smoothed": {
+            int(w): round(float(v), 4)
+            for w, v in zip(WL, under)
+            if w % 20 == 0 and 400 <= w <= 700
+        },
+        "profile_base_synthesised": {
+            int(w): round(float(v), 4)
+            for w, v in zip(WL, base)
+            if w % 20 == 0 and 400 <= w <= 700
+        },
+    }
     dyes = raw - under[:, None]
     fin = np.isfinite(dyes)
-    rep["clipped_below_zero_max"] = float(-np.min(dyes[fin])) if np.min(dyes[fin]) < 0 else 0.0
+    rep["clipped_below_zero_max"] = (
+        float(-np.min(dyes[fin])) if np.min(dyes[fin]) < 0 else 0.0
+    )
     dyes[fin] = np.clip(dyes[fin], 0, None)
     lo, hi = prep.get("fill_range_nm", [400, 700])
     rng = (WL >= lo) & (WL <= hi)
@@ -250,10 +296,22 @@ def prepare_dyes(p, gray, prep, packet, recipes):
     filled = {}
     if fill == "gray":
         for i, name in enumerate("cmy"):
-            miss = rng & np.isfinite(gray) & ~np.isfinite(dyes[:, i]) & np.all(np.isfinite(np.delete(dyes, i, 1)), 1)
+            miss = (
+                rng
+                & np.isfinite(gray)
+                & ~np.isfinite(dyes[:, i])
+                & np.all(np.isfinite(np.delete(dyes, i, 1)), 1)
+            )
             if miss.any():
-                dyes[miss, i] = np.clip(gray[miss] - under[miss] - np.delete(dyes, i, 1)[miss].sum(1), 0, None)
-                filled[name] = {"from": "gray", "nm": [float(WL[miss][0]), float(WL[miss][-1])]}
+                dyes[miss, i] = np.clip(
+                    gray[miss] - under[miss] - np.delete(dyes, i, 1)[miss].sum(1),
+                    0,
+                    None,
+                )
+                filled[name] = {
+                    "from": "gray",
+                    "nm": [float(WL[miss][0]), float(WL[miss][-1])],
+                }
     else:
         donor = donor_net_dyes(packet, fill["donor"], recipes)
         m = fill.get("match_nm", 30)
@@ -263,7 +321,9 @@ def prepare_dyes(p, gray, prep, packet, recipes):
                 continue
             drawn = np.where(np.isfinite(dyes[:, i]))[0]
             for side in ("below", "above"):
-                gap = miss & ((WL < WL[drawn[0]]) if side == "below" else (WL > WL[drawn[-1]]))
+                gap = miss & (
+                    (WL < WL[drawn[0]]) if side == "below" else (WL > WL[drawn[-1]])
+                )
                 if not gap.any():
                     continue
                 # the donor scaled to this dye over their whole overlap (the same dye drawn
@@ -276,16 +336,31 @@ def prepare_dyes(p, gray, prep, packet, recipes):
                 step = dyes[k, i] - donor[k, i] * ratio
                 dist = np.abs(WL - WL[k])
                 taper = np.clip(1 - dist / m, 0, 1)
-                dyes[gap, i] = np.clip(donor[gap, i] * ratio + step * taper[gap], 0, None)
-                filled[f"{name}_{side}"] = {"from": fill["donor"], "nm": [float(WL[gap][0]), float(WL[gap][-1])],
-                                            "scale_over_overlap": round(ratio, 4), "overlap_max_abs": round(float(np.max(np.abs(a - b * ratio))), 4),
-                                            "join_step_D": round(float(step), 4), "taper_nm": m}
+                dyes[gap, i] = np.clip(
+                    donor[gap, i] * ratio + step * taper[gap], 0, None
+                )
+                filled[f"{name}_{side}"] = {
+                    "from": fill["donor"],
+                    "nm": [float(WL[gap][0]), float(WL[gap][-1])],
+                    "scale_over_overlap": round(ratio, 4),
+                    "overlap_max_abs": round(float(np.max(np.abs(a - b * ratio))), 4),
+                    "join_step_D": round(float(step), 4),
+                    "taper_nm": m,
+                }
         ok = rng & np.isfinite(gray)
-        rebuilt_gray = gray[ok] - under[ok] - dyes[ok].sum(1)  # what Gray says the drawn dyes leave out
-        rep["gray_minus_rebuilt_where_drawn"] = {int(w): round(float(v), 3) for w, v in zip(WL[ok], rebuilt_gray) if w % 20 == 0}
+        rebuilt_gray = (
+            gray[ok] - under[ok] - dyes[ok].sum(1)
+        )  # what Gray says the drawn dyes leave out
+        rep["gray_minus_rebuilt_where_drawn"] = {
+            int(w): round(float(v), 3)
+            for w, v in zip(WL[ok], rebuilt_gray)
+            if w % 20 == 0
+        }
     left = rng & ~np.all(np.isfinite(dyes), 1)
     if left.any():
-        raise SystemExit(f"dye prep: still undrawn inside {lo}-{hi} nm at {WL[left].tolist()}")
+        raise SystemExit(
+            f"dye prep: still undrawn inside {lo}-{hi} nm at {WL[left].tolist()}"
+        )
     rep["filled"] = filled
     resid = gray - (dyes.sum(1) + under)
     ok = rng & np.isfinite(resid)
@@ -301,7 +376,9 @@ DSTM = None
 
 def status_a(spec):
     ok = np.isfinite(spec)
-    return -np.log10((10.0 ** -spec[ok]) @ np.nan_to_num(DSTM[ok]) / np.nansum(DSTM[ok], 0))
+    return -np.log10(
+        (10.0 ** -spec[ok]) @ np.nan_to_num(DSTM[ok]) / np.nansum(DSTM[ok], 0)
+    )
 
 
 def pre_align(p):
@@ -325,7 +402,7 @@ def remix_status_a(model, dye_density):
     base = dye_density[:, 3]
     ok = np.all(np.isfinite(dye_density[:, 0:4]), 1)
     spec = base[ok][None, :] + dc @ dye_density[ok, 0:3].T
-    d = -np.log10((10.0 ** -spec) @ np.nan_to_num(DSTM[ok]) / np.nansum(DSTM[ok], 0))
+    d = -np.log10((10.0**-spec) @ np.nan_to_num(DSTM[ok]) / np.nansum(DSTM[ok], 0))
     return d - status_a(base)
 
 
@@ -334,11 +411,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--recipe", required=True)
     ap.add_argument("--stock", required=True)
-    ap.add_argument("--packet", required=True, help="folder holding <stock>/ and densitometer/")
+    ap.add_argument(
+        "--packet", required=True, help="folder holding <stock>/ and densitometer/"
+    )
     ap.add_argument("--stock-dir", help="raw CSVs, default <packet>/<stock>")
     ap.add_argument("--spectra", required=True, help="print_spectra.py's npz")
-    ap.add_argument("--tails", help="override the recipe's sensitivity_tails: extrapolate, none or a donor stock")
-    ap.add_argument("--no-pre-align", action="store_true", help="calibration only: the public order as is")
+    ap.add_argument(
+        "--tails",
+        help="override the recipe's sensitivity_tails: extrapolate, none or a donor stock",
+    )
+    ap.add_argument(
+        "--no-pre-align",
+        action="store_true",
+        help="calibration only: the public order as is",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     recipe = json.loads(Path(a.recipe).read_text())["stocks"][a.stock]
@@ -350,10 +436,13 @@ def main():
     assert np.allclose(spectra["wavelengths"], WL)
     viewing = recipe["viewing_illuminant"]
 
-    def standard_illuminant(name="D65", return_class=False):  # K75P comes from the runtime
+    def standard_illuminant(
+        name="D65", return_class=False
+    ):  # K75P comes from the runtime
         if name == viewing and viewing in spectra:
             return spectra[viewing]
         return up.standard_illuminant(name, return_class)
+
     upp.standard_illuminant = standard_illuminant
 
     tails = a.tails or recipe.get("sensitivity_tails", "none")
@@ -375,76 +464,141 @@ def main():
     rep["metameric_neutral_amounts_green"] = float(p.info.density_midscale_neutral)
     if not a.no_pre_align:
         p, target, x = pre_align(p)
-        rep["pre_align"] = {"status_a_target": target.round(4).tolist(), "log_exposure_shift": x.round(4).tolist()}
+        rep["pre_align"] = {
+            "status_a_target": target.round(4).tolist(),
+            "log_exposure_shift": x.round(4).tolist(),
+        }
     p = up.unmix_density(p)
     unmixed = np.copy(p.data.density_curves)
     p = up.replace_fitted_density_curves(p)
-    norm = np.diag(up.compute_densitometer_crosstalk_matrix(DSTM, p.data.dye_density[:, 0:3]))
+    norm = np.diag(
+        up.compute_densitometer_crosstalk_matrix(DSTM, p.data.dye_density[:, 0:3])
+    )
     p8 = up.densitometer_normalization(pl.clone(p))
-    params = up.fit_density_curves(p8.data.log_exposure, p8.data.density_curves, type="paper")
+    params = up.fit_density_curves(
+        p8.data.log_exposure, p8.data.density_curves, type="paper"
+    )
     model = pl.model_from_params(params)
     dc, _ = pl.eval_model(model, p8.data.log_exposure)
     fit_res = float(np.nanmax(np.abs(dc - unmixed * norm)))
-    rep.update({"check4_curve_fit_max_D": fit_res, "check4_pass": fit_res <= 0.02,
-                "densitometer_normalisation_coefficients": norm.tolist(),
-                "crosstalk_matrix": up.compute_densitometer_crosstalk_matrix(DSTM, p8.data.dye_density[:, 0:3]).round(4).tolist(),
-                "density_max": np.nanmax(dc, 0).round(4).tolist(),
-                "density_at_log_exposure_0": dc[np.argmin(np.abs(p8.data.log_exposure))].round(4).tolist()})
+    rep.update(
+        {
+            "check4_curve_fit_max_D": fit_res,
+            "check4_pass": fit_res <= 0.02,
+            "densitometer_normalisation_coefficients": norm.tolist(),
+            "crosstalk_matrix": up.compute_densitometer_crosstalk_matrix(
+                DSTM, p8.data.dye_density[:, 0:3]
+            )
+            .round(4)
+            .tolist(),
+            "density_max": np.nanmax(dc, 0).round(4).tolist(),
+            "density_at_log_exposure_0": dc[np.argmin(np.abs(p8.data.log_exposure))]
+            .round(4)
+            .tolist(),
+        }
+    )
 
     # datasheet against the profile: the fitted amounts put back through status A, each
     # channel aligned where it develops the metameric neutral, against the drawn curves
     remix = remix_status_a(model, p8.data.dye_density)
     dev = {}
-    shift = recipe.get("plot_shift_log_h", {"r": 0.0, "g": 0.0, "b": 0.0})
+    recipe.get("plot_shift_log_h", {"r": 0.0, "g": 0.0, "b": 0.0})
     for i, ch in enumerate("rgb"):
         c = curves[ch]
         d_over = c[1] - np.nanmin(c[1])
-        target_i = status_a(p8.data.dye_density[:, 4])[i] - status_a(p8.data.dye_density[:, 3])[i]
+        target_i = (
+            status_a(p8.data.dye_density[:, 4])[i]
+            - status_a(p8.data.dye_density[:, 3])[i]
+        )
         x_sheet = np.interp(target_i, d_over, c[0])
         x_prof = np.interp(target_i, remix[:, i], up.LOG_EXPOSURE)
-        prof_on_sheet = np.interp(c[0] - x_sheet + x_prof, up.LOG_EXPOSURE, remix[:, i], left=np.nan, right=np.nan)
+        prof_on_sheet = np.interp(
+            c[0] - x_sheet + x_prof,
+            up.LOG_EXPOSURE,
+            remix[:, i],
+            left=np.nan,
+            right=np.nan,
+        )
         diff = prof_on_sheet - d_over
         lowd = d_over <= 2
-        dev[ch] = {"max_D_le2": float(np.nanmax(np.abs(diff[lowd]))),
-                   "max_D_gt2": float(np.nanmax(np.abs(diff[~lowd]))) if (~lowd).any() else None,
-                   "at_sheet_dmax": float(diff[np.nanargmax(d_over)])}
+        dev[ch] = {
+            "max_D_le2": float(np.nanmax(np.abs(diff[lowd]))),
+            "max_D_gt2": float(np.nanmax(np.abs(diff[~lowd])))
+            if (~lowd).any()
+            else None,
+            "at_sheet_dmax": float(diff[np.nanargmax(d_over)]),
+        }
     rep["datasheet_deviation_status_a"] = dev
-    np.savez(out / "curves.npz", log_exposure=p8.data.log_exposure, unmixed_normalised=unmixed * norm, fitted=dc,
-             remix_status_a=remix, dye_density=p8.data.dye_density, log_sensitivity_unnormalised=p8.data.log_sensitivity)
+    np.savez(
+        out / "curves.npz",
+        log_exposure=p8.data.log_exposure,
+        unmixed_normalised=unmixed * norm,
+        fitted=dc,
+        remix_status_a=remix,
+        dye_density=p8.data.dye_density,
+        log_sensitivity_unnormalised=p8.data.log_sensitivity,
+    )
     if gray is not None:
         mid = p8.data.dye_density[:, 4]
         ok = np.isfinite(gray) & np.isfinite(mid)
         sa_mid = status_a(mid)
         sa_gray = status_a(np.where(np.isfinite(gray), gray, np.nan))
         rep["metameric_neutral_vs_gray"] = {
-            "status_a_metameric": sa_mid.round(4).tolist(), "status_a_gray": sa_gray.round(4).tolist(),
-            "metameric_scaled_to_gray_green": (sa_mid * sa_gray[1] / sa_mid[1]).round(4).tolist(),
-            "shape_max_abs_after_scaling": float(np.max(np.abs(mid[ok] * np.nanmean(gray[ok]) / np.nanmean(mid[ok]) - gray[ok])))}
+            "status_a_metameric": sa_mid.round(4).tolist(),
+            "status_a_gray": sa_gray.round(4).tolist(),
+            "metameric_scaled_to_gray_green": (sa_mid * sa_gray[1] / sa_mid[1])
+            .round(4)
+            .tolist(),
+            "shape_max_abs_after_scaling": float(
+                np.max(
+                    np.abs(
+                        mid[ok] * np.nanmean(gray[ok]) / np.nanmean(mid[ok]) - gray[ok]
+                    )
+                )
+            ),
+        }
     sa = status_a(p8.data.dye_density[:, 4])
     aim_key = "manufacturer_aim_rgb" if "aim_rgb" in recipe else "fujifilm_aim_rgb"
-    rep["aim_ratio_check"] = {"metameric_status_a_scaled_to_g_1_05": (sa / sa[1] * 1.05).round(3).tolist(),
-                              aim_key: recipe.get("aim_rgb", [1.10, 1.05, 1.05])}
+    rep["aim_ratio_check"] = {
+        "metameric_status_a_scaled_to_g_1_05": (sa / sa[1] * 1.05).round(3).tolist(),
+        aim_key: recipe.get("aim_rgb", [1.10, 1.05, 1.05]),
+    }
     if recipe.get("dye_chart_density", 1.0) != 1.0:
         rep["dye_chart_density"] = float(recipe["dye_chart_density"])
 
     # step 7: the author's print normalisation (#557)
     light = spectra[f"light_{recipe['print_reference_film']}"]
-    raw_before = light @ np.nan_to_num(10.0 ** p8.data.log_sensitivity)
+    raw_before = light @ np.nan_to_num(10.0**p8.data.log_sensitivity)
     ls = p8.data.log_sensitivity - np.log10(raw_before)[None, :]
-    raw_after = light @ np.nan_to_num(10.0 ** ls)
+    raw_after = light @ np.nan_to_num(10.0**ls)
     tail_share = None
     if tails != "none":
-        tail_share = (1 - (light @ np.nan_to_num(np.where(drawn, 10.0 ** ls, 0))) / raw_after).round(4).tolist()
-    rep.update({"normalisation_raw_before": raw_before.tolist(), "check5_raw": raw_after.tolist(),
-                "check5_pass": bool(np.all(np.abs(raw_after - 1) <= 5e-4)),
-                "share_of_raw_from_extrapolated_tails": tail_share})
+        tail_share = (
+            (1 - (light @ np.nan_to_num(np.where(drawn, 10.0**ls, 0))) / raw_after)
+            .round(4)
+            .tolist()
+        )
+    rep.update(
+        {
+            "normalisation_raw_before": raw_before.tolist(),
+            "check5_raw": raw_after.tolist(),
+            "check5_pass": bool(np.all(np.abs(raw_after - 1) <= 5e-4)),
+            "share_of_raw_from_extrapolated_tails": tail_share,
+        }
+    )
 
     meta = recipe.get("metadata", {"version": "negs-build"})
     prof = pl.negs_profile(recipe, ls, p8.data.dye_density, model, None, meta)
     pl.dump(prof, out / f"{a.stock}.json")
     pl.dump(rep, out / "report.json")
-    print(a.stock, "fit %.4f" % fit_res, "raw", np.round(raw_after, 5), "dev",
-          {k: round(v["max_D_le2"], 3) for k, v in dev.items()})
+    print(
+        a.stock,
+        f"fit {fit_res:.4f}",
+        "raw",
+        np.round(raw_after, 5),
+        "dev",
+        {k: round(v["max_D_le2"], 3) for k, v in dev.items()},
+    )
 
 
 if __name__ == "__main__":

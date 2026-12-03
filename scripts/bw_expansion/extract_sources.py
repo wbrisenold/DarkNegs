@@ -4,6 +4,7 @@
 Requires PyMuPDF, NumPy, Pillow. PDF files are supplied explicitly; nothing is
 downloaded or guessed. See data/profile-sources/bw-expansion/README.md.
 """
+
 import argparse
 import csv
 import hashlib
@@ -27,8 +28,12 @@ def sample_path(items):
             points.extend(p)
         elif kind == "c":
             for t in np.linspace(0, 1, 33):
-                points.append((1-t)**3*p[0] + 3*(1-t)**2*t*p[1]
-                              + 3*(1-t)*t*t*p[2] + t**3*p[3])
+                points.append(
+                    (1 - t) ** 3 * p[0]
+                    + 3 * (1 - t) ** 2 * t * p[1]
+                    + 3 * (1 - t) * t * t * p[2]
+                    + t**3 * p[3]
+                )
         else:
             raise ValueError(f"Unexpected curve path element: {kind}")
     p = np.unique(np.array(points), axis=0)
@@ -61,10 +66,19 @@ def main():
         page = kodak[spec["page_1based"] - 1]
         drawing = page.get_drawings()[spec["drawing_index"]]
         points = sample_path(drawing["items"])
-        x = spec["x_origin_value"] + (points[:, 0] - spec["x_origin_pdf_pt"]) / spec["x_pt_per_unit"]
+        x = (
+            spec["x_origin_value"]
+            + (points[:, 0] - spec["x_origin_pdf_pt"]) / spec["x_pt_per_unit"]
+        )
         y = (spec["y_zero_pdf_pt"] - points[:, 1]) / spec["y_pt_per_unit"]
-        write_csv(SOURCES / f"{name}.csv", [spec["x_label"], spec["y_label"], "pdf_x_pt", "pdf_y_pt"], np.column_stack([x, y, points]))
-        page.get_pixmap(matrix=pymupdf.Matrix(3, 3), clip=pymupdf.Rect(spec["crop_pdf_pt"])).save(FIGURES / f"{name}-source.png")
+        write_csv(
+            SOURCES / f"{name}.csv",
+            [spec["x_label"], spec["y_label"], "pdf_x_pt", "pdf_y_pt"],
+            np.column_stack([x, y, points]),
+        )
+        page.get_pixmap(
+            matrix=pymupdf.Matrix(3, 3), clip=pymupdf.Rect(spec["crop_pdf_pt"])
+        ).save(FIGURES / f"{name}-source.png")
 
     ilford = pymupdf.open(args.ilford_pdf)
     spec = recipe["paper_graph"]
@@ -77,7 +91,11 @@ def main():
     points = np.array(spec["manual_trace_pixels"], dtype=float)
     x = (points[:, 0] - spec["x_zero_px"]) / spec["x_px_per_unit"]
     y = (spec["y_zero_px"] - points[:, 1]) / spec["y_px_per_unit"]
-    write_csv(SOURCES / "ilford-mgrc-grade2.csv", ["relative_log_exposure", "reflection_density", "image_x_px", "image_y_px"], np.column_stack([x, y, points]))
+    write_csv(
+        SOURCES / "ilford-mgrc-grade2.csv",
+        ["relative_log_exposure", "reflection_density", "image_x_px", "image_y_px"],
+        np.column_stack([x, y, points]),
+    )
     print("Extracted two Kodak vector curves and one calibrated Ilford manual trace.")
 
 

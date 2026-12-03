@@ -7,6 +7,7 @@ cover. Reports the largest density difference and the D-min difference per chann
 
 Usage: python -I check_second_trace.py <stock csv dir> <manual csv dir> [--json out]
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -37,9 +38,15 @@ def main():
     for c in "rgb":
         lo, hi = max(b[c][0, 0], m[c][0, 0]), min(b[c][-1, 0], m[c][-1, 0])
         grid = np.linspace(lo, hi, 400)
-        diff = np.interp(grid, b[c][:, 0], b[c][:, 1]) - np.interp(grid, m[c][:, 0], m[c][:, 1])
-        res[c] = {"max_abs": float(np.max(np.abs(diff))), "mean": float(np.mean(diff)),
-                  "dmin_diff": float(b[c][:, 1].min() - m[c][:, 1].min()), "range_logE": [float(lo), float(hi)]}
+        diff = np.interp(grid, b[c][:, 0], b[c][:, 1]) - np.interp(
+            grid, m[c][:, 0], m[c][:, 1]
+        )
+        res[c] = {
+            "max_abs": float(np.max(np.abs(diff))),
+            "mean": float(np.mean(diff)),
+            "dmin_diff": float(b[c][:, 1].min() - m[c][:, 1].min()),
+            "range_logE": [float(lo), float(hi)],
+        }
     res["pass"] = all(res[c]["max_abs"] <= 0.02 for c in "rgb")
     print(json.dumps(res, indent=1))
     if a.json:

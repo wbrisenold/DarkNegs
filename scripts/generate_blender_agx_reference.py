@@ -15,10 +15,10 @@ fixtures beside them. Every download is verified against the pinned SHA-256
 values below.
 """
 
-from hashlib import sha256
-from pathlib import Path
 import json
 import struct
+from hashlib import sha256
+from pathlib import Path
 from urllib.request import urlopen
 
 import numpy as np
@@ -196,10 +196,14 @@ def bake_look(config: ocio.Config, blender_name: str, size: int) -> np.ndarray:
     look = config.getProcessor(transform).getDefaultCPUProcessor()
 
     axis = np.linspace(0.0, 1.0, size)
-    grid = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1).reshape(-1, 3)
+    grid = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1).reshape(
+        -1, 3
+    )
     table = np.empty_like(grid)
     for index, encoded in enumerate(grid):
-        value = np.array(np.exp2(encoded * (LOG2_MAX - LOG2_MIN) + LOG2_MIN), dtype=np.float32)
+        value = np.array(
+            np.exp2(encoded * (LOG2_MAX - LOG2_MIN) + LOG2_MIN), dtype=np.float32
+        )
         to_log.applyRGB(value)
         look.applyRGB(value)
         to_gamut.applyRGB(value)
@@ -256,7 +260,9 @@ def main() -> None:
         "generator": "scripts/generate_blender_agx_reference.py",
         "cases": base,
     }
-    (DATA / "ocio_reference_v4_5_0.json").write_text(json.dumps(fixture, indent=1) + "\n")
+    (DATA / "ocio_reference_v4_5_0.json").write_text(
+        json.dumps(fixture, indent=1) + "\n"
+    )
 
     looks = []
     for slug, name in LOOKS.items():

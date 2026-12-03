@@ -12,12 +12,11 @@ build has used for DAYS days (default 1). Cargo keeps every stale copy otherwise
 
 import argparse
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -97,13 +96,27 @@ def sweep(root, days, apply):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="delete the listed disposable outputs")
-    parser.add_argument("--debug", action="store_true",
-                        help="remove all target/debug outputs instead of just incremental caches")
-    parser.add_argument("--build-caches", action="store_true",
-                        help="remove local app, Intel test, and debug caches; preserve target/release and dist/")
-    parser.add_argument("--sweep", type=int, nargs="?", const=1, metavar="DAYS",
-                        help="also remove Cargo artifacts unused for DAYS days (default 1)")
+    parser.add_argument(
+        "--apply", action="store_true", help="delete the listed disposable outputs"
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="remove all target/debug outputs instead of just incremental caches",
+    )
+    parser.add_argument(
+        "--build-caches",
+        action="store_true",
+        help="remove local app, Intel test, and debug caches; preserve target/release and dist/",
+    )
+    parser.add_argument(
+        "--sweep",
+        type=int,
+        nargs="?",
+        const=1,
+        metavar="DAYS",
+        help="also remove Cargo artifacts unused for DAYS days (default 1)",
+    )
     args = parser.parse_args(argv)
     clean_paths(args)
     if args.sweep is not None:
@@ -117,7 +130,9 @@ def clean_paths(args):
         amount = allocated_bytes(path)
         total += amount
         print(f"{amount / 2**30:8.3f} GiB  {path.relative_to(ROOT)}")
-    print(f"{'Removing' if args.apply else 'Dry run:'} {total / 2**30:.3f} GiB in {len(paths)} paths.")
+    print(
+        f"{'Removing' if args.apply else 'Dry run:'} {total / 2**30:.3f} GiB in {len(paths)} paths."
+    )
     if not paths:
         return
     if not args.apply:

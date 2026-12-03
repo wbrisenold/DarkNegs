@@ -1,6 +1,6 @@
 """Tests for run.py's comparison logic: it must never pass by accident.
 
-    python3 -I -m unittest discover -s scripts/golden -p 'test_*.py'
+python3 -I -m unittest discover -s scripts/golden -p 'test_*.py'
 """
 
 import copy
@@ -32,10 +32,18 @@ def compare(a, b, **kw):
         pa, pb = Path(tmp) / "a.json", Path(tmp) / "b.json"
         pa.write_text(json.dumps(a))
         pb.write_text(json.dumps(b))
-        args = SimpleNamespace(a=str(pa), b=str(pb), dumps_a=None, dumps_b=None, exact=True,
-                               engines=None,
-                               allow_input_mismatch=False, report=None, jobs=1,
-                               bin_dir=str(run.ROOT / "target" / "release"))
+        args = SimpleNamespace(
+            a=str(pa),
+            b=str(pb),
+            dumps_a=None,
+            dumps_b=None,
+            exact=True,
+            engines=None,
+            allow_input_mismatch=False,
+            report=None,
+            jobs=1,
+            bin_dir=str(run.ROOT / "target" / "release"),
+        )
         for k, v in kw.items():
             setattr(args, k, v)
         try:
@@ -105,8 +113,16 @@ class CompareTest(unittest.TestCase):
             for side in ("a", "b"):
                 (Path(tmp) / side).mkdir()
                 (Path(tmp) / side / "case1.f64.f64").write_bytes(bytes(4 * 2 * 3 * 8))
-            self.assertEqual(compare(MANIFEST, b, exact=False, dumps_a=str(Path(tmp) / "a"),
-                                     dumps_b=str(Path(tmp) / "b")), 1)
+            self.assertEqual(
+                compare(
+                    MANIFEST,
+                    b,
+                    exact=False,
+                    dumps_a=str(Path(tmp) / "a"),
+                    dumps_b=str(Path(tmp) / "b"),
+                ),
+                1,
+            )
 
 
 class RenderDumpRetentionTest(unittest.TestCase):
@@ -119,14 +135,26 @@ class RenderDumpRetentionTest(unittest.TestCase):
             dump = dumps / "case.f64.f64"
             dump.write_bytes(b"raw pixels")
             (work / "case.f64.tiff").write_bytes(b"TIFF pixels")
-            args = SimpleNamespace(dump_dir=dumps, bin_dir=root, inputs=root, data_dir=root,
-                                   threads=0, hashes_only=hashes_only)
+            args = SimpleNamespace(
+                dump_dir=dumps,
+                bin_dir=root,
+                inputs=root,
+                data_dir=root,
+                threads=0,
+                hashes_only=hashes_only,
+            )
             case = {"name": "case", "preset": "default"}
-            check = SimpleNamespace(returncode=self_check_code, stdout="self check", stderr="")
-            with patch.object(run, "process_cmd", return_value=["render"]), \
-                    patch.object(run, "run_logged", return_value=(0, "Saved: output (4x2)")), \
-                    patch.object(run, "tool", return_value=root / "golden_compare"), \
-                    patch.object(run.subprocess, "run", return_value=check):
+            check = SimpleNamespace(
+                returncode=self_check_code, stdout="self check", stderr=""
+            )
+            with (
+                patch.object(run, "process_cmd", return_value=["render"]),
+                patch.object(
+                    run, "run_logged", return_value=(0, "Saved: output (4x2)")
+                ),
+                patch.object(run, "tool", return_value=root / "golden_compare"),
+                patch.object(run.subprocess, "run", return_value=check),
+            ):
                 _, _, result = run.render(args, work, case, "f64")
             self.assertIn("f64", result)
             self.assertEqual("error" in result, self_check_code != 0)
@@ -159,18 +187,23 @@ class MatrixTest(unittest.TestCase):
         self.assertFalse(run.grain_active(run.effective_params("det")))
 
 
-@unittest.skipUnless((run.ROOT / "target" / "release" / run.exe("golden_compare")).is_file(),
-                     "build golden_compare first")
+@unittest.skipUnless(
+    (run.ROOT / "target" / "release" / run.exe("golden_compare")).is_file(),
+    "build golden_compare first",
+)
 class GoldenCompareTest(unittest.TestCase):
     """The comparison binary itself: gates fail when they should."""
 
     def check(self, a, b, profile="f64", w=2, h=1):
         import struct
+
         with tempfile.TemporaryDirectory() as tmp:
             pa, pb = Path(tmp) / "a.f64", Path(tmp) / "b.f64"
             pa.write_bytes(struct.pack(f"<{len(a)}d", *a))
             pb.write_bytes(struct.pack(f"<{len(b)}d", *b))
-            return run.golden_compare(run.ROOT / "target" / "release", profile, "f64", pa, pb, w, h)
+            return run.golden_compare(
+                run.ROOT / "target" / "release", profile, "f64", pa, pb, w, h
+            )
 
     def test_identical_pass(self):
         v = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
@@ -196,13 +229,17 @@ class GoldenCompareTest(unittest.TestCase):
 
     def test_visible_difference_fails_gpu_gate(self):
         v = [0.5] * 6
-        self.assertFalse(self.check(v, [0.5, 0.5, 0.5, 0.6, 0.5, 0.5], profile="gpu")["pass"])
+        self.assertFalse(
+            self.check(v, [0.5, 0.5, 0.5, 0.6, 0.5, 0.5], profile="gpu")["pass"]
+        )
 
     def test_gpu_grain_gate(self):
         # Every gate has its statistic, and a visibly different image fails.
         v = [0.5] * 6
         self.assertTrue(self.check(v, v, profile="gpu_grain")["pass"])
-        self.assertFalse(self.check(v, [0.5, 0.5, 0.5, 0.6, 0.5, 0.5], profile="gpu_grain")["pass"])
+        self.assertFalse(
+            self.check(v, [0.5, 0.5, 0.5, 0.6, 0.5, 0.5], profile="gpu_grain")["pass"]
+        )
 
 
 class ArchTest(unittest.TestCase):

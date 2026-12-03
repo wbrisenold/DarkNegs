@@ -23,8 +23,14 @@ from pathlib import Path
 
 def main():
     run = Path(sys.argv[1])
-    warmup = int(sys.argv[sys.argv.index("--warmup") + 1]) if "--warmup" in sys.argv else 2
-    events = [json.loads(line) for line in (run / "trace.jsonl").read_text().splitlines() if line.strip()]
+    warmup = (
+        int(sys.argv[sys.argv.index("--warmup") + 1]) if "--warmup" in sys.argv else 2
+    )
+    events = [
+        json.loads(line)
+        for line in (run / "trace.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
     starts = [e for e in events if e["event"] == "start"]
     frequency = starts[0]["qpc_frequency"]
 
@@ -49,8 +55,12 @@ def main():
             "film": events[index]["film"],
             "first_ms": ms(edit["qpc"], presents[0]["qpc"]) if presents else None,
             "settled_ms": ms(edit["qpc"], settled[-1]["qpc"]) if settled else None,
-            "first_composited_ms": ms(edit["qpc"], composited[0]["qpc"]) if composited else None,
-            "settled_composited_ms": ms(edit["qpc"], settled_comp[-1]["qpc"]) if settled_comp else None,
+            "first_composited_ms": ms(edit["qpc"], composited[0]["qpc"])
+            if composited
+            else None,
+            "settled_composited_ms": ms(edit["qpc"], settled_comp[-1]["qpc"])
+            if settled_comp
+            else None,
             "frames": [e["frame"]["kind"] for e in presents],
             "renders": len([e for e in window if e["event"] == "render_request"]),
             "renders_ms": [r.get("elapsed_ms") for r in replies],
@@ -58,7 +68,9 @@ def main():
             "pipeline_ms": [r.get("pipeline_ms") for r in replies],
             "backend": sorted({str(r.get("backend")) for r in replies}),
             "matches": len([e for e in window if e["event"] == "match_start"]),
-            "match_ms": [e.get("elapsed_ms") for e in window if e["event"] == "match_solved"],
+            "match_ms": [
+                e.get("elapsed_ms") for e in window if e["event"] == "match_solved"
+            ],
             "qpc_start": edit["qpc"],
         }
         steps.append(record)
@@ -82,11 +94,17 @@ def main():
                     idle.append(int(before[-1]["working_set"]))
             memory = {
                 "helper_peak_working_set_mb": round(peak / 2**20),
-                "helper_idle_working_set_mb": round(statistics.median(idle) / 2**20) if idle else None,
+                "helper_idle_working_set_mb": round(statistics.median(idle) / 2**20)
+                if idle
+                else None,
                 "helper_pids": sorted({r["pid"] for r in rows}),
             }
 
-    meta = json.loads((run / "run.json").read_text(encoding="utf-8-sig")) if (run / "run.json").exists() else {}
+    meta = (
+        json.loads((run / "run.json").read_text(encoding="utf-8-sig"))
+        if (run / "run.json").exists()
+        else {}
+    )
     done = any(e["event"] == "bench_done" for e in events)
     summary = {
         "run": run.name,
@@ -94,8 +112,16 @@ def main():
         "completed": done,
         "timeout": any(e["event"] == "bench_timeout" for e in events),
         # The render error that ended the run.
-        "failed": next((e["error"] for e in reversed(events) if e["event"] == "render_reply" and "error" in e), "unknown")
-        if any(e["event"] == "bench_failed" for e in events) else None,
+        "failed": next(
+            (
+                e["error"]
+                for e in reversed(events)
+                if e["event"] == "render_reply" and "error" in e
+            ),
+            "unknown",
+        )
+        if any(e["event"] == "bench_failed" for e in events)
+        else None,
         "warmup_steps": warmup,
         "measured_steps": len(measured),
         "median_first_ms": median("first_ms"),
@@ -108,10 +134,24 @@ def main():
     (run / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps({k: v for k, v in summary.items() if k != "steps"}, indent=1))
     for s in steps:
-        print(s["step"], s["film"], "first", None if s["first_ms"] is None else round(s["first_ms"]),
-              "settled", None if s["settled_ms"] is None else round(s["settled_ms"]),
-              "frames", s["frames"], "renders", s["renders"], "matches", s["matches"],
-              "render ms", [None if x is None else round(x) for x in s["renders_ms"]], "cached", s["cached_pipeline"])
+        print(
+            s["step"],
+            s["film"],
+            "first",
+            None if s["first_ms"] is None else round(s["first_ms"]),
+            "settled",
+            None if s["settled_ms"] is None else round(s["settled_ms"]),
+            "frames",
+            s["frames"],
+            "renders",
+            s["renders"],
+            "matches",
+            s["matches"],
+            "render ms",
+            [None if x is None else round(x) for x in s["renders_ms"]],
+            "cached",
+            s["cached_pipeline"],
+        )
     if not done:
         sys.exit("the benchmark didn't finish")
 

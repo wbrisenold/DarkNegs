@@ -1,0 +1,41 @@
+# Python lint and format, for every Python file in the repository.
+#
+# `ruff check` and `ruff format` run in scripts/pre_push_gate.sh and in
+# .github/workflows/source-of-truth-macos.yml, with ruff pinned to the version
+# there. Ruff is one Rust binary: the linter replaces Flake8 and the formatter
+# replaces Black on the same source and the same AST.
+#
+# `py39` is the floor because macOS Command Line Tools ships Python 3.9, and the
+# release scripts run on it. Raise it only after checking every workflow's
+# `python3` and the runner images.
+
+target-version = "py39"
+line-length = 88
+
+extend-exclude = [
+    "target",
+    "dist",
+    "macos/.build",
+    "web/sample",
+]
+
+[lint]
+# E4/E7/E9 are pycodestyle's real errors, F is Pyflakes, B is bugbear (the
+# correctness rules that catch mutable defaults and loop-variable closures),
+# I is import ordering, UP is pyupgrade. Style-only families stay off: the
+# formatter owns layout, so a lint rule for it would only duplicate the diff.
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
+ignore = [
+    # Scripts put their own directory on `sys.path` before importing sibling
+    # modules; those imports are deliberately below the path setup.
+    "E402",
+    # `f = lambda ...` is a layout preference, not a defect, and rewriting a
+    # lambda as a def changes when the name is bound for no gain.
+    "E731",
+    # `l`, `I` and `O` are ordinary field names in the numeric code here.
+    "E741",
+]
+
+[lint.isort]
+# Scripts run directly from the checkout, with `scripts/` on `sys.path`.
+known-first-party = ["scripts"]

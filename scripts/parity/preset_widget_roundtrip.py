@@ -18,8 +18,8 @@ Usage, from the repository root:
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_parity import ROOT, git_info, make_fixtures  # noqa: E402
@@ -27,7 +27,9 @@ from check_presets import Helper, leaves  # noqa: E402
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--python-source", type=Path, required=True)
     parser.add_argument("--helper", type=Path, required=True, help="spektrafilm-native")
     parser.add_argument("--preset-dir", type=Path, action="append", required=True)
@@ -36,7 +38,11 @@ def main(argv=None):
     source = args.python_source.resolve()
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    for variable, folder in [("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "mpl"), ("XDG_CACHE_HOME", "cache")]:
+    for variable, folder in [
+        ("NUMBA_CACHE_DIR", "numba"),
+        ("MPLCONFIGDIR", "mpl"),
+        ("XDG_CACHE_HOME", "cache"),
+    ]:
         os.environ.setdefault(variable, str(out / folder))
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     sys.dont_write_bytecode = True
@@ -71,30 +77,54 @@ def main(argv=None):
     report = {"python": git_info(source), "rust": git_info(ROOT), "presets": []}
     for directory in args.preset_dir:
         for file in sorted(directory.rglob("*.json")):
-            imported = helper.call("preset_import", text=file.read_text(encoding="utf-8"))
-            text = helper.call("preset_export", film=imported["film"], paper=imported["paper"],
-                               params=imported["params"])["text"]
+            imported = helper.call(
+                "preset_import", text=file.read_text(encoding="utf-8")
+            )
+            text = helper.call(
+                "preset_export",
+                film=imported["film"],
+                paper=imported["paper"],
+                params=imported["params"],
+            )["text"]
             (out / f"{file.stem}.json").write_text(text, encoding="utf-8")
             loaded = gui_state_from_dict(json.loads(text))
             apply_gui_state(loaded, widgets=widgets)
             app.processEvents()
             collected = collect_gui_state(widgets=widgets)
-            before, after = dict(leaves(gui_state_to_dict(loaded))), dict(leaves(gui_state_to_dict(collected)))
+            before, after = (
+                dict(leaves(gui_state_to_dict(loaded))),
+                dict(leaves(gui_state_to_dict(collected))),
+            )
             changed = {}
             for path, value in before.items():
-                if path.startswith(("display.", "convert.")) or after.get(path) == value:
+                if (
+                    path.startswith(("display.", "convert."))
+                    or after.get(path) == value
+                ):
                     continue
                 if isinstance(value, (list, tuple)):
                     value = list(value)
                 changed[path] = {"export": value, "widgets": after.get(path)}
-            levels = int(np.abs(np.rint(np.clip(render(loaded), 0, 1) * 255)
-                                - np.rint(np.clip(render(collected), 0, 1) * 255)).max())
-            entry = {"preset": file.stem, "changed": changed, "rgb_out_max_8bit_levels": levels}
+            levels = int(
+                np.abs(
+                    np.rint(np.clip(render(loaded), 0, 1) * 255)
+                    - np.rint(np.clip(render(collected), 0, 1) * 255)
+                ).max()
+            )
+            entry = {
+                "preset": file.stem,
+                "changed": changed,
+                "rgb_out_max_8bit_levels": levels,
+            }
             report["presets"].append(entry)
-            print(f"{file.stem[:34]:34} {len(changed):3} values changed, render differs by up to {levels} levels",
-                  flush=True)
+            print(
+                f"{file.stem[:34]:34} {len(changed):3} values changed, render differs by up to {levels} levels",
+                flush=True,
+            )
             for path, change in changed.items():
-                print(f"    {path}: {change['export']} -> {change['widgets']}", flush=True)
+                print(
+                    f"    {path}: {change['export']} -> {change['widgets']}", flush=True
+                )
     (out / "report.json").write_text(json.dumps(report, indent=2, default=str) + "\n")
     return 0
 

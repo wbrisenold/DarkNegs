@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
 """Shared macOS release metadata; Python 3.11+. Cargo is the version authority."""
+
 import argparse
 import base64
 import json
 import os
-from pathlib import Path
 import plistlib
 import re
-import tomllib
+from pathlib import Path
 from urllib.parse import urlparse
+
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def metadata(root=ROOT, env=os.environ):
-    version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"][
+        "version"
+    ]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("Use a numeric major.minor.patch version, including before 1.0")
+        raise ValueError(
+            "Use a numeric major.minor.patch version, including before 1.0"
+        )
     build = (root / "release/build-number").read_text().strip()
     if not re.fullmatch(r"[1-9]\d*", build):
         raise ValueError("release/build-number must be a positive, increasing integer")
@@ -35,11 +41,18 @@ def metadata(root=ROOT, env=os.environ):
         feed = f"https://{owner.lower()}.github.io/{name}/appcast.xml"
     key = env.get("SPARKLE_PUBLIC_KEY", "")
     if bool(feed) != bool(key):
-        raise ValueError("Update feed and SPARKLE_PUBLIC_KEY must be provided together; "
-                         "tagged releases need the SPARKLE_PUBLIC_KEY repository variable")
+        raise ValueError(
+            "Update feed and SPARKLE_PUBLIC_KEY must be provided together; "
+            "tagged releases need the SPARKLE_PUBLIC_KEY repository variable"
+        )
     if feed:
         parsed = urlparse(feed)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
             raise ValueError("The update feed must be an HTTPS URL without credentials")
         if len(base64.b64decode(key, validate=True)) != 32:
             raise ValueError("SPARKLE_PUBLIC_KEY must be a base64 Ed25519 public key")
@@ -49,28 +62,60 @@ def metadata(root=ROOT, env=os.environ):
     architecture = env.get("RELEASE_ARCH", "universal")
     if architecture != "universal":
         raise ValueError("The macOS release is a universal (arm64 + x86_64) app")
-    return dict(version=version, build=build, tag=f"v{version}", repository=repository,
-                feed=feed, public_key=key, architecture=architecture,
-                name=f"Negs-{version}-macos-{architecture}")
+    return dict(
+        version=version,
+        build=build,
+        tag=f"v{version}",
+        repository=repository,
+        feed=feed,
+        public_key=key,
+        architecture=architecture,
+        name=f"Negs-{version}-macos-{architecture}",
+    )
 
 
 def write_plist(path, meta):
-    info = dict(CFBundleDevelopmentRegion="en", CFBundleDisplayName="Negs",
-                CFBundleExecutable="NegsApp", CFBundleIconFile="negs.icns",
-                CFBundleIdentifier="dev.negs.app", CFBundleInfoDictionaryVersion="6.0",
-                CFBundleName="Negs", CFBundlePackageType="APPL",
-                CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"],
-                LSMinimumSystemVersion="14.0", NSHighResolutionCapable=True,
-                # In Assets.car: menus and default buttons take it, not the system blue.
-                NSAccentColorName="AccentColor",
-                CFBundleDocumentTypes=[dict(CFBundleTypeName="Photograph", CFBundleTypeRole="Viewer",
-                    LSHandlerRank="Alternate", LSItemContentTypes=["public.png", "public.tiff", "public.jpeg", "public.camera-raw-image"])])
+    info = dict(
+        CFBundleDevelopmentRegion="en",
+        CFBundleDisplayName="Negs",
+        CFBundleExecutable="NegsApp",
+        CFBundleIconFile="negs.icns",
+        CFBundleIdentifier="dev.negs.app",
+        CFBundleInfoDictionaryVersion="6.0",
+        CFBundleName="Negs",
+        CFBundlePackageType="APPL",
+        CFBundleShortVersionString=meta["version"],
+        CFBundleVersion=meta["build"],
+        LSMinimumSystemVersion="14.0",
+        NSHighResolutionCapable=True,
+        # In Assets.car: menus and default buttons take it, not the system blue.
+        NSAccentColorName="AccentColor",
+        CFBundleDocumentTypes=[
+            dict(
+                CFBundleTypeName="Photograph",
+                CFBundleTypeRole="Viewer",
+                LSHandlerRank="Alternate",
+                LSItemContentTypes=[
+                    "public.png",
+                    "public.tiff",
+                    "public.jpeg",
+                    "public.camera-raw-image",
+                ],
+            )
+        ],
+    )
     if meta["feed"]:
-        info.update(SUFeedURL=meta["feed"], SUPublicEDKey=meta["public_key"],
-                    SUEnableAutomaticChecks=True, SUScheduledCheckInterval=21600,
-                    SUAutomaticallyUpdate=False, SUAllowsAutomaticUpdates=False,
-                    SUEnableSystemProfiling=False, SUVerifyUpdateBeforeExtraction=True,
-                    SURequireSignedFeed=True)
+        info.update(
+            SUFeedURL=meta["feed"],
+            SUPublicEDKey=meta["public_key"],
+            SUEnableAutomaticChecks=True,
+            SUScheduledCheckInterval=21600,
+            SUAutomaticallyUpdate=False,
+            SUAllowsAutomaticUpdates=False,
+            SUEnableSystemProfiling=False,
+            SUVerifyUpdateBeforeExtraction=True,
+            SURequireSignedFeed=True,
+        )
     path.write_bytes(plistlib.dumps(info))
 
 

@@ -9,22 +9,27 @@ out; `tweak(params, "pre" | "post")` adjusts the parameters before and after
 
 Import it with EXPDATA_REFERENCE set to a clean `git archive` of 28bf883.
 """
+
 import json
 import os
 import sys
 from pathlib import Path
 
 EXP = Path(os.environ["EXPDATA_REFERENCE"]).resolve()
-for var, folder in [("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "mpl"), ("XDG_CACHE_HOME", "cache")]:
+for var, folder in [
+    ("NUMBA_CACHE_DIR", "numba"),
+    ("MPLCONFIGDIR", "mpl"),
+    ("XDG_CACHE_HOME", "cache"),
+]:
     os.environ.setdefault(var, f"/tmp/spektrafilm-exp-data-{folder}")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(EXP / "src"))
 
 import numpy as np
 import spektrafilm
-from spektrafilm import init_params, digest_params
-from spektrafilm.runtime import pipeline as pl
+from spektrafilm import digest_params, init_params
 from spektrafilm.data.profiles_loader import profile_from_dict
+from spektrafilm.runtime import pipeline as pl
 
 assert Path(spektrafilm.__file__).resolve().is_relative_to(EXP), spektrafilm.__file__
 NEGS_DATA = Path(__file__).resolve().parents[2] / "data"
@@ -32,7 +37,9 @@ NEGS_DATA = Path(__file__).resolve().parents[2] / "data"
 
 def load_profile(stock):
     """Negs' data (verbatim 28bf883 profiles plus the Negs-only stocks)."""
-    return profile_from_dict(json.loads((NEGS_DATA / f"profiles/{stock}.json").read_text()))
+    return profile_from_dict(
+        json.loads((NEGS_DATA / f"profiles/{stock}.json").read_text())
+    )
 
 
 def make_params(film, paper, scan_film=False, linear=True, tweak=None):
@@ -59,4 +66,6 @@ def make_params(film, paper, scan_film=False, linear=True, tweak=None):
 
 def render(params, image, collect=None):
     pipe = pl.SimulationPipeline(params)
-    return np.asarray(pipe.process(np.array(image, dtype=float), collect=collect), dtype=float), pipe
+    return np.asarray(
+        pipe.process(np.array(image, dtype=float), collect=collect), dtype=float
+    ), pipe

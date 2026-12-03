@@ -19,10 +19,17 @@ def write_tiff(path, width, height):
     if width < 1 or height < 1 or pixels + size >= 2**32:
         raise ValueError("positive dimensions fitting a classic TIFF are required")
     tags = [
-        (256, 4, 1, width), (257, 4, 1, height), (258, 3, 3, extra),
-        (259, 3, 1, 1), (262, 3, 1, 2), (273, 4, 1, pixels),
-        (277, 3, 1, 3), (278, 4, 1, height), (279, 4, 1, size),
-        (284, 3, 1, 1), (339, 3, 3, extra + 6),
+        (256, 4, 1, width),
+        (257, 4, 1, height),
+        (258, 3, 3, extra),
+        (259, 3, 1, 1),
+        (262, 3, 1, 2),
+        (273, 4, 1, pixels),
+        (277, 3, 1, 3),
+        (278, 4, 1, height),
+        (279, 4, 1, size),
+        (284, 3, 1, 1),
+        (339, 3, 3, extra + 6),
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as f:
@@ -35,7 +42,11 @@ def write_tiff(path, width, height):
             row = bytearray()
             for x in range(width):
                 ramp = x / max(1, width - 1)
-                pixel = (40.0, 20.0, 10.0) if bright and (x // 64) % 2 else (ramp, ramp * 0.5, 0.18)
+                pixel = (
+                    (40.0, 20.0, 10.0)
+                    if bright and (x // 64) % 2
+                    else (ramp, ramp * 0.5, 0.18)
+                )
                 row.extend(struct.pack("<3f", *pixel))
             rows.append(row)
         for y in range(height):

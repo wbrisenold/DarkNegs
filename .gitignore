@@ -33,3 +33,6 @@ local-assets/
 # SwiftPM local build and IDE state
 macos/.build/
 macos/.swiftpm/
+
+# ruff
+.ruff_cache/

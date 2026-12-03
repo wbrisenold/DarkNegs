@@ -63,6 +63,7 @@ extracted points drawn back onto the page render.
 Usage: python -I extract_pdf.py --recipe recipe.json --pdf-dir <folder> --out <packet dir>
          [--stock <id>] [--overlays <dir>]
 """
+
 import argparse
 import csv
 import hashlib
@@ -78,7 +79,12 @@ N_BEZIER = 64
 
 def bezier(p, n=N_BEZIER):
     t = np.linspace(0, 1, n)[:, None]
-    return (1 - t) ** 3 * p[0] + 3 * (1 - t) ** 2 * t * p[1] + 3 * (1 - t) * t * t * p[2] + t ** 3 * p[3]
+    return (
+        (1 - t) ** 3 * p[0]
+        + 3 * (1 - t) ** 2 * t * p[1]
+        + 3 * (1 - t) * t * t * p[2]
+        + t**3 * p[3]
+    )
 
 
 def sample_items(items):
@@ -120,7 +126,9 @@ def quad_rect(items):
     the Data Guide's are hand-drafted, one corner up to 0.25 pt off). Its bounding box."""
     if len(items) != 4 or any(it[0] != "l" for it in items):
         return None
-    if not all(abs(it[1].x - it[2].x) < 0.5 or abs(it[1].y - it[2].y) < 0.5 for it in items):
+    if not all(
+        abs(it[1].x - it[2].x) < 0.5 or abs(it[1].y - it[2].y) < 0.5 for it in items
+    ):
         return None
     xs, ys = [it[1].x for it in items], [it[1].y for it in items]
     return pymupdf.Rect(min(xs), min(ys), max(xs), max(ys))
@@ -140,7 +148,12 @@ def find_frame(drawings, rect, tol=3.0, kinds=("s", "fs"), quads=False, any_re=F
         else:
             continue
         for r in rects:
-            err = max(abs(r.x0 - rect[0]), abs(r.y0 - rect[1]), abs(r.x1 - rect[2]), abs(r.y1 - rect[3]))
+            err = max(
+                abs(r.x0 - rect[0]),
+                abs(r.y0 - rect[1]),
+                abs(r.x1 - rect[2]),
+                abs(r.y1 - rect[3]),
+            )
             if err < tol and (best is None or err < best[0]):
                 best = (err, r)
     if best is None:
@@ -153,18 +166,28 @@ def is_tick(a, b, frame, tol=0.6, lo=2.0, hi=12.0, edges=None, straddle=False):
     frame edge running inward and perpendicular to it, else None. edges limits the frame
     edges ("y0", "y1", "x0", "x1": PDF top, bottom, left, right on an unrotated page) whose
     ticks count; straddle also accepts a tick drawn across its edge (one end each side)."""
+
     def on(e, name, p, q, inward):
         if edges is not None and name not in edges:
             return False
         if abs(p - e) <= tol and (q - p) * inward > 0:
             return True
         return straddle and min(p, q) < e - tol and max(p, q) > e + tol
-    if abs(a.x - b.x) < 0.02 and lo <= abs(a.y - b.y) <= hi and frame.x0 < a.x < frame.x1:
+
+    if (
+        abs(a.x - b.x) < 0.02
+        and lo <= abs(a.y - b.y) <= hi
+        and frame.x0 < a.x < frame.x1
+    ):
         for e, name, inward in ((frame.y0, "y0", 1), (frame.y1, "y1", -1)):
             for p, q in ((a, b), (b, a)):
                 if on(e, name, p.y, q.y, inward):
                     return "x"
-    if abs(a.y - b.y) < 0.02 and lo <= abs(a.x - b.x) <= hi and frame.y0 < a.y < frame.y1:
+    if (
+        abs(a.y - b.y) < 0.02
+        and lo <= abs(a.x - b.x) <= hi
+        and frame.y0 < a.y < frame.y1
+    ):
         for e, name, inward in ((frame.x0, "x0", 1), (frame.x1, "x1", -1)):
             for p, q in ((a, b), (b, a)):
                 if on(e, name, p.x, q.x, inward):
@@ -172,8 +195,16 @@ def is_tick(a, b, frame, tol=0.6, lo=2.0, hi=12.0, edges=None, straddle=False):
     return None
 
 
-def gridlines(drawings, frame, min_frac=0.3, crossing=False, ticks=False, width=None, tick_edges=None,
-              tick_straddle=False):
+def gridlines(
+    drawings,
+    frame,
+    min_frac=0.3,
+    crossing=False,
+    ticks=False,
+    width=None,
+    tick_edges=None,
+    tick_straddle=False,
+):
     """Axis-parallel stroked line segments inside the frame: {'x': [...], 'y': [...]}
     holding the constant coordinate of each (deduplicated to 0.05 pt). With crossing,
     a segment may run past the frame; its part inside must still be min_frac long. With
@@ -194,9 +225,16 @@ def gridlines(drawings, frame, min_frac=0.3, crossing=False, ticks=False, width=
                 if k is not None:
                     found[k].append((a.x + b.x) / 2 if k == "x" else (a.y + b.y) / 2)
                     continue
-                if tick_edges is not None and is_tick(a, b, frame, straddle=True) is not None:
+                if (
+                    tick_edges is not None
+                    and is_tick(a, b, frame, straddle=True) is not None
+                ):
                     continue  # a tick on an edge left out (a second scale), never a gridline
-            inside = all(frame.x0 - 0.6 <= p.x <= frame.x1 + 0.6 and frame.y0 - 0.6 <= p.y <= frame.y1 + 0.6 for p in (a, b))
+            inside = all(
+                frame.x0 - 0.6 <= p.x <= frame.x1 + 0.6
+                and frame.y0 - 0.6 <= p.y <= frame.y1 + 0.6
+                for p in (a, b)
+            )
             if crossing and not inside:
                 if abs(a.x - b.x) < 0.02 and frame.x0 < a.x < frame.x1:
                     lo, hi = max(min(a.y, b.y), frame.y0), min(max(a.y, b.y), frame.y1)
@@ -232,11 +270,17 @@ def fit_axis(spec, grid, frame):
     pos = np.array(grid[spec["pdf"]])
     vals = np.array(spec["gridlines"], float)
     if pos.size != vals.size:
-        raise ValueError(f"axis on pdf {spec['pdf']}: found {pos.size} gridlines {np.round(pos, 2).tolist()}, spec lists {vals.size}")
+        raise ValueError(
+            f"axis on pdf {spec['pdf']}: found {pos.size} gridlines {np.round(pos, 2).tolist()}, spec lists {vals.size}"
+        )
     edges = (frame.x0, frame.x1) if spec["pdf"] == "x" else (frame.y0, frame.y1)
     fit_pos, fit_vals = pos, vals
     # labelled frame edges are ticks too; an entry may be null where only one edge is labelled
-    fr_edges = [(e, v) for e, v in zip(edges, spec["frame"]) if v is not None] if spec.get("frame") is not None else []
+    fr_edges = (
+        [(e, v) for e, v in zip(edges, spec["frame"]) if v is not None]
+        if spec.get("frame") is not None
+        else []
+    )
     if fr_edges:
         fit_pos = np.concatenate([pos, [e for e, _ in fr_edges]])
         fit_vals = np.concatenate([vals, [v for _, v in fr_edges]])
@@ -245,25 +289,39 @@ def fit_axis(spec, grid, frame):
     A = np.column_stack([fit_pos, np.ones_like(fit_pos)])
     (a, b), *_ = np.linalg.lstsq(A, fit_vals, rcond=None)
     span = abs(a * (edges[1] - edges[0]))
-    res = {"pdf": spec["pdf"], "slope": a, "offset": b, "span": span,
-           "gridline_pdf": pos.round(4).tolist(), "gridline_residual": (a * pos + b - vals).round(6).tolist(),
-           "frame_pdf": list(edges), "frame_value": [a * e + b for e in edges]}
+    res = {
+        "pdf": spec["pdf"],
+        "slope": a,
+        "offset": b,
+        "span": span,
+        "gridline_pdf": pos.round(4).tolist(),
+        "gridline_residual": (a * pos + b - vals).round(6).tolist(),
+        "frame_pdf": list(edges),
+        "frame_value": [a * e + b for e in edges],
+    }
     worst = float(np.max(np.abs(a * pos + b - vals))) / span
     if spec.get("frame") is not None and None in spec["frame"]:
-        fres = [None if v is None else round(a * e + b - v, 6) for e, v in zip(edges, spec["frame"])]
+        fres = [
+            None if v is None else round(a * e + b - v, 6)
+            for e, v in zip(edges, spec["frame"])
+        ]
         res["frame_residual"] = fres
         worst = max([worst] + [abs(r) / span for r in fres if r is not None])
     elif spec.get("frame") is not None:
         fr = np.array(spec["frame"], float)
         res["frame_residual"] = (np.array(res["frame_value"]) - fr).round(6).tolist()
-        worst = max(worst, float(np.max(np.abs(np.array(res["frame_value"]) - fr))) / span)
+        worst = max(
+            worst, float(np.max(np.abs(np.array(res["frame_value"]) - fr))) / span
+        )
     res["worst_over_span"] = worst
     # "gate": a recorded exception for a hand-drafted chart whose own gridlines are
     # uneven (no straight line reproduces them); it needs "gate_reason" and the physical
     # check that justified it. Default is the method's 0.2 % of span.
     gate = spec.get("gate", 0.002)
     if gate != 0.002 and not spec.get("gate_reason"):
-        raise ValueError(f"axis on pdf {spec['pdf']}: a gate other than 0.2 % needs a gate_reason")
+        raise ValueError(
+            f"axis on pdf {spec['pdf']}: a gate other than 0.2 % needs a gate_reason"
+        )
     res["gate"], res["pass"] = gate, worst <= gate
     if spec.get("gate_reason"):
         res["gate_reason"] = spec["gate_reason"]
@@ -282,7 +340,9 @@ def style_match(d, cs):
     dashed = bool(d.get("dashes")) and d["dashes"].strip() not in ("[] 0", "[]0")
     if "dashes" in cs:
         want = cs["dashes"]
-        style = (d.get("dashes") or "").strip() == want or (want in ("[] 0", "") and not dashed)
+        style = (d.get("dashes") or "").strip() == want or (
+            want in ("[] 0", "") and not dashed
+        )
     else:
         style = dashed == cs.get("dashed", False)
     if "width" in cs and abs((d.get("width") or 0) - cs["width"]) > 0.005:
@@ -296,18 +356,28 @@ def select_subpath(drawings, frame, name, cs):
     for i, d in enumerate(drawings):
         if d["type"] not in ("s", "fs") or not style_match(d, cs):
             continue
-        if any(it[0] not in ("l", "c") for it in d["items"]):  # rectangles and quads are never curves
+        if any(
+            it[0] not in ("l", "c") for it in d["items"]
+        ):  # rectangles and quads are never curves
             continue
         for j, run in enumerate(split_subpaths(d["items"])):
-            if not any(it[0] == "c" for it in run) and not (cs.get("polyline") and len(run) >= cs.get("min_items", 10)):
+            if not any(it[0] == "c" for it in run) and not (
+                cs.get("polyline") and len(run) >= cs.get("min_items", 10)
+            ):
                 continue
             pts = sample_items(run)
-            if not (pts[:, 0].min() >= frame.x0 - 1 and pts[:, 0].max() <= frame.x1 + 1
-                    and pts[:, 1].min() >= frame.y0 - 1 and pts[:, 1].max() <= frame.y1 + 1):
+            if not (
+                pts[:, 0].min() >= frame.x0 - 1
+                and pts[:, 0].max() <= frame.x1 + 1
+                and pts[:, 1].min() >= frame.y0 - 1
+                and pts[:, 1].max() <= frame.y1 + 1
+            ):
                 continue
             cands.append(((i, j), pts))
     if len(cands) != sel["of"]:
-        raise ValueError(f"{name}: found {len(cands)} matching subpaths {[k for k, _ in cands]}, expected {sel['of']}")
+        raise ValueError(
+            f"{name}: found {len(cands)} matching subpaths {[k for k, _ in cands]}, expected {sel['of']}"
+        )
     if sel["sort"] == "x_at_min_y":
         cands.sort(key=lambda c: c[1][np.argmin(c[1][:, 1]), 0])
     else:
@@ -319,7 +389,9 @@ def select_subpath(drawings, frame, name, cs):
 
 def select_paths(drawings, frame, name, cs):
     if cs.get("polyline") and "width" not in cs:
-        raise ValueError(f"{name}: a polyline curve needs its stroke width, so gridlines are never taken")
+        raise ValueError(
+            f"{name}: a polyline curve needs its stroke width, so gridlines are never taken"
+        )
     if "select" in cs:
         return select_subpath(drawings, frame, name, cs)
     paths = []
@@ -327,22 +399,35 @@ def select_paths(drawings, frame, name, cs):
         if d["type"] not in ("s", "fs"):
             continue
         if not any(it[0] == "c" for it in d["items"]) and not (
-                cs.get("polyline") and all(it[0] == "l" for it in d["items"]) and len(d["items"]) >= cs.get("min_items", 10)):
+            cs.get("polyline")
+            and all(it[0] == "l" for it in d["items"])
+            and len(d["items"]) >= cs.get("min_items", 10)
+        ):
             continue
         r = d["rect"]
-        if not (r.x0 >= frame.x0 - 1 and r.x1 <= frame.x1 + 1 and r.y0 >= frame.y0 - 1 and r.y1 <= frame.y1 + 1):
+        if not (
+            r.x0 >= frame.x0 - 1
+            and r.x1 <= frame.x1 + 1
+            and r.y0 >= frame.y0 - 1
+            and r.y1 <= frame.y1 + 1
+        ):
             continue
         if style_match(d, cs):
             paths.append((i, sample_items(d["items"])))
     if len(paths) != cs.get("paths", 1):
-        raise ValueError(f"{name}: found {len(paths)} matching paths (indices {[i for i, _ in paths]}), expected {cs.get('paths', 1)}")
+        raise ValueError(
+            f"{name}: found {len(paths)} matching paths (indices {[i for i, _ in paths]}), expected {cs.get('paths', 1)}"
+        )
     return paths
 
 
 def join_parts(drawings, frame, name, cs, k):
     """A curve drawn in pieces (curve "parts", see the module docstring). k is the PDF
     coordinate (0 x, 1 y) along which the exposure axis runs."""
-    sel = [select_paths(drawings, frame, f"{name} part {n}", ps) for n, ps in enumerate(cs["parts"])]
+    sel = [
+        select_paths(drawings, frame, f"{name} part {n}", ps)
+        for n, ps in enumerate(cs["parts"])
+    ]
     ids = [f"part{n}:" + "+".join(str(i) for i, _ in s) for n, s in enumerate(sel)]
     parts = [np.concatenate([p for _, p in s]) for s in sel]
     parts = [p[np.argsort(p[:, k], kind="stable")] for p in parts]
@@ -351,19 +436,27 @@ def join_parts(drawings, frame, name, cs, k):
     for n in range(1, len(parts)):
         end = out[-1][1][-1]
         p = parts[n]
-        if cs["parts"][n - 1].get("until_next"):  # this part starts on the previous one's line
+        if cs["parts"][n - 1].get(
+            "until_next"
+        ):  # this part starts on the previous one's line
             gap = float(np.min(np.hypot(*(parts[n - 1] - p[0]).T)))
         else:  # the previous part ends on this one's line
             gap = float(np.min(np.hypot(*(p - end).T)))
         if gap > tol:
-            raise ValueError(f"{name}: part {n} starts {gap:.3f} pt from the end of part {n - 1}, over {tol} pt")
+            raise ValueError(
+                f"{name}: part {n} starts {gap:.3f} pt from the end of part {n - 1}, over {tol} pt"
+            )
         keep = p[:, k] > end[k]
         if cs["parts"][n].get("until_next"):
             if n + 1 == len(parts):
-                raise ValueError(f"{name}: part {n} has until_next but is the last part")
+                raise ValueError(
+                    f"{name}: part {n} has until_next but is the last part"
+                )
             keep &= p[:, k] < parts[n + 1][:, k].min()
         if not keep.any():
-            raise ValueError(f"{name}: part {n} has no points beyond the end of part {n - 1}")
+            raise ValueError(
+                f"{name}: part {n} has no points beyond the end of part {n - 1}"
+            )
         out.append((ids[n], p[keep]))
         joins.append(round(gap, 4))
     return out, joins
@@ -371,29 +464,50 @@ def join_parts(drawings, frame, name, cs, k):
 
 def extract_panel(page, drawings, panel):
     fill = panel.get("frame_kind") == "fill"
-    frame = find_frame(drawings, panel["frame"], kinds=("f", "fs") if fill else ("s", "fs"), quads=fill,
-                       any_re=panel.get("frame_any_re", False))
-    grid = gridlines(drawings, frame, crossing=panel.get("grid_crossing", False), ticks=panel.get("ticks", False),
-                     width=panel.get("grid_width"), tick_edges=panel.get("tick_edges"),
-                     tick_straddle=panel.get("tick_straddle", False))
+    frame = find_frame(
+        drawings,
+        panel["frame"],
+        kinds=("f", "fs") if fill else ("s", "fs"),
+        quads=fill,
+        any_re=panel.get("frame_any_re", False),
+    )
+    grid = gridlines(
+        drawings,
+        frame,
+        crossing=panel.get("grid_crossing", False),
+        ticks=panel.get("ticks", False),
+        width=panel.get("grid_width"),
+        tick_edges=panel.get("tick_edges"),
+        tick_straddle=panel.get("tick_straddle", False),
+    )
     for ign in panel.get("grid_ignore", []):  # a stray line drawn next to a gridline
         if not ign.get("reason"):
             raise ValueError("grid_ignore needs a reason")
         hits = [g for g in grid[ign["pdf"]] if abs(g - ign["at"]) <= 0.05]
         if len(hits) != 1:
-            raise ValueError(f"grid_ignore: no single line at pdf {ign['pdf']} {ign['at']} in {grid[ign['pdf']]}")
+            raise ValueError(
+                f"grid_ignore: no single line at pdf {ign['pdf']} {ign['at']} in {grid[ign['pdf']]}"
+            )
         grid[ign["pdf"]] = [g for g in grid[ign["pdf"]] if g not in hits]
     axes = {k: fit_axis(panel["axes"][k], grid, frame) for k in ("x", "y")}
     curves = {}
     for name, cs in panel["curves"].items():
         joins = None
         if "parts" in cs:
-            paths, joins = join_parts(drawings, frame, name, cs, 0 if axes["x"]["pdf"] == "x" else 1)
+            paths, joins = join_parts(
+                drawings, frame, name, cs, 0 if axes["x"]["pdf"] == "x" else 1
+            )
         else:
             paths = select_paths(drawings, frame, name, cs)
         pdf = np.concatenate([p for _, p in paths])
-        x = axes["x"]["slope"] * pdf[:, 0 if axes["x"]["pdf"] == "x" else 1] + axes["x"]["offset"]
-        y = axes["y"]["slope"] * pdf[:, 0 if axes["y"]["pdf"] == "x" else 1] + axes["y"]["offset"]
+        x = (
+            axes["x"]["slope"] * pdf[:, 0 if axes["x"]["pdf"] == "x" else 1]
+            + axes["x"]["offset"]
+        )
+        y = (
+            axes["y"]["slope"] * pdf[:, 0 if axes["y"]["pdf"] == "x" else 1]
+            + axes["y"]["offset"]
+        )
         order = np.argsort(x, kind="stable")
         x, y, pdf = x[order], y[order], pdf[order]
         keep = np.concatenate([[True], np.diff(x) > 1e-9])
@@ -424,8 +538,10 @@ def write_csv(path, rows, header=None):
 
 def overlay(page, frame, curves, path, zoom=4.0):
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+
     clip = pymupdf.Rect(frame.x0 - 25, frame.y0 - 25, frame.x1 + 25, frame.y1 + 25)
     m = page.rotation_matrix
     dclip = clip * m
@@ -433,7 +549,7 @@ def overlay(page, frame, curves, path, zoom=4.0):
     img = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)
     fig, ax = plt.subplots(figsize=(pix.width / 100, pix.height / 100), dpi=100)
     ax.imshow(img[:, :, :3], extent=(dclip.x0, dclip.x1, dclip.y1, dclip.y0))
-    for name, c in curves.items():
+    for _name, c in curves.items():
         p = np.array([[*(pymupdf.Point(*q) * m)] for q in c["pdf"][::3]])
         ax.plot(p[:, 0], p[:, 1], ".", ms=1.2, color="black")
     ax.set_axis_off()
@@ -457,7 +573,9 @@ def main():
         pdf_path = Path(a.pdf_dir) / src["file"]
         digest = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
         if digest != src["sha256"]:
-            raise SystemExit(f"{stock}: {src['file']} is not the pinned revision ({digest})")
+            raise SystemExit(
+                f"{stock}: {src['file']} is not the pinned revision ({digest})"
+            )
         doc = pymupdf.open(pdf_path)
         if doc.needs_pass:
             doc.authenticate("")
@@ -467,28 +585,55 @@ def main():
             page = doc[panel["page"]]
             drawings = page.get_drawings()
             frame, axes, curves = extract_panel(page, drawings, panel)
-            rep = {"page": panel["page"], "page_rotation": page.rotation, "frame_pdf": list(frame), "axes": axes,
-                   "conversion": panel.get("conversion"), "curves": {}}
+            rep = {
+                "page": panel["page"],
+                "page_rotation": page.rotation,
+                "frame_pdf": list(frame),
+                "axes": axes,
+                "conversion": panel.get("conversion"),
+                "curves": {},
+            }
             for name, c in curves.items():
                 x, y = convert(name, c["x"], c["y"], panel.get("conversion"))
                 write_csv(out / f"{name}.csv", np.column_stack([x, y]))
-                write_csv(out / "trace" / f"{name}.csv", np.column_stack([x, y, c["pdf"]]),
-                          header=["x", "y", "pdf_x_pt", "pdf_y_pt"])
-                rep["curves"][name] = {"paths": c["paths"], "points": int(x.size), "x_range": [float(x[0]), float(x[-1])],
-                                       "y_range": [float(np.min(y)), float(np.max(y))]}
+                write_csv(
+                    out / "trace" / f"{name}.csv",
+                    np.column_stack([x, y, c["pdf"]]),
+                    header=["x", "y", "pdf_x_pt", "pdf_y_pt"],
+                )
+                rep["curves"][name] = {
+                    "paths": c["paths"],
+                    "points": int(x.size),
+                    "x_range": [float(x[0]), float(x[-1])],
+                    "y_range": [float(np.min(y)), float(np.max(y))],
+                }
                 if "joins_pt" in c:
                     rep["curves"][name]["joins_pt"] = c["joins_pt"]
             report["panels"][pname] = rep
             if a.overlays:
                 Path(a.overlays).mkdir(parents=True, exist_ok=True)
                 overlay(page, frame, curves, Path(a.overlays) / f"{stock}-{pname}.png")
-            print(stock, pname, "axes", {k: (round(v["worst_over_span"] * 100, 4), v["pass"]) for k, v in axes.items()},
-                  {n: c["points"] for n, c in rep["curves"].items()})
-        report["pass"] = all(ax["pass"] for p in report["panels"].values() for ax in p["axes"].values())
-        (out / "extraction.json").write_text(json.dumps(report, indent=1, default=float) + "\n")
+            print(
+                stock,
+                pname,
+                "axes",
+                {
+                    k: (round(v["worst_over_span"] * 100, 4), v["pass"])
+                    for k, v in axes.items()
+                },
+                {n: c["points"] for n, c in rep["curves"].items()},
+            )
+        report["pass"] = all(
+            ax["pass"] for p in report["panels"].values() for ax in p["axes"].values()
+        )
+        (out / "extraction.json").write_text(
+            json.dumps(report, indent=1, default=float) + "\n"
+        )
         (out / "info.txt").write_text(spec["info"])
         if not report["pass"]:
-            raise SystemExit(f"{stock}: axis calibration gate failed, see {out / 'extraction.json'}")
+            raise SystemExit(
+                f"{stock}: axis calibration gate failed, see {out / 'extraction.json'}"
+            )
 
 
 if __name__ == "__main__":

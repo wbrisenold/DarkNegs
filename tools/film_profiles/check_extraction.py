@@ -12,6 +12,7 @@ The precedent is a trace too, not ground truth (docs/adding-film-stocks.md D8).
 
 Usage: python -I check_extraction.py <stock csv dir> <precedent profile.json> [--json out]
 """
+
 import argparse
 import json
 import sys
@@ -49,8 +50,11 @@ def main():
         m = np.isfinite(ls[:, i]) & (pl.WL >= t[0, 0]) & (pl.WL <= t[-1, 0])
         mine = np.interp(pl.WL[m], t[:, 0], t[:, 1])
         diff = (mine - mine.mean()) - (ls[m, i] - ls[m, i].mean())
-        shape[c] = {"max_abs": float(np.max(np.abs(diff))), "n": int(m.sum()),
-                    "range_nm": [float(pl.WL[m][0]), float(pl.WL[m][-1])]}
+        shape[c] = {
+            "max_abs": float(np.max(np.abs(diff))),
+            "n": int(m.sum()),
+            "range_nm": [float(pl.WL[m][0]), float(pl.WL[m][-1])],
+        }
     res["log_sensitivity_shape"] = shape
     res["log_sensitivity_pass"] = all(v["max_abs"] <= 0.05 for v in shape.values())
     t = csv(d / "dye_density_min.csv")
@@ -78,11 +82,17 @@ def main():
         prec = np.interp(grid + x_prec, le, model[:, i])
         sel = (mine > 0.05) | (prec > 0.05)
         diff = mine[sel] - prec[sel]
-        cmp[c] = {"max_abs": float(np.max(np.abs(diff))), "mean": float(np.mean(diff)), "dmin_trace": dmin[c],
-                  "range_logE": [float(grid[sel][0]), float(grid[sel][-1])]}
+        cmp[c] = {
+            "max_abs": float(np.max(np.abs(diff))),
+            "mean": float(np.mean(diff)),
+            "dmin_trace": dmin[c],
+            "range_logE": [float(grid[sel][0]), float(grid[sel][-1])],
+        }
     res["curves_minus_dmin"] = cmp
     res["curves_pass"] = all(v["max_abs"] <= 0.03 for v in cmp.values())
-    res["pass"] = res["log_sensitivity_pass"] and res["dmin_pass"] and res["curves_pass"]
+    res["pass"] = (
+        res["log_sensitivity_pass"] and res["dmin_pass"] and res["curves_pass"]
+    )
     print(json.dumps(res, indent=1))
     if a.json:
         Path(a.json).write_text(json.dumps(res, indent=1) + "\n")

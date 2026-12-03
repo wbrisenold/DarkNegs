@@ -2,6 +2,7 @@
 
 Usage: compare.py REF.f64 TEST.f64 WIDTH HEIGHT OUT.json [HEATMAP.png]
 """
+
 import json
 import sys
 
@@ -19,13 +20,17 @@ def to_lab(encoded):
     rgb = np.clip(encoded, 0.0, 1.0)
     linear = colour.models.eotf_sRGB(rgb)
     xyz = colour.RGB_to_XYZ(linear, colour.RGB_COLOURSPACES["sRGB"])
-    return colour.XYZ_to_Lab(xyz, colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D65"])
+    return colour.XYZ_to_Lab(
+        xyz, colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D65"]
+    )
 
 
 def delta_e(ref, test, rows=256):
     out = np.empty(ref.shape[:2])
     for y in range(0, ref.shape[0], rows):
-        out[y:y + rows] = colour.delta_E(to_lab(ref[y:y + rows]), to_lab(test[y:y + rows]), method="CIE 2000")
+        out[y : y + rows] = colour.delta_E(
+            to_lab(ref[y : y + rows]), to_lab(test[y : y + rows]), method="CIE 2000"
+        )
     return out
 
 
@@ -37,7 +42,9 @@ def main():
     flat = de.ravel()
     code_ref = np.round(np.clip(ref, 0, 1) * 255)
     code_test = np.round(np.clip(test, 0, 1) * 255)
-    code16 = np.abs(np.round(np.clip(ref, 0, 1) * 65535) - np.round(np.clip(test, 0, 1) * 65535))
+    code16 = np.abs(
+        np.round(np.clip(ref, 0, 1) * 65535) - np.round(np.clip(test, 0, 1) * 65535)
+    )
     y, x = np.unravel_index(np.argmax(de), de.shape)
     stats = {
         "pixels": int(flat.size),

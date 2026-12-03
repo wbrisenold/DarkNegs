@@ -4,12 +4,11 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import plistlib
 import shutil
 import subprocess
 import sys
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL_RELATIVE = Path("dist/negs-macos/Negs.app")
@@ -23,11 +22,15 @@ FEATURE_MARKERS = (
 
 
 def run(*args):
-    return subprocess.run(args, check=True, text=True, capture_output=True).stdout.strip()
+    return subprocess.run(
+        args, check=True, text=True, capture_output=True
+    ).stdout.strip()
 
 
 def source_revision():
-    return os.environ.get("GITHUB_SHA") or run("git", "-C", str(ROOT), "rev-parse", "HEAD")
+    return os.environ.get("GITHUB_SHA") or run(
+        "git", "-C", str(ROOT), "rev-parse", "HEAD"
+    )
 
 
 def source_branch():
@@ -55,9 +58,13 @@ def stamp(args):
     print(json.dumps(manifest, indent=2))
 
 
-def verify_app(app, architectures, expected_revision, expected_branch, allow_dirty=False):
+def verify_app(
+    app, architectures, expected_revision, expected_branch, allow_dirty=False
+):
     app = app.resolve(strict=True)
-    executable_name = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
+    executable_name = plistlib.loads((app / "Contents/Info.plist").read_bytes())[
+        "CFBundleExecutable"
+    ]
     executable = app / "Contents/MacOS" / executable_name
     if not executable.is_file():
         raise ValueError(f"App executable is missing: {executable}")
@@ -93,7 +100,11 @@ def verify_app(app, architectures, expected_revision, expected_branch, allow_dir
         raise ValueError(f"App is missing required features: {', '.join(missing)}")
 
     run("codesign", "--verify", "--deep", "--strict", str(app))
-    return {"app": str(app), "architectures": sorted(actual_architectures), "manifest": manifest}
+    return {
+        "app": str(app),
+        "architectures": sorted(actual_architectures),
+        "manifest": manifest,
+    }
 
 
 def distribution_app_bundles(dist_root):
@@ -132,8 +143,14 @@ def clean_legacy_dist_apps(dist_root, canonical_app):
             removed.append(str(app))
     stray = [p for p in distribution_app_bundles(dist_root) if p != canonical]
     if stray:
-        raise ValueError("Unexpected app bundles remain under dist: " + ", ".join(map(str, stray)))
-    print(json.dumps({"removed_legacy_apps": removed, "canonical_app": str(canonical)}, indent=2))
+        raise ValueError(
+            "Unexpected app bundles remain under dist: " + ", ".join(map(str, stray))
+        )
+    print(
+        json.dumps(
+            {"removed_legacy_apps": removed, "canonical_app": str(canonical)}, indent=2
+        )
+    )
 
 
 def main():
@@ -143,11 +160,15 @@ def main():
     stamping = commands.add_parser("stamp")
     stamping.add_argument("--app", required=True, type=Path)
     stamping.add_argument("--build-mode", required=True, choices=("debug", "release"))
-    stamping.add_argument("--architectures", required=True, nargs="+", choices=("arm64", "x86_64"))
+    stamping.add_argument(
+        "--architectures", required=True, nargs="+", choices=("arm64", "x86_64")
+    )
 
     verifying = commands.add_parser("verify")
     verifying.add_argument("--app", required=True, type=Path)
-    verifying.add_argument("--architectures", required=True, nargs="+", choices=("arm64", "x86_64"))
+    verifying.add_argument(
+        "--architectures", required=True, nargs="+", choices=("arm64", "x86_64")
+    )
     verifying.add_argument("--source-revision", default=None)
     verifying.add_argument("--source-branch", default=None)
     verifying.add_argument("--dist-root", type=Path)
@@ -174,7 +195,13 @@ def main():
             print(json.dumps(result, indent=2))
         else:
             clean_legacy_dist_apps(args.dist_root, args.canonical_app)
-    except (OSError, ValueError, subprocess.CalledProcessError, KeyError, json.JSONDecodeError) as error:
+    except (
+        OSError,
+        ValueError,
+        subprocess.CalledProcessError,
+        KeyError,
+        json.JSONDecodeError,
+    ) as error:
         print(f"macOS app verification failed: {error}", file=sys.stderr)
         return 1
     return 0

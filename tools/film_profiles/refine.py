@@ -19,6 +19,7 @@ spektrafilm-env used by scripts/parity). Imports only from --python-source.
 Usage: python -I refine.py --python-source <28bf883 tree> --film <negs profile json>
          --paper <negs profile json> [--trust 0.3] [--evaluate-only] --out <json>
 """
+
 import argparse
 import copy
 import json
@@ -38,12 +39,14 @@ def setup(source):
 
 def load(path):
     from spektrafilm.data.profiles_loader import profile_from_dict
+
     return profile_from_dict(json.loads(Path(path).read_text()))
 
 
 def base_params(film, paper):
     from spektrafilm import init_params
     from spektrafilm.utils.gamut_compression import OutputGamutCompressSpec
+
     p = init_params("kodak_vision3_250d", "kodak_2383")
     p.film, p.print = film, paper
     p.film_render.grain.active = False
@@ -52,12 +55,18 @@ def base_params(film, paper):
     p.camera.auto_exposure = False
     p.settings.neutral_print_filters_from_database = False
     p.enlarger.illuminant = ILLUMINANT
-    p.enlarger.c_filter_neutral, p.enlarger.m_filter_neutral, p.enlarger.y_filter_neutral = START
+    (
+        p.enlarger.c_filter_neutral,
+        p.enlarger.m_filter_neutral,
+        p.enlarger.y_filter_neutral,
+    ) = START
     p.enlarger.m_filter_shift = p.enlarger.y_filter_shift = 0.0
     p.io.input_color_space = "sRGB"
     p.io.input_cctf_decoding = False
     p.io.output_cctf_encoding = False
-    p.io.output_gamut_compress = OutputGamutCompressSpec(algorithm="off", lightness_compression=None)
+    p.io.output_gamut_compress = OutputGamutCompressSpec(
+        algorithm="off", lightness_compression=None
+    )
     p.debug.deactivate_spatial_effects = True
     p.debug.deactivate_stochastic_effects = True
     return p
@@ -65,6 +74,7 @@ def base_params(film, paper):
 
 def solve_filters(params):
     from spektrafilm.runtime.print_balance import solve_neutral_filter_shifts
+
     m, y = solve_neutral_filter_shifts(copy.deepcopy(params))
     return [START[0], START[1] + m, START[2] + y]
 
@@ -80,6 +90,7 @@ def corrected_film(film, scale, shift):
 def gray_ramp(params, film, scale=(1, 1, 1), shift=(0, 0, 0)):
     from spektrafilm.runtime.params_builder import digest_params
     from spektrafilm.runtime.pipeline import SimulationPipeline
+
     p = copy.deepcopy(params)
     p.film = corrected_film(film, scale, shift)
     out = np.zeros((len(EV_RAMP), 3))
@@ -87,7 +98,9 @@ def gray_ramp(params, film, scale=(1, 1, 1), shift=(0, 0, 0)):
     for i, ev in enumerate(EV_RAMP):
         q = copy.deepcopy(p)
         q.camera.exposure_compensation_ev = float(ev)
-        out[i] = SimulationPipeline(digest_params(q)).process(gray).reshape(-1, 3).mean(0)
+        out[i] = (
+            SimulationPipeline(digest_params(q)).process(gray).reshape(-1, 3).mean(0)
+        )
     return out
 
 
@@ -95,11 +108,15 @@ def metrics(rgb):
     g = rgb[:, 1]
     rel = np.stack([(rgb[:, 0] - g) / g, (rgb[:, 2] - g) / g], 1)
     i0 = EV_RAMP.index(0)
-    return {"rgb": rgb.round(6).tolist(),
-            "ev0_abs_r_minus_g": float(abs(rgb[i0, 0] - g[i0])), "ev0_abs_b_minus_g": float(abs(rgb[i0, 2] - g[i0])),
-            "mean_neutrality_error": float(np.abs(rel).max(1).mean()),
-            "rel_r_minus_g": rel[:, 0].round(5).tolist(), "rel_b_minus_g": rel[:, 1].round(5).tolist(),
-            "mean_abs_level_error": float(np.abs(rgb - 0.184).mean())}
+    return {
+        "rgb": rgb.round(6).tolist(),
+        "ev0_abs_r_minus_g": float(abs(rgb[i0, 0] - g[i0])),
+        "ev0_abs_b_minus_g": float(abs(rgb[i0, 2] - g[i0])),
+        "mean_neutrality_error": float(np.abs(rel).max(1).mean()),
+        "rel_r_minus_g": rel[:, 0].round(5).tolist(),
+        "rel_b_minus_g": rel[:, 1].round(5).tolist(),
+        "mean_abs_level_error": float(np.abs(rgb - 0.184).mean()),
+    }
 
 
 def main():
@@ -113,25 +130,46 @@ def main():
     a = ap.parse_args()
     setup(a.python_source)
     from scipy.optimize import least_squares
+
     film, paper = load(a.film), load(a.paper)
     params = base_params(film, paper)
     cmy = solve_filters(params)
-    params.enlarger.c_filter_neutral, params.enlarger.m_filter_neutral, params.enlarger.y_filter_neutral = cmy
+    (
+        params.enlarger.c_filter_neutral,
+        params.enlarger.m_filter_neutral,
+        params.enlarger.y_filter_neutral,
+    ) = cmy
     before = gray_ramp(params, film)
-    result = {"filters": cmy, "trust": a.trust, "ev_ramp": EV_RAMP, "before": metrics(before)}
+    result = {
+        "filters": cmy,
+        "trust": a.trust,
+        "ev_ramp": EV_RAMP,
+        "before": metrics(before),
+    }
     if not a.evaluate_only:
+
         def residues(x):
             rgb = gray_ramp(params, film, x[0:3], [x[3], 0, x[4]])
             bias = 2.0 * (np.array(x[0:3]) - 1)
             return np.concatenate(((rgb - 0.184).flatten(), bias * a.trust))
-        fit = least_squares(residues, [1., 1., 1., 0., 0.])
+
+        fit = least_squares(residues, [1.0, 1.0, 1.0, 0.0, 0.0])
         scale, shift = fit.x[0:3].tolist(), [float(fit.x[3]), 0.0, float(fit.x[4])]
-        result.update({"density_scale": scale, "log_exposure_shift": shift, "nfev": int(fit.nfev),
-                       "after": metrics(gray_ramp(params, film, scale, shift))})
+        result.update(
+            {
+                "density_scale": scale,
+                "log_exposure_shift": shift,
+                "nfev": int(fit.nfev),
+                "after": metrics(gray_ramp(params, film, scale, shift)),
+            }
+        )
     Path(a.out).write_text(json.dumps(result, indent=1) + "\n")
-    print(json.dumps({k: v for k, v in result.items() if k not in ("before", "after")}),
-          "neutrality before/after", result["before"]["mean_neutrality_error"],
-          result.get("after", {}).get("mean_neutrality_error"))
+    print(
+        json.dumps({k: v for k, v in result.items() if k not in ("before", "after")}),
+        "neutrality before/after",
+        result["before"]["mean_neutrality_error"],
+        result.get("after", {}).get("mean_neutrality_error"),
+    )
 
 
 if __name__ == "__main__":

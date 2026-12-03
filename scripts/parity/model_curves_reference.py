@@ -19,8 +19,8 @@ Usage: python -I model_curves_reference.py <experimental-checkout> < request.jso
 """
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def main():
@@ -34,7 +34,10 @@ def main():
         refresh_density_curves_from_model,
         select_development_time,
     )
-    from spektrafilm.utils.morph_curves import FilmChemistryParams, apply_print_curves_morph_with_layers
+    from spektrafilm.utils.morph_curves import (
+        FilmChemistryParams,
+        apply_print_curves_morph_with_layers,
+    )
 
     if not Path(spektrafilm.__file__).resolve().is_relative_to(source):
         raise RuntimeError(f"wrong reference imported: {spektrafilm.__file__}")
@@ -47,16 +50,21 @@ def main():
     if request["role"] == "film":
         model = data.density_curves_model
         curves, layers = apply_print_curves_morph_with_layers(
-            data.log_exposure, model, FilmChemistryParams(**request["morph"]),
+            data.log_exposure,
+            model,
+            FilmChemistryParams(**request["morph"]),
             profile_type=profile.info.type,
         )
         if model.n_layers <= 1:
             layers = None
-    json.dump({
-        "curves": np.asarray(curves).tolist(),
-        "layers": None if layers is None else np.asarray(layers).tolist(),
-        "import": spektrafilm.__file__,
-    }, sys.stdout)
+    json.dump(
+        {
+            "curves": np.asarray(curves).tolist(),
+            "layers": None if layers is None else np.asarray(layers).tolist(),
+            "import": spektrafilm.__file__,
+        },
+        sys.stdout,
+    )
 
 
 if __name__ == "__main__":

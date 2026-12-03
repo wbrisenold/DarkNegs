@@ -19,10 +19,12 @@ import importlib.metadata
 import inspect
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # siblings, also under `python -I`
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent)
+)  # siblings, also under `python -I`
 from check_parity import tree_hash  # noqa: E402
 from freeze_gamut_reference import pinned_tree_hash, require  # noqa: E402
 
@@ -33,6 +35,7 @@ SIZE = 5
 
 def bits(values):
     import numpy as np
+
     return [f"{v:016x}" for v in np.asarray(values, dtype="<f8").view("<u8")]
 
 
@@ -40,13 +43,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--git-repo", type=Path, default=ROOT.parent / "spektrafilm",
-                        help="spektrafilm Git checkout holding COMMIT (default: sibling ../spektrafilm)")
+    parser.add_argument(
+        "--git-repo",
+        type=Path,
+        default=ROOT.parent / "spektrafilm",
+        help="spektrafilm Git checkout holding COMMIT (default: sibling ../spektrafilm)",
+    )
     args = parser.parse_args()
     source = args.python_source.resolve()
     source_hash = tree_hash(source / "src/spektrafilm")
-    require(source_hash == pinned_tree_hash(args.git_repo, COMMIT),
-            f"Python reference tree differs from {COMMIT}")
+    require(
+        source_hash == pinned_tree_hash(args.git_repo, COMMIT),
+        f"Python reference tree differs from {COMMIT}",
+    )
     sys.dont_write_bytecode = True
     os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/spektrafilm-tetra-numba")
     sys.path.insert(0, str(source / "src"))
@@ -54,32 +63,66 @@ def main():
     import spektrafilm
     from spektrafilm.utils.fast_interp_lut import apply_lut_3d, apply_lut_tetrahedral_3d
 
-    require(Path(spektrafilm.__file__).resolve().is_relative_to(source), "wrong spektrafilm imported")
-    require(inspect.signature(apply_lut_3d).parameters["method"].default == "tetrahedral",
-            "apply_lut_3d no longer defaults to tetrahedral")
+    require(
+        Path(spektrafilm.__file__).resolve().is_relative_to(source),
+        "wrong spektrafilm imported",
+    )
+    require(
+        inspect.signature(apply_lut_3d).parameters["method"].default == "tetrahedral",
+        "apply_lut_3d no longer defaults to tetrahedral",
+    )
     rng = np.random.default_rng(20261026)
     lut = rng.uniform(-1.0, 2.0, (SIZE, SIZE, SIZE, 3))
     points = [rng.uniform(0.0, 1.0, 3) for _ in range(200)]
     # Ties between fractional parts (in cell units of 1/(SIZE-1)): every
     # ordering, equal pairs and all three equal.
     cell = 1.0 / (SIZE - 1)
-    for fr, fg, fb in [(0.3, 0.3, 0.1), (0.3, 0.1, 0.3), (0.1, 0.3, 0.3), (0.2, 0.2, 0.2),
-                       (0.7, 0.2, 0.2), (0.2, 0.7, 0.2), (0.2, 0.2, 0.7), (0.0, 0.5, 0.5),
-                       (0.5, 0.0, 0.5), (0.5, 0.5, 0.0), (0.6, 0.4, 0.2), (0.6, 0.2, 0.4),
-                       (0.2, 0.6, 0.4), (0.4, 0.6, 0.2), (0.2, 0.4, 0.6), (0.4, 0.2, 0.6)]:
+    for fr, fg, fb in [
+        (0.3, 0.3, 0.1),
+        (0.3, 0.1, 0.3),
+        (0.1, 0.3, 0.3),
+        (0.2, 0.2, 0.2),
+        (0.7, 0.2, 0.2),
+        (0.2, 0.7, 0.2),
+        (0.2, 0.2, 0.7),
+        (0.0, 0.5, 0.5),
+        (0.5, 0.0, 0.5),
+        (0.5, 0.5, 0.0),
+        (0.6, 0.4, 0.2),
+        (0.6, 0.2, 0.4),
+        (0.2, 0.6, 0.4),
+        (0.4, 0.6, 0.2),
+        (0.2, 0.4, 0.6),
+        (0.4, 0.2, 0.6),
+    ]:
         points.append((np.array([1, 2, 0]) + [fr, fg, fb]) * cell)
-    points += [np.array(p, dtype=float) for p in [
-        (0, 0, 0), (1, 1, 1), (0.25, 0.5, 0.75), (1, 0, 0.5), (0.999999, 1, 0.5),
-        (-0.2, 0.5, 1.3), (2.0, -1.0, 0.5), (1.0000001, 0.3, 0.3)]]
+    points += [
+        np.array(p, dtype=float)
+        for p in [
+            (0, 0, 0),
+            (1, 1, 1),
+            (0.25, 0.5, 0.75),
+            (1, 0, 0.5),
+            (0.999999, 1, 0.5),
+            (-0.2, 0.5, 1.3),
+            (2.0, -1.0, 0.5),
+            (1.0000001, 0.3, 0.3),
+        ]
+    ]
     image = np.asarray(points, dtype=np.float64).reshape(-1, 1, 3)
     out = np.asarray(apply_lut_3d(lut, image), dtype=np.float64)
-    require(np.array_equal(out, apply_lut_tetrahedral_3d(lut, image)), "default isn't tetrahedral")
+    require(
+        np.array_equal(out, apply_lut_tetrahedral_3d(lut, image)),
+        "default isn't tetrahedral",
+    )
     require(np.isfinite(out).all(), "invalid output")
     fixture = {
         "reference_commit": COMMIT,
         "source_tree_sha256": source_hash,
         "generator": "scripts/parity/freeze_tetrahedral_lut_reference.py",
-        "dependencies": {name: importlib.metadata.version(name) for name in ["numpy", "numba"]},
+        "dependencies": {
+            name: importlib.metadata.version(name) for name in ["numpy", "numba"]
+        },
         "function": "spektrafilm.utils.fast_interp_lut.apply_lut_3d (default method)",
         # IEEE-754 bit patterns: the Rust test compares bit for bit, and a
         # decimal float round trip through serde_json isn't exact.

@@ -42,6 +42,14 @@ python3 scripts/check_readme_screenshots.py
 echo "== Sidecar size guard =="
 python3 scripts/check_sidecar_size_limit.py
 
+echo "== Python lint and format =="
+if ! command -v ruff >/dev/null 2>&1; then
+    echo "ruff is required by the Python gate: uv tool install ruff==0.17.0" >&2
+    exit 1
+fi
+ruff check .
+ruff format --check .
+
 if [[ -z "${changed_files//[$' \n']/}" ]]; then
     echo "== Rust lint gate: no changed files outside the pushed refs; nothing to lint =="
     exit 0
@@ -89,5 +97,5 @@ else
 fi
 
 if grep -qE '^macos/' <<<"$changed_files"; then
-    echo "note: Swift/UI changed. Run 'rtk scripts/run_cached_debug_app.sh' and check the screen before pushing." >&2
+    echo "note: Swift/UI changed. Build it ('rtk scripts/run_cached_debug_app.sh'), then ask the user to try the change in the app." >&2
 fi

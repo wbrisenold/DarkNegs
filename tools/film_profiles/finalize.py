@@ -8,6 +8,7 @@ the profile's shape, and writes data/profiles/<stock>.json.
 Usage: python -I finalize.py --recipe recipe.json --stock <id> --build <dir>
          --created YYYY-MM-DD [--negs-data data]
 """
+
 import argparse
 import json
 import math
@@ -15,12 +16,16 @@ from pathlib import Path
 
 TOOL = Path(__file__).resolve().parent
 
-CORPUS = ("Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), "
-          "human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), "
-          "forest colors (https://zenodo.org/records/3269920)")
-ILLUMINANT = {"D55": "D55 (daylight stock, exposed at 5400 K)",
-              "T": "T, colour-science's incandescent SPD, as Kodak's tungsten Vision3 profiles (tungsten stock, "
-                   "exposed at 3200 K)"}
+CORPUS = (
+    "Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), "
+    "human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), "
+    "forest colors (https://zenodo.org/records/3269920)"
+)
+ILLUMINANT = {
+    "D55": "D55 (daylight stock, exposed at 5400 K)",
+    "T": "T, colour-science's incandescent SPD, as Kodak's tungsten Vision3 profiles (tungsten stock, "
+    "exposed at 3200 K)",
+}
 
 
 def gate_exceptions(extraction):
@@ -28,7 +33,9 @@ def gate_exceptions(extraction):
     for pname, panel in extraction["panels"].items():
         for ax, spec in panel["axes"].items():
             if spec.get("gate_reason"):
-                out.append(f"{pname} {ax} axis, gate {spec['gate'] * 100:.1f} % of span: {spec['gate_reason']}")
+                out.append(
+                    f"{pname} {ax} axis, gate {spec['gate'] * 100:.1f} % of span: {spec['gate_reason']}"
+                )
     return out
 
 
@@ -44,19 +51,33 @@ def relative_axes(extraction):
 STILL_PRECEDENT = "the shipped Fujifilm still negatives (C200, X-TRA 400, Superia 200, Reala 100, Pro 160NS)"
 
 
-def metadata(recipe, extraction, report, stock, created, packet="data/profile-sources/fujifilm-cine"):
+def metadata(
+    recipe,
+    extraction,
+    report,
+    stock,
+    created,
+    packet="data/profile-sources/fujifilm-cine",
+):
     src = extraction["source"]
     pages = sorted({p["page"] for p in extraction["panels"].values()})
     page = "page 1" if pages == [0] else ", ".join(f"PDF page {i + 1}" for i in pages)
     rms = recipe.get("rms_granularity_brochure", recipe.get("rms_granularity"))
     # optional recipe keys for other makers (defaults: the Fujifilm packets' wording)
     owner = recipe.get("data_owner", "FUJIFILM Corporation")
-    grain = f"RMS granularity {rms}" if rms is not None else (
-        f"no RMS granularity; Print Grain Index {recipe['print_grain_index_135_4x6']} for a 4x6 print from 135")
+    grain = (
+        f"RMS granularity {rms}"
+        if rms is not None
+        else (
+            f"no RMS granularity; Print Grain Index {recipe['print_grain_index_135_4x6']} for a 4x6 print from 135"
+        )
+    )
     precedent = recipe.get("still_precedent", STILL_PRECEDENT)
     variant = report["chosen_variant"]
     v = report["variants"]
-    errs = ", ".join(f"{k} {v[k]['ramp_final']['mean_neutrality_error']:.3f}" for k in v)
+    errs = ", ".join(
+        f"{k} {v[k]['ramp_final']['mean_neutrality_error']:.3f}" for k in v
+    )
     w = report["window"]["params"]
     lines = [
         f"Prepared for Negs from the manufacturer's datasheet: {src['document']}, {src['edition']}, {page} "
@@ -80,28 +101,37 @@ def metadata(recipe, extraction, report, stock, created, packet="data/profile-so
         f"{recipe['viewing_illuminant']}; target print {recipe['target_print']}; "
         f"log_sensitivity_density_over_min {recipe['log_sensitivity_density_over_min']} as printed; spectra "
         "left empty (null) outside the published wavelength range; characteristic curves "
-        + ("in log10 H as printed (the chart's log lux-seconds scale); use 'cine' and antihalation 'strong' as "
-           "the Vision3 and Eterna profiles." if recipe["use"] == "cine" and recipe.get("char_axis") == "log10H" else
-           "converted from stops (log10 H = 0.30103 x stops); use 'cine' and antihalation 'strong' as the "
-           "Vision3 and Eterna profiles." if recipe["use"] == "cine" else
-           f"in log10 H as printed; use '{recipe['use']}' and antihalation '{recipe['antihalation']}' as "
-           f"{precedent}."),
+        + (
+            "in log10 H as printed (the chart's log lux-seconds scale); use 'cine' and antihalation 'strong' as "
+            "the Vision3 and Eterna profiles."
+            if recipe["use"] == "cine" and recipe.get("char_axis") == "log10H"
+            else "converted from stops (log10 H = 0.30103 x stops); use 'cine' and antihalation 'strong' as the "
+            "Vision3 and Eterna profiles."
+            if recipe["use"] == "cine"
+            else f"in log10 H as printed; use '{recipe['use']}' and antihalation '{recipe['antihalation']}' as "
+            f"{precedent}."
+        ),
     ]
     if recipe.get("window_prior_weight") is not None:
-        lines.append(f"Window prior weight {recipe['window_prior_weight']} instead of 0.002: "
-                     f"{recipe['window_prior_reason']}")
+        lines.append(
+            f"Window prior weight {recipe['window_prior_weight']} instead of 0.002: "
+            f"{recipe['window_prior_reason']}"
+        )
     lines += [f"Note: {n}" for n in recipe.get("notes", [])]
     c = v[variant]
     if not c["check6_pass"]:
         if not c["check6_print_pass"]:
-            raise SystemExit("check 6 fails on the print side too: not shippable (docs/adding-film-stocks.md D8)")
+            raise SystemExit(
+                "check 6 fails on the print side too: not shippable (docs/adding-film-stocks.md D8)"
+            )
         pw = ", ".join(f"{x:+.4f}" for x in c["check6_print_weighted_rgb"])
         lines.append(
             f"Recorded validation exception: the reconstructed dyes reproduce D-mid minus D-min within "
             f"{c['check6_reconstruction_max_D_400_700']:.3f} D (worst at {c['check6_worst_nm']:.0f} nm"
             f"{', the chart' + chr(39) + 's blue edge' if c['check6_worst_nm'] < 420 else ''}), over the 0.03 D criterion; {recipe.get('check6_fallback', 'the §D3 flat extension made it worse')}. Weighted per "
             f"{recipe['target_print']} print channel the residual is R/G/B {pw} D, within the 0.01 D the method "
-            "accepts for this case (approved by Noah 2026-11-14).")
+            "accepts for this case (approved by Noah 2026-11-14)."
+        )
     rel = relative_axes(extraction)
     if rel:
         lines.append("Relative axes: " + " ".join(rel))
@@ -111,15 +141,15 @@ def metadata(recipe, extraction, report, stock, created, packet="data/profile-so
     return {
         "version": "negs-datasheet-1",
         "copyright": "Copyright (c) 2026 Noah Haasis (Negs preparation). Method and generic dye spectra by "
-                     f"Andrea Volpato (spektrafilm). Measurement data (c) {owner}.",
+        f"Andrea Volpato (spektrafilm). Measurement data (c) {owner}.",
         "created": created,
         "license": "Negs film profile, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). "
-                   "Prepared with the profile-creation method of spektrafilm by Andrea Volpato "
-                   "(https://github.com/andreavolpato/spektrafilm; profiles CC BY-SA 4.0, see "
-                   "SPEKTRAFILM_LICENSE.txt) and its generic dye spectra. Derivatives must credit both, note "
-                   "their modifications and remain CC BY-SA 4.0. Changes: data/CHANGELOG.txt.",
+        "Prepared with the profile-creation method of spektrafilm by Andrea Volpato "
+        "(https://github.com/andreavolpato/spektrafilm; profiles CC BY-SA 4.0, see "
+        "SPEKTRAFILM_LICENSE.txt) and its generic dye spectra. Derivatives must credit both, note "
+        "their modifications and remain CC BY-SA 4.0. Changes: data/CHANGELOG.txt.",
         "citation": "spektrafilm, https://github.com/andreavolpato/spektrafilm (see its CITATION.cff); "
-                    f"{src['document']}, {src['edition']}.",
+        f"{src['document']}, {src['edition']}.",
         "datasource": "\n".join(lines),
         "manufacturer_data": True,
     }
@@ -138,6 +168,7 @@ def check_shape(p, stock):
                 walk(x)
         elif isinstance(v, float):
             assert math.isfinite(v) and round(v, 6) == v, v
+
     walk(p["data"])
     assert len(p["data"]["midscale_neutral_density"]) == len(p["data"]["wavelengths"])
 
@@ -155,7 +186,14 @@ def main():
     p = json.loads((build / f"{a.stock}.json").read_text())
     report = json.loads((build / "report.json").read_text())
     packet = Path(a.recipe).resolve().parent.relative_to(TOOL.parents[1]).as_posix()
-    p["metadata"] = metadata(r["stocks"][a.stock], r["extraction"][a.stock], report, a.stock, a.created, packet)
+    p["metadata"] = metadata(
+        r["stocks"][a.stock],
+        r["extraction"][a.stock],
+        report,
+        a.stock,
+        a.created,
+        packet,
+    )
     # the display name is the recipe's now, not the build's: a stock built under a
     # calibration name and shipped later must not keep it
     p["info"]["name"] = r["stocks"][a.stock]["name"]

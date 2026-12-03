@@ -15,7 +15,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-
 from spektrafilm import init_params, simulate
 from spektrafilm.utils.raw_file_processor import load_and_process_raw_file
 
@@ -81,7 +80,7 @@ def main():
     params.io.input_cctf_decoding = False
     # Auto-exposure on (matches our GUI default).
 
-    print(f"[py] simulating …", flush=True)
+    print("[py] simulating …", flush=True)
     t = time.perf_counter()
     out = simulate(small, params)
     print(f"     done in {(time.perf_counter() - t) * 1000:.0f} ms", flush=True)
@@ -91,7 +90,7 @@ def main():
     out_path = out_dir / f"py_{film}.png"
     Image.fromarray(arr8).save(out_path)
     print(f"[py] saved {out_path}", flush=True)
-    print(f"\nNow render the same TIFF with Rust:", flush=True)
+    print("\nNow render the same TIFF with Rust:", flush=True)
     print(
         f"  cargo run --release -p spektrafilm-cli -- process {tiff_path} "
         f"--output {out_dir}/rs_{film}.png --film {film}",

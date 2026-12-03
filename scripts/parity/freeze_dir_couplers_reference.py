@@ -35,13 +35,12 @@ import importlib.metadata
 import json
 import math
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_parity import tree_hash  # noqa: E402
 from freeze_gamut_reference import COMMIT, pinned_tree_hash, require  # noqa: E402
-
 
 ROOT = Path(__file__).resolve().parents[2]
 PAPER = "kodak_portra_endura"
@@ -53,13 +52,19 @@ INF = float("inf")
 MODEL_CASES = [
     ("portra400-default", "kodak_portra_400", {}),
     ("portra400-amount1.8", "kodak_portra_400", {"amount": 1.8}),
-    ("portra400-mixed-knees", "kodak_portra_400",
-     {"langmuir_donor_k_rgb": (0.4, INF, 2.5), "diffusion_tail_weight": 0.1}),
+    (
+        "portra400-mixed-knees",
+        "kodak_portra_400",
+        {"langmuir_donor_k_rgb": (0.4, INF, 2.5), "diffusion_tail_weight": 0.1},
+    ),
     ("vision3-500t-default", "kodak_vision3_500t", {}),
     ("provia100f-default", "fujifilm_provia_100f", {}),
     ("provia100f-amount2", "fujifilm_provia_100f", {"amount": 2.0}),
-    ("velvia100-mixed-knees", "fujifilm_velvia_100",
-     {"langmuir_receiver_k_rgb": (INF, 0.3, 1.7), "amount": 1.4}),
+    (
+        "velvia100-mixed-knees",
+        "fujifilm_velvia_100",
+        {"langmuir_receiver_k_rgb": (INF, 0.3, 1.7), "amount": 1.4},
+    ),
     ("provia100f-no-diffusion", "fujifilm_provia_100f", {"diffusion_size_um": 0.0}),
     ("doublex-default", "kodak_doublex", {}),
     ("doublex-amount1.6", "kodak_doublex", {"amount": 1.6}),
@@ -87,7 +92,9 @@ def finite_or_none(value, digits=None):
 
 def rounded(array, digits, np):
     """`array` at `digits` significant digits, as Python will compute from it."""
-    return np.vectorize(lambda v: float(f"{v:.{digits}g}"))(np.asarray(array, dtype=np.float64))
+    return np.vectorize(lambda v: float(f"{v:.{digits}g}"))(
+        np.asarray(array, dtype=np.float64)
+    )
 
 
 def log_raw_field(n_ch, np):
@@ -95,7 +102,9 @@ def log_raw_field(n_ch, np):
     fine sinusoid, so the Gaussian and the exponential tail both matter."""
     y, x = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float64)
     base = -2.2 + 3.4 * (x / (WIDTH - 1)) * 0.7 + 1.0 * (y / (HEIGHT - 1)) * 0.3
-    base += 1.1 * ((x > 0.3 * WIDTH) & (x < 0.55 * WIDTH) & (y > 0.3 * HEIGHT) & (y < 0.7 * HEIGHT))
+    base += 1.1 * (
+        (x > 0.3 * WIDTH) & (x < 0.55 * WIDTH) & (y > 0.3 * HEIGHT) & (y < 0.7 * HEIGHT)
+    )
     base -= 0.9 * ((x > 0.7 * WIDTH) & (x < 0.8 * WIDTH))
     base += 0.15 * np.sin(x * 0.9) * np.cos(y * 0.7)
     offsets = [0.0, -0.17, 0.23][:n_ch]
@@ -106,13 +115,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--git-repo", type=Path, default=ROOT.parent / "spektrafilm",
-                        help="spektrafilm Git checkout holding COMMIT (default: sibling ../spektrafilm)")
+    parser.add_argument(
+        "--git-repo",
+        type=Path,
+        default=ROOT.parent / "spektrafilm",
+        help="spektrafilm Git checkout holding COMMIT (default: sibling ../spektrafilm)",
+    )
     args = parser.parse_args()
     source = args.python_source.resolve()
     source_hash = tree_hash(source / "src/spektrafilm")
-    require(source_hash == pinned_tree_hash(args.git_repo, COMMIT),
-            f"Python reference tree differs from {COMMIT}")
+    require(
+        source_hash == pinned_tree_hash(args.git_repo, COMMIT),
+        f"Python reference tree differs from {COMMIT}",
+    )
     sys.dont_write_bytecode = True
     os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/spektrafilm-dir-numba")
     os.environ.setdefault("MPLCONFIGDIR", "/tmp/spektrafilm-dir-mpl")
@@ -120,12 +135,15 @@ def main():
     sys.path.insert(0, str(source / "src"))
     import numpy as np
     import spektrafilm
-    from spektrafilm import init_params, digest_params
+    from spektrafilm import digest_params, init_params
     from spektrafilm.model import couplers
     from spektrafilm.model.density_curves import interpolate_exposure_to_density
     from spektrafilm.runtime.pipeline import SimulationPipeline
 
-    require(Path(spektrafilm.__file__).resolve().is_relative_to(source), "wrong spektrafilm imported")
+    require(
+        Path(spektrafilm.__file__).resolve().is_relative_to(source),
+        "wrong spektrafilm imported",
+    )
 
     # np.interp on an axis that folds back, as in the inversion at a pushed amount.
     le = np.linspace(-3, 4, 41)
@@ -147,7 +165,9 @@ def main():
         log_exposure = rounded(film_data.log_exposure, 12, np)
         curves = np.asarray(film_data.density_curves, dtype=np.float64)
         curves = rounded(curves - np.nanmin(curves, axis=0), 12, np)
-        require(np.isfinite(curves).all() and (curves.min(axis=0) == 0).all(), "bad curves")
+        require(
+            np.isfinite(curves).all() and (curves.min(axis=0) == 0).all(), "bad curves"
+        )
         films.setdefault(film, {"log_exposure": log_exposure, "density_curves": curves})
         n_ch = curves.shape[1]
         profile_type = params.film.info.type
@@ -155,36 +175,57 @@ def main():
 
         matrix_unit = couplers.compute_dir_couplers_matrix(dir_couplers, n_ch=n_ch)
         langmuir_k, langmuir_d_ref = couplers.langmuir_donor_params(
-            curves, dir_couplers.langmuir_donor_k_rgb, n_ch=n_ch)
+            curves, dir_couplers.langmuir_donor_k_rgb, n_ch=n_ch
+        )
         receiver_kr, receiver_c_ref = couplers.receiver_langmuir_params(
-            langmuir_d_ref, matrix_unit, dir_couplers.langmuir_receiver_k_rgb, n_ch=n_ch)
+            langmuir_d_ref, matrix_unit, dir_couplers.langmuir_receiver_k_rgb, n_ch=n_ch
+        )
         # Same branch selection as apply_density_correction_dir_couplers.
         density_curves_0 = couplers.compute_density_curves_before_dir_couplers(
-            curves, log_exposure, matrix_unit * dir_couplers.amount,
-            None if positive else langmuir_k, langmuir_d_ref,
+            curves,
+            log_exposure,
+            matrix_unit * dir_couplers.amount,
+            None if positive else langmuir_k,
+            langmuir_d_ref,
             receiver_kr=receiver_kr if positive else None,
             receiver_c_ref=receiver_c_ref if positive else None,
-            positive=positive)
+            positive=positive,
+        )
 
         log_raw = log_raw_field(n_ch, np)
-        density_cmy = interpolate_exposure_to_density(log_raw, curves, log_exposure, 1.0)
+        density_cmy = interpolate_exposure_to_density(
+            log_raw, curves, log_exposure, 1.0
+        )
         expected = couplers.apply_density_correction_dir_couplers(
-            density_cmy.copy(), log_raw, PIXEL_SIZE_UM, log_exposure, curves,
-            dir_couplers, profile_type)
+            density_cmy.copy(),
+            log_raw,
+            PIXEL_SIZE_UM,
+            log_exposure,
+            curves,
+            dir_couplers,
+            profile_type,
+        )
         require(np.isfinite(expected).all(), "invalid Python output")
-        model_cases.append({
-            "name": name, "film": film, "type": profile_type, "n_ch": n_ch,
-            "dir_couplers": finite_or_none(dataclasses.asdict(dir_couplers)),
-            "matrix_unit": finite_or_none(matrix_unit, 15),
-            "langmuir_k": finite_or_none(langmuir_k, 15),
-            "langmuir_d_ref": finite_or_none(langmuir_d_ref, 15),
-            "receiver_kr": finite_or_none(receiver_kr, 15),
-            "receiver_c_ref": finite_or_none(receiver_c_ref, 15),
-            "density_curves_0": finite_or_none(density_curves_0, 10),
-            "width": WIDTH, "height": HEIGHT, "pixel_size_um": PIXEL_SIZE_UM,
-            "log_raw": finite_or_none(log_raw.ravel()),
-            "expected_density": finite_or_none(expected.ravel(), 10),
-        })
+        model_cases.append(
+            {
+                "name": name,
+                "film": film,
+                "type": profile_type,
+                "n_ch": n_ch,
+                "dir_couplers": finite_or_none(dataclasses.asdict(dir_couplers)),
+                "matrix_unit": finite_or_none(matrix_unit, 15),
+                "langmuir_k": finite_or_none(langmuir_k, 15),
+                "langmuir_d_ref": finite_or_none(langmuir_d_ref, 15),
+                "receiver_kr": finite_or_none(receiver_kr, 15),
+                "receiver_c_ref": finite_or_none(receiver_c_ref, 15),
+                "density_curves_0": finite_or_none(density_curves_0, 10),
+                "width": WIDTH,
+                "height": HEIGHT,
+                "pixel_size_um": PIXEL_SIZE_UM,
+                "log_raw": finite_or_none(log_raw.ravel()),
+                "expected_density": finite_or_none(expected.ravel(), 10),
+            }
+        )
 
     presets = []
     for path in sorted((source / "src/spektrafilm/data/profiles").glob("*.json")):
@@ -193,19 +234,25 @@ def main():
         if info.stage != "filming":
             continue
         params = digest_params(params)
-        presets.append({
-            "film": path.stem, "type": info.type, "use": info.use,
-            "channel_model": info.channel_model,
-            "reference_illuminant": info.reference_illuminant,
-            "dir_couplers": dataclasses.asdict(params.film_render.dir_couplers),
-        })
+        presets.append(
+            {
+                "film": path.stem,
+                "type": info.type,
+                "use": info.use,
+                "channel_model": info.channel_model,
+                "reference_illuminant": info.reference_illuminant,
+                "dir_couplers": dataclasses.asdict(params.film_render.dir_couplers),
+            }
+        )
 
     fixture = {
         "reference_commit": COMMIT,
         "source_tree_sha256": source_hash,
         "generator": "scripts/parity/freeze_dir_couplers_reference.py",
-        "dependencies": {name: importlib.metadata.version(name) for name in
-                         ["numpy", "scipy", "numba", "opt_einsum"]},
+        "dependencies": {
+            name: importlib.metadata.version(name)
+            for name in ["numpy", "scipy", "numba", "opt_einsum"]
+        },
         "log_raw_recipe": "freeze_dir_couplers_reference.log_raw_field, (H, W, n_ch) row-major",
         "np_interp": finite_or_none(np_interp_case),
         "films": finite_or_none(films),

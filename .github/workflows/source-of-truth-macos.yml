@@ -35,6 +35,11 @@ jobs:
           python-version: "3.12"
       - name: Validate fork README screenshots
         run: python scripts/check_readme_screenshots.py
+      - name: Lint and format-check Python
+        run: |
+          python -m pip install --quiet ruff==0.17.0
+          ruff check .
+          ruff format --check .
       - name: Record source and toolchains
         run: |
           echo "Source: $GITHUB_SHA ($GITHUB_REF_NAME)"

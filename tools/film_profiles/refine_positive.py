@@ -20,6 +20,7 @@ Returns the correction; build_positive.py applies it to the norm_cdfs model exac
 Usage: python -I refine_positive.py --python-source <28bf883 tree> --film <negs profile json>
          [--trust 1.0] [--residual upstream|relative] [--evaluate-only] --out <json>
 """
+
 import argparse
 import copy
 import json
@@ -39,12 +40,14 @@ def setup(source):
 
 def load(path):
     from spektrafilm.data.profiles_loader import profile_from_dict
+
     return profile_from_dict(json.loads(Path(path).read_text()))
 
 
 def base_params(film):
     from spektrafilm import init_params
     from spektrafilm.utils.gamut_compression import OutputGamutCompressSpec
+
     p = init_params("kodak_vision3_250d", "kodak_2383")
     p.film = film
     p.workflow.route = ROUTE
@@ -55,7 +58,9 @@ def base_params(film):
     p.io.input_color_space = "sRGB"
     p.io.input_cctf_decoding = False
     p.io.output_cctf_encoding = False
-    p.io.output_gamut_compress = OutputGamutCompressSpec(algorithm="off", lightness_compression=None)
+    p.io.output_gamut_compress = OutputGamutCompressSpec(
+        algorithm="off", lightness_compression=None
+    )
     p.debug.deactivate_spatial_effects = True
     p.debug.deactivate_stochastic_effects = True
     return p
@@ -76,6 +81,7 @@ def corrected_film(film, scale, shift, stretch=(1, 1, 1)):
 def gray_ramp(params, film, evs, scale=(1, 1, 1), shift=(0, 0, 0), stretch=(1, 1, 1)):
     from spektrafilm.runtime.params_builder import digest_params
     from spektrafilm.runtime.pipeline import SimulationPipeline
+
     p = copy.deepcopy(params)
     p.film = corrected_film(film, scale, shift, stretch)
     out = np.zeros((len(evs), 3))
@@ -83,7 +89,9 @@ def gray_ramp(params, film, evs, scale=(1, 1, 1), shift=(0, 0, 0), stretch=(1, 1
     for i, ev in enumerate(evs):
         q = copy.deepcopy(p)
         q.camera.exposure_compensation_ev = float(ev)
-        out[i] = SimulationPipeline(digest_params(q)).process(gray).reshape(-1, 3).mean(0)
+        out[i] = (
+            SimulationPipeline(digest_params(q)).process(gray).reshape(-1, 3).mean(0)
+        )
     return out
 
 
@@ -92,15 +100,23 @@ def metrics(rgb, evs):
     m = rgb.mean(1)
     rel = np.stack([(rgb[:, 0] - g) / g, (rgb[:, 2] - g) / g], 1)
     i0 = evs.index(0)
-    return {"ev": list(evs), "rgb": rgb.round(6).tolist(),
-            "ev0_rgb": rgb[i0].round(6).tolist(),
-            "ev0_level_error": float(m[i0] / 0.184 - 1),
-            "mean_neutrality_error": float(np.abs(rel).max(1).mean()),
-            "mean_neutrality_error_ev_fit": float(np.abs(rel[[evs.index(e) for e in EV_FIT]]).max(1).mean()),
-            "max_neutrality_error_ev_fit": float(np.abs(rel[[evs.index(e) for e in EV_FIT]]).max()),
-            "mean_abs_neutrality_error_upstream": float(np.abs(rgb - m[:, None]).mean()),
-            "rel_r_minus_g": rel[:, 0].round(5).tolist(), "rel_b_minus_g": rel[:, 1].round(5).tolist(),
-            "expected_level": [float(0.184 * 2.0 ** ev) for ev in evs]}
+    return {
+        "ev": list(evs),
+        "rgb": rgb.round(6).tolist(),
+        "ev0_rgb": rgb[i0].round(6).tolist(),
+        "ev0_level_error": float(m[i0] / 0.184 - 1),
+        "mean_neutrality_error": float(np.abs(rel).max(1).mean()),
+        "mean_neutrality_error_ev_fit": float(
+            np.abs(rel[[evs.index(e) for e in EV_FIT]]).max(1).mean()
+        ),
+        "max_neutrality_error_ev_fit": float(
+            np.abs(rel[[evs.index(e) for e in EV_FIT]]).max()
+        ),
+        "mean_abs_neutrality_error_upstream": float(np.abs(rgb - m[:, None]).mean()),
+        "rel_r_minus_g": rel[:, 0].round(5).tolist(),
+        "rel_b_minus_g": rel[:, 1].round(5).tolist(),
+        "expected_level": [float(0.184 * 2.0**ev) for ev in evs],
+    }
 
 
 def main():
@@ -110,24 +126,42 @@ def main():
     ap.add_argument("--trust", type=float, default=1.0)
     ap.add_argument("--residual", choices=("upstream", "relative"), default="upstream")
     ap.add_argument("--evaluate-only", action="store_true")
-    ap.add_argument("--couplers-off", action="store_true", help="diagnosis only: DIR couplers off")
-    ap.add_argument("--stretch", action="store_true",
-                    help="upstream's stretch_curves option: also a log E stretch per channel about log E 0, "
-                         "bias 100*(stretch - 1)*trust (upstream indexes that bias one parameter off; "
-                         "here it is on the three stretches)")
+    ap.add_argument(
+        "--couplers-off", action="store_true", help="diagnosis only: DIR couplers off"
+    )
+    ap.add_argument(
+        "--stretch",
+        action="store_true",
+        help="upstream's stretch_curves option: also a log E stretch per channel about log E 0, "
+        "bias 100*(stretch - 1)*trust (upstream indexes that bias one parameter off; "
+        "here it is on the three stretches)",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     setup(a.python_source)
     import spektrafilm
-    assert Path(spektrafilm.__file__).resolve().is_relative_to(Path(a.python_source).resolve()), spektrafilm.__file__
+
+    assert (
+        Path(spektrafilm.__file__)
+        .resolve()
+        .is_relative_to(Path(a.python_source).resolve())
+    ), spektrafilm.__file__
     from scipy.optimize import least_squares
+
     film = load(a.film)
     params = base_params(film)
     if a.couplers_off:
         params.film_render.dir_couplers.active = False
-    result = {"couplers_off": a.couplers_off, "route": ROUTE, "trust": a.trust, "residual": a.residual, "ev_fit": EV_FIT,
-              "before": metrics(gray_ramp(params, film, EV_REPORT), EV_REPORT)}
+    result = {
+        "couplers_off": a.couplers_off,
+        "route": ROUTE,
+        "trust": a.trust,
+        "residual": a.residual,
+        "ev_fit": EV_FIT,
+        "before": metrics(gray_ramp(params, film, EV_REPORT), EV_REPORT),
+    }
     if not a.evaluate_only:
+
         def residues(x):
             st = x[5:8] if a.stretch else (1, 1, 1)
             rgb = gray_ramp(params, film, EV_FIT, x[0:3], [x[3], 0, x[4]], st)
@@ -142,17 +176,30 @@ def main():
             if a.stretch:
                 bias = np.concatenate((bias, 100.0 * (np.array(x[5:8]) - 1)))
             return np.concatenate((res.flatten(), bias * a.trust))
-        x0 = [1., 1., 1., 0., 0.] + ([1., 1., 1.] if a.stretch else [])
+
+        x0 = [1.0, 1.0, 1.0, 0.0, 0.0] + ([1.0, 1.0, 1.0] if a.stretch else [])
         fit = least_squares(residues, x0)
         scale, shift = fit.x[0:3].tolist(), [float(fit.x[3]), 0.0, float(fit.x[4])]
         stretch = fit.x[5:8].tolist() if a.stretch else [1.0, 1.0, 1.0]
-        result.update({"density_scale": scale, "log_exposure_shift": shift, "log_exposure_stretch": stretch,
-                       "nfev": int(fit.nfev), "cost": float(fit.cost),
-                       "after": metrics(gray_ramp(params, film, EV_REPORT, scale, shift, stretch), EV_REPORT)})
+        result.update(
+            {
+                "density_scale": scale,
+                "log_exposure_shift": shift,
+                "log_exposure_stretch": stretch,
+                "nfev": int(fit.nfev),
+                "cost": float(fit.cost),
+                "after": metrics(
+                    gray_ramp(params, film, EV_REPORT, scale, shift, stretch), EV_REPORT
+                ),
+            }
+        )
     Path(a.out).write_text(json.dumps(result, indent=1) + "\n")
-    print(json.dumps({k: v for k, v in result.items() if k not in ("before", "after")}),
-          "neutrality before/after", result["before"]["mean_neutrality_error"],
-          result.get("after", {}).get("mean_neutrality_error"))
+    print(
+        json.dumps({k: v for k, v in result.items() if k not in ("before", "after")}),
+        "neutrality before/after",
+        result["before"]["mean_neutrality_error"],
+        result.get("after", {}).get("mean_neutrality_error"),
+    )
 
 
 if __name__ == "__main__":

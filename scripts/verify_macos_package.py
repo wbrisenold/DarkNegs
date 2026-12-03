@@ -6,17 +6,15 @@ python3 scripts/verify_macos_package.py --zip dist/example.zip --output-dir /tmp
 import argparse
 import hashlib
 import json
-from pathlib import Path
+import os
 import plistlib
 import re
 import subprocess
 import tarfile
-import os
-
-from verify_macos_app import source_branch, source_revision, verify_app
+from pathlib import Path
 
 from macos_release import metadata
-
+from verify_macos_app import source_branch, source_revision, verify_app
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,8 +37,13 @@ def main():
     parser.add_argument("--zip", required=True, type=Path)
     parser.add_argument("--source", type=Path, help="Matching source release asset")
     parser.add_argument("--output-dir", required=True, type=Path)
-    parser.add_argument("--architectures", nargs="+", choices=("arm64", "x86_64"),
-                        default=("arm64", "x86_64"), help="Expected executable slices")
+    parser.add_argument(
+        "--architectures",
+        nargs="+",
+        choices=("arm64", "x86_64"),
+        default=("arm64", "x86_64"),
+        help="Expected executable slices",
+    )
     args = parser.parse_args()
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -48,80 +51,173 @@ def main():
     apps = list(out.glob("*.app")) + list(out.glob("*/*.app"))
     require(len(apps) == 1, "expected exactly one app bundle")
     app = apps[0]
-    checked("/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
+    checked(
+        "/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)
+    )
     checked("/usr/bin/plutil", "-lint", str(app / "Contents/Info.plist"))
     build_identity = verify_app(
         app,
         args.architectures,
         source_revision(),
-        os.environ.get("GITHUB_HEAD_REF") or os.environ.get("GITHUB_REF_NAME") or source_branch(),
+        os.environ.get("GITHUB_HEAD_REF")
+        or os.environ.get("GITHUB_REF_NAME")
+        or source_branch(),
     )
     plist = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     expected = metadata()
-    require(plist["CFBundleShortVersionString"] == expected["version"], "app version differs from Cargo")
-    require(plist["CFBundleVersion"] == expected["build"], "app build number differs from release metadata")
-    report = {"zip_sha256": sha(args.zip), "app": str(app), "signature_verified": True,
-              "minimum_macos": plist["LSMinimumSystemVersion"], "build": build_identity,
-              "binaries": {}, "data": {}}
-    for name in [plist["CFBundleExecutable"], "spektrafilm", "spektrafilm-f64", "da3-cli"] + (["spektrafilm-native"] if plist["CFBundleExecutable"] in {"Negs", "NegsApp"} else []):
+    require(
+        plist["CFBundleShortVersionString"] == expected["version"],
+        "app version differs from Cargo",
+    )
+    require(
+        plist["CFBundleVersion"] == expected["build"],
+        "app build number differs from release metadata",
+    )
+    report = {
+        "zip_sha256": sha(args.zip),
+        "app": str(app),
+        "signature_verified": True,
+        "minimum_macos": plist["LSMinimumSystemVersion"],
+        "build": build_identity,
+        "binaries": {},
+        "data": {},
+    }
+    for name in [
+        plist["CFBundleExecutable"],
+        "spektrafilm",
+        "spektrafilm-f64",
+        "da3-cli",
+    ] + (
+        ["spektrafilm-native"]
+        if plist["CFBundleExecutable"] in {"Negs", "NegsApp"}
+        else []
+    ):
         binary = app / "Contents/MacOS" / name
         arch = checked("/usr/bin/lipo", "-archs", str(binary)).strip()
         links = checked("/usr/bin/otool", "-L", str(binary))
         # Universal binaries list each slice under its own "(architecture …)" header.
-        dependencies = list(dict.fromkeys(line.strip().split(" (", 1)[0]
-                                          for line in links.splitlines() if line.startswith("\t")))
+        dependencies = list(
+            dict.fromkeys(
+                line.strip().split(" (", 1)[0]
+                for line in links.splitlines()
+                if line.startswith("\t")
+            )
+        )
         bundled_sparkle = "@rpath/Sparkle.framework/Versions/B/Sparkle"
-        require(all(p.startswith(("/System/Library/", "/usr/lib/")) or
-                    (name == plist["CFBundleExecutable"] and p == bundled_sparkle) for p in dependencies),
-                f"{name} has a non-system dynamic dependency: {dependencies}")
+        require(
+            all(
+                p.startswith(("/System/Library/", "/usr/lib/"))
+                or (name == plist["CFBundleExecutable"] and p == bundled_sparkle)
+                for p in dependencies
+            ),
+            f"{name} has a non-system dynamic dependency: {dependencies}",
+        )
         build = checked("/usr/bin/xcrun", "vtool", "-show-build", str(binary))
-        minimum = max(re.findall(r"\bminos\s+([\d.]+)", build), key=lambda v: tuple(map(int, v.split("."))))
-        require(tuple(map(int, minimum.split("."))) <= tuple(map(int, plist["LSMinimumSystemVersion"].split("."))),
-                f"{name} requires a newer OS than Info.plist advertises")
-        report["binaries"][name] = {"sha256": sha(binary), "architecture": arch,
-                                     "minimum_macos": minimum, "dependencies": dependencies}
-        require(set(arch.split()) == set(args.architectures),
-                f"Unexpected architecture slices in {name}: expected {args.architectures}, got {arch}")
+        minimum = max(
+            re.findall(r"\bminos\s+([\d.]+)", build),
+            key=lambda v: tuple(map(int, v.split("."))),
+        )
+        require(
+            tuple(map(int, minimum.split(".")))
+            <= tuple(map(int, plist["LSMinimumSystemVersion"].split("."))),
+            f"{name} requires a newer OS than Info.plist advertises",
+        )
+        report["binaries"][name] = {
+            "sha256": sha(binary),
+            "architecture": arch,
+            "minimum_macos": minimum,
+            "dependencies": dependencies,
+        }
+        require(
+            set(arch.split()) == set(args.architectures),
+            f"Unexpected architecture slices in {name}: expected {args.architectures}, got {arch}",
+        )
     framework = app / "Contents/Frameworks/Sparkle.framework"
     require(framework.is_dir(), "Sparkle framework missing")
     checked("/usr/bin/codesign", "--verify", "--deep", "--strict", str(framework))
-    require((framework / "Versions/B/Autoupdate").is_file(), "Sparkle installer missing")
-    require((framework / "Versions/B/Updater.app").is_dir(), "Sparkle updater UI missing")
+    require(
+        (framework / "Versions/B/Autoupdate").is_file(), "Sparkle installer missing"
+    )
+    require(
+        (framework / "Versions/B/Updater.app").is_dir(), "Sparkle updater UI missing"
+    )
     report["version"] = plist["CFBundleShortVersionString"]
     report["build"] = plist["CFBundleVersion"]
     fonts = app / "Contents/Resources/Fonts"
-    for name in ["Newsreader-Negs.ttf", "Newsreader-Negs-Italic.ttf", "OFL-Newsreader.txt"]:
+    for name in [
+        "Newsreader-Negs.ttf",
+        "Newsreader-Negs-Italic.ttf",
+        "OFL-Newsreader.txt",
+    ]:
         require((fonts / name).is_file(), f"bundled font file missing: {name}")
-        require(sha(fonts / name) == sha(ROOT / "macos/Fonts" / name), f"stale bundled font file: {name}")
-    for name, source in [("rawler-LICENSE.txt", "vendor/rawler/LICENSE"), ("LibRaw-LICENSE.LGPL.txt", "vendor/libraw/LICENSE.LGPL"),
-                         ("LibRaw-LICENSE.CDDL.txt", "vendor/libraw/LICENSE.CDDL"), ("LibRaw-COPYRIGHT.txt", "vendor/libraw/COPYRIGHT")]:
+        require(
+            sha(fonts / name) == sha(ROOT / "macos/Fonts" / name),
+            f"stale bundled font file: {name}",
+        )
+    for name, source in [
+        ("rawler-LICENSE.txt", "vendor/rawler/LICENSE"),
+        ("LibRaw-LICENSE.LGPL.txt", "vendor/libraw/LICENSE.LGPL"),
+        ("LibRaw-LICENSE.CDDL.txt", "vendor/libraw/LICENSE.CDDL"),
+        ("LibRaw-COPYRIGHT.txt", "vendor/libraw/COPYRIGHT"),
+    ]:
         bundled = app / "Contents/Resources" / name
-        require(bundled.is_file() and sha(bundled) == sha(ROOT / source), f"missing or stale licence: {name}")
-    require(plist.get("NSAccentColorName") == "AccentColor", "the accent colour isn't named in Info.plist")
-    require((app / "Contents/Resources/Assets.car").is_file(), "Assets.car (the accent colour) missing")
+        require(
+            bundled.is_file() and sha(bundled) == sha(ROOT / source),
+            f"missing or stale licence: {name}",
+        )
+    require(
+        plist.get("NSAccentColorName") == "AccentColor",
+        "the accent colour isn't named in Info.plist",
+    )
+    require(
+        (app / "Contents/Resources/Assets.car").is_file(),
+        "Assets.car (the accent colour) missing",
+    )
     data = app / "Contents/Resources/data"
-    expected_paths = {p.relative_to(ROOT / "data") for p in (ROOT / "data").rglob("*") if p.is_file()}
+    expected_paths = {
+        p.relative_to(ROOT / "data") for p in (ROOT / "data").rglob("*") if p.is_file()
+    }
     actual_paths = {p.relative_to(data) for p in data.rglob("*") if p.is_file()}
-    require(expected_paths == actual_paths, "packaged data file set differs from source")
+    require(
+        expected_paths == actual_paths, "packaged data file set differs from source"
+    )
     for relative in sorted(expected_paths):
         digest = sha(data / relative)
-        require(digest == sha(ROOT / "data" / relative), f"stale packaged data: {relative}")
+        require(
+            digest == sha(ROOT / "data" / relative), f"stale packaged data: {relative}"
+        )
         report["data"][str(relative)] = digest
     source = args.source or app.parent / "SOURCE.tar.gz"
     with tarfile.open(source) as tar:
         count = 0
         for member in tar.getmembers():
             if member.isfile():
-                require(not Path(member.name).is_absolute() and ".." not in Path(member.name).parts,
-                        "invalid source archive path")
-                require(hashlib.sha256(tar.extractfile(member).read()).hexdigest() == sha(ROOT / member.name),
-                        f"source snapshot mismatch: {member.name}")
+                require(
+                    not Path(member.name).is_absolute()
+                    and ".." not in Path(member.name).parts,
+                    "invalid source archive path",
+                )
+                require(
+                    hashlib.sha256(tar.extractfile(member).read()).hexdigest()
+                    == sha(ROOT / member.name),
+                    f"source snapshot mismatch: {member.name}",
+                )
                 count += 1
     report["source"] = {"sha256": sha(source), "verified_files": count}
     report["passed"] = True
     (out / "package-report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({"passed": True, "app": str(app), "source_files": count,
-                      "data_files": len(actual_paths), "report": str(out / "package-report.json")}, indent=2))
+    print(
+        json.dumps(
+            {
+                "passed": True,
+                "app": str(app),
+                "source_files": count,
+                "data_files": len(actual_paths),
+                "report": str(out / "package-report.json"),
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

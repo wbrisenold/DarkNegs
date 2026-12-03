@@ -11,6 +11,7 @@ Script marks understood:
 
   analyze.py run1.json [run2.json ...]  -> one JSON line per run on stdout
 """
+
 import json
 import sys
 
@@ -59,13 +60,15 @@ def analyze(path):
             }
         elif w[0] == "latency":
             # The next input event after this mark.
-            for t2, e2 in events[i + 1:]:
+            for t2, e2 in events[i + 1 :]:
                 if e2.startswith("down") or e2.startswith("keydown"):
                     pending.append((w[1], groups.index(w[2]), t2))
                     break
     for name, g, t0 in pending:
         bit = 1 << g
-        ts = [f[0] for f in frames if f[0] >= t0 and f[3] & bit and ms(f[0] - t0) < 1100]
+        ts = [
+            f[0] for f in frames if f[0] >= t0 and f[3] & bit and ms(f[0] - t0) < 1100
+        ]
         if not ts:
             out["latency"].setdefault(name, []).append(None)
             continue
@@ -75,7 +78,9 @@ def analyze(path):
             if ms(t - last) > 700:
                 break
             last = t
-        out["latency"].setdefault(name, []).append((round(ms(first - t0), 1), round(ms(last - t0), 1)))
+        out["latency"].setdefault(name, []).append(
+            (round(ms(first - t0), 1), round(ms(last - t0), 1))
+        )
     return out
 
 

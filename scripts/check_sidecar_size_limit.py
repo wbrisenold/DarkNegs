@@ -32,7 +32,9 @@ def main() -> None:
     source = SIDECAR.read_text()
     match = re.search(r"static let maximumSize\s*=\s*([0-9_]+)", source)
     if match is None:
-        fail(f"no `static let maximumSize` in {SIDECAR}; update this check with the format")
+        fail(
+            f"no `static let maximumSize` in {SIDECAR}; update this check with the format"
+        )
     limit = int(match.group(1).replace("_", ""))
     if limit < FLOOR:
         fail(
@@ -45,7 +47,9 @@ def main() -> None:
             f"{SIDECAR} no longer bounds the read by maximumSize; keep one limit for "
             "both writer and reader, or this check cannot guard them."
         )
-    print(f"sidecar size guard: maximumSize {limit} bytes (floor {FLOOR}) with masks inline")
+    print(
+        f"sidecar size guard: maximumSize {limit} bytes (floor {FLOOR}) with masks inline"
+    )
 
 
 if __name__ == "__main__":

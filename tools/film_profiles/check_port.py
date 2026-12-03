@@ -9,6 +9,7 @@ curves <= 0.015 D.
 Usage: python -I check_port.py --raw <c200 dir> --donor <generic_a dir>
        --densitometer <dir with status_M/> --reference <fujifilm_c200_REGEN_au.json> [--json out]
 """
+
 import argparse
 import json
 import sys
@@ -30,24 +31,39 @@ def main():
     ap.add_argument("--json")
     a = ap.parse_args()
     up.DENSITOMETER_DIR = a.densitometer
-    recipe = {"stock": "fujifilm_c200", "name": "Fujifilm C200", "densitometer": "status_M",
-              "log_sensitivity_density_over_min": 1.0, "reference_illuminant": "D55", "viewing_illuminant": "D50"}
+    recipe = {
+        "stock": "fujifilm_c200",
+        "name": "Fujifilm C200",
+        "densitometer": "status_M",
+        "log_sensitivity_density_over_min": 1.0,
+        "reference_illuminant": "D55",
+        "viewing_illuminant": "D50",
+    }
     raw = pipeline.create_profile(a.raw, a.donor, recipe)
     au = pipeline.process_negative_profile(raw)
     ref = json.loads(Path(a.reference).read_text())["data"]
-    arr = lambda v: np.array([[np.nan if x is None else x for x in r] for r in v], float)
+    arr = lambda v: np.array(
+        [[np.nan if x is None else x for x in r] for r in v], float
+    )
 
     def maxdiff(x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
         if not np.array_equal(np.isnan(x), np.isnan(y)):
             return float("inf")
         return float(np.nanmax(np.abs(x - y)))
+
     res = {
-        "log_sensitivity": maxdiff(au.data.log_sensitivity, arr(ref["log_sensitivity"])),
+        "log_sensitivity": maxdiff(
+            au.data.log_sensitivity, arr(ref["log_sensitivity"])
+        ),
         "dye_density": maxdiff(au.data.dye_density, arr(ref["dye_density"])),
         "density_curves": maxdiff(au.data.density_curves, arr(ref["density_curves"])),
     }
-    res["pass"] = res["log_sensitivity"] <= 1e-6 and res["dye_density"] <= 1e-4 and res["density_curves"] <= 0.015
+    res["pass"] = (
+        res["log_sensitivity"] <= 1e-6
+        and res["dye_density"] <= 1e-4
+        and res["density_curves"] <= 0.015
+    )
     print(json.dumps(res, indent=1))
     if a.json:
         Path(a.json).write_text(json.dumps(res, indent=1) + "\n")

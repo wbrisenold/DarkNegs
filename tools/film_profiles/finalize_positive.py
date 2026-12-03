@@ -10,17 +10,21 @@ data/profiles/<stock>.json.
 Usage: python -I finalize_positive.py --recipe recipe.json --stock <id> --build <dir>
          --neutralised <dir> --created YYYY-MM-DD [--negs-data data]
 """
+
 import argparse
 import json
 import math
-import tomllib
 from pathlib import Path
+
+import tomllib
 
 TOOL = Path(__file__).resolve().parent
 
-CORPUS = ("Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), "
-          "human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), "
-          "forest colors (https://zenodo.org/records/3269920)")
+CORPUS = (
+    "Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), "
+    "human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), "
+    "forest colors (https://zenodo.org/records/3269920)"
+)
 SLIDE_PRECEDENT = "the shipped spektrafilm Velvia 100 and Provia 100F"
 
 
@@ -29,7 +33,9 @@ def reasons(extraction):
     for pname, panel in extraction["panels"].items():
         for ax, spec in panel["axes"].items():
             if spec.get("gate_reason"):
-                out.append(f"{pname} {ax} axis, gate {spec['gate'] * 100:.1f} % of span: {spec['gate_reason']}")
+                out.append(
+                    f"{pname} {ax} axis, gate {spec['gate'] * 100:.1f} % of span: {spec['gate_reason']}"
+                )
             if spec.get("relative_reason"):
                 out.append(f"{pname} {ax} axis (relative): {spec['relative_reason']}")
     return out
@@ -37,7 +43,9 @@ def reasons(extraction):
 
 def illuminant(name):
     if name.startswith("BB"):
-        return f"{name}, a {name[2:]} K blackbody (tungsten stock exposed at {name[2:]} K)"
+        return (
+            f"{name}, a {name[2:]} K blackbody (tungsten stock exposed at {name[2:]} K)"
+        )
     return {"D55": "D55 (daylight stock, exposed at 5400 K)"}.get(name, name)
 
 
@@ -47,8 +55,11 @@ def metadata(recipe, extraction, report, neut, couplers, stock, created, packet)
     page = ", ".join(f"PDF page {i + 1}" for i in pages)
     w = report["window"]["params"]
     b, a = neut["before"], neut["after"]
-    table = "its own table, the class default scaled uniformly so the DIR pre-correction does not fold (D8)" \
-        if couplers else "the class default for colour slides"
+    table = (
+        "its own table, the class default scaled uniformly so the DIR pre-correction does not fold (D8)"
+        if couplers
+        else "the class default for colour slides"
+    )
     lines = [
         f"Prepared for Negs from the manufacturer's datasheet: {src['document']}, {src['edition']}, {page} "
         f"(spectral sensitivity, per-dye spectral density, characteristic curves; RMS granularity "
@@ -92,15 +103,15 @@ def metadata(recipe, extraction, report, neut, couplers, stock, created, packet)
     return {
         "version": "negs-datasheet-1",
         "copyright": "Copyright (c) 2026 Noah Haasis (Negs preparation). Method by Andrea Volpato (spektrafilm). "
-                     "Measurement data (c) FUJIFILM Corporation.",
+        "Measurement data (c) FUJIFILM Corporation.",
         "created": created,
         "license": "Negs film profile, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). "
-                   "Prepared with the profile-creation method of spektrafilm by Andrea Volpato "
-                   "(https://github.com/andreavolpato/spektrafilm; profiles CC BY-SA 4.0, see "
-                   "SPEKTRAFILM_LICENSE.txt). Derivatives must credit both, note their modifications and remain "
-                   "CC BY-SA 4.0. Changes: data/CHANGELOG.txt.",
+        "Prepared with the profile-creation method of spektrafilm by Andrea Volpato "
+        "(https://github.com/andreavolpato/spektrafilm; profiles CC BY-SA 4.0, see "
+        "SPEKTRAFILM_LICENSE.txt). Derivatives must credit both, note their modifications and remain "
+        "CC BY-SA 4.0. Changes: data/CHANGELOG.txt.",
         "citation": "spektrafilm, https://github.com/andreavolpato/spektrafilm (see its CITATION.cff); "
-                    f"{src['document']}, {src['edition']}.",
+        f"{src['document']}, {src['edition']}.",
         "datasource": "\n".join(lines),
         "manufacturer_data": True,
     }
@@ -118,6 +129,7 @@ def check_shape(p, stock):
                 walk(x)
         elif isinstance(v, float):
             assert math.isfinite(v) and round(v, 6) == v, v
+
     walk(p["data"])
     assert len(p["data"]["midscale_neutral_density"]) == len(p["data"]["wavelengths"])
 
@@ -126,8 +138,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--recipe", required=True)
     ap.add_argument("--stock", required=True)
-    ap.add_argument("--build", required=True, help="build_positive.py's output (report.json)")
-    ap.add_argument("--neutralised", required=True, help="neutralise_positive.py's output")
+    ap.add_argument(
+        "--build", required=True, help="build_positive.py's output (report.json)"
+    )
+    ap.add_argument(
+        "--neutralised", required=True, help="neutralise_positive.py's output"
+    )
     ap.add_argument("--created", required=True)
     ap.add_argument("--negs-data", default=str(TOOL.parents[1] / "data"))
     a = ap.parse_args()
@@ -136,12 +152,20 @@ def main():
     report = json.loads((Path(a.build) / "report.json").read_text())
     neut = json.loads((Path(a.neutralised) / "neutralise.json").read_text())
     p = json.loads((Path(a.neutralised) / f"{a.stock}.json").read_text())
-    couplers = tomllib.loads((Path(a.negs_data) / "presets/couplers.toml").read_text()).get(a.stock)
+    couplers = tomllib.loads(
+        (Path(a.negs_data) / "presets/couplers.toml").read_text()
+    ).get(a.stock)
     if "coupler_table" in neut and couplers:
-        assert all(neut["coupler_table"][k] == v for k, v in couplers.items()), "neutralised with another coupler table"
+        assert all(neut["coupler_table"][k] == v for k, v in couplers.items()), (
+            "neutralised with another coupler table"
+        )
     packet = Path(a.recipe).resolve().parent.relative_to(TOOL.parents[1]).as_posix()
-    extraction = json.loads((Path(a.recipe).parent / a.stock / "extraction.json").read_text())
-    p["metadata"] = metadata(recipe, extraction, report, neut, couplers, a.stock, a.created, packet)
+    extraction = json.loads(
+        (Path(a.recipe).parent / a.stock / "extraction.json").read_text()
+    )
+    p["metadata"] = metadata(
+        recipe, extraction, report, neut, couplers, a.stock, a.created, packet
+    )
     p["info"]["name"] = recipe["name"]
     check_shape(p, a.stock)
     out = Path(a.negs_data) / "profiles" / f"{a.stock}.json"

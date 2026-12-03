@@ -18,6 +18,7 @@ not under TH-KG3-L (1.03/1.03/0.96 for 2383).
 Usage: python -I print_spectra.py --python-source <28bf883 tree> --negs-data data
          --film kodak_vision3_250d [--film ...] --check kodak_2383:kodak_vision3_250d ... --out spectra.npz
 """
+
 import argparse
 import json
 import sys
@@ -36,8 +37,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--python-source", required=True)
     ap.add_argument("--negs-data", required=True)
-    ap.add_argument("--film", action="append", required=True, help="reference film(s) for the print normalisation")
-    ap.add_argument("--check", action="append", default=[], help="print:film pairs whose raw exposure is reported")
+    ap.add_argument(
+        "--film",
+        action="append",
+        required=True,
+        help="reference film(s) for the print normalisation",
+    )
+    ap.add_argument(
+        "--check",
+        action="append",
+        default=[],
+        help="print:film pairs whose raw exposure is reported",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     sys.path.insert(0, str(Path(a.python_source) / "src"))
@@ -48,19 +59,37 @@ def main():
     profiles = Path(a.negs_data) / "profiles"
 
     def light(film):
-        d_mid = nanarr(json.loads((profiles / f"{film}.json").read_text())["data"]["midscale_neutral_density"])
-        return color_enlarger(standard_illuminant("TH-KG3"), filter_cc_values=CC) * np.nan_to_num(10.0 ** -d_mid)
+        d_mid = nanarr(
+            json.loads((profiles / f"{film}.json").read_text())["data"][
+                "midscale_neutral_density"
+            ]
+        )
+        return color_enlarger(
+            standard_illuminant("TH-KG3"), filter_cc_values=CC
+        ) * np.nan_to_num(10.0**-d_mid)
 
-    out = {"wavelengths": SPECTRAL_SHAPE.wavelengths, "K75P": standard_illuminant("K75P")}
+    out = {
+        "wavelengths": SPECTRAL_SHAPE.wavelengths,
+        "K75P": standard_illuminant("K75P"),
+    }
     for f in a.film:
         out[f"light_{f}"] = light(f)
     np.savez(a.out, **out)
     for pair in a.check:
         paper, film = pair.split(":")
-        ls = np.array([[np.nan if x is None else x for x in r]
-                       for r in json.loads((profiles / f"{paper}.json").read_text())["data"]["log_sensitivity"]], float)
-        raw = light(film) @ np.nan_to_num(10.0 ** ls)
-        print(f"{paper} under TH-KG3 + Y50 M50 + {film} D-mid: raw {np.round(raw, 5).tolist()}")
+        ls = np.array(
+            [
+                [np.nan if x is None else x for x in r]
+                for r in json.loads((profiles / f"{paper}.json").read_text())["data"][
+                    "log_sensitivity"
+                ]
+            ],
+            float,
+        )
+        raw = light(film) @ np.nan_to_num(10.0**ls)
+        print(
+            f"{paper} under TH-KG3 + Y50 M50 + {film} D-mid: raw {np.round(raw, 5).tolist()}"
+        )
 
 
 if __name__ == "__main__":

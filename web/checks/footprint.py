@@ -25,17 +25,32 @@ async def main(udid: str, out: str, interval: int) -> None:
     rsd = await establish_userspace_rsd(serial=udid)
     try:
         with open(out, "a") as f:
-            async with DvtProvider(rsd) as dvt, await Sysmontap.create(dvt, interval=interval) as sysmon:
+            async with (
+                DvtProvider(rsd) as dvt,
+                await Sysmontap.create(dvt, interval=interval) as sysmon,
+            ):
                 async for snapshot in sysmon.iter_processes():
                     t = time.time()
                     for p in snapshot:
                         name = p.get("name") or ""
                         footprint = p.get("physFootprint")
-                        if not name.startswith("com.apple.WebKit") or not isinstance(footprint, int):
+                        if not name.startswith("com.apple.WebKit") or not isinstance(
+                            footprint, int
+                        ):
                             continue
                         key = (p["pid"], name)
                         peaks[key] = max(peaks.get(key, 0), footprint)
-                        f.write(json.dumps({"t": round(t, 3), "pid": p["pid"], "name": name, "mib": round(footprint / 2**20, 1)}) + "\n")
+                        f.write(
+                            json.dumps(
+                                {
+                                    "t": round(t, 3),
+                                    "pid": p["pid"],
+                                    "name": name,
+                                    "mib": round(footprint / 2**20, 1),
+                                }
+                            )
+                            + "\n"
+                        )
                     f.flush()
     finally:
         for (pid, name), peak in sorted(peaks.items()):
@@ -44,6 +59,10 @@ async def main(udid: str, out: str, interval: int) -> None:
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 250))
+        asyncio.run(
+            main(
+                sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 250
+            )
+        )
     except KeyboardInterrupt:
         pass

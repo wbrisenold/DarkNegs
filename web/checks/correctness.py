@@ -14,6 +14,7 @@ the writer clips and quantizes). The floats become bytes as the display does
   which averages the grain out, with the mean CIELAB difference over the
   frame ("bias", browser minus reference).
 """
+
 import json
 import sys
 from pathlib import Path
@@ -65,7 +66,9 @@ def box(img, r=4):
 def de00(a, b, rows=200):
     out = np.empty(a.shape[:2])
     for y in range(0, a.shape[0], rows):
-        out[y:y + rows] = colour.delta_E(lab(a[y:y + rows]), lab(b[y:y + rows]), method="CIE 2000")
+        out[y : y + rows] = colour.delta_E(
+            lab(a[y : y + rows]), lab(b[y : y + rows]), method="CIE 2000"
+        )
     return out
 
 
@@ -86,20 +89,32 @@ def stats(de, a, b):
 def main():
     out = Path(sys.argv[1])
     only = sys.argv[2].split(",") if len(sys.argv) > 2 else None
-    cases = {c["name"]: c for c in json.loads((Path(__file__).parent / "correctness-cases.json").read_text())}
+    cases = {
+        c["name"]: c
+        for c in json.loads(
+            (Path(__file__).parent / "correctness-cases.json").read_text()
+        )
+    }
     rows = []
     for name, case in cases.items():
         if only and name not in only:
             continue
-        if not (out / f"c-{name}.ppm").exists() or not (out / f"{name}.ref.f64").exists():
+        if (
+            not (out / f"c-{name}.ppm").exists()
+            or not (out / f"{name}.ref.f64").exists()
+        ):
             print(f"{name}: missing renders")
             continue
         edit = json.loads((out / f"c-{name}-edit.json").read_text())
         encoded = edit["params"]["io"]["output_cctf_encoding"]
         browser = ppm(out / f"c-{name}.ppm")
         h, w, _ = browser.shape
-        ref = to_bytes(np.fromfile(out / f"{name}.ref.f64", "<f8").reshape(h, w, 3), encoded)
-        gpu = to_bytes(np.fromfile(out / f"{name}.gpu.f64", "<f8").reshape(h, w, 3), encoded)
+        ref = to_bytes(
+            np.fromfile(out / f"{name}.ref.f64", "<f8").reshape(h, w, 3), encoded
+        )
+        gpu = to_bytes(
+            np.fromfile(out / f"{name}.gpu.f64", "<f8").reshape(h, w, 3), encoded
+        )
         diff = np.abs(browser.astype(np.int16) - gpu.astype(np.int16)).max(axis=2)
         row = {
             "name": name,
@@ -118,17 +133,24 @@ def main():
             sb, sr, sg = smooth(browser), smooth(ref), smooth(gpu)
             row["browser_vs_ref_smooth"] = stats(de00(sb, sr), sb, sr)
             row["wgpu_vs_ref_smooth"] = stats(de00(sg, sr), sg, sr)
-            row["bias_lab"] = [round(float(v), 3) for v in (lab(browser) - lab(ref)).reshape(-1, 3).mean(0)]
+            row["bias_lab"] = [
+                round(float(v), 3)
+                for v in (lab(browser) - lab(ref)).reshape(-1, 3).mean(0)
+            ]
         rows.append(row)
         b, r, g = row["browser_vs_wgpu"], row["browser_vs_ref"], row["wgpu_vs_ref"]
-        line = (f"{name:28} {row['size']:>9}  web~wgpu {b['exact']:7.3f}% ≤1 {b['within1']:7.3f}% max {b['max']:3}"
-                f"  | web~ref ΔE mean {r['mean']:.3f} p99 {r['p99']:.2f} max {r['max']:5.2f} >1 {r['over1']:6.3f}% step {r['step']:3}"
-                f"  | wgpu~ref max {g['max']:5.2f} >1 {g['over1']:6.3f}%")
+        line = (
+            f"{name:28} {row['size']:>9}  web~wgpu {b['exact']:7.3f}% ≤1 {b['within1']:7.3f}% max {b['max']:3}"
+            f"  | web~ref ΔE mean {r['mean']:.3f} p99 {r['p99']:.2f} max {r['max']:5.2f} >1 {r['over1']:6.3f}% step {r['step']:3}"
+            f"  | wgpu~ref max {g['max']:5.2f} >1 {g['over1']:6.3f}%"
+        )
         if not case["det"]:
             s = row["browser_vs_ref_smooth"]
             line += f"  | smooth web~ref p99 {s['p99']:.2f} max {s['max']:.2f} bias Lab {row['bias_lab']}"
         print(line, flush=True)
-    (out / ("summary.json" if not only else "summary-partial.json")).write_text(json.dumps(rows, indent=1))
+    (out / ("summary.json" if not only else "summary-partial.json")).write_text(
+        json.dumps(rows, indent=1)
+    )
 
 
 if __name__ == "__main__":

@@ -17,13 +17,12 @@ Checks, all deterministic:
 - a row's ``captured_sha`` is a commit that really contains that capture.
 """
 
-from collections import defaultdict
 import hashlib
-from pathlib import Path
 import re
 import subprocess
 import sys
-
+from collections import defaultdict
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = (ROOT / "README.md", ROOT / "docs/upstream-fork-feature-comparison.md")
@@ -65,7 +64,9 @@ def check() -> int:
                 continue
             path = (document.parent / target).resolve()
             if not path.is_relative_to(ROOT) or not path.is_file():
-                errors.append(f"{document.relative_to(ROOT)} image link missing or outside repository: {target}")
+                errors.append(
+                    f"{document.relative_to(ROOT)} image link missing or outside repository: {target}"
+                )
                 continue
             if path.suffix.lower() == ".webp":
                 referenced.add(path)
@@ -81,7 +82,9 @@ def check() -> int:
     for digest, names in hashes.items():
         if len(names) < 2:
             continue
-        errors.append(f"duplicate screenshot bytes: {', '.join(sorted(names))} ({digest})")
+        errors.append(
+            f"duplicate screenshot bytes: {', '.join(sorted(names))} ({digest})"
+        )
 
     if not MANIFEST.is_file():
         errors.append(f"missing capture manifest: {MANIFEST.relative_to(ROOT)}")
@@ -103,7 +106,9 @@ def check() -> int:
 def read_manifest(errors):
     rows = []
     lines = MANIFEST.read_text(encoding="utf-8").splitlines()
-    first = next((line for line in lines if line.strip() and not line.startswith("#")), None)
+    first = next(
+        (line for line in lines if line.strip() and not line.startswith("#")), None
+    )
     header = tuple(first.split("\t")) if first is not None else ()
     if header != MANIFEST_COLUMNS:
         errors.append(
@@ -153,11 +158,15 @@ def validate_rows(rows, referenced):
             if not name.startswith("web/sample/") and f"web/sample/{name}" not in {
                 f"web/sample/{sample}" for sample in samples
             }:
-                errors.append(f"{image}: sample_photo must be a web/sample photograph or '-': {photo}")
+                errors.append(
+                    f"{image}: sample_photo must be a web/sample photograph or '-': {photo}"
+                )
             elif name not in samples:
                 errors.append(f"{image}: sample_photo is not in web/sample: {photo}")
 
-        anchors = [anchor for anchor in row["anchors"].split("|") if anchor and anchor != "-"]
+        anchors = [
+            anchor for anchor in row["anchors"].split("|") if anchor and anchor != "-"
+        ]
         if anchors:
             if sources is None:
                 sources = app_source_text()

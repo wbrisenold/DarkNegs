@@ -1,8 +1,8 @@
 import io
-from contextlib import redirect_stdout
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 import cleanup_storage
@@ -73,8 +73,12 @@ class StorageCleanupTests(unittest.TestCase):
         source = outside / "source.tiff"
         source.write_bytes(b"keep")
         (self.root / "target/memory-study/link.tiff").symlink_to(source)
-        (self.root / "target/macos-app/verify.link").symlink_to(outside, target_is_directory=True)
-        (self.root / "target/macos-app/verify.abc/link").symlink_to(outside, target_is_directory=True)
+        (self.root / "target/macos-app/verify.link").symlink_to(
+            outside, target_is_directory=True
+        )
+        (self.root / "target/macos-app/verify.abc/link").symlink_to(
+            outside, target_is_directory=True
+        )
         self.cleanup("--apply")
         self.assertEqual(source.read_bytes(), b"keep")
         self.assertTrue((self.root / "target/memory-study/link.tiff").is_symlink())
@@ -92,24 +96,33 @@ class StorageCleanupTests(unittest.TestCase):
         self.assertEqual((outside / "incremental/cache").read_bytes(), b"keep")
 
     def test_sweep_is_opt_in_and_dry_by_default(self):
-        with patch.object(cleanup_storage, "has_cargo_sweep", return_value=True), \
-                patch.object(cleanup_storage.subprocess, "run") as run:
+        with (
+            patch.object(cleanup_storage, "has_cargo_sweep", return_value=True),
+            patch.object(cleanup_storage.subprocess, "run") as run,
+        ):
             self.cleanup()
             run.assert_not_called()
             self.cleanup("--sweep")
             run.assert_called_once_with(
-                ["cargo", "sweep", "--time", "1", "--dry-run", str(self.root)], check=True)
+                ["cargo", "sweep", "--time", "1", "--dry-run", str(self.root)],
+                check=True,
+            )
 
     def test_sweep_apply_uses_given_days(self):
-        with patch.object(cleanup_storage, "has_cargo_sweep", return_value=True), \
-                patch.object(cleanup_storage.subprocess, "run") as run:
+        with (
+            patch.object(cleanup_storage, "has_cargo_sweep", return_value=True),
+            patch.object(cleanup_storage.subprocess, "run") as run,
+        ):
             self.cleanup("--apply", "--sweep", "7")
             run.assert_called_once_with(
-                ["cargo", "sweep", "--time", "7", str(self.root)], check=True)
+                ["cargo", "sweep", "--time", "7", str(self.root)], check=True
+            )
 
     def test_sweep_without_cargo_sweep_only_prints_a_hint(self):
-        with patch.object(cleanup_storage, "has_cargo_sweep", return_value=False), \
-                patch.object(cleanup_storage.subprocess, "run") as run:
+        with (
+            patch.object(cleanup_storage, "has_cargo_sweep", return_value=False),
+            patch.object(cleanup_storage.subprocess, "run") as run,
+        ):
             self.cleanup("--apply", "--sweep")
             run.assert_not_called()
 

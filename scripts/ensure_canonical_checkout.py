@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Refuse local Negs app builds from any checkout but the canonical one."""
 
-from pathlib import Path
 import subprocess
 import sys
-
+from pathlib import Path
 
 EXPECTED_ROOT = Path.home() / "Downloads" / "negs-main-source-truth"
 EXPECTED_BRANCH = "main"

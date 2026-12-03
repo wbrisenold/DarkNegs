@@ -36,8 +36,14 @@ GATES = HERE / "gates.json"
 # Float TIFF inputs are linear sRGB, like decoded RAWs in the app.
 BASE_PARAMS = {"io": {"input_color_space": "sRGB", "input_cctf_decoding": False}}
 
-PHOTOS = ["photo_7858115920", "photo_DSC_4985", "photo_DSC_4990", "photo_DSC_4997",
-          "photo_DSC_5003", "photo_DSC_5009"]
+PHOTOS = [
+    "photo_7858115920",
+    "photo_DSC_4985",
+    "photo_DSC_4990",
+    "photo_DSC_4997",
+    "photo_DSC_5003",
+    "photo_DSC_5009",
+]
 SYNTH = ["synth_edges", "synth_gamut", "synth_noise", "synth_ramp"]
 PRESET_INPUTS = ["photo_7858115920", "synth_noise"]
 LAYOUT_INPUT = "photo_7858115920"
@@ -52,13 +58,33 @@ STOCKS = [
     ("kodak_doublex", "kodak_2302"),
     ("kodak_trix", "scan"),
 ]
-PRESET_NAMES = ["det", "colour", "grain_on", "grain_off", "grain_on_coarse", "grain_off_coarse",
-                "boost", "diff_bpm", "diff_cinebloom", "diff_enlarger", "diff_glimmer", "dir_wide",
-                "halation_big", "lens_cam_large", "lens_cam_small", "lens_scan_large",
-                "lens_scan_small", "morph", "preflash", "unsharp_iir", "unsharp_strong",
-                # Grain off, so `quality` checks the GPU preflash against the reference
-                # where the GPU folds print exposure and white correction (09a66ad).
-                "preflash_exposure", "preflash_white"]
+PRESET_NAMES = [
+    "det",
+    "colour",
+    "grain_on",
+    "grain_off",
+    "grain_on_coarse",
+    "grain_off_coarse",
+    "boost",
+    "diff_bpm",
+    "diff_cinebloom",
+    "diff_enlarger",
+    "diff_glimmer",
+    "dir_wide",
+    "halation_big",
+    "lens_cam_large",
+    "lens_cam_small",
+    "lens_scan_large",
+    "lens_scan_small",
+    "morph",
+    "preflash",
+    "unsharp_iir",
+    "unsharp_strong",
+    # Grain off, so `quality` checks the GPU preflash against the reference
+    # where the GPU folds print exposure and white correction (09a66ad).
+    "preflash_exposure",
+    "preflash_white",
+]
 LAYOUTS = {
     "border_35mm": ["--border", "35mm"],
     "border_keyline": ["--border", "keyline", "--instagram"],
@@ -75,8 +101,16 @@ ENGINES = {
 ALL_ENGINES = list(ENGINES)
 
 # Pipeline stage dumps, in pipeline order (see SPEKTRAFILM_DUMP_* in spektrafilm-core).
-STAGES = ["FILM_SENSITIVITY", "TC_LUT", "FILM_RAW", "FILM_PRE_LOG", "FILM_LOG_RAW",
-          "FILM_PRE_GRAIN", "FILM_DENSITY", "PRINT_DENSITY"]
+STAGES = [
+    "FILM_SENSITIVITY",
+    "TC_LUT",
+    "FILM_RAW",
+    "FILM_PRE_LOG",
+    "FILM_LOG_RAW",
+    "FILM_PRE_GRAIN",
+    "FILM_DENSITY",
+    "PRINT_DENSITY",
+]
 
 RENDER_TIMEOUT_S = 1800
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -105,7 +139,9 @@ def tree_hash(root):
     """SHA-256 over the sorted relative paths and contents of every file."""
     h = hashlib.sha256()
     # Sort the strings: Windows paths compare case-insensitively.
-    for rel in sorted(p.relative_to(root).as_posix() for p in Path(root).rglob("*") if p.is_file()):
+    for rel in sorted(
+        p.relative_to(root).as_posix() for p in Path(root).rglob("*") if p.is_file()
+    ):
         h.update(rel.encode() + b"\0" + sha256(Path(root) / rel).encode() + b"\n")
     return h.hexdigest()
 
@@ -131,8 +167,15 @@ def binary_arch(path):
 
 def command_output(cmd, cwd=ROOT):
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=60).stdout.strip()
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -141,8 +184,14 @@ def cpu_model():
     if sys.platform == "darwin":
         return command_output(["sysctl", "-n", "machdep.cpu.brand_string"])
     if os.name == "nt":
-        name = command_output(["powershell", "-NoProfile", "-Command",
-                               "(Get-CimInstance Win32_Processor).Name"])
+        name = command_output(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_Processor).Name",
+            ]
+        )
         return (name or os.environ.get("PROCESSOR_IDENTIFIER", "")).strip()
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
@@ -165,7 +214,11 @@ def preset(name):
 def merge(a, b):
     out = dict(a)
     for k, v in b.items():
-        out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+        out[k] = (
+            merge(out[k], v)
+            if isinstance(v, dict) and isinstance(out.get(k), dict)
+            else v
+        )
     return out
 
 
@@ -184,9 +237,21 @@ def matrix():
 
     def add(img, film, paper, pname, layout, engines):
         name = f"{img}__{film}__{paper}__{pname}" + (f"__{layout}" if layout else "")
-        case = cases.setdefault(name, {"name": name, "input": img, "film": film, "paper": paper,
-                                       "preset": pname, "layout": layout, "engines": []})
-        case["engines"] = [e for e in ALL_ENGINES if e in case["engines"] or e in engines]
+        case = cases.setdefault(
+            name,
+            {
+                "name": name,
+                "input": img,
+                "film": film,
+                "paper": paper,
+                "preset": pname,
+                "layout": layout,
+                "engines": [],
+            },
+        )
+        case["engines"] = [
+            e for e in ALL_ENGINES if e in case["engines"] or e in engines
+        ]
 
     for img in PHOTOS + SYNTH:
         for film, paper in STOCKS:
@@ -195,18 +260,34 @@ def matrix():
             add(img, film, paper, "det", None, ["f64", "gpu"])
     for img in PRESET_INPUTS:
         for pname in PRESET_NAMES:
-            add(img, "kodak_portra_400", "kodak_portra_endura", pname, None, ALL_ENGINES)
+            add(
+                img, "kodak_portra_400", "kodak_portra_endura", pname, None, ALL_ENGINES
+            )
     for layout in LAYOUTS:
-        add(LAYOUT_INPUT, "kodak_portra_400", "kodak_portra_endura", "default", layout, ALL_ENGINES)
+        add(
+            LAYOUT_INPUT,
+            "kodak_portra_400",
+            "kodak_portra_endura",
+            "default",
+            layout,
+            ALL_ENGINES,
+        )
     return list(cases.values())
 
 
 def clean_env(backend, threads, extra=None):
     """Inherited engine, thread and wgpu settings would change what runs."""
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("SPEKTRAFILM_", "WGPU_")) and k not in ("RAYON_NUM_THREADS", "RUST_LOG")}
-    env.update(SPEKTRAFILM_BACKEND=backend, NO_COLOR="1",
-               RUST_LOG="warn,spektrafilm_gpu=info,spektrafilm_core::pipeline=info")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("SPEKTRAFILM_", "WGPU_"))
+        and k not in ("RAYON_NUM_THREADS", "RUST_LOG")
+    }
+    env.update(
+        SPEKTRAFILM_BACKEND=backend,
+        NO_COLOR="1",
+        RUST_LOG="warn,spektrafilm_gpu=info,spektrafilm_core::pipeline=info",
+    )
     if threads:
         env["RAYON_NUM_THREADS"] = str(threads)
     env.update(extra or {})
@@ -215,9 +296,21 @@ def clean_env(backend, threads, extra=None):
 
 def process_cmd(bin_dir, engine, case, inputs, tiff, dump, params_file, data_dir):
     binary = tool(bin_dir, ENGINES[engine][0])
-    cmd = [str(binary), "process", str(Path(inputs) / f"{case['input']}.tif"), "-o", str(tiff),
-           "--film", case["film"], "--params", str(params_file), "--raw-out", str(dump),
-           "--data-dir", str(data_dir)]
+    cmd = [
+        str(binary),
+        "process",
+        str(Path(inputs) / f"{case['input']}.tif"),
+        "-o",
+        str(tiff),
+        "--film",
+        case["film"],
+        "--params",
+        str(params_file),
+        "--raw-out",
+        str(dump),
+        "--data-dir",
+        str(data_dir),
+    ]
     cmd += ["--scan-film"] if case["paper"] == "scan" else ["--paper", case["paper"]]
     cmd += LAYOUTS[case["layout"]] if case["layout"] else []
     return cmd
@@ -225,13 +318,27 @@ def process_cmd(bin_dir, engine, case, inputs, tiff, dump, params_file, data_dir
 
 def run_logged(cmd, env, log):
     try:
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=RENDER_TIMEOUT_S)
+        proc = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=RENDER_TIMEOUT_S,
+        )
         out = ANSI.sub("", proc.stdout + proc.stderr)
         code = proc.returncode
     except subprocess.TimeoutExpired as e:
-        out = ANSI.sub("", (e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes)
-                       else (e.stdout or "")) + f"\nTIMEOUT after {RENDER_TIMEOUT_S} s"
+        out = (
+            ANSI.sub(
+                "",
+                (e.stdout or b"").decode("utf-8", "replace")
+                if isinstance(e.stdout, bytes)
+                else (e.stdout or ""),
+            )
+            + f"\nTIMEOUT after {RENDER_TIMEOUT_S} s"
+        )
         code = -1
     if code != 0:
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -246,8 +353,16 @@ def render(args, work, case, engine):
     tiff = work / f"{name}.{engine}.tiff"
     dump = dump_dir / f"{name}.{engine}.f64"
     log = dump_dir / "logs" / f"{name}.{engine}.log"
-    cmd = process_cmd(args.bin_dir, engine, case, args.inputs, tiff, dump,
-                      work / f"params_{case['preset']}.json", args.data_dir)
+    cmd = process_cmd(
+        args.bin_dir,
+        engine,
+        case,
+        args.inputs,
+        tiff,
+        dump,
+        work / f"params_{case['preset']}.json",
+        args.data_dir,
+    )
     code, out = run_logged(cmd, clean_env(backend, args.threads), log)
     if code != 0:
         return name, engine, {"error": f"exit {code}, log {log}"}
@@ -258,22 +373,52 @@ def render(args, work, case, engine):
     w, h = int(size.group(1)), int(size.group(2))
     result = {"f64": sha256(dump), "tiff": sha256(tiff), "size": [w, h]}
     if engine == "gpu":
-        adapter = re.search(r'wgpu backend initialized adapter="?(.+?)"? backend=(\w+)', out)
+        adapter = re.search(
+            r'wgpu backend initialized adapter="?(.+?)"? backend=(\w+)', out
+        )
         result["adapter"] = adapter.group(1) if adapter else None
         result["gpu_backend"] = adapter.group(2) if adapter else None
         result["resident"] = "gpu-resident fast path complete" in out
         if "using wgpu GPU backend" not in out or not result["resident"]:
             log.write_text(out, encoding="utf-8")
-            return name, engine, {"error": f"did not run the resident GPU path, log {log}", **result}
+            return (
+                name,
+                engine,
+                {"error": f"did not run the resident GPU path, log {log}", **result},
+            )
     # The TIFF must be exactly the quantisation of its own dump.
-    check = subprocess.run([str(tool(args.bin_dir, "golden_compare")), "--gates", str(GATES),
-                            "--profile", "self", "--scalar", scalar, str(dump), str(dump), str(w),
-                            str(h), "--tiff-a", str(tiff), "--tiff-b", str(tiff)],
-                           capture_output=True, text=True, encoding="utf-8")
+    check = subprocess.run(
+        [
+            str(tool(args.bin_dir, "golden_compare")),
+            "--gates",
+            str(GATES),
+            "--profile",
+            "self",
+            "--scalar",
+            scalar,
+            str(dump),
+            str(dump),
+            str(w),
+            str(h),
+            "--tiff-a",
+            str(tiff),
+            "--tiff-b",
+            str(tiff),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     tiff.unlink()
     if check.returncode != 0:
-        return name, engine, {"error": f"TIFF self-check failed: {check.stdout or check.stderr}",
-                              **result}
+        return (
+            name,
+            engine,
+            {
+                "error": f"TIFF self-check failed: {check.stdout or check.stderr}",
+                **result,
+            },
+        )
     if args.hashes_only:
         dump.unlink()
     return name, engine, result
@@ -291,11 +436,18 @@ def provenance(args, engines):
         "threads": args.threads or "all",
         "dump_policy": "failures" if args.hashes_only else "all",
         "git_rev": rev,
-        "git_dirty_hash": hashlib.sha256((status or "").encode()).hexdigest() if status else None,
+        "git_dirty_hash": hashlib.sha256((status or "").encode()).hexdigest()
+        if status
+        else None,
         "cargo_lock": sha256(ROOT / "Cargo.lock"),
         "rustc": command_output(["rustc", "-vV"]),
-        "binaries": {e: {"sha256": sha256(tool(args.bin_dir, ENGINES[e][0])),
-                         "arch": binary_arch(tool(args.bin_dir, ENGINES[e][0]))} for e in engines},
+        "binaries": {
+            e: {
+                "sha256": sha256(tool(args.bin_dir, ENGINES[e][0])),
+                "arch": binary_arch(tool(args.bin_dir, ENGINES[e][0])),
+            }
+            for e in engines
+        },
         "data_dir": tree_hash(args.data_dir),
         "presets_dir": tree_hash(PRESETS),
     }
@@ -314,13 +466,19 @@ def cmd_run(args):
     for name in sorted({c["input"] for c in cases}):
         path = Path(args.inputs) / f"{name}.tif"
         if not path.is_file():
-            sys.exit(f"missing input {path}; make it with golden_inputs (see README.md)")
+            sys.exit(
+                f"missing input {path}; make it with golden_inputs (see README.md)"
+            )
         inputs[name] = sha256(path)
     Path(args.dump_dir).mkdir(parents=True, exist_ok=True)
     (Path(args.dump_dir) / "logs").mkdir(exist_ok=True)
     presets = {p: effective_params(p) for p in sorted({c["preset"] for c in cases})}
-    manifest = {"meta": provenance(args, engines), "inputs": inputs, "presets": presets,
-                "cases": {}}
+    manifest = {
+        "meta": provenance(args, engines),
+        "inputs": inputs,
+        "presets": presets,
+        "cases": {},
+    }
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -328,10 +486,17 @@ def cmd_run(args):
             (work / f"params_{pname}.json").write_text(json.dumps(params))
         done = 0
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for name, engine, result in pool.map(lambda j: render(args, work, *j), jobs):
+            for name, engine, result in pool.map(
+                lambda j: render(args, work, *j), jobs
+            ):
                 case = next(c for c in cases if c["name"] == name)
-                entry = manifest["cases"].setdefault(name, {
-                    k: case[k] for k in ("input", "film", "paper", "preset", "layout")})
+                entry = manifest["cases"].setdefault(
+                    name,
+                    {
+                        k: case[k]
+                        for k in ("input", "film", "paper", "preset", "layout")
+                    },
+                )
                 entry["grain"] = grain_active(presets[case["preset"]])
                 entry.setdefault("engines", {})[engine] = result
                 done += 1
@@ -348,9 +513,24 @@ def cmd_run(args):
 
 
 def golden_compare(bin_dir, profile, scalar, a, b, w, h):
-    proc = subprocess.run([str(tool(bin_dir, "golden_compare")), "--gates", str(GATES),
-                           "--profile", profile, "--scalar", scalar, str(a), str(b), str(w), str(h)],
-                          capture_output=True, text=True, encoding="utf-8")
+    proc = subprocess.run(
+        [
+            str(tool(bin_dir, "golden_compare")),
+            "--gates",
+            str(GATES),
+            "--profile",
+            profile,
+            "--scalar",
+            scalar,
+            str(a),
+            str(b),
+            str(w),
+            str(h),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     if proc.returncode == 2 or not proc.stdout.strip():
         return {"pass": False, "failures": [proc.stderr.strip()], "stats": {}}
     return json.loads(proc.stdout)
@@ -365,11 +545,16 @@ def cmd_compare(args):
     a, b = (json.loads(Path(p).read_text()) for p in (args.a, args.b))
     problems = []
     if a["inputs"] != b["inputs"]:
-        diff = sorted(k for k in set(a["inputs"]) | set(b["inputs"])
-                      if a["inputs"].get(k) != b["inputs"].get(k))
+        diff = sorted(
+            k
+            for k in set(a["inputs"]) | set(b["inputs"])
+            if a["inputs"].get(k) != b["inputs"].get(k)
+        )
         msg = f"inputs differ: {diff}"
         if not args.allow_input_mismatch:
-            sys.exit(f"{msg} (copy the reference inputs, or pass --allow-input-mismatch)")
+            sys.exit(
+                f"{msg} (copy the reference inputs, or pass --allow-input-mismatch)"
+            )
         problems.append(msg)
     for key in ("presets",):
         if a.get(key) != b.get(key):
@@ -395,11 +580,26 @@ def cmd_compare(args):
     def judge(item):
         name, engine, ra, rb = item
         if ra is None or rb is None:
-            return name, engine, "FAIL", {"failures": ["only in " + ("B" if ra is None else "A")]}
+            return (
+                name,
+                engine,
+                "FAIL",
+                {"failures": ["only in " + ("B" if ra is None else "A")]},
+            )
         if "error" in ra or "error" in rb:
-            return name, engine, "FAIL", {"failures": [ra.get("error") or rb.get("error")]}
+            return (
+                name,
+                engine,
+                "FAIL",
+                {"failures": [ra.get("error") or rb.get("error")]},
+            )
         if ra["size"] != rb["size"]:
-            return name, engine, "FAIL", {"failures": [f"size {ra['size']} vs {rb['size']}"]}
+            return (
+                name,
+                engine,
+                "FAIL",
+                {"failures": [f"size {ra['size']} vs {rb['size']}"]},
+            )
         if ra["f64"] == rb["f64"] and ra["tiff"] == rb["tiff"]:
             return name, engine, "IDENTICAL", {}
         if args.exact:
@@ -412,13 +612,31 @@ def cmd_compare(args):
             profile = "gpu_grain"
         fname = f"{name}.{engine}.f64"
         pa, pb = Path(args.dumps_a) / fname, Path(args.dumps_b) / fname
-        stale = [str(p) for p, r in ((pa, ra), (pb, rb))
-                 if not p.is_file() or sha256(p) != r["f64"]]
+        stale = [
+            str(p)
+            for p, r in ((pa, ra), (pb, rb))
+            if not p.is_file() or sha256(p) != r["f64"]
+        ]
         if stale:
-            return name, engine, "FAIL", {"failures": [f"dump missing or not the one in the "
-                                                       f"manifest: {', '.join(stale)}"]}
-        res = golden_compare(args.bin_dir, "f64_border" if border else profile, scalar, pa, pb,
-                             *ra["size"])
+            return (
+                name,
+                engine,
+                "FAIL",
+                {
+                    "failures": [
+                        f"dump missing or not the one in the "
+                        f"manifest: {', '.join(stale)}"
+                    ]
+                },
+            )
+        res = golden_compare(
+            args.bin_dir,
+            "f64_border" if border else profile,
+            scalar,
+            pa,
+            pb,
+            *ra["size"],
+        )
         status = ("PASS-BORDER" if border else "PASS") if res["pass"] else "FAIL"
         if not res["pass"] and engine != "gpu" and case.get("grain"):
             # A last-bit change can flip a grain count; judge by the grain gate
@@ -427,7 +645,12 @@ def cmd_compare(args):
             res = golden_compare(args.bin_dir, "cpu_grain", scalar, pa, pb, *ra["size"])
             status = "PASS-GRAIN" if res["pass"] else "FAIL-GRAIN"
             res["failures"] = res["failures"] or [f"strict gate: {'; '.join(strict)}"]
-        return name, engine, status, {"failures": res["failures"], **summarise(res["stats"])}
+        return (
+            name,
+            engine,
+            status,
+            {"failures": res["failures"], **summarise(res["stats"])},
+        )
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for name, engine, status, detail in pool.map(judge, pairs):
@@ -435,7 +658,9 @@ def cmd_compare(args):
             counts[engine][status] += 1
             report["cases"].setdefault(name, {})[engine] = {"status": status, **detail}
             if status.startswith("FAIL"):
-                print(f"{status} {name} {engine}: {'; '.join(map(str, detail.get('failures', [])))}")
+                print(
+                    f"{status} {name} {engine}: {'; '.join(map(str, detail.get('failures', [])))}"
+                )
     report["counts"] = counts
     report["problems"] = problems
     if args.report:
@@ -448,8 +673,10 @@ def cmd_compare(args):
     for engine, w in sorted(worst.items()):
         print(f"{engine:7} worst: " + ", ".join(f"{k} {v:.3g}" for k, v in w.items()))
     if any(s.startswith("FAIL-GRAIN") for c in counts.values() for s in c):
-        print("FAIL-GRAIN: grain is active; run `probe` on both machines to separate pre-grain "
-              "drift from a sampler stream divergence.")
+        print(
+            "FAIL-GRAIN: grain is active; run `probe` on both machines to separate pre-grain "
+            "drift from a sampler stream divergence."
+        )
     failed = problems or any(s.startswith("FAIL") for c in counts.values() for s in c)
     sys.exit(1 if failed else 0)
 
@@ -458,8 +685,15 @@ def worst_stats(report):
     worst = {}
     for engines in report["cases"].values():
         for engine, d in engines.items():
-            for k in ("max_abs", "value_gate_worst", "rms_norm", "de00_max", "de00_p999",
-                      "code16_max", "code8_max"):
+            for k in (
+                "max_abs",
+                "value_gate_worst",
+                "rms_norm",
+                "de00_max",
+                "de00_p999",
+                "code16_max",
+                "code8_max",
+            ):
                 if isinstance(d.get(k), (int, float)):
                     w = worst.setdefault(engine, {})
                     w[k] = max(w.get(k, 0), d[k])
@@ -475,7 +709,9 @@ def cmd_quality(args):
         if case["grain"] or "f64" not in eng or "gpu" not in eng:
             continue
         if "error" in eng["f64"] or "error" in eng["gpu"]:
-            rows.append((name, {"pass": False, "failures": ["render error"], "stats": {}}))
+            rows.append(
+                (name, {"pass": False, "failures": ["render error"], "stats": {}})
+            )
             continue
         rows.append((name, None))
 
@@ -485,8 +721,14 @@ def cmd_quality(args):
             return name, res
         d = Path(args.dumps)
         size = m["cases"][name]["engines"]["f64"]["size"]
-        return name, golden_compare(args.bin_dir, "gpu_vs_ref", "f64", d / f"{name}.f64.f64",
-                                    d / f"{name}.gpu.f64", *size)
+        return name, golden_compare(
+            args.bin_dir,
+            "gpu_vs_ref",
+            "f64",
+            d / f"{name}.f64.f64",
+            d / f"{name}.gpu.f64",
+            *size,
+        )
 
     failed = 0
     worst = {}
@@ -511,8 +753,12 @@ def cmd_quality(args):
 def cmd_probe(args):
     out = Path(args.out_dir)
     (out / "stages").mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run([str(tool(args.bin_dir, "golden_probes")), str(out / "probes")],
-                          capture_output=True, text=True, encoding="utf-8")
+    proc = subprocess.run(
+        [str(tool(args.bin_dir, "golden_probes")), str(out / "probes")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     if proc.returncode != 0:
         sys.exit(f"golden_probes failed: {proc.stderr}")
     files = {}
@@ -520,27 +766,57 @@ def cmd_probe(args):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         for pname in ("default", "det"):
-            (work / f"params_{pname}.json").write_text(json.dumps(effective_params(pname)))
+            (work / f"params_{pname}.json").write_text(
+                json.dumps(effective_params(pname))
+            )
         for img in PROBE_INPUTS:
             for pname in ("default", "det"):
-                case = {"name": f"{img}__{pname}", "input": img, "film": "kodak_portra_400",
-                        "paper": "kodak_portra_endura", "preset": pname, "layout": None}
+                case = {
+                    "name": f"{img}__{pname}",
+                    "input": img,
+                    "film": "kodak_portra_400",
+                    "paper": "kodak_portra_endura",
+                    "preset": pname,
+                    "layout": None,
+                }
                 for engine in ("f64", "f32cpu"):
                     prefix = out / "stages" / f"{case['name']}.{engine}"
-                    extra = {f"SPEKTRAFILM_DUMP_{s}": f"{prefix}.{s}.f64" for s in STAGES}
-                    cmd = process_cmd(args.bin_dir, engine, case, args.inputs, work / "o.tiff",
-                                      f"{prefix}.OUT.f64", work / f"params_{pname}.json",
-                                      args.data_dir)
-                    code, _ = run_logged(cmd, clean_env("cpu", 0, extra),
-                                         out / "logs" / f"{case['name']}.{engine}.log")
+                    extra = {
+                        f"SPEKTRAFILM_DUMP_{s}": f"{prefix}.{s}.f64" for s in STAGES
+                    }
+                    cmd = process_cmd(
+                        args.bin_dir,
+                        engine,
+                        case,
+                        args.inputs,
+                        work / "o.tiff",
+                        f"{prefix}.OUT.f64",
+                        work / f"params_{pname}.json",
+                        args.data_dir,
+                    )
+                    code, _ = run_logged(
+                        cmd,
+                        clean_env("cpu", 0, extra),
+                        out / "logs" / f"{case['name']}.{engine}.log",
+                    )
                     if code != 0:
                         failed += 1
                         print(f"FAILED {case['name']} {engine}", file=sys.stderr)
-    for p in sorted(q for q in out.rglob("*") if q.is_file() and q.suffix in (".f64", ".f32", ".u64")):
+    for p in sorted(
+        q
+        for q in out.rglob("*")
+        if q.is_file() and q.suffix in (".f64", ".f32", ".u64")
+    ):
         files[p.relative_to(out).as_posix()] = sha256(p)
-    meta = {"label": args.label, "platform": platform.platform(), "cpu": cpu_model(),
-            "binaries": {e: binary_arch(tool(args.bin_dir, ENGINES[e][0])) for e in ("f64", "f32cpu")},
-            "files": files}
+    meta = {
+        "label": args.label,
+        "platform": platform.platform(),
+        "cpu": cpu_model(),
+        "binaries": {
+            e: binary_arch(tool(args.bin_dir, ENGINES[e][0])) for e in ("f64", "f32cpu")
+        },
+        "files": files,
+    }
     (out / "probe.json").write_text(json.dumps(meta, indent=1) + "\n")
     print(f"wrote {out / 'probe.json'}: {len(files)} files, {failed} failed renders")
     sys.exit(1 if failed else 0)
@@ -555,7 +831,7 @@ def element_diff(pa, pb):
     n = len(xa) // size
     first, count = None, 0
     for i in range(n):
-        if xa[i * size:(i + 1) * size] != xb[i * size:(i + 1) * size]:
+        if xa[i * size : (i + 1) * size] != xb[i * size : (i + 1) * size]:
             count += 1
             first = i if first is None else first
     return n, count, first
@@ -577,7 +853,9 @@ def cmd_compare_probe(args):
         n, count, first = element_diff(da / name, db / name) or (0, 0, None)
         print(f"DIFFERS  {name}: {count}/{n} elements, first at {first}")
     # Stage dumps: report each case's first differing stage and how far it is off.
-    cases = sorted({k.split("/")[1].rsplit(".", 2)[0] for k in fa if k.startswith("stages/")})
+    cases = sorted(
+        {k.split("/")[1].rsplit(".", 2)[0] for k in fa if k.startswith("stages/")}
+    )
     for case in cases:
         first = None
         for stage in STAGES + ["OUT"]:
@@ -586,12 +864,19 @@ def cmd_compare_probe(args):
                 continue
             if fa.get(key) != fb.get(key):
                 n = (da / key).stat().st_size // 8 if (da / key).exists() else 0
-                res = golden_compare(args.bin_dir, "f64", "f64", da / key, db / key, n // 3, 1) \
-                    if n % 3 == 0 else {"stats": {}}
+                res = (
+                    golden_compare(
+                        args.bin_dir, "f64", "f64", da / key, db / key, n // 3, 1
+                    )
+                    if n % 3 == 0
+                    else {"stats": {}}
+                )
                 s = summarise(res.get("stats", {}))
                 first = first or stage
-                print(f"{case:40} {stage:16} differ {s.get('differ')} of {n}, max_abs "
-                      f"{s.get('max_abs', 0):.3g}, ×f64-gate {s.get('value_gate_worst', 0):.3g}")
+                print(
+                    f"{case:40} {stage:16} differ {s.get('differ')} of {n}, max_abs "
+                    f"{s.get('max_abs', 0):.3g}, ×f64-gate {s.get('value_gate_worst', 0):.3g}"
+                )
         if first is None:
             print(f"{case:40} identical at every stage")
         else:
@@ -600,13 +885,19 @@ def cmd_compare_probe(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
         p.add_argument("--bin-dir", default=str(ROOT / "target" / "release"))
-        p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2),
-                       help="comparisons (or renders, for run) at once")
+        p.add_argument(
+            "--jobs",
+            type=int,
+            default=max(1, (os.cpu_count() or 2) // 2),
+            help="comparisons (or renders, for run) at once",
+        )
 
     r = sub.add_parser("run")
     common(r)
@@ -615,12 +906,17 @@ def main():
     r.add_argument("--data-dir", default=str(ROOT / "data"))
     r.add_argument("--out", required=True)
     r.add_argument("--dump-dir", required=True, help="raw f64 dumps, kept for compare")
-    r.add_argument("--hashes-only", action="store_true",
-                   help="discard successful dumps after hashing and TIFF self-check; keep failures. "
-                        "Supports compare --exact, but not quality or tolerance comparisons")
+    r.add_argument(
+        "--hashes-only",
+        action="store_true",
+        help="discard successful dumps after hashing and TIFF self-check; keep failures. "
+        "Supports compare --exact, but not quality or tolerance comparisons",
+    )
     r.add_argument("--label", default="")
     r.add_argument("--engines", default=",".join(ALL_ENGINES))
-    r.add_argument("--threads", type=int, default=0, help="RAYON_NUM_THREADS; 0 = all cores")
+    r.add_argument(
+        "--threads", type=int, default=0, help="RAYON_NUM_THREADS; 0 = all cores"
+    )
     r.add_argument("--filter", help="only cases whose name contains this")
 
     c = sub.add_parser("compare")
@@ -653,8 +949,13 @@ def main():
     cp.add_argument("b")
 
     args = ap.parse_args()
-    {"run": cmd_run, "compare": cmd_compare, "quality": cmd_quality, "probe": cmd_probe,
-     "compare-probe": cmd_compare_probe}[args.cmd](args)
+    {
+        "run": cmd_run,
+        "compare": cmd_compare,
+        "quality": cmd_quality,
+        "probe": cmd_probe,
+        "compare-probe": cmd_compare_probe,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":

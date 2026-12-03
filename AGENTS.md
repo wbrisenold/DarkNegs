@@ -69,7 +69,7 @@
 
 ## Checks before a push
 
-- Install the local push gate once per clone: `git config core.hooksPath .githooks`. `.githooks/pre-push` runs CI's first step (`cargo clippy` with `-D warnings`) on the crates the push touches, then `scripts/check_readme_screenshots.py` and `scripts/check_sidecar_size_limit.py` (sidecars carry mask PNGs, so their size cap must stay above them). Run `bash scripts/pre_push_gate.sh` by hand when a hook is not installed. `NEGS_SKIP_PREPUSH=1` bypasses it.
+- Install the local push gate once per clone: `git config core.hooksPath .githooks`. `.githooks/pre-push` runs CI's first step (`cargo clippy` with `-D warnings`) on the crates the push touches, then `scripts/check_readme_screenshots.py`, `scripts/check_sidecar_size_limit.py` (sidecars carry mask PNGs, so their size cap must stay above them), `ruff check .` and `ruff format --check .` for Python (config in `ruff.toml`; install `uv tool install ruff==0.17.0`). Run `bash scripts/pre_push_gate.sh` by hand when a hook is not installed. `NEGS_SKIP_PREPUSH=1` bypasses it.
 - Local Rust is newer than CI's `1.93.1`, so a local lint result can disagree with CI in both directions. `rustup toolchain install 1.93.1 --component clippy` reproduces CI, and the gate prefers that toolchain when it is present.
 - A green app build proves compilation, not behaviour: it never lints a library target, which is how lint errors reached `main`. The gate covers the lint; the user covers the screen.
 - Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before building or opening Negs; it owns build commands and the canonical app path. Its UI acceptance section is the user's to run; [`docs/native-macos-ui.md`](docs/native-macos-ui.md) is reference for what they should look at.

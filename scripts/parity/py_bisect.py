@@ -2,14 +2,8 @@
 
 import numpy as np
 import OpenImageIO as oiio
-from spektrafilm import init_params, digest_params
+from spektrafilm import digest_params, init_params
 from spektrafilm.runtime.pipeline import SimulationPipeline
-from spektrafilm.utils.spectral_upsampling import rgb_to_raw_hanatos2025
-from spektrafilm.model.density_curves import interpolate_exposure_to_density
-from spektrafilm.model.emulsion import compute_density_spectral
-from spektrafilm.utils.conversions import density_to_light
-from spektrafilm.model.illuminants import standard_illuminant
-from opt_einsum import contract
 
 
 def dump(name, arr):
@@ -21,7 +15,9 @@ def dump(name, arr):
 # Same input as Rust probe
 inp = oiio.ImageBuf("/tmp/cmp/input_linear_aces.tif")
 spec = inp.spec()
-img = np.array(inp.get_pixels(oiio.TypeDesc("float"))).reshape(spec.height, spec.width, 3)
+img = np.array(inp.get_pixels(oiio.TypeDesc("float"))).reshape(
+    spec.height, spec.width, 3
+)
 dump("00_input", img)
 
 # Bare-chain params
@@ -43,7 +39,9 @@ _ = pipe.process(img)  # warm up + populate calibration
 # ── 1. Filming expose (RGB → log_raw) ──────────────────────────────
 # Use the pipeline's lut_service which has the windowed tc_lut.
 fs = pipe._filming_stage
-log_raw = fs.expose(img)  # full pipeline expose: handles AE, EV, halation, lens blur, log10
+log_raw = fs.expose(
+    img
+)  # full pipeline expose: handles AE, EV, halation, lens blur, log10
 dump("01_log_raw", log_raw)
 
 # ── 2. Film develop (density curve interp; no DIR/grain since disabled) ─

@@ -1,9 +1,8 @@
 """Per-stage Python dump matching rs_stages.rs."""
 
 import numpy as np
-from spektrafilm import init_params, digest_params
+from spektrafilm import digest_params, init_params
 from spektrafilm.runtime.pipeline import SimulationPipeline
-from spektrafilm.profiles.io import load_profile
 from spektrafilm.utils.spectral_upsampling import rgb_to_raw_hanatos2025
 
 TEST_COLORS = [
@@ -31,7 +30,7 @@ def main():
 
     # The pipeline's components are exposed on _stage_*; we need
     # whichever stage runs the bare chain.
-    print(f"# Per-stage dump (Python reference, bare chain).")
+    print("# Per-stage dump (Python reference, bare chain).")
     print(
         f"# c/m/y filters: {params.enlarger.c_filter_neutral} "
         f"{params.enlarger.m_filter_neutral} {params.enlarger.y_filter_neutral}"
@@ -40,7 +39,7 @@ def main():
     # Build sensitivity for the hanatos call.
     film = params.film
     log_sens = np.array(film.data.log_sensitivity)
-    sens = np.nan_to_num(10.0 ** log_sens)
+    sens = np.nan_to_num(10.0**log_sens)
 
     # Build a single-pixel image for each test color.
     for rgb in TEST_COLORS:
@@ -63,6 +62,7 @@ def main():
         lr_v = log_raw[0, 0]
         # 3. Film density curve
         from spektrafilm.model.density_curves import interpolate_exposure_to_density
+
         density_curves = np.array(film.data.density_curves)
         log_exposure = np.array(film.data.log_exposure)
         # normalize density curves (subtract nanmin per channel)
@@ -77,9 +77,9 @@ def main():
         # 4. Print stage: drive directly via the SimulationPipeline's
         # internal stages so we can grab the intermediate density.
         # Easiest: replicate manually using the model functions.
+        from spektrafilm.model.color_filters import color_enlarger
         from spektrafilm.model.emulsion import compute_density_spectral
         from spektrafilm.model.illuminants import standard_illuminant
-        from spektrafilm.model.color_filters import color_enlarger
 
         # Build the enlarger illuminant the way Python's pipeline does.
         base_illuminant = standard_illuminant(params.enlarger.illuminant)
@@ -94,9 +94,7 @@ def main():
 
         film_channel_density = np.array(params.film.data.channel_density)
         film_base_density = np.array(params.film.data.base_density)
-        print_sens = np.nan_to_num(
-            10.0 ** np.array(params.print.data.log_sensitivity)
-        )
+        print_sens = np.nan_to_num(10.0 ** np.array(params.print.data.log_sensitivity))
         # Spectral density on the film
         density_spectral = compute_density_spectral(
             film_channel_density,
@@ -120,12 +118,8 @@ def main():
         result = pipe.process(img)
         s_v = result[0, 0]
         print(f"\nACES [{rgb[0]:.3f} {rgb[1]:.3f} {rgb[2]:.3f}]")
-        print(
-            f"  raw          [{raw_v[0]:.6f} {raw_v[1]:.6f} {raw_v[2]:.6f}]"
-        )
-        print(
-            f"  log_raw      [{lr_v[0]:.6f} {lr_v[1]:.6f} {lr_v[2]:.6f}]"
-        )
+        print(f"  raw          [{raw_v[0]:.6f} {raw_v[1]:.6f} {raw_v[2]:.6f}]")
+        print(f"  log_raw      [{lr_v[0]:.6f} {lr_v[1]:.6f} {lr_v[2]:.6f}]")
         print(f"  film dens    [{d_v[0]:.6f} {d_v[1]:.6f} {d_v[2]:.6f}]")
         print(f"  raw_print    [{rp[0]:.6f} {rp[1]:.6f} {rp[2]:.6f}]")
         print(f"  final RGB    [{s_v[0]:.6f} {s_v[1]:.6f} {s_v[2]:.6f}]")

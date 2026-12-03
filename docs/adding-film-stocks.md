@@ -139,12 +139,24 @@ Read-only on Negs `main` @ 01ee6f9. The scripts and outputs are in `~/.negs/rese
 - **At b2c7fe6 (2026-02-27) the full chain runs** (`work/run_b.py`). For C200 and Pro 400H it reproduces its own shipped `_au` and `_auc` profiles: sensitivities, dyes and base are identical, curves within 0.012 D. It runs in seconds. The driver call is in `work/run_b.py`:
 
   ```python
-  p = create_profile(stock='fujifilm_c200', name='Fujifilm C200', type='negative', densitometer='status_M',
-                     dye_density_cmy_donor='generic_a', reference_illuminant='D55', log_sensitivity_density_over_min=1.0)
+  p = create_profile(
+      stock="fujifilm_c200",
+      name="Fujifilm C200",
+      type="negative",
+      densitometer="status_M",
+      dye_density_cmy_donor="generic_a",
+      reference_illuminant="D55",
+      log_sensitivity_density_over_min=1.0,
+  )
   p = process_negative_profile(p)
-  p = align_midscale_neutral_exposures(p, reference_channel='green')      # Pro 400H: 'mid', X-Tra: none
-  p = correct_negative_curves_with_gray_ramp(p, target_paper='kodak_portra_endura_uc', data_trustability=0.3)
-  p = replace_fitted_density_curves(p); p = adjust_log_exposure(p)
+  p = align_midscale_neutral_exposures(
+      p, reference_channel="green"
+  )  # Pro 400H: 'mid', X-Tra: none
+  p = correct_negative_curves_with_gray_ramp(
+      p, target_paper="kodak_portra_endura_uc", data_trustability=0.3
+  )
+  p = replace_fitted_density_curves(p)
+  p = adjust_log_exposure(p)
   ```
 
 - **Compared with the C200 that Negs ships (28bf883):**

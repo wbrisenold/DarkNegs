@@ -16,25 +16,32 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_parity import git_info, tree_hash  # noqa: E402
-
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--python-source", type=Path, required=True, help="upstream experimental tree")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--python-source", type=Path, required=True, help="upstream experimental tree"
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     source = args.python_source.resolve()
     cache = Path(tempfile.mkdtemp(prefix="freeze-color-filters-"))
-    for variable, folder in [("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "mpl"), ("XDG_CACHE_HOME", "cache")]:
+    for variable, folder in [
+        ("NUMBA_CACHE_DIR", "numba"),
+        ("MPLCONFIGDIR", "mpl"),
+        ("XDG_CACHE_HOME", "cache"),
+    ]:
         os.environ.setdefault(variable, str(cache / folder))
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(source / "src"))
@@ -42,7 +49,11 @@ def main():
     import numpy as np
     import spektrafilm
     from spektrafilm.config import SPECTRAL_SHAPE
-    from spektrafilm.model.color_filters import COLOR_FILTER_LIBRARY, NO_COLOR_FILTER, color_filter_transmittance
+    from spektrafilm.model.color_filters import (
+        COLOR_FILTER_LIBRARY,
+        NO_COLOR_FILTER,
+        color_filter_transmittance,
+    )
 
     if not Path(spektrafilm.__file__).resolve().is_relative_to(source):
         raise RuntimeError(f"wrong reference imported: {spektrafilm.__file__}")
@@ -55,13 +66,25 @@ def main():
         if (ROOT / "data" / relative).read_bytes() != upstream:
             raise RuntimeError(f"data/{relative} differs from the reference")
         values = np.asarray(color_filter_transmittance(spec.key), dtype=float)
-        if values.shape != (SPECTRAL_SHAPE.wavelengths.size,) or not np.isfinite(values).all():
+        if (
+            values.shape != (SPECTRAL_SHAPE.wavelengths.size,)
+            or not np.isfinite(values).all()
+        ):
             raise RuntimeError(f"{spec.key}: unexpected transmittance")
-        filters.append({"key": spec.key, "label": spec.label, "csv_sha256": hashlib.sha256(upstream).hexdigest(),
-                        "transmittance": values.tolist()})
+        filters.append(
+            {
+                "key": spec.key,
+                "label": spec.label,
+                "csv_sha256": hashlib.sha256(upstream).hexdigest(),
+                "transmittance": values.tolist(),
+            }
+        )
         print(spec.key, float(values.min()), float(values.max()), flush=True)
     fixture = {
-        "reference": {**git_info(source), "tree_sha256": tree_hash(source / "src/spektrafilm")},
+        "reference": {
+            **git_info(source),
+            "tree_sha256": tree_hash(source / "src/spektrafilm"),
+        },
         "wavelengths": SPECTRAL_SHAPE.wavelengths.tolist(),
         "filters": filters,
     }

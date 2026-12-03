@@ -8,6 +8,7 @@ lens correction) and writes linear ProPhoto RGB as a 16-bit TIFF: the input
 Python spektrafilm and spektrafilm-rs assume by default. Run it with the
 spektrafilm virtualenv's Python.
 """
+
 import sys
 from pathlib import Path
 
@@ -18,8 +19,12 @@ from spektrafilm.utils.raw_file_processor import load_and_process_raw_file  # no
 
 Path(out_dir).mkdir(parents=True, exist_ok=True)
 for pair in pairs:
-    name, raw = pair.split('=', 1)
-    rgb = load_and_process_raw_file(raw, output_colorspace='ProPhoto RGB', output_cctf_encoding=False)
-    out = Path(out_dir) / f'{name}.tiff'
-    save_image_oiio(str(out), rgb, bit_depth=16, color_space='ProPhoto RGB', cctf_encoding=False)
-    print(f'{out}: {rgb.shape[1]}x{rgb.shape[0]}')
+    name, raw = pair.split("=", 1)
+    rgb = load_and_process_raw_file(
+        raw, output_colorspace="ProPhoto RGB", output_cctf_encoding=False
+    )
+    out = Path(out_dir) / f"{name}.tiff"
+    save_image_oiio(
+        str(out), rgb, bit_depth=16, color_space="ProPhoto RGB", cctf_encoding=False
+    )
+    print(f"{out}: {rgb.shape[1]}x{rgb.shape[0]}")
