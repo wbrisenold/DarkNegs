@@ -3704,6 +3704,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         selection.select(targets)
     }
 
+    /// The Library reads and writes the same `.negs` sidecars as Edit.
+    func attachLibraryStore() {
+        photoLibrary.store = sidecarsEnabled ? sidecars : nil
+    }
+
     func openLibraryPhoto(_ url: URL) {
         let scope = Set(photoLibrary.filteredPhotos().map(\.file.url))
         open(url)

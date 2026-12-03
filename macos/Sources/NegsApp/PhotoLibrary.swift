@@ -594,7 +594,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             let path = photo.file.url.standardizedFileURL.path
             let projectMatches = project.map { ($0.folderIDs.contains(photo.folderID) || $0.photoPaths.contains(path))
                 && !$0.excludedPhotoPaths.contains(path)
-            } ?? false
+            } ?? true
             let albumMatches = selectedAlbumID.map { photo.albumIDs.contains($0) } ?? true
             let folderMatches = selectedFolderID.map { $0 == photo.folderID } ?? true
             let textMatches = query.isEmpty || photo.file.name.localizedCaseInsensitiveContains(query)
@@ -901,7 +901,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return
         }
         folders = document.folders
-        photos = document.photos.map { photo in
+        // One row per photograph: a re-scan must never duplicate a URL, which
+        // is the grid's identity.
+        var seenURLs = Set<URL>()
+        photos = document.photos.compactMap { photo in
+            guard seenURLs.insert(photo.file.url).inserted else { return nil }
             var photo = photo
             photo.rating = min(5, max(0, photo.rating))
             return photo
@@ -925,6 +929,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             ?? projects.first?.id
         beginFolderAccess()
         await refresh()
+        dropDuplicateRows()
         loaded = true
         if !document.projects.isEmpty || (!folders.isEmpty && document.projects.isEmpty) {
             persist()
@@ -1239,8 +1244,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
             refreshedPhotos.append(contentsOf: byName.values)
         }
         if scans.contains(where: { $0.1 != nil }) {
-            refreshedPhotos.append(contentsOf: previousByFolder.values.joined())
+            // Keep only folders this pass did not scan; a scanned folder is
+            // already represented by its merged rows above.
+            let scannedFolders = Set(scans.filter { $0.1 != nil }.map(\.0))
+            refreshedPhotos.append(contentsOf: previousByFolder
+                .filter { !scannedFolders.contains($0.key) }
+                .values.joined())
             photos = refreshedPhotos.sorted { $0.file.url.path < $1.file.url.path }
+            dropDuplicateRows()
             if projectID == selectedProjectID {
                 error = refreshError(for: scans)
             }
@@ -1834,7 +1845,19 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
     }
 
+    /// One row per photograph: a re-scan must never duplicate a URL, which is
+    /// the grid's identity.
+    private func dropDuplicateRows() {
+        var seen = Set<URL>()
+        let unique = photos.filter { seen.insert($0.file.url).inserted }
+        guard unique.count != photos.count else { return }
+        photos = unique
+    }
+
     private func persist() {
+        // A Library that was never read must never write over the catalog.
+        guard loaded else { return }
+        dropDuplicateRows()
         persistenceRevision += 1
         let revision = persistenceRevision
         persistenceTask?.cancel()
@@ -1857,6 +1880,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     /// Quit waits for the latest catalog snapshot, including one still in the
     /// short coalescing window, so off-main persistence does not lose the last edit.
     func flushPersistence() async throws {
+        guard loaded else { return }
         persistenceTask?.cancel()
         persistenceTask = nil
         persistenceRevision += 1

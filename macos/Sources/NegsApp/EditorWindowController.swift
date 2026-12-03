@@ -1,5 +1,4 @@
 import AppKit
-import LumaGrader
 import Observation
 import SwiftUI
 
@@ -66,7 +65,7 @@ final class EdgeSplitView: NSSplitView {
     private var sheetShown = false
     /// The upstream project library fills the same content area as the editor;
     /// the editor remains alive underneath so returning to it is immediate.
-    private var libraryWorkspace: NSHostingView<LumaGraderLibraryWorkspace>?
+    private var libraryWorkspace: NSHostingView<LibraryWorkspaceView>?
     private var libraryWorkspaceShown = false
     /// The alert sheet's window and the dimming, made the first time one shows.
     private var alertPresenter: AlertPresenter?
@@ -546,7 +545,7 @@ final class EdgeSplitView: NSSplitView {
         guard show != libraryWorkspaceShown else { return }
         libraryWorkspaceShown = show
         if libraryWorkspace == nil {
-            let host = NSHostingView(rootView: LumaGraderLibraryWorkspace())
+            let host = NSHostingView(rootView: LibraryWorkspaceView(model: model))
             host.identifier = NSUserInterfaceItemIdentifier("library-workspace")
             host.sizingOptions = []
             host.safeAreaRegions = []

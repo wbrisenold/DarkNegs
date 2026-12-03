@@ -7,9 +7,7 @@ let package = Package(
     products: [.executable(name: "NegsApp", targets: ["NegsApp"])],
     dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0")],
     targets: [
-        .target(name: "LumaGrader", path: "Sources/LumaGrader",
-                linkerSettings: [.linkedLibrary("sqlite3")]),
-        .executableTarget(name: "NegsApp", dependencies: ["Sparkle", "LumaGrader"],
+        .executableTarget(name: "NegsApp", dependencies: ["Sparkle"],
                           linkerSettings: [.linkedFramework("CoreML"), .linkedFramework("CoreImage"),
                                            .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .testTarget(name: "NegsTests", dependencies: ["NegsApp"]),

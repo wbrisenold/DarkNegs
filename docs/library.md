@@ -27,12 +27,10 @@ Photo › Advance After Rating moves on to the next photograph after each key.
 
 ## The Library
 
-The Library is LumaGrader Photo Studio's Library, vendored unchanged into
-`macos/Sources/LumaGrader` (GPL-3.0, see `LICENSE-LumaGrader.txt`) and presented
-inside Negs. It has its own SQLite catalog, folders, collections and culling
-session, so its ratings, flags and picks stay in that catalog; the edit view's
-own ratings and flags stay in each photograph's `.negs` sidecar. Original files
-are only read.
+The Library is a sidebar of All Photos, review filters, folders and collections,
+a grid, and a metadata inspector. It reads the same `.negs` sidecars as Edit, so
+a pick, reject or rating made in either place is one decision. Adding a folder
+reads the photographs where they are and never moves them.
 
 Photo › Delete Rejected Photographs… in the edit view moves the open folder's
 rejected originals to the Trash and is separate from anything the Library does.
