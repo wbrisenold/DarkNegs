@@ -350,8 +350,22 @@ final class ClosureMenuItem: NSMenuItem {
 }
 
 /// Pops a native menu of `items` just under `view`, with a tick by `selected`.
+/// The one native choice menu currently tracking, so switching workspaces can
+/// close it instead of leaving the Output look list over the Library.
+@MainActor enum ChoiceMenuTracker {
+    static weak var open: NSMenu?
+
+    static func cancelOpenMenu() {
+        open?.cancelTracking()
+        open = nil
+    }
+}
+
 @MainActor func popUpChoiceMenu(_ items: [ChoiceItem], selected: String, under view: NSView?, choose: @escaping (String) -> Void) {
-    guard let view else { return }
+    guard let view, let window = view.window else { return }
+    // A row the Library now covers must not open its menu on a Library click.
+    let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    if let hit = window.contentView?.hitTest(center), hit !== view, !hit.isDescendant(of: view) { return }
     let menu = NSMenu()
     menu.appearance = Theme.appearance
     menu.autoenablesItems = false
@@ -368,7 +382,9 @@ final class ClosureMenuItem: NSMenuItem {
         case .divider: menu.addItem(.separator())
         }
     }
+    ChoiceMenuTracker.open = menu
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: view)
+    ChoiceMenuTracker.open = nil
 }
 
 /// A choice: the label, then the value in the serif and a `⌄`; a click

@@ -544,6 +544,8 @@ final class EdgeSplitView: NSSplitView {
     private func showLibraryWorkspace(_ show: Bool) {
         guard show != libraryWorkspaceShown else { return }
         libraryWorkspaceShown = show
+        // No Develop menu may float over the Library.
+        if show { ChoiceMenuTracker.cancelOpenMenu() }
         if libraryWorkspace == nil {
             let host = NSHostingView(rootView: LibraryWorkspaceView(model: model))
             host.identifier = NSUserInterfaceItemIdentifier("library-workspace")
