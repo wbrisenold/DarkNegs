@@ -41,6 +41,12 @@ pub struct PostParams {
     /// Mono Shaper style skin hue and luminance shaping controls.
     #[serde(default)]
     pub skin_shaper: SkinShaperParams,
+    /// PNG-encoded grayscale subject mask (base64), from the editor's Vision
+    /// subject selection. When it is set, the skin shaper's hue and luminance
+    /// selection is multiplied by the subject's coverage, so skin-like
+    /// colours outside the subject are left alone.
+    #[serde(default)]
+    pub skin_subject_mask_png_base64: String,
     /// ME deSatch cone-space density controls from SpektraFilm Studio.
     #[serde(default)]
     pub color_density: ColorDensityParams,
@@ -429,8 +435,10 @@ fn hsl_to_rgb(hsl: [f32; 3]) -> [f32; 3] {
 
 /// Skin shaping is one display-referred stage: the hue and luminance masks,
 /// six-color density map, saturation, hue rotation and highlight view travel
-/// together through this small parameter interface.
-fn apply_skin_shaper(rgb: [f32; 3], p: SkinShaperParams) -> [f32; 3] {
+/// together through this small parameter interface. `subject` is the saved
+/// subject mask's coverage at this pixel (1 without one), so detection runs
+/// inside the subject the mask found.
+fn apply_skin_shaper(rgb: [f32; 3], p: SkinShaperParams, subject: f32) -> [f32; 3] {
     let hsl = rgb_to_hsl(rgb);
     let target_hue = (20.0 - p.hue_center.clamp(-30.0, 30.0)).rem_euclid(360.0);
     let hue_distance = hue_distance(hsl[0], target_hue);
@@ -439,7 +447,7 @@ fn apply_skin_shaper(rgb: [f32; 3], p: SkinShaperParams) -> [f32; 3] {
     let luma_width = (0.4 * p.bellcurve_width.clamp(0.25, 1.75)).max(1e-6);
     let luma_distance = (hsl[2] - p.sigmoid_shift.clamp(0.0, 1.0)).abs();
     let luma_mask = (-(luma_distance * luma_distance) / (luma_width * luma_width)).exp();
-    let mask = hue_mask * luma_mask;
+    let mask = hue_mask * luma_mask * subject.clamp(0.0, 1.0);
 
     let global_density = -p.global_dens.clamp(-1.0, 1.0);
     let sat = p.global_sat.clamp(-1.0, 0.999);
@@ -606,6 +614,7 @@ pub struct PostProcess {
     /// Linear luminance → adjusted linear luminance, sampled on √Y.
     tone: Vec<f32>,
     skin_shaper: SkinShaperParams,
+    skin_subject_mask: Option<image::GrayImage>,
     color_density: ColorDensityParams,
     film_compression: FilmCompressionParams,
     film_expand: FilmExpandParams,
@@ -772,6 +781,7 @@ impl PostProcess {
                 inpaint: None,
             });
         }
+        let skin_subject_mask = decode_mask(&params.skin_subject_mask_png_base64);
         let decode = samples(&|v| space.decode(v));
         let encode = samples(&|s| space.encode(s * s));
         Self {
@@ -782,6 +792,7 @@ impl PostProcess {
             encode,
             tone: samples(&|s| srgb_decode(tone(params, srgb_encode(s * s)))),
             skin_shaper: params.skin_shaper,
+            skin_subject_mask,
             color_density: params.color_density,
             film_compression: params.film_compression,
             film_expand: params.film_expand,
@@ -790,12 +801,14 @@ impl PostProcess {
     }
 
     /// Adjusts one pixel. Input channels are expected in [0, 1], clipped like
-    /// a display; so is the result.
+    /// a display; so is the result. Without a coordinate a saved subject mask
+    /// cannot be sampled, so this shapes the whole frame; the render and
+    /// preview paths use [`Self::apply_rgb_at`].
     pub fn apply_rgb(&self, rgb: [f32; 3]) -> [f32; 3] {
-        self.apply_rgb_without_position(rgb)
+        self.apply_rgb_without_position(rgb, 1.0)
     }
 
-    fn apply_rgb_without_position(&self, rgb: [f32; 3]) -> [f32; 3] {
+    fn apply_rgb_without_position(&self, rgb: [f32; 3], subject: f32) -> [f32; 3] {
         let mut c = if self.encoded {
             rgb.map(|v| lookup(&self.decode, v))
         } else {
@@ -881,7 +894,7 @@ impl PostProcess {
             }
 
             if !self.skin_shaper.is_identity() {
-                display = apply_skin_shaper(display, self.skin_shaper);
+                display = apply_skin_shaper(display, self.skin_shaper, subject);
             }
             if !self.color_density.is_identity() {
                 display = apply_color_density(display, self.color_density);
@@ -895,6 +908,17 @@ impl PostProcess {
         }
     }
 
+    /// The saved subject mask's coverage at this source coordinate; 1 when no
+    /// mask is saved, so the skin shaper covers the whole frame.
+    fn skin_subject_coverage(&self, x: usize, y: usize, width: usize, height: usize) -> f32 {
+        let Some(mask) = &self.skin_subject_mask else {
+            return 1.0;
+        };
+        let mx = (x * mask.width() as usize / width.max(1)).min(mask.width() as usize - 1);
+        let my = (y * mask.height() as usize / height.max(1)).min(mask.height() as usize - 1);
+        mask.get_pixel(mx as u32, my as u32)[0] as f32 / 255.0
+    }
+
     /// Applies the preview/export pixel adjustments and samples every saved
     /// selection at this source-image coordinate.
     pub fn apply_rgb_at(
@@ -905,7 +929,8 @@ impl PostProcess {
         width: usize,
         height: usize,
     ) -> [f32; 3] {
-        let mut out = self.apply_rgb_without_position(rgb);
+        let subject = self.skin_subject_coverage(x, y, width, height);
+        let mut out = self.apply_rgb_without_position(rgb, subject);
         for layer in &self.background_masks {
             let mx = (x * layer.mask.width() as usize / width.max(1))
                 .min(layer.mask.width() as usize - 1);
@@ -1091,6 +1116,47 @@ mod tests {
         assert!(
             (values[3] - 0.4).abs() < 0.002,
             "right selection: {values:?}"
+        );
+    }
+
+    /// The subject mask keeps the shaper inside the subject: the same skin
+    /// tone outside it is untouched.
+    #[test]
+    fn skin_shaper_respects_the_subject_mask() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(2, 1, vec![255, 0]).unwrap())
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let edit = params(|p| {
+            p.skin_shaper.global_sat = 0.5;
+            p.skin_subject_mask_png_base64 =
+                base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        });
+        let skin = [0.80f32, 0.45, 0.30];
+        let mut image = ImageBuf::from_data(
+            2,
+            1,
+            [skin, skin]
+                .into_iter()
+                .flatten()
+                .map(from_f32)
+                .collect(),
+        );
+        PostProcess::new(&edit, false, "sRGB").apply(&mut image);
+        let values: Vec<f32> = image.data.iter().copied().map(to_f32).collect();
+        assert!(
+            values[0..3]
+                .iter()
+                .zip(skin)
+                .any(|(a, b)| (a - b).abs() > 0.01),
+            "the subject pixel should be shaped: {values:?}"
+        );
+        assert!(
+            values[3..6]
+                .iter()
+                .zip(skin)
+                .all(|(a, b)| (a - b).abs() < 2e-4),
+            "the pixel outside the subject should stay: {values:?}"
         );
     }
 

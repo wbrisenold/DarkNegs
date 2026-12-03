@@ -362,10 +362,12 @@ final class ClosureMenuItem: NSMenuItem {
 }
 
 @MainActor func popUpChoiceMenu(_ items: [ChoiceItem], selected: String, under view: NSView?, choose: @escaping (String) -> Void) {
-    guard let view, let window = view.window else { return }
-    // A row the Library now covers must not open its menu on a Library click.
-    let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-    if let hit = window.contentView?.hitTest(center), hit !== view, !hit.isDescendant(of: view) { return }
+    // The Library swaps the editor's view out of the window rather than
+    // covering it, so a Develop row cannot receive a Library click, and a
+    // menu left open is closed by `ChoiceMenuTracker`. Testing the window's
+    // hit view here refused real clicks on a control whose anchor sits under
+    // its label (the film and paper names), so it is not repeated.
+    guard let view, view.window != nil else { return }
     let menu = NSMenu()
     menu.appearance = Theme.appearance
     menu.autoenablesItems = false

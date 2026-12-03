@@ -171,6 +171,10 @@ mod tests {
         assert_eq!(entry(&schema, "prep.exposure_ev")["kind"], "number");
         assert_eq!(entry(&schema, "io.render_look")["kind"], "string_or_null");
         assert_eq!(
+            entry(&schema, "post.skin_subject_mask_png_base64")["kind"],
+            "string"
+        );
+        assert_eq!(
             entry(&schema, "scanner.unsharp_mask")["kind"],
             "number_array"
         );

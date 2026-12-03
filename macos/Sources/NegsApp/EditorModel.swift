@@ -394,6 +394,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     private(set) var backgroundMaskGenerating = false
     private(set) var backgroundMaskStatus = ""
+    /// The skin shaper's subject selection is being found on this Mac.
+    private(set) var skinSubjectMaskGenerating = false
+    @ObservationIgnored private var skinSubjectMaskTask: Task<Void, Never>?
     var depthMaskPreset: DepthMask.Preset = .near
     var depthMaskLower = 0.66
     var depthMaskUpper = 1.0
@@ -6597,6 +6600,46 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         backgroundMaskLayers.indices.contains(selectedBackgroundMaskIndex)
             ? "post.background_masks.\(selectedBackgroundMaskIndex).\(field)"
             : "post.background_\(field)"
+    }
+
+    /// True when the skin shaper is limited to a saved subject selection.
+    var hasSkinSubjectMask: Bool {
+        !value("post.skin_subject_mask_png_base64").string.isEmpty
+    }
+
+    /// Shapes skin tones only inside the photograph's subject: Vision finds
+    /// the subject first, then the shaper's hue and luminance selection runs
+    /// within that mask. Turning it off removes the mask and shapes the whole
+    /// frame as before.
+    func setSkinSubjectOnly(_ enabled: Bool) {
+        guard enabled != hasSkinSubjectMask else { return }
+        if !enabled {
+            skinSubjectMaskTask?.cancel()
+            skinSubjectMaskTask = nil
+            skinSubjectMaskGenerating = false
+            set("post.skin_subject_mask_png_base64", .string(""))
+            return
+        }
+        guard !skinSubjectMaskGenerating, let image else { return }
+        let generation = sourceGeneration
+        skinSubjectMaskGenerating = true
+        skinSubjectMaskTask?.cancel()
+        skinSubjectMaskTask = Task.detached(priority: .utility) { [weak self] in
+            let result = BackgroundMask.result(for: image, selection: .subject)
+            guard !Task.isCancelled else { return }
+            await self?.finishSkinSubjectMask(result?.pngBase64, generation: generation)
+        }
+    }
+
+    private func finishSkinSubjectMask(_ encoded: String?, generation: Int) {
+        skinSubjectMaskTask = nil
+        skinSubjectMaskGenerating = false
+        guard generation == sourceGeneration else { return }
+        guard let encoded else {
+            error = "Vision could not find a subject in this photograph."
+            return
+        }
+        set("post.skin_subject_mask_png_base64", .string(encoded))
     }
 
     func addBackgroundMask(selection requestedSelection: BackgroundMask.Selection? = nil) {

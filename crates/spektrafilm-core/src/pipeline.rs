@@ -1664,10 +1664,11 @@ impl Pipeline {
     /// makes them; none when they change nothing.
     pub fn display_post(&self) -> Option<spektrafilm_gpu::DisplayPost> {
         let post = &self.params.post;
-        // The resident display shader cannot sample this per-pixel mask. Leave
-        // all post work to the coordinate-aware CPU pass while a matte is active.
+        // The resident display shader cannot sample these per-pixel masks.
+        // Leave all post work to the coordinate-aware CPU pass while one is active.
         if !post.background_mask_png_base64.is_empty()
             || !post.background_masks.is_empty()
+            || !post.skin_subject_mask_png_base64.is_empty()
             || !post.color_density.is_identity()
         {
             return None;
@@ -2287,6 +2288,7 @@ impl Pipeline {
     fn finish_resident(&self, rgb: ImageBuf, backend: &dyn ComputeBackend) -> ImageBuf {
         if !self.params.post.background_mask_png_base64.is_empty()
             || !self.params.post.background_masks.is_empty()
+            || !self.params.post.skin_subject_mask_png_base64.is_empty()
             || !backend.resident_chain_applies_post_scan()
             || (self.params.io.output_cctf_encoding && !self.gpu_encodes_output())
         {

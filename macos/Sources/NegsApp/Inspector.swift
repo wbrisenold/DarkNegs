@@ -966,6 +966,7 @@ extension AdjustmentInspector {
         let colorPathCount = colorPaths.filter { model.isModified($0) }.count
         let densityCount = density.filter { model.isModified("post.color_density.\($0)") }.count
         let skinShaperCount = skinShaper.filter { model.isModified("post.skin_shaper.\($0)") }.count
+            + (model.hasSkinSubjectMask ? 1 : 0)
         let correctionOffsetCount = model.isRaw && model.isModified("prep.color_correction_offset") ? 1 : 0
         let prepColorCount = prepColorControls.filter { isModified($0, model) }.count
         return whiteBalanceCount(model) + prepColorCount + colorPathCount + correctionOffsetCount
@@ -1562,7 +1563,8 @@ struct AdjustmentInspector: View {
     @ViewBuilder private var skinShaperSection: some View {
         let skinShaperFields = ["global_sat", "global_dens", "hue_rotate", "hue_center", "hue_range",
                                 "sigmoid_shift", "bellcurve_width", "phighlighter"]
-        InkSection(title: "Skin Shaper", edited: skinShaperFields.contains { model.isModified("post.skin_shaper.\($0)") }) {
+        InkSection(title: "Skin Shaper", edited: skinShaperFields.contains { model.isModified("post.skin_shaper.\($0)") }
+                    || model.hasSkinSubjectMask) {
                 HintText("Shapes a soft hue and luminance range around skin tones in the developed image.")
                 LabeledSlider(title: "Skin saturation", value: model.number("post.skin_shaper.global_sat", range: -1 ... 1, step: 0.001),
                               range: -1 ... 1, step: 0.001, defaultValue: 0,
@@ -1611,6 +1613,14 @@ struct AdjustmentInspector: View {
                     editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Skin Shaper") },
                     help: "Controls the luminance falloff around the center."
                 )
+                TickRow(title: "Skin only on the subject",
+                        isOn: Binding(get: { model.hasSkinSubjectMask },
+                                      set: { model.setSkinSubjectOnly($0) }),
+                        changed: model.isModified("post.skin_subject_mask_png_base64"),
+                        help: "Finds the person or foreground subject first, then shapes skin tones only inside it, so similar colors in the background keep theirs.")
+                if model.skinSubjectMaskGenerating {
+                    HintText("Finding the subject…")
+                }
                 TickRow(title: "Highlight selected hues", isOn: model.toggle("post.skin_shaper.phighlighter"),
                         changed: model.isModified("post.skin_shaper.phighlighter"),
                         help: "Shows the selected hue and luminance range against a dim neutral image.")
