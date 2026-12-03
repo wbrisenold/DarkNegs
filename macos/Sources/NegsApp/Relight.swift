@@ -31,6 +31,25 @@ enum Relight {
         "tint": .number(0),
     ])
 
+    /// Where a light's handle sits on the photograph: a point or spot's stored
+    /// place, or, for the sun, the bearing it shines from, nearer the middle the
+    /// higher it stands.
+    static func handle(kind: String, angle: Double, elevation: Double, stored: CGPoint) -> CGPoint {
+        guard kind == "directional" else { return stored }
+        let bearing = angle * .pi / 180
+        let reach = (90 - min(max(elevation, 0), 90)) / 180
+        return CGPoint(x: 0.5 + cos(bearing) * reach, y: 0.5 - sin(bearing) * reach)
+    }
+
+    /// The sun's bearing and height for its handle dragged to `point`, the
+    /// inverse of `handle(kind:angle:elevation:stored:)`.
+    static func sunDirection(at point: CGPoint) -> (angle: Double, elevation: Double) {
+        let dx = Double(point.x - 0.5), dy = Double(point.y - 0.5)
+        let bearing = atan2(-dy, dx) * 180 / .pi
+        return (bearing < 0 ? bearing + 360 : bearing,
+                min(90, max(0, 90 - 180 * (dx * dx + dy * dy).squareRoot())))
+    }
+
     /// The engine's surface map from a depth estimate: an 8-byte little-endian
     /// width and height header, then RGBA8 with the unit surface normal in RGB
     /// (0…255 mapping −1…1) and the relative depth in alpha.

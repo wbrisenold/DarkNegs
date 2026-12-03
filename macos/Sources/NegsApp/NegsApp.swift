@@ -779,7 +779,8 @@ struct CanvasArea: View {
             maskStrokeEnded: { [model] in model.endBackgroundMaskStroke() },
             relight: model.comparisonMode == .off && model.original == nil ? model.relightOverlay : nil,
             relightDragged: { [model] index, aim, point in model.moveRelight(index, aim: aim, to: point) },
-            relightSelected: { [model] index in model.selectRelight(index) }
+            relightSelected: { [model] index in model.selectRelight(index) },
+            relightReleased: { [model] in model.endRelightDrag() }
         )
     }
 

@@ -6260,9 +6260,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 let position = light["position"].array.map(\.double)
                 let aim = light["aim"].array.map(\.double)
                 return RelightOverlay.Light(
-                    position: CGPoint(
-                        x: position.count == 2 ? position[0] : 0.5,
-                        y: position.count == 2 ? position[1] : 0.5
+                    position: Relight.handle(
+                        kind: light["kind"].string, angle: light["angle"].double,
+                        elevation: light["elevation"].double,
+                        stored: CGPoint(
+                            x: position.count == 2 ? position[0] : 0.5,
+                            y: position.count == 2 ? position[1] : 0.5
+                        )
                     ),
                     aim: CGPoint(x: aim.count == 2 ? aim[0] : 0.5, y: aim.count == 2 ? aim[1] : 0.5),
                     spot: light["kind"].string == "spot",
@@ -6278,14 +6282,31 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         relightSelection = min(max(index, 0), relightLights.count - 1)
     }
 
-    /// A dragged handle: the light's place on the photograph, or a spot's aim.
+    /// A dragged handle: a point or spot's place on the photograph, a spot's
+    /// aim, or where the sun shines from.
     func moveRelight(_ index: Int, aim: Bool, to point: CGPoint) {
         var lights = relightLights
         guard lights.indices.contains(index) else { return }
         var light = lights[index]
-        light[aim ? "aim" : "position"] = .array([.number(Double(point.x)), .number(Double(point.y))])
+        if light["kind"].string == "directional", !aim {
+            // The sun has no place in the frame, only a direction: where the
+            // handle points is its bearing, and dragging it to the edge brings
+            // it down to the horizon.
+            let sun = Relight.sunDirection(at: point)
+            light["angle"] = .number(sun.angle)
+            light["elevation"] = .number(sun.elevation)
+        } else {
+            light[aim ? "aim" : "position"] = .array([.number(Double(point.x)), .number(Double(point.y))])
+        }
         lights[index] = light
+        // A drag is one undo step, as a slider's is.
+        beginInteraction()
         writeRelightLights(lights, action: "Move Relight Light")
+    }
+
+    /// The handle was let go: the drag becomes one undo step.
+    func endRelightDrag() {
+        endInteraction(action: "Move Relight Light")
     }
 
     /// Estimates the surface map once per photograph: the render samples its

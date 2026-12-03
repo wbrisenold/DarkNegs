@@ -53,6 +53,8 @@ struct PreviewCanvas: NSViewRepresentable {
     var relight: RelightOverlay?
     var relightDragged: ((_ index: Int, _ aim: Bool, _ point: CGPoint) -> Void)?
     var relightSelected: ((Int) -> Void)?
+    /// The drag ended: the whole move is one undo step.
+    var relightReleased: (() -> Void)?
 
     func makeNSView(context _: Context) -> ImageScrollView {
         let scroll = ImageScrollView()
@@ -96,6 +98,7 @@ struct PreviewCanvas: NSViewRepresentable {
         photo.maskStrokeEnded = maskStrokeEnded
         photo.relightDragged = relightDragged
         photo.relightSelected = relightSelected
+        photo.relightReleased = relightReleased
         photo.relight = relight
         let cropped = crop.size(of: size)
         let displaySize = rotation % 2 != 0 ? CGSize(width: cropped.height, height: cropped.width) : cropped
@@ -583,15 +586,20 @@ final class PhotographView: NSView {
     /// The lights to draw, and which one the panel edits.
     var relight: RelightOverlay? {
         didSet {
-            if relight != oldValue { placeRelight() }
+            guard relight != oldValue else { return }
+            placeRelight()
+            // The handles moved: so does the hand the pointer takes over them.
+            window?.invalidateCursorRects(for: self)
         }
     }
     var relightDragged: ((_ index: Int, _ aim: Bool, _ point: CGPoint) -> Void)?
     var relightSelected: ((Int) -> Void)?
+    var relightReleased: (() -> Void)?
     private var relightLayers: [String: CAShapeLayer] = [:]
     private var relightDrag: (index: Int, aim: Bool)?
-    /// One container for the handles, raised each time: the fitted resample and
-    /// the mask overlays re-add their own layers and would cover them.
+    /// One container for the handles, on the view's own layer: above the
+    /// photograph and its fitted resample, and independent of the crop layer's
+    /// pixel-space layout.
     private let relightHost = CALayer()
 
     /// The zoom the handles are drawn at: they stay one size on screen.
@@ -599,9 +607,13 @@ final class PhotographView: NSView {
         max(enclosingScrollView?.magnification ?? 1, 0.01)
     }
 
-    /// A point of the photograph, as fractions from its top left, in the clip.
-    private func clipPoint(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
-        photo.convert(CGPoint(x: u * photo.bounds.width, y: (1 - v) * photo.bounds.height), to: clip)
+    /// A point of the photograph, as fractions from its top left, in the view.
+    private func handlePoint(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+        guard photo.bounds.width > 0, photo.bounds.height > 0 else { return .zero }
+        return photo.convert(
+            CGPoint(x: u * photo.bounds.width, y: (1 - v) * photo.bounds.height),
+            to: layer
+        )
     }
 
     private func relightShape(_ key: String) -> CAShapeLayer {
@@ -612,7 +624,6 @@ final class PhotographView: NSView {
             "strokeColor": NSNull(), "fillColor": NSNull(), "lineWidth": NSNull(),
         ]
         shape.lineCap = .round
-        shape.frame = clip.bounds
         relightHost.addSublayer(shape)
         relightLayers[key] = shape
         return shape
@@ -621,36 +632,40 @@ final class PhotographView: NSView {
     /// Draws the handles where the lights are, in the photograph's own frame,
     /// so crop, straightening, zoom and pan carry them along.
     private func placeRelight() {
+        guard let root = layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         relightHost.removeFromSuperlayer()
-        relightHost.frame = clip.bounds
-        clip.addSublayer(relightHost)
+        relightHost.frame = root.bounds
+        root.addSublayer(relightHost)
         var used: Set<String> = []
         let zoom = relightZoom
-        let radius = 7 / zoom
+        let radius = 8.5 / zoom
         if let overlay = relight, !overlay.lights.isEmpty {
             for (index, light) in overlay.lights.enumerated() {
                 let selected = index == overlay.selection
-                let position = clipPoint(light.position.x, light.position.y)
+                let position = handlePoint(light.position.x, light.position.y)
                 let key = "dot\(index)"
                 used.insert(key)
                 let dot = relightShape(key)
-                dot.frame = clip.bounds
+                dot.frame = root.bounds
                 dot.path = CGPath(
                     ellipseIn: CGRect(x: position.x - radius, y: position.y - radius, width: radius * 2, height: radius * 2),
                     transform: nil
                 )
-                dot.strokeColor = (selected ? NSColor.controlAccentColor : NSColor.white).cgColor
-                dot.fillColor = NSColor.black.withAlphaComponent(selected ? 0.4 : 0.25).cgColor
-                dot.lineWidth = (selected ? 2 : 1.4) / zoom
+                // A white disc reads on any photograph; the light being edited
+                // takes the accent colour's rim.
+                dot.fillColor = NSColor.white.cgColor
+                dot.strokeColor = (selected ? NSColor.controlAccentColor : NSColor.black.withAlphaComponent(0.7)).cgColor
+                dot.lineWidth = (selected ? 2.8 : 1.6) / zoom
                 dot.isHidden = false
 
-                let aim = clipPoint(light.aim.x, light.aim.y)
+                let aim = handlePoint(light.aim.x, light.aim.y)
                 let aimKey = "aim\(index)"
                 used.insert(aimKey)
                 let aimDot = relightShape(aimKey)
+                aimDot.frame = root.bounds
                 aimDot.isHidden = !(light.spot && selected)
                 if !aimDot.isHidden {
                     let small = radius * 0.62
@@ -666,6 +681,7 @@ final class PhotographView: NSView {
                 let coneKey = "cone\(index)"
                 used.insert(coneKey)
                 let cone = relightShape(coneKey)
+                cone.frame = root.bounds
                 cone.isHidden = !(light.spot && selected)
                 if !cone.isHidden {
                     let path = CGMutablePath()
@@ -675,9 +691,11 @@ final class PhotographView: NSView {
                     let bearing = atan2(dy, dx)
                     let reach = min(0.9, max(0.2, hypot(dx, dy) * 2.4 + 0.15))
                     for angle in [bearing - half, bearing + half] {
-                        let edge = clipPoint(
-                            light.position.x + cos(angle) * reach,
-                            light.position.y + sin(angle) * reach
+                        // The beam stops at the photograph's edge rather than
+                        // running on over the canvas beside it.
+                        let edge = handlePoint(
+                            min(max(light.position.x + cos(angle) * reach, 0), 1),
+                            min(max(light.position.y + sin(angle) * reach, 0), 1)
                         )
                         path.move(to: position)
                         path.addLine(to: edge)
@@ -700,15 +718,14 @@ final class PhotographView: NSView {
     /// The handle under the pointer: a spot's aim first, then any light.
     private func relightHit(at event: NSEvent) -> (index: Int, aim: Bool)? {
         guard let overlay = relight, !overlay.lights.isEmpty else { return nil }
-        guard let root = layer else { return nil }
-        let point = clip.convert(convert(event.locationInWindow, from: nil), from: root)
+        let point = convert(event.locationInWindow, from: nil)
         let slop = 13 / relightZoom
         for (index, light) in overlay.lights.enumerated().reversed() {
             if light.spot, index == overlay.selection {
-                let aim = clipPoint(light.aim.x, light.aim.y)
+                let aim = handlePoint(light.aim.x, light.aim.y)
                 if hypot(point.x - aim.x, point.y - aim.y) < slop { return (index, true) }
             }
-            let position = clipPoint(light.position.x, light.position.y)
+            let position = handlePoint(light.position.x, light.position.y)
             if hypot(point.x - position.x, point.y - position.y) < slop { return (index, false) }
         }
         return nil
@@ -1166,6 +1183,11 @@ final class PhotographView: NSView {
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: colorPickTapEnabled ? Self.eyedropperCursor : .openHand)
+        // Over a light's handle the pointer says it can be picked up and moved.
+        for light in relight?.lights ?? [] {
+            let point = handlePoint(light.position.x, light.position.y)
+            addCursorRect(CGRect(x: point.x - 11, y: point.y - 11, width: 22, height: 22), cursor: .openHand)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1211,7 +1233,10 @@ final class PhotographView: NSView {
     }
 
     override func mouseUp(with _: NSEvent) {
-        relightDrag = nil
+        if relightDrag != nil {
+            relightDrag = nil
+            relightReleased?()
+        }
         if paintingMask {
             paintingMask = false; maskStrokeEnded?()
         }

@@ -134,8 +134,12 @@ enum JSONValue: Codable, Equatable, Sendable {
                 result[key] = fallback.restoring(value, nullable: nullable, at: path.isEmpty ? key : "\(path).\(key)")
             }
             return .object(result)
-        case let (.array(defaults), .array(values)) where defaults.count == values.count:
-            return .array(zip(defaults, values).map { $0.restoring($1, nullable: nullable, at: "\(path)[*]") })
+        case let (.array(defaults), .array(values)):
+            // A list without a fixed length, such as Relight's lights, restores
+            // against its first default entry: an empty default must not throw
+            // away the entries a photograph saved.
+            guard let template = defaults.first else { return saved }
+            return .array(values.map { template.restoring($0, nullable: nullable, at: "\(path)[*]") })
         case (.number, .number), (.bool, .bool), (.string, .string), (.null, _): return saved
         default: return self
         }
