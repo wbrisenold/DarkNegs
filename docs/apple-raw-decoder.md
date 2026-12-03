@@ -23,7 +23,14 @@ registered in this routing module without altering film processing.
 The existing `load_image_with_wb`, `load_raw`, `load_raw_with_wb`, and
 `load_raw_unoriented` APIs use Auto. The native helper, cross-platform GUI, CLI
 and f64 exporter therefore share the same policy and white-balance processing.
-There is no preview-only Apple path or external conversion subprocess.
+There is no external conversion subprocess. Interactive previews are the
+exception to the shared policy: a reduced frame (`decode_scale < 1`) is
+developed by rawler on every platform, because Apple's filter initialization
+and full sensor read stay expensive even when `scaleFactor` asks for a small
+frame (`crates/spektrafilm-io/src/lib.rs:208-216`). A macOS preview and a macOS
+export therefore differ in demosaic and highlight handling; that split, and the
+rest of the ingest path before the engine, is reviewed in
+[`raw-ingest-review.md`](raw-ingest-review.md).
 
 ## Apple development and quality contract
 

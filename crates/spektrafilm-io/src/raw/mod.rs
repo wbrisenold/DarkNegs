@@ -9,7 +9,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use spektrafilm_math::image::ImageBuf;
 
-use crate::RawWhiteBalance;
+use crate::{RawWhiteBalance, XTransDemosaic};
 
 mod dng;
 pub use dng::is_dng;
@@ -72,6 +72,9 @@ pub struct RawDecodeOptions {
     pub decode_scale: f32,
     /// Optional upper bound for a reduced read, in pixels on the long side.
     pub max_long_side: u32,
+    /// Fuji X-Trans demosaic effort: one pass for an interactive frame, three
+    /// for a final render. Other sensors ignore it.
+    pub xtrans: XTransDemosaic,
 }
 
 impl Default for RawDecodeOptions {
@@ -82,6 +85,7 @@ impl Default for RawDecodeOptions {
             lens_correction: LensCorrection::default(),
             decode_scale: 1.0,
             max_long_side: 0,
+            xtrans: XTransDemosaic::default(),
         }
     }
 }
@@ -133,6 +137,7 @@ impl RawDecoder for RawlerDecoder {
             options.apply_orientation,
             options.white_balance,
             options.lens_correction,
+            options.xtrans,
         )?;
         Ok(RawImage {
             image: raw.image,
@@ -264,7 +269,7 @@ pub fn decode_raw(
         #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
         {
             let unpacker = if preference == RawDecoderPreference::LibRaw { crate::Unpacker::LibRaw } else { crate::Unpacker::LibRawOnly };
-            let raw = crate::load_raw_rawler_with(path, options.apply_orientation, options.white_balance, options.lens_correction, unpacker)?;
+            let raw = crate::load_raw_rawler_with(path, options.apply_orientation, options.white_balance, options.lens_correction, options.xtrans, unpacker)?;
             let raw = RawImage {
                 image: raw.image,
                 as_shot_white_balance: raw.as_shot_white_balance,

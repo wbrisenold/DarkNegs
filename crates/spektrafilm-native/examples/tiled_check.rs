@@ -71,6 +71,7 @@ fn run_whole(
             lens_correction: LensCorrection::default(),
             decode_scale: 1.0,
             max_long_side: 0,
+            xtrans: spektrafilm_io::XTransDemosaic::Markesteijn3,
         },
         RawDecoderPreference::Rawler,
     )

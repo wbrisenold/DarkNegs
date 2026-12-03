@@ -81,6 +81,19 @@ full defaults, so they don't carry that intent: their JPEG/TIFF/PNG edits are
 now read automatically and look different (correctly). Nothing rewrites saved
 files.
 
+### RAW: the camera matrix, not a camera profile
+
+A RAW file reaches that linear space through the camera's own colour matrix:
+`pseudo_inverse(normalize(xyz2cam · sRGB→XYZ(D65)))`, Bradford-adapted to D65
+from whichever illuminant the file carries (`spektrafilm-io/src/lib.rs`). There
+is deliberately no DCP (`HueSatMap`, `LookTable`), no dual-illuminant blend and
+no Adobe-style look table: those carry a manufacturer's or Adobe's rendering
+decision, and this pipeline's look comes from the film model, which would then
+sit on top of somebody else's creative transform. The trade is that a camera
+whose matrix is only accurate at one illuminant keeps its metameric error
+instead of having it masked. The decoder, demosaic and highlight choices around
+this step are reviewed in [`raw-ingest-review.md`](raw-ingest-review.md).
+
 ## 2. Processing representation
 
 Linear, unclamped, sRGB primaries, D65: the engine's existing representation

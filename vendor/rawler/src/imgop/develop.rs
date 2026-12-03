@@ -129,6 +129,10 @@ pub enum XTransDemosaic {
   /// Markesteijn, one pass: sharp, the default.
   #[default]
   Markesteijn,
+  /// Markesteijn, three passes: slower, better colour reproduction. Use it
+  /// for a final render; the two extra passes cost two more sensor-sized
+  /// intermediate buffers.
+  Markesteijn3,
   /// The average of every same-colour sample in a 5x5 window: blurred by
   /// about 1 to 1.5 px, but faster, and without Markesteijn's two extra
   /// sensor-sized buffers (about 12 bytes a pixel more at its peak).
@@ -248,6 +252,7 @@ impl RawDevelop {
             } else if config.cfa.is_rgb() && config.sensor == SensorType::Xtrans {
               Intermediate::ThreeColor(match self.xtrans {
                 XTransDemosaic::Markesteijn => XTransMarkesteijnDemosaic::new_pass_1().demosaic(&pixels, &config.cfa, &config.colors, roi),
+                XTransDemosaic::Markesteijn3 => XTransMarkesteijnDemosaic::new_pass_3().demosaic(&pixels, &config.cfa, &config.colors, roi),
                 XTransDemosaic::Bilinear => XTransBilinearDemosaic::new().demosaic(&pixels, &config.cfa, &config.colors, roi),
               })
             } else {

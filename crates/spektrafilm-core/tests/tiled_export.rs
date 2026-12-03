@@ -408,6 +408,7 @@ fn compact_linear_raw_sensor_matches_full_decode_on_bundled_dng() {
             lens_correction: LensCorrection::default(),
             decode_scale: 1.0,
             max_long_side: 0,
+            xtrans: spektrafilm_io::XTransDemosaic::Markesteijn3,
         },
         RawDecoderPreference::Rawler,
     )

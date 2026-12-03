@@ -96,10 +96,10 @@ they are not part of the difference.) The colour maths differs too:
 Apple applies its own camera matrix and highlight recovery, Negs applies its own
 pseudo-inverse matrix and desaturation.
 
-The file `docs/apple-raw-decoder.md:26` still states "There is no preview-only
-Apple path", which was true before this split and is now wrong. That is the
-navigation hole that hid this from review: the policy document and the code
-disagree.
+The file `docs/apple-raw-decoder.md` used to state "There is no preview-only
+Apple path", which was true before this split; it now states the exception and
+links this review. That stale sentence was the navigation hole that hid this
+from review: the policy document and the code disagreed.
 
 ### F3. X-Trans gets one Markesteijn pass, not three
 
@@ -142,14 +142,14 @@ demosaic cost instead of reading a reduced frame.
 
 ## Recommendations, in order
 
-| # | Change | Why | Cost |
+| # | Change | Why | Status |
 | --- | --- | --- | --- |
-| R1 | Port **RCD** (or AMaZE) for Bayer into the vendored rawler and make it the export default, keeping PPG for previews | Closes F1 for every platform but macOS, and for macOS files Apple rejects | One algorithm port (RCD is ~400 lines in RawTherapee, LGPL-compatible with rawler's LGPL-2.1); needs a golden-image test |
-| R2 | Make the preview path and export path agree, or document the split as a decision | F2: judging a look on a different pipeline than the one that exports | Either run rawler for preview *and* export (F1 fixed first), or add a parity test that measures the difference |
-| R3 | Markesteijn **3-pass** for X-Trans exports, 1-pass for previews | F3 | Small: rawler already has the passes, the 3-pass loop is a parameter |
-| R4 | Give the rawler path the same highlight policy as Apple, or disable Apple's recovery | F4: one look, one behaviour across platforms | Medium: a highlight reconstruction (e.g. clipped-channel ratio) or a documented divergence |
-| R5 | Write down the colour decision: matrix-to-sRGB, no DCP, on purpose | F5: prevents a future "fix" from importing a look table the film model should own | Docs only |
-| R6 | Fix `docs/apple-raw-decoder.md:26` and link this review from it | F2's navigation hole | Docs only |
+| R1 | A modern Bayer demosaic for settled renders, PPG kept for previews: **DCB or AHD ported from LibRaw** (LGPL-2.1/CDDL, already vendored) or **RCD written from its published description**. RawTherapee's AMaZE/RCD code is GPL-3.0 and cannot be copied into LGPL rawler | Closes F1 for every platform but macOS, and for macOS files Apple rejects | Open: [#70](https://github.com/wbrisenold/DarkNegs/issues/70) |
+| R2 | One decode path for preview and export on macOS, decided by measurement rather than the current comment | F2: judging a look on a different pipeline than the one that exports | Open: [#71](https://github.com/wbrisenold/DarkNegs/issues/71) |
+| R3 | Markesteijn **3-pass** for X-Trans renders, 1-pass for previews | F3 | **Done**: `XTransDemosaic::Markesteijn3`, chosen by `decode_scale` in `lib.rs`; full-resolution loads get three passes |
+| R4 | One highlight policy across the Apple, rawler and LibRaw paths | F4: one look, one behaviour across platforms | Open: [#72](https://github.com/wbrisenold/DarkNegs/issues/72) |
+| R5 | Write down the colour decision: matrix-to-sRGB, no DCP, on purpose | F5: prevents a future "fix" from importing a look table the film model should own | **Done**: "RAW: the camera matrix, not a camera profile" in [`colour-management.md`](colour-management.md) |
+| R6 | Fix the stale decoder-policy sentence and link this review from it | F2's navigation hole | **Done**: `docs/apple-raw-decoder.md` now states the preview exception and links here |
 
 ## What was not measured
 

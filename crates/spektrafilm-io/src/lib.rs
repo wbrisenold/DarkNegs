@@ -175,6 +175,7 @@ pub fn load_image_colour_limited(
                 apply_orientation: true,
                 lens_correction: lens,
                 max_long_side,
+                xtrans: XTransDemosaic::Markesteijn3,
                 ..Default::default()
             },
             raw::RawDecoderPreference::Auto,
@@ -222,6 +223,9 @@ pub fn load_image_colour_scaled(
                 lens_correction: lens,
                 decode_scale,
                 max_long_side: 0,
+                // A settled render gets the slower three-pass X-Trans demosaic;
+                // an interactive frame gets one pass.
+                xtrans: if decode_scale >= 1.0 { XTransDemosaic::Markesteijn3 } else { XTransDemosaic::Markesteijn },
             },
             decoder,
         )?;
@@ -425,8 +429,9 @@ fn load_raw_rawler(
     orient: bool,
     wb: RawWhiteBalance,
     lens: LensCorrection,
+    xtrans: XTransDemosaic,
 ) -> Result<RawlerImage> {
-    load_raw_rawler_with(path, orient, wb, lens, Unpacker::Rawler)
+    load_raw_rawler_with(path, orient, wb, lens, xtrans, Unpacker::Rawler)
 }
 
 pub(crate) fn load_raw_rawler_with(
@@ -434,13 +439,14 @@ pub(crate) fn load_raw_rawler_with(
     orient: bool,
     wb: RawWhiteBalance,
     lens: LensCorrection,
+    xtrans: XTransDemosaic,
     unpacker: Unpacker,
 ) -> Result<RawlerImage> {
     use rawler::rawsource::RawSource;
     wb.validate()?;
     let src = RawSource::new(path)
         .with_context(|| format!("opening RAW file: {}", path.display()))?;
-    develop_rawler_with(&src, orient, wb, lens, |_| XTransDemosaic::default(), unpacker)
+    develop_rawler_with(&src, orient, wb, lens, |_| xtrans, unpacker)
 }
 
 /// [`load_raw_with_wb`] from the file's bytes, with rawler: for browsers,
