@@ -3685,7 +3685,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// through, the current one, and those just rated.
     var shownPhotos: [PhotoFile] {
         if let libraryCullScope {
-            return photoLibrary.filteredPhotos().filter { libraryCullScope.contains($0.file.url) }.map(\.file)
+            // The scope is already the album or folder: do not narrow it again
+            // with the review filter, or only the opened frame survives.
+            return photoLibrary.scopePhotos.filter { libraryCullScope.contains($0.file.url) }.map(\.file)
         }
         var kept = selection.visible
         if let sourceItem {
