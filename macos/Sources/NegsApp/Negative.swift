@@ -425,7 +425,7 @@ struct NegativePrep: View {
             }
         }
         .padding(.horizontal, Theme.Size.gutter)
-        .padding(.vertical, 4)
+        .padding(.top, 4)
     }
 }
 

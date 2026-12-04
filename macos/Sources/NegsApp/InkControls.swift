@@ -510,7 +510,7 @@ struct HintText: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Theme.Size.gutter)
-            .padding(.bottom, 7)
+            .padding(.top, 4)
     }
 }
 
@@ -845,7 +845,6 @@ struct MoreLine: View {
         .onHover { hovered = $0 }
         .inkFocus(activate: action)
         .padding(.horizontal, Theme.Size.gutter)
-        .padding(.bottom, 8)
         .padding(.top, 2)
         .help(help)
     }

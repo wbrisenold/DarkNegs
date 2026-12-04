@@ -153,6 +153,9 @@ enum Theme {
         static let inspector: CGFloat = 404
         static let inspectorSmallest: CGFloat = 340
         static let gutter: CGFloat = 22
+        /// The pane's left and right inset, where a pane header or tab row
+        /// starts; rows inside it add their own `gutter`.
+        static let paneInset: CGFloat = 14
         static let row: CGFloat = 29
         /// Fitted to the longest slider label (“Developer exhaustion”, 122 pt)
         /// and the widest value in bold, so the track gets the rest (round 26);

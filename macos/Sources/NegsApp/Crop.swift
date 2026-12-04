@@ -1035,7 +1035,7 @@ struct CropInspector: View {
                 WordButton(title: "Reset Crop", help: "Show the whole, unturned photograph again.", action: session.reset)
                     .disabled(!session.modified)
             }
-            .padding(.horizontal, Theme.Size.gutter)
+            .padding(.horizontal, Theme.Size.paneInset)
             .padding(.top, 13)
             .frame(height: Theme.Size.paneHeader, alignment: .top)
             InkRule()
@@ -1046,11 +1046,10 @@ struct CropInspector: View {
                             AspectRow(aspect: aspect, chosen: session.aspect == aspect) { session.choose(aspect) }
                         }
                         if model.border.enabled, model.border.style != .film35 {
-                            Toggle("Include border in preset", isOn: Binding(
-                                get: { session.includeBorderInAspect }, set: session.setIncludeBorderInAspect
-                            ))
-                            .help(
-                                "The selected ratio describes the finished image including its border. The photo is cropped to fit inside it."
+                            TickRow(
+                                title: "Include border in preset",
+                                isOn: Binding(get: { session.includeBorderInAspect }, set: { session.setIncludeBorderInAspect($0) }),
+                                help: "The selected ratio describes the finished image including its border. The photo is cropped to fit inside it."
                             )
                         }
                         if session.aspect == .custom {
@@ -1168,7 +1167,7 @@ private struct AspectRow: View {
             }
         }
         .padding(.horizontal, Theme.Size.gutter)
-        .frame(height: Theme.Size.row - 3)
+        .frame(height: Theme.Size.row)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .onTapGesture(perform: choose)
@@ -1196,7 +1195,7 @@ private struct OrientationRow: View {
             }
         }
         .padding(.horizontal, Theme.Size.gutter)
-        .frame(height: Theme.Size.row + 4)
+        .frame(height: Theme.Size.row)
     }
 
     private func word(_ title: String, portrait: Bool) -> some View {

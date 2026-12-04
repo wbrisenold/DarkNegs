@@ -399,7 +399,7 @@ struct AdjustmentControl: View {
                 .help(help)
             }
             .padding(.horizontal, Theme.Size.gutter)
-            .padding(.vertical, 4)
+            .padding(.top, 4)
         case let .filterLink(help):
             ChoiceRow(title: "Shifts move", items: FilterLink.allCases.map { .option($0.title, tag: $0.rawValue) },
                       selection: model.filterLink.rawValue, help: help) { model.filterLink = FilterLink(rawValue: $0) ?? .separate }
@@ -1084,7 +1084,7 @@ struct PaneHeader: View {
                 .help("Choose and save global reset defaults")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Theme.Size.paneInset)
         .padding(.top, 13)
         .frame(maxWidth: .infinity, minHeight: Theme.Size.paneHeader, maxHeight: Theme.Size.paneHeader, alignment: .topLeading)
     }
@@ -1132,8 +1132,8 @@ struct TabRow: View {
                         edits: edits.map { make in { dismiss in make(item, dismiss) } }) { tab = item }
             }
         }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52, alignment: .center)
+        .padding(.horizontal, Theme.Size.paneInset)
+        .frame(maxWidth: .infinity, minHeight: Theme.Size.tabRow, maxHeight: Theme.Size.tabRow, alignment: .center)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Inspector tabs")
@@ -1355,6 +1355,7 @@ struct AdjustmentInspector: View {
             WordButton(title: model.autoStraightenBusy ? "Finding lines…" : "Auto straighten",
                        help: "Find likely straight image structure, then open an editable crop proposal.",
                        action: model.autoStraighten)
+                .padding(.horizontal, Theme.Size.gutter)
                 .disabled(model.autoStraightenBusy || model.image == nil || !model.previewCurrent || model.cropping)
             if let message = model.autoStraightenMessage {
                 HintText(message)
@@ -1449,6 +1450,8 @@ struct AdjustmentInspector: View {
                         RelightLightEditor(model: model, index: index)
                     }
                     WordButton(title: "Add light") { model.addRelightLight() }
+                        .padding(.horizontal, Theme.Size.gutter)
+                        .padding(.top, 2)
                 }
             }
         }
@@ -1551,8 +1554,9 @@ struct AdjustmentInspector: View {
                     help: "Adjust overall colour saturation before the film scan."
                 )
                 ForEach(prepColorControls) { control($0) }
-                Divider().overlay(Theme.line)
+                InkRule()
                 Text("Colour Density · ME deSatch").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
+                    .padding(.horizontal, Theme.Size.gutter)
                     .padding(.top, 3)
                 HintText("Zero leaves the image unchanged. Move left to reduce color density globally or in one hue family.")
                 ForEach([
@@ -1715,54 +1719,57 @@ struct AdjustmentInspector: View {
                     .disabled(model.backgroundMaskGenerating || model.image == nil)
                     .help("Estimate an on-device depth map, then select a near, middle, or far range.")
                 }
-                HStack(spacing: 12) {
-                    TickRow(title: "Mask overlay", isOn: Binding(
-                        get: { model.backgroundMaskOverlayVisible },
-                        set: { model.backgroundMaskOverlayVisible = $0 }
-                    ),
-                    help: "Show or hide the mask preview on the photograph. This never changes the mask or its adjustments.")
-                    Spacer(minLength: 8)
-                    Text("Opacity").font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                .padding(.horizontal, Theme.Size.gutter)
+                .padding(.bottom, 4)
+                TickRow(title: "Mask overlay", isOn: Binding(
+                    get: { model.backgroundMaskOverlayVisible },
+                    set: { model.backgroundMaskOverlayVisible = $0 }
+                ),
+                help: "Show or hide the mask preview on the photograph. This never changes the mask or its adjustments.")
+                HStack(spacing: 10) {
+                    Text("Opacity").font(Theme.ui(12)).foregroundStyle(Theme.dim)
+                        .frame(width: Theme.Size.sliderLabel, alignment: .leading)
                     Slider(value: Binding(
                         get: { model.backgroundMaskOverlayOpacity },
                         set: { model.backgroundMaskOverlayOpacity = $0 }
                     ), in: 0.15 ... 1, step: 0.05)
-                        .frame(maxWidth: 94)
-                        .disabled(!model.backgroundMaskOverlayVisible)
                         .help("Mask overlay opacity")
                     Text("\(Int(model.backgroundMaskOverlayOpacity * 100))%")
-                        .font(Theme.metadata(9)).foregroundStyle(Theme.dim).monospacedDigit()
-                        .frame(width: 30, alignment: .trailing)
+                        .font(Theme.metadata(11)).foregroundStyle(Theme.dim).monospacedDigit()
+                        .frame(width: Theme.Size.valueWidth, alignment: .trailing)
                 }
-                .padding(.top, 4)
+                .padding(.horizontal, Theme.Size.gutter)
+                .frame(height: Theme.Size.row)
+                .inkDisabled(!model.backgroundMaskOverlayVisible)
                 if model.hasSelectedDepthMask {
                     HStack(spacing: 8) {
-                        Text("Depth range").font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                        Text("Depth range").font(Theme.ui(12)).foregroundStyle(Theme.dim)
                         Text("\(Int(model.depthMaskLower * 100))")
-                            .font(Theme.metadata(9)).foregroundStyle(Theme.dim).monospacedDigit()
+                            .font(Theme.metadata(11)).foregroundStyle(Theme.dim).monospacedDigit()
                         Slider(value: Binding(get: { model.depthMaskLower }, set: { model.setDepthMaskLower($0) }),
                                in: 0 ... max(0.02, model.depthMaskUpper - 0.02))
                             .help("Nearest included depth")
                         Text("\(Int(model.depthMaskUpper * 100))")
-                            .font(Theme.metadata(9)).foregroundStyle(Theme.dim).monospacedDigit()
+                            .font(Theme.metadata(11)).foregroundStyle(Theme.dim).monospacedDigit()
                         Slider(value: Binding(get: { model.depthMaskUpper }, set: { model.setDepthMaskUpper($0) }),
                                in: min(0.98, model.depthMaskLower + 0.02) ... 1)
                             .help("Farthest included depth")
                     }
-                    .padding(.top, 5)
+                    .padding(.horizontal, Theme.Size.gutter)
+                    .padding(.top, 4)
+                    TickRow(title: "Depth map preview", isOn: Binding(
+                        get: { model.depthMapPreviewEnabled },
+                        set: { model.depthMapPreviewEnabled = $0 }
+                    ),
+                    help: "Cyan marks farther depth and amber marks nearer depth. Turn this off to see the selected mask overlay.")
                     HStack(spacing: 6) {
-                        TickRow(title: "Depth map preview", isOn: Binding(
-                            get: { model.depthMapPreviewEnabled },
-                            set: { model.depthMapPreviewEnabled = $0 }
-                        ),
-                        help: "Cyan marks farther depth and amber marks nearer depth. Turn this off to see the selected mask overlay.")
-                        Spacer(minLength: 4)
+                        Spacer(minLength: 0)
                         Circle().fill(Color.cyan).frame(width: 7, height: 7)
                         Text("Far").font(Theme.metadata(9)).foregroundStyle(Theme.dim)
                         Circle().fill(Color.orange).frame(width: 7, height: 7)
                         Text("Near").font(Theme.metadata(9)).foregroundStyle(Theme.dim)
                     }
-                    .padding(.top, 4)
+                    .padding(.horizontal, Theme.Size.gutter)
                 }
                 if model.backgroundMaskGenerating {
                     HStack(spacing: 7) {
@@ -1770,7 +1777,8 @@ struct AdjustmentInspector: View {
                         Text(model.backgroundMaskStatus.isEmpty ? "Working…" : model.backgroundMaskStatus)
                             .font(Theme.ui(10)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.tail)
                     }
-                    .padding(.top, 5)
+                    .padding(.horizontal, Theme.Size.gutter)
+                    .padding(.top, 4)
                 }
                 if !model.backgroundMaskLabels.isEmpty {
                     HStack(spacing: 6) {
@@ -1811,17 +1819,12 @@ struct AdjustmentInspector: View {
                             Label("Invert", systemImage: "circle.lefthalf.filled")
                         }
                         .buttonStyle(SquareOutlinedButtonStyle(height: 25))
-                        .help("Invert the selected and unselected areas")
-                        .disabled(model.backgroundMaskGenerating)
-                        Button { model.invertSelectedBackgroundMask() } label: {
-                            Label("Invert", systemImage: "circle.lefthalf.filled")
-                        }
-                        .buttonStyle(SquareOutlinedButtonStyle(height: 25))
                         .controlSize(.small)
                         .help("Invert the selected and unselected areas")
                         .disabled(model.backgroundMaskGenerating)
                     }
-                    .padding(.top, 6)
+                    .padding(.horizontal, Theme.Size.gutter)
+                    .padding(.top, 4)
                     HStack(spacing: 6) {
                         Button {
                             model.backgroundMaskBrushActive.toggle()
@@ -1854,14 +1857,13 @@ struct AdjustmentInspector: View {
                                 .frame(width: 38, alignment: .trailing)
                         }
                     }
-                    .padding(.top, 5)
+                    .padding(.horizontal, Theme.Size.gutter)
+                    .padding(.top, 4)
                     if model.backgroundMaskBrushActive {
                         HintText("Paint on the photo. Add fills the mask; Erase subtracts from it.")
-                            .padding(.top, 3)
                     }
                 } else {
                     HintText("Use AI Select or paint a new mask directly on the photo.")
-                        .padding(.top, 6)
                 }
                 if model.backgroundMaskLabels.indices.contains(model.selectedBackgroundMaskIndex) {
                     Picker("Erase with", selection: Binding(
@@ -1873,10 +1875,10 @@ struct AdjustmentInspector: View {
                         }
                     }
                     .pickerStyle(.menu)
+                    .padding(.horizontal, Theme.Size.gutter)
                     .help("Choose GPT Image online or local LaMa for removal")
                     if model.backgroundMaskRemovalProvider == .openAI {
                         HintText("GPT Image uploads the selected area to OpenAI. API usage is billed separately.")
-                            .padding(.top, 3)
                     }
                     Button {
                         model.removeSelectedBackgroundObject()
@@ -1887,6 +1889,7 @@ struct AdjustmentInspector: View {
                     .buttonStyle(PencilButtonStyle(height: 34))
                     .controlSize(.regular)
                     .disabled(model.backgroundMaskGenerating || model.rendering || model.saving)
+                    .padding(.horizontal, Theme.Size.gutter)
                     .help(model.backgroundMaskRemovalProvider == .openAI
                         ? "Remove the selected area with GPT Image through OpenAI"
                         : "Inpaint the selected area on this Mac with LaMa")
@@ -1980,7 +1983,7 @@ struct AdjustmentInspector: View {
                 }
                 .font(Theme.ui(11, weight: .medium))
                 .padding(.horizontal, Theme.Size.gutter)
-                .padding(.vertical, 4)
+                .padding(.top, 4)
                 ChoiceRow(title: "Target white balance", items: whiteBalanceOptions, selection: selectedWhiteBalance,
                           changed: model.isModified("io.raw_white_balance.mode"),
                           help: hasCameraWhiteBalance
@@ -2033,7 +2036,7 @@ struct AdjustmentInspector: View {
                 }
                 .font(Theme.ui(11, weight: .medium))
                 .padding(.horizontal, Theme.Size.gutter)
-                .padding(.vertical, 4)
+                .padding(.top, 4)
             }
         } else {
             InkSection(title: "White Balance", edited: model.isModified("prep.color_correction_offset")) {
@@ -2051,7 +2054,7 @@ struct AdjustmentInspector: View {
             whiteBalanceMode == "camera_preset" ? "Camera fine tuning" : "Temperature and tint",
             isExpanded: $fineTuneWhiteBalance
         ) {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 0) {
                 if whiteBalanceMode == "camera_preset" {
                     LabeledSlider(title: "Fine tuning", value: model.number("io.raw_white_balance.camera_tuning", range: -9 ... 9, step: 1),
                                   range: -9 ... 9, step: 1, defaultValue: 0,
@@ -2124,12 +2127,15 @@ struct AdjustmentInspector: View {
         }.joined(separator: "  ·  ")
         VStack(alignment: .leading, spacing: 5) {
             if !targetText.isEmpty {
-                HStack {
-                    Text("DARKTABLE TARGET").font(Theme.metadata(9, weight: .semibold)).foregroundStyle(Theme.dim)
-                    Spacer(minLength: 4)
-                    Text(targetText).font(Theme.metadata(10)).foregroundStyle(Theme.label).lineLimit(1).minimumScaleFactor(0.75)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("DARKTABLE TARGET").font(Theme.metadata(9, weight: .semibold)).foregroundStyle(Theme.dim)
+                        Spacer(minLength: 4)
+                        Text(targetText).font(Theme.metadata(10)).foregroundStyle(Theme.label).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                    Text("\(camera) · \(preset?["name"].string ?? selected)").font(Theme.metadata(9)).foregroundStyle(Theme.dim)
                 }
-                Text("\(camera) · \(preset?["name"].string ?? selected)").font(Theme.metadata(9)).foregroundStyle(Theme.dim)
+                .padding(.horizontal, Theme.Size.gutter)
             }
             if supportsFineTuning {
                 LabeledSlider(
@@ -2775,7 +2781,7 @@ private struct ColorCorrectionWheel: View {
             strengthControl
         }
         .padding(.horizontal, Theme.Size.gutter)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
     }
 
     private var header: some View {

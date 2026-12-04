@@ -209,6 +209,8 @@ struct RelightLightEditor: View {
                 Spacer(minLength: 8)
                 WordButton(title: "Remove") { model.removeRelightLight(at: index) }
             }
+            .padding(.horizontal, Theme.Size.gutter)
+            .frame(height: Theme.Size.row)
             ChoiceRow(
                 title: "Type",
                 items: [
@@ -241,6 +243,8 @@ struct RelightLightEditor: View {
                 Spacer(minLength: 8)
                 ColorPicker("", selection: color).labelsHidden()
             }
+            .padding(.horizontal, Theme.Size.gutter)
+            .frame(height: Theme.Size.row)
         }
         .padding(.vertical, 4)
         .background(model.relightSelection == index ? Color.primary.opacity(0.05) : Color.clear)
