@@ -36,7 +36,7 @@ run_agent_cycle() {
         --timeout "$timeout" \
         --boot-timeout 10 \
         --progress \
-        --idle 30
+        --idle 10
 }
 
 check_agent_installed() {

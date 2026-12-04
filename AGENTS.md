@@ -77,12 +77,12 @@
 
 - Startup is 10 seconds: the driver gives the Freebuff TUI 10s to boot and
   gives up if it never does. That is the only 10s number.
-- A running cycle is ended by silence, not by a clock: 30s with no change to
+- A running cycle is ended by silence, not by a clock: 10s with no change to
   the transcript ends it, and a 30s retry backoff follows a failed cycle.
   The per-cycle ceiling is 0 (no ceiling), so a cycle that is working is not
   cut off mid-way.
 - `agent.config`, `agents/freebuff.sh`, `tools/freebuff-headless` and
-  `scripts/launch-agent.sh` must agree on 10 / 30 / 0; a longer value is a bug.
+  `scripts/launch-agent.sh` must agree on 10 / 10 / 0; a longer value is a bug.
 
 ## Warm builds and fast iteration
 
