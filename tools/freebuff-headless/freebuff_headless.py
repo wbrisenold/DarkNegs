@@ -32,8 +32,11 @@ from pathlib import Path
 
 CHAT_ROOT = Path.home() / ".config" / "manicode" / "projects"
 
+
 def chat_root(home: str | None) -> Path:
     return Path(home) / ".config" / "manicode" / "projects" if home else CHAT_ROOT
+
+
 READY = "Enter a coding task"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]")
 
@@ -55,8 +58,11 @@ def project_dir(cwd: Path, home: str | None = None) -> Path:
     return newest[1] if newest else direct
 
 
-def existing_chats(chats: Path) -> set[str]:
-    return {p.name for p in chats.iterdir()} if chats.is_dir() else set()
+def client_command(cwd: Path) -> list[str]:
+    """The native binary when present: the npm launcher adds ~7s of boot."""
+    native = Path.home() / ".config" / "manicode" / "freebuff"
+    exe = str(native) if native.is_file() and os.access(native, os.X_OK) else "freebuff"
+    return [exe, "--cwd", str(cwd), "--trust-agents"]
 
 
 def strip_ansi(data: bytes) -> str:
@@ -85,7 +91,7 @@ def wait_ready(master: int, timeout: float) -> bool:
     tail = b""
     end = time.time() + timeout
     while time.time() < end:
-        ready, _, _ = select.select([master], [], [], 0.3)
+        ready, _, _ = select.select([master], [], [], 0.1)
         if ready:
             try:
                 tail = (tail + os.read(master, 65536))[-16384:]
@@ -104,16 +110,6 @@ def find_chat_with(chats: Path, marker: str, timeout: float) -> Path | None:
             for message in read_messages(entry):
                 if marker in str(message.get("content", "")):
                     return entry
-        time.sleep(0.5)
-    return None
-
-
-def find_new_chat(chats: Path, before: set[str], timeout: float) -> Path | None:
-    end = time.time() + timeout
-    while time.time() < end:
-        for entry in chats.iterdir() if chats.is_dir() else []:
-            if entry.name not in before and (entry / "chat-messages.json").exists():
-                return entry
         time.sleep(0.5)
     return None
 
@@ -149,10 +145,18 @@ def final_text(chat: Path) -> str:
     return ""
 
 
-def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: float, home: str | None = None) -> int:
+def run(
+    cwd: Path,
+    prompt: str,
+    boot_timeout: float,
+    run_timeout: float,
+    idle: float,
+    home: str | None = None,
+    timings: bool = False,
+    progress: bool = False,
+) -> int:
     chats = project_dir(cwd, home) / "chats"
     chats.mkdir(parents=True, exist_ok=True)
-    before = existing_chats(chats)
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 48, 140, 0, 0))
@@ -160,7 +164,7 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
     if home:
         env["HOME"] = home
     proc = subprocess.Popen(
-        ["freebuff", "--cwd", str(cwd), "--trust-agents"],
+        client_command(cwd),
         stdin=slave,
         stdout=slave,
         stderr=slave,
@@ -171,29 +175,41 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
     os.close(slave)
 
     try:
+        booted = time.time()
         if not wait_ready(master, boot_timeout):
             print("[freebuff-headless] TUI did not reach its prompt", file=sys.stderr)
             return 2
+        if timings:
+            print(
+                f"[freebuff-headless] TUI ready in {time.time() - booted:.1f}s",
+                file=sys.stderr,
+            )
 
-        time.sleep(2.0)
+        time.sleep(0.3)
         # The marker goes first so transcript truncation cannot hide it, and
         # it survives resume/new-chat behaviour when older chats exist.
         marker = f"cycle:{uuid.uuid4().hex[:12]}"
-        body = f"{marker}\n\n{prompt}".encode("utf-8")
+        body = f"{marker}\n\n{prompt}".encode()
         # Bracketed paste keeps the prompt's newlines from submitting early.
         os.write(master, b"\x1b[200~" + body + b"\x1b[201~")
-        time.sleep(2.0)
+        time.sleep(0.6)
         os.write(master, b"\r")
+        submitted = time.time()
 
         chat = None
         deadline = time.time() + 120
         last_enter = time.time()
         while time.time() < deadline:
-            read_master(master, 0.5)
-            chat = find_chat_with(chats, marker, 0.1)
+            read_master(master, 0.25)
+            chat = find_chat_with(chats, marker, 0.05)
             if chat is not None:
+                if timings:
+                    print(
+                        f"[freebuff-headless] submitted in {time.time() - submitted:.1f}s",
+                        file=sys.stderr,
+                    )
                 break
-            if time.time() - last_enter > 5:
+            if time.time() - last_enter > 1.5:
                 os.write(master, b"\r")
                 last_enter = time.time()
         if chat is None:
@@ -201,6 +217,7 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
             return 2
 
         last_size = -1
+        last_progress = ""
         last_change = time.time()
         end = time.time() + run_timeout
         while time.time() < end:
@@ -209,6 +226,11 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
             if size != last_size:
                 last_size = size
                 last_change = time.time()
+            if progress:
+                now = final_text(chat).replace("\n", " ").strip()
+                if now and now != last_progress:
+                    last_progress = now
+                    print(f"[freebuff] {now[-300:]}", flush=True)
             if completed(chat):
                 break
             if time.time() - last_change > idle:
@@ -248,14 +270,31 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=2700)
     parser.add_argument("--idle", type=float, default=120)
     parser.add_argument("--home", help="HOME for the CLI, isolating its chat history")
+    parser.add_argument(
+        "--timings", action="store_true", help="Print phase timings to stderr"
+    )
+    parser.add_argument(
+        "--progress", action="store_true", help="Stream the cycle's text to stdout"
+    )
     args = parser.parse_args()
 
     cwd = Path(args.cwd).resolve()
-    prompt = args.prompt if args.prompt is not None else Path(args.prompt_file).read_text()
+    prompt = (
+        args.prompt if args.prompt is not None else Path(args.prompt_file).read_text()
+    )
     if not prompt.strip():
         print("[freebuff-headless] empty prompt", file=sys.stderr)
         return 2
-    return run(cwd, prompt, args.boot_timeout, args.timeout, args.idle, args.home)
+    return run(
+        cwd,
+        prompt,
+        args.boot_timeout,
+        args.timeout,
+        args.idle,
+        args.home,
+        args.timings,
+        args.progress,
+    )
 
 
 if __name__ == "__main__":
