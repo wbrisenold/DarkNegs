@@ -34,11 +34,10 @@ pub const CMF_Y: [f32; N_WAVELENGTHS] = [
     0.005723, 0.004102, 0.002929, 0.002091, 0.001484, 0.001047, 0.000740, 0.000520, 0.000361,
     0.000249, 0.000172, 0.000120, 0.000085, 0.000060, 0.000042, 0.000030, 0.000021, 0.000015,
 ];
-/// Full-precision f64 CIE 1931 2° colour-matching functions —
-/// exact match with `colour.MSDS_CMFS['CIE 1931 2 Degree Standard Observer']`
-/// sampled at 380–780 nm @ 5 nm. The f32 constants below drop ~7 digits
-/// per sample and contribute ~5e-6 of scan-stage parity drift after the
-/// 81-wavelength reduction.
+/// Full-precision f64 CIE 1931 2° CMFs: exact match with
+/// `colour.MSDS_CMFS['CIE 1931 2 Degree Standard Observer']` at 380–780 nm
+/// @ 5 nm. The f32 constants below drop ~7 digits per sample, ~5e-6 of
+/// scan-stage parity drift after the 81-wavelength reduction.
 pub const CMF_X_F64: [f64; N_WAVELENGTHS] = [
     0.001367999999999999,
     0.0022360000000000036,
@@ -289,10 +288,10 @@ pub const CMF_Z_F64: [f64; N_WAVELENGTHS] = [
     0.0,
 ];
 
-/// The exact CMFs (`CMF_*_F64`) rounded to f32, for the GPU scan. The f32
-/// `CMF_*` tables are an older 4–5 digit dataset (x̄(485 nm) is 0.05801 there
-/// and 0.05795001 in colour), up to 1.2 % off per sample: integrated X moved
-/// by 3e-6 to 2e-5, which the output gamut compressor amplified to ΔE00 0.045.
+/// Exact CMFs (`CMF_*_F64`) rounded to f32 for the GPU scan. The older
+/// 4–5 digit `CMF_*` tables (x̄(485 nm) 0.05801 there, 0.05795001 in colour)
+/// are up to 1.2 % off per sample: integrated X moved by 3e-6 to 2e-5, which
+/// the output gamut compressor amplified to ΔE00 0.045.
 pub const CMF_X_F32: [f32; N_WAVELENGTHS] = round_to_f32(&CMF_X_F64);
 pub const CMF_Y_F32: [f32; N_WAVELENGTHS] = round_to_f32(&CMF_Y_F64);
 pub const CMF_Z_F32: [f32; N_WAVELENGTHS] = round_to_f32(&CMF_Z_F64);
@@ -319,8 +318,8 @@ pub const CMF_Z: [f32; N_WAVELENGTHS] = [
     0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000,
 ];
 
-/// Illuminant SPDs normalized to match Python colour-science `standard_illuminant()`.
-/// These are the exact values returned by spektrafilm's Python illuminant loader.
+/// Illuminant SPDs normalized to match Python colour-science
+/// `standard_illuminant()`: the exact values spektrafilm's Python loader returns.
 pub const ILLUMINANT_D55: [f32; N_WAVELENGTHS] = [
     0.37928266,
     0.411_304_7,
@@ -571,10 +570,9 @@ pub const ILLUMINANT_D50: [f32; N_WAVELENGTHS] = [
     0.91100946,
 ];
 
-/// Full-precision f64 illuminant SPDs — exact bit-for-bit match with
-/// Python `colour.SDS_ILLUMINANTS[...].values` after the spektrafilm
-/// normalization. Use these whenever the integration is in f64 (the
-/// f32 constants drop ~7 decimal places per sample and accumulate
+/// Full-precision f64 illuminant SPDs: bit-for-bit match with Python
+/// `colour.SDS_ILLUMINANTS[...].values` after spektrafilm normalization. Use
+/// whenever integration is f64 (the f32 constants drop ~7 digits per sample,
 /// O(1e-9) error per LUT cell after the 81-wavelength reduction).
 pub const ILLUMINANT_D50_F64: [f64; N_WAVELENGTHS] = [
     0.2850090652725487,
@@ -826,11 +824,11 @@ pub const ILLUMINANT_D65_F64: [f64; N_WAVELENGTHS] = [
     0.723841394971077,
 ];
 
-/// Light sources from colour-science's `SDS_LIGHT_SOURCES` (BSD-3-Clause),
-/// aligned to 380-780 nm / 5 nm and normalised to mean 1 exactly as Python
+/// Light sources from colour-science `SDS_LIGHT_SOURCES` (BSD-3-Clause),
+/// aligned to 380-780 nm / 5 nm and normalised to mean 1 as Python
 /// `standard_illuminant()` does. Baked from Python (colour-science 0.4.7) by
-/// `scripts/parity/freeze_illuminants_reference.py`; the f32 tables are the
-/// f32 roundings of the f64 ones.
+/// `scripts/parity/freeze_illuminants_reference.py`; f32 tables are roundings
+/// of the f64 ones.
 ///
 /// `T` is `'Incandescent'` (NIST CQS simulation 7.4, Ohno and Davis 2008), the
 /// tungsten balance of Vision3 200T/500T. Its source table restarts at 765 nm;
@@ -918,9 +916,9 @@ pub const ILLUMINANT_T: [f32; N_WAVELENGTHS] = [
     1.9737054,
     2.0029397,
 ];
-/// `K75P` is `'Kinoton 75P'` (a xenon cinema projector, measured by T. Borer,
-/// 2017), the viewing light of the 2383/2393 print films. The 2 nm source data
-/// is linearly interpolated to 5 nm.
+/// `K75P` is `'Kinoton 75P'` (xenon cinema projector, measured by T. Borer,
+/// 2017), viewing light of the 2383/2393 print films. 2 nm source data is
+/// linearly interpolated to 5 nm.
 pub const ILLUMINANT_K75P: [f32; N_WAVELENGTHS] = [
     0.20035535,
     0.30265853,
@@ -1201,8 +1199,8 @@ impl HanatosLut {
     }
 }
 
-/// Pre-computed TC LUT: [size][size][channels], maps tc→per-channel film raw.
-/// Stored in f64 for calibration precision matching Python.
+/// Pre-computed TC LUT `[size][size][channels]`, maps tc→per-channel film raw.
+/// f64 for calibration precision matching Python.
 #[derive(Clone)]
 pub struct TcLut {
     pub size: usize,
@@ -1212,11 +1210,10 @@ pub struct TcLut {
 
 // ── Coordinate transforms ──
 
-/// CIE xy → triangular/quad coordinates. Port of Python `_tri2quad` (f64 throughout).
+/// CIE xy → triangular/quad coordinates. Port of Python `_tri2quad` (f64).
 ///
-/// Python: x_out = (1 - x_in)^2, y_out = y_in / max(1 - x_in, eps)
-/// Input: CIE xy chromaticity
-/// Output: (tx, ty) in [0,1]² for LUT indexing
+/// Python: x_out = (1 - x_in)^2, y_out = y_in / max(1 - x_in, eps).
+/// In: CIE xy chromaticity. Out: (tx, ty) in [0,1]² for LUT indexing.
 #[inline]
 pub fn xy_to_tc(x: f64, y: f64) -> (f64, f64) {
     let tx = (1.0 - x) * (1.0 - x);
@@ -1228,25 +1225,22 @@ pub fn xy_to_tc(x: f64, y: f64) -> (f64, f64) {
 /// guarding the spectral model's input boundary. `white` is the adapted
 /// white (the input matrix applied to RGB 1, 1, 1).
 ///
-/// Values with no negative tristimulus value take upstream's path unchanged,
-/// including its floored denominator near black. That is every physical
-/// colour, and also the non-physical chromaticities between the spectral
-/// locus and the triangle, which the input gamut compression handles. The
-/// input is linear and unclamped, so it can also hold:
+/// No negative tristimulus value: upstream's path unchanged, floored
+/// denominator near black included. That covers every physical colour and the
+/// non-physical chromaticities between spectral locus and triangle, which
+/// input gamut compression handles. Linear, unclamped input can also hold:
 ///
 /// - non-finite values, or `b <= 0` (no light, or less than none): no
 ///   exposure;
-/// - a negative X, Y or Z, i.e. a chromaticity outside the xy triangle
-///   (x + y > 1 or a negative coordinate, beyond every real colour): it is
-///   moved toward `white` at the same brightness `b` (so Y changes), just
-///   onto the triangle.
-///   Upstream's `(1 - x)²` would otherwise fold x > 1 back inside, a
-///   different hue. The input gamut compression baked into the tc LUT then
-///   maps it as it maps any other out-of-gamut chromaticity.
+/// - a negative X, Y or Z, chromaticity outside the xy triangle (x + y > 1 or
+///   a negative coordinate, beyond every real colour): moved toward `white` at
+///   the same brightness `b` (so Y changes), just onto the triangle.
+///   Upstream's `(1 - x)²` would otherwise fold x > 1 back inside, a different
+///   hue. The tc LUT's baked input gamut compression then maps it like any
+///   other out-of-gamut chromaticity.
 ///
-/// The GPU front passes (WGSL, CUDA) implement the same rule. `guard`
-/// false is upstream's arithmetic for every input, for reference
-/// comparisons.
+/// GPU front passes (WGSL, CUDA) implement the same rule. `guard` false is
+/// upstream's arithmetic for every input, for reference comparisons.
 #[inline]
 pub fn adapted_xyz_to_tc_b(xyz: [f64; 3], white: [f64; 3], guard: bool) -> ((f64, f64), f64) {
     let b = xyz[0] + xyz[1] + xyz[2];
@@ -1284,9 +1278,9 @@ pub fn matrix_white(m: &[[f64; 3]; 3]) -> [f64; 3] {
 
 /// Triangular/quad coordinates → CIE xy. Port of Python `_quad2tri`.
 ///
-/// Python: x_out = 1 - sqrt(tx), y_out = ty * sqrt(tx) (no epsilon, no clamp).
-/// The single shared `sqrt(tx)` matters: a separate epsilon on the y-term
-/// shifts the tx=0 edge off zero and diverges from Python by ~1e-4.
+/// Python: x_out = 1 - sqrt(tx), y_out = ty * sqrt(tx), no epsilon, no clamp.
+/// The shared `sqrt(tx)` matters: an epsilon on the y-term shifts the tx=0 edge
+/// off zero and diverges from Python by ~1e-4.
 #[inline]
 pub fn tc_to_xy(tx: f64, ty: f64) -> (f64, f64) {
     let sq = tx.max(0.0).sqrt();
@@ -1305,15 +1299,15 @@ pub fn xyz_to_xy(xyz: [f32; 3]) -> (f32, f32) {
     (xyz[0] / sum, xyz[1] / sum)
 }
 
-/// Pre-computed illuminant XYZ white points (Y=1) matching Python exactly.
-/// Computed from: sum(illuminant * CMF) / sum(illuminant * CMF_Y) in f64 in Python.
+/// Pre-computed illuminant XYZ white points (Y=1), exact Python match:
+/// sum(illuminant * CMF) / sum(illuminant * CMF_Y) in f64.
 const D50_ILLUMINANT_XYZ: [f32; 3] = [0.964220, 1.0, 0.825210]; // from colour-science
 const D55_ILLUMINANT_XYZ: [f32; 3] = [0.956791, 1.0, 0.921367]; // exact Python value
 const D65_ILLUMINANT_XYZ: [f32; 3] = [0.950456, 1.0, 1.089058]; // from sRGB whitepoint
 
-/// f64 pre-computed illuminant XYZ: Python's `_illuminant_to_xy` followed by
-/// colour's `xyY_to_XYZ(xy_to_xyY(xy))`, as `RGB_to_XYZ` adapts to it.
-/// Checked bit for bit against `tests/fixtures/colorspaces_python_28bf883.json`
+/// f64 pre-computed illuminant XYZ: Python's `_illuminant_to_xy` then colour's
+/// `xyY_to_XYZ(xy_to_xyY(xy))`, as `RGB_to_XYZ` adapts to it. Checked bit for
+/// bit against `tests/fixtures/colorspaces_python_28bf883.json`
 /// (`scripts/parity/freeze_colorspaces_reference.py`).
 const D50_ILLUMINANT_XYZ_F64: [f64; 3] = [0.9641968612489219, 1.0, 0.8251225920040428];
 const D55_ILLUMINANT_XYZ_F64: [f64; 3] = [0.9567908993343899, 1.0, 0.9213674565860677];
@@ -1321,8 +1315,8 @@ const D65_ILLUMINANT_XYZ_F64: [f64; 3] = [0.9504296694021502, 1.0, 1.08880054702
 const T_ILLUMINANT_XYZ_F64: [f64; 3] = [1.1046024645024972, 1.0, 0.34607998084525843];
 const K75P_ILLUMINANT_XYZ_F64: [f64; 3] = [0.947089788128642, 1.0, 1.0571900691589706];
 
-/// The pre-computed white of a baked illuminant table. Compares the whole
-/// table: a blackbody (`BB<temperature>`) can share any single sample with one.
+/// Pre-computed white of a baked illuminant table. Compares the whole table: a
+/// blackbody (`BB<temperature>`) can share any single sample with one.
 fn known_illuminant_xyz_f64(illuminant: &[f32]) -> Option<[f64; 3]> {
     [
         (&ILLUMINANT_D55, D55_ILLUMINANT_XYZ_F64),
@@ -1357,11 +1351,9 @@ pub fn colorspace_to_xyz_f64(name: &str) -> [[f64; 3]; 3] {
     colorspace::RgbColourspace::input(name).rgb_to_xyz
 }
 
-/// Compute the reference illuminant's XYZ (for CAT02 target white).
-/// Uses f64 accumulation. Illuminant values are upcast from f32 source.
-/// For maximum precision, the illuminant constants should be stored at full
-/// Python f64 precision — our f32 constants lose ~1e-7 per value which
-/// accumulates to ~3e-6 in the final XYZ after 81 wavelengths.
+/// Reference illuminant XYZ (CAT02 target white), f64 accumulation, illuminant
+/// values upcast from f32. Full Python f64 constants would be better: f32 loses
+/// ~1e-7 per value, ~3e-6 in the final XYZ after 81 wavelengths.
 pub fn illuminant_xyz(illuminant: &[f32]) -> [f32; 3] {
     // Known illuminants use pre-computed XYZ.
     if illuminant == &ILLUMINANT_D55[..] {
@@ -1400,10 +1392,9 @@ pub fn illuminant_to_xy(illuminant: &[f32]) -> (f64, f64) {
     xyz_to_xy_f64(xyz)
 }
 
-/// f64 illuminant XYZ — matches Python's `_illuminant_to_xy` → xy_to_XYZ chain exactly.
-///
-/// Uses pre-computed full-precision XYZ values for the baked illuminants
-/// (D50/D55/D65/T/K75P), or falls back to live SPD integration in f64.
+/// f64 illuminant XYZ, exact match with Python's `_illuminant_to_xy` →
+/// xy_to_XYZ chain. Pre-computed full-precision XYZ for baked illuminants
+/// (D50/D55/D65/T/K75P), else live SPD integration in f64.
 pub fn illuminant_xyz_f64(illuminant: &[f32]) -> [f64; 3] {
     if let Some(xyz) = known_illuminant_xyz_f64(illuminant) {
         return xyz;
@@ -1444,9 +1435,9 @@ pub fn xyz_to_xy_f64(xyz: [f64; 3]) -> (f64, f64) {
 ///
 /// `M = CAT02_adapt(src_white, dst_white) @ rgb_to_xyz`
 ///
-/// The per-pixel work is then a single 3x3 matrix multiply, which lets a GPU
-/// shader compute the equivalent of `_rgb_to_tc_b` with no string lookups,
-/// no per-pixel matrix construction, and no chromatic-adaptation arithmetic.
+/// Per-pixel work becomes one 3x3 multiply, so a GPU shader computes
+/// `_rgb_to_tc_b`'s equivalent with no string lookups, no per-pixel matrix
+/// construction and no chromatic-adaptation arithmetic.
 pub fn build_rgb_to_adapted_xyz(
     color_space: &str,
     ref_illuminant: &[f32],
@@ -1475,8 +1466,8 @@ pub fn build_rgb_to_adapted_xyz(
 /// RGB → tc coordinates + brightness, with full CAT02 chromatic adaptation.
 ///
 /// Exact port of Python `_rgb_to_tc_b`:
-///   1. RGB → XYZ using colorspace matrix
-///   2. CAT02 adaptation from colorspace white to reference illuminant white
+///   1. RGB → XYZ via colorspace matrix
+///   2. CAT02 from colorspace white to reference illuminant white
 ///   3. XYZ → xy → tc, b = sum(XYZ)
 pub fn rgb_to_tc_b(
     rgb: [crate::precision::Scalar; 3],
@@ -1517,10 +1508,10 @@ pub fn rgb_to_tc_b(
     adapted_xyz_to_tc_b(xyz, white, guard)
 }
 
-/// Matrix-based Hanatos2025 RGB → raw — avoids per-pixel string lookups for the matrix.
-///
-/// `rgb_to_adapted_xyz` must equal `build_rgb_to_adapted_xyz(color_space, ref_illuminant)`.
-/// This is what the wgpu shader needs as a uniform (one-time CPU work, pure per-pixel GPU).
+/// Matrix-based Hanatos2025 RGB → raw, no per-pixel string lookups.
+/// `rgb_to_adapted_xyz` must equal
+/// `build_rgb_to_adapted_xyz(color_space, ref_illuminant)`. This is the wgpu
+/// shader's uniform: one-time CPU work, pure per-pixel GPU.
 pub fn hanatos2025_rgb_to_raw_with_matrix(
     image: &ImageBuf,
     tc_lut: &TcLut,
@@ -1569,10 +1560,8 @@ pub fn hanatos2025_rgb_to_raw_with_matrix(
     output
 }
 
-/// Apply a 2D TC LUT to an image using bicubic interpolation.
-///
-/// Full Hanatos2025 path with CAT02 adaptation:
-///   RGB → XYZ → CAT02 adapt → xy → tc → LUT → raw × brightness
+/// Apply a 2D TC LUT to an image, bicubic. Full Hanatos2025 path with CAT02:
+/// RGB → XYZ → CAT02 adapt → xy → tc → LUT → raw × brightness
 pub fn hanatos2025_rgb_to_raw(
     image: &ImageBuf,
     tc_lut: &TcLut,
@@ -1592,11 +1581,9 @@ pub fn hanatos2025_rgb_to_raw(
     hanatos2025_rgb_to_raw_prepared(image, tc_lut, &rgb_to_xyz, &adapt, guard)
 }
 
-/// Apply the Hanatos2025 TC LUT with precomputed colour matrices.
-///
-/// This keeps the CPU parity order of `rgb_to_tc_b`: RGB→XYZ first, then
-/// chromatic adaptation as a second 3×3 multiply. The matrices are simply
-/// prepared once per image instead of rebuilt for every pixel.
+/// Hanatos2025 TC LUT with precomputed colour matrices. Keeps `rgb_to_tc_b`'s
+/// CPU parity order: RGB→XYZ first, chromatic adaptation as a second 3×3
+/// multiply. Matrices are prepared once per image, not rebuilt per pixel.
 pub fn hanatos2025_rgb_to_raw_prepared(
     image: &ImageBuf,
     tc_lut: &TcLut,

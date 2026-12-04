@@ -1,6 +1,6 @@
 //! FFT-based 2D convolution with numpy-`reflect` boundaries.
 //!
-//! Reproduces the boundary math the Python diffusion filter relies on:
+//! Boundary math the Python diffusion filter relies on:
 //!
 //! ```text
 //! padded = np.pad(channel, r, mode='reflect')          # r = (k - 1) / 2
@@ -8,14 +8,13 @@
 //! out    = full[r : r+h]                                 # crop the pad back off
 //! ```
 //!
-//! which is equivalent to taking indices `[2r, 2r+h)` of the full linear
-//! convolution of the reflect-padded channel with the `k×k` PSF. The
-//! result is the exact discrete convolution scipy computes (the only
-//! divergence from scipy is FFT round-off, ~1e-12 relative in f64).
+//! Equivalent to indices `[2r, 2r+h)` of the full linear convolution of the
+//! reflect-padded channel with the `k×k` PSF: the exact discrete convolution
+//! scipy computes (only divergence is FFT round-off, ~1e-12 relative in f64).
 //!
-//! The caller is expected to clamp the kernel radius so `r < min(h, w)`
-//! (the diffusion filter caps it at `min(dim)/2 - 1`); single-bounce
-//! reflect padding then always has enough samples to mirror.
+//! Caller clamps kernel radius so `r < min(h, w)` (diffusion filter caps at
+//! `min(dim)/2 - 1`); single-bounce reflect padding then always has samples
+//! to mirror.
 
 use rustfft::{FftPlanner, num_complex::Complex};
 
@@ -45,13 +44,11 @@ pub fn convolve2d_reflect(channel: &[f64], h: usize, w: usize, psf: &[f64], k: u
         "radius {r} too large for {h}x{w} (reflect needs r < dim)"
     );
 
-    // FFT dimensions: at least the full linear-conv length `(h+2r)+(k-1) =
-    // h+4r` (so there's no circular wraparound), rounded up to the next
-    // "fast" 2·3·5·7·11-smooth size. The extra zero-padding doesn't change
-    // the convolution result in `[0, h+4r)` — the window we extract — it
-    // just keeps the transform off slow large-prime sizes (this is what
-    // scipy.fftconvolve does, and it's a multiple-× speedup for awkward
-    // `h+4r`).
+    // FFT dims: at least the full linear-conv length `(h+2r)+(k-1) = h+4r` (no
+    // circular wraparound), rounded up to the next "fast" 2·3·5·7·11-smooth
+    // size. Extra zero-padding doesn't change the result in `[0, h+4r)`, the
+    // window we extract; it keeps the transform off slow large-prime sizes, as
+    // scipy.fftconvolve does (a multiple-× speedup for awkward `h+4r`).
     let fh = next_fast_len(h + 4 * r);
     let fw = next_fast_len(w + 4 * r);
 
@@ -135,10 +132,10 @@ fn reflect_src(p: usize, r: usize, n: usize) -> usize {
     }
 }
 
-/// In-place 2D FFT on a row-major `h×w` complex buffer. Both passes run as
-/// contiguous, rayon-parallel row transforms: the row pass directly, the
-/// column pass on a transposed copy (so it too is contiguous), then
-/// transposed back. Per-thread FFT scratch via `for_each_init`.
+/// In-place 2D FFT on a row-major `h×w` complex buffer. Both passes are
+/// contiguous rayon-parallel row transforms: rows directly, columns on a
+/// transposed copy, then transposed back. Per-thread scratch via
+/// `for_each_init`.
 fn fft2d(
     buf: &mut [Complex<f64>],
     h: usize,

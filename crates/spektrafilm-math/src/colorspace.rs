@@ -1,12 +1,12 @@
 use crate::colorspace_data as data;
 /// RGB colour spaces, chromatic adaptation and transfer functions.
 ///
-/// Everything here follows colour-science 0.4.7, which upstream uses for
-/// every RGB conversion: the matrices, whitepoints and constants are
-/// generated from it by `scripts/gen_colorspaces.py` (`colorspace_data.rs`),
-/// and the functions repeat its arithmetic.
+/// Everything follows colour-science 0.4.7, upstream's source for every RGB
+/// conversion: matrices, whitepoints and constants generated from it by
+/// `scripts/gen_colorspaces.py` (`colorspace_data.rs`); functions repeat its
+/// arithmetic.
 ///
-/// All matrices are row-major: output[i] = dot(matrix[i], input).
+/// All matrices row-major: output[i] = dot(matrix[i], input).
 pub use crate::colorspace_data::{CAT02, CAT02_INVERSE, CAT16, CAT16_INVERSE, COLOURSPACES};
 
 /// A colourspace of `colour.RGB_COLOURSPACES`.
@@ -19,17 +19,17 @@ pub struct RgbColourspace {
     pub whitepoint_xy: [f64; 2],
     /// The whitepoint as colour's `xy_to_XYZ` gives it (the CAT input).
     pub whitepoint_xyz: [f64; 3],
-    /// The whitepoint as upstream's gamut compressor computes it
+    /// Whitepoint as upstream's gamut compressor computes it
     /// (`_xy_to_xyz_unit_y`), which divides in a different order.
     pub whitepoint_xyz_unit_y: [f64; 3],
     /// `matrix_RGB_to_XYZ`, the published matrix where colour stores one.
     pub rgb_to_xyz: [[f64; 3]; 3],
-    /// `matrix_XYZ_to_RGB`, which for sRGB, Adobe RGB, ProPhoto, ACES2065-1
-    /// and V-Gamut is the published inverse, not the exact one.
+    /// `matrix_XYZ_to_RGB`: for sRGB, Adobe RGB, ProPhoto, ACES2065-1 and
+    /// V-Gamut the published inverse, not the exact one.
     pub xyz_to_rgb: [[f64; 3]; 3],
-    /// `matrix_RGB_to_RGB(cs, cs)`: what `RGB_to_RGB` applies before the
-    /// output encoding. Not the identity where the published matrices
-    /// don't invert exactly (about 1e-4 for ProPhoto).
+    /// `matrix_RGB_to_RGB(cs, cs)`: applied by `RGB_to_RGB` before output
+    /// encoding. Not identity where published matrices don't invert exactly
+    /// (about 1e-4 for ProPhoto).
     pub rgb_to_rgb_self: [[f64; 3]; 3],
     pub cctf: Cctf,
     /// CAM16 `D_RGB` and `A_w` with this whitepoint as the adapting white,
@@ -65,10 +65,10 @@ pub static PROPHOTO: RgbColourspace = COLOURSPACES[5];
 
 /// A colourspace's transfer function pair (`cctf_encoding`/`cctf_decoding`).
 ///
-/// Negative values behave as in colour: the curves with a linear toe (sRGB,
-/// BT.2020, ROMM, V-Log, DaVinci Intermediate) stay linear below zero, and
-/// the pure gamma curves (DCI-P3, Adobe RGB) give NaN, since colour's
-/// `gamma_function` defaults to "Indeterminate" (`a ** exponent`).
+/// Negative values behave as in colour: linear-toe curves (sRGB, BT.2020,
+/// ROMM, V-Log, DaVinci Intermediate) stay linear below zero; pure gamma curves
+/// (DCI-P3, Adobe RGB) give NaN, colour's `gamma_function` defaulting to
+/// "Indeterminate" (`a ** exponent`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cctf {
     Linear,
@@ -247,24 +247,23 @@ pub fn mat3_mul(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// Chromatic adaptation from source white to destination white using CAT02.
-/// Computes in f64 internally for precision, returns f32.
+/// CAT02 adaptation, source white to destination white. f64 internally,
+/// returns f32.
 pub fn chromatic_adaptation_matrix(src_white: [f32; 3], dst_white: [f32; 3]) -> [[f32; 3]; 3] {
     let m = chromatic_adaptation_matrix_f64(src_white.map(f64::from), dst_white.map(f64::from));
     mat_f32(m)
 }
 
-/// CAT02 von Kries adaptation, as colour's
-/// `matrix_chromatic_adaptation_VonKries(..., transform="CAT02")`, the
-/// default of `RGB_to_XYZ`, `XYZ_to_RGB` and `RGB_to_RGB`.
+/// CAT02 von Kries adaptation: colour's
+/// `matrix_chromatic_adaptation_VonKries(..., transform="CAT02")`, default of
+/// `RGB_to_XYZ`, `XYZ_to_RGB` and `RGB_to_RGB`.
 pub fn chromatic_adaptation_matrix_f64(src_white: [f64; 3], dst_white: [f64; 3]) -> [[f64; 3]; 3] {
     von_kries(src_white, dst_white, &CAT02, &CAT02_INVERSE)
 }
 
-/// CAT16 (Li et al. 2017) von Kries chromatic adaptation. Same form as
-/// `chromatic_adaptation_matrix_f64` (CAT02) but with the CIECAM16 cone
-/// matrix `M16`, which avoids CAT02's cone-primary instabilities around
-/// blue/violet. Matches colour-science's
+/// CAT16 (Li et al. 2017) von Kries adaptation: same form as
+/// `chromatic_adaptation_matrix_f64` (CAT02) with the CIECAM16 cone matrix
+/// `M16`, avoiding CAT02's cone-primary instabilities around blue/violet. Matches colour-science's
 /// `matrix_chromatic_adaptation_VonKries(..., transform="CAT16")`.
 pub fn chromatic_adaptation_matrix_cat16_f64(
     src_white: [f64; 3],
@@ -330,11 +329,10 @@ pub fn mat3_inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     std::array::from_fn(|i| std::array::from_fn(|j| c(j, i) / det))
 }
 
-/// Linear `from` RGB → linear `to` RGB as a colour-managed application
-/// converts between the two ICC profiles (relative colorimetric): through
-/// XYZ, with Bradford between the whites. Each space's own matrix is inverted
-/// exactly, so converting there and back is the identity, and the same space
-/// gives the identity. Values outside [0, 1] are kept.
+/// Linear `from` RGB → linear `to` RGB as a colour-managed app converts between
+/// the two ICC profiles (relative colorimetric): through XYZ, Bradford between
+/// whites. Each space's matrix is inverted exactly, so round-tripping is the
+/// identity and the same space gives the identity. Values outside [0, 1] kept.
 pub fn icc_rgb_to_rgb(from: &RgbColourspace, to: &RgbColourspace) -> [[f64; 3]; 3] {
     if from.name == to.name {
         return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
