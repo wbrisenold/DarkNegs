@@ -266,9 +266,9 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--prompt")
     group.add_argument("--prompt-file")
-    parser.add_argument("--boot-timeout", type=float, default=90)
-    parser.add_argument("--timeout", type=float, default=2700)
-    parser.add_argument("--idle", type=float, default=120)
+    parser.add_argument("--boot-timeout", type=float, default=30)
+    parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument("--idle", type=float, default=60)
     parser.add_argument("--home", help="HOME for the CLI, isolating its chat history")
     parser.add_argument(
         "--timings", action="store_true", help="Print phase timings to stderr"
