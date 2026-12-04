@@ -34,7 +34,7 @@ mod white_balance;
 
 pub use colour::{InputColour, InputInterpretation, InputMode};
 pub use metadata::{ImageMetadata, read_metadata};
-pub use raw::LensCorrection;
+pub use raw::{LensCorrection, RawDecoderPreference};
 pub use rawler::imgop::develop::XTransDemosaic;
 pub use save::save_image;
 pub use white_balance::{
@@ -127,6 +127,7 @@ pub fn load_image_with_wb(path: &Path, formats: Formats, wb: RawWhiteBalance) ->
         wb,
         LensCorrection::default(),
         &InputInterpretation::default(),
+        RawDecoderPreference::Auto,
     )?
     .image)
 }
@@ -146,15 +147,17 @@ pub struct LoadedImage {
 /// Shared preview/export loader. RAW WB applies to RAW files only, and the
 /// input interpretation to non-RAW files only: a RAW is always developed by
 /// its decoder. A non-RAW file's white balance is already in its pixels, as
-/// are its lens corrections.
+/// are its lens corrections. `decoder` is the caller's choice of RAW
+/// backend ([`RawDecoderPreference`]); it is ignored for non-RAW files.
 pub fn load_image_colour(
     path: &Path,
     formats: Formats,
     wb: RawWhiteBalance,
     lens: LensCorrection,
     interpretation: &InputInterpretation,
+    decoder: RawDecoderPreference,
 ) -> Result<LoadedImage> {
-    load_image_colour_scaled(path, formats, wb, lens, interpretation, 1.0)
+    load_image_colour_scaled(path, formats, wb, lens, interpretation, 1.0, decoder)
 }
 
 /// As [`load_image_colour`], limiting native RAW development to this long side.
@@ -166,6 +169,7 @@ pub fn load_image_colour_limited(
     lens: LensCorrection,
     interpretation: &InputInterpretation,
     max_long_side: u32,
+    decoder: RawDecoderPreference,
 ) -> Result<LoadedImage> {
     if is_raw(path) {
         let decoded = raw::decode_raw(
@@ -178,7 +182,7 @@ pub fn load_image_colour_limited(
                 xtrans: XTransDemosaic::Markesteijn3,
                 ..Default::default()
             },
-            raw::RawDecoderPreference::Auto,
+            decoder,
         )?;
         let full_size = decoded
             .reduced_from
@@ -191,11 +195,20 @@ pub fn load_image_colour_limited(
             full_size,
         });
     }
-    load_image_colour_scaled(path, formats, wb, lens, interpretation, 1.0)
+    load_image_colour_scaled(path, formats, wb, lens, interpretation, 1.0, decoder)
 }
 
-/// As `load_image_colour`, with a reduced Apple RAW decode for interactive previews.
+/// As `load_image_colour`, with a reduced decode for interactive previews.
 /// Non-RAW formats and the default full-resolution decode are unchanged.
+///
+/// `decoder` is the same choice a full-resolution read makes, so the frame
+/// being judged is the frame being exported. `Auto` prefers Apple RAW where it
+/// reads the file and falls back to rawler; `Rawler` and `Apple` force one.
+/// `decode_scale` reaches whichever backend reads the file; Apple honours it
+/// with `scaleFactor`, rawler ignores it (a file Apple refuses exports through
+/// rawler too). Measured on the `web/sample` DNGs, Apple's 38 % read costs 0.8
+/// to 1.2x the rawler full read previews used to pay, so a preview-only rawler
+/// path bought nothing.
 pub fn load_image_colour_scaled(
     path: &Path,
     formats: Formats,
@@ -203,18 +216,10 @@ pub fn load_image_colour_scaled(
     lens: LensCorrection,
     interpretation: &InputInterpretation,
     decode_scale: f32,
+    decoder: RawDecoderPreference,
 ) -> Result<LoadedImage> {
     let ext = extension(path);
     if is_raw_extension(&ext) {
-        // The macOS Apple RAW developer is accurate, but its initialization
-        // and full sensor read are expensive even when CIRAWFilter.scaleFactor
-        // requests a small display frame. Use Rawler for reduced editor frames;
-        // full-resolution development and export retain the native Apple path.
-        let decoder = if decode_scale < 1.0 {
-            raw::RawDecoderPreference::Rawler
-        } else {
-            raw::RawDecoderPreference::Auto
-        };
         let decoded = raw::decode_raw(
             path,
             raw::RawDecodeOptions {
@@ -265,7 +270,9 @@ pub fn load_image_colour_scaled(
 /// [`load_image_colour_limited`] identically). Large Bayer/X-Trans RAWs use
 /// banded development ([`bounded`]) so a full-resolution `f32` RGB frame is
 /// never allocated; [`LoadedImage::full_size`] still reports the true upright
-/// photograph dimensions.
+/// photograph dimensions. A banded read is rawler's, which cannot stream Apple
+/// RAW, so `decoder` is honoured by the unbounded paths only.
+#[allow(clippy::too_many_arguments)]
 pub fn load_image_colour_bounded(
     path: &Path,
     formats: Formats,
@@ -274,9 +281,18 @@ pub fn load_image_colour_bounded(
     interpretation: &InputInterpretation,
     max_long_side: u32,
     max_pixels: usize,
+    decoder: RawDecoderPreference,
 ) -> Result<LoadedImage> {
     if max_pixels == 0 {
-        return load_image_colour_limited(path, formats, wb, lens, interpretation, max_long_side);
+        return load_image_colour_limited(
+            path,
+            formats,
+            wb,
+            lens,
+            interpretation,
+            max_long_side,
+            decoder,
+        );
     }
     let ext = extension(path);
     if is_raw_extension(&ext) {
@@ -734,6 +750,35 @@ fn raw_exif_orientation(
 /// neutral, reaching neutral at the white level. See [`calibrate`].
 const RAW_DESATURATE_FROM: f32 = 0.85;
 
+use rawler::imgop::xyz::Illuminant;
+
+/// Camera RGB → linear sRGB for a `ColorMatrix` given under `illuminant`.
+///
+/// The DNG matrix maps XYZ to camera, and the pipeline multiplies it by
+/// sRGB→XYZ(D65), so it has to take **D65-referred** XYZ. A matrix stored for
+/// another illuminant takes that illuminant's XYZ, and the same appearance
+/// is `XYZ_illu = A(D65→illu) · XYZ_D65`, so it is post-multiplied by
+/// `A(D65→illu)` — not by `A(illu→D65)`, which would expect illuminant-referred
+/// input and double-adapt the hues (row normalisation then hides it at white).
+fn camera_to_srgb_matrix(matrix: &[f32], illuminant: Illuminant) -> [[f32; 4]; 3] {
+    use rawler::imgop::chromatic_adaption::bradford_adaption_matrix;
+    use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
+    use rawler::imgop::xyz::SRGB_TO_XYZ_D65;
+    let matrix = if illuminant == Illuminant::D65 || matrix.len() != 9 {
+        matrix.to_vec()
+    } else {
+        let m: [[f32; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| matrix[i * 3 + j]));
+        multiply(&m, &bradford_adaption_matrix(&Illuminant::D65, &illuminant))
+            .as_flattened()
+            .to_vec()
+    };
+    let mut xyz2cam = [[0.0f32; 3]; 4];
+    for (i, row) in matrix.as_chunks::<3>().0.iter().take(4).enumerate() {
+        xyz2cam[i].copy_from_slice(row);
+    }
+    pseudo_inverse(normalize(multiply(&xyz2cam, &SRGB_TO_XYZ_D65)))
+}
+
 /// rawler 0.8's Calibrate step (white balance, then camera RGB → linear
 /// sRGB through the camera's D65 matrix, Bradford-adapted when it has
 /// none), without its final `clip_euclidean_norm_avg`. That clip floored
@@ -749,43 +794,28 @@ fn calibrate(
     intermediate: rawler::imgop::develop::Intermediate,
 ) -> rawler::imgop::develop::Intermediate {
     use rawler::imgop::develop::Intermediate;
-    use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
-    use rawler::imgop::xyz::{Illuminant, SRGB_TO_XYZ_D65};
-    use rawler::imgop::{chromatic_adaption::adapt_bradford, xyz::Illuminant as I};
     let (illuminant, matrix) = raw
         .color_matrix_find_first([
-            I::D65,
-            I::A,
-            I::B,
-            I::C,
-            I::D50,
-            I::D55,
-            I::D75,
-            I::Daylight,
-            I::Flash,
+            Illuminant::D65,
+            Illuminant::A,
+            Illuminant::B,
+            Illuminant::C,
+            Illuminant::D50,
+            Illuminant::D55,
+            Illuminant::D75,
+            Illuminant::Daylight,
+            Illuminant::Flash,
         ])
         .unwrap_or((
             Illuminant::D65,
             vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
         ));
-    let matrix = if illuminant == Illuminant::D65 || matrix.len() != 9 {
-        matrix
-    } else {
-        let m: [[f32; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| matrix[i * 3 + j]));
-        adapt_bradford(&illuminant, &Illuminant::D65, &m)
-            .as_flattened()
-            .to_vec()
-    };
-    let mut xyz2cam = [[0.0f32; 3]; 4];
-    for (i, row) in matrix.as_chunks::<3>().0.iter().take(4).enumerate() {
-        xyz2cam[i].copy_from_slice(row);
-    }
+    let cam2rgb = camera_to_srgb_matrix(&matrix, illuminant);
     let wb = if raw.wb_coeffs[0].is_nan() {
         [1.0; 4]
     } else {
         raw.wb_coeffs
     };
-    let cam2rgb = pseudo_inverse(normalize(multiply(&xyz2cam, &SRGB_TO_XYZ_D65)));
     let luma = [0.2126f32, 0.7152, 0.0722];
     let develop = |cam: &[f32]| -> [f32; 3] {
         let mut rgb = [0.0f32; 3];
@@ -956,6 +986,32 @@ mod tests {
                 1.0, 1.0, -1.0,  0.4, 0.5, 0.6,  0.7, 0.8, 0.9,
             ]);
             assert_eq!(img.data, want);
+        }
+    }
+
+    /// A camera's matrix for one illuminant is the same matrix for D65 after
+    /// the adaptation, so recovering D65 must land on the D65 matrix. The old
+    /// direction (`A(illu→D65)`) missed it by ~0.3 to 7 in matrix elements.
+    #[test]
+    fn illuminant_matrix_is_adapted_towards_d65_not_away_from_it() {
+        use rawler::imgop::chromatic_adaption::adapt_bradford;
+        use rawler::imgop::xyz::Illuminant;
+        use super::camera_to_srgb_matrix;
+        // Nikon Z f, `ColorMatrix1` of the DNGs in `web/sample` (D65).
+        let m65: [[f32; 3]; 3] = [
+            [1.1607, -0.4491, -0.0977],
+            [-0.4522, 1.2460, 0.2304],
+            [-0.0458, 0.1519, 0.7616],
+        ];
+        // The same camera's matrix as a D50-tagged file would carry it.
+        let m50 = adapt_bradford(&Illuminant::D50, &Illuminant::D65, &m65);
+        let from_d65 = camera_to_srgb_matrix(m65.as_flattened(), Illuminant::D65);
+        let from_d50 = camera_to_srgb_matrix(m50.as_flattened(), Illuminant::D50);
+        for i in 0..3 {
+            for j in 0..3 {
+                let diff = (from_d65[i][j] - from_d50[i][j]).abs();
+                assert!(diff < 1e-4, "[{i}][{j}]: D65 {from_d65:?} vs D50 {from_d50:?}");
+            }
         }
     }
 

@@ -488,6 +488,8 @@ impl SourceCache {
 struct WbSource {
     /// Effective (`RawWhiteBalance::effective`).
     wb: spektrafilm_io::RawWhiteBalance,
+    /// The RAW decoder the frame was read with.
+    decoder: spektrafilm_io::RawDecoderPreference,
     /// The light frame it was divided by ([`LightFrame::requested`]).
     flat: Option<LightFrame>,
     colour: spektrafilm_io::InputColour,
@@ -582,6 +584,7 @@ struct Source {
     flat: Option<(LightFrame, std::result::Result<std::sync::Arc<flat_field::FlatField>, String>)>,
     wb: spektrafilm_io::RawWhiteBalance,
     lens: spektrafilm_io::LensCorrection,
+    decoder: spektrafilm_io::RawDecoderPreference,
     lens_correction_supported: bool,
     as_shot_white_balance: Option<[Option<f32>; 4]>,
     interpretation: spektrafilm_io::InputInterpretation,
@@ -598,6 +601,7 @@ impl Source {
         path: &Path,
         wb: spektrafilm_io::RawWhiteBalance,
         lens: spektrafilm_io::LensCorrection,
+        decoder: spektrafilm_io::RawDecoderPreference,
         interpretation: &spektrafilm_io::InputInterpretation,
         decode_scale: f32,
         max_source_pixels: Option<usize>,
@@ -607,7 +611,10 @@ impl Source {
             && self.flat.as_ref().map(|(light, _)| light) == flat
             && self.max_source_pixels == max_source_pixels
             && if spektrafilm_io::is_raw(path) {
-                self.wb == wb && self.lens == lens && self.decode_scale >= decode_scale
+                self.wb == wb
+                    && self.lens == lens
+                    && self.decoder == decoder
+                    && self.decode_scale >= decode_scale
             } else {
                 &self.interpretation == interpretation
             }
@@ -730,10 +737,11 @@ impl Session {
         max_source_pixels: Option<usize>,
         params: &RuntimeParams,
     ) -> Result<()> {
+        let decoder = params.io.raw_decoder;
         let requested = flat_field::requested(params).map(LightFrame::new);
         let reload = self.source_cache.generation != source_generation
             || self.source_cache.source.as_ref().is_none_or(|source| {
-                !source.current(input, wb, lens, &interpretation, decode_scale, max_source_pixels, requested.as_ref())
+                !source.current(input, wb, lens, decoder, &interpretation, decode_scale, max_source_pixels, requested.as_ref())
             });
         if reload {
             self.source_cache.transition(source_generation);
@@ -746,6 +754,7 @@ impl Session {
                     &interpretation,
                     0,
                     max_pixels,
+                    decoder,
                 )?
             } else {
                 spektrafilm_io::load_image_colour_scaled(
@@ -755,6 +764,7 @@ impl Session {
                     lens,
                     &interpretation,
                     decode_scale,
+                    decoder,
                 )?
             };
             let reduced = loaded.full_size != (loaded.image.width, loaded.image.height);
@@ -782,6 +792,7 @@ impl Session {
                 flat,
                 wb,
                 lens,
+                decoder,
                 lens_correction_supported: loaded.lens_correction_supported,
                 as_shot_white_balance: loaded.as_shot_white_balance,
                 interpretation,
@@ -899,6 +910,7 @@ impl Session {
                 .iter()
                 .position(|s| {
                     s.wb == wb.effective()
+                        && s.decoder == params.io.raw_decoder
                         && s.flat.as_ref() == flat.as_ref()
                         && s.reduced == reduced_decode
                 });
@@ -917,6 +929,7 @@ impl Session {
                         lens,
                         &interpretation,
                         limit,
+                        params.io.raw_decoder,
                     )?;
                     let metering =
                         spektrafilm_core::stages::filming::metering_preview(&loaded.image);
@@ -936,6 +949,7 @@ impl Session {
                     }
                     self.source_cache.thumbnail_wb_sources.push(WbSource {
                         wb: wb.effective(),
+                        decoder: params.io.raw_decoder,
                         flat: self.source_cache.source.as_ref()
                             .and_then(|source| source.flat.as_ref())
                             .map(|(light, _)| light.clone()),
@@ -1255,6 +1269,7 @@ impl Session {
                         &params.io.input_interpretation,
                         0,
                         max_source_pixels.unwrap_or(0),
+                        params.io.raw_decoder,
                     )?
                 } else {
                     spektrafilm_io::load_image_colour(
@@ -1263,6 +1278,7 @@ impl Session {
                         params.io.raw_white_balance,
                         params.io.lens_correction,
                         &params.io.input_interpretation,
+                        params.io.raw_decoder,
                     )?
                 };
                 let colour = loaded.colour;
@@ -1454,6 +1470,7 @@ impl Session {
                     spektrafilm_io::LensCorrection::default(),
                     &spektrafilm_io::InputInterpretation::default(),
                     0.25,
+                    spektrafilm_io::RawDecoderPreference::Auto,
                 )?;
                 let estimate = spektrafilm_io::estimate_itcwb_with_method(
                     &loaded.image,
@@ -1477,6 +1494,7 @@ impl Session {
                     spektrafilm_io::LensCorrection::default(),
                     &spektrafilm_io::InputInterpretation::default(),
                     0.25,
+                    spektrafilm_io::RawDecoderPreference::Auto,
                 )?;
                 let (temperature, tint) = spektrafilm_io::estimate_neutral_white_balance(
                     &loaded.image,
@@ -1555,6 +1573,7 @@ impl Session {
                             &input,
                             params.io.raw_white_balance,
                             params.io.lens_correction,
+                            params.io.raw_decoder,
                             &params.io.input_interpretation,
                             1.0,
                             source.max_source_pixels,
@@ -2143,10 +2162,11 @@ fn light_frame_key(light: &Path, params: &RuntimeParams) -> String {
     let changed = LightFrame::new(light).stamp;
     let io = &params.io;
     format!(
-        "{}|{changed:?}|{:?}|{:?}|{}|{}|{}",
+        "{}|{changed:?}|{:?}|{:?}|{:?}|{}|{}|{}",
         light.display(),
         io.raw_white_balance,
         io.lens_correction,
+        io.raw_decoder,
         serde_json::to_string(&io.input_interpretation).unwrap_or_default(),
         io.input_color_space,
         io.input_cctf_decoding,
@@ -3876,6 +3896,7 @@ mod tests {
         session.source_cache.thumbnail_source = Some(((1, 1), image.clone()));
         session.source_cache.thumbnail_wb_sources.push(WbSource {
             wb,
+            decoder: spektrafilm_io::RawDecoderPreference::Auto,
             flat: None,
             colour: source.colour.clone(),
             image: image.clone(),

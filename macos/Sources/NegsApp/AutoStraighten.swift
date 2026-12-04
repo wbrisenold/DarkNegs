@@ -1,25 +1,73 @@
 import AppKit
+import CoreImage
+import Vision
 
-/// Finds the long, near-horizontal or near-vertical direction the photograph
-/// is turned from, and returns the clockwise correction in degrees.
-/// Images are expected to be reduced first.
+/// Finds the rotation the photograph needs to be level, as a clockwise
+/// correction in degrees.
 ///
-/// Each candidate angle projects the near-axis edge energy onto the axis
-/// across lines at that angle. The edges of one line stack into one bin, so a
-/// photograph with straight structure shows a sharp spike there and its angle
-/// is the sharpest one. Counting accumulated edge energy, rather than one vote
-/// per edge direction, keeps stair-stepped and anti-aliased edges voting for
-/// the whole line instead of splitting the vote between their steps.
+/// Vision's horizon detector runs first: it finds a real horizon from the
+/// scene rather than from edge statistics, so soft skies, water and shallow
+/// depth of field no longer stop it. Its `angle` is the horizon's own tilt, so
+/// the correction is its negation (checked against this file's edge vote on a
+/// synthetic 10° tilt: Vision −9.875°, the vote +10.0°).
+///
+/// Where there is no horizon — architecture, interiors, a frame full of
+/// texture — the edge vote below still runs, because those photographs have
+/// straight lines even when they have no horizon.
 enum AutoStraighten {
     /// The correction is offered within this many degrees of level.
     private static let limit = 15.0
+
+    static func angle(in image: CIImage) -> Double? {
+        if let angle = horizonAngle(in: image) { return angle }
+        guard let frame = rasterize(image) else { return nil }
+        return lineAngle(in: frame)
+    }
+
+    // MARK: Vision
+
+    private static func horizonAngle(in image: CIImage) -> Double? {
+        guard image.extent.width >= 64, image.extent.height >= 64 else { return nil }
+        let request = VNDetectHorizonRequest()
+        let handler = VNImageRequestHandler(ciImage: image, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return nil
+        }
+        guard let observation = request.results?.first else { return nil }
+        let degrees = -Double(observation.angle) * 180 / .pi
+        guard degrees.isFinite, abs(degrees) >= 0.1, abs(degrees) <= limit else { return nil }
+        return (degrees * 10).rounded() / 10
+    }
+
+    /// The reduced sRGB frame the edge vote reads. The preview surface is
+    /// extended-range linear, so it is rendered rather than reinterpreted.
+    private static func rasterize(_ image: CIImage) -> CGImage? {
+        let extent = image.extent
+        guard extent.width >= 64, extent.height >= 64 else { return nil }
+        let scale = min(1, 512 / max(extent.width, extent.height))
+        let reduced = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let context = CIContext(options: [.workingColorSpace: space])
+        return context.createCGImage(reduced, from: reduced.extent, format: .RGBA8, colorSpace: space)
+    }
+
+    // MARK: Edge vote
+
     private static let step = 0.25
     /// How much sharper than the middle angle the best one must be, and how
     /// many near-axis edges there must be, to believe in a proposal.
-    private static let confidence = 1.8
-    private static let leastEdges = 200
+    private static let confidence = 1.4
+    private static let leastEdges = 120
 
-    static func angle(in image: CGImage) -> Double? {
+    /// Each candidate angle projects the near-axis edge energy onto the axis
+    /// across lines at that angle. The edges of one line stack into one bin, so a
+    /// photograph with straight structure shows a sharp spike there and its angle
+    /// is the sharpest one. Counting accumulated edge energy, rather than one vote
+    /// per edge direction, keeps stair-stepped and anti-aliased edges voting for
+    /// the whole line instead of splitting the vote between their steps.
+    private static func lineAngle(in image: CGImage) -> Double? {
         let width = image.width, height = image.height
         guard width >= 64, height >= 64 else { return nil }
         let rowBytes = width * 4

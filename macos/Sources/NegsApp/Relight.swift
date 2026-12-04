@@ -56,50 +56,76 @@ enum Relight {
     ///
     /// The normal comes from the depth field's own gradient, so shading follows
     /// the estimated shape of the scene. Depth 1 is nearest the camera.
+    ///
+    /// A depth estimate is smooth: it slopes across hundreds of pixels, so a
+    /// fixed per-level slope leaves almost every normal facing the camera, and
+    /// a light then only shifts the frame's overall brightness instead of
+    /// landing on the surfaces that face it. The field is blurred to drop the
+    /// 8-bit steps, and its gradient is scaled so the steepest tenth of it
+    /// reads as a real 55° slope.
     static func surfaceMap(depthPNGBase64: String) -> Data? {
         guard let png = Data(base64Encoded: depthPNGBase64),
               let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
-        let width = image.width
-        let height = image.height
-        guard width > 2, height > 2 else { return nil }
+        let longSide = max(image.width, image.height)
+        let scale = min(1, Double(maxMapSide) / Double(max(longSide, 1)))
+        let width = max(3, Int((Double(image.width) * scale).rounded()))
+        let height = max(3, Int((Double(image.height) * scale).rounded()))
 
         // The depth estimate arrives as an 8-bit gray PNG; draw it into gray
-        // bytes so the gradient is read at the estimate's own resolution.
-        var depth = [UInt8](repeating: 0, count: width * height)
+        // bytes at the map's own resolution.
+        var gray = [UInt8](repeating: 0, count: width * height)
         guard let context = CGContext(
-            data: &depth, width: width, height: height, bitsPerComponent: 8,
+            data: &gray, width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         ) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        // A depth step of one 8-bit level is a small height change; this scale
-        // keeps slopes near 45° at the strongest edges without flattening the
-        // gentle ones.
-        let slope: Float = 4
-        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        // Core Graphics draws bottom-up; the map reads top-down like the frame.
+        var field = [Float](repeating: 0, count: width * height)
         for y in 0..<height {
-            // Core Graphics draws bottom-up; the map reads top-down like the frame.
             let row = height - 1 - y
             for x in 0..<width {
-                let index = row * width + x
-                let h = Float(depth[index]) / 255
-                let left = Float(depth[row * width + max(x - 1, 0)]) / 255
-                let right = Float(depth[row * width + min(x + 1, width - 1)]) / 255
-                let up = Float(depth[max(row - 1, 0) * width + x]) / 255
-                let down = Float(depth[min(row + 1, height - 1) * width + x]) / 255
-                let dx = (right - left) * 0.5 * slope
-                let dy = (down - up) * 0.5 * slope
-                let length = (dx * dx + dy * dy + 1).squareRoot()
-                let out = index * 4
-                rgba[out] = UInt8(clamping: Int(((-dx / length) * 0.5 + 0.5) * 255))
-                rgba[out + 1] = UInt8(clamping: Int(((-dy / length) * 0.5 + 0.5) * 255))
-                rgba[out + 2] = UInt8(clamping: Int(((1 / length) * 0.5 + 0.5) * 255))
-                rgba[out + 3] = UInt8(clamping: Int((h * 255).rounded()))
+                field[y * width + x] = Float(gray[row * width + x]) / 255
             }
+        }
+        let blurred = boxBlurred(field, width: width, height: height, radius: 2)
+
+        var dx = [Float](repeating: 0, count: width * height)
+        var dy = [Float](repeating: 0, count: width * height)
+        var slopes: [Float] = []
+        slopes.reserveCapacity(width * height / 16 + 1)
+        for y in 0..<height {
+            for x in 0..<width {
+                let index = y * width + x
+                let left = blurred[y * width + max(x - 1, 0)]
+                let right = blurred[y * width + min(x + 1, width - 1)]
+                let up = blurred[max(y - 1, 0) * width + x]
+                let down = blurred[min(y + 1, height - 1) * width + x]
+                dx[index] = (right - left) * 0.5
+                dy[index] = (down - up) * 0.5
+                if x % 4 == 0, y % 4 == 0 {
+                    slopes.append((dx[index] * dx[index] + dy[index] * dy[index]).squareRoot())
+                }
+            }
+        }
+        slopes.sort()
+        let steepest = slopes.isEmpty ? 0 : slopes[min(slopes.count - 1, slopes.count * 9 / 10)]
+        let relief = steepest > 1e-6 ? Float(tan(55 * Double.pi / 180)) / steepest : 0
+
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        for index in 0..<(width * height) {
+            let nx = -dx[index] * relief
+            let ny = -dy[index] * relief
+            let length = (nx * nx + ny * ny + 1).squareRoot()
+            let out = index * 4
+            rgba[out] = UInt8(clamping: Int(((nx / length) * 0.5 + 0.5) * 255))
+            rgba[out + 1] = UInt8(clamping: Int(((ny / length) * 0.5 + 0.5) * 255))
+            rgba[out + 2] = UInt8(clamping: Int(((1 / length) * 0.5 + 0.5) * 255))
+            rgba[out + 3] = UInt8(clamping: Int((blurred[index] * 255).rounded()))
         }
 
         var data = Data()
@@ -107,6 +133,36 @@ enum Relight {
         withUnsafeBytes(of: UInt32(height).littleEndian) { data.append(contentsOf: $0) }
         data.append(contentsOf: rgba)
         return data
+    }
+
+    /// The surface map's long side: enough relief for the shading pass, which
+    /// works at 512 px, without carrying a full-size frame.
+    private static let maxMapSide = 768
+
+    /// A separable box blur, used to drop the 8-bit steps of a depth estimate
+    /// before its gradient is read.
+    private static func boxBlurred(_ values: [Float], width: Int, height: Int, radius: Int) -> [Float] {
+        guard radius > 0, width > 2, height > 2 else { return values }
+        var horizontal = [Float](repeating: 0, count: values.count)
+        var result = [Float](repeating: 0, count: values.count)
+        for y in 0..<height {
+            let row = y * width
+            for x in 0..<width {
+                let lo = max(x - radius, 0), hi = min(x + radius, width - 1)
+                var sum: Float = 0
+                for sample in lo...hi { sum += values[row + sample] }
+                horizontal[row + x] = sum / Float(hi - lo + 1)
+            }
+        }
+        for y in 0..<height {
+            let lo = max(y - radius, 0), hi = min(y + radius, height - 1)
+            for x in 0..<width {
+                var sum: Float = 0
+                for sample in lo...hi { sum += horizontal[sample * width + x] }
+                result[y * width + x] = sum / Float(hi - lo + 1)
+            }
+        }
+        return result
     }
 }
 

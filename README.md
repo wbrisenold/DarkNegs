@@ -2,85 +2,115 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+> **Fair warning: this is a vibe-coded fork.** I built most of DarkNegs by talking to an AI and iterating until the build worked. Nobody has audited it, the upstream Negs team hasn't signed off, and I wouldn't run a business on it. Expect rough corners, and expect much of it to have been tried only on the photographs I happened to have open. Keep backups of your originals and look at an export before you trust it.
+
+## Credits
+
+The film model is not mine. It comes from two open-source projects, and Negs is the app built on them, in the browser and natively on Mac, Windows and Linux.
+
+- **[spektrafilm](https://github.com/andreavolpato/spektrafilm)** by Andrea Volpato: the spectral simulation of film and print. The physics and the stock data come from here.
+- **[spektrafilm-rs](https://github.com/turbasvin/spektrafilm-rs)** by turbasvin: the Rust port of spektrafilm that Negs started from.
+
+The default spectral-upsampling table is by [Johannes Hanatos](https://github.com/hanatos), author of [vkdt](https://github.com/hanatos/vkdt). The optional Arctic 2026 table is by Andrea Volpato, from spektrafilm, the Mallett 2019 table is spektrafilm's tabulation of the spectral primary decomposition by Ian Mallett and Cem Yuksel (2019), and the optional [Athanor 2026](https://github.com/alchemy-color/athanor) table (beta 2) is by Paulo Cunha Martins - Alchemy Color, under CC BY-SA 4.0. The profiles and tables from spektrafilm are under CC BY-SA 4.0 ([license](data/SPEKTRAFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 29 additional film profiles (24 colour, 5 black-and-white) are adapted from [Fotufilm](https://fotufilm.com) by MUAStudio Inc., also under CC BY-SA 4.0 ([license](data/FOTUFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 21 Fujifilm profiles (5 Eterna cine negatives, 5 still negatives, 7 slides and 4 Eterna-CP print films), Fujifilm Reala Ace, 2 Kodak Portra NC and VC negatives, Kodak EXR 100T, Agfa Portrait XPS 160, Agfa Print CP30 and Konica Minolta Professional 160 are prepared for Negs from the manufacturers' datasheets with spektrafilm's profile-creation method by Andrea Volpato (the negatives also with its generic dye spectra; the slides and print films use the manufacturers' own), under CC BY-SA 4.0 ([how](docs/adding-film-stocks.md), [changes](data/CHANGELOG.txt)). Parts of the maths are ported from numpy, scipy, scikit-image and colour-science. RAW files Apple can't read are decoded with [rawler](https://github.com/dnglab/dnglab), and those rawler can't read (such as Nikon HE and HE★) with [LibRaw](https://www.libraw.org) by LibRaw LLC; the Sony, Fujifilm, OM/Olympus and Panasonic lens corrections on Windows and Linux are ported from [darktable](https://www.darktable.org)'s embedded-metadata lens correction; updates are delivered with [Sparkle](https://sparkle-project.org); and the Mac app sets its names and numbers in [Newsreader](https://github.com/productiontype/Newsreader) by Production Type.
+
+A few more projects this fork leans on:
+
+- **[FlashRaw](https://github.com/ybouane/flashraw)** by [ybouane](https://github.com/ybouane) ([project site](https://flashraw.ybouane.com)): the Rust RAW decoder this fork offers as a per-photograph RAW developer, alongside Apple RAW and rawler.
+- **[RapidRAW](https://github.com/CyberTimon/RapidRAW)** by [CyberTimon](https://github.com/CyberTimon): the behavioural reference and tracked upstream for Relight. No RapidRAW code is copied or compiled here; the [pin, mapping and update procedure](docs/agents/rapidraw-relight.md) record what the port follows. [Support RapidRAW on Ko-fi](https://ko-fi.com/cybertimon).
+- **[depth-anything.cpp](https://github.com/localai-org/depth-anything.cpp)**: the `da3-cli` depth runtime bundled in the Mac app, which measures depth for the depth masks and for Relight's surface estimate.
+
+Where a project takes donations, I've linked it. The rest (FlashRaw, rawler, spektrafilm, LibRaw, depth-anything.cpp, darktable) don't ask for money — what they want is bug reports, patches and stars.
+
+The Prep tab, camera brightness matching, the RGB waveform and the Apple RAW 9 → 8 fallback come from [yosoyelchris](https://github.com/yosoyelchris)'s fork of Negs ([details](docs/prep.md)).
+
 ## macOS fork additions
 
-**DarkNegs is a custom Intel macOS fork of Negs.** It keeps Negs' upstream film engine and attribution while adding a project-based Library, editing tools and custom scopes to the native Mac app. The repository retains Negs' shared browser and platform workflows. The screenshots below document visible macOS controls and current behavior; they do not claim that every optional model is installed or every operation succeeds on every photograph.
+DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and the credits stay as they came; what I added is a project-based Library, some editing tools and custom scopes in the Mac app. The browser build and the other platforms behave as upstream left them. The screenshots are real controls on sample photographs from this repository, which shows what a control looks like, not that every optional model is installed or that an edit will do what you hope on your photo.
+
+**What's different from upstream Negs:**
+
+- A selectable RAW developer — Automatic, Apple RAW, FlashRaw or rawler — saved with the edit and switchable per photograph in the Inspector.
+- Settings › Defaults, one tab for what an unedited photograph starts from: film, paper, film format, RAW decoder, spectral upsampling and camera-brightness matching. Changing one follows the open unedited photograph and the grid's thumbnails, not only the next photograph.
+- Horizon-aware Auto straighten: Vision's horizon detector first, with the line-vote fallback for architecture and interiors.
+- Subject-masked Skin Shaper, project Library, AI culling suggestions, editable and depth masks, ME deSatch, custom scopes, and the extra output looks described below.
+- Export hardening: files are written through a temporary file and renamed into place, so a failed or cancelled export cannot truncate an existing photograph; 16-bit TIFF strips are Deflated automatically once an export passes 512 MiB.
+- Relight: point, spot and directional lights shaded from the photograph's estimated surface, with Ambient, Softness, Shine, optional cast shadows and draggable handles on the canvas.
 
 ### Custom scopes and analysis
 
-The macOS inspector includes a vectorscope, skin analysis and a click-to-sample color picker alongside the upstream histogram and RGB waveform. The vectorscope plots a hue-coloured density trace with computed Rec.709 75% targets, 1×/2×/4× gain and a hover Cb/Cr readout, and can isolate skin-range samples. Skin analysis reports hue deviation within Vision face rectangles; its skin-tone overlay is a hue guide, not semantic skin detection. Other custom overlays mark clipping, exposure false color, saturation, the skin-tone hue guide and highlight neutrals. Scope results come from the developed, cropped preview and sample at most 1,048,576 pixels.
+The Mac inspector adds a vectorscope, skin analysis and a click-to-sample colour picker next to the upstream histogram and RGB waveform. The vectorscope draws a hue-coloured density trace with Rec.709 75% targets, 1×/2×/4× gain and a Cb/Cr readout on hover, and can show skin-range samples alone. Skin analysis measures hue deviation inside Vision face rectangles; the skin-tone overlay is a hue guide, not skin detection. The other overlays mark clipping, false colour, saturation, the skin-tone hue guide and neutral highlights. Scopes read the developed, cropped preview and sample at most 1,048,576 pixels.
 
 ![Negs custom vectorscope displayed beside the developed photo in the Intel macOS app](docs/readme/custom-vectorscope.webp)
 
-Each overlay, as it appears on the developed, cropped preview:
+How each overlay looks on the developed, cropped preview:
 
 ![Clipping indicators marking clipped highlights in red and crushed shadows in blue on a portrait](docs/readme/scope-clipping.webp)
 
-**Clipping indicators** paints clipped highlights red and near-black or crushed shadows blue.
+**Clipping indicators** paint clipped highlights red and near-black or crushed shadows blue.
 
 ![False Color exposure map replacing the photograph's tones with an exposure palette](docs/readme/scope-false-color.webp)
 
-**False Color** replaces the photograph with an exposure palette so clipping and banding are visible across the frame.
+**False Color** swaps the photograph for an exposure palette, which makes clipping and banding easy to see across the frame.
 
 ![Saturation overlay mapping colour-space-aware saturation across the photograph](docs/readme/scope-saturation.webp)
 
-**Saturation overlay** maps the preview's colour-space-aware saturation, so muted and oversaturated regions separate clearly.
+**Saturation overlay** maps the preview's colour-space-aware saturation, so muted regions separate from oversaturated ones.
 
 ![Skin tone overlay marking skin-hue pixels relative to the vectorscope skin-tone line](docs/readme/scope-skin-tone.webp)
 
-**Skin tone overlay** marks skin-hue pixels by their position relative to the vectorscope skin-tone line. It is a hue guide, not semantic skin detection.
+**Skin tone overlay** marks skin-hue pixels by where they sit against the vectorscope's skin-tone line. It's a hue guide, not skin detection.
 
 ![Highlight neutrals marking pixels whose RGB channels are within 2% of each other](docs/readme/scope-neutral-highlights.webp)
 
-**Highlight neutrals** marks pixels whose RGB channels are each within 2% of one another and whose mean brightness exceeds 10%, which finds neutral highlights worth judging for colour casts.
+**Highlight neutrals** marks pixels whose RGB channels sit within 2% of each other and whose mean brightness is above 10%: the neutral highlights where a colour cast shows.
 
 The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
 
 ### Project Library
 
-Group photographs into projects, browse and filter a project, inspect photo details, then mark, rate, develop or export selected photos together.
+Group photographs into projects, then browse, filter and inspect them, mark or rate a selection, and develop or export it in one go.
 
 ![Live Library showing albums, nested folders, scoped review filters and the photo inspector](docs/readme/library-projects.webp)
 
 ### AI culling suggestions
 
-Run on-device analysis for focus, faces and aesthetic signals. Review scores and Top Picks in the Library; suggestions help organize a selection and do not automatically decide which photographs to keep. The aesthetic model requires macOS 15 or later.
+On-device analysis scores focus, faces and aesthetics. Scores and Top Picks show up in the Library as suggestions for sorting a shoot; they don't decide for you which photographs to keep. The aesthetic model needs macOS 15 or later.
 
 ![Live sample Library after AI culling, with per-photo scores and Top Picks](docs/readme/ai-culling.webp)
 
 ### Editable masks
 
-Select a subject or background, paint directly on the photograph, refine the selection, and adjust exposure, temperature, tint or saturation through the mask. The screenshot shows the mask controls before a selection is created. On this sample image, Vision returned “could not create a mask”; successful mask output is therefore not shown here.
+Select a subject or background, paint on the photograph to refine the selection, then adjust exposure, temperature, tint or saturation through the mask. The screenshot shows the controls before any selection exists: on this sample Vision returned “could not create a mask”, so a finished mask isn't pictured.
 
 ![Live Masks panel with selection, brush and per-mask adjustment controls; no mask is active](docs/readme/editable-masks.webp)
 
 ### Depth masks
 
-Create a mask from the photograph's estimated depth and adjust the near-to-far range. Depth estimation uses a local model runtime that may need to be installed. The screenshot verifies the near, middle and far choices; it does not show a completed depth inference.
+Build a mask from the photograph's estimated depth and set the near-to-far range. Depth estimation runs through a local model runtime that may need installing first. The screenshot shows the near, middle and far options, not a finished depth pass.
 
 ![Live depth-mask menu with near, middle and far selection options](docs/readme/depth-masks.webp)
 
 ### Masked object removal
 
-Repair a selected area with the optional local LaMa model or GPT Image. LaMa downloads its model when first used. GPT Image sends the selected image area to OpenAI, requires an API key, and incurs separate API charges. Repair controls appear after a valid mask exists. Vision did not create a mask for the sample image used here, so the screenshot shows the mask entry point and no repair result; object removal is not visually verified in this capture.
+Repair a selected area with the optional local LaMa model or with GPT Image. LaMa fetches its model the first time you use it. GPT Image uploads the selected area to OpenAI, needs an API key and bills separately. Repair controls only appear once a mask exists, and Vision found no mask in the sample photo here, so the screenshot shows the entry point with no repair result.
 
 ![Live Masks panel used as the mask entry point required for repair; no repair is shown, and this is the same capture as Editable masks](docs/readme/editable-masks.webp)
 
 ### RAW white balance tools
 
-Sample a neutral area in a RAW photograph or choose a supported camera white-balance preset and fine-tune it. Camera presets are available only when Negs has matching camera data. The custom wheel moves temperature horizontally, from cool to warm, and tint vertically, from magenta to green; **Link tint to temperature** keeps tint following the camera's preview.
+Sample a neutral area in a RAW file, or pick a camera white-balance preset and adjust it. Presets only appear when Negs has data for that camera. On the custom wheel, temperature runs from cool to warm and tint from magenta to green; **Link tint to temperature** leaves tint following the camera's preview.
 
 ![Live Color panel with the RAW neutral-area picker, temperature and tint, and the custom white-balance wheel](docs/readme/raw-white-balance.webp)
 
 ### ME deSatch
 
-ME deSatch controls reduce global or hue-family color density; zero leaves the image unchanged. The master slider applies to every hue family, and each family slider reduces density only in its own hues.
+ME deSatch pulls colour density out globally or by hue family, and zero leaves the image alone. The master slider moves every family; each family slider only touches its own hues.
 
 ![Live Color panel with the global and hue-family ME deSatch controls](docs/readme/me-desatch.webp)
 
 ### Skin Shaper
 
-Shape color and luminance adjustments around a selected skin-tone range, with controls for hue, density, saturation and range.
+Adjust colour and luminance around a chosen skin-tone range, with hue, density, saturation and range controls.
 
 ![Live Color panel showing Skin Shaper controls](docs/readme/skin-shaper.webp)
 
@@ -92,25 +122,25 @@ Choose Blender AgX, Khronos PBR Neutral, or HNCS-style output looks. The HNCS lo
 
 ### Auto straighten
 
-Auto straighten looks for reliable straight-line evidence before changing the angle. On this portrait sample, it reported that no reliable straight lines were found and left the photo unchanged; the screenshot shows that result rather than implying every image can be auto-straightened.
+Auto straighten waits for reliable straight-line evidence before it touches the angle. On this portrait it found none and left the photo as it was, and the screenshot shows that result rather than pretending every photo straightens.
 
 ![Live Auto straighten result on a sample without reliable straight lines](docs/readme/auto-straighten.webp)
 
 ### Film Expand
 
-Adjust the film-stage black and white points with Expand controls before the finished image is exported.
+Expand moves the film-stage black and white points before the image is exported.
 
 ![Live Light panel showing Auto straighten and Film Expand controls](docs/readme/film-expand.webp)
 
 ### Saved edit versions
 
-Save two edit versions for a photograph, compare them with a wipe or three-up view, and return to either version for further edits.
+Keep two versions of an edit, compare them with a wipe or three-up view, and go back to either one to keep working.
 
 ![Live wipe comparing saved Version 1 and Version 2 of the same sample photograph](docs/readme/edit-versions.webp)
 
 ### Crop composition guides
 
-Use thirds, golden-ratio, fifths, diagonal or center guides while cropping. Guides stay on screen and do not appear in the export. For supported borders, the crop ratio can describe the finished image including its border.
+Crop with thirds, golden-ratio, fifths, diagonal or centre guides. The guides stay on screen and never reach the export. With supported borders, the crop ratio can describe the finished image including its border.
 
 ![Live crop screen with rule-of-thirds guide and aspect-ratio choices](docs/readme/crop-guides.webp)
 
@@ -129,7 +159,7 @@ Negs is a **free** photo app for your browser, Mac, Windows and Linux that runs 
 Negs is built on two open-source projects: Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm), the spectral film simulation behind every stock, and turbasvin's [spektrafilm-rs](https://github.com/turbasvin/spektrafilm-rs), the Rust port that runs it on the GPU. Negs improves on both: the GPU engine now matches the 64-bit reference render closely enough that exports run on the GPU by default, several times faster. It also adds Apple's RAW decoder and lab-style borders, and wraps it all in a web app and native apps for macOS, Windows and Linux.
 
 > [!TIP]
-> **Film simulation that keeps up with you.** Every slider updates live. Faster than spektrafilm-rs; dramatically faster than Python spektrafilm.
+> **Film simulation that keeps up with you.** The preview follows a slider while you drag it, and the full-quality frame lands when you let go. Faster than spektrafilm-rs, and much faster than Python spektrafilm.
 
 **[▶ Try it in your browser](https://getnegs.com/try/)** · nothing to install · your photos stay on your device
 
@@ -177,8 +207,8 @@ In your browser, or as a native app on Mac, Windows and Linux. Pick a film, pick
 **Export**
 - PNG, TIFF or JPEG (with a quality slider) that keeps your camera's EXIF, at 8 or 16 bits per channel, in sRGB, Display P3, Adobe RGB or ProPhoto RGB (16-bit only) with an embedded ICC profile
 - Fast export on the GPU or Reference export on the CPU in 64-bit, see [Speed](#speed)
-- Export the current film and paper colours as a 33³ sRGB `.cube` LUT from File → Export LUT… on every platform. No photograph is needed; spatial effects and Post edits are excluded
-- Live preview while you drag a slider, and what you see in the preview is what you export
+- Export the current film and paper colours as a 33³ sRGB `.cube` LUT from File → Export LUT… in the desktop apps, or from the command-line tool. No photograph is needed; spatial effects and Post edits are excluded
+- The preview follows a drag and settles at full resolution when you let go; an export re-renders the same edit at full size
 - The web app speaks English and Chinese (简体中文)
 
 https://github.com/user-attachments/assets/25c00097-e668-48b2-8903-3299668b538e
@@ -368,17 +398,6 @@ Any recent browser, at [getnegs.com/try](https://getnegs.com/try/): nothing to i
 
 **Found a bug or have an idea?**
 [Open an issue](https://github.com/noahhaasis/negs/issues).
-
-## Credits
-
-The film model at the heart of Negs comes from two open-source projects. Negs builds fast apps on top of them: in the browser, and native on Mac, Windows and Linux.
-
-- **[spektrafilm](https://github.com/andreavolpato/spektrafilm)** by Andrea Volpato: the spectral simulation of film and print. The physics and the stock data come from here.
-- **[spektrafilm-rs](https://github.com/turbasvin/spektrafilm-rs)** by turbasvin: the Rust port of spektrafilm that Negs started from.
-
-The default spectral-upsampling table is by [Johannes Hanatos](https://github.com/hanatos), author of [vkdt](https://github.com/hanatos/vkdt). The optional Arctic 2026 table is by Andrea Volpato, from spektrafilm, the Mallett 2019 table is spektrafilm's tabulation of the spectral primary decomposition by Ian Mallett and Cem Yuksel (2019), and the optional [Athanor 2026](https://github.com/alchemy-color/athanor) table (beta 2) is by Paulo Cunha Martins - Alchemy Color, under CC BY-SA 4.0. The profiles and tables from spektrafilm are under CC BY-SA 4.0 ([license](data/SPEKTRAFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 29 additional film profiles (24 colour, 5 black-and-white) are adapted from [Fotufilm](https://fotufilm.com) by MUAStudio Inc., also under CC BY-SA 4.0 ([license](data/FOTUFILM_LICENSE.txt), [changes](data/CHANGELOG.txt)). 21 Fujifilm profiles (5 Eterna cine negatives, 5 still negatives, 7 slides and 4 Eterna-CP print films), Fujifilm Reala Ace, 2 Kodak Portra NC and VC negatives, Kodak EXR 100T, Agfa Portrait XPS 160, Agfa Print CP30 and Konica Minolta Professional 160 are prepared for Negs from the manufacturers' datasheets with spektrafilm's profile-creation method by Andrea Volpato (the negatives also with its generic dye spectra; the slides and print films use the manufacturers' own), under CC BY-SA 4.0 ([how](docs/adding-film-stocks.md), [changes](data/CHANGELOG.txt)). Parts of the maths are ported from numpy, scipy, scikit-image and colour-science. RAW files Apple can't read are decoded with [rawler](https://github.com/dnglab/dnglab), and those rawler can't read (such as Nikon HE and HE★) with [LibRaw](https://www.libraw.org) by LibRaw LLC; the Sony, Fujifilm, OM/Olympus and Panasonic lens corrections on Windows and Linux are ported from [darktable](https://www.darktable.org)'s embedded-metadata lens correction; updates are delivered with [Sparkle](https://sparkle-project.org); and the Mac app sets its names and numbers in [Newsreader](https://github.com/productiontype/Newsreader) by Production Type.
-
-The Prep tab, camera brightness matching, the RGB waveform and the Apple RAW 9 → 8 fallback come from [yosoyelchris](https://github.com/yosoyelchris)'s fork of Negs ([details](docs/prep.md)).
 
 ## License
 

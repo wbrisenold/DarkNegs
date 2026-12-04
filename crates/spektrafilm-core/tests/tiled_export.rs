@@ -240,6 +240,7 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             RawWhiteBalance::default(),
             LensCorrection::default(),
             &spektrafilm_io::InputInterpretation::default(),
+            spektrafilm_io::RawDecoderPreference::Auto,
         )
         .unwrap();
         let mut p = params.clone();
@@ -309,6 +310,7 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             RawWhiteBalance::default(),
             LensCorrection::default(),
             &spektrafilm_io::InputInterpretation::default(),
+            spektrafilm_io::RawDecoderPreference::Auto,
         )
         .unwrap();
         let mut p = params.clone();

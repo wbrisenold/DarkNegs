@@ -126,8 +126,9 @@ mod tests {
 
     #[test]
     fn point_attenuation_follows_the_documented_radius() {
-        // A point light at Depth 0 sits one long-side unit in front of the
-        // surface, so the distance is exactly 1.0.
+        // A point light at Depth 0 sits a quarter of a long side in front of
+        // the surface at the frame's centre, so the distance there is exactly
+        // `FRONT_DEPTH`.
         let map = flat_map(0.5);
         let light = Light {
             kind: LightKind::Point,
@@ -137,8 +138,9 @@ mod tests {
             falloff: 30.0,
             ..Light::default()
         };
+        let distance = crate::gain::FRONT_DEPTH;
         let radius = 0.05 + 1.45 * 0.30;
-        let attenuation = radius * radius / (radius * radius + 1.0);
+        let attenuation = radius * radius / (radius * radius + distance * distance);
         let p = params(vec![light]);
         let expected = 0.5 + 4.0 * attenuation;
         assert!(
@@ -156,7 +158,9 @@ mod tests {
             intensity: 100.0,
             position: [0.5, 0.5],
             aim: [0.5, 0.5],
-            cone: 0.0,
+            // A 25° beam: at the lamp's quarter-frame distance the narrowest
+            // cone (5°) covers only a couple of pixels, too few for 16 cells.
+            cone: 25.0,
             feather: 0.0,
             ..Light::default()
         };
@@ -164,7 +168,7 @@ mod tests {
         let p = params(vec![light.clone()]);
         let centre = one_pixel(&p, &map);
         assert!(centre > 0.5, "the aimed spot must light the centre: {centre}");
-        // A pixel far from the aim is outside the 5° cone.
+        // A pixel far from the aim is outside the beam.
         let gain = Gain::compute(&p, &map, 16);
         let middle = gain.at(0.5, 0.5);
         let edge = gain.at(0.02, 0.5);
@@ -252,6 +256,36 @@ mod tests {
         let mut p = params(vec![facing_light(40.0)]);
         p.lights[0].position = [f32::NAN, 0.5];
         assert!(p.validate().is_err());
+    }
+
+    /// A lamp near the frame's centre has to brighten it: the default light
+    /// must be visible in the frame, not just a uniform dimming.
+    #[test]
+    fn the_default_point_light_lifts_the_frame_centre_above_the_edges() {
+        let map = flat_map(0.5);
+        let light = Light {
+            kind: LightKind::Point,
+            intensity: 40.0,
+            position: [0.5, 0.5],
+            falloff: 30.0,
+            ..Light::default()
+        };
+        let p = Params {
+            enabled: true,
+            lights: vec![light],
+            ..Params::default()
+        };
+        let gain = Gain::compute(&p, &map, 16);
+        let centre = lum(gain.at(0.5, 0.5));
+        let corner = lum(gain.at(0.0, 0.0));
+        assert!(
+            centre > 1.0,
+            "the light must raise the centre above the unlit frame: {centre}"
+        );
+        assert!(
+            centre > corner * 1.5,
+            "the centre must read as lit and the corner as not: {centre} vs {corner}"
+        );
     }
 
     #[test]

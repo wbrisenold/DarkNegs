@@ -110,15 +110,27 @@ impl ExportSource {
         lens: LensCorrection,
         interpretation: &InputInterpretation,
         compact_min_pixels: usize,
+        decoder: spektrafilm_io::RawDecoderPreference,
     ) -> Result<(Self, InputColour, bool)> {
         if spektrafilm_io::is_raw(path) {
             wb.validate()?;
-            if let Some(sensor) = CompactRawSensor::try_open_path(path, wb, lens, compact_min_pixels)? {
+            // The compact sensor is banded rawler; Apple RAW has no streaming
+            // path, so asking for it reads the whole frame instead.
+            let banded = !matches!(
+                decoder,
+                spektrafilm_io::RawDecoderPreference::Apple
+                    | spektrafilm_io::RawDecoderPreference::Apple9
+                    | spektrafilm_io::RawDecoderPreference::Apple8
+                    | spektrafilm_io::RawDecoderPreference::FlashRaw
+            );
+            if banded
+                && let Some(sensor) = CompactRawSensor::try_open_path(path, wb, lens, compact_min_pixels)?
+            {
                 let colour = InputColour::raw(sensor.decoder_name());
                 let lens_supported = sensor.lens_correction_supported();
                 return Ok((Self::CompactRaw(sensor), colour, lens_supported));
             }
-            let loaded = spektrafilm_io::load_image_colour(path, Formats::Any, wb, lens, interpretation)?;
+            let loaded = spektrafilm_io::load_image_colour(path, Formats::Any, wb, lens, interpretation, decoder)?;
             return Ok((Self::Full(loaded.image), loaded.colour, loaded.lens_correction_supported));
         }
 
@@ -126,7 +138,7 @@ impl ExportSource {
         if let Ok(compact) = decode_raster_path_compact(path, interpretation) {
             return Ok((compact.0, compact.1, false));
         }
-        let loaded = spektrafilm_io::load_image_colour(path, Formats::Any, wb, lens, interpretation)?;
+        let loaded = spektrafilm_io::load_image_colour(path, Formats::Any, wb, lens, interpretation, decoder)?;
         Ok((Self::Full(loaded.image), loaded.colour, false))
     }
 
@@ -1012,6 +1024,7 @@ pub fn export_tiled_to_file(
         params.io.lens_correction,
         &params.io.input_interpretation,
         COMPACT_RAW_MIN_PIXELS,
+        params.io.raw_decoder,
     )?;
     let source_kind = source.kind();
     let (full_w, full_h) = source.full_size();

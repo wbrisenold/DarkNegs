@@ -30,6 +30,23 @@ image	sample_photo	anchors	captured_sha	note
 `python3 scripts/check_readme_screenshots.py` validates all of it, and the
 pre-push gate runs it.
 
+## Capture tooling
+
+The owner captures; an agent does not drive the app. For a window-only grab with a
+consistent frame, any of these is suitable:
+
+| Tool | Licence | Note |
+| --- | --- | --- |
+| [Clip](https://github.com/chengffei/clip) | GPL-3.0 | Window-pixel selection, annotation, scroll stitching; macOS 14+ |
+| [Capso](https://github.com/lzhgus/Capso) | MIT | CleanShot-style HUD and window capture; macOS 15+ |
+| [QuickShot](https://github.com/cclank/quickshot) | GPL-3.0 | Hover-to-capture, background/padding framing; macOS 12+ |
+| [Shotate](https://github.com/baney75/shotate) | MIT | Minimal annotator; macOS 13+ |
+
+Without a tool: `screencapture -o -l <window-id> shot.png` captures the window
+with no desktop and no shadow; `sips --resampleWidth 1200` and `cwebp -q 82`
+produce the WebP the README links. Keep every capture at the same width so the
+page reads as one set.
+
 ## Capturing (the user's)
 
 1. Build the canonical app with `rtk scripts/run_cached_debug_app.sh`; the

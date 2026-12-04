@@ -6,6 +6,18 @@ and returns a full-resolution, top-row-first, linear-sRGB `ImageBuf`. It must
 not return a camera JPEG preview. The film engine, preview sizing and export
 writers do not depend on native framework types.
 
+The decoder is a saved part of the edit (`io.raw_decoder`): `auto` (the
+default), `apple`, `flashraw` or `rawler`. Choosing one keeps previews and
+exports on the same developer for that photograph, and the Inspector's
+Auto corrections section exposes the choice for RAW files. `FlashRaw` is the
+portable Rust developer (its own demosaic and camera colour, reconstructed
+highlights, no noise reduction); it is never part of `Auto`. The dependency is
+the upstream repository on `main`, not a vendored copy or a frozen release:
+`cargo update -p flashraw` advances the lockfile's commit, and no demosaic,
+colour or orientation maths is re-implemented in `flashraw_decoder.rs`. `rawler` and
+FlashRaw ignore `decode_scale` and develop the whole sensor, so a FlashRaw
+preview is downsampled after the fact rather than read small.
+
 `RawDecoderPreference::Auto` tries Apple RAW 9, Apple RAW 8, then rawler on
 macOS, and rawler elsewhere. Each Apple attempt creates a fresh filter, checks
 the file's `supportedDecoderVersions` (including the separate DNG identifiers),
@@ -23,13 +35,19 @@ registered in this routing module without altering film processing.
 The existing `load_image_with_wb`, `load_raw`, `load_raw_with_wb`, and
 `load_raw_unoriented` APIs use Auto. The native helper, cross-platform GUI, CLI
 and f64 exporter therefore share the same policy and white-balance processing.
-There is no external conversion subprocess. Interactive previews are the
-exception to the shared policy: a reduced frame (`decode_scale < 1`) is
-developed by rawler on every platform, because Apple's filter initialization
-and full sensor read stay expensive even when `scaleFactor` asks for a small
-frame (`crates/spektrafilm-io/src/lib.rs:208-216`). A macOS preview and a macOS
-export therefore differ in demosaic and highlight handling; that split, and the
-rest of the ingest path before the engine, is reviewed in
+There is no external conversion subprocess, and previews and exports share this
+policy: an interactive frame (`decode_scale < 1`) is read by the same decoder as
+the export, so the frame being judged is the frame being exported. Apple honours
+the scale with `CIRAWFilter.scaleFactor`; rawler ignores it and decodes the whole
+sensor, which now happens only for files Apple refuses, and those export through
+rawler as well. The previous preview-only rawler path rested on an unmeasured
+claim that Apple's reduced read stays expensive. Measured on three `web/sample`
+DNGs (Intel `x86_64-apple-darwin`, release, warm, median of three): Apple's 38 %
+read takes 110 / 109 / 108 ms against 143 / 91 / 109 ms for the rawler full read
+it replaced, and 203 / 201 / 196 ms for a full Apple export. A preview and an
+export therefore no longer differ in demosaic, highlight handling or camera
+matrix; [`preview_export_decoder.rs`](../crates/spektrafilm-io/tests/preview_export_decoder.rs)
+fails if they ever disagree again. The rest of the ingest path is reviewed in
 [`raw-ingest-review.md`](raw-ingest-review.md).
 
 ## Apple development and quality contract

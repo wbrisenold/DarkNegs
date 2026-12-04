@@ -1350,6 +1350,7 @@ struct AdjustmentInspector: View {
             title: "Auto corrections",
             edited: (model.isRaw && InspectorEdits.whiteBalancePaths.contains(where: model.isModified))
                 || (model.isRaw && model.lensCorrectionSupported && model.isModified(EditorModel.lensCorrectionPath))
+                || (model.isRaw && model.isModified(EditorModel.rawDecoderPath))
         ) {
             WordButton(title: model.autoStraightenBusy ? "Finding lines…" : "Auto straighten",
                        help: "Find likely straight image structure, then open an editable crop proposal.",
@@ -1364,6 +1365,19 @@ struct AdjustmentInspector: View {
                             changed: model.isModified(EditorModel.lensCorrectionPath),
                             help: "Corrects distortion and vignetting with the data the camera recorded for its lens.")
                 }
+                ChoiceRow(
+                    title: "RAW decoder",
+                    items: [
+                        .option("Automatic", tag: "auto"),
+                        .option("Apple RAW", tag: "apple"),
+                        .option("FlashRaw", tag: "flashraw"),
+                        .option("rawler", tag: "rawler"),
+                    ],
+                    selection: model.value(EditorModel.rawDecoderPath).string,
+                    changed: model.isModified(EditorModel.rawDecoderPath),
+                    help: "Which RAW developer reads the photograph. Automatic uses Apple RAW where it reads the file and falls back to rawler; FlashRaw and rawler are portable developers with their own demosaic and colour. Previews and exports use the same one, and the choice is saved with the edit."
+                ) { model.set(EditorModel.rawDecoderPath, .string($0)) }
+                    .resettable(model, EditorModel.rawDecoderPath)
             }
         }
     }

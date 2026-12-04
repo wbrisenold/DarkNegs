@@ -5,9 +5,10 @@ the best available — decoder, demosaic, white balance, colour conversion — o
 quality being lost before the film model ever runs?
 
 Short answer: **the colour and metadata handling is better than most RAW
-software; the demosaic is two generations behind, and on macOS the preview and
-the export do not use the same decoder.** Both are fixable inside
-`spektrafilm-io` without touching the engine.
+software; the Bayer demosaic was two generations behind and is now DCB, ported
+from LibRaw; and on macOS the preview and the export still do not use the same
+decoder.** The remaining fix is inside `spektrafilm-io` and does not touch the
+engine.
 
 The engine receives **linear light, sRGB primaries, D65, unclamped** (negative
 and >1 values survive), documented in [`colour-management.md`](colour-management.md).
@@ -18,10 +19,10 @@ Every finding below is about how that image is produced.
 | Stage | What runs | Where |
 | --- | --- | --- |
 | Decoder choice | macOS `Auto`: Apple RAW 9 → Apple RAW 8 → rawler, per file. Other platforms: rawler, with LibRaw unpacking the files rawler cannot parse | `crates/spektrafilm-io/src/raw/mod.rs:224-280`, `crates/spektrafilm-io/src/lib.rs:505-520` |
-| Preview decode | `decode_scale < 1` forces **rawler** on every platform, including macOS | `crates/spektrafilm-io/src/lib.rs:208-216` |
+| Preview decode | The same decoder as the export; Apple reads at `decode_scale` through `scaleFactor`, rawler reads the whole sensor and ignores the scale (only for files Apple refuses) | `crates/spektrafilm-io/src/lib.rs:199-240` |
 | Apple settings | Native size, draft off, baseline exposure 0, boost/boost-shadow 0, extended dynamic range 0, highlight recovery **on** where supported, neutral chromaticity D65 unless "as shot", extended linear sRGB working space | `crates/spektrafilm-io/src/raw/apple_raw.m:134-217` |
 | rawler develop | `Rescale → Demosaic → FujiRotate → CropActiveArea → WhiteBalance → CropDefault`, with rawler's `Calibrate` and `SRgb` steps removed and replaced below | `crates/spektrafilm-io/src/lib.rs:598-650` |
-| Bayer demosaic | **PPG** (Patterned Pixel Grouping, a dcraw algorithm) | `vendor/rawler/src/imgop/develop.rs:233` |
+| Bayer demosaic | **DCB**, ported from LibRaw (`user_qual` 4); PPG stays selectable as `BayerDemosaic::Ppg` | `vendor/rawler/src/imgop/sensor/bayer/dcb.rs` |
 | X-Trans demosaic | **Markesteijn, one pass** by default; bilinear for speed | `vendor/rawler/src/imgop/develop.rs:128-133`, `:250-251` |
 | Camera → working space | Pseudo-inverse of `xyz2cam · sRGB→XYZ(D65)`, Bradford-adapted from whichever illuminant the file carries (D65, A, B, C, D50, D55, D75, daylight, flash — first match) | `crates/spektrafilm-io/src/lib.rs:741-810` |
 | Highlight handling | No reconstruction; above 85 % of the white level each pixel is blended toward the neutral of the same luminance, fully at the white level | `crates/spektrafilm-io/src/lib.rs:729-810` |
@@ -55,12 +56,22 @@ Every finding below is about how that image is produced.
 
 ## Findings, by impact
 
-### F1. The Bayer demosaic is PPG, and PPG is no longer the default anywhere serious
+### F1. The Bayer demosaic was PPG, and PPG is no longer the default anywhere serious
 
-`vendor/rawler/src/imgop/develop.rs:233` uses `PPGDemosaic::new()` for every
-Bayer sensor. rawler 0.8.0 (the current release) exposes only bilinear, PPG and
+`vendor/rawler/src/imgop/develop.rs` used `PPGDemosaic::new()` for every Bayer
+sensor. rawler 0.8.0 (the current release) exposes only bilinear, PPG and
 superpixel for Bayer — there is no RCD, AMaZE, DCB, LMMSE or VNG in the crate
 ([rawler API index](https://docs.rs/rawler/latest/rawler/all.html)).
+
+**Fixed:** DCB is ported in `vendor/rawler/src/imgop/sensor/bayer/dcb.rs`
+(LibRaw's `dcb_demosaic.cpp`, kept under its BSD-3 notice) and is
+`BayerDemosaic::default()`, so previews and exports on every platform demosaic
+with it; PPG remains selectable as `BayerDemosaic::Ppg` for comparisons. The
+port keeps LibRaw's stage order and arithmetic instead of reimplementing the
+algorithm: direction decision from local contrast, direction-map correction,
+chroma interpolation, then the enhancement pass. Measured engine-only on a
+4.4 MP Bayer DNG (`web/sample/DSC_6426.dng`, Intel, `intel-debug`): the develop
+step is 81 ms with DCB against 39 ms with PPG.
 
 That matters because the rest of the field moved on:
 
@@ -80,26 +91,36 @@ That matters because the rest of the field moved on:
   rawler's CPU path only for unusual sensors
   ([RapidRAW RAW processing](https://www.getrapidraw.com/docs/technical/raw-processing)).
 
-Where it bites: **all previews on every platform**, **every export on Windows,
-Linux, the CLI and the web build**, and macOS exports only when Apple cannot read
-the file. A macOS full-resolution export goes through Apple, so the person
-exporting on this workstation sees Apple's demosaic while the same file exported
-from the CLI shows PPG's maze and zipper artefacts at the same settings.
+Where it used to bite: **all previews on every platform**, **every export on
+Windows, Linux, the CLI and the web build**, and macOS exports only when Apple
+cannot read the file. A macOS full-resolution export goes through Apple, so the
+person exporting on this workstation saw Apple's demosaic while the same file
+exported from the CLI showed PPG's maze and zipper artefacts at the same
+settings. The port closes the rawler half of that; F2 closed the
+Apple/rawler split.
 
-### F2. On macOS the preview is not the export
+### F2. On macOS the preview was not the export
 
-Previews (`decode_scale < 1`) force rawler; full-resolution exports use Apple
-RAW (`lib.rs:208-216`). So the image used to judge a look has PPG's detail and
-none of Apple's highlight recovery, while the export has both from a different
-pipeline. (Noise reduction and sharpening are disabled on the Apple path, so
-they are not part of the difference.) The colour maths differs too:
-Apple applies its own camera matrix and highlight recovery, Negs applies its own
-pseudo-inverse matrix and desaturation.
+Previews (`decode_scale < 1`) forced rawler; full-resolution exports use Apple
+RAW. So the image used to judge a look had PPG's detail and none of Apple's
+highlight recovery, while the export had both from a different pipeline. (Noise
+reduction and sharpening are disabled on the Apple path, so they were not part
+of the difference.) The colour maths differed too: Apple applies its own camera
+matrix and highlight recovery, Negs its own pseudo-inverse matrix and
+desaturation.
 
-The file `docs/apple-raw-decoder.md` used to state "There is no preview-only
-Apple path", which was true before this split; it now states the exception and
-links this review. That stale sentence was the navigation hole that hid this
-from review: the policy document and the code disagreed.
+**Fixed:** previews now use the same decoder as the export — `Auto`, i.e. Apple
+RAW 9/8 where it reads the file and rawler where it declines, which is also the
+export path for that file. The unmeasured premise (Apple's reduced read is too
+slow for previews) was wrong: on three `web/sample` DNGs (Intel
+`x86_64-apple-darwin`, release, warm, median of three) Apple's 38 % read is
+110 / 109 / 108 ms against 143 / 91 / 109 ms for the rawler full read, and its
+full export is 203 / 201 / 196 ms. `crates/spektrafilm-io/tests/preview_export_decoder.rs`
+fails if a preview and an export ever choose different decoders again.
+
+`docs/apple-raw-decoder.md` carried a stale "no preview-only Apple path"
+sentence before this split; it now documents the shared policy and the
+measurement.
 
 ### F3. X-Trans gets one Markesteijn pass, not three
 
@@ -144,8 +165,8 @@ demosaic cost instead of reading a reduced frame.
 
 | # | Change | Why | Status |
 | --- | --- | --- | --- |
-| R1 | A modern Bayer demosaic for settled renders, PPG kept for previews: **DCB or AHD ported from LibRaw** (LGPL-2.1/CDDL, already vendored) or **RCD written from its published description**. RawTherapee's AMaZE/RCD code is GPL-3.0 and cannot be copied into LGPL rawler | Closes F1 for every platform but macOS, and for macOS files Apple rejects | Open: [#70](https://github.com/wbrisenold/DarkNegs/issues/70) |
-| R2 | One decode path for preview and export on macOS, decided by measurement rather than the current comment | F2: judging a look on a different pipeline than the one that exports | Open: [#71](https://github.com/wbrisenold/DarkNegs/issues/71) |
+| R1 | A modern Bayer demosaic: **DCB (BSD-3 in LibRaw, so the cleanest to port) or AHD (LGPL-2.1/CDDL)**, both already vendored and both licensable into LGPL-2.1 rawler | Closes F1 for every platform but macOS, and for macOS files Apple rejects | **Done**: `DcbDemosaic` in `vendor/rawler/src/imgop/sensor/bayer/dcb.rs`, default `BayerDemosaic` for previews and exports; PPG kept as `BayerDemosaic::Ppg` |
+| R2 | One decode path for preview and export on macOS, decided by measurement rather than the current comment | F2: judging a look on a different pipeline than the one that exports | **Done**: previews use `Auto` at `decode_scale`; measured Apple 38 % read 108–110 ms vs rawler full 91–143 ms (Intel, release, warm); regression test `preview_export_decoder.rs` |
 | R3 | Markesteijn **3-pass** for X-Trans renders, 1-pass for previews | F3 | **Done**: `XTransDemosaic::Markesteijn3`, chosen by `decode_scale` in `lib.rs`; full-resolution loads get three passes |
 | R4 | One highlight policy across the Apple, rawler and LibRaw paths | F4: one look, one behaviour across platforms | Open: [#72](https://github.com/wbrisenold/DarkNegs/issues/72) |
 | R5 | Write down the colour decision: matrix-to-sRGB, no DCP, on purpose | F5: prevents a future "fix" from importing a look table the film model should own | **Done**: "RAW: the camera matrix, not a camera profile" in [`colour-management.md`](colour-management.md) |
@@ -153,13 +174,15 @@ demosaic cost instead of reading a reduced frame.
 
 ## What was not measured
 
-No image comparison was run for this review. The PPG-vs-RCD claim rests on the
-published positions of darktable, RawTherapee and RapidRAW and on the vendored
-source, not on a measurement of Negs output; the preview/export divergence is
-read from the routing code, not measured on a real file. If R1 is picked up, the
-gate should be a paired render (same file, same settings, PPG vs RCD) with a
-detail/chroma-artefact metric on a test chart and on a real high-frequency
-photograph, not a visual impression.
+No image comparison was run for this review. The PPG-behind-the-field claim
+rests on the published positions of darktable, RawTherapee and RapidRAW and on
+the vendored source, not on a measurement of Negs output; the preview/export
+divergence is read from the routing code, not measured on a real file. DCB has
+unit tests for a smooth gradient, a flat field and its difference from PPG, and
+a develop-time probe (`crates/spektrafilm-io/tests/dcb_demosaic.rs`), but no
+paired detail/chroma-artefact metric: a same-file PPG-vs-DCB render on a test
+chart and a high-frequency photograph is still the way to prove the quality
+claim.
 
 ## Sources
 

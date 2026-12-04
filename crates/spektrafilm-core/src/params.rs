@@ -827,6 +827,13 @@ pub struct IoParams {
     /// it keep their geometry, so their crops stay where they were.
     #[serde(default)]
     pub lens_correction: spektrafilm_io::LensCorrection,
+    /// Which RAW developer reads the photograph: `auto` (Apple RAW where it
+    /// reads the file on macOS, rawler everywhere else and as the fallback),
+    /// `rawler`, or `apple`. It is part of the edit so a saved photograph opens
+    /// with the decoder it was judged with, and previews and exports use the
+    /// same one. Non-RAW inputs ignore it.
+    #[serde(default)]
+    pub raw_decoder: spektrafilm_io::RawDecoderPreference,
     /// How the loaders read a non-RAW file's values (see
     /// `spektrafilm_io::colour`). Params JSON without it, but with either
     /// field below, is read as manual: see [`infer_input_interpretation`].
@@ -896,6 +903,7 @@ impl Default for IoParams {
         Self {
             raw_white_balance: spektrafilm_io::RawWhiteBalance::default(),
             lens_correction: spektrafilm_io::LensCorrection::default(),
+            raw_decoder: spektrafilm_io::RawDecoderPreference::default(),
             input_interpretation: spektrafilm_io::InputInterpretation::default(),
             input_color_space: "ProPhoto RGB".into(),
             input_cctf_decoding: false,
@@ -1439,6 +1447,20 @@ mod input_interpretation_tests {
     }
 
     #[test]
+    fn raw_decoder_defaults_to_auto_and_reads_a_name() {
+        let io: IoParams = serde_json::from_str("{}").unwrap();
+        assert_eq!(io.raw_decoder, spektrafilm_io::RawDecoderPreference::Auto);
+        let io: IoParams = serde_json::from_str(r#"{"raw_decoder": "rawler"}"#).unwrap();
+        assert_eq!(io.raw_decoder, spektrafilm_io::RawDecoderPreference::Rawler);
+        let io: IoParams = serde_json::from_str(r#"{"raw_decoder": "apple"}"#).unwrap();
+        assert_eq!(io.raw_decoder, spektrafilm_io::RawDecoderPreference::Apple);
+        assert_eq!(
+            serde_json::to_value(IoParams::default()).unwrap()["raw_decoder"],
+            serde_json::json!("auto")
+        );
+    }
+
+    #[test]
     fn loaded_colour_sets_the_pipeline_input() {
         let mut io = IoParams::default();
         io.apply_input_colour(&spektrafilm_io::InputColour::raw("rawler"));
@@ -1458,6 +1480,7 @@ mod input_interpretation_tests {
             Default::default(),
             Default::default(),
             &spektrafilm_io::InputInterpretation::manual(),
+            spektrafilm_io::RawDecoderPreference::Auto,
         )
         .unwrap();
         let mut io = IoParams {

@@ -14,8 +14,11 @@
 use std::fs::File;
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use image::ImageEncoder;
 use rawler::formats::tiff::{DirectoryWriter, Rational, TiffWriter, Value};
 use rawler::tags::{ExifTag, TiffCommonTag};
@@ -49,6 +52,13 @@ pub struct SaveOptions {
     /// profile gets a linear tone curve.
     #[serde(skip)]
     pub linear: bool,
+    /// Compress TIFF strips with Deflate (TIFF compression tag 8). Off by
+    /// default, so ordinary exports stay byte-for-byte what they were; a strip
+    /// set over 512 MiB is compressed whatever this says, because an
+    /// uncompressed 16-bit export at that size can fill the disk before it
+    /// finishes. Every reader this app uses decodes it, including the
+    /// exported-file round trip in the tests.
+    pub tiff_deflate: bool,
 }
 impl Default for SaveOptions {
     fn default() -> Self {
@@ -58,6 +68,7 @@ impl Default for SaveOptions {
             bit_depth: None,
             color_space: "sRGB".into(),
             linear: false,
+            tiff_deflate: false,
         }
     }
 }
@@ -82,7 +93,7 @@ pub fn save_image_with_options(
         None
     };
     match format {
-        Format::Tiff => save_tiff(img, path, metadata, depth, icc),
+        Format::Tiff => save_tiff(img, path, metadata, depth, icc, options.tiff_deflate),
         Format::Png => save_png(img, path, metadata, depth, icc),
         Format::Jpeg(quality) => save_jpeg(img, path, metadata, quality, icc),
     }
@@ -108,13 +119,11 @@ pub fn save_rgb8_with_options(
     let icc = crate::icc::profile(space, options.linear);
     let metadata = if options.copy_metadata { metadata } else { None };
     match format {
-        Format::Tiff => {
-            let mut file = create(path)?;
-            let tiff = TiffWriter::new(&mut file).map_err(tiff_err)?;
-            write_tiff_image(tiff, rgb, width, height, metadata, icc)
-                .and_then(|()| Ok(file.flush()?))
+        Format::Tiff => write_atomically(path, |file| {
+            let tiff = TiffWriter::new(file).map_err(tiff_err)?;
+            write_tiff_image(tiff, rgb, width, height, metadata, icc, options.tiff_deflate)
                 .with_context(|| format!("saving TIFF: {}", path.display()))
-        }
+        }),
         Format::Png => write_png_bytes(rgb, width, height, image::ExtendedColorType::Rgb8, path, metadata, icc),
         Format::Jpeg(quality) => write_jpeg_bytes(rgb, width, height, path, metadata, quality, icc),
     }
@@ -139,13 +148,11 @@ pub fn save_rgb16_with_options(
     let icc = crate::icc::profile(space, options.linear);
     let metadata = if options.copy_metadata { metadata } else { None };
     match format {
-        Format::Tiff => {
-            let mut file = create(path)?;
-            let tiff = TiffWriter::new(&mut file).map_err(tiff_err)?;
-            write_tiff_image(tiff, rgb, width, height, metadata, icc)
-                .and_then(|()| Ok(file.flush()?))
+        Format::Tiff => write_atomically(path, |file| {
+            let tiff = TiffWriter::new(file).map_err(tiff_err)?;
+            write_tiff_image(tiff, rgb, width, height, metadata, icc, options.tiff_deflate)
                 .with_context(|| format!("saving TIFF: {}", path.display()))
-        }
+        }),
         Format::Png => {
             let bytes: Vec<u8> = rgb.iter().flat_map(|v| v.to_ne_bytes()).collect();
             write_png_bytes(&bytes, width, height, image::ExtendedColorType::Rgb16, path, metadata, icc)
@@ -244,10 +251,48 @@ fn quantize_u16(img: &ImageBuf) -> Vec<u16> {
         .collect()
 }
 
-fn create(path: &Path) -> Result<BufWriter<File>> {
-    Ok(BufWriter::new(
-        File::create(path).with_context(|| format!("creating {}", path.display()))?,
-    ))
+/// Writes `path` through a temporary file in the same directory and renames
+/// it into place, so a failed or killed export never truncates the file it was
+/// replacing. The temporary name starts with a dot and carries the process and
+/// a serial, so concurrent exports, or a crash, leave no clobbered target and
+/// no visible leftover.
+fn write_atomically<F>(path: &Path, write: F) -> Result<()>
+where
+    F: FnOnce(&mut BufWriter<File>) -> Result<()>,
+{
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow!("{} is not a file path", path.display()))?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(format!(
+        ".{}-{}.part",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp = dir.join(temp_name);
+    let written = (|| -> Result<()> {
+        let mut file = BufWriter::new(
+            File::create(&temp).with_context(|| format!("creating {}", temp.display()))?,
+        );
+        write(&mut file)?;
+        file.flush()
+            .with_context(|| format!("writing {}", path.display()))?;
+        Ok(())
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    std::fs::rename(&temp, path).map_err(|error| {
+        let _ = std::fs::remove_file(&temp);
+        anyhow!("replacing {}: {error}", path.display())
+    })
 }
 
 /// EXIF block for PNG/JPEG. Written even without source metadata, so
@@ -268,17 +313,16 @@ fn write_png_bytes(
     metadata: Option<&ImageMetadata>,
     icc: Vec<u8>,
 ) -> Result<()> {
-    let mut file = create(path)?;
-    let mut enc = image::codecs::png::PngEncoder::new(&mut file);
-    enc.set_exif_metadata(exif_blob_dims(width, height, metadata)?)
-        .map_err(|e| anyhow!("PNG EXIF: {e}"))?;
-    enc.set_icc_profile(icc)
-        .map_err(|e| anyhow!("PNG ICC profile: {e}"))?;
-    enc.write_image(data, width, height, color)
-        .with_context(|| format!("saving PNG: {}", path.display()))?;
-    file.flush()
-        .with_context(|| format!("saving PNG: {}", path.display()))?;
-    Ok(())
+    write_atomically(path, |file| {
+        let mut enc = image::codecs::png::PngEncoder::new(&mut *file);
+        enc.set_exif_metadata(exif_blob_dims(width, height, metadata)?)
+            .map_err(|e| anyhow!("PNG EXIF: {e}"))?;
+        enc.set_icc_profile(icc)
+            .map_err(|e| anyhow!("PNG ICC profile: {e}"))?;
+        enc.write_image(data, width, height, color)
+            .with_context(|| format!("saving PNG: {}", path.display()))?;
+        Ok(())
+    })
 }
 
 fn write_jpeg_bytes(
@@ -290,17 +334,16 @@ fn write_jpeg_bytes(
     quality: u8,
     icc: Vec<u8>,
 ) -> Result<()> {
-    let mut file = create(path)?;
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, quality);
-    enc.set_exif_metadata(exif_blob_dims(width, height, metadata)?)
-        .map_err(|e| anyhow!("JPEG EXIF: {e}"))?;
-    enc.set_icc_profile(icc)
-        .map_err(|e| anyhow!("JPEG ICC profile: {e}"))?;
-    enc.write_image(data, width, height, image::ExtendedColorType::Rgb8)
-        .with_context(|| format!("saving JPEG: {}", path.display()))?;
-    file.flush()
-        .with_context(|| format!("saving JPEG: {}", path.display()))?;
-    Ok(())
+    write_atomically(path, |file| {
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut *file, quality);
+        enc.set_exif_metadata(exif_blob_dims(width, height, metadata)?)
+            .map_err(|e| anyhow!("JPEG EXIF: {e}"))?;
+        enc.set_icc_profile(icc)
+            .map_err(|e| anyhow!("JPEG ICC profile: {e}"))?;
+        enc.write_image(data, width, height, image::ExtendedColorType::Rgb8)
+            .with_context(|| format!("saving JPEG: {}", path.display()))?;
+        Ok(())
+    })
 }
 
 fn save_png(
@@ -342,32 +385,19 @@ fn save_tiff(
     metadata: Option<&ImageMetadata>,
     depth: u8,
     icc: Vec<u8>,
+    deflate: bool,
 ) -> Result<()> {
-    let mut file = create(path)?;
-    let tiff = TiffWriter::new(&mut file).map_err(tiff_err)?;
-    let written = if depth == 16 {
-        write_tiff_image(
-            tiff,
-            &quantize_u16(img),
-            img.width,
-            img.height,
-            metadata,
-            icc,
-        )
-    } else {
-        write_tiff_image(
-            tiff,
-            &quantize_u8(img),
-            img.width,
-            img.height,
-            metadata,
-            icc,
-        )
-    };
-    written
-        .and_then(|()| Ok(file.flush()?))
-        .with_context(|| format!("saving TIFF: {}", path.display()))?;
-    Ok(())
+    let data16 = (depth == 16).then(|| quantize_u16(img));
+    let data8 = (depth != 16).then(|| quantize_u8(img));
+    write_atomically(path, |file| {
+        let tiff = TiffWriter::new(file).map_err(tiff_err)?;
+        let written = match (&data16, &data8) {
+            (Some(data), _) => write_tiff_image(tiff, data, img.width, img.height, metadata, icc, deflate),
+            (_, Some(data)) => write_tiff_image(tiff, data, img.width, img.height, metadata, icc, deflate),
+            _ => unreachable!("one of the two depths is always quantized"),
+        };
+        written.with_context(|| format!("saving TIFF: {}", path.display()))
+    })
 }
 
 /// A TIFF sample, in native byte order: TiffWriter writes the header in it.
@@ -395,29 +425,47 @@ fn write_tiff_image<W: Write + Seek, S: Sample>(
     height: u32,
     metadata: Option<&ImageMetadata>,
     icc: Vec<u8>,
+    deflate: bool,
 ) -> Result<()> {
     let row_len = width as usize * 3;
     if row_len == 0 || height == 0 {
         bail!("empty image ({width}x{height})");
     }
+    // A strip set this large is compressed whatever the caller asked for: the
+    // uncompressed file can reach the 4 GiB classic-TIFF offset limit, and
+    // filling the disk mid-export is worse than a few seconds of Deflate.
+    let deflate = deflate || row_len * height as usize * S::BYTES > 512 * 1024 * 1024;
     // ~256 KiB strips: small enough for streaming readers, few enough
-    // offsets for big images.
+    // offsets for big images. Deflated strips use the same uncompressed
+    // budget, so compression never makes a strip huge in memory.
     let rows_per_strip = (256 * 1024 / (row_len * S::BYTES)).clamp(1, height as usize);
     let mut offsets = Vec::new();
     let mut counts = Vec::new();
     let mut bytes = Vec::with_capacity(rows_per_strip * row_len * S::BYTES);
+    let mut payload: Vec<u8> = Vec::new();
     for strip in data.chunks(rows_per_strip * row_len) {
         bytes.clear();
         strip.iter().for_each(|v| v.push(&mut bytes));
-        offsets.push(tiff.write_data(&bytes).map_err(tiff_err)?);
-        counts.push(u32::try_from(bytes.len())?);
+        if deflate {
+            payload.clear();
+            let mut encoder = ZlibEncoder::new(&mut payload, Compression::fast());
+            encoder
+                .write_all(&bytes)
+                .context("compressing a TIFF strip")?;
+            encoder.finish().context("compressing a TIFF strip")?;
+            offsets.push(tiff.write_data(&payload).map_err(tiff_err)?);
+            counts.push(u32::try_from(payload.len())?);
+        } else {
+            offsets.push(tiff.write_data(&bytes).map_err(tiff_err)?);
+            counts.push(u32::try_from(bytes.len())?);
+        }
     }
 
     let mut root = DirectoryWriter::new();
     root.add_tag(TiffCommonTag::ImageWidth, width);
     root.add_tag(TiffCommonTag::ImageLength, height);
     root.add_tag(TiffCommonTag::BitsPerSample, [8 * S::BYTES as u16; 3]);
-    root.add_tag(TiffCommonTag::Compression, 1u16);
+    root.add_tag(TiffCommonTag::Compression, if deflate { 8u16 } else { 1u16 });
     root.add_tag(TiffCommonTag::PhotometricInt, 2u16);
     root.add_tag(TiffCommonTag::StripOffsets, &offsets);
     root.add_tag(TiffCommonTag::SamplesPerPixel, 3u16);
@@ -682,6 +730,29 @@ mod tests {
                 .count()
                 > 1
         );
+    }
+
+    /// Large exports are Deflated (tag 8), and the file keeps its EXIF and ICC
+    /// and reads back sample-for-sample. The default stays uncompressed so
+    /// ordinary exports keep their bytes.
+    #[test]
+    fn deflated_tiff_keeps_metadata_and_reads_back() {
+        let dir = Scratch::new("tiff-deflate");
+        let out = dir.path("deflated.tif");
+        let img = test_image();
+        let options = SaveOptions {
+            tiff_deflate: true,
+            ..SaveOptions::default()
+        };
+        save_image_with_options(&img, &out, Some(&sample_metadata()), &options).unwrap();
+        let ifd0 = exif_ifd0(&out);
+        let compression = ifd0
+            .get_entry(TiffCommonTag::Compression)
+            .expect("Compression tag");
+        assert_eq!(compression.value.force_u32(0), 8, "Deflate tag");
+        assert_eq!(read_metadata(&out), Some(expected_after_export()));
+        let back = image::open(&out).unwrap();
+        assert_eq!(back.to_rgb16().into_raw(), quantize_u16(&img));
     }
 
     #[test]

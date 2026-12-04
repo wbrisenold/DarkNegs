@@ -128,6 +128,7 @@ fn run_tiled(
         LensCorrection::default(),
         &InputInterpretation::default(),
         COMPACT_RAW_MIN_PIXELS,
+        RawDecoderPreference::Rawler,
     )
     .unwrap();
     let t_dec = t0.elapsed();

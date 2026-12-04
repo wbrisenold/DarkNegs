@@ -8,6 +8,13 @@ use crate::params::{Light, LightKind, Params};
 /// samples it bilinearly, which keeps dragging a light interactive.
 pub const WORK_LONG_SIDE: usize = 512;
 
+/// How far in front of the surface plane a point or spot light sits at
+/// Depth 0, in long sides of the frame; Depth 100 puts it the same distance
+/// behind. A whole long side made the distance (and so the attenuation)
+/// almost constant across the frame, which turned every light into a small
+/// overall brightness change rather than a lamp with a falloff.
+pub(crate) const FRONT_DEPTH: f32 = 0.25;
+
 /// Steps a shadow ray takes toward its light.
 const SHADOW_STEPS: usize = 24;
 /// How far along the frame a shadow ray searches, in frame widths.
@@ -148,7 +155,7 @@ fn light_at(light: &Light, u: f32, v: f32, aspect: f32) -> Shade {
         LightKind::Point | LightKind::Spot => {
             let surface = planar(u, v, aspect);
             let source = planar(light.position[0], light.position[1], aspect);
-            let z = 1.0 - 2.0 * (light.depth / 100.0);
+            let z = FRONT_DEPTH * (1.0 - 2.0 * (light.depth / 100.0));
             let delta = [source[0] - surface[0], source[1] - surface[1], z];
             let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
             let toward = if distance > 1e-6 {

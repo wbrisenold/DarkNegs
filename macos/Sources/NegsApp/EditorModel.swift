@@ -493,7 +493,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var autoPlaceNewImages = UserDefaults.standard.object(forKey: "autoPlaceNewImages") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(autoPlaceNewImages, forKey: "autoPlaceNewImages")
-            refreshUneditedLook()
+            followNewPhotoDefaults()
         }
     }
 
@@ -507,9 +507,39 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         didSet {
             guard Self.spectralUpsamplingMethods.contains(newPhotoSpectralMethod) else { return }
             UserDefaults.standard.set(newPhotoSpectralMethod, forKey: Self.newPhotoSpectralMethodKey)
-            defaults["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
-            followNewPhotoSpectralMethod()
-            refreshUneditedLook()
+            writeNewPhotoDefaults()
+            followNewPhotoDefaults()
+        }
+    }
+
+    static let newPhotoFilmFormatKey = "newPhotoFilmFormatMM"
+    /// Settings › Defaults: the film frame's long edge (`camera.film_format_mm`)
+    /// that a new photograph starts with. Existing edits keep their own.
+    var newPhotoFilmFormat: Double = {
+        let saved = UserDefaults.standard.double(forKey: newPhotoFilmFormatKey)
+        return (4 ... 120).contains(saved) ? saved : 35
+    }() {
+        didSet {
+            guard (4 ... 120).contains(newPhotoFilmFormat) else { return }
+            UserDefaults.standard.set(newPhotoFilmFormat, forKey: Self.newPhotoFilmFormatKey)
+            writeNewPhotoDefaults()
+            followNewPhotoDefaults()
+        }
+    }
+
+    static let defaultRawDecoderKey = "defaultRawDecoder"
+    static let rawDecoders = ["auto", "apple", "flashraw", "rawler"]
+    /// Settings › New photographs: the RAW developer a new photograph starts
+    /// with. Existing edits keep the decoder saved with them.
+    var defaultRawDecoder: String = {
+        let saved = UserDefaults.standard.string(forKey: defaultRawDecoderKey)
+        return saved.flatMap { rawDecoders.contains($0) ? $0 : nil } ?? "auto"
+    }() {
+        didSet {
+            guard Self.rawDecoders.contains(defaultRawDecoder) else { return }
+            UserDefaults.standard.set(defaultRawDecoder, forKey: Self.defaultRawDecoderKey)
+            writeNewPhotoDefaults()
+            followNewPhotoDefaults()
         }
     }
 
@@ -1268,10 +1298,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         stocks = catalog["profiles"].array.map(Stock.init)
         colorFilters = catalog["color_filters"].array.map(ColorFilter.init)
         defaults = catalog["defaults"]
-        defaults["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
-        // The engine leaves lens correction off for params from before it, so
-        // their crops keep their place; the app corrects every new edit.
-        defaults[Self.lensCorrectionPath] = .bool(true)
+        writeNewPhotoDefaults()
+        // A photograph's parameters start from the catalog's defaults with
+        // Settings › Defaults applied, which `reset` also returns to.
+        var opening = EditState()
+        opening.params = defaults
+        applyNewPhotoDefaults(to: &opening)
+        defaults = opening.params
         // Keep anything already applied to the photograph, such as its rotation.
         let rotation = state.params["io.rotate_cw"], flip = state.params["io.flip"]
         var next = state
@@ -2299,11 +2332,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         autoStraightenMessage = nil
         autoStraightenTask = Task { [weak self] in
             let angle = await Task.detached(priority: .userInitiated) { () -> Double? in
-                let input = CIImage(ioSurface: surface)
-                let scale = min(1, 512 / max(input.extent.width, input.extent.height))
-                let reduced = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                guard let frame = CIContext().createCGImage(reduced, from: reduced.extent) else { return nil }
-                return AutoStraighten.angle(in: frame)
+                AutoStraighten.angle(in: CIImage(ioSurface: surface))
             }.value
             guard let self, autoStraightenRequest == request else { return }
             autoStraightenTask = nil
@@ -2778,49 +2807,68 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         chosenNewPhotoFilm = film; chosenNewPhotoPaper = paper
         UserDefaults.standard.set(film, forKey: Self.newPhotoFilmKey)
         UserDefaults.standard.set(paper, forKey: Self.newPhotoPaperKey)
-        if before != (newPhotoFilm, newPhotoPaper) {
-            followNewPhotoStocks()
+        if before == (newPhotoFilm, newPhotoPaper) {
+            refreshUneditedLook()
+        } else {
+            followNewPhotoDefaults()
         }
-        refreshUneditedLook()
     }
 
-    /// The open photograph takes a new default film and paper while it has no
-    /// edits of its own, so it shows what its thumbnail does. Not an edit: no
-    /// undo step, and nothing is written beside it. Edited since it opened,
-    /// it keeps its film and paper, but what it would be without edits takes
-    /// the new ones: undoing every edit then leaves it edited, its film kept
-    /// in its sidecar, rather than unedited showing another film.
-    private func followNewPhotoStocks() {
-        guard source != nil, !closing, var context = photoSidecar, context.photo == source,
+    /// Writes Settings › Defaults into the catalog defaults that a new
+    /// photograph, `reset`, and an unedited thumbnail start from. The one
+    /// place these values enter the engine's parameters; the tab's controls
+    /// only set the properties.
+    private func writeNewPhotoDefaults() {
+        defaults["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
+        defaults[Self.rawDecoderPath] = .string(defaultRawDecoder)
+        defaults["camera.film_format_mm"] = .number(newPhotoFilmFormat)
+        // The engine leaves lens correction off for params from before it, so
+        // their crops keep their place; the app corrects every new edit.
+        defaults[Self.lensCorrectionPath] = .bool(true)
+    }
+
+    /// Settings › Defaults applied to a photograph's opening state: film,
+    /// paper, film format, RAW decoder, spectral upsampling, input colour and
+    /// lens correction. `newPhotoState` and the catalog defaults both use it,
+    /// so the tab and a new photograph cannot drift apart.
+    private func applyNewPhotoDefaults(to state: inout EditState) {
+        state.film = newPhotoFilm
+        state.paper = newPhotoPaper
+        state.params["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
+        state.params[Self.rawDecoderPath] = .string(defaultRawDecoder)
+        state.params["camera.film_format_mm"] = .number(newPhotoFilmFormat)
+        state.params[Self.lensCorrectionPath] = .bool(true)
+        let interpretation = defaults["io.input_interpretation"]
+        if interpretation != .null {
+            state.params["io.input_interpretation"] = interpretation
+        }
+        state.params["io.scan_film"] = .bool(films.first { $0.id == state.film }?.positive ?? false)
+    }
+
+    /// Settings › Defaults changed: the grid's unedited thumbnails and the open
+    /// photograph follow, while it has no edits of its own, so the tab takes
+    /// over at once instead of at the next photograph. Not an edit: no undo
+    /// step, and nothing is written beside it. An edited photograph keeps its
+    /// own values, but what it would be without edits takes the new ones, so
+    /// undoing every edit doesn't bring the old defaults back.
+    private func followNewPhotoDefaults() {
+        refreshUneditedLook()
+        guard source != nil, !closing, !cropping, !interacting,
+              var context = photoSidecar, context.photo == source,
               !context.editedAtOpen, context.blocked == nil else { return }
         guard Self.userEdits(state) == context.opened else {
-            context.opened = withNewPhotoStocks(context.opened)
+            var plain = context.opened
+            applyNewPhotoDefaults(to: &plain)
+            context.opened = Self.userEdits(plain)
             photoSidecar = context
             return
         }
-        guard !cropping, !interacting else { return }
-        let next = withNewPhotoStocks(state)
-        guard next != state else { return }
-        replaceState(next)
-        context.opened = Self.userEdits(state)
-        photoSidecar = context
-    }
-
-    private func withNewPhotoStocks(_ state: EditState) -> EditState {
         var next = state
-        next.film = newPhotoFilm
-        next.paper = newPhotoPaper
-        next.params["io.scan_film"] = .bool(films.first(where: { $0.id == next.film })?.positive ?? false)
-        return next
-    }
-
-    /// An unedited open photograph follows the default used when opening
-    /// the next photograph, just like its chosen film and paper do.
-    private func followNewPhotoSpectralMethod() {
-        guard source != nil, !closing, !cropping, !interacting, var context = photoSidecar, context.photo == source,
-              !context.editedAtOpen, context.blocked == nil, Self.userEdits(state) == context.opened else { return }
-        var next = state
-        next.params["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
+        applyNewPhotoDefaults(to: &next)
+        // Match to camera brightness is a default too; a solved exposure isn't.
+        if autoPlaceNewImages != (next.brightnessMatch != nil) {
+            next.brightnessMatch = autoPlaceNewImages ? BrightnessMatch() : nil
+        }
         guard next != state else { return }
         replaceState(next)
         context.opened = Self.userEdits(state)
@@ -2836,21 +2884,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         var next = previous
         let retainedPaths = [ImageSize.targetPath, "io.output_color_space", "io.output_cctf_encoding"]
         let retained = retainedPaths.map { ($0, previous.params[$0]) }
-        next.film = newPhotoFilm; next.paper = newPhotoPaper
         next.params = defaults
-        next.params["settings.rgb_to_raw_method"] = .string(newPhotoSpectralMethod)
+        applyNewPhotoDefaults(to: &next)
         for (path, value) in retained where value != .null {
             next.params[path] = value
         }
-        next.params["io.scan_film"] = .bool(films.first(where: { $0.id == next.film })?.positive ?? false)
         next.border = BorderSettings()
         next.params["io.rotate_cw"] = .number(0)
         next.params["io.flip"] = .bool(false)
-        let interpretation = defaults["io.input_interpretation"]
-        if interpretation != .null {
-            next.params["io.input_interpretation"] = interpretation
-        }
-        next.params[Self.lensCorrectionPath] = defaults[Self.lensCorrectionPath]
         next.crop = CropSettings()
         next.brightnessMatch = autoPlaceNewImages ? BrightnessMatch() : nil
         next.roll = nil
@@ -5290,6 +5331,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     static let lensCorrectionPath = "io.lens_correction.enabled"
+    /// Which RAW developer reads the file (params `io.raw_decoder`).
+    static let rawDecoderPath = "io.raw_decoder"
     /// The original is framed like the developed image only with the same lens correction.
     @ObservationIgnored private var originalLensCorrection = false
     /// The decoded original is the camera JPEG.
@@ -5820,6 +5863,11 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                     showingCachedPreview = false
                     renderAtExportSize = false
                 }
+                // A settled frame knows the photograph and its surface, so this
+                // is where Relight's map is estimated for a saved edit that
+                // arrived switched on, or after a photograph change. Guarded
+                // per photograph, so it runs at most once.
+                if isCurrent(frame), relightEnabled { prepareRelightMap() }
                 let seconds = result["elapsed_ms"].double / 1000
                 let time = "developed in \(seconds.formatted(.number.precision(.fractionLength(seconds < 10 ? 2 : 1)))) s"
                 // The photograph as exported, and whether the shown texture has fewer
@@ -6318,7 +6366,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // The light is what the tool does: a saved edit that arrives switched on
         // with an empty scene gets its first one here rather than doing nothing.
         if relightEnabled, relightLights.isEmpty { addRelightLight() }
-        guard let surface = image, !relightMapBusy, relightMapFor != source?.path else { return }
+        // A request that arrives before the photograph is loaded (the section
+        // appears, or the switch is thrown, while the preview decodes) has no
+        // surface yet: return quietly and let the next settled frame ask again.
+        // Bailing without a later retry is how Relight stayed dark with no
+        // error: the map was never estimated and nothing looked for it again.
+        guard let source, let surface = image, !relightMapBusy else { return }
+        if relightMapFor == source.path, relightMapURL != nil { return }
+        let photo = source.path
         relightMapBusy = true
         relightStatus = "Estimating the surface from depth…"
         let preset = depthMaskPreset
@@ -6330,7 +6385,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 guard let map = Relight.surfaceMap(depthPNGBase64: result.depthMapPNGBase64) else {
                     throw Relight.MapError.depthUnreadable
                 }
-                await self?.finishRelightMap(map)
+                await self?.finishRelightMap(map, for: photo)
             } catch {
                 guard !Task.isCancelled else { return }
                 await self?.failRelightMap(error)
@@ -6338,8 +6393,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
     }
 
-    private func finishRelightMap(_ map: Data) {
-        guard let engine else { return }
+    private func finishRelightMap(_ map: Data, for photo: String) {
+        guard let engine else {
+            // Not a dead end: the estimate stays usable, so a retry can store
+            // it once an engine exists instead of leaving the tool silently on.
+            relightMapBusy = false
+            relightStatus = "The surface could not be stored: the image engine is not running."
+            return
+        }
         let url = engine.directory.appendingPathComponent("relight-map.bin")
         do {
             try map.write(to: url, options: .atomic)
@@ -6348,10 +6409,17 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             return
         }
         relightMapURL = url
-        relightMapFor = source?.path
+        relightMapFor = photo
         relightMapBusy = false
         relightStatus = ""
-        scheduleRender()
+        // The photograph changed while the estimate ran: the map belongs to
+        // the one it was estimated from, and the new one estimates its own.
+        guard source?.path == photo else { return }
+        // The estimate takes seconds, so the frame that settled while it ran
+        // is still marked current and `render` would skip the map and leave
+        // the photograph unlit. This is an edit like any other: invalidate the
+        // settled frame and the preview cache, then develop with the map.
+        changed()
     }
 
     private func failRelightMap(_ error: Error) {

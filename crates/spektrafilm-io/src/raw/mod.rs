@@ -21,7 +21,13 @@ mod apple;
 #[cfg(all(target_os = "macos", feature = "apple-raw"))]
 pub use apple::AppleRawDecoder;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg(not(target_arch = "wasm32"))]
+mod flashraw_decoder;
+#[cfg(not(target_arch = "wasm32"))]
+pub use flashraw_decoder::FlashRawDecoder;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RawDecoderPreference {
     #[default]
     Auto,
@@ -29,6 +35,9 @@ pub enum RawDecoderPreference {
     /// Force one Apple generation for compatibility diagnostics.
     Apple9,
     Apple8,
+    /// The portable FlashRaw developer (native builds): its own demosaic and
+    /// colour, selectable as a comparison and never part of `Auto`.
+    FlashRaw,
     Rawler,
     /// LibRaw unpacks the sensor even where rawler could, with rawler's
     /// metadata where it reads it: for comparisons.
@@ -46,9 +55,10 @@ impl FromStr for RawDecoderPreference {
             "apple" => Ok(Self::Apple),
             "apple9" => Ok(Self::Apple9),
             "apple8" => Ok(Self::Apple8),
+            "flashraw" => Ok(Self::FlashRaw),
             "rawler" => Ok(Self::Rawler),
             _ => bail!(
-                "Unknown RAW decoder {value:?}; choose auto, apple, apple9, apple8, or rawler"
+                "Unknown RAW decoder {value:?}; choose auto, apple, apple9, apple8, flashraw, or rawler"
             ),
         }
     }
@@ -226,6 +236,7 @@ fn decode_with_fallback(
 /// Unsupported versions and incompatible renders permit fallback; I/O and
 /// resource failures remain errors. Apple stays within those two Apple versions;
 /// Apple9/Apple8 force one generation for diagnostics. Elsewhere Auto uses rawler.
+/// FlashRaw and rawler are explicit choices, never part of Auto.
 pub fn decode_raw(
     path: &Path,
     options: RawDecodeOptions,
@@ -238,6 +249,16 @@ pub fn decode_raw(
         return RawlerDecoder
             .decode(path, options)
             .map(|raw| DecodedRaw::new(raw, &RawlerDecoder));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if preference == RawDecoderPreference::FlashRaw {
+        return FlashRawDecoder
+            .decode(path, options)
+            .map(|raw| DecodedRaw::new(raw, &FlashRawDecoder));
+    }
+    #[cfg(target_arch = "wasm32")]
+    if preference == RawDecoderPreference::FlashRaw {
+        bail!("FlashRaw decoding requires a native build");
     }
     #[cfg(all(target_os = "macos", feature = "apple-raw"))]
     if preference == RawDecoderPreference::Auto {

@@ -485,6 +485,11 @@ pub fn read_relight_map(bytes: &[u8]) -> Result<negs_relight::Map, String> {
 /// Runs before Prep and the film model, in linear light, on the frame the
 /// caller is about to prepare: exposure, tone, colour and print adjustments
 /// then react to the added light as they react to the scene's own.
+///
+/// The surface map is a per-render artefact, not part of an edit: a command
+/// that develops without one (a film-strip or stock `thumbnail`) renders
+/// unlit instead of failing. A command that does shade — `render`, `process`
+/// — checks for the map itself and reports the missing map to its caller.
 pub fn apply_relight(
     image: &mut ImageBuf,
     params: &crate::params::RuntimeParams,
@@ -493,10 +498,9 @@ pub fn apply_relight(
     if relight.is_identity() {
         return Ok(());
     }
-    let map = params
-        .relight_map
-        .as_deref()
-        .ok_or_else(|| "Relight needs a surface map".to_owned())?;
+    let Some(map) = params.relight_map.as_deref() else {
+        return Ok(());
+    };
     relight.validate()?;
     let (w, h) = (image.width as usize, image.height as usize);
     if w == 0 || h == 0 || image.data.len() != w * h * 3 {
@@ -513,7 +517,8 @@ pub fn apply_relight(
             let y = (index / w) as f32 + 0.5;
             let g = gain.at(x * inv_w, y * inv_h);
             for channel in 0..3 {
-                px[channel] *= g[channel];
+                // The gain is computed in f32; the pixel may be f64.
+                px[channel] *= from_f32(g[channel]);
             }
             if px.iter().all(|v| v.is_finite()) {
                 Ok(())

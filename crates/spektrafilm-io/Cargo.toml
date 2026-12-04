@@ -23,8 +23,14 @@ serde.workspace = true
 serde_json.workspace = true
 rawler = "0.8"
 ab_glyph = "0.2.32"
+# Deflate for large TIFF strips (tag 8). Pure Rust; the same backend the PNG
+# encoder already uses in this build.
+flate2 = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Tracks the upstream repository, not a frozen release: `cargo update -p flashraw`
+# moves the lockfile to the newest commit on `main`.
+flashraw = { git = "https://github.com/ybouane/flashraw", branch = "main" }
 negs-libraw = { workspace = true, optional = true }
 
 [build-dependencies]

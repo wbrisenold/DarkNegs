@@ -467,6 +467,7 @@ fn cmd_process(
         params.io.raw_white_balance,
         params.io.lens_correction,
         &params.io.input_interpretation,
+        params.io.raw_decoder,
     )?;
     eprintln!("Input colour: {}", loaded.colour.summary);
     if let Some(warning) = &loaded.colour.warning {

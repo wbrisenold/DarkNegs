@@ -28,7 +28,7 @@ use crate::{
 use super::{
   Dim2, Rect, convert_from_f32_scaled_u16,
   raw::{map_3ch_to_rgb, map_4ch_to_rgb},
-  sensor::bayer::{bilinear::Bilinear4Channel, ppg::PPGDemosaic},
+  sensor::bayer::{bilinear::Bilinear4Channel, dcb::DcbDemosaic, ppg::PPGDemosaic},
   xyz::Illuminant,
 };
 
@@ -139,10 +139,23 @@ pub enum XTransDemosaic {
   Bilinear,
 }
 
+/// How [`RawDevelop`] demosaics a Bayer sensor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BayerDemosaic {
+  /// Directional Color Block (LibRaw's `user_qual` 4), ported from LibRaw:
+  /// slower than PPG, better on fine detail, edges and stars. The default.
+  #[default]
+  Dcb,
+  /// Patterned Pixel Grouping, the previous default: faster, and the
+  /// algorithm darktable and RawTherapee moved away from.
+  Ppg,
+}
+
 #[derive(Clone)]
 pub struct RawDevelop {
   pub steps: Vec<ProcessingStep>,
   pub xtrans: XTransDemosaic,
+  pub bayer: BayerDemosaic,
 }
 
 impl Default for RawDevelop {
@@ -159,6 +172,7 @@ impl Default for RawDevelop {
         ProcessingStep::SRgb,
       ],
       xtrans: XTransDemosaic::default(),
+      bayer: BayerDemosaic::default(),
     }
   }
 }
@@ -168,6 +182,7 @@ impl RawDevelop {
     Self {
       steps: Vec::from(steps),
       xtrans: XTransDemosaic::default(),
+      bayer: BayerDemosaic::default(),
     }
   }
 
@@ -234,8 +249,10 @@ impl RawDevelop {
               pixels.rect()
             };
             if config.cfa.is_rgb() && config.sensor == SensorType::Bayer {
-              let ppg = PPGDemosaic::new();
-              let mut rgb = ppg.demosaic(&pixels, &config.cfa, &config.colors, roi);
+              let mut rgb = match self.bayer {
+                BayerDemosaic::Dcb => DcbDemosaic::new().demosaic(&pixels, &config.cfa, &config.colors, roi),
+                BayerDemosaic::Ppg => PPGDemosaic::new().demosaic(&pixels, &config.cfa, &config.colors, roi),
+              };
 
               // Fuji Rotate
               if self.steps.contains(&ProcessingStep::FujiRotate)

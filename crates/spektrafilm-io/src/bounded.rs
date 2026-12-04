@@ -8,7 +8,7 @@ use rawler::{
     imgop::{
         Dim2, Point, Rect,
         develop::Intermediate,
-        sensor::{Demosaic, SensorType, bayer::ppg::PPGDemosaic, xtrans::markesteijn::XTransMarkesteijnDemosaic},
+        sensor::{Demosaic, SensorType, bayer::dcb::DcbDemosaic, xtrans::markesteijn::XTransMarkesteijnDemosaic},
     },
     pixarray::{Color2D, PixF32},
     rawimage::{CFAConfig, RawImageData, RawPhotometricInterpretation},
@@ -448,7 +448,9 @@ fn demosaic_cfa(sensor: &PixF32, config: &CFAConfig, scale_start: usize, roi: Re
     if is_xtrans {
         XTransMarkesteijnDemosaic::new_pass_1().demosaic(sensor, &cfa, &config.colors, roi)
     } else {
-        PPGDemosaic::new().demosaic(sensor, &cfa, &config.colors, roi)
+        // Same DCB as the unbounded path: the band already carries a HALO
+        // (16 rows) of demosaic context, more than DCB's six-row border.
+        DcbDemosaic::new().demosaic(sensor, &cfa, &config.colors, roi)
     }
 }
 

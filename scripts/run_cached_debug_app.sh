@@ -74,6 +74,15 @@ mkdir -p "$(dirname "$canonical_app")" "$repo_root/target/macos-app"
 echo "Building local $source_branch source $source_revision for Intel (dirty=$source_tree_dirty)..."
 cargo build --locked --profile intel-debug -p spektrafilm-native --target "$rust_target" --target-dir "$repo_root/target/macos-app"
 [[ -x "$native_helper" ]] || { echo "Rust build did not produce $native_helper" >&2; exit 2; }
+# Exporters are part of the app: Export runs them from the bundle, so a copy
+# left over from an older package rejects params this tree already writes
+# (a new output look, for one). Build both, as the package script does.
+exporter_dir="$repo_root/target/macos-app/$rust_target/intel-debug"
+cargo build --locked --profile intel-debug -p spektrafilm-cli --bin spektrafilm --target "$rust_target" --target-dir "$repo_root/target/macos-app"
+cargo build --locked --profile intel-debug -p spektrafilm-cli --bin spektrafilm-f64 --features precision-f64 --target "$rust_target" --target-dir "$repo_root/target/macos-app"
+for exporter in spektrafilm spektrafilm-f64; do
+    [[ -x "$exporter_dir/$exporter" ]] || { echo "Rust build did not produce $exporter_dir/$exporter" >&2; exit 2; }
+done
 helper_architectures="$(lipo -archs "$native_helper")"
 [[ " $helper_architectures " == *" $arch "* ]] || {
     echo "Native helper has unexpected architectures: $helper_architectures" >&2
@@ -104,6 +113,8 @@ trap cleanup EXIT
 ditto "$canonical_app" "$staged_app"
 cp "$build_bin" "$staged_app/Contents/MacOS/NegsApp"
 cp "$native_helper" "$staged_app/Contents/MacOS/spektrafilm-native"
+cp "$exporter_dir/spektrafilm" "$staged_app/Contents/MacOS/spektrafilm"
+cp "$exporter_dir/spektrafilm-f64" "$staged_app/Contents/MacOS/spektrafilm-f64"
 # The app's data is part of the build, not a one-off seed: a stale snapshot
 # silently drops resources the code now expects (a newer sidecar defaults
 # table, for one), which reads as every photograph opening unedited.

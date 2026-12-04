@@ -1,12 +1,19 @@
 {
-  "version": 2,
   "skills": {
+    "avoid-ai-writing": {
+      "commit": "76f901c5eb8be037b7c2701c81bd210c5bd33945",
+      "computedHash": "8a17c59a8788bfd8b95d754963a286b028afb051b3f371376d2c2c553cf2b2ea",
+      "skillPath": "SKILL.md",
+      "source": "conorbronsdon/avoid-ai-writing",
+      "sourceType": "github"
+    },
     "caveman": {
-      "source": "Radzievskyi/caveman-codex",
       "commit": "c8d2c891ef70d0a1bb97756aa473cbf0d0431db1",
-      "sourceType": "github",
+      "computedHash": "33adf9e9552bd9344c613ebf19f15c3e324f02c0b59d503fc8aaf17789133d2e",
       "skillPath": "caveman/SKILL.md",
-      "computedHash": "33adf9e9552bd9344c613ebf19f15c3e324f02c0b59d503fc8aaf17789133d2e"
+      "source": "Radzievskyi/caveman-codex",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

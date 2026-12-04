@@ -255,6 +255,7 @@ fn the_same_colours_in_any_tagged_space_load_alike() {
                     Default::default(),
                     Default::default(),
                     &InputInterpretation::default(),
+                    crate::RawDecoderPreference::Auto,
                 )
                 .unwrap();
                 assert_eq!(
@@ -736,6 +737,7 @@ fn loader_reads_png_profiles_and_refuses_cmyk_jpeg() {
         Default::default(),
         Default::default(),
         &InputInterpretation::default(),
+        crate::RawDecoderPreference::Auto,
     )
     .unwrap();
     assert_eq!(
@@ -751,6 +753,7 @@ fn loader_reads_png_profiles_and_refuses_cmyk_jpeg() {
         Default::default(),
         Default::default(),
         &InputInterpretation::default(),
+        crate::RawDecoderPreference::Auto,
     )
     .err()
     .expect("CMYK refused");

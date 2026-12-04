@@ -1,6 +1,6 @@
 //! Relight shades the linear scene before Prep and the film stages: off it
 //! must leave every bit of the frame alone, on it must brighten what the light
-//! reaches, and it must refuse to run without the surface it shades.
+//! reaches, and a develop without the surface map renders unlit.
 
 use negs_relight::{Light, LightKind, Map, Params};
 use spektrafilm_core::{params::RuntimeParams, prep::apply_relight};
@@ -49,14 +49,15 @@ fn relight_off_leaves_the_scene_untouched() {
 }
 
 #[test]
-fn relight_needs_its_surface() {
+fn relight_without_its_surface_renders_unlit() {
+    // The map is per render, not part of the edit: a command that develops
+    // without one (a film-strip thumbnail) must not fail.
     let mut params = RuntimeParams::default();
     lit(&mut params);
     let mut image = scene(16, 12);
     let before = image.data.clone();
-    let error = apply_relight(&mut image, &params).unwrap_err();
-    assert!(error.contains("surface map"), "{error}");
-    assert_eq!(image.data, before, "a failed Relight leaves the scene alone");
+    apply_relight(&mut image, &params).unwrap();
+    assert_eq!(image.data, before, "without a map the scene is unlit");
 }
 
 #[test]

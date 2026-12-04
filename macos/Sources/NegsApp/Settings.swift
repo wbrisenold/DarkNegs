@@ -2,16 +2,18 @@ import AppKit
 import SwiftUI
 
 // Settings in the T2 · Label look, as "B · Index" in design/proposals/r19-settings.html:
-// the title band over the inspector's tabs, here Photographs, Speed and Upkeep,
-// each a short page of the inspector's rows. The window fits its page's height.
+// the title band over the inspector's tabs (Photographs, Defaults, Speed,
+// Upkeep, Look), each a short page of the inspector's rows. The window opens
+// fitted to its page and can be resized; a tall page scrolls.
 
 /// Settings' pages, in the order of their tabs.
 enum SettingsTab: String, CaseIterable {
-    case photographs = "Photographs", speed = "Speed", upkeep = "Upkeep", look = "Look"
+    case photographs = "Photographs", defaults = "Defaults", speed = "Speed", upkeep = "Upkeep", look = "Look"
 
     var symbol: String {
         switch self {
         case .photographs: "photo"
+        case .defaults: "slider.horizontal.3"
         case .speed: "speedometer"
         case .upkeep: "wrench.and.screwdriver"
         case .look: "paintpalette"
@@ -31,8 +33,9 @@ enum SettingsTab: String, CaseIterable {
         host.sizingOptions = []
         host.safeAreaRegions = []
         host.identifier = InkKeyLoop.inspectorIdentifier
-        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 480),
-                                    styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
+        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 520),
+                                    styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        window.contentMinSize = NSSize(width: Self.width, height: 320)
         window.title = "Settings"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -69,10 +72,15 @@ enum SettingsTab: String, CaseIterable {
     }
 
     /// Sizes the window to the page under the band, keeping its top edge
-    /// where it is, as the system's Settings windows do between panes.
+    /// where it is, as the system's Settings windows do between panes. Pages
+    /// taller than the screen open at the screen's height and scroll; the
+    /// window is resizable, and a live resize never fights the measurement.
     private func fit(contentHeight: CGFloat) {
-        guard let window else { return }
-        let content = NSSize(width: Self.width, height: ceil(contentHeight) + Theme.Size.titleBar)
+        guard let window, !window.inLiveResize else { return }
+        let available = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        let height = min(ceil(contentHeight), max(available - 48, 320)) + Theme.Size.titleBar
+        let width = window.frame.width
+        let content = NSSize(width: width, height: height)
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
         guard abs(frame.height - window.frame.height) > 0.5 else { return }
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
@@ -137,24 +145,58 @@ struct SettingsView: View {
             .overlay(alignment: .bottom) { InkRule() }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Settings tabs")
-            switch tab {
-            case .photographs: photographs
-            case .speed: speed
-            case .upkeep: upkeep
-            case .look: look
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch tab {
+                    case .photographs: photographs
+                    case .defaults: newPhotoDefaults
+                    case .speed: speed
+                    case .upkeep: upkeep
+                    case .look: look
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, Theme.Size.gutter)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { resize($0) }
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: SettingsWindowController.width, alignment: .top)
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self, of: \.size.height) { resize($0) }
+        .frame(minWidth: SettingsWindowController.width, maxWidth: .infinity, alignment: .top)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.panel)
         .environment(\.colorScheme, Theme.colorScheme)
     }
 
-    // MARK: Photographs: what a new photograph starts with, and what it lies on
+    // MARK: Photographs: how films are listed, kept and remembered
 
     @ViewBuilder private var photographs: some View {
+        InkSection(title: "Films") {
+            ChoiceRow(title: "Fotufilm films", items: FotufilmFilms.allCases.map { .option($0.title, tag: $0.rawValue) },
+                      selection: model.fotufilmFilms.rawValue) { model.fotufilmFilms = FotufilmFilms(rawValue: $0) ?? .all }
+            HintText(
+                "Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it."
+            )
+        }
+        InkSection(title: "Changing film") {
+            TickRow(title: "Keep paper when changing film", isOn: Binding(
+                get: { model.previews.keepPaper }, set: { model.setKeepPaper($0) }
+            ))
+            HintText("Leave the paper as it is when you choose another film, instead of switching to the paper made for that film.")
+        }
+        InkSection(title: "Edits") {
+            TickRow(title: "Save ratings and edits next to photos", isOn: Binding(
+                get: { model.sidecarsEnabled }, set: { model.sidecarsEnabled = $0 }
+            ))
+            HintText(model.sidecarsEnabled
+                ? "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the defaults on the Defaults tab, default Prep and Lab settings and no border; the Image Size and output colour stay."
+                : "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.")
+        }
+    }
+
+    // MARK: Defaults: what a new photograph starts with
+
+    @ViewBuilder private var newPhotoDefaults: some View {
         let slide = model.films.first { $0.id == model.newPhotoFilm }?.positive ?? false
         InkSection(title: "New photographs") {
             ChoiceRow(
@@ -176,6 +218,16 @@ struct SettingsView: View {
             HintText(
                 "A photo you haven’t edited opens with this film and paper, and its thumbnail shows them. Photos you’ve edited keep their own."
             )
+            let formatMM = model.newPhotoFilmFormat
+            ChoiceRow(title: "Film format",
+                      items: FilmFormatPicker.formats.map { .option($0.name, tag: "\(Int($0.mm))") },
+                      selection: FilmFormatPicker.formats.first { abs($0.mm - formatMM) < 0.05 }
+                          .map { "\(Int($0.mm))" } ?? "35") { tag in
+                if let mm = Double(tag) { model.newPhotoFilmFormat = mm }
+            }
+            HintText(
+                "The film frame's long edge, in millimetres. It sets the scale of grain and halation: 35 mm is the engine's default, 56 mm covers 6×4.5 and 6×6, 120 mm is 4×5. Existing edited photos keep their own."
+            )
             ChoiceRow(title: "Spectral upsampling", items: [
                 .option("Arctic 2026 (Beta 04)", tag: "arctic2026beta04"),
                 .option("Hanatos 2025", tag: "hanatos2025"),
@@ -184,33 +236,21 @@ struct SettingsView: View {
             HintText(
                 "Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method."
             )
+            ChoiceRow(title: "RAW decoder", items: [
+                .option("Automatic", tag: "auto"),
+                .option("Apple RAW", tag: "apple"),
+                .option("FlashRaw", tag: "flashraw"),
+                .option("rawler", tag: "rawler"),
+            ], selection: model.defaultRawDecoder) { model.defaultRawDecoder = $0 }
+            HintText(
+                "Which RAW developer reads a new photograph. Automatic uses Apple RAW where it reads the file and falls back to rawler; FlashRaw and rawler are portable developers with their own demosaic and colour. Existing edited photos keep the decoder saved with them, and you can change it per photo in the Inspector."
+            )
             TickRow(title: "Match to camera brightness", isOn: Binding(
                 get: { model.autoPlaceNewImages }, set: { model.autoPlaceNewImages = $0 }
             ))
             HintText(
                 "New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself."
             )
-        }
-        InkSection(title: "Films") {
-            ChoiceRow(title: "Fotufilm films", items: FotufilmFilms.allCases.map { .option($0.title, tag: $0.rawValue) },
-                      selection: model.fotufilmFilms.rawValue) { model.fotufilmFilms = FotufilmFilms(rawValue: $0) ?? .all }
-            HintText(
-                "Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it."
-            )
-        }
-        InkSection(title: "Changing film") {
-            TickRow(title: "Keep paper when changing film", isOn: Binding(
-                get: { model.previews.keepPaper }, set: { model.setKeepPaper($0) }
-            ))
-            HintText("Leave the paper as it is when you choose another film, instead of switching to the paper made for that film.")
-        }
-        InkSection(title: "Edits") {
-            TickRow(title: "Save ratings and edits next to photos", isOn: Binding(
-                get: { model.sidecarsEnabled }, set: { model.sidecarsEnabled = $0 }
-            ))
-            HintText(model.sidecarsEnabled
-                ? "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the film and paper above, default Prep and Lab settings and no border; the Image Size and output colour stay."
-                : "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.")
         }
     }
 

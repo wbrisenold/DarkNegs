@@ -135,6 +135,7 @@ impl FlatField {
             io.lens_correction,
             &io.input_interpretation,
             READ_SIDE,
+            io.raw_decoder,
         )
         .map_err(|e| format!("The light frame couldn't be read: {e}"))?;
         let mut light_params = params.clone();

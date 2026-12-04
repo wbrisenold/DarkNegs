@@ -17,10 +17,13 @@ pub fn luminance(rgb: [f32; 3]) -> f32 {
 pub fn light_colour(srgb: [f32; 3], temperature: f32, tint: f32) -> [f32; 3] {
     let t = (temperature / 100.0).clamp(-1.0, 1.0);
     let ti = (tint / 100.0).clamp(-1.0, 1.0);
+    // The reference's own coefficients: 0.45 on the red/blue axis, 0.35 on
+    // the green/magenta one, then luminance normalisation so brightness is
+    // the light's Intensity alone.
     let shifted = [
-        (srgb[0] * (1.0 + 0.35 * t + 0.15 * ti)).clamp(0.0, 1.0),
-        (srgb[1] * (1.0 - 0.20 * ti)).clamp(0.0, 1.0),
-        (srgb[2] * (1.0 - 0.35 * t + 0.15 * ti)).clamp(0.0, 1.0),
+        (srgb[0] * (1.0 + 0.45 * t + 0.15 * ti)).clamp(0.0, 1.0),
+        (srgb[1] * (1.0 - 0.35 * ti)).clamp(0.0, 1.0),
+        (srgb[2] * (1.0 - 0.45 * t + 0.15 * ti)).clamp(0.0, 1.0),
     ];
     let linear = shifted.map(decode);
     let level = luminance(linear);

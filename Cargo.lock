@@ -605,6 +605,62 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
 
 [[package]]
+name = "flashraw"
+version = "0.5.3"
+source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+dependencies = [
+ "flashraw-camera-db",
+ "flashraw-codecs",
+ "flashraw-core",
+ "flashraw-formats",
+ "memmap2",
+ "moxcms",
+ "rayon",
+]
+
+[[package]]
+name = "flashraw-camera-db"
+version = "0.5.3"
+source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "flashraw-codecs"
+version = "0.5.3"
+source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+dependencies = [
+ "flashraw-core",
+ "rayon",
+ "zlib-rs",
+ "zune-inflate",
+ "zune-jpeg 0.4.21",
+]
+
+[[package]]
+name = "flashraw-core"
+version = "0.5.3"
+source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+dependencies = [
+ "libc",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
+name = "flashraw-formats"
+version = "0.5.3"
+source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+dependencies = [
+ "flashraw-camera-db",
+ "flashraw-codecs",
+ "flashraw-core",
+ "rayon",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2262,6 +2318,8 @@ dependencies = [
  "ab_glyph",
  "anyhow",
  "cc",
+ "flashraw",
+ "flate2",
  "image",
  "negs-libraw",
  "rawler",
@@ -3340,6 +3398,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b97154e67e32c85465826e8bcc1c59429aaaf107c1e4a9e53c8d8ccd5eff88d0"
 
 [[package]]
+name = "zlib-rs"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+
+[[package]]
 name = "zmij"
 version = "1.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3356,6 +3420,15 @@ name = "zune-core"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb8a0807f7c01457d0379ba880ba6322660448ddebc890ce29bb64da71fb40f9"
+
+[[package]]
+name = "zune-inflate"
+version = "0.2.54"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
+dependencies = [
+ "simd-adler32",
+]
 
 [[package]]
 name = "zune-jpeg"
