@@ -9,6 +9,15 @@
 
 use std::collections::BTreeMap;
 
+/// Metrics Facet normalizes per category. Its `normalize_with_category`
+/// ignores a category percentile for any other metric.
+pub const CATEGORY_NORMALIZED_METRICS: [&str; 4] = [
+    "raw_sharpness_variance",
+    "raw_color_entropy",
+    "histogram_spread",
+    "raw_eye_sharpness",
+];
+
 /// The normalizer's settings and measured percentiles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PercentileNormalizer {
@@ -80,6 +89,7 @@ impl PercentileNormalizer {
     ) -> f64 {
         let category_value = category
             .filter(|_| self.per_category)
+            .filter(|_| CATEGORY_NORMALIZED_METRICS.contains(&metric))
             .and_then(|category| {
                 self.category_percentiles
                     .get(&(metric.to_string(), category.to_string()))

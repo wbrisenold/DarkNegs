@@ -41,6 +41,10 @@ const TIFF_ICC_PROFILE: u16 = 34675;
 pub struct SaveOptions {
     pub jpeg_quality: u8,
     pub copy_metadata: bool,
+    /// What the metadata carries: everything, everything but the GPS
+    /// position, or nothing. `copy_metadata` false is `Strip`.
+    #[serde(default)]
+    pub metadata_policy: crate::metadata::MetadataPolicy,
     /// Bits per channel, 8 or 16; `None` is the format's default: 16 for
     /// TIFF, 8 for PNG. JPEG is always 8-bit.
     pub bit_depth: Option<u8>,
@@ -65,12 +69,23 @@ impl Default for SaveOptions {
         Self {
             jpeg_quality: JPEG_QUALITY,
             copy_metadata: true,
+            metadata_policy: crate::metadata::MetadataPolicy::default(),
             bit_depth: None,
             color_space: "sRGB".into(),
             linear: false,
             tiff_deflate: false,
         }
     }
+}
+
+/// The metadata an export carries under `options`: none when copying is off
+/// or the policy strips it, otherwise the source's records, optionally
+/// without the GPS block.
+fn carried(metadata: Option<&ImageMetadata>, options: &SaveOptions) -> Option<ImageMetadata> {
+    if !options.copy_metadata {
+        return None;
+    }
+    metadata?.under(options.metadata_policy)
 }
 
 /// Save `img` as TIFF, PNG or JPEG, chosen by the extension of `path`,
@@ -87,11 +102,8 @@ pub fn save_image_with_options(
 ) -> Result<()> {
     let (format, depth, space) = options.plan(path)?;
     let icc = crate::icc::profile(space, options.linear);
-    let metadata = if options.copy_metadata {
-        metadata
-    } else {
-        None
-    };
+    let metadata = carried(metadata, options);
+    let metadata = metadata.as_ref();
     match format {
         Format::Tiff => save_tiff(img, path, metadata, depth, icc, options.tiff_deflate),
         Format::Png => save_png(img, path, metadata, depth, icc),
@@ -117,7 +129,8 @@ pub fn save_rgb8_with_options(
     let (format, depth, space) = options.plan(path)?;
     ensure!(depth == 8, "save_rgb8_with_options requires 8-bit output, got {depth}-bit");
     let icc = crate::icc::profile(space, options.linear);
-    let metadata = if options.copy_metadata { metadata } else { None };
+    let metadata = carried(metadata, options);
+    let metadata = metadata.as_ref();
     match format {
         Format::Tiff => write_atomically(path, |file| {
             let tiff = TiffWriter::new(file).map_err(tiff_err)?;
@@ -146,7 +159,8 @@ pub fn save_rgb16_with_options(
     let (format, depth, space) = options.plan(path)?;
     ensure!(depth == 16, "save_rgb16_with_options requires 16-bit output, got {depth}-bit");
     let icc = crate::icc::profile(space, options.linear);
-    let metadata = if options.copy_metadata { metadata } else { None };
+    let metadata = carried(metadata, options);
+    let metadata = metadata.as_ref();
     match format {
         Format::Tiff => write_atomically(path, |file| {
             let tiff = TiffWriter::new(file).map_err(tiff_err)?;
@@ -181,7 +195,8 @@ pub fn encode_jpeg_rgb8(
     let space = RgbColourspace::find(&options.color_space)
         .with_context(|| format!("unknown colour space: {}", options.color_space))?;
     let icc = crate::icc::profile(space, options.linear);
-    let metadata = if options.copy_metadata { metadata } else { None };
+    let metadata = carried(metadata, options);
+    let metadata = metadata.as_ref();
     let mut out = Vec::with_capacity(((width as usize * height as usize) / 6).max(64 * 1024));
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, options.jpeg_quality);
     enc.set_exif_metadata(exif_blob_dims(width, height, metadata)?)

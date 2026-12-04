@@ -285,6 +285,8 @@ struct LibraryWorkspaceView: View {
                 filterBar
                 Divider()
             }
+            cullBar
+            Divider()
             if !library.loaded {
                 ProgressView("Loading Library…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if photos.isEmpty {
@@ -308,6 +310,51 @@ struct LibraryWorkspaceView: View {
                 }
             }
         }
+    }
+
+    /// Facet's cull controls: analyze this scope, then narrow the grid by its
+    /// chips. Score, category and reasons come from `negs-cull` through the
+    /// helper; this bar only asks for them.
+    private var cullBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Button {
+                    Task { await library.analyzeCull(in: Set(library.scopePhotos.map(\.file.url))) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles").font(.system(size: 9))
+                        Text(library.analyzingCull ? "Analyzing…" : "Analyze Culling")
+                            .font(Theme.ui(10.5))
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .foregroundStyle(Theme.onAccent)
+                    .background(Theme.accent, in: Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(library.analyzingCull || library.scopePhotos.isEmpty)
+                if library.analyzingCull, library.cullTotal > 0 {
+                    Text("\(library.cullProgress) / \(library.cullTotal)")
+                        .font(Theme.ui(9.5)).monospacedDigit().foregroundStyle(Theme.dim)
+                }
+                ForEach(CullFilterChip.allCases, id: \.self) { chip in
+                    let selected = library.cullFilters.contains(chip)
+                    Button { model.toggleCullFilter(chip) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: chip.symbol).font(.system(size: 9))
+                            Text(chip.title).font(Theme.ui(10.5))
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.label)
+                        .background(selected ? Theme.accent : Theme.panel,
+                                    in: Capsule(style: .continuous))
+                        .overlay(Capsule().stroke(Theme.line, lineWidth: selected ? 0 : 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 7)
+        }
+        .background(Theme.bg)
     }
 
     private var filterBar: some View {
@@ -562,6 +609,9 @@ struct LibraryWorkspaceView: View {
                         Divider()
                         Text("AI CULL").font(Theme.text(9.5, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
                         detail("Score", "\(cull.score) / 100")
+                        if let category = cull.facetCategory {
+                            detail("Category", category.replacingOccurrences(of: "_", with: " "))
+                        }
                         ForEach(cull.reasons.prefix(4), id: \.self) { reason in
                             Text("· \(reason)").font(Theme.ui(9.5)).foregroundStyle(Theme.dim)
                                 .fixedSize(horizontal: false, vertical: true)

@@ -1,17 +1,16 @@
-// Stochastic grain generation: upstream experimental's multilayer model.
+// Stochastic grain: upstream experimental's multilayer model.
 //
-// Port of `spektrafilm/model/grain.py` (`apply_grain` and its helpers) and
+// Port of `spektrafilm/model/grain.py` (`apply_grain`, helpers) and
 // `apply_multiplicative_unsharp_mask` (`model/diffusion.py`) at experimental
-// 28bf883. Every emulsion sub-layer of every channel draws a compound
-// Poisson-binomial grain field from its own density, blurred by its dye
-// clouds; the layers sum to the channel's density. The sum then gets the
-// lognormal micro-structure, the pixel blur and the mass-conserving
-// multiplicative unsharp mask, and the density floor is removed. A
-// single-layer density model is the one-sub-layer case.
+// 28bf883. Every sub-layer of every channel draws a compound Poisson-binomial
+// grain field from its own density, blurred by its dye clouds; layers sum to
+// the channel density, then lognormal micro-structure, pixel blur and the
+// mass-conserving multiplicative unsharp mask follow, and the density floor
+// comes off. A single-layer density model is the one-sub-layer case.
 //
 // Grain is random, so Rust can't match Python pixel for pixel: experimental
-// draws from numba's per-thread RNG (`use_fast_stats=True`). The samplers here
-// are numpy's exact `rk_poisson` / `rk_binomial` on MT19937 streams seeded
+// draws from numba's per-thread RNG (`use_fast_stats=True`). These samplers are
+// numpy's exact `rk_poisson` / `rk_binomial` on MT19937 streams seeded
 // `ch + 10·sub-layer`, as Python's `use_fast_stats=False` path seeds them.
 // `tests/grain_statistics.rs` (spektrafilm-core) checks the statistics against
 // Python.
@@ -33,8 +32,8 @@ fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
     }
 }
 
-/// Sub-layers the GPU passes support. Upstream's profiles have three; the
-/// Negs-only `kodak_trix400_d76_8min` has four.
+/// Sub-layers the GPU passes support. Upstream profiles have three; Negs-only
+/// `kodak_trix400_d76_8min` has four.
 pub const MAX_SUB_LAYERS: usize = 4;
 
 /// "RMS granularity" is σ_D × 1000 through a 48 µm circular aperture at net
@@ -43,9 +42,9 @@ pub const RMS_APERTURE_DIAMETER_UM: f64 = 48.0;
 pub const RMS_APERTURE_AREA_UM2: f64 =
     std::f64::consts::PI * (RMS_APERTURE_DIAMETER_UM / 2.0) * (RMS_APERTURE_DIAMETER_UM / 2.0);
 
-/// Grain parameters with every per-stock value resolved (the stock preset
-/// applied, B&W stocks broadcast from channel 0). Mirrors upstream
-/// `GrainParams` after `digest_params`.
+/// Grain parameters with every per-stock value resolved (stock preset applied,
+/// B&W stocks broadcast from channel 0). Mirrors upstream `GrainParams` after
+/// `digest_params`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrainSettings {
     /// Per channel, σ_D × 1000 at the 48 µm aperture, net density 1.0.
@@ -66,11 +65,11 @@ pub struct GrainSettings {
 /// The density curves the grain reads.
 #[derive(Debug, Clone)]
 pub struct GrainCurves {
-    /// The normalized total curves `develop` maps exposure through
+    /// Normalized total curves `develop` maps exposure through
     /// (`density_curves - nanmin`), `[sample][channel]`.
     pub total: Vec<[f64; 3]>,
     pub n_layers: usize,
-    /// Per-sub-layer curves, `[sample][sub-layer][channel]` flattened as
+    /// Per-sub-layer curves `[sample][sub-layer][channel]`, flattened as
     /// `sample * n_layers + layer` (upstream `density_curves_layers`).
     pub layers: Vec<[f64; 3]>,
 }
@@ -88,8 +87,8 @@ impl GrainCurves {
         }
     }
 
-    /// A single-layer density model: the total curve is the only sub-layer
-    /// (upstream `density_curves[:, None, :]`).
+    /// Single-layer model: total curve is the only sub-layer (upstream
+    /// `density_curves[:, None, :]`).
     pub fn single_layer(total: Vec<[f64; 3]>) -> Self {
         let layers = total.clone();
         Self {
@@ -115,8 +114,8 @@ pub struct LayerGrainParams {
     pub density_min_layers: Vec<[f64; 3]>,
     /// Absolute (floor-inclusive) maximum density per sub-layer.
     pub density_max_layers: Vec<[f64; 3]>,
-    /// Grains per pixel. Infinite when the channel's RMS granularity is 0:
-    /// the noise-free limit, which develops the layer's mean density.
+    /// Grains per pixel. Infinite when channel RMS granularity is 0:
+    /// noise-free limit that develops the layer's mean density.
     pub n_particles_per_pixel: Vec<[f64; 3]>,
     /// Coarsest-sub-layer particle area in µm² (upstream
     /// `_coarsest_area_from_curves`).
@@ -139,7 +138,7 @@ impl LayerGrainParams {
         }
     }
 
-    /// Dye-cloud blur σ in pixels. Upstream blurs each sub-layer by
+    /// Dye-cloud blur σ in px. Upstream blurs each sub-layer by
     /// `blur_dye_clouds_um · sqrt(od_particle)` (as written there, in pixels).
     pub fn dye_cloud_sigma(&self, blur_dye_clouds_um: f64, layer: usize, ch: usize) -> f64 {
         blur_dye_clouds_um * self.od_particle(layer, ch).sqrt()
@@ -147,8 +146,8 @@ impl LayerGrainParams {
 }
 
 /// Upstream truncates `particle_scale_sublayers` to the model's sub-layers.
-/// For models with more sub-layers than the three scales (the Negs-only
-/// four-layer Tri-X), the extra layers repeat the finest scale.
+/// Models with more sub-layers than the three scales (Negs-only four-layer
+/// Tri-X) repeat the finest scale.
 pub fn sublayer_scales(scales: [f64; 3], n_layers: usize) -> Vec<f64> {
     (0..n_layers).map(|l| scales[l.min(2)]).collect()
 }
@@ -165,9 +164,9 @@ fn nan_to_num(v: f64) -> f64 {
     }
 }
 
-/// Upstream `_coarsest_area_from_curves`: the coarsest-sub-layer particle
-/// area for which the realised multilayer peak RMS, maximised over the
-/// curves, equals `rms_granularity`.
+/// Upstream `_coarsest_area_from_curves`: coarsest-sub-layer particle area
+/// whose realised multilayer peak RMS, max over curves, equals
+/// `rms_granularity`.
 fn coarsest_area_from_curves(
     curves: &GrainCurves,
     density_min_layers: &[[f64; 3]],
@@ -183,7 +182,7 @@ fn coarsest_area_from_curves(
         for k in 0..curves.n_samples() {
             let mut s = 0.0;
             for l in 0..curves.n_layers {
-                // A sub-layer without density has no grain (upstream would
+                // Sub-layer without density has no grain (upstream would
                 // produce NaN here; no shipped profile has one).
                 if fractions[l][ch] == 0.0 {
                     continue;
@@ -202,8 +201,8 @@ fn coarsest_area_from_curves(
     area
 }
 
-/// Upstream `_layer_grain_params` on the curve-based path (`apply_grain`
-/// always passes `density_curves_layers`).
+/// Upstream `_layer_grain_params` on the curve path (`apply_grain` always
+/// passes `density_curves_layers`).
 pub fn layer_grain_params(
     curves: &GrainCurves,
     settings: &GrainSettings,
@@ -266,7 +265,7 @@ pub fn layer_grain_params(
     }
 }
 
-/// Maps a channel's density onto its sub-layer densities: upstream
+/// Maps channel density onto sub-layer densities: upstream
 /// `interp_density_cmy_layers_channel`, a `fast_interp` from the total curve
 /// (negated for positives, so it rises) to each sub-layer curve.
 pub struct LayerInterp {
@@ -340,10 +339,10 @@ fn blur_plane(plane: &mut Vec<Scalar>, width: u32, height: u32, sigma: f64) {
 /// One sub-layer's grain from its absolute (floor-inclusive) density, in
 /// place: upstream `layer_particle_model`, then the dye-cloud blur.
 ///
-/// The compound Poisson-binomial draw: N_s ~ Poisson(N / sat) sensitised
-/// grains, each developed with probability D / Dmax, scaled back by the
-/// grain's optical density and the saturation factor. Like numpy, every
-/// Poisson count of the plane is drawn before any binomial count.
+/// Compound Poisson-binomial draw: N_s ~ Poisson(N / sat) sensitised grains,
+/// each developed with probability D / Dmax, scaled back by grain optical
+/// density and saturation factor. Like numpy, every Poisson count of the plane
+/// is drawn before any binomial count.
 #[allow(clippy::too_many_arguments)]
 pub fn layer_particle_model(
     mut density: Vec<Scalar>,
@@ -415,9 +414,9 @@ fn add_micro_structure(
     }
 }
 
-/// A parallel f64 sum whose rounding doesn't depend on rayon's work
-/// splitting: fixed chunks, then their sums in order. (A plain `par_iter().sum()`
-/// regroups the additions from run to run.)
+/// Parallel f64 sum whose rounding ignores rayon's work splitting: fixed
+/// chunks, sums added in order. (Plain `par_iter().sum()` regroups additions
+/// from run to run.)
 fn deterministic_sum(values: &[Scalar]) -> f64 {
     let chunks: Vec<f64> = values
         .par_chunks(1 << 14)
@@ -428,7 +427,7 @@ fn deterministic_sum(values: &[Scalar]) -> f64 {
 
 /// Upstream `apply_multiplicative_unsharp_mask` on one channel, in place:
 /// `D' = D · (D / G_σ*D)^amount`, then one scale factor so the channel's
-/// total density (its dye mass) is unchanged. The sums are image-global.
+/// total density (dye mass) is unchanged. Sums are image-global.
 pub fn multiplicative_unsharp_mask(
     plane: &mut Vec<Scalar>,
     width: u32,
@@ -467,13 +466,12 @@ pub fn multiplicative_unsharp_mask(
 /// Apply experimental's grain to a normalized density image (upstream
 /// `apply_grain`).
 ///
-/// `curves` are the film's total and per-sub-layer curves; `positive`
-/// reverses the interpolation axis. `monochrome` (B&W, upstream's
-/// single-channel emulsion) grains channel 0 and copies it to all three
-/// lanes. Every sub-layer of every channel draws from its own MT19937
-/// stream, so they all run at once; `serial_channels` instead grains one
-/// sub-layer at a time, holding only a channel's running sum and the
-/// current sub-layer, to lower peak memory. The result is identical.
+/// `curves`: the film's total and per-sub-layer curves; `positive` reverses
+/// the interpolation axis. `monochrome` (B&W, upstream's single-channel
+/// emulsion) grains channel 0, copies it to all three lanes. Every sub-layer
+/// of every channel draws from its own MT19937 stream, so all run at once;
+/// `serial_channels` grains one sub-layer at a time, holding only a channel's
+/// running sum and the current sub-layer, to lower peak memory. Same result.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_grain(
     density_cmy: ImageBuf,
@@ -573,7 +571,7 @@ pub fn apply_grain(
     } else {
         // One OS thread per stream, not a rayon task: a rayon worker waiting
         // on a stream's inner parallel work steals whole other streams and
-        // can't resume its own until they finish, which doubled the slowest.
+        // can't resume its own until they finish, doubling the slowest.
         let sub_layer = &sub_layer;
         let mut layers: Vec<Vec<Scalar>> = std::thread::scope(|scope| {
             let streams: Vec<_> = channels
@@ -810,11 +808,11 @@ fn pcg_binomial(n: f64, p: f64, rng: &mut PixelPcg32) -> f64 {
     }
 }
 
-/// Tiled CPU grain using per-pixel PCG32 streams indexed by global coordinates
-/// `(ox + lx, oy + ly)` (matching `grain.wgsl` and `grain_micro.wgsl`) so CPU
-/// fallback tiles are seamless across tile boundaries. When
-/// `mult_usm_sums_override` is `Some([Σbefore_rgb, Σafter_rgb])`, applies that
-/// global renormalization ratio instead of a tile-local ratio.
+/// Tiled CPU grain with per-pixel PCG32 streams indexed by global coordinates
+/// `(ox + lx, oy + ly)` (matching `grain.wgsl` and `grain_micro.wgsl`), so CPU
+/// fallback tiles are seamless across boundaries. With
+/// `mult_usm_sums_override` as `Some([Σbefore_rgb, Σafter_rgb])`, applies that
+/// global renormalization ratio instead of a tile-local one.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_grain_tiled(
     density_cmy: ImageBuf,
@@ -947,8 +945,8 @@ pub fn apply_grain_tiled(
     out
 }
 
-/// Pass-1 CPU counterpart of `ChainOutput::GrainUsmSums`: runs tiled CPU grain
-/// through USM combine and returns the exact 64-bit fixed-point (scale 2^16)
+/// Pass-1 CPU counterpart of `ChainOutput::GrainUsmSums`: tiled CPU grain
+/// through USM combine, returning exact 64-bit fixed-point (scale 2^16)
 /// `[Σbefore_rgb, Σafter_rgb]` over `crop = (crop_x, crop_y, crop_w, crop_h)`.
 #[allow(clippy::too_many_arguments)]
 pub fn grain_usm_sums_tiled(

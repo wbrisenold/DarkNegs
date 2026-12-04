@@ -1,22 +1,22 @@
-//! A rating star drawn by hand (round 22, `r22-edge.html`, A; HandStar.swift):
-//! three strokes through the middle, the upright one first, each seeded from
-//! the file name and the star's place in the row.
+//! Hand-drawn rating star (round 22, `r22-edge.html`, A; HandStar.swift):
+//! three strokes through the middle, upright one first, each seeded from the
+//! file name and the star's place in the row.
 
 use crate::{Path, Profile, Pt, Random, hash, lerp, pt, ribbon};
 
-/// The box each star is drawn in (round (0, 0)), and the gap between two.
+/// Box each star draws in (round (0, 0)), and gap between two.
 pub const STAR_SIZE: f64 = 12.0;
 pub const STAR_GAP: f64 = 2.5;
 
 const PROFILE: Profile = Profile(&[(0.0, 0.9), (0.15, 1.75), (0.85, 1.55), (1.0, 0.7)]);
 
-/// The page's seed: the name, "·star" and the star's place, from 0.
+/// Page seed: name, "·star", star's place from 0.
 pub fn star_seed(name: &str, index: usize) -> u32 {
     hash(&format!("{name}\u{00B7}star{index}"))
 }
 
-/// The three strokes of the `index`th star in `name`'s row, round (0, 0),
-/// each a filled outline.
+/// Three strokes of the `index`th star in `name`'s row, round (0, 0), each a
+/// filled outline.
 pub fn star_strokes(name: &str, index: usize) -> Vec<Vec<Pt>> {
     let mut random = Random::new(star_seed(name, index));
     let scale = lerp(0.9, 1.15, random.next());
@@ -37,7 +37,7 @@ pub fn star_strokes(name: &str, index: usize) -> Vec<Vec<Pt>> {
     strokes
 }
 
-/// The star's strokes as one path round (0, 0).
+/// Star strokes as one path round (0, 0).
 pub fn star_path(name: &str, index: usize) -> Path {
     let mut path = Path::default();
     for stroke in star_strokes(name, index) {
@@ -46,7 +46,7 @@ pub fn star_path(name: &str, index: usize) -> Path {
     path
 }
 
-/// A line from `a` to `b` in 8 steps, bowed a little to one side.
+/// Line from `a` to `b` in 8 steps, bowed slightly.
 fn stroke(a: Pt, b: Pt, bow: f64, random: &mut Random, width: impl Fn(f64) -> f64) -> Vec<Pt> {
     let length = (b.x - a.x).hypot(b.y - a.y);
     let l = if length == 0.0 { 1.0 } else { length };
@@ -69,9 +69,8 @@ mod tests {
 
     type Star = (&'static str, usize, u32, [(usize, [(f64, f64); 3]); 3]);
 
-    /// From HandStarTests.swift: the page's own script on name + "·star" +
-    /// index: the hash, and per stroke its point count, first point, the
-    /// point a third of the way round and its last.
+    /// From HandStarTests.swift: page script on name + "·star" + index: hash,
+    /// per stroke point count, first point, point a third round, last.
     const FROM_THE_PAGE: &[Star] = &[
         ("DSC_6435.NEF", 0, 3_315_392_284, [
             (28, [(-1.99, -4.77), (-0.09, 3.89), (-1.98, -4.98)]),
@@ -108,7 +107,7 @@ mod tests {
             (28, [(-5.49, -2.1), (4.59, 3.45), (-5.65, -2.26)]),
             (28, [(4.93, -2.24), (-5.38, 2.27), (5.17, -2.27)]),
         ]),
-        // A name past ASCII: the hash runs over UTF-16, as the page's does.
+        // Non-ASCII name: hash runs over UTF-16, as page's does.
         ("Ålesund 2024.dng", 1, 124_155_722, [
             (28, [(0.2, -5.65), (-0.5, 5.5), (0.28, -5.89)]),
             (28, [(-4.49, -1.42), (5.21, 2.24), (-4.69, -1.57)]),

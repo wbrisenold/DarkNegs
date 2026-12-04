@@ -1,14 +1,13 @@
-//! The open folder as a library: its photographs, their ratings, flags and
-//! edits, the open photograph, and undo. What `PhotoLibrary` and the
-//! library half of `EditorModel` do on macOS, without a UI.
+//! Open folder as a library: photographs, ratings, flags, edits, open photo,
+//! undo. What `PhotoLibrary` and `EditorModel`'s library half do on macOS,
+//! without a UI.
 //!
-//! Every call works on the files at once: a sidecar is read, patched and
-//! written (atomically) before the call returns, so what the library shows
-//! is what is on disk. Calls are small (a few kilobytes per photograph);
-//! a front end that minds a slow network share runs them off its UI
-//! thread. The open photograph's edits are the exception: `edit` keeps
-//! them in memory and `save` writes them, which the front end calls a
-//! second after the last edit, on leaving the photograph and at quit.
+//! Every call works on files at once: sidecar read, patched and written
+//! (atomically) before it returns, so the library shows what is on disk. Calls
+//! are small (a few kB per photograph); a front end on a slow network share
+//! runs them off its UI thread. Open photograph's edits are the exception:
+//! `edit` keeps them in memory, `save` writes them, called a second after the
+//! last edit, on leaving the photograph and at quit.
 
 use crate::delete::{Bin, DeletePlan};
 use crate::edits::{decode_edits, encode_edits, EditDefaults, EditGroup, EditState, SavedEdits};
@@ -37,8 +36,8 @@ pub struct Config {
     pub id_seed: Option<u64>,
 }
 
-/// What the app says briefly after an action ("Edits Pasted"), and why it
-/// wasn't saved, if it wasn't (`LibraryNote`).
+/// Short app note after an action ("Edits Pasted"), or why it wasn't saved
+/// (`LibraryNote`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
     pub text: String,
@@ -51,17 +50,16 @@ pub struct Note {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     pub note: Option<Note>,
-    /// An alert: a sidecar that couldn't be written, a file that couldn't
-    /// be deleted or put back.
+    /// Alert: sidecar not written, file not deleted or put back.
     pub error: Option<String>,
-    /// The open photograph's edits were replaced (`Library::state`): show
-    /// them, and drop the editor's own undo history for it.
+    /// Open photograph's edits replaced (`Library::state`): show them, drop
+    /// the editor's undo history for it.
     pub open_changed: bool,
-    /// The open photograph is gone (deleted, or a duplicate undone): open
-    /// another, such as `open`, or show the grid.
+    /// Open photograph gone (deleted, duplicate undone): open another
+    /// (`open`) or show the grid.
     pub open_gone: bool,
-    /// Open this one: the photograph that was open came back (Undo of a
-    /// delete), or a duplicate's photograph after its duplicate went.
+    /// Open this: the previously open photograph came back (Undo of a delete),
+    /// or a duplicate's photograph after its duplicate went.
     pub open: Option<Item>,
     /// What to select: new duplicates, or what an Undo put back.
     pub select: Vec<Item>,
@@ -71,9 +69,8 @@ pub struct Outcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opened {
     pub state: EditState,
-    /// Why its sidecar isn't used, said once: it opens with the defaults
-    /// and the file is left alone. Or the film or paper this version
-    /// lacks.
+    /// Why its sidecar isn't used, said once: opens with defaults, file left
+    /// alone. Or the film or paper this version lacks.
     pub problem: Option<String>,
 }
 
@@ -83,8 +80,8 @@ pub struct CopiedEdits {
     /// The user's edits (`user_edits`), without a solved brightness match.
     pub state: EditState,
     pub groups: BTreeSet<EditGroup>,
-    /// The photograph had edits of its own. One without them pastes none:
-    /// what it lands on is left without edits in `groups`.
+    /// Photograph had edits of its own. One without pastes none: what it lands
+    /// on stays without edits in `groups`.
     pub edited: bool,
 }
 
@@ -93,20 +90,19 @@ pub struct CopiedEdits {
 struct Open {
     item: Item,
     variant: String,
-    /// `variant` was made up when it opened: the file's first variant is
-    /// written, should another app have made one since.
+    /// `variant` was made up at open: the file's first variant is written,
+    /// should another app have made one since.
     variant_is_new: bool,
     defaults_version: i64,
-    /// The user's edits as it opened. One without saved edits gets them
-    /// only once they change.
+    /// User edits at open. Without saved edits they appear once they change.
     opened: EditState,
     edited_at_open: bool,
     /// The stored edits last read or sent; the same edits aren't written again.
     written: Option<Json>,
     /// Why it isn't written: unreadable, from a newer Negs, unwritable.
     blocked: Option<String>,
-    /// The film and paper it names that this version lacks, with what is
-    /// shown instead; written back while that stays chosen.
+    /// Film and paper it names that this version lacks, plus what is shown
+    /// instead; written back while that stays chosen.
     missing_film: Option<(String, String)>,
     missing_paper: Option<(String, String)>,
     /// What it shows now.
@@ -135,8 +131,7 @@ pub struct ExportEdits {
     pub match_solved: bool,
     /// What this version lacks of them: "the film “x”", "the paper “y”".
     pub missing: Vec<String>,
-    /// Their look (`thumbnail::look`), which a match solved for them is
-    /// stored with.
+    /// Their look (`thumbnail::look`), the look a solved match is stored with.
     pub look: String,
 }
 
@@ -150,9 +145,9 @@ struct FileChange {
 
 #[derive(Clone, Debug)]
 enum StepKind {
-    /// Ratings and flags: each item's before and after. Undo puts back the
-    /// fields the step changed, merged with the file as it is then, unless
-    /// the file is still as the step left it.
+    /// Ratings and flags: each item's before and after. Undo restores the fields
+    /// the step changed, merged with the file as it is then, unless the file is
+    /// still as the step left it.
     Summaries(Vec<(Item, Summary, Summary)>),
     /// Paste, Reset, Duplicate: the files as they were.
     Sidecars,
@@ -222,8 +217,8 @@ impl Ids {
     }
 }
 
-/// A sidecar's size and date as listed: a different one is another
-/// app's write (or the library's own, which it records as it reads back).
+/// Sidecar size and date as listed: a different one is another app's write,
+/// or the library's own, which it records as it reads back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
     modified: Option<std::time::SystemTime>,
@@ -236,8 +231,8 @@ impl Stamp {
     }
 }
 
-/// Whether sidecars can be written in `folder` (a locked card, a
-/// read-only share can't).
+/// Whether sidecars can be written in `folder` (locked card, read-only share
+/// can't).
 pub fn can_write(folder: &Path) -> bool {
     std::fs::metadata(folder).map(|m| !m.permissions().readonly()).unwrap_or(false)
 }
@@ -252,8 +247,8 @@ pub struct Library {
     sidecars: bool,
     filter: Filter,
     files: Vec<PhotoFile>,
-    /// Where each photograph is in `files`: the strip and grid look up
-    /// every cell's file on each sync, which searching made quadratic.
+    /// Each photograph's index in `files`: strip and grid look up every cell's
+    /// file on each sync, which searching made quadratic.
     file_index: HashMap<PathBuf, usize>,
     companions: HashMap<PathBuf, PathBuf>,
     /// Each photograph's sidecar as last listed; `None`, it had none.
@@ -354,19 +349,18 @@ impl Library {
         self.summaries.get(item).cloned().unwrap_or_default()
     }
 
-    /// The look of an item's stored edits, which names its edited
-    /// thumbnail; `None` without edits (it develops as a new photograph).
+    /// Look of an item's stored edits, naming its edited thumbnail; `None`
+    /// without edits (develops as a new photograph).
     pub fn look(&self, item: &Item) -> Option<&str> {
         self.looks.get(item).map(String::as_str)
     }
 
     /// What `item`'s developed thumbnail is made from, read from its sidecar
-    /// now, as opening it would show it (`developThumbnail`): its stored
-    /// edits restored, a film or paper this version lacks replaced as
-    /// opening replaces it, and whether the brightness match stored with
-    /// them was solved for them. `None` without stored edits (it develops
-    /// as `unedited_state`), or when its sidecar can't be read. Opens and
-    /// writes nothing.
+    /// now, as opening it would show it (`developThumbnail`): stored edits
+    /// restored, a film or paper this version lacks replaced as opening does,
+    /// and whether the stored brightness match was solved for them. `None`
+    /// without stored edits (develops as `unedited_state`) or when the sidecar
+    /// can't be read. Opens and writes nothing.
     pub fn thumbnail_state(&self, item: &Item) -> Option<(EditState, bool)> {
         if !self.sidecars {
             return None;
@@ -388,11 +382,11 @@ impl Library {
         Some((state, saved.match_solved))
     }
 
-    /// What a batch export develops for `item` (`batchItems`): its stored
-    /// edits restored, as they are in its sidecar now. A film or paper this
-    /// version lacks isn't replaced but named in `missing` (the batch fails
-    /// it). `None` without stored edits, or with a sidecar that can't be
-    /// read: it exports as a new photograph would open.
+    /// What a batch export develops for `item` (`batchItems`): stored edits
+    /// restored as its sidecar holds them now. A film or paper this version
+    /// lacks isn't replaced but named in `missing` (the batch fails it). `None`
+    /// without stored edits or with an unreadable sidecar: exports as a new
+    /// photograph would open.
     pub fn export_edits(&self, item: &Item) -> Option<ExportEdits> {
         if !self.sidecars {
             return None;
@@ -415,11 +409,10 @@ impl Library {
         Some(ExportEdits { state, match_solved: saved.match_solved, missing, look })
     }
 
-    /// Stores a brightness match a batch solved for `item`'s stored edits,
-    /// as opening it would have (`storeSolvedMatch`): only while they are
-    /// still the ones it was solved for (their look is `look`), and never
-    /// for the open photograph, whose own state is saved. No undo step.
-    /// True if the sidecar was written.
+    /// Stores a brightness match a batch solved for `item`'s stored edits, as
+    /// opening would (`storeSolvedMatch`): only while they are still the ones it
+    /// was solved for (look is `look`), never for the open photograph, whose
+    /// state is saved. No undo step. True if the sidecar was written.
     pub fn store_solved_match(&mut self, item: &Item, look: &str, state: &EditState) -> bool {
         if !self.sidecars || self.open.as_ref().is_some_and(|o| o.item == *item) || self.read_only_photo(&item.photo) {
             return false;
@@ -446,8 +439,8 @@ impl Library {
         true
     }
 
-    /// How a photograph without stored edits develops for its thumbnail:
-    /// as a new photograph opens, after nothing (`plainState`).
+    /// How a photograph without stored edits develops for its thumbnail: as a
+    /// new photograph opens, after nothing (`plainState`).
     pub fn unedited_state(&self) -> EditState {
         self.defaults.new_photo_state(&EditState::empty())
     }
@@ -475,9 +468,8 @@ impl Library {
         self.filter = filter;
     }
 
-    /// What the strip and grid show: what the filter lets through, and
-    /// always `current`, so the open photograph never vanishes under the
-    /// edit view.
+    /// What strip and grid show: what the filter lets through, always
+    /// `current`, so the open photograph never vanishes under the edit view.
     pub fn shown(&self, current: Option<&Item>) -> Vec<Item> {
         let items = self.items();
         if !self.filter.active() {
@@ -486,8 +478,8 @@ impl Library {
         items.into_iter().filter(|i| Some(i) == current || self.filter.includes(&self.summary(i))).collect()
     }
 
-    /// The folder's rejected photographs and duplicates, filtered out or
-    /// not: what Delete Rejected Photographs deletes.
+    /// Folder's rejected photographs and duplicates, filtered or not: what
+    /// Delete Rejected Photographs deletes.
     pub fn rejected(&self) -> Vec<Item> {
         self.items().into_iter().filter(|i| self.summary(i).flag == Some(Flag::Reject)).collect()
     }
@@ -514,18 +506,17 @@ impl Library {
         self.redo.last().map(|s| s.action.as_str())
     }
 
-    /// How many library steps Undo and Redo hold: a front end that keeps
-    /// one undo stack with its editor's steps adds a library step when an
-    /// action made one.
+    /// How many library steps Undo and Redo hold: a front end sharing one undo
+    /// stack with the editor adds a library step when an action made one.
     pub fn undo_depth(&self) -> (usize, usize) {
         (self.undo.len(), self.redo.len())
     }
 
     // MARK: Settings
 
-    /// The engine's defaults and Settings › New photographs. A photograph
-    /// open without edits of its own follows a new film or paper, without
-    /// an undo step (`followNewPhotoStocks`): `open_changed` then.
+    /// Engine defaults and Settings › New photographs. A photograph open
+    /// without edits of its own follows a new film or paper, without undo
+    /// (`followNewPhotoStocks`): `open_changed` then.
     pub fn set_defaults(&mut self, defaults: EditDefaults) -> Outcome {
         let stocks_changed = (defaults.new_photo_film.as_str(), defaults.new_photo_paper.as_str())
             != (self.defaults.new_photo_film.as_str(), self.defaults.new_photo_paper.as_str());
@@ -581,13 +572,12 @@ impl Library {
 
     // MARK: The listing
 
-    /// Lists the folder again and reads the sidecars that are new, changed
-    /// or gone since: when the folder watcher says something changed, and
-    /// when the window becomes active (network shares lose events).
-    /// Returns the photographs whose sidecars another app changed. If the
-    /// open photograph's is one of them, its edits are taken from the file
-    /// when nothing of the user's is unsaved and they're not `interacting`
-    /// (dragging a slider, cropping): `open_changed` then.
+    /// Lists the folder again, reads sidecars new, changed or gone since: on a
+    /// folder-watcher event and when the window activates (network shares lose
+    /// events). Returns photographs whose sidecars another app changed. If the
+    /// open photograph's is one of them, its edits come from the file when none
+    /// of the user's are unsaved and it's not `interacting` (slider drag, crop):
+    /// `open_changed` then.
     pub fn refresh(&mut self, interacting: bool) -> (Vec<PathBuf>, Outcome) {
         let mut outcome = Outcome::default();
         let listing = match folder::listing(&self.folder, self.pairing) {
@@ -683,10 +673,9 @@ impl Library {
         self.open.as_ref().is_some_and(|o| o.edited_at_open || o.state.user_edits() != o.opened)
     }
 
-    /// Opens `item`: the photograph open before is saved first, and
-    /// remembered for Paste from Previous if it has edits. One without
-    /// saved edits opens with the defaults, following the one before it
-    /// in Image Size and output colour.
+    /// Opens `item`: saves the previously open photograph first, remembered for
+    /// Paste from Previous if it has edits. One without saved edits opens with
+    /// defaults, following the one before it in Image Size and output colour.
     pub fn open(&mut self, item: &Item) -> Opened {
         let mut previous = EditState::empty();
         if self.open.is_some() {
@@ -725,10 +714,9 @@ impl Library {
         self.open.as_ref().is_some_and(|o| o.blocked.is_none() && self.edits_to_send(o).is_some())
     }
 
-    /// Writes the open photograph's edits if they changed: a second after
-    /// the last edit, on leaving it, at quit. Back where it started, edits
-    /// this visit saved are removed again (`flushSidecar`). An error says
-    /// why it couldn't, once per folder.
+    /// Writes the open photograph's edits if changed: a second after the last
+    /// edit, on leaving, at quit. Back where it started, edits this visit saved
+    /// are removed again (`flushSidecar`). An error says why, once per folder.
     pub fn save(&mut self) -> Result<(), String> {
         if !self.sidecars {
             return Ok(());
@@ -892,8 +880,8 @@ impl Library {
         Opened { state, problem }
     }
 
-    /// Another app changed the open photograph's sidecar. Newer edits
-    /// replace these only if they're all saved (`sidecarChangedOnDisk`).
+    /// Another app changed the open photograph's sidecar. Newer edits replace
+    /// these only if they're all saved (`sidecarChangedOnDisk`).
     fn sidecar_changed_on_disk(&mut self, interacting: bool) -> Outcome {
         let mut outcome = Outcome::default();
         let Some(open) = self.open.clone() else { return outcome };
@@ -931,9 +919,8 @@ impl Library {
 
     // MARK: Writing
 
-    /// Applies `patch` to `photo`'s sidecar as it is on disk now and writes
-    /// it, or removes it once nothing is left. Nothing is written when
-    /// nothing changes.
+    /// Applies `patch` to `photo`'s sidecar as on disk now, writes it, removes
+    /// it once nothing is left. Nothing written when nothing changes.
     fn write(&self, photo: &Path, patch: &Patch) -> Result<(), String> {
         let raw = sidecar::read_raw(photo).map_err(|p| p.message(&file_name(photo)))?;
         let next = patch.applied(raw.as_ref()).map_err(|p| p.message(&file_name(photo)))?;
@@ -943,9 +930,9 @@ impl Library {
         sidecar::write_raw(photo, next.as_ref()).map_err(|e| e.to_string())
     }
 
-    /// A write failed: the library shows what the file keeps, the open
-    /// photograph's sidecar isn't written again, and the folder's problem
-    /// is said once (`sidecarFailed`).
+    /// Write failed: library shows what the file keeps, the open photograph's
+    /// sidecar isn't written again, the folder's problem is said once
+    /// (`sidecarFailed`).
     fn failed_write(&mut self, photo: &Path, reason: String, outcome: &mut Outcome) {
         if let Some(open) = &mut self.open
             && open.item.photo == photo
@@ -1042,10 +1029,9 @@ impl Library {
         !can_write(photo.parent().unwrap_or(Path::new(".")))
     }
 
-    /// Writes a rating or flag change to `item`'s sidecar; why it can't, if
-    /// it can't. The open photograph's goes to its variant; another's to its
-    /// file's first variant, or a new one if it has no file
-    /// (`saveLibraryChange`).
+    /// Writes a rating or flag change to `item`'s sidecar; why not, if not. The
+    /// open photograph's goes to its variant; another's to its file's first
+    /// variant, or a new one if it has no file (`saveLibraryChange`).
     fn save_summary(&mut self, before: &Summary, after: &Summary, item: &Item, outcome: &mut Outcome) -> Result<(), String> {
         if !self.sidecars {
             return Err("Not saved: Settings › Save ratings and edits is off".into());
@@ -1161,11 +1147,10 @@ impl Library {
         self.ids.next()
     }
 
-    /// Changes the edits of `items` as one undo step: the open one in
-    /// place, the others in their sidecars. `from_unedited`: the groups
-    /// pasted from a photograph without edits, which leave one without
-    /// edits as it is, and one whose edits were all in them without any
-    /// (`changeEdits`).
+    /// Changes `items`' edits as one undo step: the open one in place, the
+    /// others in their sidecars. `from_unedited`: groups pasted from a
+    /// photograph without edits, which leave an unedited one as is and one
+    /// whose edits were all in them without any (`changeEdits`).
     fn change_edits(
         &mut self,
         items: &[Item],
@@ -1316,9 +1301,9 @@ impl Library {
         }
     }
 
-    /// Duplicate: a virtual copy of each item, a new variant in its sidecar
-    /// with the same edits, rating and flag, listed after the others. The
-    /// grid selects the copies (`select`); the edit view opens the first.
+    /// Duplicate: virtual copy of each item, a new variant in its sidecar with
+    /// the same edits, rating and flag, listed after the others. Grid selects
+    /// the copies (`select`); the edit view opens the first.
     pub fn duplicate(&mut self, items: &[Item]) -> Outcome {
         let mut outcome = Outcome::default();
         if items.is_empty() {
@@ -1400,15 +1385,15 @@ impl Library {
         plan.question(|i| self.name(i), self.delete_is_permanent(plan), self.bin.name())
     }
 
-    /// Whether a delete of `plan` would be for good: its folder's volume
-    /// has no bin. Then always ask first.
+    /// Whether deleting `plan` is permanent: its folder's volume has no bin.
+    /// Then always ask first.
     pub fn delete_is_permanent(&self, plan: &DeletePlan) -> bool {
         !plan.files.is_empty() && !self.bin.available(&self.folder)
     }
 
-    /// Moves `plan`'s photographs to the bin with their sidecars (and their
-    /// camera JPEGs), and removes the rest from theirs, as one undo step. A
-    /// read-only folder deletes nothing.
+    /// Moves `plan`'s photographs to the bin with their sidecars (and camera
+    /// JPEGs), removes the rest from theirs, as one undo step. A read-only
+    /// folder deletes nothing.
     pub fn delete(&mut self, plan: &DeletePlan) -> Outcome {
         let mut outcome = Outcome::default();
         if plan.is_empty() {
@@ -1500,9 +1485,9 @@ impl Library {
 
     // MARK: Undo
 
-    /// Undoes the last library action. Undone at once, it leaves every
-    /// file byte for byte as it was. Ratings changed elsewhere meanwhile are
-    /// merged with; edits are put back as they were.
+    /// Undoes the last library action. Undone at once, every file is byte for
+    /// byte as it was. Ratings changed elsewhere meanwhile are merged with;
+    /// edits are put back as they were.
     pub fn undo(&mut self) -> Option<Outcome> {
         let step = self.undo.pop()?;
         let (inverse, outcome) = self.apply_inverse(step);
@@ -1591,11 +1576,10 @@ impl Library {
         }
     }
 
-    /// Writes each file back as it was before `changes` (`restoreSidecars`):
-    /// the open photograph shows its edits as restored, or its photograph
-    /// opens if it was a duplicate that's gone. A file another app has
-    /// since made unreadable to this version is left alone. Returns the
-    /// changes that would do them again.
+    /// Writes each file back as before `changes` (`restoreSidecars`): the open
+    /// photograph shows its edits as restored, or its photograph opens if it was
+    /// a duplicate that's gone. A file another app since made unreadable to this
+    /// version is left alone. Returns the changes that would redo them.
     fn put_back(&mut self, changes: &[FileChange], outcome: &mut Outcome) -> Vec<FileChange> {
         let mut recorder = Recorder::default();
         for change in changes {

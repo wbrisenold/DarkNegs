@@ -1,9 +1,9 @@
 //! Browser entry points for the spektrafilm engine.
 //!
-//! The page registers the data files a render reads (see
-//! [`spektrafilm_core::data_fs`]), loads a photograph's bytes and renders it
-//! to sRGB RGBA8. A render that read an unregistered file reports the paths
-//! in [`Rendered::missing`]; the page fetches them and renders again.
+//! Page registers the data files a render reads (see
+//! [`spektrafilm_core::data_fs`]), loads a photograph's bytes, renders it to
+//! sRGB RGBA8. A render that read an unregistered file reports the paths in
+//! [`Rendered::missing`]; page fetches them and renders again.
 #![cfg(target_arch = "wasm32")]
 
 mod export;
@@ -29,9 +29,9 @@ use wasm_bindgen::prelude::*;
 #[cfg(feature = "threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// Wakes rayon's workers after the page terminated them, so they end: Safari
-/// doesn't end a worker that waits in `memory.atomic.wait`, as idle ones do,
-/// and their shared memory stayed taken until the tab closed.
+/// Wake rayon's workers after the page terminated them, so they end: Safari
+/// doesn't end a worker waiting in `memory.atomic.wait`, as idle ones do, and
+/// their shared memory stayed taken until the tab closed.
 #[cfg(feature = "threads")]
 #[wasm_bindgen(js_name = wakeThreadPool)]
 pub fn wake_thread_pool() {
@@ -62,8 +62,8 @@ fn start() {
     }));
 }
 
-/// The page's name for this engine, which its panic reports carry: with
-/// threads, the memory and so this are shared with rayon's workers.
+/// Page's name for this engine, carried in panic reports: with threads, the
+/// memory and so this are shared with rayon's workers.
 static INSTANCE: AtomicU32 = AtomicU32::new(0);
 
 #[wasm_bindgen(js_name = setInstance)]
@@ -71,9 +71,8 @@ pub fn set_instance(instance: u32) {
     INSTANCE.store(instance, Ordering::Relaxed);
 }
 
-// A panic aborts its thread. On a rayon worker that leaves the engine's
-// thread waiting forever, so tell the page directly, which then replaces the
-// engine.
+// A panic aborts its thread. On a rayon worker that leaves the engine's thread
+// waiting forever, so tell the page directly; it replaces the engine.
 #[wasm_bindgen(inline_js = "export function report_panic(instance, message) {
     try { new BroadcastChannel('negs-engine-panic').postMessage({ instance, message }); } catch {}
 }")]
@@ -81,16 +80,16 @@ extern "C" {
     fn report_panic(instance: u32, message: &str);
 }
 
-/// Make a data file readable, at its path relative to the data directory
+/// Make a data file readable at its path under the data directory
 /// (`profiles/kodak_portra_400.json`).
 #[wasm_bindgen(js_name = registerData)]
 pub fn register_data(path: &str, bytes: Vec<u8>) {
     data_fs::register(Path::new(DATA_DIR).join(path), bytes);
 }
 
-/// The stock catalog of these profiles, as the native helper's `catalog`
-/// gives it (without its protocol fields), as JSON. Their profiles must be
-/// registered; `web/make-catalog.mjs` runs it at build time.
+/// Stock catalog of these profiles, as the native helper's `catalog` gives it
+/// (without protocol fields), as JSON. Their profiles must be registered;
+/// `web/make-catalog.mjs` runs it at build time.
 #[wasm_bindgen]
 pub fn catalog(stocks: Vec<String>) -> Result<String, JsError> {
     let catalog = spektrafilm_core::catalog::catalog(Path::new(DATA_DIR), stocks)
@@ -98,7 +97,7 @@ pub fn catalog(stocks: Vec<String>) -> Result<String, JsError> {
     Ok(catalog.to_string())
 }
 
-/// The enlarger M/Y filter shifts that print a mid-grey neutral with these
+/// Enlarger M/Y filter shifts that print a mid-grey neutral with these
 /// settings, as the native helper's `balance_print`
 /// ([`spektrafilm_core::print_balance`]); image-independent, on the CPU.
 #[wasm_bindgen(js_name = balancePrint)]
@@ -116,8 +115,8 @@ pub fn balance_print(film: &str, paper: &str, params_json: &str) -> Result<Balan
             spektrafilm_core::print_balance::MIDGRAY,
         )
     })();
-    // A missing neutral-filter database falls back silently, so check even
-    // when it solved.
+    // Missing neutral-filter database falls back silently, so check even when
+    // it solved.
     let missing = missing();
     if !missing.is_empty() {
         return Ok(Balanced {
@@ -149,12 +148,12 @@ pub struct Balanced {
     pub missing: Vec<String>,
 }
 
-/// A preset file's settings applied to the edit's params (`current`, as
-/// JSON), as desktop applies one: [`spektrafilm_core::presets::import`] and
-/// [`spektrafilm_core::presets::apply`], so the [`presets::KEPT`] values stay
-/// the edit's. The stocks' profiles must be registered; until they are,
-/// `missing` names them (and `error` says the stock is unknown, which is
-/// the reason should they not exist).
+/// Preset file's settings applied to the edit's params (`current`, as JSON), as
+/// desktop applies one: [`spektrafilm_core::presets::import`] and
+/// [`spektrafilm_core::presets::apply`], so [`presets::KEPT`] values stay the
+/// edit's. Stocks' profiles must be registered; until they are, `missing` names
+/// them (and `error` says the stock is unknown, the reason should they not
+/// exist).
 ///
 /// [`presets::KEPT`]: spektrafilm_core::presets::KEPT
 #[wasm_bindgen(js_name = importPreset)]
@@ -251,13 +250,12 @@ pub struct PresetResult {
     pub missing: Vec<String>,
 }
 
-/// A presentation border around an exported frame's sRGB RGBA8 bytes, as
-/// the CLI adds one (`spektrafilm-io::border`): `style` (`solid`, `keyline`,
-/// `film` or `35mm`) with `options` (a `BorderOptions` object), and with
-/// `instagram` the 3:4 extension; `film` picks the 35mm edge print. The
-/// bytes are bordered as encoded sRGB values (byte / 255) and rounded back.
-/// Textures it reads but nobody registered come back in `missing`, as for
-/// renders.
+/// Presentation border around an exported frame's sRGB RGBA8 bytes, as the CLI
+/// adds one (`spektrafilm-io::border`): `style` (`solid`, `keyline`, `film` or
+/// `35mm`) with `options` (a `BorderOptions` object), `instagram` for the 3:4
+/// extension; `film` picks the 35mm edge print. Bytes are bordered as encoded
+/// sRGB (byte / 255) and rounded back. Textures it read but nobody registered
+/// come back in `missing`, as for renders.
 #[wasm_bindgen(js_name = addBorder)]
 pub fn add_border(
     rgba: &[u8],
@@ -352,12 +350,12 @@ pub struct Rendered {
     /// sRGB RGBA8, empty when `missing` isn't or the frame was presented.
     pub rgba: Vec<u8>,
     /// Unclipped scan RGB, only for the diagnostic `renderRaw` entry point.
-    /// Normal rendering never allocates or reads back this extra buffer.
+    /// Normal rendering never allocates or reads back this buffer.
     pub scan: Vec<f32>,
     /// Drawn on the engine's canvas (`Engine.setCanvas`) instead.
     pub presented: bool,
     /// Data files the render read but nobody registered, relative to the data
-    /// directory. Register them and render again: the result may have used
+    /// directory. Register them and render again: result may have used
     /// fallbacks in their place.
     pub missing: Vec<String>,
     pub backend: String,
@@ -380,8 +378,8 @@ struct State {
     /// Whether the GPU has a canvas to present on.
     canvas: bool,
     source: Option<Keyed>,
-    /// The source resampled for the last two render sizes: an interactive
-    /// frame and a settled one, as a slider moves and stops.
+    /// Source resampled for the last two render sizes: an interactive frame
+    /// and a settled one, as a slider moves and stops.
     scaled: Vec<(Scaled, Keyed)>,
     /// The last image key handed out.
     keys: u64,

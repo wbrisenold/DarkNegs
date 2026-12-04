@@ -191,6 +191,8 @@ struct CullAnalysisSummary: Equatable {
 struct CullAnalysis: Codable, Hashable, Sendable {
     var version: Int = 4
     var score: Int
+    /// Facet's category for this frame (`negs-cull`); nil on older catalogs.
+    var facetCategory: String? = nil
     var sharpness: Int
     var faceSharpness: Int? = nil
     var faceCaptureQuality: Int? = nil
@@ -517,6 +519,10 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private(set) var refreshing = false
     private(set) var refreshProgress = 0
     private(set) var refreshTotal = 0
+    /// The helper that scores culls through `negs-cull`. Set by `EditorModel`
+    /// when it starts the engine; nil fails cull analysis rather than scoring
+    /// with a second model.
+    @ObservationIgnored weak var engine: EngineClient?
     private(set) var analyzingCull = false
     private(set) var cullProgress = 0
     private(set) var cullTotal = 0
@@ -1348,8 +1354,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
             if Task.isCancelled {
                 break
             }
+            let engine = engine
             let result = await Task.detached(priority: .utility) {
-                CullAnalyzer.analyze(photo.file.url)
+                await CullAnalyzer.analyze(photo.file.url, engine: engine)
             }.value
             let index = photoIndices[photo.file.url].flatMap { index in
                 photos.indices.contains(index) && photos[index].file.url == photo.file.url ? index : nil

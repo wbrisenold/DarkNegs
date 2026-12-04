@@ -4,15 +4,11 @@ use rayon::prelude::*;
 
 /// Separable Gaussian blur on an ImageBuf.
 ///
-/// Uses FIR convolution for small sigma (<= 3.0) and recursive IIR
-/// (Young-van Vliet) for larger sigma. Each channel is processed independently.
-/// Processes rows in parallel via rayon.
-/// Single-channel 2D Gaussian blur. Same separable FIR (σ ≤ 3) +
-/// Young-van Vliet IIR (σ > 3) dispatch as `gaussian_blur`, just on a
-/// `Vec<Scalar>` of length `w * h`. Used by callers that need
-/// per-channel σ — extracting channels and processing each
-/// independently avoids the 3x-redundant work of blurring a 3-channel
-/// ImageBuf where all channels are identical.
+/// FIR convolution for σ ≤ 3.0, recursive IIR (Young-van Vliet) above. Each
+/// channel independent; rows in parallel via rayon.
+/// Single-channel 2D Gaussian blur: same FIR (σ ≤ 3) / Young-van Vliet IIR
+/// (σ > 3) dispatch on a `Vec<Scalar>` of `w * h`. For per-channel σ, it avoids
+/// the 3× redundant work of blurring a 3-channel ImageBuf with equal channels.
 pub fn gaussian_blur_channel(data: &[Scalar], w: u32, h: u32, sigma: f32) -> Vec<Scalar> {
     let wu = w as usize;
     let hu = h as usize;
@@ -28,12 +24,11 @@ pub fn gaussian_blur_channel(data: &[Scalar], w: u32, h: u32, sigma: f32) -> Vec
     chan
 }
 
-/// Sum-of-3-Gaussians approximation of an isotropic 2D exponential PSF
-/// `exp(-r / decay) / (2π · decay²)`. Matches Python's
-/// `fast_exponential_filter` with `n_gaussians=3` bit-for-bit (same
-/// amplitudes and σ/λ ratios; relies on `gaussian_blur_channel`'s
-/// FIR/IIR dispatch matching Python's). Used for the scatter-tail
-/// component of halation.
+/// Sum-of-3-Gaussians approximation of isotropic 2D exponential PSF
+/// `exp(-r / decay) / (2π · decay²)`. Bit-for-bit match with Python's
+/// `fast_exponential_filter` at `n_gaussians=3` (same amplitudes and σ/λ
+/// ratios; relies on `gaussian_blur_channel`'s FIR/IIR dispatch matching).
+/// Scatter tail of halation.
 pub fn exponential_filter_channel(
     data: &[Scalar],
     w: u32,
@@ -110,9 +105,8 @@ fn blur_1d_parallel(
     sigma: Scalar,
     horizontal: bool,
 ) {
-    // Python `_dispatch_2d`: `sigma >= SMALL_SIGMA_MAX (=3.0) → IIR`,
-    // strictly less → FIR. We use the same `>=` boundary so σ exactly
-    // at 3.0 doesn't pick a different branch than Python.
+    // Python `_dispatch_2d`: `sigma >= SMALL_SIGMA_MAX (=3.0) → IIR`, strictly
+    // less → FIR. Same `>=` boundary, so σ = 3.0 picks Python's branch.
     if sigma < from_f64(3.0) {
         fir_blur_1d(src, dst, w, h, sigma, horizontal);
     } else {
@@ -120,8 +114,8 @@ fn blur_1d_parallel(
     }
 }
 
-/// FIR Gaussian blur (truncated kernel). Good for small sigma. Borders
-/// reflect with the edge sample repeated, as in Python's `_fir_2d_fused`.
+/// FIR Gaussian blur (truncated kernel), small σ. Borders reflect with the
+/// edge sample repeated, as Python's `_fir_2d_fused`.
 fn fir_blur_1d(
     src: &[Scalar],
     dst: &mut [Scalar],
@@ -130,14 +124,11 @@ fn fir_blur_1d(
     sigma: Scalar,
     horizontal: bool,
 ) {
-    // Python `_gaussian_kernel_1d`: `radius = int(truncate * sigma + 0.5)`
-    // with `truncate=3.0`. `int(x)` on a non-negative float truncates
-    // toward zero, which for `truncate·sigma + 0.5` is the standard
-    // "round half up" rule. `(x + 0.5) as usize` produces the same
-    // value as Python's `int(x + 0.5)` for all positive inputs we
-    // care about. Rust used to use `.ceil()` here, which biases the
-    // radius up by 1 when `truncate·sigma` lands at a half-integer
-    // and changes the FIR kernel size — measurable parity drift.
+    // Python `_gaussian_kernel_1d`: `radius = int(truncate * sigma + 0.5)`,
+    // `truncate=3.0`. `int(x)` truncates toward zero, i.e. round half up for
+    // `truncate·sigma + 0.5`; `(x + 0.5) as usize` matches for the positive
+    // inputs here. `.ceil()` biased the radius up by 1 at half-integer
+    // `truncate·sigma`, changing FIR kernel size: measurable parity drift.
     let radius = (from_f64(3.0) * sigma + from_f64(0.5)) as usize;
     let kernel = make_gaussian_kernel(sigma, radius);
     let r = radius as isize;
@@ -182,10 +173,10 @@ fn fir_blur_1d(
     }
 }
 
-/// Python `_reflect` in `fast_gaussian_filter.py`, i.e. scipy.ndimage
-/// `mode='reflect'` (numpy `symmetric`): `d c b a | a b c d | d c b a`, the
-/// edge sample repeated. The pattern has period `2n`, so a kernel wider than
-/// the image keeps folding back and forth across it.
+/// Python `_reflect` in `fast_gaussian_filter.py`: scipy.ndimage
+/// `mode='reflect'` (numpy `symmetric`), `d c b a | a b c d | d c b a`, edge
+/// sample repeated. Period `2n`, so a kernel wider than the image folds back
+/// and forth across it.
 #[inline]
 fn reflect_index(i: isize, n: usize) -> usize {
     let n = n as isize;
@@ -205,11 +196,11 @@ fn iir_blur_1d(
     sigma: Scalar,
     horizontal: bool,
 ) {
-    // Keep coefficients AND recurrence state in f64 even for f32 pixels.
-    // The poles approach 1 at large sigma: cancellation in 1-b1-b2-b3
-    // and accumulated f32 roundoff bias even a constant image (notably the
-    // wide DIR tail). Different native/WASM libm rounding then amplified
-    // into visible differences. Pixel buffers remain in Scalar precision.
+    // Coefficients and recurrence state in f64 even for f32 pixels: poles
+    // approach 1 at large σ, so cancellation in 1-b1-b2-b3 and f32 roundoff
+    // bias even a constant image (notably the wide DIR tail), and native/WASM
+    // libm rounding amplified into visible differences. Buffers stay in Scalar
+    // precision.
     let sigma = sigma as f64;
     let q = if sigma >= 2.5 {
         0.98711 * sigma - 0.96330
@@ -232,9 +223,9 @@ fn iir_blur_1d(
                 iir_filter_row(row_src, row_dst, a, b1, b2, b3);
             });
     } else {
-        // Vertical recursive filtering has a true dependency down each column,
-        // so columns are independent work items. Store them column-major first
-        // to keep parallel writes contiguous, then transpose back to row-major.
+        // Vertical IIR has a true dependency down each column, so columns are
+        // independent work items. Store column-major so parallel writes stay
+        // contiguous, then transpose back to row-major.
         let mut col_major = vec![ZERO; w * h];
         col_major
             .par_chunks_exact_mut(h)
@@ -275,11 +266,10 @@ fn iir_filter_row(src: &[Scalar], dst: &mut [Scalar], a: f64, b1: f64, b2: f64, 
     //         dst[j] = w
     //         w3 = w2; w2 = w1; w1 = w
     //
-    // Crucially, the state is initialized to the FIRST sample (not zero),
-    // and the iteration covers EVERY index in both directions (not
-    // n-3..0). The previous Rust code zeroed the state and skipped the
-    // last three positions in the backward pass — which produced a
-    // small but visible edge bias vs. Python at every halation σ.
+    // State starts at the FIRST sample (not zero) and every index runs in both
+    // directions (not n-3..0). Old Rust code zeroed state and skipped the last
+    // three backward positions, a small visible edge bias vs Python at every
+    // halation σ.
     let x0 = src[0] as f64;
     let mut w1 = x0;
     let mut w2 = x0;

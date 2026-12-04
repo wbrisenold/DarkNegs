@@ -17,6 +17,7 @@ use clap::{Parser, Subcommand};
 use spektrafilm_core::params::RuntimeParams;
 use spektrafilm_core::pipeline::Pipeline;
 use spektrafilm_core::profile;
+use spektrafilm_io::metadata::MetadataPolicy;
 use spektrafilm_io::resize::Fit;
 use spektrafilm_math::colorspace::RgbColourspace;
 
@@ -31,8 +32,8 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
-// Parsed once at startup and never collected, so the inline subcommand fields
-// cost less than boxing every argument.
+// Parsed once at startup, never collected: inline subcommand fields cost less
+// than boxing every argument.
 #[allow(clippy::large_enum_variant)]
 enum Commands {
     /// Process an image through the film simulation pipeline.
@@ -72,6 +73,11 @@ enum Commands {
         /// Omit the source photograph's camera metadata.
         #[arg(long)]
         no_metadata: bool,
+        /// What the output carries of the source's camera records:
+        /// "preserve" (all), "no-location" (camera, lens and exposure, no
+        /// GPS position), or "strip" (nothing).
+        #[arg(long, value_name = "POLICY", default_value = "preserve")]
+        metadata: String,
         /// Film stock name (e.g. kodak_portra_400).
         #[arg(long)]
         film: String,
@@ -223,6 +229,7 @@ fn main() -> Result<()> {
             input_colour,
             input_linear,
             no_metadata,
+            metadata,
             film,
             paper,
             scan_film,
@@ -265,12 +272,14 @@ fn main() -> Result<()> {
                 color: border_color.unwrap_or(defaults.color),
                 line_color: keyline_color.unwrap_or(defaults.line_color),
             };
+            let metadata_policy = parse_metadata_policy(&metadata, no_metadata)?;
             cmd_process(
                 &input,
                 &output,
                 spektrafilm_io::save::SaveOptions {
                     jpeg_quality,
-                    copy_metadata: !no_metadata,
+                    copy_metadata: metadata_policy != MetadataPolicy::Strip,
+                    metadata_policy,
                     bit_depth,
                     ..Default::default()
                 },
@@ -320,16 +329,16 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// A params file. One from before `io.input_interpretation` keeps the
-/// meaning of its input fields; see `infer_input_interpretation`.
+/// Params file. One from before `io.input_interpretation` keeps the meaning of
+/// its input fields; see `infer_input_interpretation`.
 fn read_params(path: &Path) -> Result<RuntimeParams> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("opening params file: {}", path.display()))?;
     let mut value: serde_json::Value =
         serde_json::from_str(&text).context("parsing params file")?;
     spektrafilm_core::params::infer_input_interpretation(&mut value);
-    // A Relight surface map travels beside the params as a path, never inside
-    // them: it is per-run scene data, not an edit.
+    // Relight surface map travels beside the params as a path, never inside
+    // them: per-run scene data, not an edit.
     let map_path = value
         .get("relight_map_path")
         .and_then(|path| path.as_str())
@@ -346,6 +355,19 @@ fn read_params(path: &Path) -> Result<RuntimeParams> {
 }
 
 /// `--input-colour`: auto, manual, or a colour space to assume.
+/// `--metadata` and the older `--no-metadata`, resolved to one policy.
+fn parse_metadata_policy(spec: &str, no_metadata: bool) -> Result<MetadataPolicy> {
+    if no_metadata {
+        return Ok(MetadataPolicy::Strip);
+    }
+    match spec {
+        "preserve" => Ok(MetadataPolicy::Preserve),
+        "no-location" => Ok(MetadataPolicy::NoLocation),
+        "strip" => Ok(MetadataPolicy::Strip),
+        other => bail!("unknown --metadata policy {other:?}: use preserve, no-location or strip"),
+    }
+}
+
 fn parse_input_colour(spec: &str, linear: bool) -> Result<spektrafilm_io::InputInterpretation> {
     use spektrafilm_io::InputInterpretation;
     let interpretation = match spec.to_ascii_lowercase().as_str() {
@@ -413,7 +435,7 @@ fn cmd_process(
         .with_context(|| format!("loading print profile: {print_stock}"))?;
     eprintln!("Profiles loaded: {} ms", t.elapsed().as_millis());
 
-    // Load params (defaults + optional overrides)
+    // Load params: defaults plus optional overrides
     let mut params = if let Some(pf) = params_file {
         read_params(pf)?
     } else {
@@ -450,9 +472,9 @@ fn cmd_process(
     }
     let (rotate_cw, flip) = (params.io.rotate_cw, params.io.flip);
     let encoded = params.io.output_cctf_encoding;
-    // Borders, the 35mm strip and resizing work in the output space.
+    // Borders, 35mm strip and resizing work in the output space.
     let finish = spektrafilm_io::encoding::Encoding::new(&params.io.output_color_space, encoded);
-    // The pipeline falls back to sRGB for a name it doesn't know; so does the profile.
+    // Pipeline falls back to sRGB for an unknown name; so does the profile.
     save_options.color_space = RgbColourspace::output(&params.io.output_color_space)
         .name
         .into();
@@ -483,8 +505,8 @@ fn cmd_process(
         t.elapsed().as_millis()
     );
 
-    // A negative's flat field divides the scan as it is read, before the
-    // base is measured, as the app's helper does.
+    // A negative's flat field divides the scan as it is read, before the base
+    // is measured, as the app's helper does.
     if let Some(light) = spektrafilm_core::flat_field::requested(&params) {
         let t = Instant::now();
         let applied = match spektrafilm_core::flat_field::FlatField::load(light, &params) {
@@ -507,17 +529,17 @@ fn cmd_process(
         }
     }
 
-    // Auto exposure meters the full source, before any resize, as the native
-    // preview does, so an export has the preview's exposure.
+    // Auto exposure meters the full source before any resize, as the native
+    // preview does, so an export gets the preview's exposure.
     let metering = params
         .camera
         .auto_exposure
         .then(|| spektrafilm_core::stages::filming::metering_preview(&image));
 
-    // Image Size: resize the source before the film, so grain and halation
-    // form at the working size. A Longest side target in the params describes
-    // the cropped photograph, so it is resolved with --crop; the crop itself
-    // still applies after the pipeline. The params then ask for no resize.
+    // Image Size: resize source before the film, so grain and halation form at
+    // the working size. A Longest side target describes the cropped photograph,
+    // so it is resolved with --crop; crop still applies after the pipeline.
+    // Params then ask for no resize.
     let t = Instant::now();
     let (image, size) = spektrafilm_core::image_size::prepare(image, &mut params, crop.as_ref())
         .context("image size")?;
@@ -535,10 +557,10 @@ fn cmd_process(
     // Select backend
     let backend = spektrafilm_gpu::select_backend();
 
-    // Run pipeline (with full Hanatos2025 spectral upsampling)
+    // Run pipeline, full Hanatos2025 spectral upsampling.
     let t = Instant::now();
-    // A missing LUT or invalid configuration must fail the export. Falling
-    // back used to silently discard the user's parameters and spectral model.
+    // Missing LUT or invalid config must fail the export: fallback used to
+    // silently discard the user's parameters and spectral model.
     let mut pipeline = Pipeline::new_with_spectral(film, print, params, data_dir)
         .map_err(anyhow::Error::msg)
         .context("building spectral pipeline")?;
@@ -546,9 +568,9 @@ fn cmd_process(
         pipeline = pipeline.with_metering_preview(metering);
     }
     let (result, used_backend) = if iters > 1 {
-        // Warm-cache bench: process the image `iters` times in the same backend
-        // instance. The first iteration pays shader-compile cost; subsequent ones
-        // hit the cache and reflect "GUI live preview" performance.
+        // Warm-cache bench: process `iters` times on one backend instance. First
+        // iteration pays shader compile; later ones hit the cache and reflect
+        // "GUI live preview" performance.
         let mut last = pipeline.process_with_backend(image.clone(), backend.as_ref());
         let iter1_ms = t.elapsed().as_millis();
         eprintln!("Pipeline (iter 1): {} ms (cold)", iter1_ms);
@@ -569,15 +591,15 @@ fn cmd_process(
     };
     eprintln!("Backend: {used_backend}");
 
-    // The scan is unclipped, like Python's. Crop, border and resize work on the
+    // Scan is unclipped, like Python's. Crop, border and resize work on the
     // photograph as the file will hold it, so clip first when one applies;
-    // otherwise `--raw-out` keeps the unclipped values and the writer clips.
+    // otherwise `--raw-out` keeps unclipped values and the writer clips.
     let mut result = result;
     if crop.is_some() || border.is_some() || fit.is_some() {
         spektrafilm_core::pipeline::clip_to_display(&mut result, encoded);
     }
 
-    // User crop, flip and rotation from the GUI (post-pipeline, matches the preview).
+    // User crop, flip and rotation from the GUI: post-pipeline, matches preview.
     let result = match crop {
         Some(crop) => crop.apply(&result),
         None => result,
@@ -611,7 +633,7 @@ fn cmd_process(
         None => result,
     };
 
-    // Save output, carrying over the input's camera metadata (EXIF).
+    // Save output, carrying the input's camera metadata (EXIF).
     let t = Instant::now();
     let metadata = spektrafilm_io::read_metadata(input);
     spektrafilm_io::save::save_image_with_options(
@@ -628,7 +650,7 @@ fn cmd_process(
         t.elapsed().as_millis()
     );
 
-    // Optional raw f64 dump for bit-exact parity comparison.
+    // Optional raw f64 dump for bit-exact parity.
     if let Some(p) = raw_out {
         use std::io::Write;
         let buf: Vec<f64> = result.data.iter().map(|&v| v as f64).collect();
@@ -753,12 +775,11 @@ struct NegativeOptions {
 }
 
 impl NegativeOptions {
-    /// What the app does on choosing "Your negative": detect the base (or
-    /// read it at --base-point), balance the print for the film, base and
-    /// paper and meter its print exposure, or with --auto-print print the
-    /// frame as an auto printer would; both read the picture inside the
-    /// film's edges when it was found, else the frame less a border.
-    /// Returns that picture as a crop, if found.
+    /// What the app does on choosing "Your negative": detect the base (or read
+    /// it at --base-point), balance the print for film, base and paper, meter
+    /// its print exposure, or with --auto-print print as an auto printer would;
+    /// both read the picture inside the film's edges when found, else the frame
+    /// less a border. Returns that picture as a crop, if found.
     fn prepare(
         &self,
         film: &profile::Profile,

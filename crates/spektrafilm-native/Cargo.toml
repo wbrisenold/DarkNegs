@@ -12,6 +12,8 @@ spektrafilm-math.workspace = true
 spektrafilm-io.workspace = true
 # The Develop panel's scopes, counted where the preview buffer is.
 negs-scopes = { path = "../negs-scopes" }
+# Facet's cull score, the only cull model the app uses.
+negs-cull = { path = "../negs-cull" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

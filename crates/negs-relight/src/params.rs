@@ -2,16 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The three light types the reference offers.
+/// Three light types the reference offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LightKind {
-    /// A bulb: spreads in every direction and fades with distance.
+    /// Bulb: spreads every direction, fades with distance.
     #[default]
     Point,
-    /// A bulb with a cone, aimed by a second handle.
+    /// Bulb with cone, aimed by second handle.
     Spot,
-    /// The sun: one direction, no falloff.
+    /// Sun: one direction, no falloff.
     Directional,
 }
 
@@ -20,29 +20,29 @@ pub enum LightKind {
 #[serde(default)]
 pub struct Light {
     pub kind: LightKind,
-    /// Colour in sRGB, 0…1 per channel (the panel's hex value, decoded).
+    /// sRGB colour, 0…1 per channel (panel hex value, decoded).
     pub color: [f32; 3],
-    /// 0…100. At 100 a surface facing the light gains 4.0 before falloff.
+    /// 0…100. At 100, surface facing light gains 4.0 before falloff.
     pub intensity: f32,
-    /// Point and spot placement in the frame, 0…1 from the top left.
+    /// Point and spot placement in frame, 0…1 from top left.
     pub position: [f32; 2],
-    /// Where a spot's beam points, 0…1 in the frame.
+    /// Where spot beam points, 0…1 in frame.
     pub aim: [f32; 2],
-    /// Point and spot: 0 just in front of the scene, 100 behind it.
+    /// Point and spot: 0 just in front of scene, 100 behind.
     pub depth: f32,
-    /// Point and spot: 0…100, widening the distance over which light fades.
+    /// Point and spot: 0…100, widens distance over which light fades.
     pub falloff: f32,
-    /// Directional and spot: degrees around the frame, 0…360.
+    /// Directional and spot: degrees around frame, 0…360.
     pub angle: f32,
-    /// Directional and spot: degrees above the horizon, −180…180.
+    /// Directional and spot: degrees above horizon, −180…180.
     pub elevation: f32,
-    /// Spot: 0…100, which maps to a 5°…85° half angle.
+    /// Spot: 0…100, maps to a 5°…85° half angle.
     pub cone: f32,
-    /// Spot: 0…100, softening the beam's edge.
+    /// Spot: 0…100, softens beam edge.
     pub feather: f32,
-    /// −100…100, shifting the colour warm or cool.
+    /// −100…100, shifts colour warm or cool.
     pub temperature: f32,
-    /// −100…100, shifting the colour toward green or magenta.
+    /// −100…100, shifts colour toward green or magenta.
     pub tint: f32,
 }
 
@@ -67,7 +67,7 @@ impl Default for Light {
 }
 
 impl Light {
-    /// Rejects values the reference's sliders cannot produce.
+    /// Reject values reference sliders cannot produce.
     pub fn validate(&self) -> Result<(), String> {
         for (name, value) in [
             ("intensity", self.intensity),
@@ -135,20 +135,20 @@ impl Light {
     }
 }
 
-/// The whole tool: global light level, wrap, specular, shadows, and lights.
+/// Whole tool: global light level, wrap, specular, shadows, lights.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Params {
     pub enabled: bool,
-    /// −100…100; the scene starts at half brightness at the −50 default.
+    /// −100…100; scene starts at half brightness at −50 default.
     pub ambient: f32,
-    /// 0…100; how far light wraps around a surface.
+    /// 0…100; how far light wraps round a surface.
     pub softness: f32,
     /// 0…100; specular highlights.
     pub shine: f32,
-    /// Let the lights cast shadows.
+    /// Lights cast shadows.
     pub shadows: bool,
-    /// 0…100; blur radius of the cast shadows.
+    /// 0…100; cast shadow blur radius.
     pub shadow_softness: f32,
     pub lights: Vec<Light>,
 }
@@ -168,7 +168,7 @@ impl Default for Params {
 }
 
 impl Params {
-    /// Off, or on with no lights: the render must be untouched.
+    /// Off, or on with no lights: render must be untouched.
     pub fn is_identity(&self) -> bool {
         !self.enabled || self.lights.is_empty()
     }
@@ -199,7 +199,7 @@ impl Params {
         Ok(())
     }
 
-    /// A stable hash for the render caches; equal settings, equal gain.
+    /// Stable hash for render caches; equal settings, equal gain.
     pub fn digest(&self) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         for value in [

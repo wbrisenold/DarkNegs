@@ -1,4 +1,4 @@
-//! The per-channel histogram the panel draws as filled areas.
+//! Per-channel histogram the panel draws as filled areas.
 
 use crate::color::luma_code;
 use crate::frame::Frame;
@@ -6,10 +6,10 @@ use crate::frame::Frame;
 /// Bins per channel.
 pub const BINS: usize = 256;
 
-/// Gaussian radius used to smooth each channel: `ceil(3 * sigma)`, sigma 2.
+/// Gaussian radius per channel: `ceil(3 * sigma)`, sigma 2.
 const SMOOTHING_RADIUS: usize = 6;
 
-/// Per-channel bin counts, smoothed and normalised into `0.0..=1.0`.
+/// Per-channel bin counts, smoothed, normalised into `0.0..=1.0`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Histogram {
     /// Red channel.
@@ -18,7 +18,7 @@ pub struct Histogram {
     pub green: [f32; BINS],
     /// Blue channel.
     pub blue: [f32; BINS],
-    /// Luma, using the documented integer weights.
+    /// Luma, with the documented integer weights.
     pub luma: [f32; BINS],
 }
 
@@ -33,13 +33,12 @@ impl Default for Histogram {
     }
 }
 
-/// Bins `frame` into 256 steps per channel, then smooths and normalises each
-/// channel independently.
+/// Bin `frame` into 256 steps per channel, then smooth and normalise each
+/// channel alone.
 ///
-/// Every other pixel is sampled, with the phase staggered per row so a
-/// half-resolution scan does not band along one column parity. Each channel is
-/// smoothed with a sigma-2 Gaussian and divided by its 99th-percentile bin, so
-/// one tall spike cannot flatten the rest of the distribution.
+/// Samples every other pixel, phase staggered per row so a half-resolution scan
+/// does not band along one column parity. Each channel: sigma-2 Gaussian, then
+/// divide by its 99th-percentile bin, so one tall spike cannot flatten the rest.
 pub fn histogram(frame: &Frame) -> Histogram {
     let width = frame.width();
     let mut counts = [[0u64; BINS]; 4];
@@ -69,7 +68,7 @@ pub fn histogram(frame: &Frame) -> Histogram {
     out
 }
 
-/// Gaussian kernel of radius 6 for sigma 2, normalised to unit mass.
+/// Gaussian kernel, radius 6, sigma 2, unit mass.
 fn kernel() -> [f64; 2 * SMOOTHING_RADIUS + 1] {
     let sigma_sq = 2.0 * 2.0 * 2.0;
     let mut kernel = [0.0; 2 * SMOOTHING_RADIUS + 1];
@@ -85,7 +84,7 @@ fn kernel() -> [f64; 2 * SMOOTHING_RADIUS + 1] {
     kernel
 }
 
-/// Convolves `values` with the sigma-2 kernel, clamping at the ends.
+/// Convolve `values` with the sigma-2 kernel, clamped at the ends.
 fn smooth(values: &mut [f64; BINS]) {
     let kernel = kernel();
     let source = *values;
@@ -100,8 +99,8 @@ fn smooth(values: &mut [f64; BINS]) {
     }
 }
 
-/// Divides by the 99th-percentile bin and clamps to 1, or zeroes an empty
-/// channel instead of dividing by zero.
+/// Divide by the 99th-percentile bin, clamp to 1; zero an empty channel
+/// instead of dividing by zero.
 fn normalise(values: &mut [f64; BINS]) {
     let mut sorted = *values;
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));

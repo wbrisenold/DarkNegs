@@ -69,6 +69,16 @@ enum Command {
         params: Box<RuntimeParams>,
     },
     Catalog,
+    /// Facet's cull score over one frame: an RGB8 buffer plus the face and
+    /// EXIF inputs the app measured. Scores through `negs_cull`, never a
+    /// second model; a missing input keeps Facet's own default.
+    CullScore {
+        image: PathBuf,
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        inputs: CullInputs,
+    },
     ExportLut {
         film: String,
         paper: String,
@@ -78,10 +88,10 @@ enum Command {
     },
     /// Unprocessed, identically framed source for the Windows original view.
     /// This does not replace the retained film render used by Save.
-    /// A preset file's text (Python spektrafilm's GUI state) as the stocks
-    /// and params to apply over `params`, which keeps what a preset doesn't
-    /// carry (see `spektrafilm_core::presets::KEPT`). Without `params`, over
-    /// the defaults: enough to check a file.
+    /// Preset file text (Python spektrafilm GUI state) as stocks and params
+    /// applied over `params`, which keeps what a preset doesn't carry (see
+    /// `spektrafilm_core::presets::KEPT`). Without `params`, over defaults:
+    /// enough to check a file.
     PresetImport {
         text: String,
         #[serde(default)]
@@ -285,7 +295,7 @@ enum Command {
         #[serde(default)]
         bounds: Option<[f64; 4]>,
     },
-    /// The magenta and yellow that print `point` (fractions of the whole
+    /// Magenta and yellow that print `point` (fractions of the whole
     /// photograph) neutral (`negative::neutral_print`).
     NegativeNeutral {
         input: PathBuf,
@@ -359,10 +369,10 @@ enum Command {
         #[serde(default)]
         fit: Option<Fit>,
     },
-    /// Memory-bounded tiled full-resolution export directly to disk.
-    /// Keeps large RAWs compact in RAM and renders fixed-size padded tiles on
-    /// GPU (with exact two-pass global grain USM sums) so mobile and low-VRAM
-    /// devices export 24–60 MP photos without holding a full-frame f32 image.
+    /// Memory-bounded tiled full-resolution export straight to disk. Large RAWs
+    /// stay compact in RAM; fixed-size padded tiles render on GPU (exact two-pass
+    /// global grain USM sums), so mobile and low-VRAM devices export 24–60 MP
+    /// without a full-frame f32 image.
     ExportTiled {
         input: PathBuf,
         film: String,
@@ -415,20 +425,20 @@ struct SourceCache {
     /// cache owns decoded frames and render reuse.
     generation: u64,
     source: Option<Source>,
-    /// The source resized to the working/preview dimensions, so edits that
-    /// don't change the size skip a full-resolution resample.
+    /// Source resized to working/preview dimensions, so size-preserving edits
+    /// skip a full-resolution resample.
     scaled: Option<((u32, u32), ImageBuf)>,
-    /// The same for interactive renders, kept beside `scaled` so a drag
-    /// after a full-size render doesn't resample the source again.
+    /// Same for interactive renders, beside `scaled`, so a drag after a
+    /// full-size render doesn't resample the source again.
     interactive: Option<((u32, u32), ImageBuf)>,
     /// Prep's output for the photograph-size and the interactive frame (see
     /// `Pipeline::with_prepared_frame`): each slot only ever sees its frame's
     /// one resample of `source` per size, and is replaced with the source.
     prepared_photo: spektrafilm_core::prep::PreparedFrame,
     prepared_interactive: spektrafilm_core::prep::PreparedFrame,
-    /// The source's auto-exposure metering frame. Every render of the source,
-    /// at any preview or working size, meters it, as the exporter does, so
-    /// the preview's exposure is the export's.
+    /// Source's auto-exposure metering frame. Every render of the source, at any
+    /// preview or working size, meters it as the exporter does, so preview
+    /// exposure is the export's.
     metering: Option<ImageBuf>,
     output: Option<Rendered>,
     /// The source reduced for stock and preset thumbnails.
@@ -436,17 +446,17 @@ struct SourceCache {
     /// Reduced sources for preset thumbnails whose RAW white balance isn't
     /// the main source's, most recent last.
     thumbnail_wb_sources: Vec<WbSource>,
-    /// The metering frame's film exposure in stops for the tone graph's
-    /// histogram, keyed by the source and the render pipeline.
+    /// Metering frame's film exposure in stops for the tone graph's histogram,
+    /// keyed by source and render pipeline.
     film_stops: Option<(String, Vec<[f32; 3]>)>,
     /// The source reduced for a negative's base and auto print
     /// (`negative::analysis_frame`), until the source changes.
     negative_frame: Option<ImageBuf>,
-    /// Counts the sources decoded: with a slot and a size it names a working
-    /// frame's pixels for the backend's film-side cache (ticket 41).
+    /// Counts sources decoded: with a slot and size it names a working frame's
+    /// pixels for the backend's film-side cache (ticket 41).
     source_loads: u64,
-    /// The last light frame read for a negative's flat field, under its
-    /// [`light_frame_key`], or why it couldn't be: read once, not per render.
+    /// Last light frame read for a negative's flat field, under
+    /// [`light_frame_key`], or why not: read once, not per render.
     light_frame: Option<(String, std::result::Result<std::sync::Arc<flat_field::FlatField>, String>)>,
 }
 
@@ -483,8 +493,8 @@ impl SourceCache {
     }
 }
 
-/// The source decoded with another RAW white balance, reduced to the largest
-/// frame a thumbnail develops (`THUMBNAIL_FRAME_MAX`).
+/// Source decoded with another RAW white balance, reduced to the largest frame
+/// a thumbnail develops (`THUMBNAIL_FRAME_MAX`).
 struct WbSource {
     /// Effective (`RawWhiteBalance::effective`).
     wb: spektrafilm_io::RawWhiteBalance,
@@ -513,9 +523,9 @@ const THUMBNAIL_FRAME_MAX: u32 = 1280;
 /// White balances kept for preset thumbnails (few presets differ).
 const THUMBNAIL_WB_SOURCES: usize = 4;
 
-/// The long side a reduced read needs for a thumbnail's frame
-/// ([`thumbnail_dimensions`]) without knowing the photograph's size: the crop's
-/// shorter fraction bounds how much larger than `long_side` the frame can be.
+/// Long side a reduced read needs for a thumbnail's frame
+/// ([`thumbnail_dimensions`]) without the photograph's size: the crop's shorter
+/// fraction bounds how much larger than `long_side` the frame can be.
 #[cfg(test)]
 fn reduced_read_side(long_side: u32, crop: Option<&Crop>) -> u32 {
     let fraction = crop.map_or(1.0, |c| c.width.min(c.height)).max(1e-6);
@@ -531,8 +541,8 @@ fn within((width, height): (u32, u32), image: &ImageBuf) -> (u32, u32) {
     (width.min(image.width), height.min(image.height))
 }
 
-/// The frame developed for a thumbnail: large enough that the crop fills
-/// `long_side`, within a bound (a tight crop then gets fewer pixels).
+/// Frame developed for a thumbnail: large enough that the crop fills
+/// `long_side`, within a bound (a tight crop gets fewer pixels).
 fn thumbnail_dimensions(
     (width, height): (u32, u32),
     long_side: u32,
@@ -653,6 +663,100 @@ struct Rendered {
     image: ImageBuf,
 }
 
+/// Face, EXIF and model inputs the app measures for Facet's scorer.
+///
+/// Every field is optional and stays absent when the app cannot measure it:
+/// Facet's own default then applies, never a guessed value. Scores the app
+/// carries on a 0–100 scale travel here on Facet's 0–10 scale.
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(default)]
+struct CullInputs {
+    iso: Option<f64>,
+    f_stop: Option<f64>,
+    shutter_speed: Option<f64>,
+    aesthetic: Option<f64>,
+    face_count: u32,
+    face_ratio: f64,
+    is_group_portrait: bool,
+    is_blink: bool,
+    is_silhouette: bool,
+    face_quality: Option<f64>,
+    eye_sharpness: Option<f64>,
+    face_sharpness: Option<f64>,
+    comp_score: Option<f64>,
+    isolation_bonus: Option<f64>,
+    power_point_score: Option<f64>,
+    leading_lines_score: Option<f64>,
+    liqe: Option<f64>,
+    aesthetic_iaa: Option<f64>,
+    face_quality_iqa: Option<f64>,
+}
+
+/// Facet's cull score for one RGB8 frame (`negs_cull`), with the technical
+/// metrics it measured returned beside the score and category.
+fn cull_score(image: &Path, width: u32, height: u32, inputs: CullInputs) -> Result<Value> {
+    let pixels = std::fs::read(image).with_context(|| format!("Reading the cull frame {}", image.display()))?;
+    let image = negs_cull::Rgb8Image::new(width as usize, height as usize, &pixels)
+        .ok_or_else(|| anyhow::anyhow!("The cull frame is not width × height × 3 bytes"))?;
+
+    let sharpness = negs_cull::technical::sharpness_data(&image);
+    let histogram = negs_cull::technical::histogram_metrics(&image);
+    let contrast = negs_cull::technical::contrast_score(&image);
+    let noise = negs_cull::technical::noise_estimate(&image);
+    let monochrome = negs_cull::technical::detect_monochrome(&image);
+    let harmony = negs_cull::technical::color_harmony(&image);
+
+    let metrics = negs_cull::PhotoMetrics {
+        aesthetic: inputs.aesthetic.unwrap_or(5.0),
+        tech_sharpness: sharpness.normalized,
+        exposure_score: histogram.exposure_score,
+        comp_score: inputs.comp_score.unwrap_or(5.0),
+        color_score: harmony.normalized,
+        contrast_score: contrast.contrast_score,
+        noise_sigma: noise.noise_sigma,
+        mean_saturation: monochrome.mean_saturation,
+        histogram_spread: histogram.spread,
+        iso: inputs.iso,
+        f_stop: inputs.f_stop,
+        shutter_speed: inputs.shutter_speed,
+        isolation_bonus: inputs.isolation_bonus.unwrap_or(1.0),
+        face_quality: inputs.face_quality.unwrap_or(0.0),
+        eye_sharpness: inputs.eye_sharpness.unwrap_or(0.0),
+        face_sharpness: inputs.face_sharpness.unwrap_or(0.0),
+        power_point_score: inputs.power_point_score.unwrap_or(5.0),
+        leading_lines_score: inputs.leading_lines_score.unwrap_or(0.0),
+        is_blink: inputs.is_blink,
+        is_silhouette: inputs.is_silhouette,
+        shadow_clipped: histogram.shadow_clipped,
+        highlight_clipped: histogram.highlight_clipped,
+        mean_luminance: histogram.mean_luminance,
+        is_monochrome: monochrome.is_monochrome == 1,
+        is_group_portrait: inputs.is_group_portrait,
+        face_count: inputs.face_count,
+        face_ratio: inputs.face_ratio,
+        liqe: inputs.liqe,
+        aesthetic_iaa: inputs.aesthetic_iaa,
+        face_quality_iqa: inputs.face_quality_iqa,
+    };
+    let (score, category) = negs_cull::aggregate(metrics);
+    Ok(json!({
+        "score": score,
+        "category": category.name(),
+        "facet_commit": negs_cull::FACET_COMMIT,
+        "metrics": {
+            "tech_sharpness": sharpness.normalized,
+            "exposure_score": histogram.exposure_score,
+            "contrast_score": contrast.contrast_score,
+            "noise_sigma": noise.noise_sigma,
+            "histogram_spread": histogram.spread,
+            "mean_luminance": histogram.mean_luminance,
+            "mean_saturation": monochrome.mean_saturation,
+            "color_score": harmony.normalized,
+            "is_monochrome": monochrome.is_monochrome == 1,
+        },
+    }))
+}
+
 fn catalog(data: &Path) -> Result<Value> {
     let mut stocks = Vec::new();
     for entry in std::fs::read_dir(data.join("profiles"))? {
@@ -688,16 +792,15 @@ fn declared_preview_colour_space(input: &Path) -> Result<Option<&'static str>> {
 }
 
 impl Session {
-    /// Decodes `input` unless the session already holds it with these
-    /// settings, and at least `max_long_side` large (0 is whole: see
+    /// Decodes `input` unless the session holds it with these settings at least
+    /// `max_long_side` large (0 = whole; see
     /// [`spektrafilm_io::load_image_colour_limited`]).
     ///
     /// A negative with a flat field (`params`, [`flat_field::requested`]) is
-    /// divided by it here, as it is read, so every render, thumbnail and
-    /// one-shot solve of the source sees the same flattened scan and none
-    /// of them pays for it again.
-    /// Drops an unhealthy GPU backend (e.g. after Vulkan device loss) so the
-    /// next call cleanly re-initializes or falls back to CPU.
+    /// divided by it here, as read, so every render, thumbnail and one-shot
+    /// solve sees the same flattened scan and none pays again. Drops an
+    /// unhealthy GPU backend (e.g. after Vulkan device loss) so the next call
+    /// re-initializes cleanly or falls back to CPU.
     fn refresh_backend(&mut self) {
         if self.backend.as_ref().is_some_and(|b| !b.is_healthy()) {
             eprintln!("WARN GPU backend reported device loss; recreating compute backend");
@@ -1061,13 +1164,12 @@ impl Session {
         Ok(result)
     }
 
-    /// `params` with the base found (or read at `point`) and the print
-    /// balanced for `film`, as `negative_base` answers and the app writes
-    /// them on choosing it: what a read-as tile shows. About 0.2 s on the
-    /// analysis frame. The print exposure stays the current one: metering it
-    /// again (as the app does after) takes about 0.9 s a film, too long for
-    /// every tile of the tray, so a tile can print a little lighter or
-    /// darker than the film will once chosen.
+    /// `params` with the base found (or read at `point`) and the print balanced
+    /// for `film`, as `negative_base` answers and the app writes on choosing it:
+    /// what a read-as tile shows. About 0.2 s on the analysis frame. Print
+    /// exposure stays current: metering again (as the app does after) takes about
+    /// 0.9 s a film, too long for every tray tile, so a tile can print lighter or
+    /// darker than the film once chosen.
     #[allow(clippy::too_many_arguments)]
     fn read_negative_for_tile(
         &mut self,
@@ -1152,6 +1254,12 @@ impl Session {
     fn handle(&mut self, request: Request, data: &Path) -> Result<Value> {
         match request.command {
             Command::Catalog => catalog(data),
+            Command::CullScore {
+                image,
+                width,
+                height,
+                inputs,
+            } => cull_score(&image, width, height, inputs),
             Command::Scopes {
                 preview_path,
                 width,
@@ -1890,16 +1998,16 @@ impl Session {
                     );
                     stage_started = Instant::now();
                 }
-                // The uncapped frame an export develops, and the photograph the
-                // crop cuts from it; an invalid or too-large request fails here,
-                // before anything is allocated at that size.
+                // Uncapped frame an export develops, and the photograph the crop
+                // cuts from it; an invalid or too-large request fails here, before
+                // anything is allocated at that size.
                 let size =
                     image_size::resolve(&params, (*source_width, *source_height), crop.as_ref())?;
                 image_size::clear(&mut params);
-                // The photograph's preview, at most 12 MP if limited; an
-                // interactive render is a smaller frame of it that never
-                // enlarges the source. A bounded preview source also caps
-                // settled previews so we never upscale a 4 MP working copy.
+                // Photograph's preview, at most 12 MP if limited; an interactive
+                // render is a smaller frame, never enlarging the source. A bounded
+                // preview source also caps settled previews so a 4 MP working copy
+                // is never upscaled.
                 let photo_dimensions = preview_cap(size.working, limit_preview);
                 let dimensions = match interactive_scale.filter(|&s| s < 1.0) {
                     Some(s) => {
@@ -1954,11 +2062,11 @@ impl Session {
                 if let Some(metering) = &self.source_cache.metering {
                     pipeline = pipeline.with_metering_preview(metering.clone());
                 }
-                // The tone graph's histogram: the photograph's film exposure,
-                // from the metering frame (the whole frame, before spatial effects).
-                // Prep's exposure is a uniform gain, so it shifts the stops like
-                // the camera's; its other controls reshape them, so then the
-                // frame goes through Prep and is counted as exposed.
+                // Tone graph's histogram: the photograph's film exposure from the
+                // metering frame (whole frame, before spatial effects). Prep's
+                // exposure is a uniform gain, shifting stops like the camera's; its
+                // other controls reshape them, so then the frame goes through Prep
+                // and counts as exposed.
                 let histogram = {
                     let metering = self.source_cache.metering.get_or_insert_with(|| {
                         spektrafilm_core::stages::filming::metering_preview(source)
@@ -2120,9 +2228,9 @@ impl Session {
     }
 }
 
-/// References are small, upright, complete camera frames. Decode their ICC/
-/// transfer metadata through the same colour-managed loader as other images;
-/// the solver receives linear sRGB, never encoded PNG samples mistaken for light.
+/// References are small, upright, complete camera frames. Decode ICC/transfer
+/// metadata through the same colour-managed loader as other images; the solver
+/// gets linear sRGB, never encoded PNG samples mistaken for light.
 fn placement_reference(path: &Path, source: &ImageBuf) -> Result<ImageBuf> {
     let metadata = std::fs::metadata(path).context("Reading camera-preview reference")?;
     ensure!(
@@ -2153,11 +2261,10 @@ fn placement_reference(path: &Path, source: &ImageBuf) -> Result<ImageBuf> {
     Ok(reference)
 }
 
-/// What a light frame read for a flat field depends on: the file (its size
-/// and last change) and how it is decoded, which is how its scans are. (A
-/// RAW's white balance mixes into its colours through the camera matrix, so
-/// it changes the map; a preset keeps a negative's, so preset tiles share
-/// the light frame read.)
+/// What a light frame read for a flat field depends on: the file (size, last
+/// change) and how it is decoded, which is how its scans are. A RAW's white
+/// balance mixes into its colours through the camera matrix, changing the map;
+/// a preset keeps a negative's, so preset tiles share the read.
 fn light_frame_key(light: &Path, params: &RuntimeParams) -> String {
     let changed = LightFrame::new(light).stamp;
     let io = &params.io;

@@ -1,11 +1,11 @@
 /// H-D (Hurter-Driffield) characteristic curve interpolation.
 ///
-/// Maps log exposure → density for each CMY channel using the
-/// per-profile density curve tables.
+/// Maps log exposure to density per CMY channel, from the profile's density
+/// curve tables.
 use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::interp;
 
-/// Interpolate density from log exposure for a single pixel value.
+/// Interpolate density from log exposure for one value.
 #[inline]
 pub fn interpolate_density(
     log_exposure_axis: &[f32],
@@ -21,9 +21,9 @@ pub fn interpolate_density(
             log_exp,
         )
     } else {
-        // Per-channel gamma: scale the x-axis by 1/gamma per channel
-        // In Python: log_exposure[:,None]/gamma_factor[None,:]
-        // This means we query at log_exp but on a stretched x-axis
+        // Per-channel gamma: scale x-axis by 1/gamma per channel.
+        // Python: log_exposure[:,None]/gamma_factor[None,:]
+        // Query at log_exp but on a stretched x-axis.
         let x_min = log_exposure_axis[0];
         let x_max = *log_exposure_axis.last().unwrap();
         [
@@ -49,7 +49,7 @@ pub fn interpolate_density(
     }
 }
 
-/// f64 variant — preserves precision through the interpolation.
+/// f64 variant: preserves precision through interpolation.
 pub fn interpolate_exposure_to_density_f64(
     log_raw: &ImageBuf,
     density_curves: &[[f64; 3]],
@@ -67,7 +67,8 @@ pub fn interpolate_exposure_to_density_f64(
     }
 }
 
-/// Interpolate density for a full image. Port of Python `interpolate_exposure_to_density`.
+/// Interpolate density for a whole image. Port of Python
+/// `interpolate_exposure_to_density`.
 pub fn interpolate_exposure_to_density(
     log_raw: &ImageBuf,
     density_curves: &[[f32; 3]],
@@ -86,7 +87,7 @@ pub fn interpolate_exposure_to_density(
     }
 }
 
-/// f64 variant — normalize density curves by subtracting the per-channel minimum.
+/// f64 variant: normalize curves by subtracting the per-channel minimum.
 pub fn normalize_density_curves_f64(curves: &[[f64; 3]]) -> Vec<[f64; 3]> {
     let mut min = [f64::INFINITY; 3];
     for row in curves {
@@ -102,7 +103,7 @@ pub fn normalize_density_curves_f64(curves: &[[f64; 3]]) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Normalize density curves by subtracting the per-channel minimum.
+/// Normalize curves by subtracting the per-channel minimum.
 pub fn normalize_density_curves(curves: &[[f32; 3]]) -> Vec<[f32; 3]> {
     let mut min = [f32::INFINITY; 3];
     for row in curves {
@@ -118,7 +119,7 @@ pub fn normalize_density_curves(curves: &[[f32; 3]]) -> Vec<[f32; 3]> {
         .collect()
 }
 
-/// Get max density per channel from curves.
+/// Max density per channel.
 pub fn max_density(curves: &[[f32; 3]]) -> [f32; 3] {
     let mut max = [f32::NEG_INFINITY; 3];
     for row in curves {
@@ -131,8 +132,8 @@ pub fn max_density(curves: &[[f32; 3]]) -> [f32; 3] {
     max
 }
 
-/// Get max density per channel from f64 curves — Python parity for grain
-/// which reads the profile's f64 `density_curves` directly.
+/// Max density per channel from f64 curves: Python parity for grain, which
+/// reads the profile's f64 `density_curves` directly.
 pub fn max_density_f64(curves: &[[f64; 3]]) -> [f64; 3] {
     let mut max = [f64::NEG_INFINITY; 3];
     for row in curves {

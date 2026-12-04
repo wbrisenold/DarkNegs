@@ -11,10 +11,13 @@ use crate::category::PhotoAttributes;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     GroupPortrait,
+    Silhouette,
     Portrait,
     PortraitBw,
+    LongExposure,
     Night,
     Monochrome,
+    HumanOthers,
     Default,
 }
 
@@ -22,10 +25,13 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Category::GroupPortrait => "group_portrait",
+            Category::Silhouette => "silhouette",
             Category::Portrait => "portrait",
             Category::PortraitBw => "portrait_bw",
+            Category::LongExposure => "long_exposure",
             Category::Night => "night",
             Category::Monochrome => "monochrome",
+            Category::HumanOthers => "human_others",
             Category::Default => "default",
         }
     }
@@ -70,6 +76,18 @@ pub struct PhotoMetrics {
     pub is_group_portrait: bool,
     pub face_count: u32,
     pub face_ratio: f64,
+    /// EXIF shutter speed in seconds; the long-exposure category reads it.
+    pub shutter_speed: Option<f64>,
+    /// `liqe` score when a LIQE model supplied one. `None` is Facet's
+    /// unavailable metric: the key is left out, its weight contributes nothing
+    /// and the remaining weights are not rescaled.
+    pub liqe: Option<f64>,
+    /// `aesthetic_iaa` score when an IAA model supplied one; `None` as for
+    /// [`Self::liqe`].
+    pub aesthetic_iaa: Option<f64>,
+    /// `face_quality_iqa` score when an IQA model supplied one; `None` as for
+    /// [`Self::liqe`].
+    pub face_quality_iqa: Option<f64>,
 }
 
 impl Default for PhotoMetrics {
@@ -101,6 +119,10 @@ impl Default for PhotoMetrics {
             is_group_portrait: false,
             face_count: 0,
             face_ratio: 0.0,
+            shutter_speed: None,
+            liqe: None,
+            aesthetic_iaa: None,
+            face_quality_iqa: None,
         }
     }
 }
@@ -116,7 +138,7 @@ impl PhotoMetrics {
             is_silhouette: self.is_silhouette,
             mean_luminance: self.mean_luminance,
             iso: self.iso,
-            shutter_speed: None,
+            shutter_speed: self.shutter_speed,
             focal_length: None,
             f_stop: self.f_stop,
         }
@@ -269,6 +291,62 @@ pub fn weights(category: Category) -> CategoryWeights {
                 None,
                 None,
             ),
+            Category::Silhouette => (
+                vec![
+                    ("aesthetic", 34.0),
+                    ("composition", 28.0),
+                    ("contrast", 10.0),
+                    ("exposure", 9.0),
+                    ("face_quality", 5.0),
+                    ("color", 4.0),
+                    ("aesthetic_iaa", 2.0),
+                    ("liqe", 8.0),
+                ],
+                0.3,
+                None,
+                Some(true),
+                1.0,
+                None,
+                Some(true),
+            ),
+            Category::HumanOthers => (
+                vec![
+                    ("aesthetic", 39.0),
+                    ("exposure", 4.0),
+                    ("composition", 24.0),
+                    ("tech_sharpness", 4.0),
+                    ("face_quality", 7.0),
+                    ("eye_sharpness", 4.0),
+                    ("color", 4.0),
+                    ("contrast", 4.0),
+                    ("aesthetic_iaa", 1.0),
+                    ("liqe", 9.0),
+                ],
+                0.3,
+                None,
+                None,
+                1.0,
+                None,
+                None,
+            ),
+            Category::LongExposure => (
+                vec![
+                    ("aesthetic", 47.0),
+                    ("composition", 33.0),
+                    ("color", 2.0),
+                    ("exposure", 3.0),
+                    ("tech_sharpness", 2.0),
+                    ("contrast", 4.0),
+                    ("leading_lines", 2.0),
+                    ("liqe", 7.0),
+                ],
+                0.0,
+                None,
+                None,
+                1.0,
+                None,
+                None,
+            ),
             Category::Monochrome => (
                 vec![
                     ("aesthetic", 62.0),
@@ -373,7 +451,7 @@ pub fn build_metric_vector(metrics: PhotoMetrics, category: Category) -> Vec<(&'
         composition_raw
     };
 
-    vec![
+    let mut vector = vec![
         ("aesthetic", safe_float(metrics.aesthetic, 5.0, None, None)),
         ("face_quality", safe_float(metrics.face_quality, 5.0, None, None)),
         (
@@ -401,7 +479,19 @@ pub fn build_metric_vector(metrics: PhotoMetrics, category: Category) -> Vec<(&'
         ),
         ("noise", (10.0 - noise_sigma * 0.7).clamp(0.0, 10.0)),
         ("isolation", isolation_score),
-    ]
+    ];
+    // Facet adds these only when the metric is available; an absent model's
+    // weight then contributes nothing rather than a neutral 5.0.
+    for (name, value) in [
+        ("aesthetic_iaa", metrics.aesthetic_iaa),
+        ("liqe", metrics.liqe),
+        ("face_quality_iqa", metrics.face_quality_iqa),
+    ] {
+        if let Some(value) = value {
+            vector.push((name, safe_float(value, 5.0, Some(0.0), Some(10.0))));
+        }
+    }
+    vector
 }
 
 /// `weighted_metric_contribution`.
@@ -459,9 +549,9 @@ pub fn aggregate(metrics: PhotoMetrics) -> (f64, Category) {
     let apply_blink_penalty = weights
         .apply_blink_penalty
         .unwrap_or_else(|| category.is_face_category());
-    // Facet only skips clipping on the silhouette category, which this subset
-    // does not ship, so the default is "do not skip".
-    let skip_clipping_penalty = weights.skip_clipping_penalty.unwrap_or(false);
+    let skip_clipping_penalty = weights
+        .skip_clipping_penalty
+        .unwrap_or(category == Category::Silhouette);
     let skip_oversaturation_penalty = weights
         .skip_oversaturation_penalty
         .unwrap_or(category == Category::Night);

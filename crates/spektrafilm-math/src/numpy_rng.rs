@@ -1,14 +1,11 @@
-//! Bit-exact ports of numpy's legacy `RandomState` distribution
-//! algorithms. Used by the CPU "export-mode" grain path to produce the
-//! same per-pixel noise as the Python reference (`scipy.stats.poisson.rvs`
-//! / `scipy.stats.binom.rvs` end up calling numpy's `random_poisson` /
+//! Bit-exact ports of numpy's legacy `RandomState` distributions, used by the
+//! CPU "export-mode" grain path for the same per-pixel noise as Python
+//! (`scipy.stats.poisson.rvs` / `binom.rvs` call numpy's `random_poisson` /
 //! `random_binomial`).
 //!
-//! The MT19937 implementation is `rand_mt::Mt`, which produces identical
-//! 32-bit output to numpy from the same scalar seed (verified against
-//! `numpy.random.RandomState(0)` — the first five draws are
-//! 2357136044, 2546248239, 3071714933, 3626093760, 2588848963 on both
-//! implementations).
+//! MT19937 is `rand_mt::Mt`, identical 32-bit output to numpy from the same
+//! scalar seed (checked against `numpy.random.RandomState(0)`: first five draws
+//! 2357136044, 2546248239, 3071714933, 3626093760, 2588848963 on both).
 //!
 //! Source for the distribution algorithms: NumPy's legacy
 //! `numpy/random/src/mt19937/randomkit.c` (now `_mt19937.pyx`):
@@ -29,12 +26,9 @@ pub fn rk_double(rng: &mut Mt) -> f64 {
     (a as f64 * 67108864.0 + b as f64) / 9007199254740992.0
 }
 
-/// Stateful sampler for numpy's `rk_gauss` — wraps an `Mt` with the
-/// one-sample cache that the polar Box-Muller transform requires.
-/// Two normal variates are generated per rejection-sampling pass; one
-/// is returned now, the other is cached for the next call. Matches
-/// `numpy.random.RandomState.standard_normal` bit-exactly when seeded
-/// identically.
+/// Stateful numpy `rk_gauss`: `Mt` plus the one-sample cache polar Box-Muller
+/// needs. Each rejection pass makes two normals; one returns, one caches.
+/// Bit-exact with `numpy.random.RandomState.standard_normal` on the same seed.
 pub struct GaussRng {
     pub rng: Mt,
     has_gauss: bool,
@@ -122,10 +116,9 @@ fn rk_poisson_ptrs(rng: &mut Mt, lam: f64) -> u64 {
         let u = rk_double(rng) - 0.5;
         let v = rk_double(rng);
         let us = 0.5 - u.abs();
-        // numpy casts via `(long)floor(...)` — for positive doubles the
-        // result is the floor toward zero; for negative it rounds toward
-        // -∞ then truncates. We mirror exactly by computing the floor as
-        // f64 and casting through i64 (numpy's `long` is 64-bit on macOS).
+        // numpy casts via `(long)floor(...)`: positive doubles floor toward
+        // zero, negatives round toward -∞ then truncate. Mirrored exactly by
+        // flooring in f64 and casting through i64 (`long` is 64-bit on macOS).
         let k_f = ((2.0 * a / us + b) * u + lam + 0.43).floor();
         let k = k_f as i64;
         if us >= 0.07 && v <= vr {
@@ -135,9 +128,8 @@ fn rk_poisson_ptrs(rng: &mut Mt, lam: f64) -> u64 {
             continue;
         }
         let lhs = v.ln() + invalpha.ln() - (a / (us * us) + b).ln();
-        // numpy uses `loggam(k+1) = ln Γ(k+1) = ln(k!)`. libm provides
-        // `lgamma_r` returning (value, sign) — for positive args the
-        // sign is always +1, so just take the value.
+        // numpy uses `loggam(k+1) = ln Γ(k+1) = ln(k!)`. libm's `lgamma_r`
+        // returns (value, sign); sign is +1 for positive args, so take value.
         let kp1 = (k as f64) + 1.0;
         let rhs = -lam + (k as f64) * loglam - lgamma(kp1);
         if lhs <= rhs {
@@ -189,10 +181,9 @@ fn rk_binomial_inversion(rng: &mut Mt, n: u64, p: f64) -> u64 {
     x
 }
 
-/// BTPE (Binomial Transformed P-rejection Even) algorithm for n·p > 30.
-/// Verbatim port of numpy's `rk_binomial_btpe` (which is in turn the
-/// canonical Kachitvichyanukul-Schmeiser 1988 paper). Heavy lifting —
-/// preserved literal `goto`-style control flow as loops + labels.
+/// BTPE (Binomial Transformed P-rejection Even) for n·p > 30. Verbatim port of
+/// numpy's `rk_binomial_btpe`, i.e. Kachitvichyanukul-Schmeiser 1988; literal
+/// `goto` control flow kept as loops plus labels.
 #[allow(clippy::many_single_char_names)]
 fn rk_binomial_btpe(rng: &mut Mt, n: u64, p: f64) -> u64 {
     let r = p.min(1.0 - p);

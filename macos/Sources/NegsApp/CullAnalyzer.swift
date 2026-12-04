@@ -16,7 +16,7 @@ enum CullAnalyzer {
         let medianLuma: Int
     }
 
-    static func analyze(_ url: URL) -> CullAnalysis? {
+    static func analyze(_ url: URL, engine: EngineClient?) async -> CullAnalysis? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }
@@ -61,70 +61,16 @@ enum CullAnalyzer {
         let utility = aesthetic?.utility ?? false
         let exposure = sharpness.exposure
 
-        // Every available quality signal contributes independently. Missing
-        // signals are omitted and the remaining weights are normalized.
-        var components: [(Double, Double)] = [(Double(sharpness.frame), 0.12),
-                                              (Double(exposure.score), 0.20)]
-        if let faceSharpness = sharpness.face {
-            components.append((Double(faceSharpness), 0.18))
-        }
-        if let faceCaptureQuality {
-            components.append((Double(faceCaptureQuality), 0.15))
-        }
-        if let faceExposure = exposure.faceScore {
-            components.append((Double(faceExposure), 0.10))
-        }
-        if let aesthetic {
-            components.append((Double(aesthetic.score), 0.15))
-        }
-        if let composition {
-            components.append((Double(composition), 0.05))
-        }
-        if let eyesOpen {
-            components.append((eyesOpen ? 100 : 0, 0.05))
-        }
-        let weight = components.reduce(0) { $0 + $1.1 }
-        var score = Int((components.reduce(0) { $0 + $1.0 * $1.1 } / max(weight, 0.001)).rounded())
-        if eyesOpen == false {
-            score = min(score, 48)
-        }
-        if sharpness.frame < 18 {
-            score = min(score, 32)
-        }
-        if let faceSharpness = sharpness.face {
-            // A sharp-looking background cannot compensate for an out-of-focus
-            // primary face. These caps are explicit culling gates, not weights.
-            if faceSharpness < 25 {
-                score = min(score, 30)
-            } else if faceSharpness < 40 {
-                score = min(score, 48)
-            } else if faceSharpness < 55 {
-                score = min(score, 62)
-            }
-        }
-        if exposure.score < 25 {
-            score = min(score, 42)
-        } else if exposure.score < 40 {
-            score = min(score, 56)
-        }
-        if exposure.clippedHighlightsPercent >= 20 || exposure.crushedShadowsPercent >= 20 {
-            score = min(score, 40)
-        } else if exposure.clippedHighlightsPercent >= 8 || exposure.crushedShadowsPercent >= 12 {
-            score = min(score, 56)
-        }
-        if let faceExposure = exposure.faceScore {
-            if faceExposure < 24 {
-                score = min(score, 38)
-            } else if faceExposure < 40 {
-                score = min(score, 54)
-            }
-        }
-        if let faceCaptureQuality, faceCaptureQuality < 20 {
-            score = min(score, 46)
-        }
-        if utility {
-            score = min(score, 40)
-        }
+        // Facet's scorer owns the score (`negs-cull`, through the helper). The
+        // face, eye and EXIF measurements travel with the frame; inputs only
+        // Facet's own models could supply (CLIP aesthetic, IQA, placement) stay
+        // absent rather than being replaced by a different model's value.
+        guard let facet = await facetScore(image, source: source, engine: engine,
+                                           faces: faces, eyesOpen: eyesOpen,
+                                           faceSharpness: sharpness.face,
+                                           faceQuality: faceCaptureQuality)
+        else { return nil }
+        let score = Int((facet.score * 10).rounded())
 
         var reasons: [String] = []
         if let aesthetic {
@@ -191,7 +137,8 @@ enum CullAnalyzer {
             reasons.append("Could not confidently determine eye state")
         }
 
-        return CullAnalysis(score: score, sharpness: sharpness.frame, faceSharpness: sharpness.face,
+        return CullAnalysis(score: score, facetCategory: facet.category,
+                            sharpness: sharpness.frame, faceSharpness: sharpness.face,
                             faceCaptureQuality: faceCaptureQuality, faceExposure: exposure.faceScore,
                             exposure: exposure.score, clippedHighlightsPercent: exposure.clippedHighlightsPercent,
                             crushedShadowsPercent: exposure.crushedShadowsPercent,
@@ -199,6 +146,73 @@ enum CullAnalyzer {
                             aesthetics: aesthetic?.score,
                             composition: composition, eyesOpen: eyesOpen, faceCount: faces.count,
                             utilityImage: utility, reasons: reasons)
+    }
+
+    private struct FacetScore {
+        let score: Double
+        let category: String
+    }
+
+    /// Facet's aggregate via the helper. `nil` fails the frame: there is no
+    /// second scorer to fall back on.
+    private static func facetScore(_ image: CGImage, source: CGImageSource,
+                                   engine: EngineClient?, faces: [VNFaceObservation],
+                                   eyesOpen: Bool?, faceSharpness: Int?,
+                                   faceQuality: Int?) async -> FacetScore?
+    {
+        guard let engine, let rgb = rgbBytes(image) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.doubleValue
+        let fStop = (exif?[kCGImagePropertyExifFNumber] as? NSNumber)?.doubleValue
+        let shutter = (exif?[kCGImagePropertyExifExposureTime] as? NSNumber)?.doubleValue
+        let area = Double(image.width * image.height)
+        let faceRatio = area > 0
+            ? faces.reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
+            : 0
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("negs-cull-\(UUID().uuidString).rgb")
+        do { try rgb.write(to: url) } catch { return nil }
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        var command: [String: JSONValue] = [
+            "command": .string("cull_score"),
+            "image": .string(url.path),
+            "width": .number(Double(image.width)),
+            "height": .number(Double(image.height)),
+            "face_count": .number(Double(faces.count)),
+            "face_ratio": .number(faceRatio),
+        ]
+        for (key, value) in [
+            ("iso", iso),
+            ("f_stop", fStop),
+            ("shutter_speed", shutter),
+            ("face_sharpness", faceSharpness.map { Double($0) / 10.0 }),
+            ("face_quality", faceQuality.map { Double($0) / 10.0 }),
+        ] where value != nil {
+            command[key] = .number(value!)
+        }
+        if let eyesOpen { command["is_blink"] = .bool(!eyesOpen) }
+        if faces.count >= 4 { command["is_group_portrait"] = .bool(true) }
+
+        guard let (_, reply) = try? await engine.request(command) else { return nil }
+        return FacetScore(score: reply["score"].double, category: reply["category"].string)
+    }
+
+    /// The analysis frame as packed RGB8, the buffer `negs-cull` reads.
+    private static func rgbBytes(_ image: CGImage) -> Data? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 3)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width * 3, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? Data(pixels) : nil
     }
 
     /// Capture time from embedded image metadata (including RAW metadata).

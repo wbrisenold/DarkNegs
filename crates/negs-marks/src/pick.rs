@@ -1,6 +1,6 @@
-//! A box drawn in grease pencil round a picture (rounds 20 and 21,
-//! `r20-box.html`, B; PickBox.swift): a pick's box, and in the grid
-//! selection's second box over it. Each name draws one of three:
+//! Box drawn in grease pencil round a picture (rounds 20 and 21,
+//! `r20-box.html`, B; PickBox.swift): a pick's box, and the grid selection's
+//! second box over it. Each name draws one of three:
 //!
 //! - **Four:** four separate sides, crossing at the corners.
 //! - **Loop:** one stroke round, its end running past its start.
@@ -8,9 +8,8 @@
 
 use crate::{Profile, Pt, Random, hash, lerp, non_zero, pt, ribbon};
 
-/// How far outside the picture a box may draw: the yellow box's 8 pt, a
-/// corner's jitter, an overshoot of up to 12 pt, the stroke's width and
-/// wobble, and the tilt on a wide picture.
+/// How far outside picture a box may draw: yellow box 8 pt, corner jitter,
+/// overshoot up to 12 pt, stroke width and wobble, tilt on a wide picture.
 pub const REACH: f64 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,27 +22,26 @@ pub enum BoxKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickBox {
     pub kind: BoxKind,
-    /// Each stroke as a filled outline, before the tilt, in the picture's
-    /// coordinates.
+    /// Each stroke as filled outline, before tilt, in picture coords.
     pub strokes: Vec<Vec<Pt>>,
-    /// The tilt round the picture's centre, in degrees, clockwise.
+    /// Tilt round picture centre, degrees clockwise.
     pub tilt: f64,
 }
 
 const PROFILE: Profile = Profile(&[(0.0, 1.4), (0.05, 2.9), (0.85, 2.6), (1.0, 0.9)]);
 
-/// A pick in the grid: 3 pt out.
+/// Pick in grid: 3 pt out.
 pub fn pick_box_grid(w: f64, h: f64, name: &str) -> PickBox {
     pick_box(w, h, 3.0, name, false, 1.0)
 }
 
-/// A pick in the strip: 2 pt out, the overshoots kept short.
+/// Pick in strip: 2 pt out, overshoots kept short.
 pub fn pick_box_strip(w: f64, h: f64, name: &str) -> PickBox {
     pick_box(w, h, 2.0, name, true, 1.0)
 }
 
-/// Selection in the grid: a second box, 8 pt out, in a 4 pt line (the
-/// page's "Yellow line" over its 2.6 pt stroke).
+/// Grid selection: second box, 8 pt out, 4 pt line (page's "Yellow line"
+/// over its 2.6 pt stroke).
 pub fn pick_box_selection(w: f64, h: f64, name: &str) -> PickBox {
     pick_box(w, h, 8.0, &format!("{name}\u{00B7}second"), false, 4.0 / 2.6)
 }
@@ -66,8 +64,8 @@ pub fn box_kind(name: &str) -> BoxKind {
     kind_of(Random::new(seed(name)).next())
 }
 
-/// The box round a `w` × `h` picture, `o` outside it. `tight` keeps the
-/// corners and overshoots small (the strip); `weight` scales the stroke.
+/// Box round `w` × `h` picture, `o` outside. `tight` keeps corners and
+/// overshoots small (strip); `weight` scales stroke.
 pub fn pick_box(w: f64, h: f64, o: f64, name: &str, tight: bool, weight: f64) -> PickBox {
     let mut random = Random::new(seed(name));
     let kind = kind_of(random.next());
@@ -117,7 +115,7 @@ pub fn pick_box(w: f64, h: f64, o: f64, name: &str, tight: bool, weight: f64) ->
 
     let mut strokes = Vec::with_capacity(ways.len());
     for way in ways {
-        // Each leg in steps of about 3 pt, bowed a little.
+        // Each leg in ~3 pt steps, bowed slightly.
         let mut points = Vec::new();
         for i in 0..way.len() - 1 {
             let (a, b) = (way[i], way[i + 1]);
@@ -133,7 +131,7 @@ pub fn pick_box(w: f64, h: f64, o: f64, name: &str, tight: bool, weight: f64) ->
         }
         points.push(way[way.len() - 1]);
         let points = smooth_points(&points, 2);
-        // A slow wobble across the line, by the distance along it.
+        // Slow wobble across line, by distance along it.
         let mut along = 0.0;
         let mut wobbled = Vec::with_capacity(points.len());
         for i in 0..points.len() {
@@ -152,7 +150,7 @@ pub fn pick_box(w: f64, h: f64, o: f64, name: &str, tight: bool, weight: f64) ->
     PickBox { kind, strokes, tilt }
 }
 
-/// Each point but the ends moved to the mean of the `k` either side of it.
+/// Each point but ends moved to mean of `k` either side.
 fn smooth_points(p: &[Pt], k: usize) -> Vec<Pt> {
     (0..p.len())
         .map(|i| {
@@ -188,7 +186,7 @@ mod tests {
         strokes: &'static [(usize, [(f64, f64); 3])],
     }
 
-    /// From PickBoxTests.swift: the page's `boxPaths` on the same names.
+    /// From PickBoxTests.swift: page's `boxPaths` on same names.
     const FROM_THE_PAGE: &[Photo] = &[
         Photo { name: "DSC_6435.NEF", size: (264.0, 176.0), outset: 3.0, tight: false, weight: 1.0, hash: 2_056_138_581, kind: BoxKind::Four, tilt: -0.59, strokes: &[
             (206, [(-8.41, -0.79), (193.73, -2.11), (-8.74, -0.88)]),
@@ -206,7 +204,7 @@ mod tests {
             (318, [(-4.46, 182.24), (130.35, -0.59), (-4.55, 182.61)]),
             (316, [(267.83, 1.74), (127.29, 176.95), (267.92, 1.36)]),
         ] },
-        // The strip's: 2 pt out, tight.
+        // Strip: 2 pt out, tight.
         Photo { name: "IMG_0001.JPG", size: (210.0, 140.0), outset: 2.0, tight: true, weight: 1.0, hash: 1_738_235_033, kind: BoxKind::Four, tilt: -0.15, strokes: &[
             (158, [(-1.63, -0.65), (152.78, 1.22), (-2.01, -0.75)]),
             (108, [(213.05, 1.02), (210.9, 108.06), (213.16, 0.64)]),
@@ -217,7 +215,7 @@ mod tests {
             (182, [(-0.93, 144.85), (29.92, 0.0), (-1.03, 145.27)]),
             (180, [(100.66, -0.05), (65.64, 141.42), (100.79, -0.46)]),
         ] },
-        // Selection's: name + "·second", 8 pt out, 4 / 2.6 the weight.
+        // Selection: name + "·second", 8 pt out, weight 4 / 2.6.
         Photo { name: "DSC_6435.NEF\u{00B7}second", size: (264.0, 176.0), outset: 8.0, tight: false, weight: 4.0 / 2.6, hash: 4_080_007_402, kind: BoxKind::Loop, tilt: 0.08, strokes: &[
             (688, [(96.6, -7.38), (-4.56, 138.58), (95.97, -7.58)]),
         ] },
@@ -258,7 +256,7 @@ mod tests {
     fn all_three_boxes_turn_up() {
         let names: Vec<String> = (0..40).map(|n| format!("DSC_{}.NEF", 7000 + n)).collect();
         let kinds: Vec<BoxKind> = names.iter().map(|n| box_kind(n)).collect();
-        // The page draws 16 four, 10 loop and 14 two of these.
+        // Page draws 16 four, 10 loop, 14 two of these.
         assert_eq!(kinds.iter().filter(|k| **k == BoxKind::Four).count(), 16);
         assert_eq!(kinds.iter().filter(|k| **k == BoxKind::Loop).count(), 10);
         assert_eq!(kinds.iter().filter(|k| **k == BoxKind::Two).count(), 14);
@@ -272,7 +270,7 @@ mod tests {
         }
     }
 
-    /// The tilted box's bounds, as `Box.path(in:)` turns it.
+    /// Tilted box bounds, as `Box.path(in:)` turns it.
     fn tilted_bounds(b: &PickBox, w: f64, h: f64) -> Rect {
         let (s, c) = (b.tilt.to_radians().sin(), b.tilt.to_radians().cos());
         let points: Vec<Pt> = b
@@ -296,7 +294,7 @@ mod tests {
                     let r = tilted_bounds(&b, w, h);
                     // Round the picture, never into it.
                     assert!(r.x <= 4.0 && r.y <= 4.0 && r.max_x() >= w - 4.0 && r.max_y() >= h - 4.0, "{name} {w}×{h} {r:?}");
-                    // Leave room for the halo's blur.
+                    // Room for halo blur.
                     let m = -REACH + 4.0;
                     assert!(r.x >= m && r.y >= m && r.max_x() <= w - m && r.max_y() <= h - m, "{name} {w}×{h} {r:?}");
                 }

@@ -1,11 +1,10 @@
 //! Virtual lights on an estimated surface-normal map.
 //!
-//! One small map (a unit normal and a relative depth per pixel) and a list of
-//! lights go in; a per-pixel gain comes out, to multiply linear scene RGB
-//! before the film is exposed. The shading is the documented behaviour of
-//! RapidRAW's Relight tool — wrapped Lambert plus Blinn specular, distance
-//! attenuation, a spot cone, and optional cast shadows — re-implemented for
-//! Negs; see `NOTICE`.
+//! Input: one small map (unit normal, relative depth per pixel) and a list of
+//! lights. Output: per-pixel gain to multiply linear scene RGB before film
+//! exposure. Shading follows RapidRAW's documented Relight behaviour (wrapped
+//! Lambert plus Blinn specular, distance attenuation, spot cone, optional cast
+//! shadows), re-implemented for Negs; see `NOTICE`.
 //!
 //! ```no_run
 //! use negs_relight::{Gain, Map, Params};
@@ -21,13 +20,13 @@
 //!
 //! # Contract
 //!
-//! * Input is a **linear** scene: the gain multiplies linear RGB, so it is
-//!   applied before tone, colour or print adjustments.
+//! * Input is a **linear** scene: gain multiplies linear RGB, so it applies
+//!   before tone, colour or print adjustments.
 //! * `Params::is_identity` is true when the tool is off or has no lights;
 //!   neither case changes a single pixel.
 //! * Gain is never negative and never not-finite for validated parameters.
-//! * The map is sampled bilinearly with clamped edges; a map smaller than the
-//!   frame is expected — the shading runs at its own resolution.
+//! * Map sampled bilinearly, edges clamped; a map smaller than the frame is
+//!   expected: shading runs at its own resolution.
 
 #![forbid(unsafe_code)]
 
@@ -44,12 +43,12 @@ pub use params::{Light, LightKind, Params};
 mod tests {
     use crate::{Gain, Light, LightKind, Map, Params};
 
-    /// A flat surface facing the camera, one pixel per map cell.
+    /// Flat surface facing camera, one pixel per map cell.
     fn flat_map(depth: f32) -> Map {
         Map::new(4, 4, vec![[0.0, 0.0, 1.0]; 16], vec![depth; 16]).unwrap()
     }
 
-    /// A light straight at the camera, white, at full intensity.
+    /// White light straight at camera.
     fn facing_light(intensity: f32) -> Light {
         Light {
             kind: LightKind::Directional,
@@ -72,7 +71,7 @@ mod tests {
         }
     }
 
-    /// The gain of a single work cell, so the sample is a cell centre.
+    /// Gain of single work cell, sampled at cell centre.
     fn one_pixel(params: &Params, map: &Map) -> f32 {
         let gain = Gain::compute(params, map, 1).at(0.5, 0.5);
         (gain[0] + gain[1] + gain[2]) / 3.0
@@ -104,7 +103,7 @@ mod tests {
 
     #[test]
     fn softness_wraps_the_terminator() {
-        // A surface edge-on to a light coming from the right.
+        // Surface edge-on to light from right.
         let map = Map::new(2, 2, vec![[1.0, 0.0, 0.0]; 4], vec![0.5; 4]).unwrap();
         let mut light = Light {
             kind: LightKind::Directional,
@@ -113,22 +112,21 @@ mod tests {
             elevation: 0.0,
             ..Light::default()
         };
-        // Straight at the camera: no light reaches a sideways surface.
+        // Straight at camera: no light reaches sideways surface.
         light.elevation = 90.0;
         let mut hard = params(vec![light.clone()]);
         hard.softness = 0.0;
         assert!(one_pixel(&hard, &map) < 0.5 + 1e-4);
         let mut soft = params(vec![light]);
         soft.softness = 100.0;
-        // Wrapped Lambert at N·L = 0 gives half of the face-on light.
+        // Wrapped Lambert at N·L = 0 gives half face-on light.
         assert!((one_pixel(&soft, &map) - (0.5 + 2.0)).abs() < 1e-3);
     }
 
     #[test]
     fn point_attenuation_follows_the_documented_radius() {
-        // A point light at Depth 0 sits a quarter of a long side in front of
-        // the surface at the frame's centre, so the distance there is exactly
-        // `FRONT_DEPTH`.
+        // Point light at Depth 0 sits a quarter long side in front of surface
+        // at frame centre, so distance there is exactly `FRONT_DEPTH`.
         let map = flat_map(0.5);
         let light = Light {
             kind: LightKind::Point,
@@ -151,6 +149,33 @@ mod tests {
     }
 
     #[test]
+    fn depth_puts_the_lamp_where_upstream_does() {
+        // Depth 0: a quarter in front. Depth 50: 0.375 behind. Depth 100: one
+        // behind. Upstream `depth / 100 * 1.25 - 0.25`, sign turned.
+        let map = flat_map(0.5);
+        let light_at = |depth: f32| Light {
+            kind: LightKind::Point,
+            intensity: 100.0,
+            position: [0.5, 0.5],
+            depth,
+            falloff: 30.0,
+            ..Light::default()
+        };
+        let radius = 0.05 + 1.45 * 0.30;
+        let attenuation = radius * radius / (radius * radius + 0.25 * 0.25);
+        // Depth 0 is a quarter in front, fully lit. Past Depth 20 the lamp is
+        // behind the plane, so a camera-facing surface gets ambient only, as
+        // upstream's negative N·L does.
+        for (depth, expected) in [(0.0, 0.5 + 4.0 * attenuation), (50.0, 0.5), (100.0, 0.5)] {
+            let gain = one_pixel(&params(vec![light_at(depth)]), &map);
+            assert!(
+                (gain - expected).abs() < 1e-3,
+                "depth {depth}: {gain} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
     fn a_spot_cone_cuts_the_light_off_outside_it() {
         let map = Map::new(16, 16, vec![[0.0, 0.0, 1.0]; 256], vec![0.5; 256]).unwrap();
         let light = Light {
@@ -158,17 +183,17 @@ mod tests {
             intensity: 100.0,
             position: [0.5, 0.5],
             aim: [0.5, 0.5],
-            // A 25° beam: at the lamp's quarter-frame distance the narrowest
-            // cone (5°) covers only a couple of pixels, too few for 16 cells.
+            // 25° beam: at the lamp's quarter-frame distance the narrowest cone
+            // (5°) covers only a couple of pixels, too few for 16 cells.
             cone: 25.0,
             feather: 0.0,
             ..Light::default()
         };
-        // Aimed at the middle from above: the centre still receives light.
+        // Aimed at middle from above: centre still gets light.
         let p = params(vec![light.clone()]);
         let centre = one_pixel(&p, &map);
         assert!(centre > 0.5, "the aimed spot must light the centre: {centre}");
-        // A pixel far from the aim is outside the beam.
+        // Pixel far from aim is outside beam.
         let gain = Gain::compute(&p, &map, 16);
         let middle = gain.at(0.5, 0.5);
         let edge = gain.at(0.02, 0.5);
@@ -196,8 +221,8 @@ mod tests {
 
     #[test]
     fn an_occluder_casts_a_shadow() {
-        // Left half near the camera, right half far: a light on the left
-        // cannot reach the far half.
+        // Left half near camera, right half far: light on left cannot reach
+        // far half.
         let normals = vec![[0.0, 0.0, 1.0]; 16];
         let mut depth = vec![0.6f32; 16];
         for x in 0..2 {
@@ -223,7 +248,7 @@ mod tests {
 
     #[test]
     fn rgba_maps_decode_to_unit_normals_and_depth() {
-        // A normal pointing right, depth a quarter of the way out.
+        // Normal pointing right, depth a quarter out.
         let bytes: Vec<u8> = [255u8, 127, 127, 64].repeat(4);
         let map = Map::decode_rgba8(&bytes, 2, 2).unwrap();
         let (normal, depth) = map.sample(0.5, 0.5);
@@ -258,8 +283,8 @@ mod tests {
         assert!(p.validate().is_err());
     }
 
-    /// A lamp near the frame's centre has to brighten it: the default light
-    /// must be visible in the frame, not just a uniform dimming.
+    /// Lamp near frame centre must brighten it: default light must be visible,
+    /// not uniform dimming.
     #[test]
     fn the_default_point_light_lifts_the_frame_centre_above_the_edges() {
         let map = flat_map(0.5);

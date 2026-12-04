@@ -40,6 +40,8 @@ struct BatchOptions: Codable, Equatable, Sendable {
     var bitDepth: Int?
     var colorSpace = 0
     var jpegQuality = 95
+    /// `SaveSettings.MetadataChoice` raw value: what the file carries.
+    var metadata = SaveSettings.MetadataChoice.noLocation.rawValue
     var naming = BatchNaming.nameFilm
     var custom = "{name}_{film}"
     var existing = BatchExisting.number
@@ -60,7 +62,8 @@ struct BatchOptions: Codable, Equatable, Sendable {
     }
 
     var save: SaveSettings {
-        SaveSettings(bitDepth: bitDepth, colorSpace: colorSpace, jpegQuality: jpegQuality)
+        SaveSettings(bitDepth: bitDepth, colorSpace: colorSpace, jpegQuality: jpegQuality,
+                     metadata: SaveSettings.MetadataChoice(rawValue: metadata) ?? .noLocation)
     }
 
     var fileExtension: String {

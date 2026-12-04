@@ -1,11 +1,11 @@
-// Halation, optical diffusion, and blur effects.
+// Halation, optical diffusion, blur effects.
 
 use spektrafilm_gpu::ComputeBackend;
 use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::{Scalar, ZERO, from_f32, from_f64};
 
-/// Apply unsharp mask to an image. `backend` provides the Gaussian blur
-/// implementation (CPU rayon or wgpu compute shader).
+/// Apply unsharp mask. `backend` provides the Gaussian blur (CPU rayon or
+/// wgpu compute shader).
 pub fn apply_unsharp_mask(
     mut image: ImageBuf,
     sigma: f32,
@@ -27,7 +27,7 @@ pub fn apply_unsharp_mask(
     image
 }
 
-/// Apply Gaussian blur in physical units (micrometers).
+/// Gaussian blur in physical units (micrometers).
 pub fn apply_gaussian_blur_um(
     image: &ImageBuf,
     sigma_um: f32,
@@ -42,7 +42,7 @@ pub fn apply_gaussian_blur_um(
     }
 }
 
-/// Apply in-emulsion scatter and back-reflection halation.
+/// In-emulsion scatter and back-reflection halation.
 ///
 /// Port of Python `apply_halation_um`.
 ///
@@ -67,20 +67,15 @@ pub fn apply_halation_um(
     halation_renormalize: bool,
     _backend: &dyn ComputeBackend,
 ) -> ImageBuf {
-    // Per-channel implementation matching Python's `apply_halation_um`.
-    // The `_backend` argument is retained for API compat with the GPU
-    // resident path; on the CPU export path we operate channel-by-
-    // channel using `gaussian_blur_channel` and
-    // `exponential_filter_channel` so that:
-    //   * scatter blur σ is per-channel (Python passes a length-3
-    //     `sigma_c_px` array to `fast_gaussian_filter`).
-    //   * scatter tail is the proper exponential filter (3-Gaussian
-    //     mixture, matching Python `fast_exponential_filter`).
-    //   * halation σ is per-channel.
-    //   * halation strength is per-channel.
-    //   * tail weight is per-channel.
-    // i.e. every place Python takes a length-3 array, we treat it as a
-    // length-3 array, not as `(sum / 3.0)`.
+    // Per-channel, matching Python's `apply_halation_um`. `_backend` stays for
+    // API compat with the GPU resident path; CPU export runs channel by channel
+    // through `gaussian_blur_channel` and `exponential_filter_channel`, so:
+    //   * scatter blur σ is per-channel (Python passes `sigma_c_px`, length 3).
+    //   * scatter tail is the exponential filter (3-Gaussian mixture, matching
+    //     Python `fast_exponential_filter`).
+    //   * halation σ, strength and tail weight are per-channel.
+    // Wherever Python takes a length-3 array, this takes one too, never
+    // `(sum / 3.0)`.
     use spektrafilm_math::gaussian::{exponential_filter_channel, gaussian_blur_channel};
 
     let w = raw.width;
@@ -92,8 +87,8 @@ pub fn apply_halation_um(
         raw.extract_channel(2),
     ];
 
-    // 1. Scatter pass — per-channel core gaussian + tail exponential.
-    // f64 sigmas/lambdas — Python casts these via
+    // 1. Scatter pass: per-channel core gaussian plus tail exponential.
+    // f64 sigmas/lambdas; Python casts them via
     // `np.asarray(..., dtype=np.float64) * s_scale / pixel_size_um`.
     let pix_um_f64 = pixel_size_um as f64;
     if scatter_amount > 0.0 {
@@ -103,9 +98,9 @@ pub fn apply_halation_um(
             if sigma_c_px_f64 <= 0.0 && lambda_t_px_f64 <= 0.0 {
                 continue;
             }
-            // gaussian_blur/exponential_filter take f32 sigma — narrow at the
-            // boundary (the kernel itself produces the same bits for any
-            // f32-representable sigma, this is just so we don't break the API).
+            // gaussian_blur/exponential_filter take f32 sigma, narrow at the
+            // boundary: the kernel gives the same bits for any f32 sigma, this
+            // only avoids breaking the API.
             let sigma_c_px = sigma_c_px_f64.max(1e-6) as f32;
             let lambda_t_px = lambda_t_px_f64.max(1e-6) as f32;
             let core = gaussian_blur_channel(&channels[c], w, h, sigma_c_px);
@@ -120,7 +115,7 @@ pub fn apply_halation_um(
         }
     }
 
-    // 2. Halation pass — per-channel σ + per-channel strength.
+    // 2. Halation pass: per-channel σ and strength.
     let a_tot: [f64; 3] = [
         halation_strength[0] * halation_amount,
         halation_strength[1] * halation_amount,
@@ -129,8 +124,8 @@ pub fn apply_halation_um(
 
     if halation_n_bounces >= 1 && (a_tot[0] > 0.0 || a_tot[1] > 0.0 || a_tot[2] > 0.0) {
         let n_bounces = halation_n_bounces as usize;
-        // Decay computed in f64 to match Python's `rho ** (k - 1)` and
-        // subsequent normalize-by-sum at full f64 precision.
+        // Decay in f64 to match Python's `rho ** (k - 1)` and the
+        // normalize-by-sum, at full f64 precision.
         let mut decay = vec![0.0f64; n_bounces];
         for (k, slot) in decay.iter_mut().enumerate() {
             *slot = halation_bounce_decay.powi(k as i32);
@@ -175,7 +170,7 @@ pub fn apply_halation_um(
         }
     }
 
-    // Pack channels back into a single interleaved ImageBuf.
+    // Pack channels back into one interleaved ImageBuf.
     let mut out = ImageBuf::new(w, h);
     for (c, channel) in channels.iter().enumerate() {
         out.write_channel(c, channel);
@@ -186,15 +181,14 @@ pub fn apply_halation_um(
 // ===========================================================================
 // Lens diffusion filter (Black Pro Mist family).
 //
-// Faithful port of `spektrafilm/model/diffusion.py::apply_diffusion_filter_um`
-// (v0.3.2). The PSF is a per-channel sum of 2D isotropic exponentials in
-// three groups {core, halo, bloom}; the halo is colour-tinted by an
-// energy-conserving "warmth" redistribution across its sub-components. The
-// effect is the energy-conserving convex combination
+// Port of `spektrafilm/model/diffusion.py::apply_diffusion_filter_um` (v0.3.2).
+// PSF per channel is a sum of 2D isotropic exponentials in three groups
+// {core, halo, bloom}; halo is colour-tinted by an energy-conserving "warmth"
+// redistribution across its sub-components. Effect is the convex combination
 //     E_out = (1 - p_s) * E_in + p_s * (K_s * E_in)
-// with p_s the deflected-photon fraction from strength+family. Applied via
-// FFT convolution (`fft_conv::convolve2d_reflect`) to reproduce Python's
-// reflect-pad + fftconvolve('same') exactly.
+// with p_s the deflected-photon fraction from strength and family. FFT
+// convolution (`fft_conv::convolve2d_reflect`) reproduces Python's reflect-pad
+// plus fftconvolve('same') exactly.
 // ===========================================================================
 
 use spektrafilm_math::fft_conv::convolve2d_reflect;
@@ -204,7 +198,7 @@ struct GroupCfg {
     lambda_um: f64,
     spread: f64,
     n_components: usize,
-    /// Power-law tail exponent; only meaningful for the bloom group.
+    /// Power-law tail exponent; bloom group only.
     alpha: f64,
 }
 
@@ -221,8 +215,8 @@ struct FamilyShape {
     total_gain: f64,
 }
 
-/// Borrowed diffusion-filter parameters (mirrors core's `DiffusionFilterParams`
-/// without the dependency-inverting type coupling). All values f64.
+/// Borrowed diffusion-filter parameters (mirrors core's
+/// `DiffusionFilterParams` without dependency-inverting type coupling). f64.
 pub struct DiffusionFilter<'a> {
     pub family: &'a str,
     pub strength: f64,
@@ -237,14 +231,14 @@ pub struct DiffusionFilter<'a> {
 }
 
 /// Per-channel warmth axis: warmth>0 pushes warm light (R, slight G) to the
-/// outer halo and cool (B) to the inner. Matches `_HALO_CHANNEL_WARMTH_AXIS`.
+/// outer halo, cool (B) inner. Matches `_HALO_CHANNEL_WARMTH_AXIS`.
 const HALO_CHANNEL_WARMTH_AXIS: [f64; 3] = [1.30, 0.15, -1.45];
 
-/// Strength→deflected-fraction table (commercial filter stops), log2-interpolated.
+/// Strength to deflected-fraction table (filter stops), log2 interpolated.
 const STRENGTH_BREAKPOINTS: [f64; 5] = [0.125, 0.25, 0.5, 1.0, 2.0];
 const STRENGTH_TOTAL_FRACTION: [f64; 5] = [0.10, 0.20, 0.35, 0.55, 0.75];
 
-/// Whether `family` names a diffusion filter; an unknown one does nothing.
+/// Whether `family` names a diffusion filter; unknown does nothing.
 pub fn is_known_family(family: &str) -> bool {
     family_shape(family).is_some()
 }
@@ -357,7 +351,7 @@ fn family_shape(family: &str) -> Option<FamilyShape> {
 }
 
 /// Apply per-group intensity (weight) and size (lambda) multipliers, then
-/// renormalise the group weights to sum to 1. Mirrors `_resolve_family_cfg`.
+/// renormalise weights to sum 1. Mirrors `_resolve_family_cfg`.
 fn resolve_family_cfg(mut s: FamilyShape, df: &DiffusionFilter) -> FamilyShape {
     let (ci, hi, bi) = (df.core_intensity, df.halo_intensity, df.bloom_intensity);
     let (cs, hs, bs) = (df.core_size, df.halo_size, df.bloom_size);
@@ -380,12 +374,13 @@ fn resolve_family_cfg(mut s: FamilyShape, df: &DiffusionFilter) -> FamilyShape {
     s
 }
 
-/// Largest lambda in the (resolved) bloom progression, image-plane μm.
+/// Largest lambda in the resolved bloom progression, image-plane μm.
 fn bloom_max_lambda_um(cfg: &FamilyShape) -> f64 {
     cfg.bloom.lambda_um * cfg.bloom.spread
 }
 
-/// Deflected-photon fraction p_s for a strength + family. Mirrors `_strength_to_scatter`.
+/// Deflected-photon fraction p_s for strength and family. Mirrors
+/// `_strength_to_scatter`.
 fn strength_to_scatter(strength: f64, gain: f64) -> f64 {
     if strength <= 0.0 {
         return 0.0;
@@ -396,7 +391,7 @@ fn strength_to_scatter(strength: f64, gain: f64) -> f64 {
     (base_total * gain).clamp(0.0, 0.99)
 }
 
-/// numpy.interp: clamped piecewise-linear interpolation on a sorted table.
+/// numpy.interp: clamped piecewise-linear interpolation, sorted table.
 fn interp(x: f64, xs: &[f64], ys: &[f64]) -> f64 {
     if x <= xs[0] {
         return ys[0];
@@ -449,8 +444,8 @@ fn expand_group(g: &GroupCfg, is_bloom: bool) -> (Vec<f64>, Vec<f64>) {
     (lambdas, weights)
 }
 
-/// Energy-conserving per-channel halo weight redistribution. Returns one
-/// weight vector per channel (R, G, B). Mirrors `_halo_channel_weights`.
+/// Energy-conserving per-channel halo weight redistribution: one weight vector
+/// per channel (R, G, B). Mirrors `_halo_channel_weights`.
 fn halo_channel_weights(weights: &[f64], warmth: f64) -> [Vec<f64>; 3] {
     let n = weights.len();
     if n < 2 {
@@ -494,9 +489,9 @@ fn exp_sum(r: &[f64], lambdas_px: &[f64], weights: &[f64]) -> Vec<f64> {
     total
 }
 
-/// Core / per-channel halo / bloom radial contributions (family weights
-/// folded in). Mirrors `_radial_components`. `halo_warmth` is the effective
-/// warmth (family base already added by the caller).
+/// Core, per-channel halo and bloom radial contributions, family weights folded
+/// in. Mirrors `_radial_components`; `halo_warmth` is effective warmth (caller
+/// already added the family base).
 fn radial_components(
     r: &[f64],
     cfg: &FamilyShape,
@@ -537,7 +532,7 @@ fn radial_components(
     (core, halo, bloom)
 }
 
-/// Per-channel 2D PSF (k×k each), sum-normalised per channel. Mirrors
+/// Per-channel 2D PSF (k×k each), sum-normalised. Mirrors
 /// `diffusion_filter_psf`; `halo_warmth` is the user knob (family base added here).
 fn diffusion_filter_psf(
     k: usize,
@@ -573,10 +568,10 @@ fn diffusion_filter_psf(
     })
 }
 
-/// Apply a lens diffusion-filter PSF to an RGB image. Port of Python's
-/// `apply_diffusion_filter_um`. Returns the input unchanged when the filter
-/// is effectively a no-op (strength/spatial_scale ≤ 0, p_s ≤ 0, or an
-/// unknown family). `pixel_size_um` is the image-plane sampling pitch.
+/// Apply a lens diffusion-filter PSF to RGB. Port of Python's
+/// `apply_diffusion_filter_um`. Returns input unchanged when the filter is a
+/// no-op (strength/spatial_scale ≤ 0, p_s ≤ 0, unknown family).
+/// `pixel_size_um` is the image-plane sampling pitch.
 pub fn apply_diffusion_filter_um(
     image: &ImageBuf,
     df: &DiffusionFilter,
@@ -616,7 +611,7 @@ pub fn apply_diffusion_filter_um(
 }
 
 /// Kernel radius of the diffusion PSF: 8·λ_max captures 99.95% of a 2D
-/// exponential's energy; capped at `min(h, w)/2 − 1` for the reflect padding.
+/// exponential's energy; capped at `min(h, w)/2 − 1` for reflect padding.
 fn psf_radius(
     cfg: &FamilyShape,
     df: &DiffusionFilter,
@@ -641,7 +636,7 @@ pub struct DiffusionPsfSpec {
     pub components: [Vec<(f64, f64)>; 3],
 }
 
-/// See [`DiffusionPsfSpec`]. `None` when the filter is a no-op, exactly as in
+/// See [`DiffusionPsfSpec`]. `None` when the filter is a no-op, as in
 /// `apply_diffusion_filter_um`.
 pub fn diffusion_psf_spec(
     df: &DiffusionFilter,
@@ -742,7 +737,7 @@ pub fn boost_highlights(
     out
 }
 
-/// Downsample an image by an integer factor via box (area) averaging.
+/// Downsample by an integer factor, box (area) average.
 fn downsample_area(img: &ImageBuf, d: usize) -> ImageBuf {
     use rayon::prelude::*;
     let w = img.width as usize;
@@ -809,8 +804,8 @@ fn upsample_bilinear(
     out
 }
 
-/// Max working-resolution σ for the sum-of-Gaussians path; the downsample
-/// factor is `ceil(σ_max / SIGMA_CAP)` so every blur stays at or below it.
+/// Max working-resolution σ for the sum-of-Gaussians path; downsample factor
+/// is `ceil(σ_max / SIGMA_CAP)`, so every blur stays at or below it.
 const DIFFUSION_SIGMA_CAP: f64 = 32.0;
 
 /// 3-Gaussian fit of a 2D exponential (matches `exponential_filter_channel`).
@@ -863,11 +858,11 @@ fn diffusion_components(
     (sigmas, coeffs)
 }
 
-/// Build the GPU-resident diffusion plan (downsample factor, working dims,
-/// p_s, and the working-resolution σ + per-channel coefficient lists) for a
-/// `width × height` image. Returns `None` when the filter is a no-op
-/// (inactive / p_s ≤ 0 / unknown family). The GPU resident chain consumes
-/// this; the math mirrors `apply_diffusion_filter_blur` exactly.
+/// GPU-resident diffusion plan (downsample factor, working dims, p_s, and the
+/// working-resolution σ plus per-channel coefficient lists) for a
+/// `width × height` image. `None` when the filter is a no-op (inactive / p_s ≤ 0
+/// / unknown family). The GPU resident chain consumes it; math mirrors
+/// `apply_diffusion_filter_blur` exactly.
 pub fn diffusion_gpu_plan(
     df: &DiffusionFilter,
     pixel_size_um: f64,

@@ -3,7 +3,7 @@
 /// Blackbody (Planck's law), tungsten-halogen, CIE D-series.
 use spektrafilm_math::spectral::{N_WAVELENGTHS, WAVELENGTH_MIN, WAVELENGTH_STEP};
 
-/// Planck's law: spectral radiance at wavelength (nm) and temperature (K).
+/// Planck's law: spectral radiance at wavelength (nm), temperature (K).
 #[inline]
 pub fn blackbody_radiance(wavelength_nm: f32, temperature_k: f32) -> f32 {
     const H: f64 = 6.62607015e-34; // Planck constant (J·s)

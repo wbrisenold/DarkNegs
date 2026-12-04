@@ -40,7 +40,7 @@ let (score, category) = aggregate(metrics); // 0–10, Facet's category
 | --- | --- | --- |
 | `technical` | `analyzers/technical.py`, `analyzers/image_cache.py` | Laplacian sharpness, histogram exposure, percentile contrast, Immerkaer noise, dynamic range, monochrome, colour harmony |
 | `score` | `processing/scorer.py` | Metric vector, percent weights, weighted sum, blink/clipping/noise/oversaturation penalties |
-| `category` | `config/category_filter.py` | Filter rules and priority order for the six measurable categories |
+| `category` | `config/category_filter.py` | Filter rules and priority order for the nine categories decidable from pixels and EXIF |
 | `normalize` | `config/percentile_normalizer.py` | Percentile normalisation (p90 by default) |
 | `burst` | `processing/burst_score.py` | Burst/scene ranking blend |
 | `aesthetic` | `analyzers/aesthetic_clip.py` | Prompt-axis aesthetic score over caller-supplied CLIP/SigLIP embeddings |
@@ -51,9 +51,13 @@ let (score, category) = aggregate(metrics); // 0–10, Facet's category
 - **Model runtime and weights.** The caller supplies CLIP/SigLIP and text
   embeddings. Facet's PyIQA models (TOPIQ, LIQE, MUSIQ, HyperIQA, DBCNN) and
   InsightFace weights are non-commercial, so they are not bundled or wrapped.
-- **Tag- and model-driven categories** (astro, concert, street, wildlife, …).
-  They need a VLM's tags or scorers above; a photo that would match one lands
-  in a neighbouring measurable category or in `default`.
+- **Tag- and model-driven categories.** Facet's default config ships 34
+  categories; 25 of them filter on a VLM's tags (astro, concert, street,
+  wildlife, landscape, …). With no tag input their filters fail, which is the
+  outcome Facet gives a photo whose tag column is empty, so they are not
+  represented. The nine ported ones are `group_portrait`, `silhouette`,
+  `portrait`, `portrait_bw`, `long_exposure`, `night`, `monochrome`,
+  `human_others` and `default`, in Facet's priority order.
 - **Face analysis.** Face count, ratio, eye sharpness, blink and face quality
   are inputs; producing them is the platform's job.
 - **The library database, web gallery, MCP server and Lightroom plugin.**
@@ -61,6 +65,16 @@ let (score, category) = aggregate(metrics); // 0–10, Facet's category
   owns the snapshot.
 
 ## Parity
+
+Audited against Facet `5ef9b43e` (`processing/scorer.py`, `analyzers/technical.py`,
+`config/category_filter.py`, `config/percentile_normalizer.py`,
+`processing/burst_score.py`, `config/scoring_config.default.json`): category set
+and priority, per-category weights, modifiers, bonus, penalty thresholds, ISO
+sharpness compensation, aperture isolation boost and percentile rules follow the
+default configuration value for value. `liqe`, `aesthetic_iaa` and
+`face_quality_iqa` are optional inputs: absent, their weight contributes nothing
+(the fixture's Facet run behaves the same without PyIQA), present, they enter
+the weighted sum.
 
 `tests/fixtures/facet_parity.json` is produced by running Facet's own analyzer
 on synthetic frames — not by a second transcription. `tests/facet_parity.rs`

@@ -1143,6 +1143,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         do {
             let engine = try EngineClient(paths: paths ?? EnginePaths.locate())
             self.engine = engine
+            photoLibrary.engine = engine
             filmCacheRelease.watchMemoryPressure()
             catalogRequest = Task.detached { try await engine.request(["command": .string("catalog")]) }
             let data = engine.paths.data
@@ -8919,6 +8920,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 bitDepth: save.bitDepth,
                 colorSpace: save.colorSpace,
                 jpegQuality: save.jpegQuality,
+                metadata: save.metadata.rawValue,
                 lowMemory: lowMemoryExport
             )
             // The save panel asked before replacing.
@@ -9654,6 +9656,22 @@ enum OutputFormat: String, CaseIterable {
 /// quality. `colorSpace` is the space the file is in: ProPhoto RGB at 8 bits
 /// is already replaced by Adobe RGB (`effectiveSpace`).
 struct SaveSettings: Equatable {
+    /// What the file carries of the photograph's camera records, as
+    /// Fotufilm's export offers them. The default leaves the position out.
+    enum MetadataChoice: String, CaseIterable {
+        case preserve
+        case noLocation = "no-location"
+        case strip
+
+        var title: String {
+            switch self {
+            case .preserve: "Everything"
+            case .noLocation: "Everything but Location"
+            case .strip: "None"
+            }
+        }
+    }
+
     /// As colour names them, which the engine takes.
     static let colorSpaces = ["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB"]
     /// ProPhoto RGB bands at 8 bits, so it needs 16; Adobe RGB stands in.
@@ -9664,6 +9682,7 @@ struct SaveSettings: Equatable {
     var bitDepth: Int?
     var colorSpace = 0
     var jpegQuality = 95
+    var metadata = MetadataChoice.noLocation
 
     static func effectiveSpace(_ chosen: Int, bitDepth: Int) -> Int {
         let chosen = min(max(chosen, 0), colorSpaces.count - 1)
@@ -9680,7 +9699,11 @@ struct SaveSettings: Equatable {
 
     /// The `save_options` of a save command.
     var json: JSONValue {
-        var options: [String: JSONValue] = ["jpeg_quality": .number(Double(jpegQuality)), "color_space": .string(spaceName)]
+        var options: [String: JSONValue] = [
+            "jpeg_quality": .number(Double(jpegQuality)),
+            "color_space": .string(spaceName),
+            "metadata_policy": .string(metadata.rawValue),
+        ]
         if let bitDepth {
             options["bit_depth"] = .number(Double(bitDepth))
         }
@@ -9689,7 +9712,8 @@ struct SaveSettings: Equatable {
 
     /// The exporter's arguments.
     var arguments: [String] {
-        ["--jpeg-quality", "\(jpegQuality)", "--color-space", spaceName] + (bitDepth.map { ["--bit-depth", "\($0)"] } ?? [])
+        ["--jpeg-quality", "\(jpegQuality)", "--color-space", spaceName,
+         "--metadata", metadata.rawValue] + (bitDepth.map { ["--bit-depth", "\($0)"] } ?? [])
     }
 
     /// For the save panel's message; nil for sRGB in an sRGB preview. The
@@ -9724,6 +9748,11 @@ struct SaveSettings: Equatable {
         if format != .jpeg {
             UserDefaults.standard.set(depth, forKey: "bitDepth.\(format.rawValue)")
         }
+    }
+
+    static var lastMetadata: MetadataChoice {
+        get { UserDefaults.standard.string(forKey: "metadataPolicy").flatMap(MetadataChoice.init(rawValue:)) ?? .noLocation }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "metadataPolicy") }
     }
 
     static var lastQuality: Int {
@@ -9812,6 +9841,7 @@ struct ExportSize: Equatable {
     private let enginePopup: NSPopUpButton?
     private let depthPopup = NSPopUpButton()
     private let spacePopup = NSPopUpButton()
+    private let metadataPopup = NSPopUpButton()
     private let qualitySlider = NSSlider(value: 95, minValue: Double(SaveSettings.qualityRange.lowerBound),
                                          maxValue: Double(SaveSettings.qualityRange.upperBound), target: nil, action: nil)
     private let qualityLabel = NSTextField(labelWithString: "")
@@ -9825,6 +9855,8 @@ struct ExportSize: Equatable {
     private let restrictsType: Bool
     /// Called when the format changes.
     var formatChanged: () -> Void = {}
+    /// The camera records the file carries.
+    private var metadata = SaveSettings.lastMetadata
     /// The colour space picked, and each lossless format's bit depth.
     private var chosenSpace = SaveSettings.chosenSpace
     private var depths: [OutputFormat: Int] = [.png: SaveSettings.bitDepth(for: .png), .tiff: SaveSettings.bitDepth(for: .tiff)]
@@ -9845,7 +9877,8 @@ struct ExportSize: Equatable {
     var settings: SaveSettings {
         let depth = depths[format] ?? 8
         return SaveSettings(bitDepth: depth, colorSpace: SaveSettings.effectiveSpace(chosenSpace, bitDepth: depth),
-                            jpegQuality: Int(qualitySlider.doubleValue.rounded()))
+                            jpegQuality: Int(qualitySlider.doubleValue.rounded()),
+                            metadata: metadata)
     }
 
     /// `extraRows` go below the size: a batch's naming rows.
@@ -9876,6 +9909,11 @@ struct ExportSize: Equatable {
         spacePopup.target = self; spacePopup.action = #selector(spaceChanged)
         spacePopup.toolTip = "The colour space the file is saved in, with its ICC profile."
         rows.append(NSStackView(views: [NSTextField(labelWithString: "Colour Space:"), spacePopup]))
+        metadataPopup.addItems(withTitles: SaveSettings.MetadataChoice.allCases.map(\.title))
+        metadataPopup.selectItem(at: SaveSettings.MetadataChoice.allCases.firstIndex(of: metadata) ?? 1)
+        metadataPopup.target = self; metadataPopup.action = #selector(metadataChanged)
+        metadataPopup.toolTip = "The camera, lens and exposure records the file carries. Location is left out by default."
+        rows.append(NSStackView(views: [NSTextField(labelWithString: "Metadata:"), metadataPopup]))
         qualitySlider.doubleValue = Double(SaveSettings.lastQuality)
         qualitySlider.isContinuous = true
         qualitySlider.target = self; qualitySlider.action = #selector(qualityChanged)
@@ -9923,6 +9961,7 @@ struct ExportSize: Equatable {
     /// Stores the choices for the next save.
     func remember() {
         SaveSettings.chosenSpace = chosenSpace
+        SaveSettings.lastMetadata = metadata
         for (format, depth) in depths {
             SaveSettings.setBitDepth(depth, for: format)
         }
@@ -9961,6 +10000,11 @@ struct ExportSize: Equatable {
 
     @objc private func spaceChanged() {
         chosenSpace = max(spacePopup.indexOfSelectedItem, 0); sync()
+    }
+
+    @objc private func metadataChanged() {
+        metadata = SaveSettings.MetadataChoice.allCases[max(metadataPopup.indexOfSelectedItem, 0)]
+        sync()
     }
 
     @objc private func qualityChanged() {

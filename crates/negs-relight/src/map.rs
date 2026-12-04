@@ -2,8 +2,8 @@
 
 use crate::params::mix;
 
-/// A small map estimated from the photograph: the direction every surface
-/// faces, plus how far away it is (0 near, 1 far).
+/// Small map estimated from photo: direction each surface faces, how far away
+/// (0 near, 1 far).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Map {
     width: usize,
@@ -13,7 +13,7 @@ pub struct Map {
 }
 
 impl Map {
-    /// Builds a map, normalising the normals; lengths must agree.
+    /// Build map, normalise normals; lengths must agree.
     pub fn new(
         width: usize,
         height: usize,
@@ -39,8 +39,8 @@ impl Map {
         })
     }
 
-    /// Decodes the render-time wire format: RGBA8, with the unit normal in
-    /// RGB (`0…255` mapped from `−1…1`) and the relative depth in alpha.
+    /// Decode render wire format: RGBA8, unit normal in RGB (`0…255` from
+    /// `−1…1`), relative depth in alpha.
     pub fn decode_rgba8(bytes: &[u8], width: usize, height: usize) -> Option<Self> {
         if width == 0 || height == 0 || bytes.len() != width * height * 4 {
             return None;
@@ -54,8 +54,8 @@ impl Map {
                 f32::from(pixel[1]) / 255.0 * 2.0 - 1.0,
                 f32::from(pixel[2]) / 255.0 * 2.0 - 1.0,
             ];
-            // The encoding rounds towards the camera, so rebuild z from x and y
-            // when the decoded vector is degenerate.
+            // Encoding rounds toward camera: rebuild z from x and y when decoded
+            // vector is degenerate.
             let normal = if normal[0].abs() < 1e-4 && normal[1].abs() < 1e-4 {
                 [0.0, 0.0, 1.0]
             } else {
@@ -76,7 +76,7 @@ impl Map {
         self.height
     }
 
-    /// Bilinear normal and depth at normalised coordinates, clamped at edges.
+    /// Bilinear normal and depth at normalised coords, clamped at edges.
     pub fn sample(&self, u: f32, v: f32) -> ([f32; 3], f32) {
         let (x, y, wx, wy) = self.locate(u, v);
         let n00 = self.normals[y * self.width + x];
@@ -104,7 +104,7 @@ impl Map {
         (normal, lerp(lerp(d00, d10, wx), lerp(d01, d11, wx), wy))
     }
 
-    /// Bilinear relative depth only; the shadow march does not need normals.
+    /// Bilinear relative depth only; shadow march needs no normals.
     pub fn depth_at(&self, u: f32, v: f32) -> f32 {
         let (x, y, wx, wy) = self.locate(u, v);
         let at = |x: usize, y: usize| self.depth[y * self.width + x];
@@ -124,7 +124,7 @@ impl Map {
         (x, y, fx - x as f32, fy - y as f32)
     }
 
-    /// A stable hash for the render caches.
+    /// Stable hash for render caches.
     pub fn digest(&self) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         hash = mix(hash, self.width as f32);

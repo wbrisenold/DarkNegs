@@ -57,7 +57,10 @@ ANCHORS = {
         ("specular exponent 8 + 56 * (1 - softness)", "8.0 + 56.0 * (1.0 - softness)"),
         ("specular gain shine * 2", "shine * 2.0"),
         ("intensity 0..100 maps to 4.0", "* 4.0 * (light.intensity / 100.0)"),
-        ("lamp depth FRONT_DEPTH", "FRONT_DEPTH * (1.0 - 2.0 * (light.depth / 100.0))"),
+        (
+            "lamp depth front 0.25 to 1.0 behind",
+            "FRONT_DEPTH - DEPTH_REACH * (light.depth / 100.0)",
+        ),
         ("spot half angle 5..85 degrees", "5.0 + 80.0 * (light.cone / 100.0)"),
         ("spot cone smoothstep", "smoothstep(outer, inner, cos_angle)"),
         ("shadow near band", "SHADOW_NEAR"),
