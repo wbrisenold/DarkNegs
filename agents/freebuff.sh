@@ -21,7 +21,7 @@ DRIVER="$REPO_ROOT/tools/freebuff-headless/freebuff_headless.py"
 PROMPT_FILE="${FREEBUFF_PROMPT_FILE:-$REPO_ROOT/.claude/cycle-prompt.md}"
 
 run_agent_cycle() {
-    local timeout="${AGENT_CYCLE_TIMEOUT:-2700}"
+    local timeout="${AGENT_CYCLE_TIMEOUT:-30}"
     printf '%s\n' "${AGENT_PROMPT:?AGENT_PROMPT is not set}" > "$PROMPT_FILE"
     echo "[freebuff] cycle starting (headless driver, timeout ${timeout}s)"
     # Short submit text: the TUI drops long multi-line pastes. The full cycle
