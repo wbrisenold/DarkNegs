@@ -73,3 +73,34 @@ Checked, no finding:
   and downsamples or enlarges to the fixed analysis grid.
 
 Verification: the suite command above, plus the crate library suite (167 passed, 1 ignored).
+
+## Pass 3 — IO, metadata and the CLI
+
+Read `metadata.rs`, `save.rs::carried`, the gain-map entry points and the CLI's flags and
+policy parsing; ran `cargo test -p spektrafilm-io --lib` (152 passed, 0 failed, 8 ignored) and
+`cargo test -p spektrafilm-cli` (all suites pass).
+
+Checked, no finding:
+
+- One place applies the policy: `carried()` returns `None` when copying is off, otherwise
+  `metadata.under(policy)`; JPEG, PNG and TIFF saves all go through it, including the tiled
+  export path and the app's `save_options.metadata_policy`.
+- `NoLocation` drops the GPS IFD only; `EXTRA_EXIF_TAGS` carries no position tags, so the
+  policy cannot leave a location behind through the extra map.
+- Orientation is forced to 1 and ColourSpace dropped when writing EXIF, matching the loader
+  baking rotation into pixels; maker notes are dropped rather than moved.
+- Reading is panic-safe at every entry point (`read_metadata`, `read_metadata_bytes`,
+  `read_exif_blob`) and supports RAW, TIFF, JPEG, PNG and WebP.
+- CLI `--metadata` accepts exactly preserve, no-location or strip, and `--no-metadata` maps to
+  strip; `--bit-depth` is limited to 8/16, so its parser cannot panic.
+- Gain maps are applied on the rawler and Apple paths; when LibRaw decodes instead, none are
+  read, which matches that fallback's existing behaviour rather than a new gap.
+
+## Credential sweep (not app behaviour)
+
+Checked before a push: all tracked text files, 39,518 ignored working-tree files, and 8,354
+text blobs reachable from every ref, for private-key headers, cloud/API token shapes,
+JWT shapes and `token`/`secret`/`password` assignments. Real hits: none. The only local
+credential file is `.agent-home/.config/manicode/credentials.json`, which is ignored and
+untracked; the rest of the hits were Vale phrase lists and the Swift `"Bearer \(apiKey)"`
+header. Origin's URL carries no embedded credential.
