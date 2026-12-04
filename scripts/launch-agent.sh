@@ -74,7 +74,14 @@ has_work() {
 
 while true; do
     git checkout main >/dev/null 2>&1 || true
-    git pull --rebase origin main 2>&1 | tail -2 || true
+    # Never rebase local work onto origin: when main is ahead, replaying the
+    # unpushed commits conflicts with everything already squashed upstream.
+    git fetch origin main --quiet 2>/dev/null || true
+    if git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+        git merge --ff-only origin/main 2>&1 | tail -1 || true
+    else
+        echo "[launcher] main is ahead of origin; no pull"
+    fi
 
     TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
     rc=0
