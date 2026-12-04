@@ -21,3 +21,11 @@
 **Ran:** `bash -n scripts/pre_push_gate.sh`, then the docs-gate block itself → `docs-gate: OK (modules touched: spektrafilm-io)`.
 **Next:** Look for a user-visible papercut in the editor UI that needs one small Swift change.
 **Blocked:** none
+
+## 2026-12-04 03:12 — The loop no longer ends on a turn
+
+**Changed:** `.agents/skills/walk-away/SKILL.md` states that coding never stops: every message carries the next iteration's tool calls, and a prose-only message is a bug.
+**Why:** The skill allowed a "continue" step that could be read as permission to end the turn and summarise.
+**Ran:** `cclint --type skill .agents/skills/walk-away/SKILL.md`.
+**Next:** Resume at this entry if a message ended the turn, and keep coding from the next iteration.
+**Blocked:** none

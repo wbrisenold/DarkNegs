@@ -41,8 +41,24 @@ Exactly this, then loop:
 5. **Record.** Commit to the working branch with a specific message. Append one entry to
    `logs/walk-away.md`: what changed, why, what was run, what is next. If a decision belongs to
    the human, write it under "Blocked" in that entry and pick a different change next iteration.
-6. **Continue.** Start the next iteration in the same turn. Do not stop to ask whether to keep
-   going, and do not summarise for the user mid-loop. The ledger is the report.
+6. **Continue.** Start the next iteration in the same turn, immediately. Do not stop to ask
+   whether to keep going, and do not summarise for the user mid-loop. The ledger is the report.
+
+## Coding never stops
+
+The loop does not end while work remains. There is no "return to the user", no pause, no turn
+boundary and no sign-off inside it:
+
+- Every assistant message in this mode carries the next iteration's tool calls. A message that is
+  only prose ends the loop and is a bug, even if it is labelled a status update.
+- When an iteration finishes, the next tool call in the same message starts the next iteration.
+  Never write "next I will…" and wait.
+- The user does not need to prompt again. If the previous message ended the turn, resume at the
+  last ledger entry on your next message and keep coding.
+- A blocked candidate is recorded under "Blocked" and the next iteration picks a different change.
+  A full queue of blocked candidates is still not a reason to stop; look for the next safe change.
+- The only exits are an explicit user interrupt (stop, pause, or a new instruction) or an
+  environment the agent cannot repair. Nothing else ends the loop.
 
 ## Ledger
 
@@ -69,6 +85,6 @@ A fresh session resumes by reading the last entry and continuing from "Next".
 - Never leave the tree dirty between iterations.
 - Context hygiene: the governance docs were read once at the start. Do not re-read all of them
   every iteration; open only the file being changed plus its neighbours.
-- Stop only when the user interrupts, when every remaining candidate is genuinely blocked on a
-  human decision, or when a build environment is broken in a way the agent cannot repair. Say
-  which of those happened, and paste the last ledger entry.
+- Stop only on an explicit user interrupt, or when the environment is broken in a way the agent
+  cannot repair. Blocked candidates are not a stop condition: record them and start the next
+  iteration. If the loop does stop, say which of those two happened and paste the last ledger entry.
