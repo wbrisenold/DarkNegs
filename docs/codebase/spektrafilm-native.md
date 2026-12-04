@@ -1,6 +1,16 @@
 # spektrafilm-native
 
-Responsibility: see `crates/spektrafilm-native/README.md` and `crates/spektrafilm-native/Cargo.toml`.
+The macOS app's engine sidecar: a private, serial JSON-lines protocol on stdout
+(diagnostics on stderr; EOF releases every cache) that renders, saves, reports
+print balance, scores culls and writes scopes for the SwiftUI client.
 
-Keep this page current with the crate; `make docs-gate` requires it in the same
-branch as any `<crate>/**/*.rs` change.
+- **Owns** the command set in `src/main.rs`, the render pipelines in
+  `pipelines.rs` and the scope writer in `scopes.rs`.
+- **Depends on** `spektrafilm-core`, `spektrafilm-gpu`, `spektrafilm-io`,
+  `spektrafilm-math`, `negs-relight`, `negs-cull`, `negs-scopes`.
+- The protocol is a public interface for the app: add fields, never repurpose
+  one. Inputs only Facet's models could supply (CLIP aesthetic, IQA, face
+  analysis) stay absent rather than becoming a guessed value.
+
+`make docs-gate` requires this page in the same branch as any
+`crates/spektrafilm-native/**/*.rs` change.
