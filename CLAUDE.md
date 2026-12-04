@@ -1,36 +1,28 @@
-# Building
+# Negs — agent instructions
 
-Build, open, package and visual-acceptance commands are owned by
-[`docs/macos-app-build.md`](docs/macos-app-build.md) and AGENTS.md's "Warm
-builds" section. Use them; they are the only recipes that match this
-repository's gates. `.claude/settings.json` relaxes the release profile for
-Claude sessions only, so agents and scripts should use the documented commands
-instead of assembling their own `cargo build --release`.
+`AGENTS.md` is the binding instruction file for this checkout. Read it in full
+every session; nothing here overrides it. This file only adds the unattended
+contract on top of it.
 
-# Frame pipeline model
+## Unattended mode
 
-`macos/Specs/FramePipeline.tla` models how the canvas gets its frame
-(`EditorModel` `render()`, the brightness match and held frame, releases,
-crops, early frames). When changing those, update the matching action and run
-`scripts/check_frame_model.sh` (~4 min) and
-`FramePipelineTests` (random sequences: `NEGS_PIPELINE_SEEDS=25`). See
-`macos/Specs/README.md`.
+Check for `.claude/unattended`. If present, read `docs/unattended-rules.md` and
+follow it: one work package per cycle, branch from `main`, PR to `origin`
+(`wbrisenold/DarkNegs`), never upstream. If absent, the human is present.
 
-`LibraryStateTests` does the same for sidecars, undo and thumbnails: random
-edits, ratings, Paste, Reset, Duplicate, Delete, Undo/Redo, other apps'
-writes and relaunches, checking that what the app shows is what is on disk,
-that an action undone at once leaves the files as they were, and that each
-thumbnail shows the edits it's filed under. Run it with
-`NEGS_LIBRARY_SEEDS=25` when changing sidecar writes, library undo or
-thumbnail filing, and again with `NEGS_LIBRARY_MATCH=1` (brightness match
-on, so background thumbnails solve and store matches).
+## What lives where
 
-# Before a release
+- `AGENTS.md` — build targets, gates, build recipes. Authoritative.
+- `agent.config` — runtime, caps, and the cycle prompt.
+- `docs/agents/` — issue tracker, fork releases, README captures.
+- `docs/product.md`, `docs/architecture.md`, `docs/phases.md` — what Negs is.
+- `docs/codebase/<crate>.md` — one page per crate, enforced by `make docs-gate`.
+- `logs/progress.md` — plain-English changelog. `logs/daily/` — session logs.
 
-After large changes to the strip, grid, thumbnails or UI-thread scheduling, run
-`scripts/prerelease_bench.py run --app <Negs> --machine mac` (issue #24: a large
-folder kept the UI thread busy) and, when a Windows build is available,
-`scripts/prerelease_bench.py pc --exe <Negs.exe>`. Not in the development loop:
-the counting tests in `app/src/thumbs.rs` cover the known causes cheaply.
+## Hard limits
 
-Publishing the fork's macOS Intel release: [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
+- No push to `upstream` (`noahhaasis/negs`) and no direct push to `main`.
+- No release publishing from an unattended cycle.
+- No driving or screenshotting the macOS app; the human verifies visuals.
+- One build at a time; keep `target/macos-app` warm.
+- No user photos, licensed LUTs, or `web/sample` assets in commits.

@@ -1,0 +1,2 @@
+export DOCS_GATE_SOURCE_ROOT=crates
+export DOCS_GATE_EXT=rs
