@@ -11,7 +11,7 @@ rewritten from those entries.
 | Facet 1:1 culling | 🚧 in progress |
 | Relight (RapidRAW port) | 🚧 depth mapping fixed, parity open |
 | Fotufilm export parity | ⛔ not started |
-| Unattended agent loop | 🚧 scaffolding, blocked on Freebuff headless |
+| Unattended agent loop | ✅ headless driver for the Freebuff TUI |
 
 ## Current focus
 

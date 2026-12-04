@@ -4,9 +4,11 @@ When `.claude/unattended` exists, the agent works one package per cycle without
 asking. The human reviews asynchronously through `logs/progress.md`, PRs and
 GitHub issues.
 
-Runtime note: the installed Freebuff CLI has no headless mode
-(CodebuffAI/freebuff#947), so today a cycle is supervised via `make agent-cycle`.
-The loop in `scripts/launch-agent.sh` is ready for the day that flag ships.
+Runtime note: the Freebuff CLI has no headless mode (CodebuffAI/freebuff#947).
+`tools/freebuff-headless` drives the real TUI through a pseudo-terminal instead,
+so `make agent-start` and `make agent-headless` work unattended. The transport
+depends on the CLI's persisted transcripts; re-verify it after a Freebuff
+upgrade.
 
 Use `gh --repo wbrisenold/DarkNegs` (or `GH_REPO=wbrisenold/DarkNegs`): bare `gh`
 resolves to upstream in this checkout.

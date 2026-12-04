@@ -4,23 +4,28 @@
 # Contract: export run_agent_cycle, which runs one work package and returns.
 # scripts/launch-agent.sh calls it in a loop.
 #
-# Freebuff's CLI is an interactive TUI with no headless or print mode; upstream
-# tracks this as CodebuffAI/freebuff#947. A script can neither hand it a prompt
-# nor read a transcript, so this adapter refuses rather than faking a cycle.
-# The supported path is `make agent-cycle`: the operator opens the TUI with the
-# cycle prompt on disk, finishes one work package, and quits.
+# Freebuff's CLI has no prompt flag and no headless mode
+# (CodebuffAI/freebuff#947), so tools/freebuff-headless drives the real TUI
+# through a pseudo-terminal, types the prompt, and reads the persisted
+# transcript back. Same CLI, same account, same model.
 
 set -euo pipefail
 
-# The launcher refuses to loop a runtime that cannot run unattended.
-AGENT_HEADLESS=0
+AGENT_HEADLESS=1
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DRIVER="$REPO_ROOT/tools/freebuff-headless/freebuff_headless.py"
+PROMPT_FILE="${FREEBUFF_PROMPT_FILE:-$REPO_ROOT/.claude/cycle-prompt.md}"
 
 run_agent_cycle() {
-    echo "[freebuff] cannot run headless: the installed CLI (v$(freebuff --version 2>/dev/null | tail -1))"
-    echo "[freebuff] is a TUI with no prompt flag and no non-interactive mode."
-    echo "[freebuff] Upstream: https://github.com/CodebuffAI/freebuff/issues/947"
-    echo "[freebuff] Supervised alternative: make agent-cycle"
-    return 1
+    local timeout="${AGENT_CYCLE_TIMEOUT:-2700}"
+    printf '%s\n' "${AGENT_PROMPT:?AGENT_PROMPT is not set}" > "$PROMPT_FILE"
+    echo "[freebuff] cycle starting (headless driver, timeout ${timeout}s)"
+    python3 "$DRIVER" \
+        --cwd "$REPO_ROOT" \
+        --prompt-file "$PROMPT_FILE" \
+        --timeout "$timeout" \
+        --idle 180
 }
 
 check_agent_installed() {
@@ -28,10 +33,13 @@ check_agent_installed() {
         echo "ERROR: freebuff not found. Install: npm install -g freebuff"
         return 1
     }
+    [ -f "$DRIVER" ] || {
+        echo "ERROR: headless driver missing at $DRIVER"
+        return 1
+    }
 }
 
 check_agent_authed() {
-    # A missing session shows up as the login prompt inside the TUI.
     if [ ! -d "$HOME/.config/manicode" ] && [ ! -d "$HOME/Library/Application Support/manicode" ]; then
         echo "WARNING: no Freebuff session found. Run: freebuff login"
     fi
