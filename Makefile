@@ -1,7 +1,7 @@
 # Host-native command surface for Negs.
 # Docker is intentionally absent: the target is Intel macOS with a warm tree.
 
-.PHONY: help test lint format ci docs-gate agent-start agent-cycle agent-headless agent-logs clean
+.PHONY: help test lint format ci docs-gate agent-start agent-cycle agent-headless agent-stop agent-logs clean
 
 help:  ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,6 +32,12 @@ agent-cycle:  ## One supervised cycle: writes the prompt, opens the Freebuff TUI
 
 agent-headless:  ## One unattended cycle through the PTY driver
 	@bash -c 'source agent.config; source agents/freebuff.sh; run_agent_cycle'
+
+agent-stop:  ## Stop the loop and any running headless cycle
+	@pkill -f 'scripts/launch-agent.sh' 2>/dev/null || true
+	@pkill -f freebuff_headless 2>/dev/null || true
+	@rm -f .claude/unattended .claude/cycle-prompt.md
+	@echo "Agent stopped."
 
 agent-logs:  ## Tail today's log
 	@tail -f logs/daily/$$(date +%Y-%m-%d).md 2>/dev/null || echo "No log yet."
