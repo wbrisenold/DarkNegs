@@ -45,6 +45,10 @@ logs/daily/*.log
 .template-pack/
 .env
 
+# Agent CLI home when it is pointed at this checkout: device keys, auth
+# tokens, chat transcripts. Never track.
+.agent-home/
+
 # A workspace root crate has no committed lockfile.
 /crates/negs-marks/Cargo.lock
 
