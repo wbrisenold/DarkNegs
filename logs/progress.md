@@ -21,8 +21,6 @@ moves it instead of collapsing halfway.
 **Status:** Merged locally, app rebuilt.
 **PR:** none
 
-<<<<<<< HEAD
-=======
 ## 2026-12-04 — Push gate unblocked on the tree's own ruff checks
 
 **What it does:** The Python step of the push gate passes again, so a push is
@@ -39,7 +37,6 @@ unpushed `main` commits; the hook's own Python steps ran green first, and this
 branch touches no Rust.
 **PR:** #74
 
->>>>>>> origin/main
 ## 2026-12-04 — Unattended agent scaffolding
 
 **What it does:** Adds the headless-agentic-codebase loop, governance docs and
