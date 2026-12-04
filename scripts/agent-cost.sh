@@ -18,11 +18,6 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
-if [ -f agent.config ]; then
-    # shellcheck disable=SC1091
-    source agent.config
-fi
-
 # --- Pricing per million tokens, USD ---------------------------------------
 # Returns: input output cache_read cache_write
 
@@ -154,6 +149,7 @@ cmd_raw_today() {
 cmd_under_cap() {
     local cap="${AGENT_MAX_DAILY_USD:-0}"
     if [ "$cap" = "0" ] || [ -z "$cap" ]; then
+        echo "No daily cap set (AGENT_MAX_DAILY_USD unset)."
         return 0
     fi
     local cost
