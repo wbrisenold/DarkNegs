@@ -61,3 +61,11 @@
 **Ran:** `NEGS_GATE_DRY_RUN=1` on `99b661c3^..99b661c3` → `-p spektrafilm-io` (root member), on `73a5bc5d^..73a5bc5d` → `--manifest-path crates/negs-marks` (own workspace).
 **Next:** A user-visible papercut in the editor UI that needs one small Swift change.
 **Blocked:** none
+
+## 2026-12-04 03:52 — A host for the loop outside any chat
+
+**Changed:** Added `scripts/install-walk-away-agent.sh` (launchd user agent), `.github/workflows/walk-away.yml` (manual self-hosted tick), and `docs/agents/walk-away-host.md`.
+**Why:** A loop inside a chat stops when the chat turn ends; only a process outside the session keeps coding (upstream Freebuff has no headless mode: #947 open, #1611 unmerged).
+**Ran:** `bash -n` and `plutil -lint` on the generated plist, `ruby -ryaml` on the workflow, `cclint` on both docs.
+**Next:** Install the agent on the workstation and watch one cycle in `logs/walk-away-agent.log`.
+**Blocked:** Adding a self-hosted runner to a public repo is a security decision; the workflow stays manual until that is chosen.

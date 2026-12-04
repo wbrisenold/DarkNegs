@@ -108,4 +108,5 @@
 - Reclaim build-cache space only through `scripts/cleanup_storage.py`, after stopping builds, never during normal iteration.
 - Public CI and release builds stay reproducible without local files, external LUTs or developer credentials. Keep third-party assets out of source tarballs.
 - Fork release publishing (debug-bundle assets, `gh` target, note requirements): [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
+- Where the unattended loop can run (terminal, launchd agent, self-hosted Actions runner), and what GitHub cannot host: [`docs/agents/walk-away-host.md`](docs/agents/walk-away-host.md).
 - README captures and the capture manifest: [`docs/agents/readme-captures.md`](docs/agents/readme-captures.md).
