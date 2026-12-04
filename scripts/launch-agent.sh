@@ -21,6 +21,11 @@ ADAPTER="agents/${AGENT_RUNTIME}.sh"
 # shellcheck disable=SC1090
 source "$ADAPTER"
 
+if [ "${AGENT_HEADLESS:-1}" != "1" ]; then
+    echo "ERROR: runtime '$AGENT_RUNTIME' has no unattended mode. Use: make agent-cycle"
+    exit 2
+fi
+
 check_agent_installed
 check_agent_authed
 

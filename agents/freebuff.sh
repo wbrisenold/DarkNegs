@@ -12,6 +12,9 @@
 
 set -euo pipefail
 
+# The launcher refuses to loop a runtime that cannot run unattended.
+AGENT_HEADLESS=0
+
 run_agent_cycle() {
     echo "[freebuff] cannot run headless: the installed CLI (v$(freebuff --version 2>/dev/null | tail -1))"
     echo "[freebuff] is a TUI with no prompt flag and no non-interactive mode."
