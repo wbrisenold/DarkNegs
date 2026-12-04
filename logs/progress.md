@@ -46,3 +46,16 @@ refuses rather than pretending.
 **Why:** Sets up 24/7 work without breaking the Intel macOS build.
 **Status:** Scaffolding only, runtime blocked upstream.
 **PR:** none
+
+## 2026-12-04 — Crate pages say something
+
+**What it does:** `docs/codebase/<crate>.md` describes each crate instead of
+pointing at a README that is not there.
+**How:** A short page per crate, written from its own module docs, module list
+and dependency list: responsibility, public surface, what it must not own, and
+the check that covers it.
+**Why:** Fourteen of the seventeen pages were one line, "see
+`crates/<crate>/README.md`", and only three of those READMEs exist, so the
+knowledge base `make docs-gate` enforces pointed at nothing.
+**Status:** PR open.
+**PR:** #77
