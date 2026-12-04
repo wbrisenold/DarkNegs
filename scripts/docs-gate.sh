@@ -61,8 +61,8 @@ fi
 declare -A CODE_MODULES=()
 declare -A DOC_MODULES=()
 
-CODE_RE="^${SOURCE_ROOT}/([a-zA-Z_][a-zA-Z0-9_]*)/.+\.${EXT}$"
-DOC_RE='^docs/codebase/([a-zA-Z_][a-zA-Z0-9_]*)\.md$'
+CODE_RE="^${SOURCE_ROOT}/([a-zA-Z_][a-zA-Z0-9_-]*)/.+\.${EXT}$"
+DOC_RE='^docs/codebase/([a-zA-Z_][a-zA-Z0-9_-]*)\.md$'
 TEST_RE="^${SOURCE_ROOT}/[^/]+/tests/"
 
 for path in "${CHANGED[@]}"; do

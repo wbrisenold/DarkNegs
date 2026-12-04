@@ -1,0 +1,23 @@
+## 2026-12-04 02:52 — Closed the superseded io test-module PR
+
+**Changed:** Closed PR #79; its test-module move is already on local main.
+**Why:** The PR re-proposed work that landed as 99b661c3, so the open queue showed a duplicate.
+**Ran:** `gh pr close 79 --comment ...` (closed), `git log -1 -- crates/spektrafilm-io/src/metadata.rs`.
+**Next:** Fix the docs-gate module pattern so hyphenated crates are enforced.
+**Blocked:** none
+
+## 2026-12-04 02:58 — docs-gate now sees hyphenated crate names
+
+**Changed:** `scripts/docs-gate.sh` module patterns accept hyphens in crate names.
+**Why:** `crates/spektrafilm-*/**` never matched, so the gate reported "no code modules changed" and enforced no crate page for most of the workspace (#80).
+**Ran:** `BASE_SHA=99b661c3^ HEAD_SHA=ab4100ab bash scripts/docs-gate.sh` → `FAIL` naming `crates/spektrafilm-io/` (previously it said no modules changed), then the same range including the doc → `OK (modules touched: spektrafilm-io)`, and a doc-only range → `OK (no code modules changed)`.
+**Next:** Wire the gate into CI if it is still only a manual script.
+**Blocked:** none
+
+## 2026-12-04 03:04 — Push gate runs the docs gate
+
+**Changed:** `scripts/pre_push_gate.sh` now runs `scripts/docs-gate.sh` after the screenshot check.
+**Why:** The docs gate only ran when someone typed `make docs-gate`; a crate change without its page could be pushed unnoticed.
+**Ran:** `bash -n scripts/pre_push_gate.sh`, then the docs-gate block itself → `docs-gate: OK (modules touched: spektrafilm-io)`.
+**Next:** Look for a user-visible papercut in the editor UI that needs one small Swift change.
+**Blocked:** none

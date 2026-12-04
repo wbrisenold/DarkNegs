@@ -39,6 +39,9 @@ done
 echo "== README screenshots and capture manifest =="
 python3 scripts/check_readme_screenshots.py
 
+echo "== docs-gate =="
+bash -c 'source scripts/docs-gate-env.sh; bash scripts/docs-gate.sh'
+
 echo "== Sidecar size guard =="
 python3 scripts/check_sidecar_size_limit.py
 
