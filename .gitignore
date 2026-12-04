@@ -42,6 +42,10 @@ logs/daily/*.jsonl
 logs/daily/*.log
 .claude/unattended
 .claude/cycle-prompt.md
+
+# Agent CLI home when it is pointed at this checkout. Holds device keys,
+# auth tokens and chat transcripts. Never track.
+.agent-home/
 .template-pack/
 .env
 

@@ -1,4 +1,0 @@
-{"level":"DEBUG","timestamp":"2026-12-04T06:08:25.294Z","pid":32556,"hostname":"MacBook-10.local","data":{"fingerprintType":"enhanced_cli","fingerprintId":"enhanced-sV2NyQujkLZ..."},"msg":"Enhanced CLI fingerprint generated successfully"}
-{"level":"DEBUG","timestamp":"2026-12-04T06:08:27.126Z","pid":32556,"hostname":"MacBook-10.local","data":{"error":"keychain timed out"},"msg":"Auth token stays in the credentials file (keychain unavailable)"}
-{"level":"DEBUG","timestamp":"2026-12-04T06:08:27.293Z","pid":32556,"hostname":"MacBook-10.local","msg":"Terminal protocol transition failed"}
-{"level":"INFO","timestamp":"2026-12-04T06:08:27.345Z","pid":32556,"hostname":"MacBook-10.local","data":{"removed":2,"bytes":6621802},"msg":"Removed stale renderer library copies from the temp directory"}
