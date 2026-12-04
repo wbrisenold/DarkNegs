@@ -16,6 +16,10 @@ export GH_REPO="wbrisenold/DarkNegs"
 # shellcheck disable=SC1091
 source agent.config
 
+# The cycle runs in a subshell; the prompt and model must cross that boundary.
+export AGENT_PROMPT
+export AGENT_MODEL
+
 ADAPTER="agents/${AGENT_RUNTIME}.sh"
 [ -f "$ADAPTER" ] || { echo "ERROR: no adapter for AGENT_RUNTIME=$AGENT_RUNTIME"; exit 1; }
 # shellcheck disable=SC1090
@@ -73,10 +77,15 @@ while true; do
     git pull --rebase origin main 2>&1 | tail -2 || true
 
     TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+    rc=0
     if [ "${AGENT_CYCLE_TIMEOUT:-0}" != "0" ] && [ -n "$TIMEOUT_BIN" ]; then
-        "$TIMEOUT_BIN" "${AGENT_CYCLE_TIMEOUT}s" bash -c "source '$ADAPTER'; run_agent_cycle" || echo "[launcher] cycle ended ($?)"
+        "$TIMEOUT_BIN" "${AGENT_CYCLE_TIMEOUT}s" bash -c "source '$ADAPTER'; run_agent_cycle" || rc=$?
     else
-        run_agent_cycle || echo "[launcher] cycle ended ($?)"
+        run_agent_cycle || rc=$?
+    fi
+    if [ "$rc" != "0" ]; then
+        echo "[launcher] cycle failed ($rc) — backing off 60s"
+        sleep 60
     fi
 
     if has_work; then
