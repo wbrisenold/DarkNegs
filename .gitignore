@@ -40,8 +40,6 @@ plans/*
 !plans/.gitkeep
 logs/daily/*.jsonl
 logs/daily/*.log
-.claude/unattended
-.claude/cycle-prompt.md
 .template-pack/
 .env
 
