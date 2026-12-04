@@ -157,7 +157,9 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
             return 2
 
         time.sleep(2.0)
-        os.write(master, prompt.encode("utf-8"))
+        # Bracketed paste keeps the prompt's newlines from submitting early.
+        body = prompt.encode("utf-8")
+        os.write(master, b"\x1b[200~" + body + b"\x1b[201~")
         time.sleep(0.5)
         os.write(master, b"\r")
 
