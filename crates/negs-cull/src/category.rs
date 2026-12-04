@@ -145,6 +145,22 @@ impl Category {
                 is_group_portrait: Some(true),
                 ..CategoryFilter::default()
             },
+            Category::Silhouette => CategoryFilter {
+                is_silhouette: Some(true),
+                has_face: Some(true),
+                face_ratio_min: Some(0.01),
+                ..CategoryFilter::default()
+            },
+            Category::HumanOthers => CategoryFilter {
+                has_face: Some(true),
+                face_ratio_max: Some(0.05),
+                ..CategoryFilter::default()
+            },
+            Category::LongExposure => CategoryFilter {
+                shutter_speed_min: Some(1.0),
+                shutter_speed_max: Some(10.0),
+                ..CategoryFilter::default()
+            },
             Category::Portrait => CategoryFilter {
                 face_ratio_min: Some(0.05),
                 has_face: Some(true),
@@ -175,17 +191,20 @@ impl Category {
 
     /// Categories in Facet's priority order; the first match wins.
     ///
-    /// Facet also ships tag- and model-driven categories (astro, concert,
-    /// street, wildlife, …). Those depend on a VLM's tags or on scorers this
-    /// port does not bundle, so a photo that would have matched one lands in a
-    /// neighbouring measurable category or in `default`, with that category's
-    /// weights. The ordering here is the subset's original order preserved.
-    pub const PRIORITY: [Category; 6] = [
+    /// Facet ships 34 categories. The ones left out here need a VLM's tags
+    /// (astro, concert, street, wildlife, landscape, …) or a PyIQA/VLM signal,
+    /// so their filters fail when a caller has no tags, which is the same
+    /// outcome Facet gives a photo with an empty tag field. The nine below are
+    /// the ones decidable from measured pixels and EXIF.
+    pub const PRIORITY: [Category; 9] = [
         Category::GroupPortrait,
+        Category::Silhouette,
         Category::Portrait,
         Category::PortraitBw,
+        Category::LongExposure,
         Category::Night,
         Category::Monochrome,
+        Category::HumanOthers,
         Category::Default,
     ];
 
@@ -195,5 +214,51 @@ impl Category {
             .into_iter()
             .find(|category| category.filter().matches(photo))
             .unwrap_or(Category::Default)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silhouette_outranks_portrait() {
+        let photo = PhotoAttributes {
+            face_count: 1,
+            face_ratio: 0.2,
+            is_silhouette: true,
+            ..PhotoAttributes::default()
+        };
+        assert_eq!(Category::determine(&photo), Category::Silhouette);
+    }
+
+    #[test]
+    fn small_face_ratio_is_human_others() {
+        let photo = PhotoAttributes {
+            face_count: 2,
+            face_ratio: 0.03,
+            mean_luminance: 0.5,
+            ..PhotoAttributes::default()
+        };
+        assert_eq!(Category::determine(&photo), Category::HumanOthers);
+    }
+
+    #[test]
+    fn shutter_between_one_and_ten_seconds_is_long_exposure() {
+        let photo = PhotoAttributes {
+            mean_luminance: 0.6,
+            shutter_speed: Some(2.0),
+            ..PhotoAttributes::default()
+        };
+        assert_eq!(Category::determine(&photo), Category::LongExposure);
+    }
+
+    #[test]
+    fn missing_shutter_speed_never_matches_long_exposure() {
+        let photo = PhotoAttributes {
+            mean_luminance: 0.6,
+            ..PhotoAttributes::default()
+        };
+        assert_eq!(Category::determine(&photo), Category::Default);
     }
 }

@@ -336,6 +336,10 @@ fn metrics_from(value: &Value) -> PhotoMetrics {
         is_group_portrait: value["is_group_portrait"].as_u64().unwrap_or(0) == 1,
         face_count: value["face_count"].as_u64().unwrap_or(0) as u32,
         face_ratio: float("face_ratio", 0.0),
+        shutter_speed: value["shutter_speed"].as_f64(),
+        liqe: value["liqe"].as_f64(),
+        aesthetic_iaa: value["aesthetic_iaa"].as_f64(),
+        face_quality_iqa: value["face_quality_iqa"].as_f64(),
     }
 }
 
@@ -420,6 +424,15 @@ fn percentile_normalization_matches_facet_rule() {
         10.0
     );
     assert_eq!(normalizer.normalize("unknown", 7.0), 7.0);
+
+    // A category percentile only applies to Facet's four category-normalized
+    // metrics; another metric keeps its global percentile.
+    normalizer.compute_per_category("mean_luminance", "night", &[0.0, 1.0]);
+    normalizer.compute("mean_luminance", &[10.0, 20.0]);
+    assert_eq!(
+        normalizer.normalize_with_category("mean_luminance", 30.0, Some("night")),
+        10.0
+    );
 }
 
 #[test]

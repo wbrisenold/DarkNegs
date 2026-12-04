@@ -316,9 +316,6 @@ pub struct Noise {
 pub fn noise_estimate(image: &Rgb8Image<'_>) -> Noise {
     let gray = image.gray();
     let (w, h) = (image.width as isize, image.height as isize);
-    if w <= 2 || h <= 2 {
-        return Noise { noise_sigma: 0.0 };
-    }
     // filter2D flips the kernel; the Immerkaer kernel is symmetric, so the
     // response is the same either way.
     let mut total = 0.0;
@@ -337,8 +334,10 @@ pub fn noise_estimate(image: &Rgb8Image<'_>) -> Noise {
             total += response.abs();
         }
     }
+    // numpy divides by zero to `inf` for a 2-pixel side rather than raising;
+    // the same formula keeps that value.
     let sigma = total * (0.5 * std::f64::consts::PI).sqrt()
-        / (6.0 * (image.width as f64 - 2.0) * (image.height as f64 - 2.0));
+        / (6.0 * (w - 2) as f64 * (h - 2) as f64);
     Noise {
         noise_sigma: round_to(sigma, 2),
     }
