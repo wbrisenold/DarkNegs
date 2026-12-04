@@ -104,3 +104,32 @@ JWT shapes and `token`/`secret`/`password` assignments. Real hits: none. The onl
 credential file is `.agent-home/.config/manicode/credentials.json`, which is ignored and
 untracked; the rest of the hits were Vale phrase lists and the Swift `"Bearer \(apiKey)"`
 header. Origin's URL carries no embedded credential.
+
+## Pass 4 — SwiftUI app
+
+Read the macOS sources and the screen-audit guidance, built the Intel debug app, and checked
+the preview contract and the visible label set.
+
+Findings, drained:
+
+- **Mixed spelling in visible labels.** The inspector tab, section title, help groups, film
+  and paper types, reset-group checkboxes, undo action names and border colour wells mixed
+  "Color" with the app's otherwise British "Colour". Display names now say "Colour"; persisted
+  enum raw values (`"Color"`, `"Scan & Color"`) are untouched so stored preferences and tab
+  order still load. Reset groups gained a `title` for the visible name.
+- **Build warnings.** `swift build` produced 14 "using '_' to ignore the result of a
+  Void-returning function is redundant" warnings from two `LibraryWorkspaceView` calls; both
+  removed, build now has 0 warnings.
+
+Checked, no finding:
+
+- `EditorModel.rawPreviewScale` is the single clamp: `min(0.38, 2048 / shortEdge)` (or 0.27
+  before dimensions are known), and both call sites go through it. Requested scale can only
+  lower it.
+- The remaining `fatalError("init(coder:) is not supported")` calls are AppKit Programmatic
+  view initialisers, not user paths.
+- `metadataPolicy` is persisted, defaults to no-location, and reaches both the save command
+  and the exporter's `--metadata`.
+
+Not verified: the visual result. No current screenshots exist and the agent does not drive
+the app; the owner needs to look at the tab, inspector sections and reset sheet.
