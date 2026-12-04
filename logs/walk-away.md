@@ -53,3 +53,11 @@
 **Ran:** `cargo clippy --offline --release --target x86_64-apple-darwin --manifest-path crates/negs-marks/Cargo.toml --all-targets -- -D warnings` → clean; `cargo test` for the same manifest.
 **Next:** Re-run the push gate end-to-end on a branch that touches a root-workspace crate to confirm the `-p` path is untouched.
 **Blocked:** none
+
+## 2026-12-04 03:31 — Push gate keeps the root-workspace path
+
+**Changed:** No files; confirmed both lint paths in the push gate.
+**Why:** The `--manifest-path` branch could have swallowed root members too.
+**Ran:** `NEGS_GATE_DRY_RUN=1` on `99b661c3^..99b661c3` → `-p spektrafilm-io` (root member), on `73a5bc5d^..73a5bc5d` → `--manifest-path crates/negs-marks` (own workspace).
+**Next:** A user-visible papercut in the editor UI that needs one small Swift change.
+**Blocked:** none
