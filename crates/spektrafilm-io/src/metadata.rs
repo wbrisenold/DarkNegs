@@ -218,32 +218,6 @@ fn drop_empty_strings(exif: &mut Exif) {
     }
 }
 
-#[cfg(test)]
-mod policy_tests {
-    use super::*;
-
-    fn located() -> ImageMetadata {
-        let mut metadata = ImageMetadata { make: Some("Nikon".into()), ..Default::default() };
-        metadata.exif.gps = Some(rawler::exif::ExifGPS {
-            gps_version_id: Some([2, 3, 0, 0]),
-            gps_latitude_ref: Some("N".into()),
-            ..Default::default()
-        });
-        metadata
-    }
-
-    #[test]
-    fn no_location_keeps_camera_records_and_drops_gps() {
-        let kept = located().under(MetadataPolicy::Preserve).unwrap();
-        assert!(kept.exif.gps.is_some());
-
-        let stripped = located().under(MetadataPolicy::NoLocation).unwrap();
-        assert!(stripped.exif.gps.is_none());
-        assert_eq!(stripped.make.as_deref(), Some("Nikon"));
-
-        assert!(located().under(MetadataPolicy::Strip).is_none());
-    }
-}
 
 /// Read the metadata of `path`. Best effort: returns `None` if the file
 /// has no metadata or it can't be read, and never panics (rawler's
@@ -408,4 +382,31 @@ fn parse_tiff_metadata<R: Read + Seek>(reader: &mut R) -> Option<ImageMetadata> 
         exif,
         extra,
     })
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn located() -> ImageMetadata {
+        let mut metadata = ImageMetadata { make: Some("Nikon".into()), ..Default::default() };
+        metadata.exif.gps = Some(rawler::exif::ExifGPS {
+            gps_version_id: Some([2, 3, 0, 0]),
+            gps_latitude_ref: Some("N".into()),
+            ..Default::default()
+        });
+        metadata
+    }
+
+    #[test]
+    fn no_location_keeps_camera_records_and_drops_gps() {
+        let kept = located().under(MetadataPolicy::Preserve).unwrap();
+        assert!(kept.exif.gps.is_some());
+
+        let stripped = located().under(MetadataPolicy::NoLocation).unwrap();
+        assert!(stripped.exif.gps.is_none());
+        assert_eq!(stripped.make.as_deref(), Some("Nikon"));
+
+        assert!(located().under(MetadataPolicy::Strip).is_none());
+    }
 }
