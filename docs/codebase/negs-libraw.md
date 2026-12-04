@@ -1,6 +1,14 @@
 # negs-libraw
 
-Responsibility: see `crates/negs-libraw/README.md` and `crates/negs-libraw/Cargo.toml`.
+Vendored LibRaw behind a small FFI shim, for sensor data `rawler` cannot decode:
+unpacks the CFA mosaic and the metadata a develop needs. LibRaw's own processing
+— demosaic, colour, output — is not used, so no LibRaw pixel result enters a
+Negs render.
 
-Keep this page current with the crate; `make docs-gate` requires it in the same
-branch as any `<crate>/**/*.rs` change.
+- **Rate limiter of a dependency:** the library source is in `vendor/libraw`;
+  `src/shim.cpp` is the C++ entry point and `src/lib.rs` the Rust binding.
+- **Used by** `spektrafilm-io` behind the optional `libraw` feature, so it is not
+  in a default build.
+
+`make docs-gate` requires this page in the same branch as any
+`crates/negs-libraw/**/*.rs` change.
