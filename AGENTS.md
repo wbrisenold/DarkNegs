@@ -75,11 +75,11 @@
 
 ## Unattended loop timeouts
 
-- Every wait in the unattended loop is 30 seconds, never minutes: TUI boot,
+- Every wait in the unattended loop is 10 seconds, never minutes: TUI boot,
   prompt submission, transcript quiet, retry backoff, and the per-cycle
   ceiling. `agent.config`, `agents/freebuff.sh`, `tools/freebuff-headless`
-  and `scripts/launch-agent.sh` must agree on 30; a longer value is a bug.
-- A cycle that has produced nothing in 30 seconds is over. Do not add a
+  and `scripts/launch-agent.sh` must agree on 10; a longer value is a bug.
+- A cycle that has produced nothing in 10 seconds is over. Do not add a
   longer fallback to make one cycle feel less rushed.
 
 ## Warm builds and fast iteration
