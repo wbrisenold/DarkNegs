@@ -47,3 +47,29 @@ Verification: `cargo test -p spektrafilm-core --lib --target x86_64-apple-darwin
 
 Film edge, tiling and tiled export; IO, metadata and CLI; web workspace and native helper;
 SwiftUI library and editor; docs, guidance, tests and fixtures.
+
+## Pass 2 — film edge, tiling and tiled export
+
+Read `film_edge.rs`, the tile planner and copy paths in `tiled_export.rs`, and the crop
+helpers in `spektrafilm-io/src/crop.rs`; ran the tiled-export integration suite.
+
+**#101 — tiled export is no longer byte-identical across tile grids.** The suite failed 3 of
+4 tests: CPU fallback max difference 12/255 between a 6-tile and a 4-tile grid (215,764 pixels
+differ), GPU tiled vs whole-frame max difference 6 (158,715 pixels differ), and the finished
+JPEG file differs. A single-tile grid is the whole frame, so the difference is tile-dependent
+state, not the decode. Filed with the exact command, outputs and the next diagnostic step.
+
+Checked, no finding:
+
+- `TileGrid::plan` keeps every padded tile inside the frame on the paths read, including the
+  chroma-alignment padding; `align` is only > 1 when chroma denoise is on, and its halo is at
+  least `3 × factor`, so the alignment offset stays inside the padded window.
+- The RGB8/RGB16 crop helpers' `debug_assert` on a straightened crop is unreachable from the
+  export: `fast_rgb8` and the 16-bit path both require `!straightened`, and the straightening
+  path is separate.
+- `Crop::pixels` keeps at least one pixel and clamps to the frame; `Crop::validate` rejects a
+  non-finite or over-45° crop.
+- `film_edge::find` returns an empty result for frames under 8 px instead of dividing by zero,
+  and downsamples or enlarges to the fixed analysis grid.
+
+Verification: the suite command above, plus the crate library suite (167 passed, 1 ignored).
