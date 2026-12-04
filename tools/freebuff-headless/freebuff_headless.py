@@ -192,7 +192,7 @@ def run(
         body = f"{marker}\n\n{prompt}".encode()
         # Bracketed paste keeps the prompt's newlines from submitting early.
         os.write(master, b"\x1b[200~" + body + b"\x1b[201~")
-        time.sleep(0.6)
+        time.sleep(0.3)
         os.write(master, b"\r")
         submitted = time.time()
 
