@@ -46,3 +46,17 @@ refuses rather than pretending.
 **Why:** Sets up 24/7 work without breaking the Intel macOS build.
 **Status:** Scaffolding only, runtime blocked upstream.
 **PR:** none
+
+## 2026-12-04 — Agent CLI state back out of Git
+
+**What it does:** The CLI's own config directory (device key, auth token file,
+chat transcript) can no longer be committed from this checkout.
+**How:** Restored the `.agent-home/` rule that the previous commit deleted from
+`.gitignore`, and untracked the directory; the files stay on disk.
+**Why:** `0c62b0b5` removed the protection and then swept the directory into
+itself, so a token file reached local history.
+**Status:** Merged locally on main. Two decisions left for the owner: the
+history rewrite and rotating the exposed credentials (#99). `make ci` still
+stops at `cargo fmt --check`, which fails on main for unrelated files (#76).
+**PR:** none (the branch first opened as #98 was closed and deleted: it carried
+main's 53 unmerged commits, credentials included)
