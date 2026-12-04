@@ -27,6 +27,14 @@
 - Load the Ponytail skill (`/Users/A1990/.codex/skills/ponytail/SKILL.md`) when the task asks for the smallest possible change, and the Caveman skill when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
 - When editing agent guidance or skills, run `cclint` on the changed file (installed at `~/.local/bin/cclint`; from source: `go install github.com/dotcommander/cclint@latest`). This repository keeps skills in `.agents/skills/<name>/SKILL.md` and reference docs in `docs/agents/`, not in a component directory, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` only reaches the root context file here.
 
+## Code comments
+
+- Write every new or edited comment terse, in the caveman register: drop articles (`a`, `an`, `the`), filler and hedging, and let fragments stand. This covers `//`, `///` and `//!` alike, Rust and Swift.
+- Keep the technical substance exact. Never drop `not`, `never`, `no`, `only` or `except`, and keep numbers, units, code symbols, API names and error strings unchanged. Changing meaning is worse than saving words.
+- State each fact once. A comment that explains why may run a sentence longer than the code it describes; it does not become a paragraph.
+- `// SAFETY:` comments, and anything about data loss, destructive actions or security, stay in full unambiguous prose.
+- Do not churn a file only to shorten its existing comments. The pass over the crates is in progress and takes one crate at a time.
+
 ## Work routing
 
 - In a harness with subagents, give each actionable task one fresh-context subagent and keep scope, user updates, integration, and the serialised build in the parent. Reuse that subagent for follow-ups about the same outcome; start a new one for a new outcome.
