@@ -33,9 +33,13 @@ agent-cycle:  ## One supervised cycle: writes the prompt, opens the Freebuff TUI
 agent-headless:  ## One unattended cycle through the PTY driver
 	@bash -c 'source agent.config; source agents/freebuff.sh; run_agent_cycle'
 
-agent-stop:  ## Stop the loop and any running headless cycle
+agent-stop:  ## Stop the loop, the headless cycle and the walk-away host
 	@pkill -f 'scripts/launch-agent.sh' 2>/dev/null || true
 	@pkill -f freebuff_headless 2>/dev/null || true
+	@if launchctl print "gui/$$(id -u)/com.negs.walk-away" >/dev/null 2>&1; then \
+		launchctl bootout "gui/$$(id -u)/com.negs.walk-away" \
+			&& echo "walk-away agent stopped."; \
+	fi
 	@rm -f .claude/unattended .claude/cycle-prompt.md
 	@echo "Agent stopped."
 
