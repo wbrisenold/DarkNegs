@@ -76,6 +76,13 @@ bash scripts/install-walk-away-agent.sh --status
 A loop in an Orca or tmux terminal ends with the tab, the app or the login session. It is fine for
 watching one cycle, not for walking away.
 
+## This campaign's host
+
+The owner chose the terminal fallback for this campaign (`nohup` from a terminal session),
+because `launchd` exits 126 on this protected checkout and neither granting Full Disk
+Access nor moving the checkout was chosen. The drain runs there; the host is not
+guaranteed across logout or reboot until that decision changes.
+
 ## Choosing
 
 Watch a cycle in a terminal tab; walk away on the launchd agent; use the self-hosted Actions workflow
