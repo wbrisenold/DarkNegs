@@ -15,6 +15,11 @@ pub const WORK_LONG_SIDE: usize = 512;
 /// rather than a lamp with falloff.
 pub(crate) const FRONT_DEPTH: f32 = 0.25;
 
+/// How far Depth 100 puts the lamp behind the surface plane, in long sides.
+/// Upstream's `depth / 100 * 1.25 - 0.25`, with the sign turned for our
+/// normals: +Z points at the camera, so a lamp behind has negative Z.
+pub(crate) const DEPTH_REACH: f32 = 1.25;
+
 /// Shadow ray steps toward its light.
 const SHADOW_STEPS: usize = 24;
 /// Shadow ray reach along the frame, in frame widths.
@@ -155,7 +160,7 @@ fn light_at(light: &Light, u: f32, v: f32, aspect: f32) -> Shade {
         LightKind::Point | LightKind::Spot => {
             let surface = planar(u, v, aspect);
             let source = planar(light.position[0], light.position[1], aspect);
-            let z = FRONT_DEPTH * (1.0 - 2.0 * (light.depth / 100.0));
+            let z = FRONT_DEPTH - DEPTH_REACH * (light.depth / 100.0);
             let delta = [source[0] - surface[0], source[1] - surface[1], z];
             let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
             let toward = if distance > 1e-6 {

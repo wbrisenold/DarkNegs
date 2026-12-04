@@ -43,7 +43,7 @@ it. Our mirror is `crates/negs-relight/src/params.rs` (the same settings),
 | `intensity / 100 · 4 / luminance(colour)` | `4 · intensity/100` times a colour normalised by luminance (`color::light_colour`) |
 | `radius = 0.05 + falloff/100 · 1.45` | same, from `Light::falloff` |
 | `atten = r² / (r² + dist²)` | same, a soft saturation rather than an inverse square |
-| point/spot depth `depth/100 · 1.25 − 0.25` | `FRONT_DEPTH · (1 − 2·depth/100)`, `FRONT_DEPTH = 0.25` |
+| point/spot depth `depth/100 · 1.25 − 0.25` | `0.25 − 1.25·depth/100`, the sign turned: our +Z points at the camera |
 | spot half angle `5 + cone·0.8` degrees, `feather · half` | same, `5.0 + 80.0 · cone/100` |
 | `smooth_step(outer, inner, cos_beam)` | `smoothstep(outer, inner, cos_beam)` |
 | shadows: 64-step ray march, blocked band `0.01…0.3` | `shadow_plane`: 24 steps, the same band and blur |
@@ -60,8 +60,9 @@ it. Our mirror is `crates/negs-relight/src/params.rs` (the same settings),
 - **Placement.** Negs multiplies the linear scene before Prep and the film
   model; RapidRAW multiplies its developed image. The print curve compresses
   the gain, so the same Intensity reads stronger in RapidRAW.
-- **Depth at 100.** RapidRAW puts the lamp 1.0 behind the surface plane; Negs
-  uses 0.25. The default (Depth 0) is identical.
+- **The surface plane.** RapidRAW subtracts the depth map's own Z from the
+  lamp distance; Negs distances the lamp from a flat plane and reads the map
+  only for normals. Falloff across a stepped scene therefore differs.
 - **Shadow ray count** and the guided-filter merge of normals are not ported.
 
 ## When RapidRAW updates Relight

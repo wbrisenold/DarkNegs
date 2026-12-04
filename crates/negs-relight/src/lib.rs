@@ -149,6 +149,33 @@ mod tests {
     }
 
     #[test]
+    fn depth_puts_the_lamp_where_upstream_does() {
+        // Depth 0: a quarter in front. Depth 50: 0.375 behind. Depth 100: one
+        // behind. Upstream `depth / 100 * 1.25 - 0.25`, sign turned.
+        let map = flat_map(0.5);
+        let light_at = |depth: f32| Light {
+            kind: LightKind::Point,
+            intensity: 100.0,
+            position: [0.5, 0.5],
+            depth,
+            falloff: 30.0,
+            ..Light::default()
+        };
+        let radius = 0.05 + 1.45 * 0.30;
+        let attenuation = radius * radius / (radius * radius + 0.25 * 0.25);
+        // Depth 0 is a quarter in front, fully lit. Past Depth 20 the lamp is
+        // behind the plane, so a camera-facing surface gets ambient only, as
+        // upstream's negative N·L does.
+        for (depth, expected) in [(0.0, 0.5 + 4.0 * attenuation), (50.0, 0.5), (100.0, 0.5)] {
+            let gain = one_pixel(&params(vec![light_at(depth)]), &map);
+            assert!(
+                (gain - expected).abs() < 1e-3,
+                "depth {depth}: {gain} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
     fn a_spot_cone_cuts_the_light_off_outside_it() {
         let map = Map::new(16, 16, vec![[0.0, 0.0, 1.0]; 256], vec![0.5; 256]).unwrap();
         let light = Light {
