@@ -17,6 +17,7 @@ use clap::{Parser, Subcommand};
 use spektrafilm_core::params::RuntimeParams;
 use spektrafilm_core::pipeline::Pipeline;
 use spektrafilm_core::profile;
+use spektrafilm_io::metadata::MetadataPolicy;
 use spektrafilm_io::resize::Fit;
 use spektrafilm_math::colorspace::RgbColourspace;
 
@@ -72,6 +73,11 @@ enum Commands {
         /// Omit the source photograph's camera metadata.
         #[arg(long)]
         no_metadata: bool,
+        /// What the output carries of the source's camera records:
+        /// "preserve" (all), "no-location" (camera, lens and exposure, no
+        /// GPS position), or "strip" (nothing).
+        #[arg(long, value_name = "POLICY", default_value = "preserve")]
+        metadata: String,
         /// Film stock name (e.g. kodak_portra_400).
         #[arg(long)]
         film: String,
@@ -223,6 +229,7 @@ fn main() -> Result<()> {
             input_colour,
             input_linear,
             no_metadata,
+            metadata,
             film,
             paper,
             scan_film,
@@ -265,12 +272,14 @@ fn main() -> Result<()> {
                 color: border_color.unwrap_or(defaults.color),
                 line_color: keyline_color.unwrap_or(defaults.line_color),
             };
+            let metadata_policy = parse_metadata_policy(&metadata, no_metadata)?;
             cmd_process(
                 &input,
                 &output,
                 spektrafilm_io::save::SaveOptions {
                     jpeg_quality,
-                    copy_metadata: !no_metadata,
+                    copy_metadata: metadata_policy != MetadataPolicy::Strip,
+                    metadata_policy,
                     bit_depth,
                     ..Default::default()
                 },
@@ -346,6 +355,19 @@ fn read_params(path: &Path) -> Result<RuntimeParams> {
 }
 
 /// `--input-colour`: auto, manual, or a colour space to assume.
+/// `--metadata` and the older `--no-metadata`, resolved to one policy.
+fn parse_metadata_policy(spec: &str, no_metadata: bool) -> Result<MetadataPolicy> {
+    if no_metadata {
+        return Ok(MetadataPolicy::Strip);
+    }
+    match spec {
+        "preserve" => Ok(MetadataPolicy::Preserve),
+        "no-location" => Ok(MetadataPolicy::NoLocation),
+        "strip" => Ok(MetadataPolicy::Strip),
+        other => bail!("unknown --metadata policy {other:?}: use preserve, no-location or strip"),
+    }
+}
+
 fn parse_input_colour(spec: &str, linear: bool) -> Result<spektrafilm_io::InputInterpretation> {
     use spektrafilm_io::InputInterpretation;
     let interpretation = match spec.to_ascii_lowercase().as_str() {

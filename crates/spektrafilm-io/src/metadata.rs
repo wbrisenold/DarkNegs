@@ -58,7 +58,39 @@ pub struct ImageMetadata {
     pub extra: BTreeMap<u16, Value>,
 }
 
+/// What an export carries of the source's camera records.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MetadataPolicy {
+    /// Everything read, as before.
+    #[default]
+    Preserve,
+    /// Camera, lens and exposure, but no position.
+    NoLocation,
+    /// Nothing.
+    Strip,
+}
+
 impl ImageMetadata {
+    /// The metadata an export under `policy` carries, or `None` for
+    /// [`MetadataPolicy::Strip`].
+    pub fn under(&self, policy: MetadataPolicy) -> Option<Self> {
+        match policy {
+            MetadataPolicy::Strip => None,
+            MetadataPolicy::Preserve => Some(self.clone()),
+            MetadataPolicy::NoLocation => Some(self.without_location()),
+        }
+    }
+
+    /// The same records with the GPS block dropped. The GPS IFD is the only
+    /// place a position is written, so removing it leaves camera, lens and
+    /// exposure intact.
+    pub fn without_location(&self) -> Self {
+        let mut copy = self.clone();
+        copy.exif.gps = None;
+        copy
+    }
+
     /// True if there is no camera metadata at all. `Orientation` and
     /// `ColorSpace` don't count: they are never copied (see the module
     /// docs), and every exported file has `Orientation = 1`.
@@ -183,6 +215,33 @@ fn drop_empty_strings(exif: &mut Exif) {
         if field.as_deref().is_some_and(|s| s.trim().is_empty()) {
             *field = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn located() -> ImageMetadata {
+        let mut metadata = ImageMetadata { make: Some("Nikon".into()), ..Default::default() };
+        metadata.exif.gps = Some(rawler::exif::ExifGPS {
+            gps_version_id: Some([2, 3, 0, 0]),
+            gps_latitude_ref: Some("N".into()),
+            ..Default::default()
+        });
+        metadata
+    }
+
+    #[test]
+    fn no_location_keeps_camera_records_and_drops_gps() {
+        let kept = located().under(MetadataPolicy::Preserve).unwrap();
+        assert!(kept.exif.gps.is_some());
+
+        let stripped = located().under(MetadataPolicy::NoLocation).unwrap();
+        assert!(stripped.exif.gps.is_none());
+        assert_eq!(stripped.make.as_deref(), Some("Nikon"));
+
+        assert!(located().under(MetadataPolicy::Strip).is_none());
     }
 }
 
