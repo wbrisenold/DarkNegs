@@ -21,6 +21,21 @@ moves it instead of collapsing halfway.
 **Status:** Merged locally, app rebuilt.
 **PR:** none
 
+## 2026-12-04 — Push gate unblocked on the tree's own ruff checks
+
+**What it does:** The Python step of the push gate passes again, so a push is
+no longer blocked before it starts.
+**How:** Dropped the dead `before = existing_chats(chats)` line and the two
+helpers only it reached (`find_new_chat`, `existing_chats`), removed the
+redundant `.encode("utf-8")` argument, and ran `ruff format` on the two
+out-of-format files.
+**Why:** `ruff check .` and `ruff format --check .` run repo-wide, so two
+leftovers in the tree blocked every branch (#73).
+**Status:** Blocked — change in working tree on `agent/73-ruff-push-gate`,
+not committed: the workstation disk hit 129 MiB free and the shell stopped
+running, so no commit, no push, no PR.
+**PR:** none
+
 ## 2026-12-04 — Unattended agent scaffolding
 
 **What it does:** Adds the headless-agentic-codebase loop, governance docs and
