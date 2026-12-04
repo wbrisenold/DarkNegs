@@ -44,6 +44,11 @@ plist() {
 	<string>$REPO_ROOT/logs/walk-away-agent.log</string>
 	<key>StandardErrorPath</key>
 	<string>$REPO_ROOT/logs/walk-away-agent.log</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>FREEBUFF_FRESH_CHATS</key>
+		<string>1</string>
+	</dict>
 	<key>ProcessType</key>
 	<string>Background</string>
 </dict>

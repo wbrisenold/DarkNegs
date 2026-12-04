@@ -174,7 +174,8 @@ def run(
 ) -> int:
     chats = project_dir(cwd, home) / "chats"
     chats.mkdir(parents=True, exist_ok=True)
-    reset_chats(chats)
+    if os.environ.get("FREEBUFF_FRESH_CHATS") == "1":
+        reset_chats(chats)
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 48, 140, 0, 0))
