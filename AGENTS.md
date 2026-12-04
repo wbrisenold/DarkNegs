@@ -75,12 +75,14 @@
 
 ## Unattended loop timeouts
 
-- Every wait in the unattended loop is 10 seconds, never minutes: TUI boot,
-  prompt submission, transcript quiet, retry backoff, and the per-cycle
-  ceiling. `agent.config`, `agents/freebuff.sh`, `tools/freebuff-headless`
-  and `scripts/launch-agent.sh` must agree on 10; a longer value is a bug.
-- A cycle that has produced nothing in 10 seconds is over. Do not add a
-  longer fallback to make one cycle feel less rushed.
+- Startup is 10 seconds: the driver gives the Freebuff TUI 10s to boot and
+  gives up if it never does. That is the only 10s number.
+- A running cycle is ended by silence, not by a clock: 30s with no change to
+  the transcript ends it, and a 30s retry backoff follows a failed cycle.
+  The per-cycle ceiling is 0 (no ceiling), so a cycle that is working is not
+  cut off mid-way.
+- `agent.config`, `agents/freebuff.sh`, `tools/freebuff-headless` and
+  `scripts/launch-agent.sh` must agree on 10 / 30 / 0; a longer value is a bug.
 
 ## Warm builds and fast iteration
 

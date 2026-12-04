@@ -91,8 +91,8 @@ while true; do
         run_agent_cycle || rc=$?
     fi
     if [ "$rc" != "0" ]; then
-        echo "[launcher] cycle failed ($rc) — retrying in 10s"
-        sleep 10
+        echo "[launcher] cycle failed ($rc) — retrying in 30s"
+        sleep 30
     fi
 
     if has_work; then
@@ -101,6 +101,6 @@ while true; do
         # Empty queue means improvement mode, not sleep: the cycle prompt
         # tells the agent to find and ship one real change.
         echo "[launcher] queue empty — improvement cycle next"
-        sleep "${AGENT_IDLE_SLEEP:-10}"
+        sleep "${AGENT_IDLE_SLEEP:-30}"
     fi
 done

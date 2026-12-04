@@ -21,9 +21,13 @@ DRIVER="$REPO_ROOT/tools/freebuff-headless/freebuff_headless.py"
 PROMPT_FILE="${FREEBUFF_PROMPT_FILE:-$REPO_ROOT/.claude/cycle-prompt.md}"
 
 run_agent_cycle() {
-    local timeout="${AGENT_CYCLE_TIMEOUT:-10}"
+    local timeout="${AGENT_CYCLE_TIMEOUT:-0}"
     printf '%s\n' "${AGENT_PROMPT:?AGENT_PROMPT is not set}" > "$PROMPT_FILE"
-    echo "[freebuff] cycle starting (headless driver, timeout ${timeout}s)"
+    if [ "$timeout" = "0" ]; then
+        echo "[freebuff] cycle starting (headless driver, no ceiling)"
+    else
+        echo "[freebuff] cycle starting (headless driver, timeout ${timeout}s)"
+    fi
     # Short submit text: the TUI drops long multi-line pastes. The full cycle
     # prompt is on disk and the agent is told to read it.
     python3 "$DRIVER" \
@@ -32,7 +36,7 @@ run_agent_cycle() {
         --timeout "$timeout" \
         --boot-timeout 10 \
         --progress \
-        --idle 10
+        --idle 30
 }
 
 check_agent_installed() {

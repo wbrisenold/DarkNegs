@@ -197,7 +197,7 @@ def run(
         submitted = time.time()
 
         chat = None
-        deadline = time.time() + 10
+        deadline = time.time() + 30
         last_enter = time.time()
         while time.time() < deadline:
             read_master(master, 0.25)
@@ -219,7 +219,7 @@ def run(
         last_size = -1
         last_progress = ""
         last_change = time.time()
-        end = time.time() + run_timeout
+        end = float("inf") if run_timeout <= 0 else time.time() + run_timeout
         while time.time() < end:
             read_master(master, 0.5)  # drain the PTY so the TUI never blocks
             size = (chat / "chat-messages.json").stat().st_size
@@ -267,8 +267,8 @@ def main() -> int:
     group.add_argument("--prompt")
     group.add_argument("--prompt-file")
     parser.add_argument("--boot-timeout", type=float, default=10)
-    parser.add_argument("--timeout", type=float, default=10)
-    parser.add_argument("--idle", type=float, default=10)
+    parser.add_argument("--timeout", type=float, default=0)
+    parser.add_argument("--idle", type=float, default=30)
     parser.add_argument("--home", help="HOME for the CLI, isolating its chat history")
     parser.add_argument(
         "--timings", action="store_true", help="Print phase timings to stderr"
