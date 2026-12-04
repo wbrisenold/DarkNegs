@@ -27,6 +27,7 @@ import subprocess
 import sys
 import termios
 import time
+import shutil
 import uuid
 from pathlib import Path
 
@@ -56,6 +57,22 @@ def project_dir(cwd: Path, home: str | None = None) -> Path:
         if newest is None or stamp > newest[0]:
             newest = (stamp, candidate)
     return newest[1] if newest else direct
+
+
+def reset_chats(chats: Path) -> None:
+    """Start every cycle in a fresh transcript.
+
+    The TUI resumes the newest chat for the working directory. Left alone it
+    keeps appending to one conversation, and once that file reaches tens of
+    megabytes every boot pays for loading it.
+    """
+    removed = 0
+    for entry in chats.iterdir():
+        if (entry / "chat-messages.json").is_file():
+            shutil.rmtree(entry, ignore_errors=True)
+            removed += 1
+    if removed:
+        print(f"[freebuff-headless] cleared {removed} old chat(s)", file=sys.stderr)
 
 
 def client_command(cwd: Path) -> list[str]:
@@ -157,6 +174,7 @@ def run(
 ) -> int:
     chats = project_dir(cwd, home) / "chats"
     chats.mkdir(parents=True, exist_ok=True)
+    reset_chats(chats)
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 48, 140, 0, 0))
