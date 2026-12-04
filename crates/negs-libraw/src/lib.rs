@@ -1,6 +1,6 @@
-//! LibRaw (vendor/libraw), for the sensor data of RAW files rawler can't
-//! decode: unpacks the CFA mosaic and reads the metadata a develop needs.
-//! LibRaw's own processing (demosaic, colour, output) isn't used.
+//! LibRaw (vendor/libraw) for sensor data rawler can't decode. Unpacks
+//! CFA mosaic, reads metadata a develop needs. LibRaw processing (demosaic,
+//! colour, output) not used.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
@@ -39,18 +39,18 @@ unsafe extern "C" {
     fn negs_libraw_copy(handle: *mut c_void, out: *mut u16, whole: c_int) -> c_int;
 }
 
-/// LibRaw's version, e.g. "0.22.0-Devel202611".
+/// LibRaw version, e.g. "0.22.0-Devel202611".
 pub fn version() -> String {
     unsafe { CStr::from_ptr(negs_libraw_version()) }.to_string_lossy().into_owned()
 }
 
-/// Why LibRaw didn't give a mosaic.
+/// Why LibRaw gave no mosaic.
 #[derive(Debug)]
 pub enum Error {
-    /// The file isn't one LibRaw reads, or not a CFA mosaic (Foveon, linear
-    /// or 4-colour data): another decoder may take it.
+    /// File LibRaw doesn't read, or not CFA mosaic (Foveon, linear, 4-colour
+    /// data): another decoder may take it.
     Unsupported(String),
-    /// LibRaw read the file but it's damaged, or memory ran out.
+    /// LibRaw read file but it is damaged, or memory ran out.
     Failed(String),
 }
 
@@ -64,34 +64,34 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Which part of the sensor [`unpack`] copies.
+/// Sensor part [`unpack`] copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
-    /// What LibRaw calls visible: the sensor without its masked margins.
+    /// LibRaw visible area: sensor without masked margins.
     Visible,
-    /// The whole sensor, margins included, as rawler lays it out.
+    /// Whole sensor, margins included, as rawler lays it out.
     Whole,
 }
 
-/// A RAW's CFA mosaic and what developing it needs. Everything but `data`
-/// describes the visible area.
+/// RAW CFA mosaic and what developing it needs. All but `data` describe
+/// visible area.
 #[derive(Clone, Debug)]
 pub struct Mosaic {
     pub width: usize,
     pub height: usize,
-    /// The whole sensor, and where the visible area lies on it.
+    /// Whole sensor, and where visible area lies on it.
     pub raw_width: usize,
     pub raw_height: usize,
     pub top_margin: usize,
     pub left_margin: usize,
-    /// The [`Area`] asked for, row by row.
+    /// [`Area`] asked for, row by row.
     pub data: Vec<u16>,
-    /// The CFA as rows of colour letters (R, G, B, E), 2×2 or 6×6, from the
-    /// visible area's top-left pixel.
+    /// CFA as colour letters (R, G, B, E), 2×2 or 6×6, from visible area's
+    /// top-left pixel.
     pub cfa: String,
     pub cfa_width: usize,
     pub cfa_height: usize,
-    /// Black level per CFA cell, in the order of `cfa`.
+    /// Black level per CFA cell, in `cfa` order.
     pub black: Vec<f32>,
     pub white: u32,
     /// As-shot white balance multipliers, R G B G2 (G2 may be 0: same as G).
@@ -101,11 +101,11 @@ pub struct Mosaic {
     pub colors: u32,
     pub make: String,
     pub model: String,
-    /// The EXIF orientation (1, 3, 6 or 8) LibRaw read.
+    /// EXIF orientation (1, 3, 6 or 8) LibRaw read.
     pub orientation: u16,
-    /// The recommended crop in the mosaic, left, top, width, height.
+    /// Recommended crop in mosaic: left, top, width, height.
     pub crop: Option<[usize; 4]>,
-    /// LibRaw's decoder, e.g. "nikon_he_load_raw()".
+    /// LibRaw decoder, e.g. "nikon_he_load_raw()".
     pub decoder: String,
 }
 
@@ -131,7 +131,7 @@ const LIBRAW_FILE_UNSUPPORTED: c_int = -2;
 const LIBRAW_NOT_IMPLEMENTED: c_int = -5;
 const NOT_A_MOSAIC: c_int = -1000;
 
-/// Unpacks the RAW in `bytes`.
+/// Unpack RAW in `bytes`.
 pub fn unpack(bytes: &[u8], area: Area) -> Result<Mosaic, Error> {
     let handle = Handle(unsafe { negs_libraw_new() });
     if handle.0.is_null() {

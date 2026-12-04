@@ -1,10 +1,10 @@
-//! The marks drawn in pencil, as geometry: the stroke under a word, the
-//! rings, the hand-drawn stars, the reject's cross and the pick's box. Each
-//! is a port of the macOS app's Swift (`Theme.swift` `PencilStroke` and
-//! `PencilRing`, `HandStar.swift`, `RejectCross.swift`, `PickBox.swift`),
-//! with the same hash and random numbers in the same order, so a photograph
-//! gets the same star, cross and box on both. Plain Rust: the Windows app
-//! turns these into Direct2D geometry (`ui/d2d.rs`).
+//! Marks drawn in pencil, as geometry: the stroke under a word, rings,
+//! hand-drawn stars, the reject's cross, the pick's box. Each is a port of the
+//! macOS app's Swift (`Theme.swift` `PencilStroke` and `PencilRing`,
+//! `HandStar.swift`, `RejectCross.swift`, `PickBox.swift`), with the same hash
+//! and random numbers in the same order, so a photograph gets the same star,
+//! cross and box on both. Plain Rust: the Windows app turns these into Direct2D
+//! geometry (`ui/d2d.rs`).
 
 mod cross;
 mod pencil;
@@ -52,17 +52,17 @@ impl Rect {
     }
 }
 
-/// One step of a path, as Core Graphics and Direct2D both take them.
+/// One path step, as Core Graphics and Direct2D take them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
     Move(Pt),
     Line(Pt),
-    /// Two control points, then the end.
+    /// Two control points, then end.
     Cubic(Pt, Pt, Pt),
     Close,
 }
 
-/// An outline to fill or a line to stroke.
+/// Outline to fill or line to stroke.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path(pub Vec<Seg>);
 
@@ -79,13 +79,13 @@ impl Path {
         Path(segs)
     }
 
-    /// Whether every figure in it is closed.
+    /// Every figure closed.
     pub fn closed(&self) -> bool {
         matches!(self.0.last(), Some(Seg::Close))
     }
 
-    /// The smallest box round the path itself (Bézier extremes, not control
-    /// points), as `boundingBoxOfPath`. `None` when empty.
+    /// Tightest box round the path (Bézier extremes, not control points), as
+    /// `boundingBoxOfPath`. `None` when empty.
     pub fn bounds(&self) -> Option<Rect> {
         let mut b: Option<(f64, f64, f64, f64)> = None;
         let mut add = |p: Pt| {
@@ -118,10 +118,10 @@ fn cubic_at(a: Pt, b: Pt, c: Pt, d: Pt, t: f64) -> Pt {
     pt(f(a.x, b.x, c.x, d.x), f(a.y, b.y, c.y, d.y))
 }
 
-/// The parameters in (0, 1) where a cubic turns in x or y.
+/// Parameters in (0, 1) where a cubic turns in x or y.
 fn cubic_extremes(a: Pt, b: Pt, c: Pt, d: Pt) -> impl Iterator<Item = f64> {
     let roots = |a: f64, b: f64, c: f64, d: f64| {
-        // The derivative's coefficients, over 3.
+        // Derivative coefficients, over 3.
         let (qa, qb, qc) = (-a + 3.0 * b - 3.0 * c + d, 2.0 * (a - 2.0 * b + c), b - a);
         let mut out = [f64::NAN; 2];
         if qa.abs() < 1e-12 {
@@ -153,7 +153,7 @@ pub fn hash(name: &str) -> u32 {
     h
 }
 
-/// mulberry32, as the pages' `rng`.
+/// mulberry32, as pages' `rng`.
 #[derive(Clone, Copy, Debug)]
 pub struct Random {
     state: u32,
@@ -206,8 +206,8 @@ pub(crate) fn non_zero(x: f64) -> f64 {
     if x == 0.0 { 1.0 } else { x }
 }
 
-/// A stroke of varying width along any centreline, as a filled outline with
-/// round ends: `width(t)` at the share `t` of the way along (PickBox.ribbon).
+/// Varying-width stroke along any centreline, as filled outline with round
+/// ends: `width(t)` at share `t` along (PickBox.ribbon).
 pub(crate) fn ribbon(p: &[Pt], width: impl Fn(f64) -> f64) -> Vec<Pt> {
     let n = p.len();
     if n < 2 {
@@ -230,7 +230,7 @@ pub(crate) fn ribbon(p: &[Pt], width: impl Fn(f64) -> f64) -> Vec<Pt> {
         left.push(pt(p[i].x - ty / tl * h, p[i].y + tx / tl * h));
         right.push(pt(p[i].x + ty / tl * h, p[i].y - tx / tl * h));
     }
-    // Half a circle round `p`, from its left side to its right, bulging along `t` × `d`.
+    // Half circle round `p`, left side to right, bulging along `t` × `d`.
     let cap = |p: Pt, t: Pt, h: f64, d: f64| {
         (1..6).map(move |k| {
             let a = k as f64 / 6.0 * std::f64::consts::PI;
@@ -250,8 +250,7 @@ pub(crate) fn ribbon(p: &[Pt], width: impl Fn(f64) -> f64) -> Vec<Pt> {
 pub(crate) mod testing {
     use super::Pt;
 
-    /// The first, a third of the way round and the last, against the
-    /// page's numbers (written to two places).
+    /// First point, one a third round, last, against page numbers (two places).
     pub fn check_outline(label: &str, points: &[Pt], count: usize, want: [(f64, f64); 3]) {
         assert_eq!(points.len(), count, "{label}: point count");
         let n = points.len();

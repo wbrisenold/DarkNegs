@@ -1,6 +1,6 @@
-//! A reject's cross (round 14, `r14-reject.html`; RejectCross.swift): one of
-//! two hand-drawn crosses, chosen from the file name, with its own bow,
-//! wobble, weight and retrace.
+//! Reject's cross (round 14, `r14-reject.html`; RejectCross.swift): one of two
+//! hand-drawn crosses, chosen from the file name, with its own bow, wobble,
+//! weight and retrace.
 //!
 //! - **Loose:** drawn fast. Each stroke starts short of one corner, runs past
 //!   the other and ends in a flick; the second is a little lighter.
@@ -14,25 +14,25 @@ pub enum CrossKind {
     Twice,
 }
 
-/// One stroke: a filled outline, drawn in `paper` at `opacity`.
+/// One stroke: filled outline, drawn in `paper` at `opacity`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrossStroke {
     pub outline: Vec<Pt>,
     pub opacity: f64,
 }
 
-/// One way of drawing the cross. Lengths are in points.
+/// One cross style. Lengths in points.
 #[derive(Clone, Copy)]
 struct Style {
     inset: f64,
     jitter: f64,
-    /// How far short of its first corner a stroke starts (+), as a range.
+    /// How far short of first corner a stroke starts (+), as range.
     start: Option<(f64, f64)>,
-    /// How far short of its last corner a stroke ends: − runs past it.
+    /// How far short of last corner stroke ends: − runs past it.
     end: Option<(f64, f64)>,
-    /// The bow at the middle, as a share of the stroke's length.
+    /// Bow at middle, share of stroke length.
     bow: f64,
-    /// The chance a stroke bows the other way.
+    /// Chance stroke bows other way.
     bow_flip: f64,
     wobble: f64,
     passes: usize,
@@ -41,7 +41,7 @@ struct Style {
     profile: Profile,
     scale: f64,
     opacity: f64,
-    /// The second stroke's width scale and opacity, if they differ.
+    /// Second stroke width scale and opacity, if they differ.
     second: Option<(f64, f64)>,
 }
 
@@ -79,7 +79,7 @@ const TWICE: Style = Style {
     second: None,
 };
 
-/// The style a name draws, with its own spread (the page's `mixed`).
+/// Style a name draws, with its own spread (page's `mixed`).
 fn style(random: &mut Random) -> (CrossKind, Style) {
     if random.next() < 0.5 {
         let mut style = LOOSE;
@@ -100,8 +100,8 @@ pub fn cross_kind(name: &str) -> CrossKind {
     style(&mut Random::new(hash(name))).0
 }
 
-/// The strokes for a picture of this size: top left to bottom right, then
-/// top right to bottom left, as a hand draws an X.
+/// Strokes for picture this size: top left to bottom right, then top right to
+/// bottom left, as a hand draws an X.
 pub fn cross_strokes(w: f64, h: f64, name: &str) -> Vec<CrossStroke> {
     if w <= 0.0 || h <= 0.0 {
         return Vec::new();
@@ -142,8 +142,8 @@ pub fn cross_strokes(w: f64, h: f64, name: &str) -> Vec<CrossStroke> {
     strokes
 }
 
-/// One stroke as a filled outline: a bowed, slightly wobbling line from `a`
-/// to `b`, its width following the profile, with round ends.
+/// One stroke as filled outline: bowed, slightly wobbling line from `a` to
+/// `b`, width following profile, round ends.
 fn outline(a: Pt, b: Pt, style: &Style, scale: f64, random: &mut Random) -> Vec<Pt> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length = dx.hypot(dy);
@@ -174,7 +174,7 @@ fn outline(a: Pt, b: Pt, style: &Style, scale: f64, random: &mut Random) -> Vec<
         left.push(pt(p.x - ty / tl * half, p.y + tx / tl * half));
         right.push(pt(p.x + ty / tl * half, p.y - tx / tl * half));
     }
-    // Half a circle round `p`, from one side of the stroke to the other.
+    // Half circle round `p`, one side of stroke to other.
     let cap = |p: (Pt, f64), from: Pt, to: Pt| {
         let a0 = (from.y - p.0.y).atan2(from.x - p.0.x);
         let half = p.1 / 2.0;
@@ -205,9 +205,8 @@ mod tests {
 
     type Photo = (&'static str, u32, [f64; 2], &'static [(f64, f64)], &'static [f64]);
 
-    /// From RejectCrossTests.swift: the page's script on `mixed(200, 140,
-    /// name)`: the hash, the first two random numbers, where each stroke
-    /// starts and each stroke's opacity.
+    /// From RejectCrossTests.swift: page script on `mixed(200, 140, name)`:
+    /// hash, first two random numbers, each stroke's start and opacity.
     const FROM_THE_PAGE: &[Photo] = &[
         ("DSC_6435.NEF", 2_972_515_683, [0.212829355, 0.331041164], &[(24.84, 19.71), (173.45, 18.11)], &[0.9, 0.8]),
         ("DSC_5784.NEF", 1_338_732_189, [0.090616154, 0.541751701], &[(22.24, 24.10), (172.57, 17.38)], &[0.9, 0.8]),
@@ -260,7 +259,7 @@ mod tests {
                 for stroke in cross_strokes(w, h, &name) {
                     let b = Path::polygon(&stroke.outline).bounds().unwrap();
                     assert!(b.x.is_finite() && b.y.is_finite(), "{name}");
-                    // A loose stroke may run a few points past its corner.
+                    // Loose stroke may run a few points past corner.
                     assert!(b.x + 6.0 >= 0.0 && b.y + 6.0 >= 0.0 && b.max_x() - 6.0 <= w && b.max_y() - 6.0 <= h, "{name} {w}×{h} {b:?}");
                 }
             }

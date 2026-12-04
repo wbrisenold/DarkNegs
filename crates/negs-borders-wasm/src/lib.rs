@@ -1,11 +1,10 @@
-//! Film Borders: Negs' presentation borders around JPEGs, without the film
-//! engine (getnegs.com/film-borders, `film-borders/` in this repository).
+//! Film Borders: Negs presentation borders around JPEGs, without film engine
+//! (getnegs.com/film-borders, `film-borders/` here).
 //!
-//! A JPEG is decoded and turned upright, scaled so that its long edge
-//! *with the border* comes out at the size asked for, bordered by
-//! `spektrafilm_io::border` (as the editor's exports are) and encoded again
-//! with its camera EXIF and colour profile. The page previews with the same
-//! code on small RGBA copies.
+//! Decodes a JPEG, turns it upright, scales so long edge *with border* hits
+//! requested size, borders it with `spektrafilm_io::border` (same as editor
+//! exports), encodes again with camera EXIF and colour profile. Page previews
+//! with same code on small RGBA copies.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,17 +24,16 @@ use spektrafilm_io::ImageMetadata;
 use spektrafilm_io::metadata::read_exif_blob;
 use wasm_bindgen::prelude::*;
 
-/// The page's settings, the same for every photo of a batch except the
-/// frame number.
+/// Page settings, same for every photo of a batch except frame number.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     /// "solid", "keyline", "film" (120) or "35mm".
     pub style: String,
-    /// The mat (solid, keyline) as a fraction of the photo's long edge.
+    /// Mat (solid, keyline) as fraction of photo's long edge.
     #[serde(default = "default_width")]
     pub width: f64,
-    /// The mat around the 120 frame.
+    /// Mat around 120 frame.
     #[serde(default)]
     pub film_width: f64,
     #[serde(default = "default_line")]
@@ -44,16 +42,16 @@ pub struct Settings {
     pub color: String,
     #[serde(default = "black")]
     pub line_color: String,
-    /// The 35mm strip's film profile, for its edge print and rebate.
+    /// 35mm strip film profile, for edge print and rebate.
     #[serde(default)]
     pub film: String,
-    /// Custom edge text in place of the film's.
+    /// Custom edge text in place of film's.
     #[serde(default)]
     pub custom: Option<Custom>,
     /// Pad to 3:4 for Instagram.
     #[serde(default)]
     pub instagram: bool,
-    /// The finished JPEG's long edge, border included.
+    /// Finished JPEG long edge, border included.
     #[serde(default)]
     pub long_edge: u32,
     #[serde(default = "default_quality")]
@@ -98,7 +96,7 @@ impl Settings {
         })
     }
 
-    /// The 35mm strip for a `w` × `h` photo and frame number `frame`.
+    /// 35mm strip for `w` × `h` photo, frame number `frame`.
     fn strip(&self, w: u32, h: u32, frame: u32, material: bool) -> Result<Strip> {
         let format = FilmFormat::of(w, h)
             .with_context(|| format!("A 35mm strip needs a 3:2 or 3:4 photo, not {w} × {h}"))?;
@@ -121,7 +119,7 @@ impl Settings {
         Ok(strip)
     }
 
-    /// The size of a `w` × `h` photo with its border, without drawing it.
+    /// Size of `w` × `h` photo with border, without drawing it.
     pub fn bordered_size(&self, w: u32, h: u32) -> Result<(u32, u32)> {
         let style = self.style()?;
         let (bw, bh) = match style {
@@ -142,8 +140,8 @@ impl Settings {
         Ok(if self.instagram { border::instagram_canvas(bw, bh, style) } else { (bw, bh) })
     }
 
-    /// The size to scale a `w` × `h` photo to so that, with its border,
-    /// its long edge is `long_edge` (or as close as whole pixels allow).
+    /// Scale size for `w` × `h` photo so bordered long edge is `long_edge`
+    /// (or closest whole pixels allow).
     pub fn photo_size(&self, w: u32, h: u32) -> Result<(u32, u32)> {
         ensure!(self.long_edge >= 16, "The long edge is too small");
         let long = w.max(h) as f64;
@@ -165,7 +163,7 @@ impl Settings {
         best.map(|(s, _)| s).context("No size fits this border")
     }
 
-    /// `rgb`, a `w` × `h` photo, with its border.
+    /// `rgb`, a `w` × `h` photo, with border.
     pub fn border(&self, rgb: &[u8], w: u32, h: u32, frame: u32) -> Result<(Vec<u8>, u32, u32)> {
         let style = self.style()?;
         let options = self.options()?;
@@ -186,8 +184,8 @@ thread_local! {
     static DATA: RefCell<HashMap<String, DynamicImage>> = RefCell::new(HashMap::new());
 }
 
-/// Border material (`borders/film.png`, `borders/35mm/material.png`) the
-/// page registered.
+/// Border material page registered (`borders/film.png`,
+/// `borders/35mm/material.png`).
 fn load_data(path: &str) -> Result<DynamicImage> {
     DATA.with(|d| d.borrow().get(path).cloned())
         .ok_or_else(|| anyhow!("missing border material: {path}"))
@@ -202,7 +200,7 @@ pub fn start() {
     console_error_panic_hook::set_once();
 }
 
-/// Register a border texture by its path in the data directory.
+/// Register border texture by its data-dir path.
 #[wasm_bindgen(js_name = registerData)]
 pub fn register_data(path: &str, bytes: &[u8]) -> Result<(), JsError> {
     let image = image::load_from_memory(bytes).map_err(|e| JsError::new(&format!("{path}: {e}")))?;
@@ -210,9 +208,8 @@ pub fn register_data(path: &str, bytes: &[u8]) -> Result<(), JsError> {
     Ok(())
 }
 
-/// The films with a 35mm edge print, as JSON: `[{ id, kind, print, words }]`
-/// with `kind` "neg", "slide" or "bw" and `print` "still", "cine" or
-/// "print".
+/// Films with 35mm edge print, as JSON `[{ id, kind, print, words }]`:
+/// `kind` "neg", "slide" or "bw", `print` "still", "cine" or "print".
 #[wasm_bindgen]
 pub fn stocks() -> String {
     let list: Vec<_> = STOCKS
@@ -243,15 +240,15 @@ pub struct Image {
 
 #[wasm_bindgen]
 impl Image {
-    /// The pixels (RGBA for previews) or the JPEG file, handed over once.
+    /// Pixels (RGBA for previews) or JPEG file, handed over once.
     #[wasm_bindgen(js_name = takeBytes)]
     pub fn take_bytes(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.bytes)
     }
 }
 
-/// The finished size of a `w` × `h` photo (upright) with `settings`, and
-/// the size the photo is scaled to inside its border: `[w, h, photo w, photo h]`.
+/// Bordered size of upright `w` × `h` photo with `settings`, then photo size
+/// inside it: `[w, h, photo w, photo h]`.
 #[wasm_bindgen(js_name = outputSize)]
 pub fn output_size(w: u32, h: u32, settings: &str) -> Result<Vec<u32>, JsError> {
     let settings: Settings = serde_json::from_str(settings)?;
@@ -260,7 +257,7 @@ pub fn output_size(w: u32, h: u32, settings: &str) -> Result<Vec<u32>, JsError> 
     Ok(vec![bw, bh, pw, ph])
 }
 
-/// A preview: `rgba`, a small upright copy of the photo, with its border.
+/// Preview: `rgba`, small upright copy, with border.
 #[wasm_bindgen]
 pub fn preview(rgba: &[u8], w: u32, h: u32, settings: &str, frame: u32) -> Result<Image, JsError> {
     let settings: Settings = serde_json::from_str(settings)?;
@@ -276,8 +273,8 @@ pub fn preview(rgba: &[u8], w: u32, h: u32, settings: &str, frame: u32) -> Resul
     Ok(Image { width: ow, height: oh, bytes })
 }
 
-/// The finished JPEG for the JPEG file `bytes`, with `edit` (an [`Edit`]
-/// as JSON, or empty for none).
+/// Finished JPEG for JPEG `bytes`, with `edit` (an [`Edit`] as JSON, or
+/// empty for none).
 #[wasm_bindgen(js_name = exportJpeg)]
 pub fn export_jpeg(bytes: &[u8], settings: &str, frame: u32, edit: &str) -> Result<Image, JsError> {
     let settings: Settings = serde_json::from_str(settings)?;
@@ -286,9 +283,9 @@ pub fn export_jpeg(bytes: &[u8], settings: &str, frame: u32, edit: &str) -> Resu
     Ok(Image { width, height, bytes: jpeg })
 }
 
-/// One photo's own crop, straightening and quarter turns, as the page's
-/// crop.js keeps them: the rectangle and angle in the upright photo
-/// (EXIF orientation applied), then `turns` quarter turns clockwise.
+/// One photo's crop, straightening, quarter turns, as page's crop.js keeps
+/// them: rectangle and angle in upright photo (EXIF orientation applied),
+/// then `turns` quarter turns clockwise.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 pub struct Edit {
     #[serde(default)]
@@ -298,7 +295,7 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// `photo` cropped, straightened and turned.
+    /// `photo` cropped, straightened, turned.
     pub fn apply(&self, photo: RgbImage) -> Result<RgbImage> {
         let photo = match self.crop {
             Some(crop) => {
@@ -325,8 +322,8 @@ impl Edit {
     }
 }
 
-/// The straightened crop of `image`, sampled bilinearly as
-/// `spektrafilm_io::crop::Crop::apply` samples it (edge pixels repeat).
+/// Straightened crop of `image`, bilinear like
+/// `spektrafilm_io::crop::Crop::apply` (edge pixels repeat).
 fn straighten(image: &RgbImage, crop: &Crop) -> RgbImage {
     let (width, height) = image.dimensions();
     let (cw, ch) = crop.straightened_size(width, height);
@@ -352,7 +349,7 @@ fn straighten(image: &RgbImage, crop: &Crop) -> RgbImage {
     })
 }
 
-/// Decode, edit, scale, border and encode one photo.
+/// Decode, edit, scale, border, encode one photo.
 pub fn export(bytes: &[u8], settings: &Settings, frame: u32, edit: &Edit) -> Result<(Vec<u8>, u32, u32)> {
     let (photo, icc, metadata) = decode(bytes)?;
     let photo = edit.apply(photo)?;
@@ -366,7 +363,7 @@ pub fn export(bytes: &[u8], settings: &Settings, frame: u32, edit: &Edit) -> Res
     drop(photo);
     let mut jpeg = Vec::with_capacity(w as usize * h as usize / 4);
     let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, settings.quality.clamp(1, 100));
-    // Orientation becomes 1: the rotation is in the pixels now.
+    // Orientation becomes 1: rotation now in pixels.
     let exif = metadata.unwrap_or_default().to_exif_blob(w, h)?;
     encoder.set_exif_metadata(exif).map_err(|e| anyhow!("EXIF: {e}"))?;
     if let Some(icc) = icc {
@@ -376,7 +373,7 @@ pub fn export(bytes: &[u8], settings: &Settings, frame: u32, edit: &Edit) -> Res
     Ok((jpeg, w, h))
 }
 
-/// A JPEG, upright, with its colour profile and camera metadata.
+/// Upright JPEG with colour profile and camera metadata.
 fn decode(bytes: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>, Option<ImageMetadata>)> {
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     if reader.format() != Some(image::ImageFormat::Jpeg) {
@@ -445,10 +442,10 @@ mod tests {
         assert_eq!(size(Edit { crop: None, turns: -1 }), (400, 600));
         assert_eq!(size(Edit { crop: crop(0.25, 0.0, 0.5, 1.0, 0.0), turns: 0 }), (300, 400));
         assert_eq!(size(Edit { crop: crop(0.1, 0.1, 0.8, 0.8, 3.0), turns: 3 }), (320, 480));
-        // A quarter turn clockwise puts the bottom-left corner top left.
+        // Quarter turn clockwise: bottom-left corner goes top left.
         let turned = Edit { crop: None, turns: 1 }.apply(photo.clone()).unwrap();
         assert_eq!(turned.get_pixel(0, 0), photo.get_pixel(0, 399));
-        // Straightening by nothing samples the pixels themselves.
+        // Zero straightening samples pixels themselves.
         let same = Edit { crop: crop(0.0, 0.0, 1.0, 1.0, 1e-12), turns: 0 }.apply(photo.clone()).unwrap();
         assert_eq!(same.get_pixel(123, 45), photo.get_pixel(123, 45));
         assert!(Edit { crop: crop(0.5, 0.0, 0.9, 1.0, 0.0), turns: 0 }.apply(photo.clone()).is_err());
@@ -456,15 +453,15 @@ mod tests {
 
     #[test]
     fn exif_survives_and_rotation_is_baked_in() {
-        // A 3 × 2 JPEG tagged Orientation 6 (turn a quarter clockwise).
+        // 3 × 2 JPEG, Orientation 6 (quarter turn clockwise).
         let mut src = Vec::new();
         let mut enc = JpegEncoder::new_with_quality(&mut src, 95);
         let mut meta = spektrafilm_io::ImageMetadata { make: Some("Negs".into()), ..Default::default() };
         meta.exif.orientation = Some(6);
         enc.set_exif_metadata(meta.to_exif_blob(30, 20).unwrap()).unwrap();
         enc.write_image(&vec![200; 30 * 20 * 3], 30, 20, image::ExtendedColorType::Rgb8).unwrap();
-        // to_exif_blob always writes Orientation 1, so patch the tag in.
-        // An IFD entry: tag, type SHORT, count 1, value 1.
+        // to_exif_blob always writes Orientation 1, so patch tag in.
+        // IFD entry: tag, SHORT, count 1, value 1.
         let le = [0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00];
         let be = [0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01];
         if let Some(at) = src.windows(10).position(|w| w == le) {

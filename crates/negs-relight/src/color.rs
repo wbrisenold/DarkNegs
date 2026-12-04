@@ -1,6 +1,6 @@
 //! Light colour: sRGB decode, temperature and tint, luminance normalisation.
 
-/// Decodes an sRGB component the way the reference decodes its hex value.
+/// Decode sRGB component as reference decodes its hex value.
 pub fn decode(value: f32) -> f32 {
     value.clamp(0.0, 1.0).powf(2.2)
 }
@@ -10,16 +10,15 @@ pub fn luminance(rgb: [f32; 3]) -> f32 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 }
 
-/// The light's linear colour, normalised so its luminance is exactly 1.
+/// Light's linear colour, normalised to luminance exactly 1.
 ///
-/// Temperature and Tint shift the colour in sRGB before it is decoded, so a
-/// warm light does not also become a brighter one.
+/// Temperature and Tint shift colour in sRGB before decode, so a warm light
+/// is not also a brighter one.
 pub fn light_colour(srgb: [f32; 3], temperature: f32, tint: f32) -> [f32; 3] {
     let t = (temperature / 100.0).clamp(-1.0, 1.0);
     let ti = (tint / 100.0).clamp(-1.0, 1.0);
-    // The reference's own coefficients: 0.45 on the red/blue axis, 0.35 on
-    // the green/magenta one, then luminance normalisation so brightness is
-    // the light's Intensity alone.
+    // Reference coefficients: 0.45 on red/blue axis, 0.35 on green/magenta,
+    // then luminance normalisation so brightness is Intensity alone.
     let shifted = [
         (srgb[0] * (1.0 + 0.45 * t + 0.15 * ti)).clamp(0.0, 1.0),
         (srgb[1] * (1.0 - 0.35 * ti)).clamp(0.0, 1.0),

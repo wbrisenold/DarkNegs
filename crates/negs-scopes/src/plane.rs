@@ -1,21 +1,21 @@
-//! The four fixed-size scope rasters.
+//! Four fixed-size scope rasters.
 //!
-//! Binning happens in one pass over the frame, then each raster is painted
-//! from its own bin plane so a mode switch never re-reads pixels.
+//! One binning pass over the frame, then each raster painted from its own bin
+//! plane, so a mode switch never re-reads pixels.
 
 use crate::color::{chroma, colour_at_chroma, luma_code};
 use crate::frame::Frame;
 
-/// Scope raster width, in pixels.
+/// Raster width, pixels.
 pub const SCOPE_W: usize = 256;
-/// Scope raster height, in pixels.
+/// Raster height, pixels.
 pub const SCOPE_H: usize = 256;
-/// Bytes in one RGBA8 scope raster.
+/// Bytes in one RGBA8 raster.
 pub const PLANE_BYTES: usize = SCOPE_W * SCOPE_H * 4;
 
 const PLANE_PIXELS: usize = SCOPE_W * SCOPE_H;
 
-/// One parade panel holds a single channel; five-column gutters separate them.
+/// One parade panel per channel; five-column gutters between.
 const PARADE_PANEL: usize = 82;
 const PARADE_GREEN_START: usize = PARADE_PANEL + 5;
 const PARADE_GREEN_END: usize = PARADE_GREEN_START + PARADE_PANEL;
@@ -28,12 +28,12 @@ const VECTOR_INNER_RING: f32 = 64.0;
 const VECTOR_RING_HALF_WIDTH: f32 = 0.8;
 const VECTOR_AXIS_ALPHA: f32 = 40.0;
 
-/// The five panel modes, in the order the hover bar shows them.
+/// Five panel modes, in hover-bar order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// Luma waveform, white trace.
     Luma,
-    /// RGB waveform, the three channels over one another.
+    /// RGB waveform, three channels over one another.
     Rgb,
     /// RGB parade, one 82-column panel per channel.
     Parade,
@@ -44,7 +44,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// Every mode, in hover-bar order.
+    /// Every mode, hover-bar order.
     pub const ALL: [Mode; 5] = [
         Mode::Luma,
         Mode::Rgb,
@@ -53,7 +53,7 @@ impl Mode {
         Mode::Histogram,
     ];
 
-    /// The single-letter label the hover bar shows.
+    /// Hover-bar label.
     pub fn label(self) -> &'static str {
         match self {
             Mode::Luma => "L",
@@ -65,7 +65,7 @@ impl Mode {
     }
 }
 
-/// The four rasters, each exactly [`PLANE_BYTES`] long.
+/// Four rasters, each exactly [`PLANE_BYTES`] long.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Planes {
     /// RGB waveform.
@@ -79,8 +79,8 @@ pub struct Planes {
 }
 
 impl Planes {
-    /// The raster a mode displays, or `None` for [`Mode::Histogram`], whose
-    /// plot the UI draws from [`crate::Histogram`].
+    /// Raster a mode displays, `None` for [`Mode::Histogram`], which the UI
+    /// draws from [`crate::Histogram`].
     pub fn plane(&self, mode: Mode) -> Option<&[u8]> {
         match mode {
             Mode::Luma => Some(&self.luma),
@@ -92,14 +92,14 @@ impl Planes {
     }
 }
 
-/// Bins `frame` once and paints all four rasters.
+/// Bin `frame` once, paint all four rasters.
 ///
-/// The single pass is deliberate: the panel switches modes without touching
-/// the frame again, and an empty frame yields four fully transparent rasters.
+/// Single pass is deliberate: the panel switches modes without touching the
+/// frame again; an empty frame yields four fully transparent rasters.
 ///
-/// Density is mapped logarithmically per plane — `ln(1 + count)` scaled so the
-/// densest cell reaches 255 and an empty cell stays transparent. The parade
-/// shares one scale across its three panels so the channels stay comparable.
+/// Density maps logarithmically per plane: `ln(1 + count)` scaled so the densest
+/// cell reaches 255, an empty cell stays transparent. The parade shares one
+/// scale across its three panels so the channels stay comparable.
 pub fn planes(frame: &Frame) -> Planes {
     let mut out = Planes {
         rgb: vec![0; PLANE_BYTES],
@@ -202,8 +202,8 @@ pub fn planes(frame: &Frame) -> Planes {
     out
 }
 
-/// One vectorscope cell: the trace where samples landed, otherwise the
-/// graticule, otherwise transparent.
+/// One vectorscope cell: trace where samples landed, else graticule, else
+/// transparent.
 fn vector_pixel(x: usize, y: usize, count: u32, lut: &LogLut) -> [u8; 4] {
     let dx = x as f32 - VECTOR_CENTRE;
     let dy = VECTOR_CENTRE - y as f32;
@@ -262,7 +262,7 @@ impl LogLut {
     }
 }
 
-/// Per-plane bin counts.
+/// Per-plane counts.
 struct Bins {
     red: Vec<u32>,
     green: Vec<u32>,
@@ -325,13 +325,13 @@ mod tests {
         let lut = LogLut::new(&[0]);
         // Centre column is the vertical axis.
         assert!(vector_pixel(128, 40, 0, &lut)[3] > 0);
-        // 64 px out on the diagonal is the inner ring.
+        // 64 px out on the diagonal: inner ring.
         assert_eq!(vector_pixel(173, 83, 0, &lut)[3], 15);
-        // 127 px out on the diagonal is the outer ring.
+        // 127 px out on the diagonal: outer ring.
         assert_eq!(vector_pixel(218, 38, 0, &lut)[3], 15);
-        // On the axis the axis wins, as it is drawn over the ring.
+        // On the axis, the axis wins: drawn over the ring.
         assert_eq!(vector_pixel(192, 128, 0, &lut)[3], 40);
-        // Well away from every graticule element.
+        // Away from every graticule element.
         assert_eq!(vector_pixel(200, 60, 0, &lut), [0, 0, 0, 0]);
     }
 }

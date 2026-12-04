@@ -1,30 +1,30 @@
-//! The shading pass: the map and the lights, into a small per-channel gain.
+//! Shading pass: map and lights into a small per-channel gain.
 
 use crate::color::light_colour;
 use crate::map::Map;
 use crate::params::{Light, LightKind, Params};
 
-/// The gain pass never runs wider than this on its long side; the caller
-/// samples it bilinearly, which keeps dragging a light interactive.
+/// Gain pass never runs wider than this on its long side; caller samples it
+/// bilinearly, which keeps dragging a light interactive.
 pub const WORK_LONG_SIDE: usize = 512;
 
-/// How far in front of the surface plane a point or spot light sits at
-/// Depth 0, in long sides of the frame; Depth 100 puts it the same distance
-/// behind. A whole long side made the distance (and so the attenuation)
-/// almost constant across the frame, which turned every light into a small
-/// overall brightness change rather than a lamp with a falloff.
+/// How far in front of the surface plane a point or spot light sits at Depth
+/// 0, in long sides of the frame; Depth 100 puts it the same distance behind.
+/// A whole long side made distance (and so attenuation) almost constant across
+/// the frame, turning every light into a small overall brightness change
+/// rather than a lamp with falloff.
 pub(crate) const FRONT_DEPTH: f32 = 0.25;
 
-/// Steps a shadow ray takes toward its light.
+/// Shadow ray steps toward its light.
 const SHADOW_STEPS: usize = 24;
-/// How far along the frame a shadow ray searches, in frame widths.
+/// Shadow ray reach along the frame, in frame widths.
 const SHADOW_REACH: f32 = 0.35;
-/// The reference's "blocked" band: a sample this much nearer than the pixel
-/// casts a shadow, and one further in front does not.
+/// Reference "blocked" band: sample this much nearer than the pixel casts a
+/// shadow, one further in front does not.
 const SHADOW_NEAR: f32 = 0.01;
 const SHADOW_FAR: f32 = 0.3;
 
-/// A per-pixel multiplier for linear scene RGB.
+/// Per-pixel multiplier for linear scene RGB.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gain {
     width: usize,
@@ -33,8 +33,8 @@ pub struct Gain {
 }
 
 impl Gain {
-    /// Shades the map. `long_side_cap` bounds the work resolution; the pass
-    /// never exceeds [`WORK_LONG_SIDE`] regardless.
+    /// Shade the map. `long_side_cap` bounds work resolution; pass never
+    /// exceeds [`WORK_LONG_SIDE`].
     pub fn compute(params: &Params, map: &Map, long_side_cap: usize) -> Self {
         if params.is_identity() {
             return Self {
@@ -113,7 +113,7 @@ impl Gain {
         &self.values
     }
 
-    /// Bilinear gain at normalised coordinates, clamped at the edges.
+    /// Bilinear gain at normalised coords, clamped at the edges.
     pub fn at(&self, u: f32, v: f32) -> [f32; 3] {
         if self.width == 1 && self.height == 1 {
             return self.values[0];
@@ -140,9 +140,9 @@ impl Gain {
 }
 
 struct Shade {
-    /// Unit vector from the surface toward the light.
+    /// Unit vector from surface toward light.
     toward: [f32; 3],
-    /// Distance falloff and the spot cone, multiplied.
+    /// Distance falloff times spot cone.
     attenuation: f32,
 }
 
@@ -176,7 +176,7 @@ fn light_at(light: &Light, u: f32, v: f32, aspect: f32) -> Shade {
     }
 }
 
-/// The spot cone: a 5°…85° half angle, softened by Feather.
+/// Spot cone: 5°…85° half angle, softened by Feather.
 fn cone(light: &Light, surface: [f32; 2], z: f32, aspect: f32) -> f32 {
     let source = planar(light.position[0], light.position[1], aspect);
     let aim = planar(light.aim[0], light.aim[1], aspect);
@@ -193,7 +193,7 @@ fn cone(light: &Light, surface: [f32; 2], z: f32, aspect: f32) -> f32 {
     smoothstep(outer, inner, cos_angle)
 }
 
-/// Angle and elevation to a unit vector; elevation 90° points at the camera.
+/// Angle, elevation to unit vector; elevation 90° points at the camera.
 fn direction(angle: f32, elevation: f32) -> [f32; 3] {
     let a = angle.to_radians();
     let e = elevation.to_radians();
@@ -204,7 +204,7 @@ fn planar(u: f32, v: f32, aspect: f32) -> [f32; 2] {
     [(u - 0.5) * aspect, v - 0.5]
 }
 
-/// One light's shadow mask at the work resolution: 1 lit, 0 blocked.
+/// One light's shadow mask at work resolution: 1 lit, 0 blocked.
 fn shadow_plane(
     params: &Params,
     light: &Light,
@@ -268,7 +268,7 @@ fn shadow_plane(
     plane
 }
 
-/// Separable box blur, used to soften cast shadows.
+/// Separable box blur, softens cast shadows.
 fn box_blur(values: &mut [f32], width: usize, height: usize, radius: usize) {
     let mut horizontal = vec![0.0f32; values.len()];
     for y in 0..height {
