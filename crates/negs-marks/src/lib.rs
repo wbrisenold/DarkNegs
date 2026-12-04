@@ -163,6 +163,8 @@ impl Random {
     pub fn new(seed: u32) -> Self {
         Self { state: seed }
     }
+    // The name comes from the reference port; it is a value generator, not an iterator.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f64 {
         self.state = self.state.wrapping_add(0x6D2B_79F5);
         let s = self.state;

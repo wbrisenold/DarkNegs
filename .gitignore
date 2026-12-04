@@ -45,3 +45,6 @@ logs/daily/*.log
 .template-pack/
 .env
 .agent-home/
+
+# A workspace root crate has no committed lockfile.
+/crates/negs-marks/Cargo.lock

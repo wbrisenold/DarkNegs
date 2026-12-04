@@ -45,3 +45,11 @@
 **Ran:** dry run on `73a5bc5d^..73a5bc5d` now prints the `--manifest-path crates/negs-marks/Cargo.toml` command; the real command runs and reaches the crate's own errors instead of "package not found"; `ruff check .` passes.
 **Next:** The eight clippy errors this now surfaces in `crates/negs-marks`.
 **Blocked:** none
+
+## 2026-12-04 03:27 — negs-marks passes its own clippy
+
+**Changed:** `crates/negs-marks` replaces its 6.28/6.283 literals with `std::f64::consts::TAU`, collapses the `k == 1` check, and marks `Random::next` as a port name; its generated lockfile is ignored.
+**Why:** The crate had eight clippy errors that CI and the push gate never reached because `-p negs-marks` could not see it (#75).
+**Ran:** `cargo clippy --offline --release --target x86_64-apple-darwin --manifest-path crates/negs-marks/Cargo.toml --all-targets -- -D warnings` → clean; `cargo test` for the same manifest.
+**Next:** Re-run the push gate end-to-end on a branch that touches a root-workspace crate to confirm the `-p` path is untouched.
+**Blocked:** none

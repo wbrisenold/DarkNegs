@@ -111,7 +111,7 @@ pub fn pick_box(w: f64, h: f64, o: f64, name: &str, tight: bool, weight: f64) ->
     let tilt = random.jitter(0.6);
     let wobble = lerp(0.3, 0.9, random.next());
     let period = lerp(70.0, 150.0, random.next());
-    let phase = random.next() * 6.283;
+    let phase = random.next() * std::f64::consts::TAU;
 
     let mut strokes = Vec::with_capacity(ways.len());
     for way in ways {
@@ -142,7 +142,7 @@ pub fn pick_box(w: f64, h: f64, o: f64, name: &str, tight: bool, weight: f64) ->
             let (q, u) = (points[i.saturating_sub(1)], points[(i + 1).min(points.len() - 1)]);
             let (tx, ty) = (u.x - q.x, u.y - q.y);
             let tl = non_zero(tx.hypot(ty));
-            let d = wobble * (6.283 * along / period + phase).sin();
+            let d = wobble * (std::f64::consts::TAU * along / period + phase).sin();
             wobbled.push(pt(p.x - ty / tl * d, p.y + tx / tl * d));
         }
         strokes.push(ribbon(&wobbled, |t| PROFILE.width(t) * scale));

@@ -125,10 +125,10 @@ pub fn cross_strokes(w: f64, h: f64, name: &str) -> Vec<CrossStroke> {
         let bx = b.x - ux * e + random.jitter(style.jitter);
         let by = b.y - uy * e + random.jitter(style.jitter);
         let (mut scale, mut opacity) = (style.scale, style.opacity);
-        if k == 1 {
-            if let Some(second) = style.second {
-                (scale, opacity) = second;
-            }
+        if k == 1
+            && let Some(second) = style.second
+        {
+            (scale, opacity) = second;
         }
         for pass in 0..style.passes {
             let off = if pass > 0 { style.retrace * if random.next() < 0.5 { -1.0 } else { 1.0 } } else { 0.0 };
@@ -153,13 +153,13 @@ fn outline(a: Pt, b: Pt, style: &Style, scale: f64, random: &mut Random) -> Vec<
     let (cx, cy) = ((a.x + b.x) / 2.0 + nx * bow * 2.0, (a.y + b.y) / 2.0 + ny * bow * 2.0);
     let amp = style.wobble * (0.5 + random.next());
     let frequency = 1.2 + 1.6 * random.next();
-    let phase = random.next() * 6.28;
+    let phase = random.next() * std::f64::consts::TAU;
     const N: usize = 56;
     let mut centre = Vec::with_capacity(N + 1);
     for i in 0..=N {
         let t = i as f64 / N as f64;
         let u = 1.0 - t;
-        let wave = (std::f64::consts::PI * t).sin() * amp * (6.283 * frequency * t + phase).sin();
+        let wave = (std::f64::consts::PI * t).sin() * amp * (std::f64::consts::TAU * frequency * t + phase).sin();
         let x = u * u * a.x + 2.0 * u * t * cx + t * t * b.x + nx * wave;
         let y = u * u * a.y + 2.0 * u * t * cy + t * t * b.y + ny * wave;
         centre.push((pt(x, y), style.profile.width(t) * scale));
@@ -180,10 +180,10 @@ fn outline(a: Pt, b: Pt, style: &Style, scale: f64, random: &mut Random) -> Vec<
         let half = p.1 / 2.0;
         let mut a1 = (to.y - p.0.y).atan2(to.x - p.0.x);
         while a1 < a0 {
-            a1 += 6.283;
+            a1 += std::f64::consts::TAU;
         }
         if a1 - a0 > 3.3 {
-            a1 -= 6.283;
+            a1 -= std::f64::consts::TAU;
         }
         (1..6).map(move |k| {
             let angle = lerp(a0, a1, k as f64 / 6.0);
