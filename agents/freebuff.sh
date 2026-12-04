@@ -30,7 +30,9 @@ run_agent_cycle() {
         --cwd "$REPO_ROOT" \
         --prompt "Read .claude/cycle-prompt.md and follow it exactly. Do one work package, then stop." \
         --timeout "$timeout" \
-        --idle 180
+        --boot-timeout 30 \
+        --progress \
+        --idle 60
 }
 
 check_agent_installed() {
