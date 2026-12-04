@@ -31,17 +31,21 @@ import uuid
 from pathlib import Path
 
 CHAT_ROOT = Path.home() / ".config" / "manicode" / "projects"
+
+def chat_root(home: str | None) -> Path:
+    return Path(home) / ".config" / "manicode" / "projects" if home else CHAT_ROOT
 READY = "Enter a coding task"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]")
 
 
-def project_dir(cwd: Path) -> Path:
+def project_dir(cwd: Path, home: str | None = None) -> Path:
     """Where the CLI keeps chats for a working directory."""
-    direct = CHAT_ROOT / cwd.name
+    root = chat_root(home)
+    direct = root / cwd.name
     if direct.is_dir():
         return direct
     newest = None
-    for candidate in CHAT_ROOT.glob("*"):
+    for candidate in root.glob("*"):
         chats = candidate / "chats"
         if not chats.is_dir():
             continue
@@ -145,14 +149,16 @@ def final_text(chat: Path) -> str:
     return ""
 
 
-def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: float) -> int:
-    chats = project_dir(cwd) / "chats"
+def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: float, home: str | None = None) -> int:
+    chats = project_dir(cwd, home) / "chats"
     chats.mkdir(parents=True, exist_ok=True)
     before = existing_chats(chats)
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 48, 140, 0, 0))
     env = dict(os.environ, TERM="xterm-256color")
+    if home:
+        env["HOME"] = home
     proc = subprocess.Popen(
         ["freebuff", "--cwd", str(cwd), "--trust-agents"],
         stdin=slave,
@@ -170,10 +176,6 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
             return 2
 
         time.sleep(2.0)
-        # Start a clean conversation; the TUI otherwise resumes the last chat.
-        os.write(master, b"/new\r")
-        time.sleep(2.0)
-
         # The marker goes first so transcript truncation cannot hide it, and
         # it survives resume/new-chat behaviour when older chats exist.
         marker = f"cycle:{uuid.uuid4().hex[:12]}"
@@ -245,6 +247,7 @@ def main() -> int:
     parser.add_argument("--boot-timeout", type=float, default=90)
     parser.add_argument("--timeout", type=float, default=2700)
     parser.add_argument("--idle", type=float, default=120)
+    parser.add_argument("--home", help="HOME for the CLI, isolating its chat history")
     args = parser.parse_args()
 
     cwd = Path(args.cwd).resolve()
@@ -252,7 +255,7 @@ def main() -> int:
     if not prompt.strip():
         print("[freebuff-headless] empty prompt", file=sys.stderr)
         return 2
-    return run(cwd, prompt, args.boot_timeout, args.timeout, args.idle)
+    return run(cwd, prompt, args.boot_timeout, args.timeout, args.idle, args.home)
 
 
 if __name__ == "__main__":
