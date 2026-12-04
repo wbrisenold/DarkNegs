@@ -197,7 +197,7 @@ def run(
         submitted = time.time()
 
         chat = None
-        deadline = time.time() + 120
+        deadline = time.time() + 30
         last_enter = time.time()
         while time.time() < deadline:
             read_master(master, 0.25)
@@ -267,7 +267,7 @@ def main() -> int:
     group.add_argument("--prompt")
     group.add_argument("--prompt-file")
     parser.add_argument("--boot-timeout", type=float, default=30)
-    parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--idle", type=float, default=60)
     parser.add_argument("--home", help="HOME for the CLI, isolating its chat history")
     parser.add_argument(
