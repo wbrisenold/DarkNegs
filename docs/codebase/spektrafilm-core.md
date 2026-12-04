@@ -1,6 +1,21 @@
 # spektrafilm-core
 
-Responsibility: see `crates/spektrafilm-core/README.md` and `crates/spektrafilm-core/Cargo.toml`.
+The film engine. Owns the render pipeline and its stages (`stages/scanning.rs`,
+`filming.rs`, `printing.rs`), Prep, `RuntimeParams` and parameter validation,
+tone curves and print balance, the AgX/HNCS/PBR-neutral/referent tone science,
+gamut compression, LUT, base and catalog data, grain, presets, preview, tiled
+export and flat field. The CLI and the native sidecar both drive it; it does no
+file I/O beyond reading the data files it ships.
 
-Keep this page current with the crate; `make docs-gate` requires it in the same
-branch as any `<crate>/**/*.rs` change.
+- **Depends on** `spektrafilm-math`, `spektrafilm-gpu`, `spektrafilm-model`,
+  `spektrafilm-io`, `negs-relight`.
+- **Not here:** device APIs (`spektrafilm-gpu`) and file decoding
+  (`spektrafilm-io`).
+- **Preview contract:** interactive RAW previews stay at or below 38% of source
+  dimensions, and expensive full-frame exposure metering stays on the
+  reduced-area meter path. Both are regression-gated in
+  `.github/workflows/release.yml`; see the gate commands in `AGENTS.md`.
+- **Checks:** `cargo test -p spektrafilm-core`.
+
+`make docs-gate` requires this page in the same branch as any
+`crates/spektrafilm-core/**/*.rs` change.
