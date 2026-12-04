@@ -48,3 +48,6 @@ logs/daily/*.log
 
 # A workspace root crate has no committed lockfile.
 /crates/negs-marks/Cargo.lock
+
+# The launchd agent log.
+/logs/walk-away-agent.log
