@@ -91,8 +91,8 @@ while true; do
         run_agent_cycle || rc=$?
     fi
     if [ "$rc" != "0" ]; then
-        echo "[launcher] cycle failed ($rc) — backing off 60s"
-        sleep 60
+        echo "[launcher] cycle failed ($rc) — retrying in 30s"
+        sleep 30
     fi
 
     if has_work; then

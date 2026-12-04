@@ -73,6 +73,15 @@
 
 - Report timings with host, build mode, image dimensions, preview scale, and whether the number is engine-only or end-to-end. One local result is no general performance promise; verify user-visible RAW behaviour apart from unit tests.
 
+## Unattended loop timeouts
+
+- Every wait in the unattended loop is 30 seconds, never minutes: TUI boot,
+  prompt submission, transcript quiet, retry backoff, and the per-cycle
+  ceiling. `agent.config`, `agents/freebuff.sh`, `tools/freebuff-headless`
+  and `scripts/launch-agent.sh` must agree on 30; a longer value is a bug.
+- A cycle that has produced nothing in 30 seconds is over. Do not add a
+  longer fallback to make one cycle feel less rushed.
+
 ## Warm builds and fast iteration
 
 - Keep local artifact trees warm; never clear them between iterations. `target/macos-app` holds the Intel debug app (`x86_64-apple-darwin/intel-debug` for Cargo, `swift-x86_64-apple-macosx14.0` for SwiftPM); the release test cache lives in `target/x86_64-apple-darwin/release`.

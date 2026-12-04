@@ -7,7 +7,7 @@ it types the prompt, waits for the persisted transcript to go quiet, prints the
 final assistant text, and exits. Same CLI, same account, no reimplementation.
 
     python3 tools/freebuff-headless/freebuff_headless.py \
-        --cwd . --prompt-file .claude/cycle-prompt.md --timeout 2700
+        --cwd . --prompt-file .claude/cycle-prompt.md --timeout 30
 
 Exit codes: 0 cycle completed, 2 boot timed out, 3 run timed out.
 """
@@ -197,7 +197,7 @@ def run(
         submitted = time.time()
 
         chat = None
-        deadline = time.time() + 120
+        deadline = time.time() + 30
         last_enter = time.time()
         while time.time() < deadline:
             read_master(master, 0.25)
@@ -267,8 +267,8 @@ def main() -> int:
     group.add_argument("--prompt")
     group.add_argument("--prompt-file")
     parser.add_argument("--boot-timeout", type=float, default=30)
-    parser.add_argument("--timeout", type=float, default=600)
-    parser.add_argument("--idle", type=float, default=60)
+    parser.add_argument("--timeout", type=float, default=30)
+    parser.add_argument("--idle", type=float, default=30)
     parser.add_argument("--home", help="HOME for the CLI, isolating its chat history")
     parser.add_argument(
         "--timings", action="store_true", help="Print phase timings to stderr"
