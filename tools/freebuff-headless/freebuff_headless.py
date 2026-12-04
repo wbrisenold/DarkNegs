@@ -170,10 +170,14 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
             return 2
 
         time.sleep(2.0)
-        # A marker survives resume/new-chat behaviour and lets the driver find
-        # the conversation it created even when older chats exist.
+        # Start a clean conversation; the TUI otherwise resumes the last chat.
+        os.write(master, b"/new\r")
+        time.sleep(2.0)
+
+        # The marker goes first so transcript truncation cannot hide it, and
+        # it survives resume/new-chat behaviour when older chats exist.
         marker = f"cycle:{uuid.uuid4().hex[:12]}"
-        body = f"{prompt}\n\n{marker}".encode("utf-8")
+        body = f"{marker}\n\n{prompt}".encode("utf-8")
         # Bracketed paste keeps the prompt's newlines from submitting early.
         os.write(master, b"\x1b[200~" + body + b"\x1b[201~")
         time.sleep(2.0)
