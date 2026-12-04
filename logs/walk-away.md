@@ -29,3 +29,11 @@
 **Ran:** `cclint --type skill .agents/skills/walk-away/SKILL.md`.
 **Next:** Resume at this entry if a message ended the turn, and keep coding from the next iteration.
 **Blocked:** none
+
+## 2026-12-04 03:16 — AGENTS.md names the walk-away skill
+
+**Changed:** The always-on skills list in `AGENTS.md` now includes walk-away.
+**Why:** The loop the repo runs is the skill, and the steering file did not mention it.
+**Ran:** `cclint --type context AGENTS.md`.
+**Next:** A user-visible papercut in the editor UI that needs one small Swift change.
+**Blocked:** none

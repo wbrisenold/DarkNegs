@@ -25,6 +25,7 @@
 
 - Read a skill's `SKILL.md` in full before applying it; follow only what that file says. Unavailable: say so, don't claim it.
 - Load Ponytail (`/Users/A1990/.codex/skills/ponytail/SKILL.md`) for the smallest possible change; Caveman when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
+- Load walk-away (`.agents/skills/walk-away/SKILL.md`) when the user says walk away or asks for continuous work. It keeps shipping one verified change per iteration, records each in `logs/walk-away.md`, and does not end the turn until the user interrupts.
 - Editing agent guidance or skills: run `cclint` on the changed file (`~/.local/bin/cclint`; from source `go install github.com/dotcommander/cclint@latest`). Skills live in `.agents/skills/<name>/SKILL.md`, reference docs in `docs/agents/`, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` reaches only the root context file here.
 
 ## Code comments
