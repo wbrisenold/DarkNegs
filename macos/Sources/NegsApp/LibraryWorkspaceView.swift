@@ -503,7 +503,7 @@ struct LibraryWorkspaceView: View {
                         }
                         let mode: LibrarySelectionMode = NSEvent.modifierFlags.contains(.shift) ? .range
                             : NSEvent.modifierFlags.contains(.command) ? .additive : .single
-                        _ = LibraryWorkflow.perform(.select(photo.file.url, mode), in: library)
+                        LibraryWorkflow.perform(.select(photo.file.url, mode), in: library)
                         gridFocused = true
                     },
                     onOpen: { model.openLibraryPhoto(photo.file.url) }
@@ -737,7 +737,7 @@ struct LibraryWorkspaceView: View {
         library.filter = .all
         library.selectedFolderID = target == nil ? photo.folderID : nil
         library.selectedAlbumID = target?.id
-        _ = LibraryWorkflow.perform(.select(photo.file.url, .single), in: library)
+        LibraryWorkflow.perform(.select(photo.file.url, .single), in: library)
         gridFocused = true
     }
 

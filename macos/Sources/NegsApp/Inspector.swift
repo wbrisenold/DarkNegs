@@ -28,7 +28,7 @@ enum Adjustment: Identifiable {
 }
 
 enum InspectorSection: String, CaseIterable {
-    case camera = "Camera", film = "Film", print = "Print", scan = "Scan & Color"
+    case camera = "Camera", film = "Film", print = "Print", scan = "Scan & Colour"
 }
 
 enum RawWhiteBalanceDetail: Hashable {
@@ -44,7 +44,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .exposure: "Light"
-        case .color: "Color"
+        case .color: "Colour"
         case .lab: "Film"
         case .mask: "Masks"
         case .output: "Export"
@@ -100,9 +100,9 @@ enum InspectorBlock: String, CaseIterable, Identifiable {
         case .matchBrightness: "Match brightness"
         case .detail: "Detail"
         case .whiteBalance: "White Balance"
-        case .color: "Color"
+        case .color: "Colour"
         case .skinShaper: "Skin Shaper"
-        case .scanAndColor: "Scan & Color"
+        case .scanAndColor: "Scan & Colour"
         case .outputTransform: "Output Transform"
         case .selection: "Selection"
         case .maskAdjustments: "Selected Mask Adjustments"
@@ -332,7 +332,7 @@ let adjustmentGroups: [AdjustmentGroup] = [
         .toggle("Black correction", "scanner.black_correction"),
         .slider("Black level", "scanner.black_level", 0 ... 0.5, 0.01),
     ]),
-    .init(title: "Color Management", symbol: "paintpalette", section: .scan, controls: [
+    .init(title: "Colour Management", symbol: "paintpalette", section: .scan, controls: [
         .choice("Output gamut", "io.output_gamut_compress.algorithm", ["off", "oklch", "oklrab", "cam16ucs", "aces_rgc"]),
         .choice("Input gamut", "io.input_gamut_compress.algorithm", ["off", "xy"]),
         .toggle("CAT16 spectral conversion", "settings.use_cat16"),
@@ -1052,7 +1052,7 @@ struct PaneHeader: View {
                         Text("Choose groups, then save their current values as a preset used when resetting any photo.")
                             .font(Theme.ui(11)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
                         ForEach(ResetKeepGroup.allCases) { group in
-                            Toggle(group.rawValue, isOn: Binding(
+                            Toggle(group.title, isOn: Binding(
                                 get: { ResetKeepGroup.selected(from: resetKeepGroups).contains(group) },
                                 set: { enabled in
                                     var groups = ResetKeepGroup.selected(from: resetKeepGroups)
@@ -1534,7 +1534,7 @@ struct AdjustmentInspector: View {
     }
 
     @ViewBuilder private var colorSection: some View {
-        InkSection(title: "Color", edited: ["prep.color_correction_saturation"].contains(where: model.isModified)
+        InkSection(title: "Colour", edited: ["prep.color_correction_saturation"].contains(where: model.isModified)
                 || prepColorControls.contains { InspectorEdits.isModified($0, model) }
                 || ["master", "red", "yellow", "green", "cyan", "blue", "magenta"]
                 .contains { model.isModified("post.color_density.\($0)") })
@@ -1552,7 +1552,7 @@ struct AdjustmentInspector: View {
                 )
                 ForEach(prepColorControls) { control($0) }
                 Divider().overlay(Theme.line)
-                Text("Color Density · ME deSatch").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
+                Text("Colour Density · ME deSatch").font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
                     .padding(.top, 3)
                 HintText("Zero leaves the image unchanged. Move left to reduce color density globally or in one hue family.")
                 ForEach([
@@ -1644,7 +1644,7 @@ struct AdjustmentInspector: View {
     @ViewBuilder private var scanAndColorSection: some View {
         let outputChanged = InspectorEdits.outputCount(model) > 0
         let outputShown = outputChanged || shows(section: .scan)
-        InkSection(title: "Scan & Color", edited: InspectorEdits.count(.scan, model) > 0) {
+        InkSection(title: "Scan & Colour", edited: InspectorEdits.count(.scan, model) > 0) {
                 modules(.scan, ruledFirst: false)
                 if outputShown {
                     module("Output", help: ControlHelp.group("Output"), summary: model.previewSpace, edited: outputChanged,
@@ -2506,7 +2506,7 @@ struct AdjustmentInspector: View {
         if !model.colorFilters.isEmpty, model.filmIsBW || current != ColorFilter.none {
             let enabled = Binding(get: { model.colorFilter != ColorFilter.none },
                                   set: { model.setColorFilter($0 ? model.lastColorFilter : ColorFilter.none) })
-            module("Color Filter", help: ControlHelp.group("Color Filter"), enabled: enabled,
+            module("Colour Filter", help: ControlHelp.group("Colour Filter"), enabled: enabled,
                    summary: model.colorFilters.first { $0.key == current }?.name ?? "Off",
                    edited: model.isModified(ColorFilter.path), disablesContent: false)
             {
@@ -2646,9 +2646,9 @@ struct AdjustmentInspector: View {
                     help: "The line’s width, in percent of the photograph’s long edge."
                 )
             }
-            ColourWellRow(title: "Color", color: model.borderColor(\.color), help: "The mat’s colour.")
+            ColourWellRow(title: "Colour", color: model.borderColor(\.color), help: "The mat’s colour.")
             if keyline {
-                ColourWellRow(title: "Line color", color: model.borderColor(\.lineColor), help: "The line’s colour.")
+                ColourWellRow(title: "Line colour", color: model.borderColor(\.lineColor), help: "The line’s colour.")
             }
         case .film:
             borderSlider(
@@ -2780,7 +2780,7 @@ private struct ColorCorrectionWheel: View {
 
     private var header: some View {
         HStack {
-            Text(rawWhiteBalance ? "RAW balance · before film" : "Color offset · before film scan")
+            Text(rawWhiteBalance ? "RAW balance · before film" : "Colour offset · before film scan")
                 .font(Theme.ui(11, weight: .medium)).foregroundStyle(Theme.dim)
             Spacer()
             Button("Reset", action: reset)
@@ -2841,7 +2841,7 @@ private struct ColorCorrectionWheel: View {
                     model.set(path, .array([.number(Double(angle)), .number(strength)]))
                 }
             }
-            .onEnded { _ in eventStarted = false; model.endInteraction(action: "Color Correction") }
+            .onEnded { _ in eventStarted = false; model.endInteraction(action: "Colour Correction") }
     }
 
     private var readout: some View {

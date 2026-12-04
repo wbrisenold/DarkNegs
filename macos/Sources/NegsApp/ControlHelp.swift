@@ -146,7 +146,7 @@ enum ControlHelp {
 
     private static let groups: [String: String] = [
         "Lens Diffusion": "A diffusion filter on the camera lens: highlights bloom into a soft halo.",
-        "Color Filter": "A coloured glass in front of the lens for black-and-white film. It changes which colours turn light or dark grey, from the film’s own spectral sensitivity, not as a tint.",
+        "Colour Filter": "A coloured glass in front of the lens for black-and-white film. It changes which colours turn light or dark grey, from the film’s own spectral sensitivity, not as a tint.",
         "Film Curves": "Shapes how the film develops: its contrast, per layer and per colour.",
         "Grain": "The film’s silver grain, drawn from the stock’s measured granularity.",
         "Halation": "Light scattering inside the film and bouncing back off its base: a red glow around bright highlights.",
@@ -158,7 +158,7 @@ enum ControlHelp {
         "Glare": "Room light reflecting off the print’s surface.",
         "Sharpening": "Sharpens the scanned print with adjustable edge size, strength and a noise threshold. Set amount to 0 to disable it.",
         "Scanner": "Controls scanner lens softness and the scan's black and white points.",
-        "Color Management": "How colours enter and leave the spectral simulation.",
+        "Colour Management": "How colours enter and leave the spectral simulation.",
         "Input Colour": "How the file’s values are read: its colour space and curve.",
         "Output": "The colour space the preview develops in.",
     ]

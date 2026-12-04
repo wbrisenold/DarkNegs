@@ -98,7 +98,7 @@ struct TabEdit: Identifiable, Equatable {
             let values = model.value("prep.color_correction_offset").array
             let hue = values.first?.double ?? 0, strength = values.dropFirst().first?.double ?? 0
             out.append(TabEdit(
-                title: "Color offset",
+                title: "Colour offset",
                 value: "\(number(hue))° / \(number(strength))%",
                 target: .param("prep.color_correction_offset")
             ))

@@ -410,14 +410,14 @@ struct StockGroup: Identifiable {
 
     static func films(_ films: [Stock], papers: [Stock]) -> [StockGroup] {
         let cinemaPrints = Set(papers.filter(\.isMotionPicturePrint).map(\.id))
-        return group(films, order: ["Color Negative", "Color Slide", "Motion Picture", "Black & White"]) {
-            $0.bw ? "Black & White" : $0.positive ? "Color Slide" : cinemaPrints.contains($0.target) ? "Motion Picture" : "Color Negative"
+        return group(films, order: ["Colour Negative", "Colour Slide", "Motion Picture", "Black & White"]) {
+            $0.bw ? "Black & White" : $0.positive ? "Colour Slide" : cinemaPrints.contains($0.target) ? "Motion Picture" : "Colour Negative"
         }
     }
 
     static func papers(_ papers: [Stock]) -> [StockGroup] {
-        group(papers, order: ["Color Paper", "Motion Picture Print", "Black & White"]) {
-            $0.bw ? "Black & White" : $0.isMotionPicturePrint ? "Motion Picture Print" : "Color Paper"
+        group(papers, order: ["Colour Paper", "Motion Picture Print", "Black & White"]) {
+            $0.bw ? "Black & White" : $0.isMotionPicturePrint ? "Motion Picture Print" : "Colour Paper"
         }
     }
 

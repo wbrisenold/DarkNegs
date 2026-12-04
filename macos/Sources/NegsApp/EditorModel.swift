@@ -55,6 +55,9 @@ enum ResetKeepGroup: String, CaseIterable, Identifiable, Codable {
     /// Kept only to read older saved reset baselines and preferences.
     case legacyExposureAndTone = "Exposure & Tone"
 
+    /// The visible name; `rawValue` is stored in preferences and stays as it was.
+    var title: String { self == .color ? "Colour" : rawValue }
+
     static let allCases: [ResetKeepGroup] = [
         .exposure, .tone, .whiteBalance, .color, .camera, .filmPrint,
         .filmStock, .paperStock, .lookTransform, .input, .output,
