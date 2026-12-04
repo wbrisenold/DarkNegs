@@ -52,6 +52,11 @@
 - A photograph's rating and flag live in its `.negs` sidecar. Editor and Library workspace both read and write them there: `PhotoLibrary.setFlag`/`setRating` hand the change to `EditorModel.libraryFlagsChanged`, and `PhotoLibrary.reloadMetadata` takes each sidecar's values when the Library opens. The Library catalog only mirrors them. Never add a second store for ratings or flags; never reset one view from a cached copy of the other.
 - Catalog `metadataSynced` covers catalogs written before that sharing: their ratings and flags go into the sidecars once, on first Library open, so earlier rejects aren't lost. Don't remove the migration without moving that data first.
 
+## Culling
+
+- Culling is the Facet port, 1:1. `crates/negs-cull` owns the score: technical metrics, category rules, profiles, burst blend and aggregate, matching Facet commit `5ef9b43e`. No bespoke heuristic scoring in Swift, and no second cull model.
+- Facet takes inputs the app must supply (face analysis, CLIP/SigLIP embeddings). Missing inputs stay missing; never substitute a guessed value.
+
 ## Preview performance contract
 
 - Interactive RAW previews at or below 38% of source dimensions. `EditorModel.rawPreviewScale(requested:)` is the single clamp: requested quality may be lower, never higher. Full-resolution export stays separate from the interactive preview path.
