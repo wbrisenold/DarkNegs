@@ -60,6 +60,25 @@ pub fn parse_calibration_matrix(text: &str) -> Mat3 {
     }
 }
 
+/// The strict parse behind `FilmConverter::new`: an unparseable string is an
+/// error, not a silent identity, so a typo cannot change colour unnoticed.
+fn calibration_matrix(text: &str) -> Result<Mat3, String> {
+    let parsed: Vec<Option<f64>> = text
+        .split(|c: char| c.is_whitespace() || ",;[]()".contains(c))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse::<f64>().ok())
+        .collect();
+    let numbers: Option<Vec<f64>> = parsed.into_iter().collect();
+    match numbers {
+        Some(v) if v.len() == 9 && v.iter().all(|n| n.is_finite()) => {
+            Ok([[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]])
+        }
+        _ => Err(format!(
+            "film_render.convert.calibration needs nine finite numbers, got {text:?}"
+        )),
+    }
+}
+
 /// The scan model's fixed parts: the light through each wavelength that
 /// counts, its colour matching and the XYZ → input RGB operator.
 struct ScanModel {
@@ -183,7 +202,7 @@ impl FilmConverter {
             base,
             x_hi,
             gain: 2f64.powf(convert.exposure_compensation_ev),
-            calibration: parse_calibration_matrix(&convert.calibration),
+            calibration: calibration_matrix(&convert.calibration)?,
             cmy0: [0.0; 3],
             logrgb0: [0.0; 3],
             ginv: IDENTITY,
@@ -671,6 +690,18 @@ mod tests {
         assert_eq!(parse_calibration_matrix("[[2, 0, 0], [0, 1, 0], [0, 0, 1]]")[0][0], 2.0);
         assert_eq!(parse_calibration_matrix("1 2 3"), IDENTITY);
         assert_eq!(parse_calibration_matrix("a b c d e f g h i"), IDENTITY);
+    }
+
+    #[test]
+    fn a_broken_calibration_is_an_error() {
+        let film = portra();
+        let mut params = RuntimeParams::default();
+        params.film_render.convert.calibration = "a b c".into();
+        let err = match FilmConverter::new(&film, &params) {
+            Ok(_) => panic!("a broken calibration was accepted"),
+            Err(err) => err,
+        };
+        assert!(err.contains("calibration"), "{err}");
     }
 
     #[test]
