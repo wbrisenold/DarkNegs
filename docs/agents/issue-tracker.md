@@ -24,7 +24,6 @@ audit template (`.github/ISSUE_TEMPLATE/audit-ticket.md`), one finding per ticke
   the branch and commit that carry the change. A check that no longer holds closes the ticket
   `not planned` as stale, with the reason; it is never worked against stale evidence.
 - **Campaign state** lives in #81: which area is audited, the open and closed counts, and the
-  decisions still waiting on the owner. A session resumes from that state and the walk-away
-  ledger, not by re-auditing an area.
+  decisions still waiting on the owner. A session resumes from that state, not by re-auditing an area.
 - **Drain order.** User-visible defects first, then correctness, then performance, then docs;
   lower ticket number breaks ties. An empty `ready-for-agent` queue ends the campaign.

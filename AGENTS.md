@@ -25,7 +25,6 @@
 
 - Read a skill's `SKILL.md` in full before applying it; follow only what that file says. Unavailable: say so, don't claim it.
 - Load Ponytail (`/Users/A1990/.codex/skills/ponytail/SKILL.md`) for the smallest possible change; Caveman when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
-- Load walk-away (`.agents/skills/walk-away/SKILL.md`) when the user says walk away or asks for continuous work. It keeps shipping one verified change per iteration, records each in `logs/walk-away.md`, and does not end the turn until the user interrupts.
 - Editing agent guidance or skills: run `cclint` on the changed file (`~/.local/bin/cclint`; from source `go install github.com/dotcommander/cclint@latest`). Skills live in `.agents/skills/<name>/SKILL.md`, reference docs in `docs/agents/`, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` reaches only the root context file here.
 
 ## Code comments
@@ -74,17 +73,6 @@
 
 - Report timings with host, build mode, image dimensions, preview scale, and whether the number is engine-only or end-to-end. One local result is no general performance promise; verify user-visible RAW behaviour apart from unit tests.
 
-## Unattended loop timeouts
-
-- Startup is 10 seconds: the driver gives the Freebuff TUI 10s to boot and
-  gives up if it never does. That is the only 10s number.
-- A running cycle is ended by silence, not by a clock: 10s with no change to
-  the transcript ends it, and a 30s retry backoff follows a failed cycle.
-  The per-cycle ceiling is 0 (no ceiling), so a cycle that is working is not
-  cut off mid-way.
-- `agent.config`, `agents/freebuff.sh`, `tools/freebuff-headless` and
-  `scripts/launch-agent.sh` must agree on 10 / 10 / 0; a longer value is a bug.
-
 ## Warm builds and fast iteration
 
 - Keep local artifact trees warm; never clear them between iterations. `target/macos-app` holds the Intel debug app (`x86_64-apple-darwin/intel-debug` for Cargo, `swift-x86_64-apple-macosx14.0` for SwiftPM); the release test cache lives in `target/x86_64-apple-darwin/release`.
@@ -108,5 +96,4 @@
 - Reclaim build-cache space only through `scripts/cleanup_storage.py`, after stopping builds, never during normal iteration.
 - Public CI and release builds stay reproducible without local files, external LUTs or developer credentials. Keep third-party assets out of source tarballs.
 - Fork release publishing (debug-bundle assets, `gh` target, note requirements): [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
-- Where the unattended loop can run (terminal, launchd agent, self-hosted Actions runner), and what GitHub cannot host: [`docs/agents/walk-away-host.md`](docs/agents/walk-away-host.md).
 - README captures and the capture manifest: [`docs/agents/readme-captures.md`](docs/agents/readme-captures.md).
