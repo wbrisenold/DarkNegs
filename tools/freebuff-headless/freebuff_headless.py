@@ -27,6 +27,7 @@ import subprocess
 import sys
 import termios
 import time
+import uuid
 from pathlib import Path
 
 CHAT_ROOT = Path.home() / ".config" / "manicode" / "projects"
@@ -77,18 +78,30 @@ def read_master(master: int, seconds: float) -> bytes:
 
 
 def wait_ready(master: int, timeout: float) -> bool:
-    screen = b""
+    tail = b""
     end = time.time() + timeout
     while time.time() < end:
         ready, _, _ = select.select([master], [], [], 0.3)
         if ready:
             try:
-                screen += os.read(master, 65536)
+                tail = (tail + os.read(master, 65536))[-16384:]
             except OSError:
                 break
-        if READY in strip_ansi(screen):
+        if READY in strip_ansi(tail):
             return True
     return False
+
+
+def find_chat_with(chats: Path, marker: str, timeout: float) -> Path | None:
+    """The chat holding our marker, whether the TUI resumed or started one."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for entry in chats.iterdir() if chats.is_dir() else []:
+            for message in read_messages(entry):
+                if marker in str(message.get("content", "")):
+                    return entry
+        time.sleep(0.5)
+    return None
 
 
 def find_new_chat(chats: Path, before: set[str], timeout: float) -> Path | None:
@@ -157,26 +170,27 @@ def run(cwd: Path, prompt: str, boot_timeout: float, run_timeout: float, idle: f
             return 2
 
         time.sleep(2.0)
+        # A marker survives resume/new-chat behaviour and lets the driver find
+        # the conversation it created even when older chats exist.
+        marker = f"cycle:{uuid.uuid4().hex[:12]}"
+        body = f"{prompt}\n\n{marker}".encode("utf-8")
         # Bracketed paste keeps the prompt's newlines from submitting early.
-        body = prompt.encode("utf-8")
         os.write(master, b"\x1b[200~" + body + b"\x1b[201~")
-        time.sleep(0.5)
+        time.sleep(2.0)
         os.write(master, b"\r")
 
-        # The landing screen and overlays sometimes swallow the submit. Keep
-        # pressing Enter on the existing chat until messages are persisted.
-        chat = find_new_chat(chats, before, 15)
-        deadline = time.time() + 90
+        chat = None
+        deadline = time.time() + 120
+        last_enter = time.time()
         while time.time() < deadline:
             read_master(master, 0.5)
-            if chat is not None and (chat / "chat-messages.json").exists():
+            chat = find_chat_with(chats, marker, 0.1)
+            if chat is not None:
                 break
-            os.write(master, b"\r")
-            if chat is None:
-                chat = find_new_chat(chats, before, 5)
-            else:
-                time.sleep(3)
-        if chat is None or not (chat / "chat-messages.json").exists():
+            if time.time() - last_enter > 5:
+                os.write(master, b"\r")
+                last_enter = time.time()
+        if chat is None:
             print("[freebuff-headless] no transcript appeared", file=sys.stderr)
             return 2
 
