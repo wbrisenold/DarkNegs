@@ -2363,6 +2363,7 @@ version = "0.21.0"
 dependencies = [
  "anyhow",
  "image",
+ "negs-cull",
  "negs-relight",
  "negs-scopes",
  "serde",

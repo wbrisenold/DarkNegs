@@ -1143,6 +1143,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         do {
             let engine = try EngineClient(paths: paths ?? EnginePaths.locate())
             self.engine = engine
+            photoLibrary.engine = engine
             filmCacheRelease.watchMemoryPressure()
             catalogRequest = Task.detached { try await engine.request(["command": .string("catalog")]) }
             let data = engine.paths.data

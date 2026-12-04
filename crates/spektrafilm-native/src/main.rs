@@ -69,6 +69,16 @@ enum Command {
         params: Box<RuntimeParams>,
     },
     Catalog,
+    /// Facet's cull score over one frame: an RGB8 buffer plus the face and
+    /// EXIF inputs the app measured. Scores through `negs_cull`, never a
+    /// second model; a missing input keeps Facet's own default.
+    CullScore {
+        image: PathBuf,
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        inputs: CullInputs,
+    },
     ExportLut {
         film: String,
         paper: String,
@@ -653,6 +663,100 @@ struct Rendered {
     image: ImageBuf,
 }
 
+/// Face, EXIF and model inputs the app measures for Facet's scorer.
+///
+/// Every field is optional and stays absent when the app cannot measure it:
+/// Facet's own default then applies, never a guessed value. Scores the app
+/// carries on a 0–100 scale travel here on Facet's 0–10 scale.
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(default)]
+struct CullInputs {
+    iso: Option<f64>,
+    f_stop: Option<f64>,
+    shutter_speed: Option<f64>,
+    aesthetic: Option<f64>,
+    face_count: u32,
+    face_ratio: f64,
+    is_group_portrait: bool,
+    is_blink: bool,
+    is_silhouette: bool,
+    face_quality: Option<f64>,
+    eye_sharpness: Option<f64>,
+    face_sharpness: Option<f64>,
+    comp_score: Option<f64>,
+    isolation_bonus: Option<f64>,
+    power_point_score: Option<f64>,
+    leading_lines_score: Option<f64>,
+    liqe: Option<f64>,
+    aesthetic_iaa: Option<f64>,
+    face_quality_iqa: Option<f64>,
+}
+
+/// Facet's cull score for one RGB8 frame (`negs_cull`), with the technical
+/// metrics it measured returned beside the score and category.
+fn cull_score(image: &Path, width: u32, height: u32, inputs: CullInputs) -> Result<Value> {
+    let pixels = std::fs::read(image).with_context(|| format!("Reading the cull frame {}", image.display()))?;
+    let image = negs_cull::Rgb8Image::new(width as usize, height as usize, &pixels)
+        .ok_or_else(|| anyhow::anyhow!("The cull frame is not width × height × 3 bytes"))?;
+
+    let sharpness = negs_cull::technical::sharpness_data(&image);
+    let histogram = negs_cull::technical::histogram_metrics(&image);
+    let contrast = negs_cull::technical::contrast_score(&image);
+    let noise = negs_cull::technical::noise_estimate(&image);
+    let monochrome = negs_cull::technical::detect_monochrome(&image);
+    let harmony = negs_cull::technical::color_harmony(&image);
+
+    let metrics = negs_cull::PhotoMetrics {
+        aesthetic: inputs.aesthetic.unwrap_or(5.0),
+        tech_sharpness: sharpness.normalized,
+        exposure_score: histogram.exposure_score,
+        comp_score: inputs.comp_score.unwrap_or(5.0),
+        color_score: harmony.normalized,
+        contrast_score: contrast.contrast_score,
+        noise_sigma: noise.noise_sigma,
+        mean_saturation: monochrome.mean_saturation,
+        histogram_spread: histogram.spread,
+        iso: inputs.iso,
+        f_stop: inputs.f_stop,
+        shutter_speed: inputs.shutter_speed,
+        isolation_bonus: inputs.isolation_bonus.unwrap_or(1.0),
+        face_quality: inputs.face_quality.unwrap_or(0.0),
+        eye_sharpness: inputs.eye_sharpness.unwrap_or(0.0),
+        face_sharpness: inputs.face_sharpness.unwrap_or(0.0),
+        power_point_score: inputs.power_point_score.unwrap_or(5.0),
+        leading_lines_score: inputs.leading_lines_score.unwrap_or(0.0),
+        is_blink: inputs.is_blink,
+        is_silhouette: inputs.is_silhouette,
+        shadow_clipped: histogram.shadow_clipped,
+        highlight_clipped: histogram.highlight_clipped,
+        mean_luminance: histogram.mean_luminance,
+        is_monochrome: monochrome.is_monochrome == 1,
+        is_group_portrait: inputs.is_group_portrait,
+        face_count: inputs.face_count,
+        face_ratio: inputs.face_ratio,
+        liqe: inputs.liqe,
+        aesthetic_iaa: inputs.aesthetic_iaa,
+        face_quality_iqa: inputs.face_quality_iqa,
+    };
+    let (score, category) = negs_cull::aggregate(metrics);
+    Ok(json!({
+        "score": score,
+        "category": category.name(),
+        "facet_commit": negs_cull::FACET_COMMIT,
+        "metrics": {
+            "tech_sharpness": sharpness.normalized,
+            "exposure_score": histogram.exposure_score,
+            "contrast_score": contrast.contrast_score,
+            "noise_sigma": noise.noise_sigma,
+            "histogram_spread": histogram.spread,
+            "mean_luminance": histogram.mean_luminance,
+            "mean_saturation": monochrome.mean_saturation,
+            "color_score": harmony.normalized,
+            "is_monochrome": monochrome.is_monochrome == 1,
+        },
+    }))
+}
+
 fn catalog(data: &Path) -> Result<Value> {
     let mut stocks = Vec::new();
     for entry in std::fs::read_dir(data.join("profiles"))? {
@@ -1150,6 +1254,12 @@ impl Session {
     fn handle(&mut self, request: Request, data: &Path) -> Result<Value> {
         match request.command {
             Command::Catalog => catalog(data),
+            Command::CullScore {
+                image,
+                width,
+                height,
+                inputs,
+            } => cull_score(&image, width, height, inputs),
             Command::Scopes {
                 preview_path,
                 width,
