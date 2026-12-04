@@ -37,9 +37,14 @@ address the oldest one on its branch, run `make ci`, push, stop. Never force-pus
    it touches no control file listed below.
 9. Append to `logs/progress.md` and `logs/daily/YYYY-MM-DD.md`.
 
-### (C) Empty queue
+### (C) Empty queue is improvement mode
 
-Short self-audit, at most one `agent-proposed` issue, exit.
+Never idle waiting for issues. Audit and ship one real improvement per cycle:
+UI consistency (see `docs/native-macos-ui.md`), mismatched SwiftUI controls,
+preview and export performance, stale docs, outdated Rust idioms and
+dependencies, tests that assert nothing. Implement it end-to-end, run
+`make ci`, open a PR against `origin`, then exit. File an issue only for what
+you cannot safely decide or finish.
 
 ## Limits specific to this repo
 

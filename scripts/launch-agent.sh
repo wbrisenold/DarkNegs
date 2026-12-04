@@ -91,7 +91,9 @@ while true; do
     if has_work; then
         echo "[launcher] work pending — next cycle now"
     else
-        echo "[launcher] queue empty — sleeping ${AGENT_IDLE_SLEEP}s"
-        sleep "$AGENT_IDLE_SLEEP"
+        # Empty queue means improvement mode, not sleep: the cycle prompt
+        # tells the agent to find and ship one real change.
+        echo "[launcher] queue empty — improvement cycle next"
+        sleep "${AGENT_IDLE_SLEEP:-30}"
     fi
 done
