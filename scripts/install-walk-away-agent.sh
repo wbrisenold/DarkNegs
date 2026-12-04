@@ -71,8 +71,22 @@ case "${1:-}" in
         echo "removed $LABEL"
         ;;
     --status)
-        launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null \
-            | grep -E "state|pid|last exit" || echo "not loaded"
+        info="$(launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null)" || {
+            echo "not loaded"
+            exit 0
+        }
+        printf '%s\n' "$info" | grep -E "state|pid|last exit code"
+        case "$info" in
+            *"last exit code = 126"*)
+                cat <<'REMEDY'
+blocked: macOS refuses this checkout to a launchd process (126, "Operation not
+permitted"). Grant the agent Full Disk Access, or move the checkout out of a
+protected folder:
+  System Settings > Privacy & Security > Full Disk Access > + > /bin/bash
+then: bash scripts/install-walk-away-agent.sh --install
+REMEDY
+                ;;
+        esac
         ;;
     "")
         plist

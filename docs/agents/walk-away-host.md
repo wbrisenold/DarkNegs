@@ -53,6 +53,24 @@ bash scripts/install-walk-away-agent.sh --uninstall
 It runs `scripts/launch-agent.sh` in `logs/walk-away-agent.log`. The prompt, timeouts and push rules
 stay those of `agent.config`, `AGENTS.md` and the walk-away skill.
 
+### When the agent exits 126
+
+A launchd agent on macOS is refused `~/Downloads`, `~/Desktop` or `~/Documents` unless the
+process that starts it has Full Disk Access. `--status` reports the 126 and the remedy:
+
+```sh
+bash scripts/install-walk-away-agent.sh --status
+```
+
+- Grant it: System Settings > Privacy & Security > Full Disk Access > + > `/bin/bash`, then
+  `--install` again. This is the owner's decision; the agent cannot grant it.
+- Or move the checkout out of a protected folder and update `scripts/ensure_canonical_checkout.py`
+  with the new path. That changes the canonical checkout for every tool here, so it is the
+  owner's decision too.
+- Until one of those happens, the fallback host is a terminal session:
+  `nohup bash scripts/launch-agent.sh >> logs/walk-away-agent.log 2>&1 &`. It survives closing
+  the terminal, not logging out.
+
 ## A terminal tab: not a host
 
 A loop in an Orca or tmux terminal ends with the tab, the app or the login session. It is fine for
