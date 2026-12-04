@@ -37,3 +37,11 @@
 **Ran:** `cclint --type context AGENTS.md`.
 **Next:** A user-visible papercut in the editor UI that needs one small Swift change.
 **Blocked:** none
+
+## 2026-12-04 03:20 — Push gate lints crates that are their own workspace
+
+**Changed:** `scripts/pre_push_gate.sh` runs clippy with `--manifest-path` (and `--offline`) for crates whose `Cargo.toml` declares `[workspace]`; root members still use `-p`.
+**Why:** `cargo clippy -p negs-marks` cannot see a crate that is its own workspace root, so the push gate never linted it (#75).
+**Ran:** dry run on `73a5bc5d^..73a5bc5d` now prints the `--manifest-path crates/negs-marks/Cargo.toml` command; the real command runs and reaches the crate's own errors instead of "package not found"; `ruff check .` passes.
+**Next:** The eight clippy errors this now surfaces in `crates/negs-marks`.
+**Blocked:** none

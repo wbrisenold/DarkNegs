@@ -59,10 +59,17 @@ if [[ -z "${changed_files//[$' \n']/}" ]]; then
 fi
 
 packages=()
+standalone=()
 while read -r path; do
     [[ "$path" =~ ^crates/([^/]+)/ ]] || continue
     crate="${BASH_REMATCH[1]}"
     [[ -f "crates/$crate/Cargo.toml" ]] || continue
+    # A crate with its own [workspace] is not a member of the root workspace:
+    # `cargo clippy -p <name>` cannot see it, only --manifest-path can.
+    if grep -qE '^\[workspace\]' "crates/$crate/Cargo.toml"; then
+        standalone+=("crates/$crate/Cargo.toml")
+        continue
+    fi
     name="$(sed -n 's/^name = "\(.*\)"/\1/p' "crates/$crate/Cargo.toml" | head -1)"
     [[ -n "$name" ]] || continue
     for existing in ${packages[@]+"${packages[@]}"}; do
@@ -89,14 +96,26 @@ else
     if rustup target list --installed 2>/dev/null | grep -qx x86_64-apple-darwin; then
         target_flags=(--target x86_64-apple-darwin)
     fi
-    echo "== Rust lint gate: ${packages[*]} =="
+    echo "== Rust lint gate: ${packages[*]:-}${standalone[*]:+ ${standalone[*]}} =="
     if [[ "${NEGS_GATE_DRY_RUN:-0}" == "1" ]]; then
-        echo "dry run: ${cargo_cmd[*]} clippy --locked --release ${target_flags[*]} -p ${packages[*]} --all-targets -- -D warnings"
+        if [[ ${#packages[@]} -gt 0 ]]; then
+            echo "dry run: ${cargo_cmd[*]} clippy --locked --release ${target_flags[*]} -p ${packages[*]} --all-targets -- -D warnings"
+        fi
+        for manifest in ${standalone[@]+"${standalone[@]}"}; do
+            echo "dry run: ${cargo_cmd[*]} clippy --offline --release ${target_flags[*]} --manifest-path $manifest --all-targets -- -D warnings"
+        done
         exit 0
     fi
-    "${cargo_cmd[@]}" clippy --locked --release "${target_flags[@]}" \
-        $(for p in "${packages[@]}"; do printf -- '-p %s ' "$p"; done) \
-        --all-targets -- -D warnings
+    if [[ ${#packages[@]} -gt 0 ]]; then
+        "${cargo_cmd[@]}" clippy --locked --release "${target_flags[@]}" \
+            $(for p in "${packages[@]}"; do printf -- '-p %s ' "$p"; done) \
+            --all-targets -- -D warnings
+    fi
+    for manifest in ${standalone[@]+"${standalone[@]}"}; do
+        echo "== Rust lint gate: $manifest (own workspace)"
+        "${cargo_cmd[@]}" clippy --offline --release "${target_flags[@]}" \
+            --manifest-path "$manifest" --all-targets -- -D warnings
+    done
 fi
 
 if grep -qE '^macos/' <<<"$changed_files"; then
