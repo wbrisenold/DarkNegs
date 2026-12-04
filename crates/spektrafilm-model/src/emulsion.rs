@@ -1,13 +1,13 @@
 // Emulsion density calculation and development.
 //
-// Core operations: spectral density computation, develop (simple and full with couplers+grain).
+// Spectral density, develop (simple, and full with couplers plus grain).
 
 use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::to_f32;
 
 use crate::density_curves::{interpolate_exposure_to_density, normalize_density_curves};
 
-/// Compute spectral density from CMY density and channel density spectra.
+/// Spectral density from CMY density and channel density spectra.
 ///
 /// Port of Python `compute_density_spectral`:
 ///   density_spectral = einsum('ijk, lk->ijl', density_cmy, channel_density)
@@ -17,7 +17,7 @@ use crate::density_curves::{interpolate_exposure_to_density, normalize_density_c
 /// `density_cmy`: image of CMY densities [H][W][3].
 /// `base_density`: optional [81] base film density.
 ///
-/// Returns: spectral density image [H*W][81] (flattened for efficiency).
+/// Returns spectral density image [H*W][81], flattened.
 pub fn compute_density_spectral(
     channel_density: &[[f32; 3]],
     density_cmy: &ImageBuf,
@@ -47,7 +47,7 @@ pub fn compute_density_spectral(
     result
 }
 
-/// Simple development: log_raw → density_cmy via curve interpolation.
+/// Simple development: log_raw to density_cmy by curve interpolation.
 pub fn develop_simple(
     log_raw: &ImageBuf,
     log_exposure: &[f32],
@@ -58,7 +58,7 @@ pub fn develop_simple(
     interpolate_exposure_to_density(log_raw, &norm_curves, log_exposure, gamma_factor)
 }
 
-/// f64 variant of develop_simple — preserves full precision through curve interpolation.
+/// f64 variant of develop_simple: full precision through curve interpolation.
 /// Python parity: `develop_simple(log_raw, log_exposure, normalized_density_curves, gamma_factor)`.
 pub fn develop_simple_f64(
     log_raw: &ImageBuf,

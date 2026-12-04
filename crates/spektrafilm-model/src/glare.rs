@@ -1,5 +1,5 @@
 // Viewing glare simulation.
-// Adds a small fraction of randomized blurred illuminant to simulate surface reflections.
+// Adds a small fraction of randomized blurred illuminant: surface reflections.
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -8,14 +8,14 @@ use spektrafilm_math::gaussian;
 use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::{Scalar, from_f32, from_f64};
 
-/// Generate the per-pixel glare_amount field (lognormal sampled, then blurred, then /100).
+/// Per-pixel glare_amount field: lognormal sample, blur, divide by 100.
 ///
-/// Port of Python `compute_random_glare_amount` (model/glare.py:19). The lognormal
-/// parameters are inverted from linear-space mean and std:
+/// Port of Python `compute_random_glare_amount` (model/glare.py:19). Lognormal
+/// parameters invert from linear-space mean and std:
 ///   σ = sqrt( ln(1 + (s²/m²)) )
 ///   μ = ln(m) - σ²/2
 ///
-/// Spatial blur uses our 2D gaussian filter; the result is divided by 100 (CC-style fraction).
+/// 2D gaussian blur, then divide by 100 (CC-style fraction).
 pub fn compute_random_glare_amount(
     width: u32,
     height: u32,
@@ -41,8 +41,8 @@ pub fn compute_random_glare_amount(
         .collect();
 
     if blur > 0.0 {
-        // Glare is a scalar field: use the same separable filter directly
-        // instead of allocating and blurring three identical RGB channels.
+        // Glare is a scalar field: run the separable filter directly instead of
+        // allocating and blurring three identical RGB channels.
         glare = gaussian::gaussian_blur_channel(&glare, width, height, blur);
     }
 
@@ -115,7 +115,7 @@ pub fn compute_random_glare_amount_tiled(
     glare
 }
 
-/// Add glare in any 3-channel image space — XYZ or RGB.
+/// Add glare in any 3-channel image space: XYZ or RGB.
 ///
 /// `space_per_pixel_offset` is the per-color constant offset vector. For XYZ-space glare
 /// this is `illuminant_xyz`. For RGB-space glare it's `M * illuminant_xyz` where M is the
@@ -140,9 +140,8 @@ pub fn add_glare_with_amount(
 
 /// Add viewing glare to an XYZ image.
 ///
-/// Port of Python `add_glare`. Generates a random glare pattern
-/// using lognormal distribution, blurs it, and adds it as
-/// a fraction of the illuminant.
+/// Port of Python `add_glare`: lognormal glare pattern, blurred, added as a
+/// fraction of the illuminant.
 pub fn add_glare(
     xyz: &ImageBuf,
     illuminant_xyz: [f32; 3],
@@ -158,7 +157,7 @@ pub fn add_glare(
     let amount = percent;
     let sigma = roughness * amount;
 
-    // Generate random glare amount per pixel
+    // Random glare amount per pixel.
     let mu = (amount as f64).ln() - 0.5 * (sigma as f64 / amount as f64).powi(2).ln_1p();
     let s = ((sigma as f64 / amount as f64).powi(2).ln_1p()).sqrt();
     let dist = LogNormal::new(mu, s).unwrap_or_else(|_| LogNormal::new(0.0, 1.0).unwrap());
@@ -168,7 +167,7 @@ pub fn add_glare(
         .map(|_| from_f64(dist.sample(&mut rng)))
         .collect();
 
-    // Blur the glare map
+    // Blur the glare map.
     if blur > 0.0 {
         let mut glare_img = ImageBuf::from_data(
             xyz.width,

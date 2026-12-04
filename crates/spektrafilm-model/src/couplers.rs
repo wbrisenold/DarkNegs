@@ -1,7 +1,7 @@
 // DIR (Development Inhibitor Release) coupler model.
-// Handles same-layer and inter-layer inhibition with spatial diffusion, and
-// the Langmuir saturation of upstream experimental (`model/couplers.py` at
-// 28bf883): donor-side for negatives, receiver-side for positives.
+// Same-layer and inter-layer inhibition with spatial diffusion, plus the
+// Langmuir saturation of upstream experimental `model/couplers.py` at 28bf883:
+// donor-side for negatives, receiver-side for positives.
 
 use rayon::prelude::*;
 use spektrafilm_gpu::ComputeBackend;
@@ -9,7 +9,7 @@ use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::interp::np_interp;
 use spektrafilm_math::precision::{Scalar, from_f64};
 
-/// DIR couplers matrix [3][3]. Row = donor layer, Column = receiver layer.
+/// DIR couplers matrix [3][3]: row donor layer, column receiver layer.
 pub fn compute_dir_couplers_matrix(
     gamma_samelayer: [f64; 3],
     gamma_r_to_gb: [f64; 2],
@@ -36,8 +36,7 @@ pub fn compute_dir_couplers_matrix(
 /// operating point is unchanged; the law rolls off away from it. A channel
 /// with an infinite `K` stays linear (`S(x) = x`).
 ///
-/// Python: `langmuir_donor` (`K`, `D_ref`) and `receiver_langmuir`
-/// (`Kr`, `c_ref`).
+/// Python: `langmuir_donor` (`K`, `D_ref`), `receiver_langmuir` (`Kr`, `c_ref`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Langmuir {
     pub k: [f64; 3],
@@ -53,7 +52,7 @@ impl Langmuir {
         }
     }
 
-    /// Per-channel `(K, x_ref, saturating)` at pixel precision.
+    /// Per-channel `(K, x_ref, saturating)`, pixel precision.
     fn scalars(&self) -> [(Scalar, Scalar, bool); 3] {
         std::array::from_fn(|c| {
             (
@@ -74,7 +73,7 @@ fn saturate(x: Scalar, (k, x_ref, saturating): (Scalar, Scalar, bool)) -> Scalar
     }
 }
 
-/// Python `langmuir_donor_params`: `d_max` per channel of the normalized
+/// Python `langmuir_donor_params`: per-channel `d_max` of the normalized
 /// curves, `D_ref = d_max / 2`, `K = langmuir_donor_k_rgb * d_max`.
 pub fn langmuir_donor_params(
     density_curves: &[[f64; 3]],
@@ -87,10 +86,10 @@ pub fn langmuir_donor_params(
     }
 }
 
-/// Python `receiver_langmuir_params`: the operating-point inhibitor arriving
-/// at each receiver, `c_ref[m] = Σ_k D_ref[k] · M_unit[k][m]`, and the knee
-/// `Kr = langmuir_receiver_k_rgb · 2 c_ref`. `matrix_unit` is the couplers
-/// matrix before the `amount` scaling, so the knee doesn't move with it.
+/// Python `receiver_langmuir_params`: operating-point inhibitor arriving at
+/// each receiver, `c_ref[m] = Σ_k D_ref[k] · M_unit[k][m]`, knee
+/// `Kr = langmuir_receiver_k_rgb · 2 c_ref`. `matrix_unit` is the matrix before
+/// `amount` scaling, so the knee doesn't move with it.
 pub fn receiver_langmuir_params(
     langmuir_d_ref: [f64; 3],
     matrix_unit: &[[f64; 3]; 3],
@@ -107,18 +106,17 @@ pub fn receiver_langmuir_params(
     }
 }
 
-/// Everything the DIR correction derives from the curves and the params
-/// before touching pixels: the scaled matrix, the Langmuir terms, `d_max` and
-/// the inverted curves. Shared by the CPU develop and the GPU set-up, so both
-/// apply the same saturation. Port of the first half of Python
-/// `apply_density_correction_dir_couplers`.
+/// What the DIR correction derives from curves and params before touching
+/// pixels: scaled matrix, Langmuir terms, `d_max`, inverted curves. Shared by
+/// CPU develop and GPU set-up, so both apply the same saturation. Port of the
+/// first half of Python `apply_density_correction_dir_couplers`.
 #[derive(Debug, Clone)]
 pub struct DirCouplersModel {
     /// `couplers_matrix * amount`.
     pub matrix: [[f64; 3]; 3],
-    /// Donor saturation (negatives); `None` is the linear donor.
+    /// Donor saturation (negatives); `None` is linear donor.
     pub donor: Option<Langmuir>,
-    /// Receiver saturation after the diffusion (positives).
+    /// Receiver saturation after diffusion (positives).
     pub receiver: Option<Langmuir>,
     pub density_max: [f64; 3],
     /// Density curves before DIR couplers, on the `log_exposure` axis.
@@ -127,7 +125,7 @@ pub struct DirCouplersModel {
 }
 
 impl DirCouplersModel {
-    /// `density_curves` are the normalized (base-subtracted) curves.
+    /// `density_curves` are normalized (base-subtracted) curves.
     pub fn new(
         density_curves: &[[f64; 3]],
         log_exposure: &[f64],
@@ -139,8 +137,8 @@ impl DirCouplersModel {
     ) -> Self {
         let donor_params = langmuir_donor_params(density_curves, langmuir_donor_k_rgb);
         let (donor, receiver) = if positive {
-            // Reversal interimage: linear first-dev silver donor, saturation
-            // on the receiver.
+            // Reversal interimage: linear first-dev silver donor, saturation on
+            // receiver.
             let receiver =
                 receiver_langmuir_params(donor_params.x_ref, matrix_unit, langmuir_receiver_k_rgb);
             (None, Some(receiver))
@@ -170,8 +168,8 @@ impl DirCouplersModel {
 /// Apply exposure correction from DIR couplers.
 ///
 /// density_cmy contributes inhibitor to other layers through the couplers
-/// matrix, after the donor saturation. The inhibitor diffuses spatially
-/// (Gaussian + exponential tail), then the receiver saturation applies.
+/// matrix after donor saturation. Inhibitor diffuses spatially (Gaussian plus
+/// exponential tail), then receiver saturation applies.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_exposure_correction(
     log_raw: ImageBuf,
@@ -206,7 +204,7 @@ pub fn compute_exposure_correction(
 
     // log_raw_correction = einsum('ijk, km->ijm', donor, couplers_matrix)
     let cm: [[Scalar; 3]; 3] = couplers_matrix.map(|row| row.map(from_f64));
-    // Each pixel's three source lanes must be captured before overwriting.
+    // Capture each pixel's three source lanes before overwriting.
     let mut correction = density_silver;
     correction.data.par_chunks_exact_mut(3).for_each(|out| {
         let px = [out[0], out[1], out[2]];
@@ -218,9 +216,8 @@ pub fn compute_exposure_correction(
     if diffusion_size_pixel > 0.0 {
         // Python: `(1 - w) * fast_gaussian_filter(corr, σ_size)
         //         + w * fast_exponential_filter(corr, σ_tail)`.
-        // The tail kernel is EXPONENTIAL (3-Gaussian mixture), not
-        // another Gaussian — using two Gaussians here was a structural
-        // diff vs Python.
+        // Tail kernel is EXPONENTIAL (3-Gaussian mixture), not another
+        // Gaussian: two Gaussians here was a structural diff vs Python.
         use spektrafilm_math::gaussian::{exponential_filter_channel, gaussian_blur_channel};
         let w_img = correction.width;
         let h_img = correction.height;
@@ -238,8 +235,8 @@ pub fn compute_exposure_correction(
         }
     }
 
-    // Receiver-side saturation of the inhibitor that arrives, i.e. after the
-    // spatial diffusion. Positives only.
+    // Receiver-side saturation of the inhibitor that arrives, after spatial
+    // diffusion. Positives only.
     if let Some(receiver) = receiver {
         let lm = receiver.scalars();
         correction.par_pixels_mut().for_each(|px| {
@@ -262,8 +259,8 @@ pub fn compute_exposure_correction(
 
 /// Full DIR coupler density correction pipeline.
 ///
-/// Port of Python `apply_density_correction_dir_couplers`. `log_exposure`
-/// and `density_curves` (normalized) are the f64 profile tables.
+/// Port of Python `apply_density_correction_dir_couplers`. `log_exposure` and
+/// `density_curves` (normalized) are the f64 profile tables.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_density_correction(
     density_cmy: ImageBuf,
@@ -301,9 +298,9 @@ pub fn apply_density_correction(
     )
 }
 
-/// Compute density curves before DIR coupler effects.
+/// Density curves before DIR coupler effects.
 ///
-/// Port of Python `compute_density_curves_before_dir_couplers`, in f64 like
+/// Port of Python `compute_density_curves_before_dir_couplers`, f64 like
 /// upstream: shift each curve's exposure axis by the inhibitor its own
 /// (saturated) density releases, then resample on the original axis.
 pub fn compute_curves_before_dir(
