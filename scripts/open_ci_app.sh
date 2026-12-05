@@ -22,7 +22,12 @@ ci_repo="${NEGS_CI_REPO:-wbrisenold/DarkNegs}"
 ci_workflow="${NEGS_CI_WORKFLOW:-source-of-truth-macos.yml}"
 ci_branch="${NEGS_CI_BRANCH:-main}"
 dest="${NEGS_CI_DIR:-$repo_root/dist/ci}"
-revision="${1:-$(git rev-parse HEAD)}"
+# Artifact names and `headSha` carry the full 40-character revision, so a
+# short sha has to be resolved before it is matched.
+if ! revision="$(git rev-parse --verify "${1:-HEAD}^{commit}" 2>/dev/null)"; then
+    echo "open_ci_app: ${1:-HEAD} is not a commit in this checkout." >&2
+    exit 1
+fi
 
 if ! command -v gh >/dev/null 2>&1; then
     echo "open_ci_app: gh is required (GitHub CLI, authenticated)." >&2
