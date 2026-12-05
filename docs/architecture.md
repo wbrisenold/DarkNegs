@@ -3,9 +3,9 @@
 ## Stack
 
 - Rust workspace in `crates/`: `spektrafilm-core` (pipeline, film, print),
-  `spektrafilm-io` (RAW decode, metadata, gain maps), `negs-relight`,
-  `negs-cull`, `negs-library`, `negs-scopes`, plus CLI, GPU, native bridge and
-  wasm front-ends.
+  `spektrafilm-io` (RAW decode, metadata, gain maps), `negs-cull`,
+  `negs-library`, `negs-scopes`, plus CLI, GPU, native bridge and wasm
+  front-ends.
 - SwiftUI app in `macos/`, packaged by `scripts/package_macos_app.sh`.
 - `spektrafilm-native` is the JSON-lines bridge the app drives; it owns no
   presentation.
@@ -18,8 +18,6 @@
   work to 38% of source dimensions. Full-resolution export never goes through it.
 - **Culling**: `negs-cull` is the ported Facet scorer; the app only supplies
   measurements. Missing model inputs stay absent rather than faked.
-- **Relight**: `negs-relight` mirrors RapidRAW's shader, pinned in
-  `docs/agents/rapidraw-relight.md`.
 
 ## Data flow
 
@@ -29,7 +27,10 @@ display. Export re-runs the same model at full resolution in tiles
 
 ## Security and data
 
-Everything is local. No network calls at runtime. User photos and licensed LUTs
+Photographs never leave the machine: every edit, mask, cull score and export runs
+locally, with no account, telemetry or hosted service. The only network use is
+fetching public model weights on first use (LaMa repair, depth masks, the CLIP
+aesthetic scorer) and the optional update check. User photos and licensed LUTs
 never enter Git.
 
 ## Constraints

@@ -12,8 +12,7 @@ neither is available. The reply names the source it used (`aesthetic_source`,
 `score_basis`).
 
 Display-only post controls leave the params with
-`std::mem::take(&mut params.post)`. There is no HNCS hand-off any more, and
-renders no longer take a `relight_map`.
+`std::mem::take(&mut params.post)`. There is no HNCS hand-off any more.
 
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.

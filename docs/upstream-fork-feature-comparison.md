@@ -42,9 +42,9 @@ UI: Inspector **Masks** tab with near/middle/far depth choices. A completed infe
 
 ### Masked object removal
 
-Repair a masked area with local LaMa or GPT Image. LaMa's pinned Core ML package downloads on first use (the model weights are about 216 MB). GPT Image sends the selected image area to OpenAI and requires a user API key; API usage is billed separately.
+Repair a masked area with the local LaMa model. Its pinned Core ML package downloads on first use (the model weights are about 216 MB); the photograph itself is never uploaded.
 
-UI: Repair provider controls depend on an active mask. Vision failed on the sample used for this capture, so those controls and an object-removal result could not be shown; the linked image documents the mask entry point, not a successful repair. Sources: `macos/Sources/NegsApp/LaMaInpainting.swift`, `OpenAIImageInpainting.swift`, `Settings.swift`, `Inspector.swift`.
+UI: Repair controls depend on an active mask. Vision failed on the sample used for this capture, so those controls and an object-removal result could not be shown; the linked image documents the mask entry point, not a successful repair. Sources: `macos/Sources/NegsApp/LaMaInpainting.swift`, `Inspector.swift`.
 
 ![Live Masks panel used as the mask entry point needed before the conditional repair controls become available; the same capture as the editable-mask section](readme/editable-masks.webp)
 

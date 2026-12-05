@@ -8,7 +8,7 @@ export and flat field. The CLI and the native sidecar both drive it; it does no
 file I/O beyond reading the data files it ships.
 
 - **Depends on** `spektrafilm-math`, `spektrafilm-gpu`, `spektrafilm-model`,
-  `spektrafilm-io`, `negs-relight`.
+  `spektrafilm-io`.
 - **Not here:** device APIs (`spektrafilm-gpu`) and file decoding
   (`spektrafilm-io`).
 - **Calibration is strict:** `FilmConverter::new` rejects a

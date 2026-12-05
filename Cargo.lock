@@ -2103,13 +2103,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "negs-relight"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "negs-scopes"
 version = "0.21.0"
 
@@ -3026,7 +3019,6 @@ dependencies = [
  "cblas",
  "image",
  "libm",
- "negs-relight",
  "rayon",
  "rustfft",
  "serde",
@@ -3119,7 +3111,6 @@ dependencies = [
  "candle-transformers",
  "image",
  "negs-cull",
- "negs-relight",
  "negs-scopes",
  "serde",
  "serde_json",

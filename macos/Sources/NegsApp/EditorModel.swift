@@ -375,11 +375,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     var backgroundMaskBrushActive = false
     var backgroundMaskBrushSubtract = false
     var backgroundMaskBrushSize = 42.0
-    var backgroundMaskRemovalProvider = BackgroundMaskRemovalProvider(
-        rawValue: UserDefaults.standard.string(forKey: "backgroundMaskRemovalProvider") ?? ""
-    ) ?? .openAI {
-        didSet { UserDefaults.standard.set(backgroundMaskRemovalProvider.rawValue, forKey: "backgroundMaskRemovalProvider") }
-    }
 
     /// Showing the selection preview is independent of enabling/editing the mask.
     var backgroundMaskOverlayVisible = UserDefaults.standard.object(forKey: "backgroundMaskOverlayVisible") as? Bool ?? true {
@@ -6542,9 +6537,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 if generation == self.sourceGeneration {
                     self.backgroundMaskGenerating = false
                     self.backgroundMaskTask = nil
-                    if self.backgroundMaskStatus == "Running LaMa on this Mac…"
-                        || self.backgroundMaskStatus == "Removing selected area with GPT Image…"
-                    {
+                    if self.backgroundMaskStatus == "Running LaMa on this Mac…" {
                         self.backgroundMaskStatus = ""
                     }
                 }
@@ -6577,20 +6570,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 else {
                     throw LaMaInpainting.Failure.invalidImage
                 }
-                let patch: (image: CGImage, x: Double, y: Double, width: Double, height: Double)
-                switch backgroundMaskRemovalProvider {
-                case .localLaMa:
-                    backgroundMaskStatus = "Running LaMa on this Mac…"
-                    let result = try await LaMaInpainting.inpaint(image: fullImage, mask: fullMask)
-                    patch = (result.image, result.x, result.y, result.width, result.height)
-                case .openAI:
-                    guard let apiKey = try OpenAIImageInpainting.apiKey() else {
-                        throw OpenAIImageInpainting.Failure.missingAPIKey
-                    }
-                    backgroundMaskStatus = "Removing selected area with GPT Image…"
-                    let result = try await OpenAIImageInpainting.inpaint(image: fullImage, mask: fullMask, apiKey: apiKey)
-                    patch = (result.image, result.x, result.y, result.width, result.height)
-                }
+                backgroundMaskStatus = "Running LaMa on this Mac…"
+                let result = try await LaMaInpainting.inpaint(image: fullImage, mask: fullMask)
+                let patch: (image: CGImage, x: Double, y: Double, width: Double, height: Double) =
+                    (result.image, result.x, result.y, result.width, result.height)
                 guard generation == sourceGeneration, request == backgroundMaskRequest,
                       index < backgroundMaskLayers.count else { return }
                 layer["inpaint_patch_png_base64"] = try .string(LaMaInpainting.pngBase64(patch.image))
@@ -6600,9 +6583,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 layers[index] = .object(layer)
                 var next = state
                 next.params["post.background_masks"] = .array(layers)
-                let providerName = backgroundMaskRemovalProvider.title
-                apply(next, action: "Remove Object with \(providerName)")
-                backgroundMaskStatus = "Object removed · \(providerName)"
+                apply(next, action: "Remove Object with LaMa")
+                backgroundMaskStatus = "Object removed · LaMa"
             } catch {
                 if generation == sourceGeneration, request == backgroundMaskRequest {
                     backgroundMaskStatus = ""

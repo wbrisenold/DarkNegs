@@ -24,8 +24,7 @@ The default spectral-upsampling table is by [Johannes Hanatos](https://github.co
 A few more projects this fork leans on:
 
 - **[FlashRaw](https://github.com/ybouane/flashraw)** by [ybouane](https://github.com/ybouane) ([project site](https://flashraw.ybouane.com)): the Rust RAW decoder this fork offers as a per-photograph RAW developer, alongside Apple RAW and rawler.
-- **[RapidRAW](https://github.com/CyberTimon/RapidRAW)** by [CyberTimon](https://github.com/CyberTimon): the behavioural reference and tracked upstream for Relight. No RapidRAW code is copied or compiled here; the [pin, mapping and update procedure](docs/agents/rapidraw-relight.md) record what the port follows. [Support RapidRAW on Ko-fi](https://ko-fi.com/cybertimon).
-- **[depth-anything.cpp](https://github.com/localai-org/depth-anything.cpp)**: the `da3-cli` depth runtime bundled in the Mac app, which measures depth for the depth masks and for Relight's surface estimate.
+- **[depth-anything.cpp](https://github.com/localai-org/depth-anything.cpp)**: the `da3-cli` depth runtime bundled in the Mac app, which measures depth for the depth masks.
 
 Where a project takes donations, I've linked it. The rest (FlashRaw, rawler, spektrafilm, LibRaw, depth-anything.cpp, darktable) don't ask for money — what they want is bug reports, patches and stars.
 
@@ -53,7 +52,6 @@ DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and th
 - Horizon-aware Auto straighten: Vision's horizon detector first, with the line-vote fallback for architecture and interiors.
 - Subject-masked Skin Shaper, project Library, AI culling suggestions, editable and depth masks, ME deSatch, custom scopes, and the extra output looks described below.
 - Export hardening: files are written through a temporary file and renamed into place, so a failed or cancelled export cannot truncate an existing photograph; 16-bit TIFF strips are Deflated automatically once an export passes 512 MiB.
-- Relight: point, spot and directional lights shaded from the photograph's estimated surface, with Ambient, Softness, Shine, optional cast shadows and draggable handles on the canvas.
 
 ### Custom scopes and analysis
 
@@ -111,7 +109,7 @@ Build a mask from the photograph's estimated depth and set the near-to-far range
 
 ### Masked object removal
 
-Repair a selected area with the optional local LaMa model or with GPT Image. LaMa fetches its model the first time you use it. GPT Image uploads the selected area to OpenAI, needs an API key and bills separately. Repair controls only appear once a mask exists, and Vision found no mask in the sample photo here, so the screenshot shows the entry point with no repair result.
+Repair a selected area with the optional local LaMa model, on this Mac. LaMa fetches its model the first time you use it; the photograph never leaves the machine. Repair controls only appear once a mask exists, and Vision found no mask in the sample photo here, so the screenshot shows the entry point with no repair result.
 
 ![Live Masks panel used as the mask entry point required for repair; no repair is shown, and this is the same capture as Editable masks](docs/readme/editable-masks.webp)
 

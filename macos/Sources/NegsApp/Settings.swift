@@ -126,9 +126,6 @@ struct SettingsView: View {
     @State private var emptyingThumbnails = false
     @State private var lightroomBytes: [LightroomKind: Int] = [:]
     @State private var deletingSent = false
-    @State private var openAIAPIKey = ""
-    @State private var openAIKeySaved = OpenAIImageInpainting.hasAPIKey
-    @State private var openAIKeyMessage = ""
     @State private var showingLayout = false
 
     var body: some View {
@@ -351,42 +348,6 @@ struct SettingsView: View {
             )
         }
         .task { thumbnailBytes = await model.thumbnailCacheSize() }
-        InkSection(title: "GPT Image erase") {
-            SecureField("OpenAI API key", text: $openAIAPIKey)
-                .textFieldStyle(.roundedBorder)
-                .textContentType(.password)
-                .privacySensitive()
-            ButtonRow {
-                FigureText(figure: openAIKeySaved ? "Saved in Keychain" : "No key saved",
-                           trail: openAIKeyMessage)
-            } button: {
-                HStack(spacing: 8) {
-                    Button("Save Key") {
-                        do {
-                            try OpenAIImageInpainting.saveAPIKey(openAIAPIKey)
-                            openAIAPIKey = ""
-                            openAIKeySaved = true
-                            openAIKeyMessage = ""
-                        } catch { openAIKeyMessage = error.localizedDescription }
-                    }
-                    .buttonStyle(OutlinedButtonStyle())
-                    .inkDisabled(openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Remove") {
-                        do {
-                            try OpenAIImageInpainting.deleteAPIKey()
-                            openAIAPIKey = ""
-                            openAIKeySaved = false
-                            openAIKeyMessage = ""
-                        } catch { openAIKeyMessage = error.localizedDescription }
-                    }
-                    .buttonStyle(OutlinedButtonStyle())
-                    .inkDisabled(!openAIKeySaved)
-                }
-            }
-            HintText(
-                "The key stays in macOS Keychain. GPT Image sends a cropped image and mask to OpenAI only when selected and run. API billing is separate from ChatGPT."
-            )
-        }
         InkSection(title: "App data") {
             ButtonRow {
                 EmptyView()

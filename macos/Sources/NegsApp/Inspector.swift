@@ -1817,20 +1817,6 @@ struct AdjustmentInspector: View {
                     HintText("Use AI Select or paint a new mask directly on the photo.")
                 }
                 if model.backgroundMaskLabels.indices.contains(model.selectedBackgroundMaskIndex) {
-                    Picker("Erase with", selection: Binding(
-                        get: { model.backgroundMaskRemovalProvider },
-                        set: { model.backgroundMaskRemovalProvider = $0 }
-                    )) {
-                        ForEach(BackgroundMaskRemovalProvider.allCases) { provider in
-                            Text(provider.title).tag(provider)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .padding(.horizontal, Theme.Size.gutter)
-                    .help("Choose GPT Image online or local LaMa for removal")
-                    if model.backgroundMaskRemovalProvider == .openAI {
-                        HintText("GPT Image uploads the selected area to OpenAI. API usage is billed separately.")
-                    }
                     Button {
                         model.removeSelectedBackgroundObject()
                     } label: {
@@ -1841,9 +1827,7 @@ struct AdjustmentInspector: View {
                     .controlSize(.regular)
                     .disabled(model.backgroundMaskGenerating || model.rendering || model.saving)
                     .padding(.horizontal, Theme.Size.gutter)
-                    .help(model.backgroundMaskRemovalProvider == .openAI
-                        ? "Remove the selected area with GPT Image through OpenAI"
-                        : "Inpaint the selected area on this Mac with LaMa")
+                    .help("Inpaint the selected area on this Mac with LaMa")
                 }
             }
     }

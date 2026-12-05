@@ -32,5 +32,4 @@ web-app.webp	-	-	f6f89ce7	Upstream browser capture, not built from this fork.
 # with `git log -1 --format=%h -- docs/readme/<image>`.
 # settings-defaults.webp	-	New photographs|Film format|Spectral upsampling|RAW decoder|Match to camera brightness	-	Settings › Defaults, the one place a new photograph's film, paper, format, spectral method, RAW decoder and brightness match are set. Shows the controls; does not prove they reached the open photograph.
 # auto-straighten-crop.webp	web/sample/DSC_6426.dng	Auto straighten	-	Auto straighten's crop proposal from the Vision horizon path; shows the proposed rotation before it is applied.
-# relight.webp	web/sample/DSC_2498.dng	Relight|Add light	-	Relight's panel with one light on the photograph's estimated surface; shows the controls and the canvas handles, not a claim about how strong the light reads on this sample.
 windows-app.webp	-	-	d1e8cf6b	Upstream Windows app capture, not built from this fork.

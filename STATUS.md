@@ -9,10 +9,9 @@ rewritten from those entries.
 | Interactive macOS preview | ✅ shipped, performance-gated |
 | Full-resolution tiled export | ✅ shipped |
 | Facet 1:1 culling | 🚧 in progress |
-| Relight (RapidRAW port) | 🚧 depth mapping fixed, parity open |
 | Fotufilm export parity | ⛔ not started |
 | Unattended agent loop | ⛔ removed; the app audit and its tickets replaced it |
 
 ## Current focus
 
-Relight parity, then export parity.
+Export parity.

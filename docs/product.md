@@ -40,7 +40,6 @@ Open source. No account, no telemetry.
 ## Open decisions
 
 - How far to take the Facet 1:1 surface (see `crates/negs-cull/UPSTREAM.md`).
-- Whether Relight's gain moves after the film render to match RapidRAW's look.
 - Fotufilm export parity scope.
 
 ## Out of scope
