@@ -34,10 +34,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # Only the crate downloads are worth caching. Caching target/macos-app was
-      # measured here: a warm run took 39m41s against 34m43s cold, because the
-      # clippy gate rebuilds every workspace crate first, so the restored tree is
-      # stale before the packaging build reaches it.
+      # Only the crate downloads are worth caching. Four runs of this job spread
+      # 34m43s-48m00s on the shared Intel runners, so a warm target/macos-app
+      # cache (39m41s) showed no measurable gain while costing minutes of
+      # transfer, and the clippy gate rebuilds every workspace crate before the
+      # packaging build could reuse the restored artifacts.
       - name: Restore Cargo registry
         uses: actions/cache@v4
         with:
