@@ -34,10 +34,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # The Intel runner rebuilds every dependency from scratch otherwise: about
-      # 25 minutes for the crate graph, SwiftPM, and the depth runtime. Both
-      # caches are keyed on the lockfiles, so they only miss when dependencies
-      # actually move.
+      # Only the crate downloads are worth caching. Caching target/macos-app was
+      # measured here: a warm run took 39m41s against 34m43s cold, because the
+      # clippy gate rebuilds every workspace crate first, so the restored tree is
+      # stale before the packaging build reaches it.
       - name: Restore Cargo registry
         uses: actions/cache@v4
         with:
@@ -46,16 +46,6 @@ jobs:
             ~/.cargo/git
           key: macos-intel-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: macos-intel-cargo-
-      - name: Restore build trees
-        uses: actions/cache@v4
-        with:
-          # target/macos-app holds the release Cargo tree, the SwiftPM scratch
-          # path, and the depth-anything.cpp CMake build directory.
-          path: target/macos-app
-          key: macos-intel-build-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}-${{ github.run_id }}
-          restore-keys: |
-            macos-intel-build-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}-
-            macos-intel-build-
       - name: Validate fork README screenshots
         run: python scripts/check_readme_screenshots.py
       - name: Lint and format-check Python
