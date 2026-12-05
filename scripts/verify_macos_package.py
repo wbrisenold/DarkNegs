@@ -160,9 +160,21 @@ def main():
         ("LibRaw-LICENSE.CDDL.txt", "vendor/libraw/LICENSE.CDDL"),
         ("LibRaw-COPYRIGHT.txt", "vendor/libraw/COPYRIGHT"),
     ]:
-        bundled = app / "Contents/Resources" / name
+        # The packager files third-party licences under Resources/ThirdPartyLicenses;
+        # older bundles (and upstream's) keep them directly in Resources.
+        bundled = next(
+            (
+                path
+                for path in (
+                    app / "Contents/Resources/ThirdPartyLicenses" / name,
+                    app / "Contents/Resources" / name,
+                )
+                if path.is_file()
+            ),
+            None,
+        )
         require(
-            bundled.is_file() and sha(bundled) == sha(ROOT / source),
+            bundled is not None and sha(bundled) == sha(ROOT / source),
             f"missing or stale licence: {name}",
         )
     require(
