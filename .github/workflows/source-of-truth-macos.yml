@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: source-of-truth-macos-${{ github.ref }}
-  cancel-in-progress: false
+  # A new push supersedes the older build; the CI app loop only ever opens the
+  # newest revision, so a queued superseded run is 30+ wasted minutes.
+  cancel-in-progress: true
 
 jobs:
   intel-package:
@@ -21,7 +23,6 @@ jobs:
     env:
       MACOS_ARCHS: x86_64
       BUILD_TARGET_DIR: target/macos-app
-      CLEAN_BUILD_CACHE: "1"
       CARGO_TARGET_DIR: target/macos-app
       CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: arch -x86_64
     steps:
@@ -33,6 +34,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # The Intel runner rebuilds every dependency from scratch otherwise: about
+      # 25 minutes for the crate graph, SwiftPM, and the depth runtime. Both
+      # caches are keyed on the lockfiles, so they only miss when dependencies
+      # actually move.
+      - name: Restore Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: macos-intel-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-intel-cargo-
+      - name: Restore build trees
+        uses: actions/cache@v4
+        with:
+          # target/macos-app holds the release Cargo tree, the SwiftPM scratch
+          # path, and the depth-anything.cpp CMake build directory.
+          path: target/macos-app
+          key: macos-intel-build-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}-${{ github.run_id }}
+          restore-keys: |
+            macos-intel-build-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}-
+            macos-intel-build-
       - name: Validate fork README screenshots
         run: python scripts/check_readme_screenshots.py
       - name: Lint and format-check Python
@@ -64,4 +87,7 @@ jobs:
             dist/negs-macos/BUILD-INFO.txt
             dist/negs-macos/package-report.json
           if-no-files-found: error
+          # The payload is an app bundle and a UDZO image, already compressed,
+          # so higher levels only spend CPU.
+          compression-level: 1
           retention-days: 90
