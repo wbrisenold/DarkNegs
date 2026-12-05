@@ -69,13 +69,11 @@ either way; see
 [the lens corrections plan](lens-corrections-plan.md). Apple's highlight colour recovery remains enabled:
 it reconstructs clipped sensor channels and prevented a pink saturated sky in
 the D750 comparison. It is part of the RAW development, not a tone boost.
-Product policy: keep highlight reconstruction enabled where supported, with no
-user-facing option. The rawler and LibRaw paths reconstruct clipped camera
-channels from the unclipped channels' local ratios before the colour matrix
-(`reconstruct_clipped_channels` in `crates/spektrafilm-io/src/lib.rs`), and keep
-the near-white neutral blend only for pixels with no recoverable ratio. The
-algorithms differ — Apple's implementation is opaque — so this is shared intent,
-not pixel parity.
+Product policy: Apple's own highlight recovery stays enabled where supported,
+with no user-facing option. The rawler and LibRaw paths do no reconstruction:
+clipped channels keep whatever the decoder produced, and a pixel that reaches
+the white level is blended toward the neutral of the same luminance. The
+algorithms therefore differ by design, and no pixel parity is claimed.
 This preserves a linear input for film simulation rather than applying Apple's
 default photographic look. Noise is intentionally retained.
 

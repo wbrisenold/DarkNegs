@@ -4,6 +4,16 @@ This fork ships the app the app runner built. The owning rules are in
 [`../macos-app-build.md`](../macos-app-build.md); this file is the publishing
 half.
 
+## Opening the CI build
+
+The Intel package workflow uploads `negs-macos-intel-<sha>` on every push to
+`main`. `rtk scripts/open_ci_app.sh [sha]` finds that run (watching it when it is
+still building), downloads the artifact into `dist/ci`, checks the bundle's
+recorded revision and its `x86_64` slice, then quits the running Negs and opens
+the new one. `NEGS_CI_NO_WAIT=1` fails instead of waiting; `NEGS_CI_REPO`,
+`NEGS_CI_WORKFLOW` and `NEGS_CI_DIR` override the defaults. Every `gh` call in it
+names the fork repository, because this checkout's upstream is `noahhaasis/negs`.
+
 ## Before packaging
 
 - Build and open with `rtk scripts/run_cached_debug_app.sh`, then run the

@@ -76,6 +76,7 @@
 ## Warm builds and fast iteration
 
 - Keep local artifact trees warm; never clear them between iterations. `target/macos-app` holds the Intel debug app (`x86_64-apple-darwin/intel-debug` for Cargo, `swift-x86_64-apple-macosx14.0` for SwiftPM); the release test cache lives in `target/x86_64-apple-darwin/release`.
+- After a push, `rtk scripts/open_ci_app.sh` downloads the CI-built Intel app for that commit (waiting for the run) and opens it; use it instead of building locally when the warm trees are gone.
 - Iterate with `rtk scripts/run_cached_debug_app.sh`. It rebuilds changed crates only, relinks incrementally, verifies, promotes and opens `dist/negs-macos/Negs.app`. Disk floor adapts to the tree (6 GiB cold, 1 GiB warm) and cannot be lowered: when space runs short it reclaims Cargo caches through `scripts/cleanup_storage.py` and rebuilds, so a refusal means non-build data filled the disk.
 - Rust-only feedback, same warm tree: `cargo build --locked --profile intel-debug -p spektrafilm-native --target x86_64-apple-darwin --target-dir target/macos-app`. A whole-workspace build into `target/debug` compiles a second tree and doubles disk use.
 - Swift-only edits: `swift build --package-path macos --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 -c debug --triple x86_64-apple-macosx14.0`.
