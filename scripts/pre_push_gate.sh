@@ -81,16 +81,16 @@ done <<<"$changed_files"
 if [[ ${#packages[@]} -eq 0 ]]; then
     echo "== Rust lint gate: no crate sources changed =="
 else
-    # CI pins Rust 1.93.1; a newer local toolchain can both miss CI lints and
+    # CI pins Rust 1.99.1; another local toolchain can both miss CI lints and
     # add lints CI never sees. Prefer the pinned toolchain when it is installed.
     cargo_cmd=(cargo)
-    if rustup run 1.93.1 rustc --version >/dev/null 2>&1; then
+    if rustup run 1.99.1 rustc --version >/dev/null 2>&1; then
         # `cargo` may be a non-rustup build (MacPorts, Homebrew); `rustup run`
         # reaches the pinned toolchain either way.
-        cargo_cmd=(rustup run 1.93.1 cargo)
+        cargo_cmd=(rustup run 1.99.1 cargo)
     else
-        echo "note: Rust 1.93.1 (CI's toolchain) is not installed; linting with $(rustc --version)." >&2
-        echo "      rustup toolchain install 1.93.1 --component clippy matches CI." >&2
+        echo "note: Rust 1.99.1 (CI's toolchain) is not installed; linting with $(rustc --version)." >&2
+        echo "      rustup toolchain install 1.99.1 --component clippy matches CI." >&2
     fi
     target_flags=()
     if rustup target list --installed 2>/dev/null | grep -qx x86_64-apple-darwin; then

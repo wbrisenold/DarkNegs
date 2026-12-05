@@ -264,10 +264,15 @@ pub fn preview(rgba: &[u8], w: u32, h: u32, settings: &str, frame: u32) -> Resul
     if rgba.len() != (w as usize) * (h as usize) * 4 {
         return Err(JsError::new("the bytes aren't width × height RGBA"));
     }
-    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let rgb: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
     let (out, ow, oh) = settings.border(&rgb, w, h, frame).map_err(js_error)?;
     let mut bytes = Vec::with_capacity(out.len() / 3 * 4);
-    for p in out.chunks_exact(3) {
+    for p in out.as_chunks::<3>().0 {
         bytes.extend_from_slice(&[p[0], p[1], p[2], 255]);
     }
     Ok(Image { width: ow, height: oh, bytes })
