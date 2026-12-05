@@ -14,7 +14,11 @@ at or above `RAW_HIGHLIGHT_CLIP` (0.995, the sensor's white level) carries no
 value of its own, so `reconstruct_clipped_channels` takes the channel ratios of
 unclipped neighbours within `RAW_HIGHLIGHT_RADIUS` (2 px) and scales them to the
 pixel's own unclipped channels. A pixel clipped in every channel has no ratio
-left and keeps the near-white neutral blend above `RAW_DESATURATE_FROM` (0.85).
+left inside it, so its hue comes from the nearest unclipped neighbours within
+`RAW_HIGHLIGHT_PROPAGATION_RADIUS` (8 px, at least four of them) at the white
+level; only a blown patch with no unclipped neighbour keeps the near-white
+neutral blend above `RAW_DESATURATE_FROM` (0.85). Reconstructed pixels skip
+that blend, which would otherwise erase the colour they just recovered.
 
 This runs on the rawler path only (`ThreeColor` and `FourColor`). Apple's decoder
 and FlashRaw (`Highlights::Reconstruct`) reconstruct inside the decoder, before
