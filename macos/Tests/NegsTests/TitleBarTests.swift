@@ -139,32 +139,35 @@ import XCTest
         XCTAssertEqual(window.title, "Negs")
         let band = controller.editorFrame.band
         XCTAssertEqual(band.title, "Negs")
-        XCTAssertEqual(band.name.font?.pointSize, 15)
+        XCTAssertEqual(band.name.font?.pointSize, 13)
         let frame = controller.editorFrame.view
         // Clicks on the band reach the title bar under it, which drags and zooms.
         XCTAssertNil(frame.hitTest(NSPoint(x: 400, y: frame.bounds.height - 19)), "the window drags from the band")
         XCTAssertNotNil(frame.hitTest(NSPoint(x: 400, y: frame.bounds.height - 100)), "the columns take their clicks")
-        XCTAssertEqual(band.frame, NSRect(x: 0, y: frame.bounds.height - 38, width: frame.bounds.width, height: 38))
+        let bandHeight = Theme.Size.titleBar
+        XCTAssertEqual(band.frame, NSRect(x: 0, y: frame.bounds.height - bandHeight, width: frame.bounds.width, height: bandHeight))
         XCTAssertEqual(controller.editorFrame.split.view.frame,
-                       NSRect(x: 0, y: 0, width: frame.bounds.width, height: frame.bounds.height - 38), "the columns start under it")
+                       NSRect(x: 0, y: 0, width: frame.bounds.width, height: frame.bounds.height - bandHeight), "the columns start under it")
 
         // AppKit's title bar, which holds the traffic lights, is about the band's height.
         XCTAssertEqual(window.frame.height - window.contentLayoutRect.height, Theme.Size.titleBar, accuracy: 3)
         band.layoutSubtreeIfNeeded()
         let zoom = try XCTUnwrap(window.standardWindowButton(.zoomButton))
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        let switcher = try XCTUnwrap(workspaceSwitcher(in: band))
         XCTAssertEqual(
-            band.name.frame.minX,
+            switcher.frame.minX,
             band.convert(zoom.bounds, from: zoom).maxX + TitleBand.gap,
             accuracy: 1,
-            "after the traffic lights"
+            "the switcher starts after the traffic lights"
         )
+        XCTAssertEqual(band.name.frame.minX, switcher.frame.maxX + TitleBand.nameGap, accuracy: 1, "the name follows the switcher")
         XCTAssertEqual(band.name.frame.midY, band.convert(close.bounds, from: close).midY, accuracy: 1, "level with them")
 
         // Resizing keeps the band on top and the columns under it.
         window.setContentSize(NSSize(width: 1000, height: 600))
-        XCTAssertEqual(band.frame.minY, frame.bounds.height - 38)
-        XCTAssertEqual(controller.editorFrame.split.view.frame.height, frame.bounds.height - 38)
+        XCTAssertEqual(band.frame.minY, frame.bounds.height - Theme.Size.titleBar)
+        XCTAssertEqual(controller.editorFrame.split.view.frame.height, frame.bounds.height - Theme.Size.titleBar)
     }
 
     func testTheTitleIsTheFileNameInTheGridToo() throws {

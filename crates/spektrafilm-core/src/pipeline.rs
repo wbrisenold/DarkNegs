@@ -178,7 +178,7 @@ pub struct Pipeline {
     tc_lut: Option<TcLut>,
     /// Illuminant used by the RGB→tc projection before TC LUT lookup.
     /// hanatos2025 uses the film reference illuminant; the reflectance methods
-    /// recover reflectance under their scene illuminant (D65) and relight it by
+    /// recover reflectance under their scene illuminant (D65) and scale it by
     /// the reference illuminant when the tc LUT is built.
     front_illuminant: String,
     /// Print exposure normalization factor (1/geomean of midgray raw through enlarger).
@@ -625,7 +625,7 @@ impl Pipeline {
         // RGB → film raw upsampler, mirroring Python `_rgb_to_film_raw`: every
         // method builds a tc → raw LUT. `hanatos2025` integrates irradiance
         // spectra (optionally windowed); the reflectance methods
-        // (`arctic2026beta04`, `mallett2019`, `athanor2026beta2`) relight their surfaces by the
+        // (`arctic2026beta04`, `mallett2019`, `athanor2026beta2`) scale their surfaces by the
         // film reference illuminant, and the runtime projects chromaticity
         // under their scene illuminant instead.
         let method = spectral_service::upsampling_method(&params.settings.rgb_to_raw_method)?;
@@ -882,18 +882,6 @@ impl Pipeline {
     /// The post adjustments, last, on the scanned photograph, clipped to
     /// what a display holds first.
     fn apply_post(&self, mut image: ImageBuf) -> ImageBuf {
-        match self.params.io.effective_render_look() {
-            crate::params::RenderLook::HasselbladHncs
-            | crate::params::RenderLook::HasselbladHncsSmooth => {
-                crate::hncs::apply_reference(
-                    &mut image,
-                    &self.params.io.output_color_space,
-                    self.params.io.output_cctf_encoding,
-                    &self.params.post.hncs,
-                );
-            }
-            _ => {}
-        }
         self.apply_silver_retention(&mut image);
         let post = &self.params.post;
         if !post.is_identity() {
@@ -989,7 +977,6 @@ impl Pipeline {
         }
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
-        let agx_output = matches!(render_look, crate::params::RenderLook::Agx);
         let custom_output = render_look.replaces_output_transform();
         if custom_output {
             // These looks replace the scan's output rendering transform. Keep
@@ -1130,10 +1117,7 @@ impl Pipeline {
             tracing::info!("pipeline: scanning complete");
             result
         };
-        if agx_output {
-            crate::agx::apply(&mut result, &render_params.io.output_color_space);
-            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
-        } else if render_look == crate::params::RenderLook::BlenderAgxBase {
+        if render_look == crate::params::RenderLook::BlenderAgxBase {
             crate::agx_blender::apply(
                 &mut result,
                 &render_params.io.output_color_space,
@@ -1151,9 +1135,6 @@ impl Pipeline {
                     crate::params::AgxLook::None,
                 );
             }
-            stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
-        } else if render_look == crate::params::RenderLook::KhronosPbrNeutral {
-            crate::pbr_neutral::apply(&mut result, &render_params.io.output_color_space);
             stages::scanning::encode_output(&mut result, &render_params.io.output_color_space);
         }
         Ok((result, backend.name()))
@@ -1409,7 +1390,6 @@ impl Pipeline {
         );
         let mut render_params = self.params.clone();
         let render_look = render_params.io.effective_render_look();
-        let agx_output = matches!(render_look, crate::params::RenderLook::Agx);
         let custom_output = render_look.replaces_output_transform();
         if custom_output {
             render_params.io.output_cctf_encoding = false;
@@ -1421,10 +1401,7 @@ impl Pipeline {
             self.output_gamut.clone()
         };
         let finish_scan = |mut scan: ImageBuf| {
-            if agx_output {
-                crate::agx::apply(&mut scan, &render_params.io.output_color_space);
-                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
-            } else if render_look == crate::params::RenderLook::BlenderAgxBase {
+            if render_look == crate::params::RenderLook::BlenderAgxBase {
                 crate::agx_blender::apply(
                     &mut scan,
                     &render_params.io.output_color_space,
@@ -1443,31 +1420,6 @@ impl Pipeline {
                     );
                 }
                 stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
-            } else if render_look == crate::params::RenderLook::KhronosPbrNeutral {
-                crate::pbr_neutral::apply(&mut scan, &render_params.io.output_color_space);
-                stages::scanning::encode_output(&mut scan, &render_params.io.output_color_space);
-            }
-            if matches!(
-                render_look,
-                crate::params::RenderLook::HasselbladHncs
-                    | crate::params::RenderLook::HasselbladHncsSmooth
-            ) {
-                let encoded = render_params.io.output_cctf_encoding;
-                if render_look == crate::params::RenderLook::HasselbladHncsSmooth {
-                    crate::hncs::apply(
-                        &mut scan,
-                        &render_params.io.output_color_space,
-                        encoded,
-                        &render_params.post.hncs,
-                    );
-                } else {
-                    crate::hncs::apply_reference(
-                        &mut scan,
-                        &render_params.io.output_color_space,
-                        encoded,
-                        &render_params.post.hncs,
-                    );
-                }
             }
             scan
         };
@@ -1650,11 +1602,6 @@ impl Pipeline {
         );
         backend.resident_chain_applies_post_scan()
             && !self.params.io.effective_render_look().replaces_output_transform()
-            && !matches!(
-                self.params.io.effective_render_look(),
-                crate::params::RenderLook::HasselbladHncs
-                    | crate::params::RenderLook::HasselbladHncsSmooth
-            )
             && output.name == spektrafilm_math::colorspace::SRGB.name
             && self.params.film_render.silver_retention == 0.0
             && (!self.params.io.output_cctf_encoding || self.gpu_encodes_output())
@@ -1771,14 +1718,13 @@ impl Pipeline {
         // Exposure-only Prep is a uniform gain: it joins the exposure scale
         // below (float rounding from the CPU's per-pixel multiply, approved
         // for the GPU path), so the upload keeps its source key.
-        let relight_active = !self.params.relight.is_identity();
         let fold_prep_exposure = !self.prep_applied
             && film_effects
-            && self.params.prep.is_exposure_only()
-            && !relight_active;
+            && self.params.prep.is_exposure_only();
         let prep_active = !self.prep_applied
             && film_effects
-            && ((!self.params.prep.is_identity() && !fold_prep_exposure) || relight_active);
+            && !self.params.prep.is_identity()
+            && !fold_prep_exposure;
         // Other Prep changes the upload, including through its whole-frame spatial base.
         // A source-image cache key cannot identify these newly prepared pixels;
         // a kept prepared frame has its own, so a Lab edit doesn't upload it again.
@@ -1830,10 +1776,6 @@ impl Pipeline {
                         .to_le_bytes(),
                 );
                 name.extend(format!("{:?}", self.params.prep).as_bytes());
-                name.extend(self.params.relight.digest().to_le_bytes());
-                if let Some(map) = self.params.relight_map.as_deref() {
-                    name.extend(map.digest().to_le_bytes());
-                }
             }
             spektrafilm_gpu::FilmCacheSlot { slot, image: name }
         });

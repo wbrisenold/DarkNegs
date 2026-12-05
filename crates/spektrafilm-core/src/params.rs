@@ -767,33 +767,20 @@ pub enum AgxLook {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RenderLook {
-    #[serde(rename = "off", alias = "3dcf")]
-    Off,
-    /// AgX Base tone mapping in the Rec.2020 working primaries.
-    #[serde(rename = "agx")]
-    Agx,
-    /// Blender's reference AgX Base view transform, matching Blender 4.5.0's
-    /// OCIO `AgX` view rather than the compact Negs fit above.
-    #[serde(rename = "blender_agx_base")]
-    BlenderAgxBase,
-    /// Khronos PBR Neutral, Blender 4.5.0's OCIO view of the same name.
-    #[serde(rename = "khronos_pbr_neutral")]
-    KhronosPbrNeutral,
-    /// Blender AgX Base's tone and saturation with Referent's hues: AgX owns
-    /// contrast, roll-off and chroma magnitude, the installed Referent viewing
-    /// LUT owns hue (see [`crate::referent`]). Requires the user's Referent LUT
-    /// at runtime.
-    #[serde(rename = "referent_agx")]
-    ReferentAgx,
     #[serde(
-        alias = "hasselblad_hncs_learned",
+        rename = "off",
+        alias = "3dcf",
         // Output looks this fork removed. Sidecars and presets that still
-        // name one keep loading and fall back to the current default look
-        // instead of failing to develop the photograph.
+        // name one keep loading as the original output transform instead of
+        // failing to develop the photograph.
+        alias = "hasselblad_hncs",
+        alias = "hasselblad_hncs_learned",
+        alias = "hasselblad_hncs_smooth",
         alias = "darktable_agx",
         alias = "blender_agx",
-        // False Color is a scope overlay now, not an output transform; a
-        // params file that still names it keeps loading.
+        alias = "agx",
+        alias = "khronos_pbr_neutral",
+        // False Color is a scope overlay now, not an output transform.
         alias = "agx_false_color",
         alias = "referent_color_only",
         alias = "referent_color_hncs",
@@ -802,9 +789,17 @@ pub enum RenderLook {
         alias = "referent_output_hncs_learned_tone",
         alias = "referent_output_hncs_smooth_tone"
     )]
-    HasselbladHncs,
-    /// Smooth global-lightness variant that omits the upstream local CLAHE.
-    HasselbladHncsSmooth,
+    Off,
+    /// Blender's reference AgX Base view transform, matching Blender 4.5.0's
+    /// OCIO `AgX` view.
+    #[serde(rename = "blender_agx_base")]
+    BlenderAgxBase,
+    /// Blender AgX Base's tone and saturation with Referent's hues: AgX owns
+    /// contrast, roll-off and chroma magnitude, the installed Referent viewing
+    /// LUT owns hue (see [`crate::referent`]). Requires the user's Referent LUT
+    /// at runtime.
+    #[serde(rename = "referent_agx")]
+    ReferentAgx,
 }
 
 impl RenderLook {
@@ -813,7 +808,7 @@ impl RenderLook {
     pub fn replaces_output_transform(self) -> bool {
         matches!(
             self,
-            Self::Agx | Self::BlenderAgxBase | Self::KhronosPbrNeutral | Self::ReferentAgx
+            Self::BlenderAgxBase | Self::ReferentAgx
         )
     }
 }
@@ -928,16 +923,7 @@ impl Default for IoParams {
 
 impl IoParams {
     pub fn effective_render_look(&self) -> RenderLook {
-        match self.render_look {
-            Some(RenderLook::Off) => RenderLook::Off,
-            Some(RenderLook::Agx) => RenderLook::Agx,
-            Some(RenderLook::BlenderAgxBase) => RenderLook::BlenderAgxBase,
-            Some(RenderLook::KhronosPbrNeutral) => RenderLook::KhronosPbrNeutral,
-            Some(RenderLook::ReferentAgx) => RenderLook::ReferentAgx,
-            Some(RenderLook::HasselbladHncs) => RenderLook::HasselbladHncs,
-            Some(RenderLook::HasselbladHncsSmooth) => RenderLook::HasselbladHncsSmooth,
-            _ => RenderLook::HasselbladHncs,
-        }
+        self.render_look.unwrap_or(RenderLook::Off)
     }
 
     /// Sets the pipeline's input fields for an image the loader read as
@@ -1186,14 +1172,6 @@ pub struct RuntimeParams {
     pub post: crate::post::PostParams,
     #[serde(default)]
     pub workflow: WorkflowParams,
-    /// Virtual lights on the estimated surface map; see [`crate::prep`]
-    /// and the `negs-relight` crate.
-    #[serde(default)]
-    pub relight: negs_relight::Params,
-    /// The surface map this render shades with. A per-render artefact:
-    /// it is never serialised into an edit or a preset.
-    #[serde(skip)]
-    pub relight_map: Option<std::sync::Arc<negs_relight::Map>>,
 }
 
 /// Fields that hold `null` but default to a value, so the dotted paths
@@ -1344,14 +1322,20 @@ mod input_interpretation_tests {
     }
 
     #[test]
-    fn removed_output_looks_fall_back_to_the_default_look() {
+    fn removed_output_looks_fall_back_to_the_original_output() {
         for legacy in [
             "darktable_agx",
             "blender_agx",
+            "agx",
+            "khronos_pbr_neutral",
+            "hasselblad_hncs",
+            "hasselblad_hncs_learned",
+            "hasselblad_hncs_smooth",
             "referent_color_only",
             "referent_color_hncs",
             "referent_output",
             "referent_output_hncs_tone",
+            "referent_output_hncs_learned_tone",
             "referent_output_hncs_smooth_tone",
         ] {
             let params: RuntimeParams = serde_json::from_value(json!({
@@ -1360,7 +1344,7 @@ mod input_interpretation_tests {
             .unwrap_or_else(|error| panic!("{legacy} should still load: {error}"));
             assert_eq!(
                 params.io.effective_render_look(),
-                RenderLook::HasselbladHncs,
+                RenderLook::Off,
                 "{legacy}"
             );
         }
@@ -1378,7 +1362,7 @@ mod input_interpretation_tests {
         .unwrap();
         assert_eq!(params.io.effective_render_look(), RenderLook::ReferentAgx);
         assert!(RenderLook::ReferentAgx.replaces_output_transform());
-        assert!(!RenderLook::HasselbladHncs.replaces_output_transform());
+        assert!(!RenderLook::Off.replaces_output_transform());
     }
 
     fn parse(mut value: serde_json::Value) -> RuntimeParams {

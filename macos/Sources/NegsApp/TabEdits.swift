@@ -108,8 +108,6 @@ struct TabEdit: Identifiable, Equatable {
             path("Color density · \(words(field))", "post.color_density.\(field)")
         }
         out += labEdits(.scan, model)
-        path("Local contrast", "post.hncs.clahe_strength")
-        path("Skin protection", "post.hncs.skin_protection")
         return out
     }
 

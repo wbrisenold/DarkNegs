@@ -535,6 +535,30 @@ pub fn penalties(metrics: PhotoMetrics) -> Penalties {
 
 /// `calculate_aggregate_logic`: the final 0–10 score and the category it used.
 pub fn aggregate(metrics: PhotoMetrics) -> (f64, Category) {
+    aggregate_with(metrics, &[])
+}
+
+/// Facet's aggregate for a frame whose aesthetic value the caller could not
+/// measure.
+///
+/// Facet's own model always supplies the aesthetic metric; this port's caller
+/// may not (no weights, offline, an older system), and Facet's neutral 5.0 in
+/// the largest weight block is a placeholder. With most of a default frame's
+/// weight fixed at the midpoint every score lands near 5 — the app's 50/100
+/// library. When `aesthetic` is `None` that block is dropped and the weights of
+/// the metrics that were measured are rescaled to the block's total, so the
+/// measured range decides the score. Category, bonus and every penalty stay
+/// Facet's; with a value present this is exactly [`aggregate`].
+pub fn aggregate_measured(metrics: PhotoMetrics, aesthetic: Option<f64>) -> (f64, Category) {
+    match aesthetic {
+        Some(value) => aggregate(PhotoMetrics { aesthetic: value, ..metrics }),
+        None => aggregate_with(metrics, &["aesthetic"]),
+    }
+}
+
+/// `calculate_aggregate_logic`, leaving the `absent` metrics out of the
+/// weighted sum and rescaling the remaining weights to their total.
+fn aggregate_with(metrics: PhotoMetrics, absent: &[&str]) -> (f64, Category) {
     let category = metrics.category();
     let weights = weights(category);
 
@@ -559,13 +583,23 @@ pub fn aggregate(metrics: PhotoMetrics) -> (f64, Category) {
         .clipping_multiplier
         .unwrap_or(if category == Category::Default { 1.5 } else { 1.0 });
 
-    let mut score: f64 = build_metric_vector(metrics, category)
-        .into_iter()
-        .filter_map(|(name, value)| {
-            let weight = weights.get(name);
-            (weight > 0.0).then(|| weighted_metric_contribution(value, weight))
-        })
-        .sum();
+    let mut weighted_sum = 0.0;
+    let mut measured_weight = 0.0;
+    for (name, value) in build_metric_vector(metrics, category) {
+        if absent.contains(&name) {
+            continue;
+        }
+        let weight = weights.get(name);
+        if weight <= 0.0 {
+            continue;
+        }
+        weighted_sum += weighted_metric_contribution(value, weight);
+        measured_weight += weight;
+    }
+    if !absent.is_empty() && measured_weight > 0.0 {
+        weighted_sum /= measured_weight;
+    }
+    let mut score: f64 = weighted_sum;
 
     if apply_blink_penalty && metrics.is_blink {
         score *= 0.5;
@@ -581,4 +615,49 @@ pub fn aggregate(metrics: PhotoMetrics) -> (f64, Category) {
     }
 
     (score.clamp(crate::SCORE_MIN, crate::SCORE_MAX), category)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A default-category frame whose measured metrics are the only variable.
+    fn frame(sharpness: f64, composition: f64, contrast: f64, spread: f64) -> PhotoMetrics {
+        PhotoMetrics {
+            tech_sharpness: sharpness,
+            comp_score: composition,
+            contrast_score: contrast,
+            histogram_spread: spread,
+            ..PhotoMetrics::default()
+        }
+    }
+
+    #[test]
+    fn a_missing_aesthetic_uses_the_measured_range() {
+        let poor = frame(1.0, 1.0, 1.0, 0.0);
+        let strong = frame(9.0, 9.0, 9.0, 120.0);
+        let (poor_without, category) = aggregate_measured(poor, None);
+        let (strong_without, _) = aggregate_measured(strong, None);
+        assert_eq!(category, Category::Default);
+        assert!(poor_without < 2.5, "a poor frame scored {poor_without}");
+        assert!(strong_without > 7.5, "a strong frame scored {strong_without}");
+
+        // With a value present the formula is Facet's, unchanged.
+        let (poor_with, _) = aggregate_measured(poor, Some(5.5));
+        let (strong_with, _) = aggregate_measured(strong, Some(6.5));
+        assert_eq!(poor_with, aggregate(PhotoMetrics { aesthetic: 5.5, ..poor }).0);
+        assert!(poor_with < strong_with);
+    }
+
+    #[test]
+    fn the_neutral_aesthetic_block_would_compress_the_same_frames() {
+        let poor = frame(1.0, 1.0, 1.0, 0.0);
+        let strong = frame(9.0, 9.0, 9.0, 120.0);
+        let compressed = aggregate(strong).0 - aggregate(poor).0;
+        let measured = aggregate_measured(strong, None).0 - aggregate_measured(poor, None).0;
+        // Facet's default weights leave 64% of the score on the placeholder, so
+        // these frames can only travel a fraction of the range.
+        assert!(compressed < 3.0, "the neutral block spread them {compressed}");
+        assert!(measured > compressed * 2.5, "missing aesthetic spread {measured}");
+    }
 }

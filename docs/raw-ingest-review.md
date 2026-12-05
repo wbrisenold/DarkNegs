@@ -133,10 +133,13 @@ on the table.
 ### F4. Highlight behaviour is three different policies
 
 Apple: highlight recovery enabled where supported (`apple_raw.m:163-164`).
-rawler path: no reconstruction, only the near-white desaturation blend
-(`lib.rs:723-810`). LibRaw fallback: whatever rawler does with LibRaw's unpacked
-data, same pipeline. The result is that a clipped sky can look different in the
-preview than in the export on the same machine, and different again from the CLI.
+rawler path: clipped camera channels are rebuilt from the unclipped channels'
+local ratios before the colour matrix (`reconstruct_clipped_channels` in
+`lib.rs`). LibRaw fallback: the same pipeline over LibRaw's unpacked data. A
+pixel clipped in every channel, or with no unclipped colour around it, still
+uses the near-white neutral blend. The policy is shared intent — reconstruct
+where the sensor has a signal left, neutralise only where it has none. Apple's
+algorithm is opaque, so this does not claim pixel parity.
 
 ### F5. Colour is "matrix to sRGB", not "camera profile"
 
@@ -168,7 +171,7 @@ demosaic cost instead of reading a reduced frame.
 | R1 | A modern Bayer demosaic: **DCB (BSD-3 in LibRaw, so the cleanest to port) or AHD (LGPL-2.1/CDDL)**, both already vendored and both licensable into LGPL-2.1 rawler | Closes F1 for every platform but macOS, and for macOS files Apple rejects | **Done**: `DcbDemosaic` in `vendor/rawler/src/imgop/sensor/bayer/dcb.rs`, default `BayerDemosaic` for previews and exports; PPG kept as `BayerDemosaic::Ppg` |
 | R2 | One decode path for preview and export on macOS, decided by measurement rather than the current comment | F2: judging a look on a different pipeline than the one that exports | **Done**: previews use `Auto` at `decode_scale`; measured Apple 38 % read 108–110 ms vs rawler full 91–143 ms (Intel, release, warm); regression test `preview_export_decoder.rs` |
 | R3 | Markesteijn **3-pass** for X-Trans renders, 1-pass for previews | F3 | **Done**: `XTransDemosaic::Markesteijn3`, chosen by `decode_scale` in `lib.rs`; full-resolution loads get three passes |
-| R4 | One highlight policy across the Apple, rawler and LibRaw paths | F4: one look, one behaviour across platforms | Open: [#72](https://github.com/wbrisenold/DarkNegs/issues/72) |
+| R4 | One highlight policy across the Apple, rawler and LibRaw paths | F4: one look, one behaviour across platforms | **Done**: `reconstruct_clipped_channels` rebuilds clipped camera channels from local unclipped ratios before the matrix on the rawler and LibRaw paths; Apple's recovery stays on, and the near-white blend remains for pixels with no recoverable ratio. Unit-tested in `crates/spektrafilm-io/src/lib.rs`; confirmation on a real clipped file is still the user's |
 | R5 | Write down the colour decision: matrix-to-sRGB, no DCP, on purpose | F5: prevents a future "fix" from importing a look table the film model should own | **Done**: "RAW: the camera matrix, not a camera profile" in [`colour-management.md`](colour-management.md) |
 | R6 | Fix the stale decoder-policy sentence and link this review from it | F2's navigation hole | **Done**: `docs/apple-raw-decoder.md` now states the preview exception and links here |
 

@@ -48,10 +48,20 @@ if [[ -n "${NEGS_MIN_BUILD_FREE_GIB:-}" ]]; then
 fi
 available_kib="$(df -Pk "$repo_root" | awk 'END {print $4}')"
 required_kib=$((min_free_gib * 1024 * 1024))
+# Cargo caches are the one thing here that the build itself grows without
+# bound, so a full disk must not be what stops a rebuild. No build is running
+# (refused above), so reclaim caches and re-measure before giving up.
+if ((available_kib < required_kib)); then
+    echo "Disk: $((available_kib / 1024)) MiB free, under the ${min_free_gib} GiB floor; reclaiming build caches."
+    python3 scripts/cleanup_storage.py --apply \
+        || echo "Cache reclaim failed; continuing to the disk check." >&2
+    available_kib="$(df -Pk "$repo_root" | awk 'END {print $4}')"
+fi
 if ((available_kib < required_kib)); then
     available_mib=$((available_kib / 1024))
     echo "Build refused: ${available_mib} MiB free; needs at least ${min_free_gib} GiB." >&2
-    echo "Stop builds and reclaim space from duplicate trees (target/debug) before retrying." >&2
+    echo "Build caches are already reclaimed: non-build data is filling the disk." >&2
+    echo "Free space outside target/ (python3 scripts/cleanup_storage.py --build-caches --apply frees the rest of the tree)." >&2
     exit 3
 fi
 echo "Disk: $((available_kib / 1024)) MiB free; floor ${min_free_gib} GiB."

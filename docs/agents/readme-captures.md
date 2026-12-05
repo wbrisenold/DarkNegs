@@ -18,7 +18,7 @@ image	sample_photo	anchors	captured_sha	note
   shows no photograph at all. A private library photo cannot be declared here,
   so a capture of one fails the check.
 - `anchors` — `|`-separated labels the capture claims to show, exactly as the
-  app spells them (`AgX · Negs Fit`, `GLOBAL RESET DEFAULTS`). Each must still
+  app spells them (`AgX · Blender Base`, `GLOBAL RESET DEFAULTS`). Each must still
   exist in `macos/Sources/NegsApp`; when a label is renamed or a control is
   removed, the check fails instead of the README quietly showing a label the
   app no longer has.

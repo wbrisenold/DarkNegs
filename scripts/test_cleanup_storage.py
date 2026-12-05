@@ -19,6 +19,9 @@ class StorageCleanupTests(unittest.TestCase):
         self.addCleanup(self.root_patch.stop)
         self.disposable = [
             "target/debug/incremental/session/cache",
+            "target/macos-app/x86_64-apple-darwin/intel-debug/incremental/session/cache",
+            "target/macos-app/deep/build/x86_64-apple-darwin/intel-debug/incremental/session/cache",
+            "target/macos-app/promotion.abc/Negs.app/Contents/MacOS/NegsApp",
             "target/macos-app/verify.abc/unpacked/app",
             "target/macos-app/dmg.abc/app",
             "target/macos-app/package.abc/unpacked/app",
@@ -27,9 +30,12 @@ class StorageCleanupTests(unittest.TestCase):
         ]
         self.preserved = [
             "target/debug/deps/library.rlib",
+            "target/macos-app/x86_64-apple-darwin/intel-debug/deps/library.rlib",
+            "target/macos-app/x86_64-apple-darwin/intel-debug/spektrafilm-native",
             "target/release/helper",
             "target/memory-study/input.dng",
             "target/memory-study/baseline-src/main.rs",
+            "target/speed-study/incremental/cache",
             "target/memory-study/results.json",
             "target/speed-study/prototype.patch",
             "target/speed-study/measurements.csv",
@@ -61,6 +67,33 @@ class StorageCleanupTests(unittest.TestCase):
             self.assertFalse((self.root / name).exists(), name)
         for name in self.preserved:
             self.assertTrue((self.root / name).is_file(), name)
+
+    def test_app_build_incremental_cache_is_a_default_candidate(self):
+        names = {
+            p.relative_to(self.root).as_posix()
+            for p in cleanup_storage.candidates(self.root)
+        }
+        self.assertIn(
+            "target/macos-app/x86_64-apple-darwin/intel-debug/incremental", names
+        )
+        self.assertIn("target/debug/incremental", names)
+
+    def test_incremental_cache_depth_does_not_matter(self):
+        deep = self.write(
+            "target/other-tree/build/x86_64-apple-darwin/intel-debug/incremental/cache"
+        )
+        self.assertIn(deep.parent, set(cleanup_storage.candidates(self.root)))
+
+    def test_study_incremental_files_are_not_candidates(self):
+        study = self.write("target/memory-study/incremental/cache")
+        self.assertNotIn(study.parent, set(cleanup_storage.candidates(self.root)))
+
+    def test_build_script_reclaims_before_it_refuses(self):
+        script = Path(__file__).resolve().parent / "run_cached_debug_app.sh"
+        text = script.read_text()
+        reclaim = text.index("cleanup_storage.py --apply")
+        refusal = text.index("Build refused: ${available_mib} MiB free")
+        self.assertLess(reclaim, refusal)
 
     def test_full_debug_removal_is_opt_in(self):
         self.cleanup("--apply", "--debug")

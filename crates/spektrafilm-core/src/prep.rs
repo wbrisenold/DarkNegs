@@ -168,7 +168,6 @@ pub struct PreparedKey {
     autoexposure_ev: u64,
     exposure_compensation_ev: u32,
     prep: [u32; 17],
-    relight: [u64; 2],
 }
 
 impl PreparedKey {
@@ -204,14 +203,6 @@ impl PreparedKey {
                 p.color_correction_saturation,
             ]
             .map(f32::to_bits),
-            relight: [
-                params.relight.digest(),
-                params
-                    .relight_map
-                    .as_deref()
-                    .map(negs_relight::Map::digest)
-                    .unwrap_or(0),
-            ],
         }
     }
 }
@@ -467,67 +458,6 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Reads a Relight surface map: an 8-byte little-endian `width`, `height`
-/// header, then RGBA8 with the unit normal in RGB and the relative depth in
-/// alpha. The same bytes the apps write and the helper loads.
-pub fn read_relight_map(bytes: &[u8]) -> Result<negs_relight::Map, String> {
-    if bytes.len() < 8 {
-        return Err("Relight map is truncated".into());
-    }
-    let width = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-    let height = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-    negs_relight::Map::decode_rgba8(&bytes[8..], width, height)
-        .ok_or_else(|| "Relight map has the wrong size".to_owned())
-}
-
-/// Multiplies the linear scene by the Relight gain.
-///
-/// Runs before Prep and the film model, in linear light, on the frame the
-/// caller is about to prepare: exposure, tone, colour and print adjustments
-/// then react to the added light as they react to the scene's own.
-///
-/// The surface map is a per-render artefact, not part of an edit: a command
-/// that develops without one (a film-strip or stock `thumbnail`) renders
-/// unlit instead of failing. A command that does shade — `render`, `process`
-/// — checks for the map itself and reports the missing map to its caller.
-pub fn apply_relight(
-    image: &mut ImageBuf,
-    params: &crate::params::RuntimeParams,
-) -> Result<(), String> {
-    let relight = &params.relight;
-    if relight.is_identity() {
-        return Ok(());
-    }
-    let Some(map) = params.relight_map.as_deref() else {
-        return Ok(());
-    };
-    relight.validate()?;
-    let (w, h) = (image.width as usize, image.height as usize);
-    if w == 0 || h == 0 || image.data.len() != w * h * 3 {
-        return Err("Invalid Relight image dimensions".into());
-    }
-    let gain = negs_relight::Gain::compute(relight, map, negs_relight::WORK_LONG_SIDE);
-    let (inv_w, inv_h) = (1.0 / w as f32, 1.0 / h as f32);
-    image
-        .data
-        .par_chunks_exact_mut(3)
-        .enumerate()
-        .try_for_each(|(index, px)| {
-            let x = (index % w) as f32 + 0.5;
-            let y = (index / w) as f32 + 0.5;
-            let g = gain.at(x * inv_w, y * inv_h);
-            for channel in 0..3 {
-                // The gain is computed in f32; the pixel may be f64.
-                px[channel] *= from_f32(g[channel]);
-            }
-            if px.iter().all(|v| v.is_finite()) {
-                Ok(())
-            } else {
-                Err("Relight produced a non-finite pixel".to_owned())
-            }
-        })
-}
-
 /// Apply Prep to linear pixels in `input_color_space`, returning to that same
 /// space. The bridge uses Bradford adaptation (e.g. D50 ProPhoto to D65 Rec.709)
 /// and exact matrix inverses. No gamut clamp or display transform is applied.
@@ -635,8 +565,6 @@ pub struct TiledPrep {
     to709: [[f64; 3]; 3],
     from709: [[f64; 3]; 3],
     same_space: bool,
-    relight_gain: Option<negs_relight::Gain>,
-    full: (u32, u32),
 }
 
 impl TiledPrep {
@@ -663,20 +591,6 @@ impl TiledPrep {
         let ae_scale = (autoexposure_ev != 0.0).then(|| from_f64(autoexposure_ev.exp2()));
         let exp_comp = from_f32((runtime.camera.exposure_compensation_ev as f64).exp2() as f32);
         let prep_gain = (params.exposure_ev != 0.0).then(|| from_f64((params.exposure_ev as f64).exp2()));
-        let relight_gain = if runtime.relight.is_identity() {
-            None
-        } else {
-            let map = runtime
-                .relight_map
-                .as_deref()
-                .ok_or_else(|| "Relight needs a surface map".to_owned())?;
-            runtime.relight.validate()?;
-            Some(negs_relight::Gain::compute(
-                &runtime.relight,
-                map,
-                negs_relight::WORK_LONG_SIDE,
-            ))
-        };
 
         let linear_of = |p: &[spektrafilm_math::precision::Scalar]| -> Result<[f64; 3], String> {
             let mut rgb = [0.0f64; 3];
@@ -696,15 +610,8 @@ impl TiledPrep {
             }
             Ok(rgb)
         };
-        let luma_of = |p: &[spektrafilm_math::precision::Scalar], x: usize, y: usize| -> Result<f32, String> {
+        let luma_of = |p: &[spektrafilm_math::precision::Scalar]| -> Result<f32, String> {
             let rgb = linear_of(p)?;
-            let rgb = match &relight_gain {
-                None => rgb,
-                Some(gain) => {
-                    let g = gain.at((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-                    [rgb[0] * g[0] as f64, rgb[1] * g[1] as f64, rgb[2] * g[2] as f64]
-                }
-            };
             let rgb = if same_space { rgb } else { mat3_vec_f64(&to709, rgb) };
             Ok(luma(rgb.map(|v| encode709(v as f32))))
         };
@@ -724,8 +631,7 @@ impl TiledPrep {
             let band_luma: Vec<f32> = band
                 .data
                 .par_chunks_exact(3)
-                .enumerate()
-                .map(|(index, p)| luma_of(p, index % bw, src_y0 + index / bw))
+                .map(luma_of)
                 .collect::<Result<_, _>>()?;
             drop(band);
             small[sy0 * lw..sy1 * lw]
@@ -763,26 +669,7 @@ impl TiledPrep {
             to709,
             from709,
             same_space,
-            relight_gain,
-            full: (full_w, full_h),
         })
-    }
-
-    /// The Relight gain of one linear pixel, in the full frame's coordinates.
-    fn lit(&self, rgb: [f64; 3], x: usize, y: usize) -> [f64; 3] {
-        match &self.relight_gain {
-            None => rgb,
-            Some(gain) => {
-                let u = (x as f32 + 0.5) / self.full.0 as f32;
-                let v = (y as f32 + 0.5) / self.full.1 as f32;
-                let g = gain.at(u, v);
-                [
-                    rgb[0] * g[0] as f64,
-                    rgb[1] * g[1] as f64,
-                    rgb[2] * g[2] as f64,
-                ]
-            }
-        }
     }
 
     /// Apply input CCTF decoding, camera/auto exposure, and Prep in place on
@@ -822,7 +709,6 @@ impl TiledPrep {
                             }
                             rgb[c] = to_f64(v);
                         }
-                        let rgb = self.lit(rgb, ox + lx, gy);
                         let enc = (if self.same_space { rgb } else { mat3_vec_f64(&self.to709, rgb) })
                             .map(|v| encode709(v as f32));
                         let base = self.base.eval(ox + lx, gy, luma(enc));

@@ -28,6 +28,7 @@ use std::{
     time::Instant,
 };
 
+mod clip_aesthetic;
 mod pipelines;
 mod scopes;
 
@@ -78,6 +79,10 @@ enum Command {
         height: u32,
         #[serde(default)]
         inputs: CullInputs,
+        /// The catalog the frame belongs to. Its aesthetic calibration is kept
+        /// per library and refined by each batch of new photographs.
+        #[serde(default)]
+        library: Option<String>,
     },
     ExportLut {
         film: String,
@@ -187,11 +192,6 @@ enum Command {
         /// sRGB renders read back compact 4 B/px RGBA8 directly from the GPU.
         #[serde(default)]
         retain_output: Option<bool>,
-        /// The surface map this render shades with (Relight): an 8-byte
-        /// little-endian `width`, `height` header, then RGBA8 with the unit
-        /// normal in RGB and the relative depth in alpha.
-        #[serde(default)]
-        relight_map: Option<PathBuf>,
     },
     /// A small render of the current source with another film/paper or a
     /// preset, for the stock and preset previews. Independent of the main render: it never replaces the
@@ -510,14 +510,6 @@ struct WbSource {
     reduced: bool,
 }
 
-/// Keep display-only post controls out of the film pipeline while forwarding
-/// HNCS settings, which are consumed by the pipeline's selected output look.
-fn take_display_post(params: &mut RuntimeParams) -> PostParams {
-    let display_post = std::mem::take(&mut params.post);
-    params.post.hncs = display_post.hncs;
-    display_post
-}
-
 /// The longest frame developed for a cropped thumbnail.
 const THUMBNAIL_FRAME_MAX: u32 = 1280;
 /// White balances kept for preset thumbnails (few presets differ).
@@ -675,6 +667,9 @@ struct CullInputs {
     f_stop: Option<f64>,
     shutter_speed: Option<f64>,
     aesthetic: Option<f64>,
+    /// The app's on-device aesthetic model, on Facet's 0–10 scale. Used only
+    /// when the CLIP axis is unavailable, and reported as such.
+    aesthetic_vision: Option<f64>,
     face_count: u32,
     face_ratio: f64,
     is_group_portrait: bool,
@@ -694,10 +689,33 @@ struct CullInputs {
 
 /// Facet's cull score for one RGB8 frame (`negs_cull`), with the technical
 /// metrics it measured returned beside the score and category.
-fn cull_score(image: &Path, width: u32, height: u32, inputs: CullInputs) -> Result<Value> {
+fn cull_score(
+    image: &Path,
+    width: u32,
+    height: u32,
+    inputs: CullInputs,
+    library: Option<&str>,
+) -> Result<Value> {
     let pixels = std::fs::read(image).with_context(|| format!("Reading the cull frame {}", image.display()))?;
     let image = negs_cull::Rgb8Image::new(width as usize, height as usize, &pixels)
         .ok_or_else(|| anyhow::anyhow!("The cull frame is not width × height × 3 bytes"))?;
+
+    // Facet's aesthetic weight is the largest block in every category, so an
+    // absent value must not sit at Facet's neutral 5.0. This machine's CLIP
+    // encoder is preferred, the app's own on-device model second, and with
+    // neither the aggregate rescales over the metrics that were measured.
+    let clip_value = inputs
+        .aesthetic
+        .is_none()
+        .then(|| clip_aesthetic::score(&pixels, width as usize, height as usize, library))
+        .flatten();
+    let aesthetic = inputs
+        .aesthetic
+        .or_else(|| clip_value.map(|value| value.calibrated))
+        .or(inputs.aesthetic_vision);
+    // What the aggregate would receive if every metric were available; the
+    // reply pairs it with `aesthetic_source` and `score_basis`.
+    let aesthetic_used = aesthetic.unwrap_or(5.0);
 
     let sharpness = negs_cull::technical::sharpness_data(&image);
     let histogram = negs_cull::technical::histogram_metrics(&image);
@@ -707,7 +725,7 @@ fn cull_score(image: &Path, width: u32, height: u32, inputs: CullInputs) -> Resu
     let harmony = negs_cull::technical::color_harmony(&image);
 
     let metrics = negs_cull::PhotoMetrics {
-        aesthetic: inputs.aesthetic.unwrap_or(5.0),
+        aesthetic: aesthetic_used,
         tech_sharpness: sharpness.normalized,
         exposure_score: histogram.exposure_score,
         comp_score: inputs.comp_score.unwrap_or(5.0),
@@ -738,12 +756,33 @@ fn cull_score(image: &Path, width: u32, height: u32, inputs: CullInputs) -> Resu
         aesthetic_iaa: inputs.aesthetic_iaa,
         face_quality_iqa: inputs.face_quality_iqa,
     };
-    let (score, category) = negs_cull::aggregate(metrics);
+    let (score, category) = negs_cull::aggregate_measured(metrics, aesthetic);
+    let aesthetic_source = if inputs.aesthetic.is_some() {
+        "input"
+    } else if clip_value.is_some() {
+        "clip"
+    } else if inputs.aesthetic_vision.is_some() {
+        "vision"
+    } else {
+        "facet-default"
+    };
     Ok(json!({
         "score": score,
         "category": category.name(),
+        "score_basis": if aesthetic.is_some() { "facet" } else { "measured-without-aesthetic" },
         "facet_commit": negs_cull::FACET_COMMIT,
         "metrics": {
+            "aesthetic": aesthetic_used,
+            "aesthetic_raw": inputs
+                .aesthetic
+                .or_else(|| clip_value.map(|value| value.raw)),
+            "aesthetic_source": aesthetic_source,
+            "aesthetic_calibration": clip_value.map(|value| json!({
+                "source": if value.calibration.library { "library" } else { "corpus" },
+                "frames": value.calibration.frames,
+                "center": value.calibration.center,
+                "spread": value.calibration.spread,
+            })),
             "tech_sharpness": sharpness.normalized,
             "exposure_score": histogram.exposure_score,
             "contrast_score": contrast.contrast_score,
@@ -969,7 +1008,7 @@ impl Session {
         );
         params.io.raw_white_balance.validate()?;
         params.settings.serial_grain = false;
-        let post = take_display_post(&mut params);
+        let post = std::mem::take(&mut params.post);
         let interpretation = params.io.input_interpretation.clone();
         interpretation.validate()?;
         let (wb, lens) = (params.io.raw_white_balance, params.io.lens_correction);
@@ -1259,7 +1298,8 @@ impl Session {
                 width,
                 height,
                 inputs,
-            } => cull_score(&image, width, height, inputs),
+                library,
+            } => cull_score(&image, width, height, inputs, library.as_deref()),
             Command::Scopes {
                 preview_path,
                 width,
@@ -1914,7 +1954,6 @@ impl Session {
                 crop,
                 max_source_pixels,
                 retain_output,
-                relight_map,
             } => {
                 let started = Instant::now();
                 ensure!(
@@ -1936,21 +1975,9 @@ impl Session {
                 params.io.raw_white_balance.validate()?;
                 params.settings.serial_grain = false;
                 params.prep.validate().map_err(anyhow::Error::msg)?;
-                params.relight.validate().map_err(anyhow::Error::msg)?;
-                if let Some(path) = relight_map.as_deref() {
-                    let bytes = std::fs::read(path)
-                        .with_context(|| format!("reading relight map {}", path.display()))?;
-                    let map = spektrafilm_core::prep::read_relight_map(&bytes)
-                        .map_err(anyhow::Error::msg)?;
-                    params.relight_map = Some(std::sync::Arc::new(map));
-                }
-                ensure!(
-                    params.relight.is_identity() || params.relight_map.is_some(),
-                    "Relight needs a surface map"
-                );
-                // Display post controls run after the scan. HNCS settings stay
-                // in the pipeline because the selected output look consumes them.
-                let post = take_display_post(&mut params);
+                // Display post controls run after the scan; the pipeline
+                // consumes only the film settings.
+                let post = std::mem::take(&mut params.post);
                 let wb = params.io.raw_white_balance;
                 let lens = params.io.lens_correction;
                 let interpretation = params.io.input_interpretation.clone();
@@ -2429,19 +2456,6 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn display_post_keeps_hncs_settings_in_pipeline_parameters() {
-        let mut params = RuntimeParams::default();
-        params.post.hncs.clahe_strength = 17.0;
-        params.post.hncs.skin_protection = 83.0;
-        let display_post = take_display_post(&mut params);
-
-        assert_eq!(display_post.hncs.clahe_strength, 17.0);
-        assert_eq!(display_post.hncs.skin_protection, 83.0);
-        assert_eq!(params.post.hncs.clahe_strength, 17.0);
-        assert_eq!(params.post.hncs.skin_protection, 83.0);
-    }
 
     #[test]
     fn brightness_reference_is_independent_and_refuses_to_replace_the_photo() {
@@ -3069,7 +3083,6 @@ mod tests {
                                     crop: None,
                                     max_source_pixels: None,
                                     retain_output: None,
-                                    relight_map: None,
                                 },
                             },
                             &data,
@@ -3398,7 +3411,6 @@ mod tests {
             crop: None,
             max_source_pixels: None,
             retain_output: None,
-            relight_map: None,
         };
         let response = session
             .handle(
@@ -3504,7 +3516,6 @@ mod tests {
             crop,
             max_source_pixels: None,
             retain_output: None,
-            relight_map: None,
         }
     }
 
@@ -3540,7 +3551,6 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
-                relight_map: None,
             }
         };
         let settled = |quick_first: bool| {
@@ -3629,7 +3639,6 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
-                relight_map: None,
             }
         };
         let settled = |decode_first: bool| {
@@ -3822,7 +3831,6 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
-                relight_map: None,
             }
         };
         assert!(

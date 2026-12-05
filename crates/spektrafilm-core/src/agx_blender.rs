@@ -282,10 +282,11 @@ mod tests {
             serde_json::from_str::<RenderLook>("\"blender_agx_base\"").unwrap(),
             RenderLook::BlenderAgxBase
         );
-        // The Negs fit keeps its old name.
+        // The removed Negs fit used to answer to "agx"; a saved look of that
+        // name now loads as the original output transform (see `params`).
         assert_eq!(
             serde_json::from_str::<RenderLook>("\"agx\"").unwrap(),
-            RenderLook::Agx
+            RenderLook::Off
         );
         assert_eq!(
             serde_json::from_str::<AgxLook>("\"very_high_contrast\"").unwrap(),

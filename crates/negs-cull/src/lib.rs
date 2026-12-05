@@ -48,5 +48,5 @@ pub const SCORE_MIN: f64 = 0.0;
 /// Score bound from Facet's default `scoring` block.
 pub const SCORE_MAX: f64 = 10.0;
 
-pub use score::{aggregate, Category, PhotoMetrics};
+pub use score::{aggregate, aggregate_measured, Category, PhotoMetrics};
 pub use technical::Rgb8Image;

@@ -2,6 +2,14 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+<p align="center">
+  <img src="docs/readme/app-window.webp" width="880" alt="The DarkNegs editor: a film-simulation preview beside the film, paper and scan controls">
+</p>
+
+<p align="center">
+  Film simulation for the Mac, with the controls of a darkroom: film, paper, chemistry and scan, not slider presets.
+</p>
+
 > **Fair warning: this is a vibe-coded fork.** I built most of DarkNegs by talking to an AI and iterating until the build worked. Nobody has audited it, the upstream Negs team hasn't signed off, and I wouldn't run a business on it. Expect rough corners, and expect much of it to have been tried only on the photographs I happened to have open. Keep backups of your originals and look at an export before you trust it.
 
 ## Credits
@@ -26,6 +34,17 @@ The Prep tab, camera brightness matching, the RGB waveform and the Apple RAW 9 �
 ## macOS fork additions
 
 DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and the credits stay as they came; what I added is a project-based Library, some editing tools and custom scopes in the Mac app. The browser build and the other platforms behave as upstream left them. The screenshots are real controls on sample photographs from this repository, which shows what a control looks like, not that every optional model is installed or that an edit will do what you hope on your photo.
+
+<table>
+  <tr>
+    <td width="50%"><a href="#project-library"><img src="docs/readme/library-projects.webp" alt="The Library with projects, folders and rated photographs"></a><br><sub><b>Library</b> · projects, culling and ratings over folders you keep</sub></td>
+    <td width="50%"><a href="#custom-scopes-and-analysis"><img src="docs/readme/custom-vectorscope.webp" alt="A custom vectorscope drawn over the editor preview"></a><br><sub><b>Scopes</b> · vectorscope, waveform and false colour, built to your own targets</sub></td>
+  </tr>
+  <tr>
+    <td><a href="#editable-masks"><img src="docs/readme/editable-masks.webp" alt="An editable mask with handles on the photograph"></a><br><sub><b>Masks</b> · editable and depth-derived, with feather and density</sub></td>
+    <td><a href="#ai-culling-suggestions"><img src="docs/readme/ai-culling.webp" alt="Culling suggestions sorted by score in the Library"></a><br><sub><b>Culling</b> · on-device analysis ranked by the film engine's scorer</sub></td>
+  </tr>
+</table>
 
 **What's different from upstream Negs:**
 
@@ -116,9 +135,7 @@ Adjust colour and luminance around a chosen skin-tone range, with hue, density, 
 
 ### Additional output looks
 
-Choose Blender AgX, Khronos PBR Neutral, or HNCS-style output looks. The HNCS looks are Hasselblad-inspired lightness treatments: they lift darker and middle tones, then roll off highlights with a film-style shoulder. **HNCS Reference** also applies 8×8 CLAHE local contrast; **HNCS Smooth** leaves CLAHE out and applies the lightness curve globally, so its result does not depend on image size. These are adaptations of the open-source HNCS approximation by [songjiun10-collab](https://github.com/songjiun10-collab/Hncs), not Hasselblad's proprietary pipeline or an exact reproduction. See its [`apply_hncs` implementation](https://github.com/songjiun10-collab/Hncs/blob/main/brands/hasselblad/look.py) and the [MIT license](macos/ThirdPartyLicenses/Hncs-MIT.txt). **AgX · Negs Fit** is a compact fit adapted from Filament, not a one-to-one Blender implementation. **AgX · Blender Base** is Blender's own AgX Base view transform, built from the official OCIO configuration of Blender 4.5 and its 57³ formation LUT; with sRGB output the base matches Blender's rendered pixels within f32 rounding, and other output spaces receive that image in their primaries. The same configuration adds Blender's **AgX contrast looks** (Punchy, Greyscale, Very High through Very Low Contrast, baked at 45³ (65³ for the two strongest contrast looks) and accurate to about 0.003 in sRGB) and **Khronos PBR Neutral** for neutral-preserving highlight roll-off. The contrast look sits with the tone controls in **Light › Tone**. The pinned data, generated look tables and GPL notice are in [`Blender-AgX-GPL.txt`](macos/ThirdPartyLicenses/Blender-AgX-GPL.txt).
-
-![Live Output Transform control with AgX Negs Fit selected](docs/readme/output-looks.webp)
+**AgX · Blender Base** is Blender's own AgX Base view transform, built from the official OCIO configuration of Blender 4.5 and its 57³ formation LUT; with sRGB output the base matches Blender's rendered pixels within f32 rounding, and other output spaces receive that image in their primaries. The same configuration adds Blender's **AgX contrast looks** (Punchy, Greyscale, Very High through Very Low Contrast, baked at 45³ (65³ for the two strongest contrast looks) and accurate to about 0.003 in sRGB); the contrast look sits with the tone controls in **Light › Tone**. The pinned Blender data, generated look tables and GPL notice are in [`Blender-AgX-GPL.txt`](macos/ThirdPartyLicenses/Blender-AgX-GPL.txt).
 
 ### Auto straighten
 
@@ -410,7 +427,7 @@ That means you can use Negs for anything, including commercial work. The photos 
 - Copyright © 2026 Noah Haasis (Negs: the apps and the changes to the engine)
 - Copyright © 2026 yosoyelchris (the Prep controls, camera brightness matching and scopes)
 
-Third-party components keep their own licenses. rawler is under the LGPL-2.1, and LibRaw under the LGPL-2.1 or the CDDL-1.0 ([licenses and changes](vendor/README.md)). Sparkle, the update framework bundled in the Mac app, is under the MIT license. Newsreader, the typeface bundled in the Mac app, is under the SIL Open Font License 1.1 ([license](macos/Fonts/OFL-Newsreader.txt)). **HNCS look credit:** the HNCS-inspired lightness treatment is adapted from [`apply_hncs`](https://github.com/songjiun10-collab/Hncs/blob/main/brands/hasselblad/look.py) in [songjiun10-collab/Hncs](https://github.com/songjiun10-collab/Hncs), Copyright © songjiun10-collab, used under the MIT License ([full license text](macos/ThirdPartyLicenses/Hncs-MIT.txt)). Negs adapts the treatment for its Rust image pipeline and also provides a global smooth variant; these changes do not make it Hasselblad's proprietary rendering or an exact port.
+Third-party components keep their own licenses. rawler is under the LGPL-2.1, and LibRaw under the LGPL-2.1 or the CDDL-1.0 ([licenses and changes](vendor/README.md)). Sparkle, the update framework bundled in the Mac app, is under the MIT license. Newsreader, the typeface bundled in the Mac app, is under the SIL Open Font License 1.1 ([license](macos/Fonts/OFL-Newsreader.txt)).
 
 ## For developers
 

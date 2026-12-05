@@ -161,12 +161,6 @@ let prepToneControls: [Adjustment] = [
     .slider("Lift", "prep.lift", -100 ... 100, 1),
     .slider("Gain", "prep.gain", -100 ... 100, 1),
 ]
-/// Relight's global sliders; each light's own controls follow its type.
-let relightControls: [Adjustment] = [
-    .slider("Ambient", "relight.ambient", -100 ... 100, 1),
-    .slider("Softness", "relight.softness", 0 ... 100, 1),
-    .slider("Shine", "relight.shine", 0 ... 100, 1),
-]
 let prepColorControls: [Adjustment] = [
     .slider("Color Boost", "prep.color_boost", -100 ... 100, 1),
     .slider("Saturation", "prep.saturation", -100 ... 100, 1),
@@ -961,8 +955,7 @@ extension AdjustmentInspector {
         let density = ["master", "red", "yellow", "green", "cyan", "blue", "magenta"]
         let skinShaper = ["global_sat", "global_dens", "hue_rotate", "hue_center", "hue_range",
                           "sigmoid_shift", "bellcurve_width", "phighlighter"]
-        let colorPaths = ["prep.color_correction_saturation", "io.render_look",
-                          "post.hncs.clahe_strength", "post.hncs.skin_protection"]
+        let colorPaths = ["prep.color_correction_saturation", "io.render_look"]
         let colorPathCount = colorPaths.filter { model.isModified($0) }.count
         let densityCount = density.filter { model.isModified("post.color_density.\($0)") }.count
         let skinShaperCount = skinShaper.filter { model.isModified("post.skin_shaper.\($0)") }.count
@@ -1324,7 +1317,6 @@ struct AdjustmentInspector: View {
         case .expand: expandSection
         case .light:
             lightSection
-            relightSection
         case .tone: toneSection
         case .printCurves: printCurvesSection
         case .silverRetention: silverRetentionSection
@@ -1418,47 +1410,6 @@ struct AdjustmentInspector: View {
                     }
                 }
             }
-        }
-    }
-
-    /// Relight: virtual lights on the photograph's estimated surface.
-    @ViewBuilder private var relightSection: some View {
-        InkSection(title: "Relight", edited: model.isModified("relight.enabled")) {
-            TickRow(
-                title: "Relight",
-                isOn: Binding(get: { model.relightEnabled }, set: model.setRelightEnabled),
-                changed: model.isModified("relight.enabled"),
-                help: "Lights the photograph as if a lamp stood over the scene, shading it from its estimated depth. The first time costs one depth estimate on this Mac."
-            )
-            if model.relightEnabled {
-                RevealedRows {
-                    ForEach(relightControls) { control($0) }
-                    TickRow(
-                        title: "Cast shadows",
-                        isOn: model.toggle("relight.shadows"),
-                        changed: model.isModified("relight.shadows"),
-                        help: "Lets the lights cast shadows, softened by Shadow softness."
-                    )
-                    if model.value("relight.shadows").bool {
-                        control(.slider("Shadow softness", "relight.shadow_softness", 0 ... 100, 1))
-                    }
-                    if !model.relightStatus.isEmpty {
-                        HintText(model.relightStatus)
-                    }
-                    ForEach(model.relightLights.indices, id: \.self) { index in
-                        Divider().opacity(0.2)
-                        RelightLightEditor(model: model, index: index)
-                    }
-                    WordButton(title: "Add light") { model.addRelightLight() }
-                        .padding(.horizontal, Theme.Size.gutter)
-                        .padding(.top, 2)
-                }
-            }
-        }
-        // A saved edit can arrive with Relight on; its surface is per run, so
-        // estimate it here rather than waiting for the next toggle.
-        .onAppear {
-            if model.relightEnabled { model.prepareRelightMap() }
         }
     }
 
@@ -2283,32 +2234,21 @@ struct AdjustmentInspector: View {
         let storedRenderLook = model.value(renderLookPath).string
         let renderLook = [
             "off",
-            "agx",
             "blender_agx_base",
-            "khronos_pbr_neutral",
             "referent_agx",
-            "hasselblad_hncs",
-            "hasselblad_hncs_smooth",
         ].contains(storedRenderLook)
             ? storedRenderLook
-            : "hasselblad_hncs"
+            : "off"
         InkSection(title: "Output Transform",
                    edited: model.isModified(renderLookPath)
-                       || model.isModified("io.blender_agx_look")
-                       || model.isModified("post.hncs.clahe_strength")
-                       || model.isModified("post.hncs.skin_protection"))
+                       || model.isModified("io.blender_agx_look"))
         {
             ChoiceRow(title: "Output look",
                       items: [
                           .optionHelp(
                               "Original Tone Mapper",
                               tag: "off",
-                              help: "Keeps Negs’ normal scan output transform and encoder. Skips the optional AgX and HNCS looks."
-                          ),
-                          .optionHelp(
-                              "AgX · Negs Fit",
-                              tag: "agx",
-                              help: "Applies Negs’ compact polynomial fit inspired by AgX Base in Rec.2020, then encodes to the selected output space. It is an approximation, not Blender’s reference transform."
+                              help: "Keeps Negs’ normal scan output transform and encoder. Skips the optional AgX looks."
                           ),
                           .optionHelp(
                               "AgX · Blender Base",
@@ -2316,24 +2256,9 @@ struct AdjustmentInspector: View {
                               help: "Applies Blender 4.5’s reference AgX Base view transform from its bundled OCIO configuration, including the original 57³ formation LUT. With sRGB output it matches Blender’s render within f32 rounding."
                           ),
                           .optionHelp(
-                              "Khronos PBR Neutral",
-                              tag: "khronos_pbr_neutral",
-                              help: "Applies Khronos PBR Neutral from Blender 4.5’s OCIO configuration: a neutral-preserving highlight roll-off for product and PBR rendering. It leaves saturation and hue mostly alone."
-                          ),
-                          .optionHelp(
                               "AgX · Referent Hue",
                               tag: "referent_agx",
                               help: "Keeps Blender AgX’s tone curve and saturation level but takes hue from Cullen Kelly’s Referent viewing LUT. Referent is loaded from your Resolve LUT folder at render time; without it this falls back to AgX Blender Base. The AgX contrast look is ignored."
-                          ),
-                          .optionHelp(
-                              "HNCS Reference",
-                              tag: "hasselblad_hncs",
-                              help: "Applies an 8-bit Lab lightness lift, 8×8 CLAHE local contrast, and film shoulder to the scanned image. Rust color conversion approximates the reference; it is not pixel-exact."
-                          ),
-                          .optionHelp(
-                              "HNCS Smooth",
-                              tag: "hasselblad_hncs_smooth",
-                              help: "Applies a global Lab lightness lift and film shoulder to scanned-image luminance. No tile-based CLAHE; result is scale-independent."
                           ),
                       ],
                       selection: renderLook,
@@ -2341,42 +2266,11 @@ struct AdjustmentInspector: View {
                       help: "Choose the transform applied after the film scan. The preview updates immediately.",
                       choose: { model.set(renderLookPath, .string($0)) })
             if renderLook == "off" {
-                HintText("Uses Negs’ original output path without the AgX or HNCS tone mapping.")
-            } else if renderLook == "agx" {
-                HintText("Uses Negs’ compact AgX Base fit for a fast comparison. Film, print, and scan stages remain active.")
+                HintText("Uses Negs’ original output path without the AgX tone mapping.")
             } else if renderLook == "blender_agx_base" {
                 HintText("Uses Blender 4.5’s reference AgX Base transform and formation LUT. Exact Blender parity applies to sRGB output; other output spaces receive the same image in their primaries. The AgX contrast look is chosen in Light › Tone.")
-            } else if renderLook == "khronos_pbr_neutral" {
-                HintText("Applies Blender 4.5’s Khronos PBR Neutral view transform. It preserves hue and saturation while rolling highlights toward white.")
             } else if renderLook == "referent_agx" {
                 HintText("Blender AgX supplies contrast, shoulder, toe and the saturation level; Referent’s LogC3 viewing LUT supplies hue only, at AgX’s luminance. Referent must be installed for Resolve (or chosen with NEGS_REFERENT_LUT); otherwise the image renders with AgX Blender Base and the AgX contrast look is not applied.")
-            } else if renderLook == "hasselblad_hncs" || renderLook == "hasselblad_hncs_smooth" {
-                HintText(renderLook == "hasselblad_hncs"
-                    ? "Applies the reference HNCS-style gamma lift, local CLAHE contrast, and film curve to finished-image luminance."
-                    :
-                    "Applies a smooth global HNCS-style gamma lift and film curve to finished-image luminance, without tile-local contrast.")
-            }
-            if renderLook.contains("hncs"), !renderLook.contains("smooth") {
-                LabeledSlider(title: "Local contrast", value: model.number("post.hncs.clahe_strength", range: 0 ... 100, step: 1),
-                              range: 0 ... 100, step: 1, unit: "%", defaultValue: 55,
-                              modified: model.isModified("post.hncs.clahe_strength"),
-                              reset: { model.resetValue("post.hncs.clahe_strength") },
-                              editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Adjust HNCS") },
-                              help: "Controls how strongly the reference HNCS option uses local CLAHE contrast.")
-            }
-            if renderLook.contains("hncs") {
-                LabeledSlider(
-                    title: "Skin / highlight protection",
-                    value: model.number("post.hncs.skin_protection", range: 0 ... 100, step: 1),
-                    range: 0 ... 100,
-                    step: 1,
-                    unit: "%",
-                    defaultValue: 55,
-                    modified: model.isModified("post.hncs.skin_protection"),
-                    reset: { model.resetValue("post.hncs.skin_protection") },
-                    editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Adjust HNCS") },
-                    help: "Softly reduces upward HNCS lift in warm skin-like tones and bright highlights to retain color and texture."
-                )
             }
         }
     }

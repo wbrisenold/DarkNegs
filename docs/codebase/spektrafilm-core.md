@@ -2,7 +2,7 @@
 
 The film engine. Owns the render pipeline and its stages (`stages/scanning.rs`,
 `filming.rs`, `printing.rs`), Prep, `RuntimeParams` and parameter validation,
-tone curves and print balance, the AgX/HNCS/PBR-neutral/referent tone science,
+tone curves and print balance, the AgX/referent tone science,
 gamut compression, LUT, base and catalog data, grain, presets, preview, tiled
 export and flat field. The CLI and the native sidecar both drive it; it does no
 file I/O beyond reading the data files it ships.

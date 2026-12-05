@@ -76,7 +76,7 @@
 ## Warm builds and fast iteration
 
 - Keep local artifact trees warm; never clear them between iterations. `target/macos-app` holds the Intel debug app (`x86_64-apple-darwin/intel-debug` for Cargo, `swift-x86_64-apple-macosx14.0` for SwiftPM); the release test cache lives in `target/x86_64-apple-darwin/release`.
-- Iterate with `rtk scripts/run_cached_debug_app.sh`. It rebuilds changed crates only, relinks incrementally, verifies, promotes and opens `dist/negs-macos/Negs.app`. Disk floor adapts to the tree (6 GiB cold, 1 GiB warm) and cannot be lowered: when space runs short, stop builds and reclaim from duplicate trees such as `target/debug`, then rebuild once so the next iteration stays incremental.
+- Iterate with `rtk scripts/run_cached_debug_app.sh`. It rebuilds changed crates only, relinks incrementally, verifies, promotes and opens `dist/negs-macos/Negs.app`. Disk floor adapts to the tree (6 GiB cold, 1 GiB warm) and cannot be lowered: when space runs short it reclaims Cargo caches through `scripts/cleanup_storage.py` and rebuilds, so a refusal means non-build data filled the disk.
 - Rust-only feedback, same warm tree: `cargo build --locked --profile intel-debug -p spektrafilm-native --target x86_64-apple-darwin --target-dir target/macos-app`. A whole-workspace build into `target/debug` compiles a second tree and doubles disk use.
 - Swift-only edits: `swift build --package-path macos --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 -c debug --triple x86_64-apple-macosx14.0`.
 
@@ -93,7 +93,7 @@
 - Serialize local builds: one Cargo, SwiftPM or packaging build at a time, including from another terminal or agent.
 - Reuse established outputs (`target/macos-app` for packaged app builds and SwiftPM scratch output under it); never create dated, per-feature or duplicate build directories. This Intel workstation uses `MACOS_ARCHS=x86_64` with the default `BUILD_TARGET_DIR=target/macos-app`.
 - `MACOS_ARCHS=x86_64 rtk bash scripts/package_macos_app.sh` builds the optimized Intel package; the gate verifies feature strings, source revision, Intel architecture, signature and the single canonical app bundle. Local package builds keep caches unless `CLEAN_BUILD_CACHE=1` is set deliberately.
-- Reclaim build-cache space only through `scripts/cleanup_storage.py`, after stopping builds, never during normal iteration.
+- Reclaim build-cache space only through `scripts/cleanup_storage.py`, never by hand with `rm` over `target/`. `scripts/run_cached_debug_app.sh` runs it itself when free space sits under its floor, and only then (it refuses concurrent builds first); an iteration that already has room leaves the caches warm. Never reclaim during a running build.
 - Public CI and release builds stay reproducible without local files, external LUTs or developer credentials. Keep third-party assets out of source tarballs.
 - Fork release publishing (debug-bundle assets, `gh` target, note requirements): [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
 - README captures and the capture manifest: [`docs/agents/readme-captures.md`](docs/agents/readme-captures.md).

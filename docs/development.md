@@ -56,7 +56,7 @@ With builds stopped, preview or remove disposable outputs in the current checkou
 
 ```bash
 python3 scripts/cleanup_storage.py                 # dry run
-python3 scripts/cleanup_storage.py --apply         # incremental cache, old study TIFFs, packaging scratch
+python3 scripts/cleanup_storage.py --apply         # every incremental cache, old study TIFFs, packaging scratch
 python3 scripts/cleanup_storage.py --debug --apply # also remove the complete development build
 ```
 

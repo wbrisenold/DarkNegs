@@ -74,11 +74,9 @@ UI: Color tab, **Skin Shaper** section. Sources: `macos/Sources/NegsApp/Inspecto
 
 ### Added output looks
 
-Output Transform includes two AgX states, Blender's AgX contrast looks, Khronos PBR Neutral, and two HNCS options. **AgX · Negs Fit** is a compact approximation adapted from the published Filament fit; it is not a one-to-one Blender transform. **AgX · Blender Base** is Blender 4.5's reference `AgX` view: the ACES2065-1 → E-Gamut → lg2 allocation → 57³ formation LUT → Rec.1886 chain from Blender's official OCIO configuration. Its sRGB output is compared pixel-for-pixel against Blender's PyOpenColorIO processor in the core tests; parity is claimed for sRGB, and other output spaces map that image into their primaries. The selectable **AgX Look** applies Blender's Punchy, Greyscale or Very High through Very Low Contrast looks through 45³ composite tables, 65³ for the two strongest contrast looks (within about 0.003 in sRGB). **Khronos PBR Neutral** reproduces Blender's neutral-preserving highlight roll-off and is tested against a PyOpenColorIO fixture. HNCS is explicitly an approximation, not Hasselblad's proprietary rendering.
+Output Transform includes Blender's AgX Base view and contrast looks and the Referent-hue AgX variant. **AgX · Blender Base** is Blender 4.5's reference `AgX` view: the ACES2065-1 → E-Gamut → lg2 allocation → 57³ formation LUT → Rec.1886 chain from Blender's official OCIO configuration. Its sRGB output is compared pixel-for-pixel against Blender's PyOpenColorIO processor in the core tests; parity is claimed for sRGB, and other output spaces map that image into their primaries. The selectable **AgX Look** applies Blender's Punchy, Greyscale or Very High through Very Low Contrast looks through 45³ composite tables, 65³ for the two strongest contrast looks (within about 0.003 in sRGB). The compact AgX fit, Khronos PBR Neutral and HNCS look were removed from this fork.
 
-UI: **Scan & Color → Output Transform**, selector. Sources: `macos/Sources/NegsApp/Inspector.swift`, `crates/spektrafilm-core/src/agx.rs`, `agx_blender.rs`, `pbr_neutral.rs`, `hncs.rs`; HNCS attribution in `macos/ThirdPartyLicenses/Hncs-MIT.txt`, Blender AgX attribution in `macos/ThirdPartyLicenses/Blender-AgX-GPL.txt`.
-
-![Live Output Transform control with AgX Negs Fit selected](readme/output-looks.webp)
+UI: **Scan & Color → Output Transform**, selector. Sources: `macos/Sources/NegsApp/Inspector.swift`, `crates/spektrafilm-core/src/agx_blender.rs`, `referent.rs`; Blender AgX attribution in `macos/ThirdPartyLicenses/Blender-AgX-GPL.txt`.
 
 ### Auto straighten
 

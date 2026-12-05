@@ -13,6 +13,7 @@ struct LibraryWorkspaceView: View {
     @State private var showingInspector = true
     @State private var collectionEditor: CollectionEditor?
     @State private var pendingTransfer: PendingTransfer?
+    @State private var showingCullReview = false
     @FocusState private var gridFocused: Bool
     @Environment(\.displayScale) private var displayScale
 
@@ -82,6 +83,9 @@ struct LibraryWorkspaceView: View {
         .background(Theme.bg)
         .font(Theme.ui(12))
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showingCullReview) {
+            CullReviewSheet(library: library, photos: photos)
+        }
         .task {
             model.attachLibraryStore()
             await library.load()
@@ -144,7 +148,7 @@ struct LibraryWorkspaceView: View {
 
     private var sidebar: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 section("LIBRARY") {
                     row("All Photos", "square.grid.2x2", count: library.photos.count,
                         selected: library.selectedFolderID == nil && library.selectedAlbumID == nil && library.filter == .all)
@@ -165,7 +169,7 @@ struct LibraryWorkspaceView: View {
                 }
 
             }
-            .padding(12)
+            .padding(10)
         }
         .background(Theme.panel)
     }
@@ -233,7 +237,7 @@ struct LibraryWorkspaceView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(title).font(Theme.text(9.5, weight: 700)).tracking(1.2).foregroundStyle(Theme.dim)
+                Text(title).font(Theme.text(9, weight: 700)).tracking(1.1).foregroundStyle(Theme.dim)
                 Spacer(minLength: 4)
                 if let action, let perform {
                     Button(action: perform) {
@@ -251,15 +255,15 @@ struct LibraryWorkspaceView: View {
     private func row(_ title: String, _ symbol: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: symbol).frame(width: 14).font(.system(size: 10))
+                Image(systemName: symbol).frame(width: 13).font(.system(size: 9.5))
                 Text(title).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
-                Text("\(count)").font(Theme.ui(9.5)).monospacedDigit().foregroundStyle(Theme.dim)
+                Text("\(count)").font(Theme.ui(9)).monospacedDigit().foregroundStyle(Theme.dim)
             }
-            .padding(.horizontal, 7).padding(.vertical, 5)
+            .padding(.horizontal, 6).padding(.vertical, 4)
             .foregroundStyle(selected ? Theme.paper : Theme.label)
-            .background(selected ? Theme.accent.opacity(0.18) : .clear,
-                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(selected ? Theme.select.opacity(0.16) : .clear,
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -293,7 +297,7 @@ struct LibraryWorkspaceView: View {
                 emptyState
             } else {
                 ScrollView {
-                    grid.padding(16)
+                    grid.padding(14)
                 }
                 .focusable()
                 .focused($gridFocused)
@@ -318,43 +322,66 @@ struct LibraryWorkspaceView: View {
     private var cullBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                // Facet's Culling page: review scene groups, keep the keepers.
+                Button { showingCullReview = true } label: {
+                    chip("Review", "rectangle.split.2x1", selected: false)
+                }
+                .buttonStyle(.plain)
+                .help("Pick the keepers from bursts and similar shots")
                 Button {
                     Task { await library.analyzeCull(in: Set(library.scopePhotos.map(\.file.url))) }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "sparkles").font(.system(size: 9))
-                        Text(library.analyzingCull ? "Analyzing…" : "Analyze Culling")
-                            .font(Theme.ui(10.5))
+                        if library.analyzingCull {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "sparkles").font(.system(size: 9))
+                        }
+                        Text(library.analyzingCull
+                             ? "Analyzing \(library.cullProgress)/\(library.cullTotal)"
+                             : "Analyze Culling")
+                            .font(Theme.ui(10.5)).monospacedDigit()
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .foregroundStyle(Theme.onAccent)
-                    .background(Theme.accent, in: Capsule(style: .continuous))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 3.5)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .stroke(Theme.accent.opacity(0.55), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(library.analyzingCull || library.scopePhotos.isEmpty)
-                if library.analyzingCull, library.cullTotal > 0 {
-                    Text("\(library.cullProgress) / \(library.cullTotal)")
-                        .font(Theme.ui(9.5)).monospacedDigit().foregroundStyle(Theme.dim)
-                }
-                ForEach(CullFilterChip.allCases, id: \.self) { chip in
-                    let selected = library.cullFilters.contains(chip)
-                    Button { model.toggleCullFilter(chip) } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: chip.symbol).font(.system(size: 9))
-                            Text(chip.title).font(Theme.ui(10.5))
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .foregroundStyle(selected ? Theme.onAccent : Theme.label)
-                        .background(selected ? Theme.accent : Theme.panel,
-                                    in: Capsule(style: .continuous))
-                        .overlay(Capsule().stroke(Theme.line, lineWidth: selected ? 0 : 1))
+                .help("Score every frame here through Facet's cull engine")
+                Rectangle().fill(Theme.line).frame(width: 1, height: 14).padding(.horizontal, 2)
+                ForEach(CullFilterChip.allCases, id: \.self) { option in
+                    let selected = library.cullFilters.contains(option)
+                    Button { model.toggleCullFilter(option) } label: {
+                        chip(option.title, option.symbol, selected: selected)
                     }
                     .buttonStyle(.plain)
                 }
+                if let status = library.cullStatus {
+                    Text(status).font(Theme.ui(9.5)).foregroundStyle(Theme.warn)
+                        .lineLimit(1).padding(.leading, 2)
+                }
             }
-            .padding(.horizontal, 16).padding(.vertical, 7)
+            .padding(.horizontal, 14).padding(.vertical, 6)
         }
         .background(Theme.bg)
+    }
+
+    /// One quiet control: 22 pt tall, 5 pt radius, blue when on. Amber is
+    /// left for the action text alone.
+    private func chip(_ title: String, _ symbol: String, selected: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 9))
+            Text(title).font(Theme.ui(10.5))
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3.5)
+        .foregroundStyle(selected ? Theme.paper : Theme.label)
+        .background(selected ? Theme.select.opacity(0.18) : Theme.panel,
+                    in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .stroke(selected ? Theme.select : Theme.line, lineWidth: 1))
     }
 
     private var filterBar: some View {
@@ -372,19 +399,20 @@ struct LibraryWorkspaceView: View {
                         HStack(spacing: 4) {
                             Image(systemName: filter.symbol).font(.system(size: 9))
                             Text(filter.title).font(Theme.ui(10.5))
-                            Text("\(count)").font(Theme.ui(9.5)).monospacedDigit()
-                                .foregroundStyle(selected ? Theme.onAccent.opacity(0.8) : Theme.dim)
+                            Text("\(count)").font(Theme.ui(9)).monospacedDigit()
+                                .foregroundStyle(selected ? Theme.paper.opacity(0.7) : Theme.dim)
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .foregroundStyle(selected ? Theme.onAccent : Theme.label)
-                        .background(selected ? Theme.accent : Theme.panel,
-                                    in: Capsule(style: .continuous))
-                        .overlay(Capsule().stroke(Theme.line, lineWidth: selected ? 0 : 1))
+                        .padding(.horizontal, 7).padding(.vertical, 3.5)
+                        .foregroundStyle(selected ? Theme.paper : Theme.label)
+                        .background(selected ? Theme.select.opacity(0.18) : Theme.panel,
+                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(selected ? Theme.select : Theme.line, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 7)
+            .padding(.horizontal, 14).padding(.vertical, 6)
         }
         .background(Theme.bg)
     }
@@ -392,11 +420,11 @@ struct LibraryWorkspaceView: View {
     private var header: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(breadcrumb).font(Theme.text(9, weight: 700)).tracking(1)
+                Text(breadcrumb).font(Theme.text(8.5, weight: 700)).tracking(1.1)
                     .foregroundStyle(Theme.dim).lineLimit(1)
-                Text(title).font(Theme.text(17, weight: 600)).foregroundStyle(Theme.paper).lineLimit(1)
+                Text(title).font(Theme.text(15, weight: 600)).foregroundStyle(Theme.paper).lineLimit(1)
                 Text("\(photos.count) photos · \(selectedURLs.count) selected")
-                    .font(Theme.ui(10)).foregroundStyle(Theme.dim).monospacedDigit()
+                    .font(Theme.ui(9.5)).foregroundStyle(Theme.dim).monospacedDigit()
             }
             Spacer(minLength: 8)
             TextField("Search all photos", text: $searchText)
@@ -430,7 +458,7 @@ struct LibraryWorkspaceView: View {
             .help(showingInspector ? "Hide photo details" : "Show photo details")
         }
         .controlSize(.small)
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 14).padding(.vertical, 9)
         .background(Theme.panel)
     }
 
@@ -488,7 +516,7 @@ struct LibraryWorkspaceView: View {
     }
 
     private var grid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 12)], spacing: 16) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize), spacing: 10)], spacing: 12) {
             ForEach(photos) { photo in
                 LibraryCard(
                     photo: photo,
@@ -571,10 +599,10 @@ struct LibraryWorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Photo Details").font(Theme.text(15, weight: 600)).foregroundStyle(Theme.paper)
+                Text("Photo Details").font(Theme.text(13.5, weight: 600)).foregroundStyle(Theme.paper)
                 if let photo = selected {
                     LibraryInspectorPreview(file: photo.file)
-                    Text(photo.file.name).font(Theme.text(14, weight: 600)).foregroundStyle(Theme.paper)
+                    Text(photo.file.name).font(Theme.text(12.5, weight: 600)).foregroundStyle(Theme.paper)
                         .textSelection(.enabled).lineLimit(3)
                     detail("Folder", library.folders.first { $0.id == photo.folderID }?.name ?? "—")
                     detail("Format", photo.file.url.pathExtension.uppercased())
@@ -584,7 +612,7 @@ struct LibraryWorkspaceView: View {
                             .font(Theme.ui(10)).foregroundStyle(Theme.warn)
                     }
                     Divider()
-                    Text("RATING").font(Theme.text(9.5, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
+                    Text("RATING").font(Theme.text(9, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
                     HStack(spacing: 3) {
                         ForEach(1 ... 5, id: \.self) { score in
                             Button { library.setRating(score) } label: {
@@ -596,7 +624,7 @@ struct LibraryWorkspaceView: View {
                             .buttonStyle(WordActionStyle()).help("Clear rating")
                     }
                     Divider()
-                    Text("FLAG").font(Theme.text(9.5, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
+                    Text("FLAG").font(Theme.text(9, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
                     HStack(spacing: 6) {
                         flagButton("Pick", "flag.fill", active: photo.flag == .picked, color: .green) {
                             library.setFlag(photo.flag == .picked ? .none : .picked)
@@ -607,7 +635,7 @@ struct LibraryWorkspaceView: View {
                     }
                     if let cull = photo.cull, !cull.failed {
                         Divider()
-                        Text("AI CULL").font(Theme.text(9.5, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
+                        Text("AI CULL").font(Theme.text(9, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
                         detail("Score", "\(cull.score) / 100")
                         if let category = cull.facetCategory {
                             detail("Category", category.replacingOccurrences(of: "_", with: " "))
@@ -654,18 +682,19 @@ struct LibraryWorkspaceView: View {
                         .font(Theme.ui(11)).foregroundStyle(Theme.dim)
                 }
             }
-            .padding(14)
+            .padding(12)
         }
         .background(Theme.panel)
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).foregroundStyle(Theme.dim).frame(width: 60, alignment: .leading)
-            Text(value).frame(maxWidth: .infinity, alignment: .trailing)
+            Text(label).font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                .frame(width: 58, alignment: .leading)
+            Text(value).font(Theme.ui(11.5)).foregroundStyle(Theme.label)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .multilineTextAlignment(.trailing).textSelection(.enabled)
         }
-        .font(Theme.ui(10.5)).foregroundStyle(Theme.label)
     }
 
     private func flagButton(_ title: String, _ symbol: String, active: Bool, color: Color, action: @escaping () -> Void) -> some View {
@@ -933,51 +962,60 @@ private struct LibraryCard: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 4).fill(Theme.film)
+                    RoundedRectangle(cornerRadius: 3).fill(Theme.film)
                     if let image {
-                        Image(decorative: image, scale: 2).resizable().scaledToFit().padding(4)
+                        Image(decorative: image, scale: 2).resizable().scaledToFit().padding(3)
                     } else if photo.missing {
-                        Text("Offline").font(Theme.text(14, italic: true)).foregroundStyle(Theme.warn)
+                        Text("Offline").font(Theme.text(13, italic: true)).foregroundStyle(Theme.warn)
                     } else {
-                        Image(systemName: "photo").font(.system(size: 15)).foregroundStyle(Theme.dim)
+                        Image(systemName: "photo").font(.system(size: 14)).foregroundStyle(Theme.dim)
                     }
                 }
                 .frame(maxWidth: .infinity).frame(height: size)
-                .overlay(alignment: .topTrailing) {
-                    if photo.flag == .picked {
-                        Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(.green).padding(6)
-                    } else if photo.flag == .rejected {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(.red).padding(6)
-                    }
-                }
                 .overlay(alignment: .topLeading) {
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .symbolRenderingMode(.palette)
-                            .foregroundStyle(Theme.onAccent, Theme.accent)
-                            .padding(6)
+                            .foregroundStyle(Theme.paper, Theme.select)
+                            .padding(5)
                     }
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: 4)
-                        .strokeBorder(selected || isActive ? Theme.accent : Theme.line,
-                                      lineWidth: selected || isActive ? 1.4 : 0.6)
+                    RoundedRectangle(cornerRadius: 3)
+                        .strokeBorder(selected || isActive ? Theme.select : Theme.line,
+                                      lineWidth: selected || isActive ? 1.5 : 0.5)
                 }
-                Text(photo.file.name).font(Theme.ui(10)).lineLimit(1).truncationMode(.middle)
+                // Two lines: name, then rating, Facet's 0–10 score and flag.
+                Text(photo.file.name).font(Theme.ui(11, weight: .medium)).lineLimit(1)
+                    .truncationMode(.middle)
                     .foregroundStyle(selected ? Theme.paper : Theme.label)
-                HStack(spacing: 2) {
+                HStack(spacing: 5) {
                     ForEach(1 ... 5, id: \.self) { score in
                         Image(systemName: score <= photo.rating ? "star.fill" : "star")
-                            .font(.system(size: 8)).foregroundStyle(score <= photo.rating ? Theme.accent : Theme.dim)
+                            .font(.system(size: 7.5))
+                            .foregroundStyle(score <= photo.rating ? Theme.label : Theme.line)
+                    }
+                    if let cull = photo.cull, !cull.failed {
+                        Text(String(format: "%.1f", Double(cull.score) / 10))
+                            .font(Theme.ui(9, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 0)
+                    if photo.flag == .picked {
+                        Circle().fill(.green).frame(width: 5, height: 5)
+                    } else if photo.flag == .rejected {
+                        Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(Theme.warn)
                     }
                 }
+                .frame(height: 10)
             }
-            .padding(4)
-            .background(selected ? Theme.accent.opacity(0.12) : hovered ? Theme.panel : .clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(3)
+            .background(selected ? Theme.select.opacity(0.10) : hovered ? Theme.panel : .clear,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

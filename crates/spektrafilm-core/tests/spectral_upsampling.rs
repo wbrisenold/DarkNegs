@@ -65,7 +65,7 @@ fn assert_close(got: f64, want: f64, what: &str) {
 }
 
 /// hanatos2025 balances its adaptation window on the LUT's own neutral at
-/// the reference illuminant; the reflectance methods relight by the
+/// the reference illuminant; the reflectance methods scale by the
 /// reference illuminant and normalise each channel on their neutral at the
 /// D65 scene white, so that neutral lands on (1, 1, 1). Built without input
 /// gamut compression, which has its own fixtures.

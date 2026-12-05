@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-negs-relight = { path = "../negs-relight" }
 spektrafilm-core.workspace = true
 spektrafilm-gpu.workspace = true
 spektrafilm-math.workspace = true
@@ -19,6 +18,14 @@ serde_json.workspace = true
 anyhow.workspace = true
 image.workspace = true
 tracing-subscriber.workspace = true
+# Facet's aesthetic input needs a CLIP encoder: the crate owns the axis maths,
+# this runtime owns the model. Weights are fetched once at run time, never
+# vendored, so a clean build needs no network (see `clip_aesthetic`).
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
+ureq = "2"
 
 [dev-dependencies]
 spektrafilm-model.workspace = true

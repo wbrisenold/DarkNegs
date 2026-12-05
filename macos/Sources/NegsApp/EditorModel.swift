@@ -5678,23 +5678,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             guard isCurrent(frame) else { return scheduleRender() }
         }
         let buffer = engine.directory.appendingPathComponent("preview.rgba")
-        // Relight shades only once its surface is estimated for this
-        // photograph; until then the frame renders as it does without it.
         var renderParams = snapshot.params
-        var relightMap: String?
-        if renderParams["relight.enabled"].bool {
-            if relightMapFor == source.path { relightMap = relightMapPath }
-            if relightMap == nil { renderParams["relight.enabled"] = .bool(false) }
-        }
         var command: [String: JSONValue] = [
             "command": .string("render"), "input": .string(source.path),
             "source_generation": .number(Double(generation)),
             "film": .string(snapshot.film), "paper": .string(snapshot.paper), "params": renderParams,
             "limit_preview": .bool(snapshot.limitPreview), "preview_path": .string(buffer.path),
         ]
-        if let relightMap {
-            command["relight_map"] = .string(relightMap)
-        }
         // The target describes the cropped photograph; the helper sizes the frame from the crop.
         if ImageSize.mode(of: snapshot.params) == .longestSide, let crop = Self.cropJSON(snapshot.crop) {
             command["crop"] = crop
@@ -5867,11 +5857,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                     showingCachedPreview = false
                     renderAtExportSize = false
                 }
-                // A settled frame knows the photograph and its surface, so this
-                // is where Relight's map is estimated for a saved edit that
-                // arrived switched on, or after a photograph change. Guarded
-                // per photograph, so it runs at most once.
-                if isCurrent(frame), relightEnabled { prepareRelightMap() }
                 let seconds = result["elapsed_ms"].double / 1000
                 let time = "developed in \(seconds.formatted(.number.precision(.fractionLength(seconds < 10 ? 2 : 1)))) s"
                 // The photograph as exported, and whether the shown texture has fewer
@@ -6195,240 +6180,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         } else {
             addBackgroundMask()
         }
-    }
-
-    // MARK: Relight
-
-    /// Relight shades the frame with lights placed on the photograph's
-    /// estimated surface. Its settings live in the usual dotted-path store, so
-    /// they save, copy and paste with the edit; only the surface map is a
-    /// per-photograph artefact and stays in the engine's working directory.
-    var relightEnabled: Bool { value("relight.enabled").bool }
-
-    /// The lights as the store holds them.
-    var relightLights: [JSONValue] { value("relight.lights").array }
-
-    private(set) var relightMapBusy = false
-    private(set) var relightStatus = ""
-
-    /// The surface map the render reads, once it is estimated.
-    var relightMapPath: String? { relightMapURL?.path }
-
-    private var relightMapURL: URL?
-    private var relightMapTask: Task<Void, Never>?
-    /// The photograph the map belongs to, so a new one estimates its own.
-    private var relightMapFor: String?
-
-    func setRelightEnabled(_ on: Bool) {
-        guard set("relight.enabled", .bool(on)) else { return }
-        guard on else { return }
-        if relightLights.isEmpty { addRelightLight() }
-        prepareRelightMap()
-    }
-
-    /// A new light starts on the helper's documented defaults, so it lights the
-    /// frame at once instead of waiting to be dialed in.
-    func addRelightLight() {
-        var lights = relightLights
-        lights.append(Relight.defaultLight)
-        relightSelection = lights.count - 1
-        writeRelightLights(lights, action: "Add Relight Light")
-    }
-
-    func removeRelightLight(at index: Int) {
-        var lights = relightLights
-        guard lights.indices.contains(index) else { return }
-        lights.remove(at: index)
-        relightSelection = min(relightSelection, max(lights.count - 1, 0))
-        writeRelightLights(lights, action: "Remove Relight Light")
-    }
-
-    /// One light as the store holds it.
-    func relightLight(_ index: Int) -> JSONValue {
-        let lights = relightLights
-        return lights.indices.contains(index) ? lights[index] : .null
-    }
-
-    /// A light's number, by field path (`intensity`, `position.0`).
-    func relightLightValue(_ index: Int, _ field: String) -> Double {
-        relightLight(index)[field].double
-    }
-
-    /// Lights are an array, which the dotted-path editor doesn't model, so a
-    /// light's fields are written straight into the store.
-    func setRelightLight(_ index: Int, _ field: String, _ value: Double) {
-        var lights = relightLights
-        guard lights.indices.contains(index) else { return }
-        var light = lights[index]
-        let parts = field.split(separator: ".")
-        if parts.count == 2, let component = Int(parts[1]) {
-            let key = String(parts[0])
-            var values = light[key].array.map(\.double)
-            while values.count < 2 { values.append(0.5) }
-            values[component] = value
-            light[key] = .array(values.map { .number($0) })
-        } else {
-            light[field] = .number(value)
-        }
-        lights[index] = light
-        writeRelightLights(lights, action: "Change Relight Light")
-    }
-
-    func setRelightLightKind(_ index: Int, _ kind: String) {
-        var lights = relightLights
-        guard lights.indices.contains(index) else { return }
-        var light = lights[index]
-        light["kind"] = .string(kind)
-        lights[index] = light
-        writeRelightLights(lights, action: "Change Relight Light")
-    }
-
-    func relightLightColor(_ index: Int) -> [Double] {
-        relightLight(index)["color"].array.map(\.double)
-    }
-
-    func setRelightLightColor(_ index: Int, _ rgb: [Double]) {
-        var lights = relightLights
-        guard lights.indices.contains(index) else { return }
-        var light = lights[index]
-        light["color"] = .array(rgb.map { .number($0) })
-        lights[index] = light
-        writeRelightLights(lights, action: "Change Relight Light")
-    }
-
-    private func writeRelightLights(_ lights: [JSONValue], action: String) {
-        var next = state
-        next.params["relight.lights"] = .array(lights)
-        apply(next, action: action)
-    }
-
-    /// The light the canvas handles and the panel edit.
-    var relightSelection = 0
-
-    /// What the canvas draws: every light's place, and the selected one.
-    var relightOverlay: RelightOverlay? {
-        guard relightEnabled else { return nil }
-        let lights = relightLights
-        guard !lights.isEmpty else { return nil }
-        return RelightOverlay(
-            lights: lights.map { light in
-                let position = light["position"].array.map(\.double)
-                let aim = light["aim"].array.map(\.double)
-                return RelightOverlay.Light(
-                    position: Relight.handle(
-                        kind: light["kind"].string, angle: light["angle"].double,
-                        elevation: light["elevation"].double,
-                        stored: CGPoint(
-                            x: position.count == 2 ? position[0] : 0.5,
-                            y: position.count == 2 ? position[1] : 0.5
-                        )
-                    ),
-                    aim: CGPoint(x: aim.count == 2 ? aim[0] : 0.5, y: aim.count == 2 ? aim[1] : 0.5),
-                    spot: light["kind"].string == "spot",
-                    halfAngle: 5 + 0.8 * CGFloat(light["cone"].double)
-                )
-            },
-            selection: min(relightSelection, lights.count - 1)
-        )
-    }
-
-    func selectRelight(_ index: Int) {
-        guard !relightLights.isEmpty else { return }
-        relightSelection = min(max(index, 0), relightLights.count - 1)
-    }
-
-    /// A dragged handle: a point or spot's place on the photograph, a spot's
-    /// aim, or where the sun shines from.
-    func moveRelight(_ index: Int, aim: Bool, to point: CGPoint) {
-        var lights = relightLights
-        guard lights.indices.contains(index) else { return }
-        var light = lights[index]
-        if light["kind"].string == "directional", !aim {
-            // The sun has no place in the frame, only a direction: where the
-            // handle points is its bearing, and dragging it to the edge brings
-            // it down to the horizon.
-            let sun = Relight.sunDirection(at: point)
-            light["angle"] = .number(sun.angle)
-            light["elevation"] = .number(sun.elevation)
-        } else {
-            light[aim ? "aim" : "position"] = .array([.number(Double(point.x)), .number(Double(point.y))])
-        }
-        lights[index] = light
-        // A drag is one undo step, as a slider's is.
-        beginInteraction()
-        writeRelightLights(lights, action: "Move Relight Light")
-    }
-
-    /// The handle was let go: the drag becomes one undo step.
-    func endRelightDrag() {
-        endInteraction(action: "Move Relight Light")
-    }
-
-    /// Estimates the surface map once per photograph: the render samples its
-    /// normals and relative depth for every light.
-    func prepareRelightMap() {
-        // The light is what the tool does: a saved edit that arrives switched on
-        // with an empty scene gets its first one here rather than doing nothing.
-        if relightEnabled, relightLights.isEmpty { addRelightLight() }
-        // A request that arrives before the photograph is loaded (the section
-        // appears, or the switch is thrown, while the preview decodes) has no
-        // surface yet: return quietly and let the next settled frame ask again.
-        // Bailing without a later retry is how Relight stayed dark with no
-        // error: the map was never estimated and nothing looked for it again.
-        guard let source, let surface = image, !relightMapBusy else { return }
-        if relightMapFor == source.path, relightMapURL != nil { return }
-        let photo = source.path
-        relightMapBusy = true
-        relightStatus = "Estimating the surface from depth…"
-        let preset = depthMaskPreset
-        relightMapTask?.cancel()
-        relightMapTask = Task.detached(priority: .utility) { [weak self] in
-            do {
-                let result = try await DepthMask.estimate(for: surface, preset: preset)
-                guard !Task.isCancelled else { return }
-                guard let map = Relight.surfaceMap(depthPNGBase64: result.depthMapPNGBase64) else {
-                    throw Relight.MapError.depthUnreadable
-                }
-                await self?.finishRelightMap(map, for: photo)
-            } catch {
-                guard !Task.isCancelled else { return }
-                await self?.failRelightMap(error)
-            }
-        }
-    }
-
-    private func finishRelightMap(_ map: Data, for photo: String) {
-        guard let engine else {
-            // Not a dead end: the estimate stays usable, so a retry can store
-            // it once an engine exists instead of leaving the tool silently on.
-            relightMapBusy = false
-            relightStatus = "The surface could not be stored: the image engine is not running."
-            return
-        }
-        let url = engine.directory.appendingPathComponent("relight-map.bin")
-        do {
-            try map.write(to: url, options: .atomic)
-        } catch {
-            failRelightMap(error)
-            return
-        }
-        relightMapURL = url
-        relightMapFor = photo
-        relightMapBusy = false
-        relightStatus = ""
-        // The photograph changed while the estimate ran: the map belongs to
-        // the one it was estimated from, and the new one estimates its own.
-        guard source?.path == photo else { return }
-        // The estimate takes seconds, so the frame that settled while it ran
-        // is still marked current and `render` would skip the map and leave
-        // the photograph unlit. This is an edit like any other: invalidate the
-        // settled frame and the preview cache, then develop with the map.
-        changed()
-    }
-
-    private func failRelightMap(_ error: Error) {
-        relightMapBusy = false
-        relightStatus = "The surface could not be estimated: \(error.localizedDescription)"
     }
 
     private func activeBackgroundMaskOverlay() -> CGImage? {

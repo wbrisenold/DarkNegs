@@ -114,15 +114,12 @@ const SKIPPED: [&str; 3] = [
 /// What a preset doesn't carry: applying one keeps the photograph's values.
 /// How the source is read, its colour space and size, the output encoding,
 /// crop and rotation, the speed and memory settings, CAT16 and the colour
-/// management settings (Negs-only switches), the Prep/Post tabs, how a
-/// scanned negative is read (its route and scan light) and Relight (its
-/// surface is the photograph's, and the tool is Negs-only). Every other params value comes from the preset or, where
-/// Python's GUI has no such setting, Negs's default.
+/// management settings (Negs-only switches), the Prep/Post tabs, and how a
+/// scanned negative is read (its route and scan light). Every other params
+/// value comes from the preset or, where Python's GUI has no such setting,
+/// Negs's default.
 pub const KEPT: &[&str] = &[
     "prep",
-    // Negs-only lights on this photograph's estimated surface; a preset has
-    // no surface to carry them to.
-    "relight",
     "workflow",
     "film_render.convert",
     "io.lens_correction",

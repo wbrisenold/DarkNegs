@@ -123,8 +123,11 @@ enum LibrarySort: String, CaseIterable, Equatable, Identifiable, Sendable {
     }
 }
 
+// Filter chips read the crate's scores and the app's own measurements. No
+// chip decides a reject: Facet's port has no reject verdict, and a reject is
+// the user's flag.
 enum CullFilterChip: CaseIterable, Hashable, Sendable {
-    case eyesOpen, sharp, exposure, aesthetics, composition, aiScore, topPicks, burstLeads, rejects
+    case eyesOpen, sharp, exposure, aesthetics, composition, aiScore, topPicks, burstLeads
     var title: String {
         switch self {
         case .eyesOpen: "Eyes Open"
@@ -135,7 +138,6 @@ enum CullFilterChip: CaseIterable, Hashable, Sendable {
         case .aiScore: "Cull Score 70+"
         case .topPicks: "Top Picks"
         case .burstLeads: "Burst Leads"
-        case .rejects: "AI Rejects"
         }
     }
 
@@ -149,7 +151,6 @@ enum CullFilterChip: CaseIterable, Hashable, Sendable {
         case .aiScore: "sparkles"
         case .topPicks: "rosette"
         case .burstLeads: "square.stack.3d.up"
-        case .rejects: "xmark.circle"
         }
     }
 }
@@ -189,7 +190,11 @@ struct CullAnalysisSummary: Equatable {
 /// A missing aesthetic score means this macOS version did not provide Apple's
 /// on-device aesthetics request; it is never replaced with a guessed value.
 struct CullAnalysis: Codable, Hashable, Sendable {
-    var version: Int = 4
+    /// The scorer that produced this analysis. A frame scored by an older one is
+    /// re-analyzed by the next pass, so a library is never left with scores the
+    /// current engine would not give.
+    static let currentVersion = 5
+    var version: Int = CullAnalysis.currentVersion
     var score: Int
     /// Facet's category for this frame (`negs-cull`); nil on older catalogs.
     var facetCategory: String? = nil
@@ -210,10 +215,6 @@ struct CullAnalysis: Codable, Hashable, Sendable {
     var failed = false
     var reasons: [String]
 
-    var hardReject: Bool {
-        !failed && (eyesOpen == false || sharpness < 18 || (faceSharpness ?? 100) < 28
-            || (exposure ?? 100) < 18 || (faceExposure ?? 100) < 16 || score < 28 || utilityImage)
-    }
 }
 
 struct LibraryPhoto: Codable, Hashable, Identifiable, Sendable {
@@ -527,6 +528,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private(set) var cullProgress = 0
     private(set) var cullTotal = 0
     private(set) var cullAnalysisSummary: CullAnalysisSummary?
+    /// Why a cull run scored nothing, or how many frames failed. Shown by bar.
+    private(set) var cullStatus: String?
     private(set) var error: String?
     /// Where ratings and flags live beside the photographs, as Edit keeps
     /// them; nil, with sidecars off, the catalog alone holds them.
@@ -700,7 +703,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 case .aiScore: (photo.cull?.score ?? -1) >= 70
                 case .topPicks: top.contains(photo.file.url)
                 case .burstLeads: burstLeads.contains(photo.file.url)
-                case .rejects: photo.cull?.hardReject == true
                 }
             }
         }
@@ -766,9 +768,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         if let sceneGroupsCache, sceneGroupsCache.scope == scope {
             return sceneGroupsCache.groups
         }
-        // Keep every successfully analyzed frame in the ranking. Hard rejects
-        // still rank low, but a configured Top N must mean N frames when a
-        // scene contains N analyzed photos. Rank only the current Library view,
+        // Keep every successfully analyzed frame in the ranking: a low Facet
+        // score still ranks low, but a configured Top N must mean N frames when
+        // a scene contains N analyzed photos. Rank only the current Library view,
         // so photos in another folder cannot consume this folder's top slots.
         let eligible = visiblePhotos.filter { $0.cull != nil && !($0.cull?.failed ?? true) }
             .sorted { $0.file.url.path < $1.file.url.path }
@@ -1332,10 +1334,20 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     func analyzeCull(in scope: Set<URL>? = nil, replacingExisting: Bool = false) async {
         guard !analyzingCull else { return }
+        guard engine != nil else {
+            // No helper, no Facet score. Say it; a second model is not an option.
+            cullStatus = "Culling needs the image engine. Reopen Negs to start it."
+            return
+        }
         let candidates = photos.filter {
-            !$0.missing && (scope?.contains($0.file.url) ?? true) && (replacingExisting || $0.cull == nil)
+            // A failed frame holds no score, so it retries; so does one an older
+            // scorer wrote, which is how existing libraries pick up new scoring.
+            !$0.missing && (scope?.contains($0.file.url) ?? true)
+                && (replacingExisting || $0.cull == nil || ($0.cull?.failed ?? false)
+                    || ($0.cull?.version ?? 0) < CullAnalysis.currentVersion)
         }
         guard !candidates.isEmpty else {
+            cullStatus = "Nothing new to analyze."
             cullAnalysisSummary = CullAnalysisSummary(attempted: 0, failed: 0, cancelled: false,
                                                       candidateURLs: [], completedURLs: [], failedURLs: [])
             return
@@ -1345,6 +1357,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         cullProgress = 0
         cullTotal = candidates.count
         cullAnalysisSummary = nil
+        cullStatus = nil
         defer { analyzingCull = false }
 
         var failedCount = 0
@@ -1355,8 +1368,10 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 break
             }
             let engine = engine
+            // The catalog is the library identity the helper calibrates against.
+            let library = storeURL.path
             let result = await Task.detached(priority: .utility) {
-                await CullAnalyzer.analyze(photo.file.url, engine: engine)
+                await CullAnalyzer.analyze(photo.file.url, engine: engine, library: library)
             }.value
             let index = photoIndices[photo.file.url].flatMap { index in
                 photos.indices.contains(index) && photos[index].file.url == photo.file.url ? index : nil
@@ -1384,6 +1399,8 @@ private struct LibraryProjectDocument: Codable, Sendable {
             completedURLs: completedURLs,
             failedURLs: failedURLs
         )
+        // Failures must show; a silent nil hides the reason.
+        cullStatus = failedCount > 0 ? "\(failedCount) of \(cullProgress) frames failed to score." : nil
     }
 
     func setRating(_ rating: Int, for url: URL? = nil) {

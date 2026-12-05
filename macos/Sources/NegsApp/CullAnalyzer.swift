@@ -16,7 +16,10 @@ enum CullAnalyzer {
         let medianLuma: Int
     }
 
-    static func analyze(_ url: URL, engine: EngineClient?) async -> CullAnalysis? {
+    /// `library` is the catalog this frame belongs to, so the helper can score
+    /// it against that library's own aesthetic distribution rather than the
+    /// reference one.
+    static func analyze(_ url: URL, engine: EngineClient?, library: String) async -> CullAnalysis? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }
@@ -66,9 +69,12 @@ enum CullAnalyzer {
         // Facet's own models could supply (CLIP aesthetic, IQA, placement) stay
         // absent rather than being replaced by a different model's value.
         guard let facet = await facetScore(image, source: source, engine: engine,
+                                           library: library,
                                            faces: faces, eyesOpen: eyesOpen,
                                            faceSharpness: sharpness.face,
-                                           faceQuality: faceCaptureQuality)
+                                           faceQuality: faceCaptureQuality,
+                                           composition: composition,
+                                           aesthetic: aesthetic?.score)
         else { return nil }
         let score = Int((facet.score * 10).rounded())
 
@@ -156,9 +162,11 @@ enum CullAnalyzer {
     /// Facet's aggregate via the helper. `nil` fails the frame: there is no
     /// second scorer to fall back on.
     private static func facetScore(_ image: CGImage, source: CGImageSource,
-                                   engine: EngineClient?, faces: [VNFaceObservation],
+                                   engine: EngineClient?, library: String,
+                                   faces: [VNFaceObservation],
                                    eyesOpen: Bool?, faceSharpness: Int?,
-                                   faceQuality: Int?) async -> FacetScore?
+                                   faceQuality: Int?, composition: Int?,
+                                   aesthetic: Int?) async -> FacetScore?
     {
         guard let engine, let rgb = rgbBytes(image) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -175,11 +183,9 @@ enum CullAnalyzer {
         do { try rgb.write(to: url) } catch { return nil }
         defer { try? FileManager.default.removeItem(at: url) }
 
-        var command: [String: JSONValue] = [
-            "command": .string("cull_score"),
-            "image": .string(url.path),
-            "width": .number(Double(image.width)),
-            "height": .number(Double(image.height)),
+        // The helper nests every measurement under `inputs`; sent flat, they are
+        // ignored and the scorer falls back to Facet's neutral defaults.
+        var inputs: [String: JSONValue] = [
             "face_count": .number(Double(faces.count)),
             "face_ratio": .number(faceRatio),
         ]
@@ -189,30 +195,54 @@ enum CullAnalyzer {
             ("shutter_speed", shutter),
             ("face_sharpness", faceSharpness.map { Double($0) / 10.0 }),
             ("face_quality", faceQuality.map { Double($0) / 10.0 }),
+            ("comp_score", composition.map { Double($0) / 10.0 }),
+            // Only used when the CLIP axis has no weights on this machine.
+            ("aesthetic_vision", aesthetic.map { Double($0) / 10.0 }),
         ] where value != nil {
-            command[key] = .number(value!)
+            inputs[key] = .number(value!)
         }
-        if let eyesOpen { command["is_blink"] = .bool(!eyesOpen) }
-        if faces.count >= 4 { command["is_group_portrait"] = .bool(true) }
+        if let eyesOpen { inputs["is_blink"] = .bool(!eyesOpen) }
+        if faces.count >= 4 { inputs["is_group_portrait"] = .bool(true) }
+
+        let command: [String: JSONValue] = [
+            "command": .string("cull_score"),
+            "image": .string(url.path),
+            "width": .number(Double(image.width)),
+            "height": .number(Double(image.height)),
+            "library": .string(library),
+            "inputs": .object(inputs),
+        ]
 
         guard let (_, reply) = try? await engine.request(command) else { return nil }
         return FacetScore(score: reply["score"].double, category: reply["category"].string)
     }
 
     /// The analysis frame as packed RGB8, the buffer `negs-cull` reads.
+    ///
+    /// Quartz has no 24-bit RGB bitmap context: the 3-byte-per-pixel form below
+    /// returns nil, which failed every frame before it could be scored. Draw
+    /// into RGBA and drop the alpha byte instead.
     private static func rgbBytes(_ image: CGImage) -> Data? {
         let width = image.width, height = image.height
         guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        var pixels = [UInt8](repeating: 0, count: width * height * 3)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
-                                          bitsPerComponent: 8, bytesPerRow: width * 3, space: space,
-                                          bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                                          bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return false }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        return drawn ? Data(pixels) : nil
+        guard drawn else { return nil }
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for pixel in 0 ..< (width * height) {
+            let source = pixel * 4, target = pixel * 3
+            rgb[target] = pixels[source]
+            rgb[target + 1] = pixels[source + 1]
+            rgb[target + 2] = pixels[source + 2]
+        }
+        return Data(rgb)
     }
 
     /// Capture time from embedded image metadata (including RAW metadata).

@@ -750,6 +750,15 @@ fn raw_exif_orientation(
 /// neutral, reaching neutral at the white level. See [`calibrate`].
 const RAW_DESATURATE_FROM: f32 = 0.85;
 
+/// Camera-channel value at which a sensor channel counts as clipped. The
+/// sensor records nothing above its white level, so a clipped channel comes
+/// out of decoding at about 1.
+const RAW_HIGHLIGHT_CLIP: f32 = 0.995;
+
+/// Radius, in pixels, of the neighbourhood a clipped channel takes its local
+/// colour ratio from.
+const RAW_HIGHLIGHT_RADIUS: usize = 2;
+
 use rawler::imgop::xyz::Illuminant;
 
 /// Camera RGB → linear sRGB for a `ColorMatrix` given under `illuminant`.
@@ -785,10 +794,12 @@ fn camera_to_srgb_matrix(matrix: &[f32], illuminant: Illuminant) -> [[f32; 4]; 3
 /// negative channels (colours outside sRGB) and rescaled every pixel with a
 /// channel above 1, whether or not the sensor had clipped there, so bright
 /// but unclipped highlights lost their linearity and saturation. Here the
-/// result stays linear and unclamped. Only near the sensor's white level,
-/// where a clipped channel would show as false (typically magenta) colour,
-/// is a pixel blended toward the neutral of the same luminance: not at all
-/// below [`RAW_DESATURATE_FROM`] of the white level, fully at it.
+/// result stays linear and unclamped. Clipped channels are rebuilt from the
+/// unclipped ones before the matrix ([`reconstruct_clipped_channels`]). A
+/// pixel that still reaches the white level — all channels clipped, or too
+/// little valid colour around it to rebuild — is blended toward the neutral
+/// of the same luminance: not at all below [`RAW_DESATURATE_FROM`] of the
+/// white level, fully at it.
 fn calibrate(
     raw: &rawler::RawImage,
     intermediate: rawler::imgop::develop::Intermediate,
@@ -835,11 +846,15 @@ fn calibrate(
     };
     match intermediate {
         Intermediate::ThreeColor(mut pixels) => {
+            reconstruct_clipped_channels(&mut pixels.data, pixels.width, pixels.height);
             pixels.data.par_iter_mut().for_each(|p| *p = develop(p));
             Intermediate::ThreeColor(pixels)
         }
         Intermediate::FourColor(pixels) => {
-            let data = pixels.data.par_iter().map(|p| develop(p)).collect();
+            let mut data: Vec<[f32; 3]> =
+                pixels.data.iter().map(|p| [p[0], p[1], p[2]]).collect();
+            reconstruct_clipped_channels(&mut data, pixels.width, pixels.height);
+            data.par_iter_mut().for_each(|p| *p = develop(p));
             Intermediate::ThreeColor(rawler::pixarray::Color2D::new_with(
                 data,
                 pixels.width,
@@ -847,6 +862,88 @@ fn calibrate(
             ))
         }
         mono @ Intermediate::Monochrome(_) => mono,
+    }
+}
+
+/// Rebuild clipped camera channels from the unclipped channels around them.
+///
+/// A sensor records nothing above its white level, so a channel that reached
+/// it carries no value of its own. A pixel clipped in one or two channels
+/// still has the others, and the pixels around it that clipped nowhere carry
+/// the local channel ratios; scaling those ratios to this pixel's unclipped
+/// channels restores the missing ones without inventing colour. A pixel
+/// clipped in every channel has no ratio left to recover and is left for the
+/// near-white neutral blend in [`calibrate`]. Rebuilt values stay at or below
+/// the white level.
+fn reconstruct_clipped_channels(pixels: &mut [[f32; 3]], width: usize, height: usize) {
+    if width == 0 || height == 0 || pixels.len() != width * height {
+        return;
+    }
+    let clipped: Vec<bool> = pixels
+        .iter()
+        .map(|p| p.iter().any(|&v| v >= RAW_HIGHLIGHT_CLIP))
+        .collect();
+    if !clipped.iter().any(|&c| c) {
+        return;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if !clipped[index] {
+                continue;
+            }
+            let pixel = pixels[index];
+            let unclipped = pixel.map(|v| v < RAW_HIGHLIGHT_CLIP);
+            if unclipped.iter().all(|&u| !u) {
+                continue;
+            }
+            let mut sums = [0.0f32; 3];
+            let mut count = 0u32;
+            let y0 = y.saturating_sub(RAW_HIGHLIGHT_RADIUS);
+            let y1 = (y + RAW_HIGHLIGHT_RADIUS).min(height - 1);
+            let x0 = x.saturating_sub(RAW_HIGHLIGHT_RADIUS);
+            let x1 = (x + RAW_HIGHLIGHT_RADIUS).min(width - 1);
+            for sy in y0..=y1 {
+                for sx in x0..=x1 {
+                    let neighbour = sy * width + sx;
+                    if clipped[neighbour] {
+                        continue;
+                    }
+                    let values = pixels[neighbour];
+                    for channel in 0..3 {
+                        sums[channel] += values[channel];
+                    }
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            let mut rebuilt = pixel;
+            for channel in 0..3 {
+                if unclipped[channel] {
+                    continue;
+                }
+                let mut weighted = 0.0f32;
+                let mut weight = 0.0f32;
+                for source in 0..3 {
+                    if !unclipped[source] || sums[source] <= f32::EPSILON {
+                        continue;
+                    }
+                    // The candidate value, weighted by this channel's own
+                    // brightness; a brighter unclipped channel carries a
+                    // less noisy ratio.
+                    weighted += pixel[source] * pixel[source] * (sums[channel] / sums[source]);
+                    weight += pixel[source];
+                }
+                if weight > f32::EPSILON {
+                    rebuilt[channel] = (weighted / weight).clamp(0.0, 1.0);
+                }
+            }
+            if rebuilt != pixel {
+                pixels[index] = rebuilt;
+            }
+        }
     }
 }
 
@@ -986,6 +1083,50 @@ mod tests {
                 1.0, 1.0, -1.0,  0.4, 0.5, 0.6,  0.7, 0.8, 0.9,
             ]);
             assert_eq!(img.data, want);
+        }
+    }
+
+    mod highlight_reconstruction {
+        use super::super::reconstruct_clipped_channels;
+
+        /// A small frame of one flat camera colour, with `centre` placed in
+        /// the middle; the surrounding pixels are never clipped.
+        fn frame(centre: [f32; 3]) -> (Vec<[f32; 3]>, usize) {
+            const SIZE: usize = 9;
+            let mut pixels = vec![[0.42f32, 0.34, 0.26]; SIZE * SIZE];
+            pixels[SIZE * SIZE / 2] = centre;
+            (pixels, SIZE)
+        }
+
+        #[test]
+        fn one_clipped_channel_is_rebuilt_from_the_local_ratio() {
+            let (mut pixels, size) = frame([1.0, 0.34, 0.26]);
+            reconstruct_clipped_channels(&mut pixels, size, size);
+            let centre = pixels[size * size / 2];
+            assert!((centre[0] - 0.42).abs() < 1e-4, "{centre:?}");
+            assert_eq!((centre[1], centre[2]), (0.34, 0.26));
+            assert!(centre.iter().all(|&v| v <= 1.0), "{centre:?}");
+        }
+
+        #[test]
+        fn two_clipped_channels_keep_the_neighbourhood_hue() {
+            let (mut pixels, size) = frame([1.0, 1.0, 0.26]);
+            reconstruct_clipped_channels(&mut pixels, size, size);
+            let centre = pixels[size * size / 2];
+            assert!((centre[0] - 0.42).abs() < 1e-4, "{centre:?}");
+            assert!((centre[1] - 0.34).abs() < 1e-4, "{centre:?}");
+            assert_eq!(centre[2], 0.26);
+            // Rebuilding both channels must not leave a magenta cast: red
+            // stays above green, and blue below it, as in the neighbours.
+            assert!(centre[0] > centre[1] && centre[1] > centre[2], "{centre:?}");
+            assert!(centre.iter().all(|&v| v <= 1.0), "{centre:?}");
+        }
+
+        #[test]
+        fn a_pixel_clipped_in_every_channel_is_left_for_the_neutral_blend() {
+            let (mut pixels, size) = frame([1.0, 1.0, 1.0]);
+            reconstruct_clipped_channels(&mut pixels, size, size);
+            assert_eq!(pixels[size * size / 2], [1.0, 1.0, 1.0]);
         }
     }
 

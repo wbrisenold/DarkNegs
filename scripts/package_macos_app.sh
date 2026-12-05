@@ -210,7 +210,6 @@ cp macos/Fonts/Newsreader-Negs.ttf macos/Fonts/Newsreader-Negs-Italic.ttf macos/
     macos/Fonts/OFL-JetBrainsMono.txt "$APP_BUNDLE/Contents/Resources/Fonts/"
 cp LICENSE "$APP_BUNDLE/Contents/Resources/LICENSE.txt"
 mkdir -p "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses"
-cp macos/ThirdPartyLicenses/Hncs-MIT.txt "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/"
 cp "$depth_source/LICENSE" "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/Depth-Anything.cpp-MIT.txt"
 cp "$depth_source/third_party/ggml/LICENSE" "$APP_BUNDLE/Contents/Resources/ThirdPartyLicenses/ggml-MIT.txt"
 # Vendored RAW decoders compiled into the engine (vendor/README.md).

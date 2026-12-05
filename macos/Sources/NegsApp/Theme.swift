@@ -31,6 +31,8 @@ enum Theme {
         /// Omarchy / Gruvbox inspired amber over Resolve graphite.
         static let accent: UInt32 = 0xD79921
         static let warn: UInt32 = 0xEF7265
+        /// Selection ring. Blue, so amber stays the action colour.
+        static let select: UInt32 = 0x4C8DFF
         static let onAccent: UInt32 = 0x171717
         static let blank: UInt32 = 0x222222
     }
@@ -40,6 +42,7 @@ enum Theme {
     static let line = color(Hex.line), track = color(Hex.track), dim = color(Hex.dim)
     static let label = color(Hex.label), paper = color(Hex.paper), accent = color(Hex.accent)
     static let warn = color(Hex.warn), onAccent = color(Hex.onAccent), blank = color(Hex.blank)
+    static let select = color(Hex.select)
 
     /// The same tokens for AppKit and Core Animation. Colours set once on a
     /// view or layer must be set again on `Theme.didChange`.

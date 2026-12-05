@@ -337,20 +337,8 @@ fn read_params(path: &Path) -> Result<RuntimeParams> {
     let mut value: serde_json::Value =
         serde_json::from_str(&text).context("parsing params file")?;
     spektrafilm_core::params::infer_input_interpretation(&mut value);
-    // Relight surface map travels beside the params as a path, never inside
-    // them: per-run scene data, not an edit.
-    let map_path = value
-        .get("relight_map_path")
-        .and_then(|path| path.as_str())
-        .map(str::to_owned);
-    let mut params: RuntimeParams = serde_json::from_value(value).context("parsing params file")?;
+    let params: RuntimeParams = serde_json::from_value(value).context("parsing params file")?;
     params.prep.validate().map_err(anyhow::Error::msg)?;
-    params.relight.validate().map_err(anyhow::Error::msg)?;
-    if let Some(path) = map_path {
-        let bytes = std::fs::read(&path).with_context(|| format!("reading relight map {path}"))?;
-        let map = spektrafilm_core::prep::read_relight_map(&bytes).map_err(anyhow::Error::msg)?;
-        params.relight_map = Some(std::sync::Arc::new(map));
-    }
     Ok(params)
 }
 
@@ -888,7 +876,7 @@ mod raw_wb_tests {
     }
 
     #[test]
-    fn read_params_accepts_agx_output_look() {
+    fn read_params_accepts_a_removed_agx_look() {
         let path = std::env::temp_dir().join(format!(
             "negs-agx-params-{}-{}.json",
             std::process::id(),
@@ -899,9 +887,10 @@ mod raw_wb_tests {
 
         let params = read_params(&path).expect("AgX params file should deserialize");
 
+        // AgX · Negs Fit was removed: the saved look loads as the original output.
         assert_eq!(
             params.io.effective_render_look(),
-            spektrafilm_core::params::RenderLook::Agx
+            spektrafilm_core::params::RenderLook::Off
         );
     }
 

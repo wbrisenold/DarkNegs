@@ -50,9 +50,6 @@ pub struct PostParams {
     /// ME deSatch cone-space density controls from SpektraFilm Studio.
     #[serde(default)]
     pub color_density: ColorDensityParams,
-    /// Controls for the optional HNCS finishing transform.
-    #[serde(default)]
-    pub hncs: HncsParams,
     /// PNG-encoded grayscale background mask, base64 encoded for sidecar portability.
     #[serde(default)]
     pub background_mask_png_base64: String,
@@ -105,30 +102,6 @@ pub struct BackgroundMaskLayer {
     /// Colour space used to develop the input given to LaMa.
     #[serde(default)]
     pub inpaint_color_space: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct HncsParams {
-    #[serde(default = "default_hncs_clahe_strength")]
-    pub clahe_strength: f32,
-    #[serde(default = "default_hncs_skin_protection")]
-    pub skin_protection: f32,
-}
-
-fn default_hncs_clahe_strength() -> f32 {
-    55.0
-}
-fn default_hncs_skin_protection() -> f32 {
-    55.0
-}
-
-impl Default for HncsParams {
-    fn default() -> Self {
-        Self {
-            clahe_strength: 55.0,
-            skin_protection: 55.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

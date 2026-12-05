@@ -17,7 +17,6 @@ film-expand.webp	web/sample/DSC_2498.dng	Enable Expand|Black Point	a02fc50f	Expa
 library-projects.webp	-	ALBUMS|Add Folder|Picked	4d6500b7	Library workspace with albums, nested folders, scoped review filters and the inspector; thumbnails are the sample group.
 linux-app.webp	-	-	d1e8cf6b	Upstream Linux app capture, not built from this fork.
 me-desatch.webp	web/sample/DSC_6008.dng	ME deSatch	22bc67c1	Global and hue-family density controls.
-output-looks.webp	web/sample/DSC_2498.dng	AgX · Negs Fit	a02fc50f	Output Transform control with the AgX look selected.
 raw-white-balance.webp	web/sample/DSC_6008.dng	Link tint to temperature	22bc67c1	Custom white-balance wheel and neutral picker on a RAW sample.
 reset-defaults.webp	web/sample/DSC_2498.dng	GLOBAL RESET DEFAULTS	a02fc50f	Global reset defaults popover with parameter-group checkboxes.
 scope-clipping.webp	web/sample/DSC_6008.dng	Clipping indicators	8ad21f54	Clipped highlights in red and crushed shadows in blue.

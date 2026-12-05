@@ -228,10 +228,10 @@ pub fn compute_tc_lut(spectra_lut: &SpectraLut, sensitivity: &[[f64; 3]]) -> TcL
 }
 
 /// TC → film-raw LUT for a reflectance method (upstream
-/// `compute_reflectance_tc_lut`): relight each reflectance by the film's
+/// `compute_reflectance_tc_lut`): scale each reflectance by the film's
 /// reference illuminant, integrate against the sensitivity, then divide each
 /// channel by the response to the method's own neutral, its reflectance at
-/// the scene-illuminant chromaticity (`scene_xy`), relit the same way. A
+/// the scene-illuminant chromaticity (`scene_xy`), scaled the same way. A
 /// neutral input, which the runtime projects under the scene illuminant,
 /// lands on (1, 1, 1).
 ///

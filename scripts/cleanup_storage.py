@@ -2,8 +2,10 @@
 """Preview or remove known disposable outputs in the current checkout.
 
 Run with builds stopped. Defaults to a dry run; --apply deletes the listed paths.
-Other worktrees, release packages, RAW inputs, source, logs and measurements
-are left alone. --debug also removes the complete Cargo development build.
+Every Cargo incremental cache under target/ is disposable, one per target dir
+and profile, so the app build's caches (--target-dir target/macos-app) count
+too. Other worktrees, release packages, RAW inputs, source, logs and
+measurements are left alone. --debug also removes the Cargo development build.
 --build-caches removes the local packaged-app cache, Intel Cargo test cache,
 and Cargo development build while preserving target/release and dist/.
 --sweep [DAYS] also runs cargo-sweep on target/, deleting Cargo artifacts that no
@@ -31,6 +33,22 @@ def safe_path(root, path):
     return True
 
 
+# Cargo writes one incremental cache per target dir and profile. Any fixed
+# depth misses one: cleaning only target/debug/incremental left 1.4 GiB of app
+# build tree unreclaimed. Walk every cache instead. Study dirs keep theirs:
+# those are measurements, not caches.
+STUDY_DIRS = ("memory-study", "speed-study")
+
+
+def incremental_caches(target):
+    for path in target.rglob("incremental"):
+        if not path.is_dir():
+            continue
+        if any(part in STUDY_DIRS for part in path.relative_to(target).parts):
+            continue
+        yield path
+
+
 def candidates(root, debug=False, build_caches=False):
     target = root / "target"
     if not safe_path(root, target):
@@ -38,10 +56,15 @@ def candidates(root, debug=False, build_caches=False):
     if build_caches:
         paths = [target / "macos-app", target / "x86_64-apple-darwin", target / "debug"]
         return sorted(p for p in paths if safe_path(root, p) and p.exists())
-    paths = [target / "debug" if debug else target / "debug/incremental"]
+    if debug:
+        paths = [target / "debug"]
+    else:
+        paths = list(incremental_caches(target))
     package = target / "macos-app"
     if safe_path(root, package):
-        for pattern in ("verify.*", "dmg.*", "package.*"):
+        # promotion.* is the staging copy: a killed build never runs its trap,
+        # so the staging dir can outlive it at a full app-bundle copy each time.
+        for pattern in ("verify.*", "dmg.*", "package.*", "promotion.*"):
             paths.extend(p for p in package.glob(pattern) if p.is_dir())
     for name in ("memory-study", "speed-study"):
         study = target / name

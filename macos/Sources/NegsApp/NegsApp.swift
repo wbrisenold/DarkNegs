@@ -776,11 +776,7 @@ struct CanvasArea: View {
             maskBrushSubtract: model.backgroundMaskBrushSubtract,
             maskStrokeBegan: { [model] point in model.beginBackgroundMaskStroke(at: point) },
             maskStrokeChanged: { [model] point in model.continueBackgroundMaskStroke(at: point) },
-            maskStrokeEnded: { [model] in model.endBackgroundMaskStroke() },
-            relight: model.comparisonMode == .off && model.original == nil ? model.relightOverlay : nil,
-            relightDragged: { [model] index, aim, point in model.moveRelight(index, aim: aim, to: point) },
-            relightSelected: { [model] index in model.selectRelight(index) },
-            relightReleased: { [model] in model.endRelightDrag() }
+            maskStrokeEnded: { [model] in model.endBackgroundMaskStroke() }
         )
     }
 

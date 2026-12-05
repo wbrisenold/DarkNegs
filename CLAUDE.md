@@ -18,3 +18,17 @@ every session; nothing here overrides it. This file only says what lives where.
 - No driving or screenshotting the macOS app; the human verifies visuals.
 - One build at a time; keep `target/macos-app` warm.
 - No user photos, licensed LUTs, or `web/sample` assets in commits.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `wbrisenold/DarkNegs`, via `gh --repo wbrisenold/DarkNegs`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root, neither present yet). See `docs/agents/domain.md`.

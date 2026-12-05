@@ -135,7 +135,7 @@ enum JSONValue: Codable, Equatable, Sendable {
             }
             return .object(result)
         case let (.array(defaults), .array(values)):
-            // A list without a fixed length, such as Relight's lights, restores
+            // A list without a fixed length, such as saved mask layers, restores
             // against its first default entry: an empty default must not throw
             // away the entries a photograph saved.
             guard let template = defaults.first else { return saved }

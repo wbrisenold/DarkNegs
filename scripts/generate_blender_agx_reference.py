@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate Blender's AgX/PBR colour data and the reference fixtures.
+"""Regenerate Blender's AgX colour data and the reference fixtures.
 
 Not used by the build or CI: the checked-in tables and fixtures make the tests
 offline and deterministic. Run this to refresh them, or to prove the recorded
@@ -35,7 +35,6 @@ DATA = ROOT / "crates/spektrafilm-core/data/agx"
 SHAS = {
     "config.ocio": "aa4142b29b5a472aa5cb895020aa8cb673c95a31660eeee451f8a820694d3b16",
     "AgX_Base_sRGB.cube": "e707a36f3e90ee79bc342332febf91334c02ce3974cac700ece00ca9d4507491",
-    "pbrNeutral.cube": "cc177eeaa09e43a7d1a3e59e0745beba09a5190764259db58a485513a143f0b9",
     "luminance_compensation_bt2020.cube": "e3f5adcd8c08f77a96be141e8d504d58125cc80216a7a641abc970c85840cfd2",
     "xyz_E_to_D65.spimtx": "24c1d78b42022f9a996b0f568b3fd6ceadb70a41e58520bc720fd618559c5301",
 }
@@ -237,7 +236,6 @@ def main() -> None:
     config = ocio.Config.CreateFromFile(str(DATA / "config.ocio"))
 
     write_3d("agx_base_srgb_57.bin", read_cube(scratch / "AgX_Base_sRGB.cube"))
-    write_3d("khronos_pbr_neutral_57.bin", read_cube(scratch / "pbrNeutral.cube"))
 
     for slug, name in LOOKS.items():
         write_3d(
@@ -289,34 +287,6 @@ def main() -> None:
         )
         + "\n"
     )
-
-    for view, filename in (("Khronos PBR Neutral", "pbr_neutral.json"),):
-        processor = config.getProcessor(
-            "Linear Rec.709", "sRGB", view, ocio.TRANSFORM_DIR_FORWARD
-        ).getDefaultCPUProcessor()
-        processor_cases = cases_for(processor)
-        for extra in ([0.01] * 3, [0.9, 0.9, 0.1], [0.1, 0.9, 0.9], [0.9, 0.5, 0.2]):
-            pixel = np.array(extra, dtype=np.float32)
-            processor.applyRGB(pixel)
-            processor_cases.append(
-                {
-                    "linear_rec709": [float(value) for value in extra],
-                    "srgb": [float(value) for value in pixel],
-                }
-            )
-        (DATA / filename).write_text(
-            json.dumps(
-                {
-                    "reference": (
-                        f'Blender v4.5.0 OCIO view "{view}", '
-                        "display sRGB, source Linear Rec.709"
-                    ),
-                    "cases": processor_cases,
-                },
-                indent=1,
-            )
-            + "\n"
-        )
 
     for temporary in [DATA / "config.ocio", *scratch.iterdir()]:
         temporary.unlink(missing_ok=True)
