@@ -4127,4 +4127,53 @@ mod tests {
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// Scopes ride the render's own buffer: one packet, no second request.
+    #[test]
+    fn a_render_writes_the_scopes_it_was_asked_for() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let dir = std::env::temp_dir().join(format!("negs-render-scopes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("input.png");
+        let source = ImageBuf::from_data(
+            8,
+            8,
+            (0..64).flat_map(|i| [i as f32 / 63.0; 3]).collect(),
+        );
+        spektrafilm_io::save_image(&source, &input, None).unwrap();
+        let preview = dir.join("preview.rgba");
+        let packet = dir.join("scopes.packet");
+        let mut session = Session::default();
+        session
+            .handle(
+                Request {
+                    id: 1,
+                    command: Command::Render {
+                        input,
+                        source_generation: 1,
+                        film: "kodak_portra_400".into(),
+                        paper: "kodak_portra_endura".into(),
+                        params: Box::new(RuntimeParams::default()),
+                        limit_preview: true,
+                        preview_path: Some(preview),
+                        interactive_scale: None,
+                        crop: None,
+                        max_source_pixels: None,
+                        retain_output: None,
+                        scopes: Some(ScopesRequest {
+                            output: packet.clone(),
+                            crop: None,
+                            rotate_cw: 0,
+                        }),
+                    },
+                },
+                &data,
+            )
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&packet).unwrap().len(),
+            crate::scopes::PACKET_BYTES
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

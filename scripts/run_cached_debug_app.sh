@@ -133,7 +133,7 @@ cp "$exporter_dir/spektrafilm-f64" "$staged_app/Contents/MacOS/spektrafilm-f64"
 # Copy only changed data (and drop stale entries) rather than rewriting all
 # 1,390 files. `profile-sources` is build-time input the app never reads.
 mkdir -p "$staged_app/Contents/Resources/data"
-rsync -a --delete --exclude 'profile-sources/' \
+rsync -a --delete --delete-excluded --exclude 'profile-sources/' \
     "$repo_root/data/" "$staged_app/Contents/Resources/data/"
 mkdir -p "$staged_app/Contents/Resources/ThirdPartyLicenses"
 rm -rf "$staged_app/Contents/Resources/RapidRetouch"
