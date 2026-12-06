@@ -794,6 +794,9 @@ struct LibraryWorkspaceView: View {
             guard response == .OK else { return }
             let urls = panel.urls
             Task {
+                // The destination is the album the user chose, not whatever
+                // happened to be selected while the scan ran.
+                library.selectedAlbumID = albumID
                 await library.importFolders(urls)
                 let paths = Set(urls.map { $0.standardizedFileURL.path })
                 let folderIDs = Set(library.folders.filter { paths.contains($0.path) }.map(\.id))

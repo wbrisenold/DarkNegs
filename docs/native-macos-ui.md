@@ -250,27 +250,7 @@ The packaged app locates its executables and resources relative to its bundle.
 
 ## Validation
 
-```sh
-cargo test -p spektrafilm-native -p spektrafilm-gui
-cargo test -p spektrafilm-cli --test process_failures
-swift test --package-path macos --scratch-path target/swift-native
-python3 scripts/check_native_macos.py
-python3 scripts/verify_macos_package.py --zip dist/negs-macos.zip --output-dir /tmp/negs-package-check
-```
-
-Swift tests cover full-schema preservation, inspector paths against Rust defaults,
-profile metadata, protocol recovery, IOSurface preview conversion, rapid edits
-while a render is in flight, undo/redo including one step per slider drag,
-slider snapping, canvas rotation, cancellation preserving an existing output,
-cleanup of files and exporters left by a crashed launch, and the export engine
-choice (tool lookup, binary and backend, CPU-fallback detection).
-`testRealExportsFromJobList` runs real exports through `ExportJob` when
-`SPEKTRAFILM_EXPORT_JOBS` names a JSON job list (source, destination, params,
-film, paper, engine), for end-to-end engine comparisons.
-The Python integration check renders real images, checks rotation/resizing,
-rejects stale save requests, recovers from an invalid input, scans B&W reversal
-film, verifies clean EOF, and exports at f64. Run with `SPEKTRAFILM_BACKEND=cpu`
-for CPU or in a normal macOS session for Metal.
+CI runs the native tests, app build and package gates. Do not run local test or build commands; open the verified artifact with `rtk scripts/open_ci_app.sh`.
 
 The interaction benchmark is CI-only now. Do not compile or run a local benchmark build; use the regression gates in the GitHub workflow.
 
@@ -358,14 +338,9 @@ the export-size render then develops the matched exposure only. No quick frame
 for photographs under 4.5 MP, when the canvas shows over half the pixels
 (zoomed in), for a new photograph's first frame, or for post-only edits (the
 helper reuses its output for those). The settled frame is byte-identical to one
-rendered without the quick frame. Timings: `NEGS_QUICK_FRAME_BENCH=<photo>
-swift test -c release -Xswiftc -DDEBUG --filter testFilmClickTimings`.
+rendered without the quick frame. Quick-frame timings are CI-only.
 
-An optional native-window smoke test captures light/dark views:
-
-```sh
-SPEKTRAFILM_UI_SNAPSHOTS=/tmp/negs-ui swift test --package-path macos --scratch-path target/swift-native --filter LifecycleTests/testNativeWindowSnapshot
-```
+The native-window smoke test runs in CI; do not run it locally.
 
 System material layers cannot be rasterized by AppKit's offscreen cache API.
 Set `SPEKTRAFILM_CAPTURE_WINDOW=1` as well for a window-only screen capture when
@@ -397,8 +372,5 @@ File size and modification time invalidate only changed thumbnails, allowing
 unfinished copies to recover when later writes arrive. The strip does not use
 the rendering engine or retain full-size images.
 
-`swift test --package-path macos --filter PhotoBrowserTests` covers real folder
-events, partially copied images, cache reuse, burst batching and idle shutdown.
-Set `NEGS_FILMSTRIP_BENCHMARK=1` to compare 1,000-file enumeration with the prior
-implementation, or `NEGS_FILMSTRIP_SNAPSHOTS=/tmp/negs-filmstrip` to run the window
-smoke test, which opens a newly arrived image through the already visible strip.
+CI covers real folder events, partially copied images, cache reuse, burst
+batching and idle shutdown. Do not run those fixture tests locally.

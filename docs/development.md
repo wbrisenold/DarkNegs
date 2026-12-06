@@ -15,31 +15,13 @@ The same spectral integration the original Python project does (RGB → film dye
 
 ## Build
 
-Requires Rust stable (≥ 1.89) and the standard system toolchain. macOS packaging
-also requires Python 3.11+; set `PYTHON=/path/to/python3` if needed.
+GitHub Actions is the only build host. Push `main`; the source-of-truth workflow runs the macOS package and regression gates.
 
-```bash
-git clone <this-repo> && cd negs
-
-# Native macOS app (macOS 14+)
-# CI builds, packages and uploads it; open the verified artifact:
-git push origin main
+```sh
 rtk scripts/open_ci_app.sh
-# Installer and app-only update ZIP are CI artifacts.
-
-# f32 CLI — fast batch processor, defaults to GPU backend
-cargo build --release -p spektrafilm-cli
-
-# f32 CLI with experimental native CUDA backend option
-cargo build --release -p spektrafilm-cli --features spektrafilm-gpu/cuda-backend
-
-# f64 CLI — reference precision (CPU only; WGSL has no f64)
-cargo build --release -p spektrafilm-cli --bin spektrafilm-f64 --features precision-f64
-
-# Parity helper: decodes a RAW exactly like the GUI and writes a float TIFF
-# (EXIF orientation applied; pass --no-orient to skip it)
-cargo build --release -p spektrafilm-cli --bin decode_raw_gui
 ```
+
+Installer, app-only update ZIP and CLI binaries are CI outputs. Do not run local `cargo build`, `swift build` or `scripts/package_macos_app.sh`.
 
 Windows builds use the WGSL/wgpu backend by default. The CPU fallback path avoids requiring a system OpenBLAS install on Windows, while macOS and Unix-like targets still use native BLAS providers.
 

@@ -1672,10 +1672,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
         guard let fallbackID = selectedAlbumID else { return }
         let fallbackRoot = collectionRootID(of: fallbackID)
+        let validIDs = Set(albums.map(\.id))
         let roots = Dictionary(uniqueKeysWithValues: albums.map {
             ($0.id, collectionRootID(of: $0.id))
         })
         for index in photos.indices {
+            // A deleted album id is not membership. Repair it before the
+            // empty-set fallback so stale catalogs cannot hide photographs.
+            photos[index].albumIDs.formIntersection(validIDs)
             if photos[index].albumIDs.isEmpty {
                 photos[index].albumIDs.insert(fallbackID)
                 photos[index].albumIDs.insert(fallbackRoot)
