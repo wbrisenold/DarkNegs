@@ -32,11 +32,11 @@ The Prep tab, camera brightness matching, the RGB waveform and the Apple RAW 9 �
 
 ## macOS fork additions
 
-DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and the credits stay as they came; what I added is a project-based Library, some editing tools and custom scopes in the Mac app. The browser build and the other platforms behave as upstream left them. The screenshots are real controls on sample photographs from this repository, which shows what a control looks like, not that every optional model is installed or that an edit will do what you hope on your photo.
+DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and the credits stay as they came; what I added is an album-based Library, some editing tools and custom scopes in the Mac app. The browser build and the other platforms behave as upstream left them. The screenshots are real controls on sample photographs from this repository, which shows what a control looks like, not that every optional model is installed or that an edit will do what you hope on your photo.
 
 <table>
   <tr>
-    <td width="50%"><a href="#project-library"><img src="docs/readme/library-projects.webp" alt="The Library with projects, folders and rated photographs"></a><br><sub><b>Library</b> · projects, albums and ratings over folders you keep</sub></td>
+    <td width="50%"><a href="#album-library"><img src="docs/readme/library-projects.webp" alt="The Library with albums, folders and rated photographs"></a><br><sub><b>Library</b> · albums, folders and ratings over photographs you keep</sub></td>
     <td width="50%"><a href="#custom-scopes-and-analysis"><img src="docs/readme/custom-vectorscope.webp" alt="A custom vectorscope drawn over the editor preview"></a><br><sub><b>Scopes</b> · vectorscope, waveform and false colour, built to your own targets</sub></td>
   </tr>
   <tr>
@@ -82,9 +82,9 @@ How each overlay looks on the developed, cropped preview:
 
 The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library images show only the repository's eight-photo sample group; the user's personal project is excluded. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
 
-### Project Library
+### Album Library
 
-Group photographs into projects, then browse, filter and inspect them, mark or rate a selection, and develop or export it in one go.
+Group photographs into albums, with folders inside them, then browse, filter and inspect them, mark or rate a selection, and develop or export it in one go.
 
 ![Live Library showing albums, nested folders, scoped review filters and the photo inspector](docs/readme/library-projects.webp)
 

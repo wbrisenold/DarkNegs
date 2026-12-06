@@ -8,11 +8,11 @@ The screenshots below are actual captures from the canonical macOS app and use r
 
 ## Fork-only macOS features
 
-### Project Library
+### Album Library
 
-Project and group organization with a dedicated Library workspace; project-scoped browsing, filtering, detail inspection, selection, marking/rating, development handoff, and batch export actions. This extends upstream's folder Gallery rather than introducing the basic concept of a photo library.
+Album organization with folders inside each album and a dedicated Library workspace; album-scoped browsing, filtering, detail inspection, selection, marking/rating, development handoff, and batch export actions. This extends upstream's folder Gallery rather than introducing the basic concept of a photo library.
 
-UI: Library workspace showing the sample group, project photo count, review filters, and batch actions. Sources: `macos/Sources/NegsApp/LibraryWorkspaceView.swift`, `LibraryWorkflow.swift`, `PhotoLibrary.swift`, `EditorWindowController.swift`, `TitleBar.swift`.
+UI: Library workspace showing the sample group, album photo count, review filters, and batch actions. Sources: `macos/Sources/NegsApp/LibraryWorkspaceView.swift`, `LibraryWorkflow.swift`, `PhotoLibrary.swift`, `EditorWindowController.swift`, `TitleBar.swift`.
 
 ![Live Library showing albums, nested folders, scoped review filters and the photo inspector](readme/library-projects.webp)
 

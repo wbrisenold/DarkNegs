@@ -27,10 +27,15 @@ Photo › Advance After Rating moves on to the next photograph after each key.
 
 ## The Library
 
-The Library is a sidebar of All Photos, review filters, folders and collections,
-a grid, and a metadata inspector. It reads the same `.negs` sidecars as Edit, so
-a pick, reject or rating made in either place is one decision. Adding a folder
-reads the photographs where they are and never moves them.
+The Library is a sidebar of albums, the folders inside them, review filters,
+a grid, and a metadata inspector. Every view is scoped to an album. It reads
+the same `.negs` sidecars as Edit, so a pick, reject or rating made in either
+place is one decision. Adding a folder reads the photographs where they are and
+never moves them.
+
+A photograph can belong to more than one album. Right-click a selection to add
+it to an album or a folder, or to move it between folders. Deleting a folder
+removes that grouping only: its photographs stay in the album.
 
 Photo › Delete Rejected Photographs… in the edit view moves the open folder's
 rejected originals to the Trash and is separate from anything the Library does.

@@ -3782,8 +3782,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         return photoLibrary.scopeTitle
     }
 
-    /// Points the strip at the Library's album or folder when the open
-    /// photograph is part of it; returns whether it did.
+    /// Points the strip at the Library's album when the open photograph is
+    /// part of it; returns whether it did.
     @discardableResult
     func followLibraryScope() -> Bool {
         guard let sourceItem,
@@ -3799,44 +3799,47 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func openLibraryPhoto(_ url: URL) {
-        // Develop inherits the album or folder the photograph was opened from,
-        // ignoring the review filter so the whole album stays browsable. It
-        // follows that album rather than a copy of it taken now.
+        // Develop inherits the album the photograph was opened from, ignoring
+        // the review filter so the whole album stays browsable. It follows
+        // that album rather than a copy of it taken now.
         open(url)
         followsLibraryScope = true
         libraryScopeSelection = nil
         selection.select(url)
     }
 
-    /// The Develop rail's header: the Library, showing the album or folder the
-    /// strip is scoped to.
+    /// The Develop rail's header: the Library, showing the album the strip is
+    /// scoped to.
     func openLibraryScope() {
         guard !cropping else { return }
         guard stripUsesLibraryScope else {
-            // The strip shows the folder the photographs were opened from.
+            // The strip shows the source folder's photographs. Open the album
+            // that owns one of them; with no album, leave the Library's
+            // selected album in charge.
             let directory = library.directory
             showLibrary()
-            guard let directory,
-                  let folder = photoLibrary.folders.first(where: {
-                      URL(fileURLWithPath: $0.path).standardizedFileURL == directory.standardizedFileURL
-                  }) else { return }
-            photoLibrary.selectedFolderID = folder.id
-            photoLibrary.selectedAlbumID = nil
+            if let directory {
+                let folderIDs = Set(photoLibrary.folders.filter {
+                    URL(fileURLWithPath: $0.path).standardizedFileURL == directory.standardizedFileURL
+                }.map(\.id))
+                if let photo = photoLibrary.photos.first(where: { folderIDs.contains($0.folderID) }),
+                   let albumID = photo.albumIDs.first {
+                    photoLibrary.selectedAlbumID = photoLibrary.collectionRootID(of: albumID)
+                }
+            }
             photoLibrary.selectedSmartCollectionID = nil
             return
         }
         let albumID = photoLibrary.selectedAlbumID
-        let folderID = photoLibrary.selectedFolderID
         followLibraryScope()
         showLibrary()
         // The Library may have dropped a scope that no longer resolves while
-        // it switched; the album or folder the header named still opens.
+        // it switched; the album the header named still opens.
         if let albumID, photoLibrary.albums.contains(where: { $0.id == albumID }) {
             photoLibrary.selectedAlbumID = albumID
-            photoLibrary.selectedFolderID = nil
-        } else if let folderID, photoLibrary.folders.contains(where: { $0.id == folderID }) {
-            photoLibrary.selectedFolderID = folderID
-            photoLibrary.selectedAlbumID = nil
+        } else if photoLibrary.selectedAlbumID == nil {
+            photoLibrary.selectedAlbumID = photoLibrary.albums.first(where: { $0.parentID == nil })?.id
+                ?? photoLibrary.albums.first?.id
         }
         photoLibrary.selectedSmartCollectionID = nil
     }

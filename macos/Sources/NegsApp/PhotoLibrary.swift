@@ -25,7 +25,7 @@ enum LibraryFilter: String, CaseIterable, Codable, Hashable, Identifiable, Senda
 
     var title: String {
         switch self {
-        case .all: "All Photos"
+        case .all: "All"
         case .picked: "Picked"
         case .clientPicks: "Client Picks"
         case .rejected: "Rejected"
@@ -124,9 +124,8 @@ struct LibraryAlbum: Codable, Hashable, Identifiable, Sendable {
     /// A folder inside a collection: e.g. Events and Portraits inside Portfolio.
     var parentID: UUID? = nil
     var projectID: UUID? = nil
-    /// Source folder used only to place newly discovered photos in the
-    /// category created when that folder was added to a project.
-    var sourceFolderID: UUID? = nil
+    /// Nested albums are the Library's folders.
+    var isFolder: Bool { parentID != nil }
 }
 
 struct SmartLibraryCollection: Codable, Hashable, Identifiable, Sendable {
@@ -180,9 +179,8 @@ private struct PhotoLibraryDocument: Codable, Sendable {
     var smartCollections: [SmartLibraryCollection] = []
     var projects: [LibraryProject] = []
     var selectedProjectID: UUID?
-    /// Where the Library was last left: album, folder and review filter.
+    /// Where the Library was last left: album and review filter.
     var selectedAlbumID: UUID?
-    var selectedFolderID: UUID?
     var filter: LibraryFilter = .all
     /// The catalog's own ratings and flags have gone into the sidecars, which
     /// Edit and Library share from then on.
@@ -190,15 +188,14 @@ private struct PhotoLibraryDocument: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schema, folders, photos, albums, smartCollections, projects, selectedProjectID,
-             selectedAlbumID, selectedFolderID, filter, metadataSynced
+             selectedAlbumID, filter, metadataSynced
     }
 
     init() {}
 
     init(schema: Int = 4, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
          smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil,
-         selectedAlbumID: UUID? = nil, selectedFolderID: UUID? = nil, filter: LibraryFilter = .all,
-         metadataSynced: Bool = false)
+         selectedAlbumID: UUID? = nil, filter: LibraryFilter = .all, metadataSynced: Bool = false)
     {
         self.schema = schema
         self.folders = folders
@@ -208,7 +205,6 @@ private struct PhotoLibraryDocument: Codable, Sendable {
         self.projects = projects
         self.selectedProjectID = selectedProjectID
         self.selectedAlbumID = selectedAlbumID
-        self.selectedFolderID = selectedFolderID
         self.filter = filter
         self.metadataSynced = metadataSynced
     }
@@ -223,7 +219,6 @@ private struct PhotoLibraryDocument: Codable, Sendable {
         projects = try container.decodeIfPresent([LibraryProject].self, forKey: .projects) ?? []
         selectedProjectID = try container.decodeIfPresent(UUID.self, forKey: .selectedProjectID)
         selectedAlbumID = try container.decodeIfPresent(UUID.self, forKey: .selectedAlbumID)
-        selectedFolderID = try container.decodeIfPresent(UUID.self, forKey: .selectedFolderID)
         filter = try container.decodeIfPresent(LibraryFilter.self, forKey: .filter) ?? .all
         metadataSynced = try container.decodeIfPresent(Bool.self, forKey: .metadataSynced) ?? false
     }
@@ -246,15 +241,11 @@ struct LibraryPhotoCounts {
 }
 
 private struct LibraryFilterCountScope: Equatable {
-    let projectID: UUID?
-    let folderID: UUID?
     let albumID: UUID?
     let searchText: String
 }
 
 private struct LibraryPhotoScope: Equatable {
-    let projectID: UUID?
-    let folderID: UUID?
     let albumID: UUID?
     /// Collections change shape when a folder is added or removed.
     let albumCount: Int
@@ -321,7 +312,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     private(set) var albums: [LibraryAlbum] = [] {
-        didSet { photoCountsCache = nil }
+        didSet {
+            photoCountsCache = nil; scopedFilterCountsCache = nil; scopePhotosCache = nil
+        }
     }
     private(set) var projects: [LibraryProject] = [] {
         didSet { sidebarCountsCache = nil; scopedFilterCountsCache = nil; scopePhotosCache = nil }
@@ -336,9 +329,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
     var sort: LibrarySort = .name
     var searchText = ""
-    var selectedFolderID: UUID? {
-        didSet { if loaded { persist() } }
-    }
     var selectedProjectID: UUID?
     var selectedAlbumID: UUID? {
         didSet { if loaded { persist() } }
@@ -458,37 +448,33 @@ private struct LibraryProjectDocument: Codable, Sendable {
         self.storeURL = storeURL ?? AppDataLocations.supportDirectory.appendingPathComponent("photo-library.json")
     }
 
-    /// The active folder/project/album/search scope before its Library category filter.
+    /// The selected album's photographs, searched and sorted, before its review filter.
     var scopePhotos: [LibraryPhoto] {
         _ = photos; _ = folders
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scope = LibraryPhotoScope(projectID: selectedProjectID, folderID: selectedFolderID, albumID: selectedAlbumID,
-                                      albumCount: albums.count,
+        let scope = LibraryPhotoScope(albumID: selectedAlbumID, albumCount: albums.count,
                                       searchText: query, sort: sort)
         if let cached = scopePhotosCache, cached.scope == scope {
             return cached.photos
         }
+        guard let albumID = selectedAlbumID,
+              albums.contains(where: { $0.id == albumID }) else {
+            scopePhotosCache = (scope, [])
+            return []
+        }
+        let albumScope = collectionIDs(in: albumID)
         let folderNames = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.name) })
         // Names only matter while searching; skip the per-photo scan otherwise.
         let albumNamesByID = query.isEmpty
             ? [:] : Dictionary(uniqueKeysWithValues: albums.map { ($0.id, $0.name) })
-        let project = projects.first { $0.id == selectedProjectID }
         let result = photos.filter { photo in
-            let path = photo.file.url.standardizedFileURL.path
-            let projectMatches = project.map { ($0.folderIDs.contains(photo.folderID) || $0.photoPaths.contains(path))
-                && !$0.excludedPhotoPaths.contains(path)
-            } ?? true
-            // Search is the one library-wide filter: a hit must be found wherever it lives.
-            let searching = !query.isEmpty
-            let albumScope = searching ? nil : selectedAlbumID.map(collectionIDs(in:))
-            let albumMatches = albumScope.map { !photo.albumIDs.isDisjoint(with: $0) } ?? true
-            let folderMatches = searching ? true : (selectedFolderID.map { $0 == photo.folderID } ?? true)
-            let textMatches = !searching || photo.file.name.localizedCaseInsensitiveContains(query)
+            guard !photo.albumIDs.isDisjoint(with: albumScope) else { return false }
+            guard !query.isEmpty else { return true }
+            return photo.file.name.localizedCaseInsensitiveContains(query)
                 || (folderNames[photo.folderID]?.localizedCaseInsensitiveContains(query) ?? false)
                 || photo.albumIDs.contains {
                     albumNamesByID[$0]?.localizedCaseInsensitiveContains(query) ?? false
                 }
-            return projectMatches && albumMatches && folderMatches && textMatches
         }
         let sorted: [LibraryPhoto] = switch sort {
         case .name:
@@ -502,23 +488,18 @@ private struct LibraryProjectDocument: Codable, Sendable {
         return sorted
     }
 
-    /// What the develop filmstrip is narrowed to: folder, album or the whole
-    /// library, matching the Library's current selection.
+    /// What the develop filmstrip is narrowed to: the selected album.
     var scopeTitle: String {
-        if let folderID = selectedFolderID,
-           let folder = folders.first(where: { $0.id == folderID }) {
-            return folder.name
-        }
         if let albumID = selectedAlbumID,
            let album = albums.first(where: { $0.id == albumID }) {
             return album.name
         }
-        return "All Photos"
+        return "Albums"
     }
 
     var visiblePhotos: [LibraryPhoto] {
         let category = smartCollections.first { $0.id == selectedSmartCollectionID }?.filter ?? filter
-        let scoped = selectedProjectID != nil
+        let scoped = selectedAlbumID != nil
         guard category != .missing || scoped else { return [] }
         return scopePhotos.filter { photo in
             guard photo.matches(category), scoped || !photo.missing else { return false }
@@ -585,24 +566,17 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func count(for filter: LibraryFilter) -> Int {
-        _ = photos; _ = folders
-        let scope = LibraryFilterCountScope(projectID: selectedProjectID, folderID: selectedFolderID, albumID: selectedAlbumID,
+        _ = photos; _ = albums
+        guard let albumID = selectedAlbumID else { return 0 }
+        let scope = LibraryFilterCountScope(albumID: albumID,
                                             searchText: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
-        let hasScopedView = scope.projectID != nil || scope.folderID != nil || scope.albumID != nil || !scope.searchText.isEmpty
-        guard hasScopedView else {
-            return filter == .missing ? 0 : sidebarCounts.filters[filter, default: 0]
-        }
         if scopedFilterCountsCache?.scope != scope {
             var counts: [LibraryFilter: Int] = [:]
-            let locationScoped = scope.projectID != nil || scope.folderID != nil || scope.albumID != nil
             for photo in scopePhotos {
-                if photo.missing, !locationScoped {
-                    continue
-                }
-                if photo.missing {
+                let removed = photo.removedFromFolder == true
+                if photo.missing, !removed {
                     counts[.missing, default: 0] += 1
                 }
-                let removed = photo.removedFromFolder == true
                 for category in LibraryFilter.allCases where category != .missing && photo.matches(category) {
                     if removed, category != .rejected { continue }
                     counts[category, default: 0] += 1
@@ -659,7 +633,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             loaded = true
             return
         }
-        var document = decoded
+        let document = decoded
         folders = document.folders
         // One row per photograph: a re-scan must never duplicate a URL, which
         // is the grid's identity.
@@ -671,11 +645,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return photo
         }
         albums = document.albums
-        // Older catalogs mirrored every source folder as an album. In the
-        // Albums model those are ordinary albums, so drop the mirror link.
-        for index in albums.indices where albums[index].sourceFolderID != nil {
-            albums[index].sourceFolderID = nil
-        }
         metadataSynced = document.metadataSynced
         needsMetadataMigration = !metadataSynced
         smartCollections = document.smartCollections
@@ -689,19 +658,28 @@ private struct LibraryProjectDocument: Codable, Sendable {
         if projects.isEmpty, !folders.isEmpty {
             projects = [LibraryProject(id: UUID(), name: "Library", folderIDs: Set(folders.map(\.id)))]
         }
-        migrateProjectCategories()
         selectedProjectID = document.selectedProjectID.flatMap { id in projects.contains(where: { $0.id == id }) ? id : nil }
             ?? projects.first?.id
-        selectedAlbumID = document.selectedAlbumID.flatMap { id in albums.contains(where: { $0.id == id }) ? id : nil }
-        selectedFolderID = document.selectedFolderID.flatMap { id in folders.contains(where: { $0.id == id }) ? id : nil }
         filter = document.filter
         beginFolderAccess()
         await refresh()
         dropDuplicateRows()
-        loaded = true
-        if !document.projects.isEmpty || (!folders.isEmpty && document.projects.isEmpty) {
-            persist()
+        // Albums own the photographs. A catalog from before that rule, or one
+        // whose last album was deleted, gets one real album rather than an
+        // unscoped view.
+        if albums.isEmpty, !photos.isEmpty {
+            let album = LibraryAlbum(id: UUID(), name: projects.first?.name ?? "Library")
+            albums.append(album)
+            for index in photos.indices {
+                photos[index].albumIDs.insert(album.id)
+            }
         }
+        normalizeAlbumMembership()
+        selectedAlbumID = document.selectedAlbumID.flatMap { id in albums.contains(where: { $0.id == id }) ? id : nil }
+            ?? albums.first(where: { $0.parentID == nil })?.id
+            ?? albums.first?.id
+        loaded = true
+        persist()
     }
 
     struct FolderImportResult {
@@ -711,8 +689,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func importFolders(_ urls: [URL]) async {
-        guard let selectedProjectID else { return }
-        _ = await importFolders(urls, to: selectedProjectID)
+        if selectedProjectID == nil {
+            if projects.isEmpty {
+                projects.append(LibraryProject(id: UUID(), name: "Library"))
+            }
+            selectedProjectID = projects.first?.id
+        }
+        guard let projectID = selectedProjectID else { return }
+        _ = await importFolders(urls, to: projectID)
     }
 
     func importFolders(_ urls: [URL], to projectID: UUID,
@@ -721,7 +705,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         guard let projectIndex = projects.firstIndex(where: { $0.id == projectID }) else {
             return FolderImportResult(importedCount: 0, scannedCount: 0, failures: ["The destination project no longer exists."])
         }
-        var selectedFolderIDs = Set<UUID>()
+        var importedFolderIDs = Set<UUID>()
         var failures: [String] = []
         let initialPhotoURLs = Set(projectPhotos(projects[projectIndex]).map(\.file.url.standardizedFileURL))
         var foldersByPath = Dictionary(folders.map { (URL(fileURLWithPath: $0.path).standardizedFileURL.path, $0.id) },
@@ -729,15 +713,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         for url in urls {
             let standardized = url.standardizedFileURL
             if let existingID = foldersByPath[standardized.path] {
-                if let otherProject = projects.first(where: { $0.id != projectID && $0.folderIDs.contains(existingID) }) {
-                    let message = "“\(standardized.lastPathComponent)” already belongs to project “\(otherProject.name)”. Folders belong to one project at a time."
-                    if projectID == selectedProjectID {
-                        error = message
-                    }
-                    failures.append(message)
-                    continue
-                }
-                selectedFolderIDs.insert(existingID)
+                importedFolderIDs.insert(existingID)
                 continue
             }
             let bookmark = try? url.bookmarkData(options: [.withSecurityScope],
@@ -745,28 +721,25 @@ private struct LibraryProjectDocument: Codable, Sendable {
             let folder = LibraryFolder(id: UUID(), path: url.path, bookmark: bookmark)
             folders.append(folder)
             foldersByPath[standardized.path] = folder.id
-            selectedFolderIDs.insert(folder.id)
+            importedFolderIDs.insert(folder.id)
             if url.startAccessingSecurityScopedResource() {
                 scopedFolders[folder.id] = url
             }
         }
-        guard !selectedFolderIDs.isEmpty else {
+        guard !importedFolderIDs.isEmpty else {
             return FolderImportResult(importedCount: 0, scannedCount: 0,
                                       failures: failures.isEmpty ? ["Choose at least one source folder."] : failures)
         }
-        projects[projectIndex].folderIDs.formUnion(selectedFolderIDs)
-        for folderID in selectedFolderIDs {
-            ensureSourceCategory(folderID, projectID: projectID)
-        }
+        projects[projectIndex].folderIDs.formUnion(importedFolderIDs)
         persist()
         await failures.append(contentsOf: refresh(projectID: projectID, afterCurrent: true, onProgress: onProgress))
         guard let updatedProjectIndex = projects.firstIndex(where: { $0.id == projectID }) else {
-            return FolderImportResult(importedCount: 0, scannedCount: selectedFolderIDs.count,
+            return FolderImportResult(importedCount: 0, scannedCount: importedFolderIDs.count,
                                       failures: ["The destination project was removed during import."])
         }
         let importedCount = projectPhotos(projects[updatedProjectIndex])
             .filter { !initialPhotoURLs.contains($0.file.url.standardizedFileURL) }.count
-        return FolderImportResult(importedCount: importedCount, scannedCount: selectedFolderIDs.count, failures: failures)
+        return FolderImportResult(importedCount: importedCount, scannedCount: importedFolderIDs.count, failures: failures)
     }
 
     /// Bring the folder already open in Edit into the selected Library
@@ -787,11 +760,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
             // follows them here.
             if selectedProjectID != owner.id {
                 selectedProjectID = owner.id
-                // Keep the Library where the user left it; only clear a stale
-                // scope when there is no album, folder or filter to preserve.
-                if selectedAlbumID == nil, selectedFolderID == nil, filter == .all {
-                    selectedSmartCollectionID = nil
-                }
             }
             if let photo = photos.first(where: { $0.file.url.standardizedFileURL.path == photoPath }) {
                 selectedPhotoURL = photo.file.url
@@ -811,90 +779,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func removeFolder(_ id: UUID) {
         guard let projectIndex = projects.firstIndex(where: { $0.id == selectedProjectID }) else { return }
         projects[projectIndex].folderIDs.remove(id)
-        if selectedFolderID == id {
-            selectedFolderID = nil
-        }
         persist()
-    }
-
-    private func migrateProjectCategories() {
-        // Old catalogs had global albums. Split them by project membership so
-        // category navigation is always scoped to its owning project.
-        for legacy in albums.filter({ $0.projectID == nil }) {
-            let memberPaths = Set(photos.filter { $0.albumIDs.contains(legacy.id) }
-                .map(\.file.url.standardizedFileURL.path))
-            var owners = projects.filter { project in
-                photos.contains { photo in
-                    memberPaths.contains(photo.file.url.standardizedFileURL.path)
-                        && (project.folderIDs.contains(photo.folderID)
-                            || project.photoPaths.contains(photo.file.url.standardizedFileURL.path))
-                }
-            }
-            if owners.isEmpty, let first = projects.first {
-                owners = [first]
-            }
-            guard !owners.isEmpty else { continue }
-            albums.removeAll { $0.id == legacy.id }
-            for owner in owners {
-                var scoped = legacy
-                scoped.id = UUID()
-                scoped.projectID = owner.id
-                scoped.sourceFolderID = nil
-                albums.append(scoped)
-                for index in photos.indices where photos[index].albumIDs.contains(legacy.id) {
-                    let path = photos[index].file.url.standardizedFileURL.path
-                    let belongs = owner.folderIDs.contains(photos[index].folderID) || owner.photoPaths.contains(path)
-                    photos[index].albumIDs.remove(legacy.id)
-                    if belongs {
-                        photos[index].albumIDs.insert(scoped.id)
-                    }
-                }
-            }
-        }
-
-        // Source folders no longer create mirror albums: folders live inside
-        // albums now, so importing a folder files its photographs explicitly.
-    }
-
-    private func ensureSourceCategory(_ folderID: UUID, projectID: UUID?) {
-        guard let projectID, let folder = folders.first(where: { $0.id == folderID }) else { return }
-        let sourceIndex = albums.firstIndex { $0.projectID == projectID && $0.sourceFolderID == folderID }
-        let namedIndex = albums.firstIndex {
-            $0.projectID == projectID && $0.sourceFolderID == nil
-                && $0.name.localizedCaseInsensitiveCompare(folder.name) == .orderedSame
-        }
-        let categoryID: UUID
-        if let sourceIndex, let namedIndex, sourceIndex != namedIndex {
-            // Early project migration could leave an empty legacy category
-            // beside the category created from its source. Keep the familiar
-            // name and fold any members into that one category.
-            let redundantID = albums[sourceIndex].id
-            categoryID = albums[namedIndex].id
-            albums[namedIndex].sourceFolderID = folderID
-            for index in photos.indices where photos[index].albumIDs.remove(redundantID) != nil {
-                photos[index].albumIDs.insert(categoryID)
-            }
-            albums.remove(at: sourceIndex)
-        } else if let sourceIndex {
-            categoryID = albums[sourceIndex].id
-        } else if let namedIndex {
-            albums[namedIndex].sourceFolderID = folderID
-            categoryID = albums[namedIndex].id
-        } else {
-            let base = folder.name
-            var name = base
-            var suffix = 2
-            while albums.contains(where: { $0.projectID == projectID && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-                name = "\(base) \(suffix)"
-                suffix += 1
-            }
-            let created = LibraryAlbum(id: UUID(), name: name, projectID: projectID, sourceFolderID: folderID)
-            albums.append(created)
-            categoryID = created.id
-        }
-        for index in photos.indices where photos[index].folderID == folderID {
-            photos[index].albumIDs.insert(categoryID)
-        }
     }
 
     private func projectPhotos(_ project: LibraryProject) -> [LibraryPhoto] {
@@ -991,8 +876,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
         for (folderID, files, _) in scans {
             // A folder removed while its scan runs must not reappear.
             guard activeFolderIDs.contains(folderID), let files else { continue }
-            var byName = Dictionary(uniqueKeysWithValues:
-                (previousByFolder.removeValue(forKey: folderID) ?? []).map { ($0.file.name, $0) })
+            let previous = previousByFolder.removeValue(forKey: folderID) ?? []
+            // New files follow the albums their neighbours in this source
+            // folder already belong to; the first import files them explicitly.
+            let inheritedAlbumIDs = Set(previous.flatMap(\.albumIDs))
+            var byName = Dictionary(uniqueKeysWithValues: previous.map { ($0.file.name, $0) })
             for name in Array(byName.keys) {
                 byName[name]?.missing = true
             }
@@ -1003,7 +891,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
                     byName[file.name] = old
                 } else {
                     var added = LibraryPhoto(file: file, folderID: folderID)
-                    added.albumIDs = Set(albums.filter { $0.sourceFolderID == folderID }.map(\.id))
+                    added.albumIDs = inheritedAlbumIDs
                     byName[file.name] = added
                 }
             }
@@ -1301,7 +1189,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let album = LibraryAlbum(id: UUID(), name: name, parentID: parentID)
         albums.append(album)
         selectedAlbumID = album.id
-        selectedFolderID = nil
         selectedSmartCollectionID = nil
         filter = .all
         persist()
@@ -1318,17 +1205,25 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     /// Files a selection under `targetID`, replacing its membership in `sourceID`'s
-    /// subtree. Cross-collection moves are the caller's decision to confirm.
+    /// subtree. A move inside one album keeps its root membership; a move across
+    /// albums leaves the old album entirely.
     func move(_ urls: Set<URL>, from sourceID: UUID?, to targetID: UUID) {
         guard !urls.isEmpty, albums.contains(where: { $0.id == targetID }) else { return }
-        let removed = sourceID.map(collectionIDs(in:)) ?? []
+        let targetRoot = collectionRootID(of: targetID)
         for index in photos.indices where urls.contains(photos[index].file.url) {
-            photos[index].albumIDs.subtract(removed)
+            let sourceRoot = sourceID.map(collectionRootID(of:))
+            if let sourceRoot, sourceRoot != targetRoot {
+                photos[index].albumIDs.subtract(collectionIDs(in: sourceRoot))
+            } else if let sourceID {
+                photos[index].albumIDs.subtract(collectionIDs(in: sourceID))
+            }
             photos[index].albumIDs.insert(targetID)
+            photos[index].albumIDs.insert(targetRoot)
         }
         if let sourceID, selectedAlbumID == sourceID {
             selectedAlbumID = targetID
         }
+        pruneGridSelection(to: scopePhotos.map(\.file.url))
         persist()
     }
 
@@ -1355,17 +1250,42 @@ private struct LibraryProjectDocument: Codable, Sendable {
         persist()
     }
 
-    func deleteAlbum(_ id: UUID) {
-        // A collection takes its folders with it; membership goes too.
+    /// Deletes an album or folder. Returns a message when a top-level album
+    /// still owns photographs that no other album would keep.
+    @discardableResult
+    func deleteAlbum(_ id: UUID) -> String? {
+        guard let album = albums.first(where: { $0.id == id }) else { return nil }
         let doomed = collectionIDs(in: id)
+        let survivingAlbumIDs = Set(albums.map(\.id)).subtracting(doomed)
+        if !album.isFolder {
+            let orphaned = photos.filter { photo in
+                !photo.albumIDs.isDisjoint(with: doomed)
+                    && photo.albumIDs.isDisjoint(with: survivingAlbumIDs)
+            }.count
+            if orphaned > 0 {
+                let noun = orphaned == 1 ? "photo" : "photos"
+                let verb = orphaned == 1 ? "is" : "are"
+                return "“\(album.name)” still holds \(orphaned) \(noun) that \(verb) in no other album. Add them to another album first, then delete it."
+            }
+        }
+        // Deleting a folder removes its grouping, never its photos' place in
+        // the album. Root membership stays even when the folder was their only
+        // membership before the migration.
+        let preservedRoot = album.isFolder ? collectionRootID(of: id) : nil
         albums.removeAll { doomed.contains($0.id) }
         for index in photos.indices {
+            guard !photos[index].albumIDs.isDisjoint(with: doomed) else { continue }
             photos[index].albumIDs.subtract(doomed)
+            if let preservedRoot, albums.contains(where: { $0.id == preservedRoot }) {
+                photos[index].albumIDs.insert(preservedRoot)
+            }
         }
         if let selectedAlbumID, doomed.contains(selectedAlbumID) {
-            self.selectedAlbumID = nil
+            self.selectedAlbumID = preservedRoot ?? albums.first(where: { $0.parentID == nil })?.id ?? albums.first?.id
         }
+        pruneGridSelection(to: scopePhotos.map(\.file.url))
         persist()
+        return nil
     }
 
     func addSelectedPhoto(to albumID: UUID) {
@@ -1376,9 +1296,13 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func addToBin(_ targets: [LibraryPhoto], binID: UUID) {
         let urls = Set(targets.map(\.file.url))
         guard !urls.isEmpty, albums.contains(where: { $0.id == binID }) else { return }
+        let rootID = collectionRootID(of: binID)
         var changed = false
-        for index in photos.indices where urls.contains(photos[index].file.url) && !photos[index].albumIDs.contains(binID) {
+        for index in photos.indices where urls.contains(photos[index].file.url) {
+            guard !photos[index].albumIDs.contains(binID)
+                    || !photos[index].albumIDs.contains(rootID) else { continue }
             photos[index].albumIDs.insert(binID)
+            photos[index].albumIDs.insert(rootID)
             changed = true
         }
         if changed {
@@ -1393,8 +1317,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     func selectProject(_ id: UUID) {
         guard projects.contains(where: { $0.id == id }) else { return }
         selectedProjectID = id
-        selectedFolderID = nil
-        selectedAlbumID = nil
         selectedSmartCollectionID = nil
         filter = .all
         persist()
@@ -1405,7 +1327,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
               let projectID = group.projectID,
               projects.contains(where: { $0.id == projectID }) else { return }
         selectedProjectID = projectID
-        selectedFolderID = nil
         selectedAlbumID = id
         selectedSmartCollectionID = nil
         filter = .all
@@ -1413,24 +1334,46 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 
     func selectReviewFilter(_ filter: LibraryFilter) {
-        selectedFolderID = nil
-        selectedAlbumID = nil
         selectedSmartCollectionID = nil
         self.filter = filter
         persist()
     }
 
-    func removeFromBin(_ targets: [LibraryPhoto], binID: UUID) {
+    /// Removes photographs from an album or folder. From a folder, root album
+    /// membership stays. Returns a message when a top-level album removal would
+    /// leave a photograph in no album at all.
+    @discardableResult
+    func removeFromBin(_ targets: [LibraryPhoto], binID: UUID) -> String? {
         let urls = Set(targets.map(\.file.url))
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, let album = albums.first(where: { $0.id == binID }) else { return nil }
+        // Removing from a folder clears that folder and its subfolders from
+        // the photograph; the root album membership stays.
+        let removed = collectionIDs(in: binID)
+        let preservedRoot = album.isFolder ? collectionRootID(of: binID) : nil
+        let affected = photos.filter { photo in
+            urls.contains(photo.file.url) && !photo.albumIDs.isDisjoint(with: removed)
+        }
+        if preservedRoot == nil {
+            let orphaned = affected.filter { $0.albumIDs.subtracting(removed).isEmpty }.count
+            if orphaned > 0 {
+                let noun = orphaned == 1 ? "photo" : "photos"
+                let verb = orphaned == 1 ? "is" : "are"
+                return "“\(album.name)” is the only album holding \(orphaned) \(noun) that \(verb) selected. Add them to another album first."
+            }
+        }
         var changed = false
-        for index in photos.indices where urls.contains(photos[index].file.url) && photos[index].albumIDs.contains(binID) {
-            photos[index].albumIDs.remove(binID)
-            changed = true
+        for index in photos.indices where urls.contains(photos[index].file.url) {
+            guard !photos[index].albumIDs.isDisjoint(with: removed) else { continue }
+            let before = photos[index].albumIDs
+            photos[index].albumIDs.subtract(removed)
+            if let preservedRoot { photos[index].albumIDs.insert(preservedRoot) }
+            if photos[index].albumIDs != before { changed = true }
         }
         if changed {
+            pruneGridSelection(to: scopePhotos.map(\.file.url))
             persist()
         }
+        return nil
     }
 
     func createSmartCollection(named name: String, filter: LibraryFilter) {
@@ -1439,8 +1382,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let collection = SmartLibraryCollection(id: UUID(), name: name, filter: filter)
         smartCollections.append(collection)
         selectedSmartCollectionID = collection.id
-        selectedFolderID = nil
-        selectedAlbumID = nil
         selectedProjectID = nil
         persist()
     }
@@ -1459,8 +1400,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let project = LibraryProject(id: UUID(), name: name)
         projects.append(project)
         selectedProjectID = project.id
-        selectedFolderID = nil
-        selectedAlbumID = nil
         selectedSmartCollectionID = nil
         filter = .all
         persist()
@@ -1522,7 +1461,10 @@ private struct LibraryProjectDocument: Codable, Sendable {
             photos[index].albumIDs.subtract(categoryIDs)
         }
         if selectedProjectID == id {
-            selectedProjectID = projects.first?.id; selectedFolderID = nil
+            selectedProjectID = projects.first?.id
+        }
+        if let selectedAlbumID, !albums.contains(where: { $0.id == selectedAlbumID }) {
+            self.selectedAlbumID = albums.first(where: { $0.parentID == nil })?.id ?? albums.first?.id
         }
         persist()
     }
@@ -1674,20 +1616,15 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
 
         var importedCategories = document.albums
-        let remappedFolders = Dictionary(uniqueKeysWithValues: folderIDs.map { ($0.key, $0.value) })
         for index in importedCategories.indices {
             importedCategories[index].id = categoryIDs[importedCategories[index].id] ?? UUID()
             importedCategories[index].projectID = project.id
-            if let sourceID = importedCategories[index].sourceFolderID {
-                importedCategories[index].sourceFolderID = remappedFolders[sourceID] ?? sourceID
-            }
         }
         albums.append(contentsOf: importedCategories)
+        normalizeAlbumMembership()
 
         projects.append(project)
         selectedProjectID = project.id
-        selectedFolderID = nil
-        selectedAlbumID = nil
         selectedSmartCollectionID = nil
         filter = .all
         beginFolderAccess()
@@ -1715,6 +1652,21 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
     }
 
+    /// Every folder membership implies its root album. Old catalogs can hold
+    /// only the folder ID; keeping both is what lets a folder be deleted
+    /// without taking its photographs out of the album.
+    private func normalizeAlbumMembership() {
+        guard !albums.isEmpty else { return }
+        let roots = Dictionary(uniqueKeysWithValues: albums.map {
+            ($0.id, collectionRootID(of: $0.id))
+        })
+        for index in photos.indices {
+            let rootIDs = Set(photos[index].albumIDs.compactMap { roots[$0] })
+            guard !rootIDs.isEmpty else { continue }
+            photos[index].albumIDs.formUnion(rootIDs)
+        }
+    }
+
     /// One row per photograph: a re-scan must never duplicate a URL, which is
     /// the grid's identity.
     private func dropDuplicateRows() {
@@ -1737,7 +1689,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
                                                 smartCollections: smartCollections, projects: projects,
                                                 selectedProjectID: selectedProjectID,
-                                                selectedAlbumID: selectedAlbumID, selectedFolderID: selectedFolderID,
+                                                selectedAlbumID: selectedAlbumID,
                                                 filter: filter, metadataSynced: metadataSynced)
             do {
                 try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID,
@@ -1760,7 +1712,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let document = PhotoLibraryDocument(folders: folders, photos: photos, albums: albums,
                                             smartCollections: smartCollections, projects: projects,
                                             selectedProjectID: selectedProjectID,
-                                            selectedAlbumID: selectedAlbumID, selectedFolderID: selectedFolderID,
+                                            selectedAlbumID: selectedAlbumID,
                                             filter: filter, metadataSynced: metadataSynced)
         try await PhotoLibraryDiskWriter.shared.save(document, owner: persistenceID, revision: revision, to: storeURL)
     }
