@@ -1,35 +1,29 @@
-# Keeping the port in step with Facet
+# Upstream
 
-The crate mirrors [Facet](https://github.com/ncoevoet/facet) at the commit in
-`FACET_COMMIT` (`src/lib.rs`). Upstream moves; the port is expected to follow.
+Pinned: `zwoodard/OpenPhotoCull@8824c83b8b2dce461e1d33f0ac77e0d7168d5053` (MIT).
 
-## Check for drift
+| Port | Upstream |
+|---|---|
+| `src/blur.rs` | `src-tauri/src/commands/scan.rs`: `compute_blur`, `largest_cluster_size`, `exif_intent`, `parse_shutter_secs` |
+| `src/exposure.rs` | `scan.rs`: `compute_exposure` |
+| `src/subject.rs` | `scan.rs`: `compute_subject_focus` |
+| `src/hash.rs` | `scan.rs`: the `image_hasher` hasher setup and `hamming_distance` |
+| `src/grouping.rs` | `scan.rs`: `find_duplicate_groups`, `find_scene_groups` |
+| `src/cluster.rs` | `pipeline/face_grouping.rs`: `cluster_faces` |
+| `src/types.rs` | `index/store.rs`: `BlurResult` … `AnalysisResults` |
 
-```sh
-python3 scripts/facet_upstream_check.py          # compares against main
-python3 scripts/facet_upstream_check.py <branch>
-```
+Vision stays in Swift: `pipeline/closed_eyes.rs`, `pipeline/saliency.rs` and
+the per-face feature print in `pipeline/face_grouping.rs` become the same
+requests through the app's Vision framework. Eye openness is the same formula:
+`((boxHeight / boxWidth - 0.05) / 0.30).clamp(0, 1)`, closed below `0.3`.
 
-Exit 0: no mirrored file changed. Exit 1: upstream changed something the port
-mirrors; the script names the files and the compare URL.
+Differences, all outside the maths:
 
-## Porting an upstream change
-
-1. Read the upstream diff for each named file.
-2. Change the matching Rust module, keeping Facet's names, formulas and
-   constants; no reinterpretation.
-3. Bump `FACET_COMMIT` in `src/lib.rs` and the source line in `README.md`.
-4. If a displayed number can change, extend `tests/fixtures/facet_parity.json`
-   by running Facet's own analyzer on the new case, never by transcribing it.
-5. `cargo test -p negs-cull` and `cargo clippy -p negs-cull --all-targets -D warnings`.
-
-The default configuration's categories, weights and modifiers are data from
-`config/scoring_config.default.json`; take a change there value for value.
-
-## What the app must keep supplying
-
-Facet's model-backed metrics (`aesthetic` from CLIP/SigLIP, `liqe`,
-`aesthetic_iaa`, `face_quality_iqa`, face analysis, subject placement) are
-inputs, never recomputed here. An input the app cannot measure stays absent,
-which leaves its weight contributing nothing; it is never replaced by a
-different model's number.
+- Analysis frame: DarkNeg's 1024 px ImageIO/RAW decode. OpenPhotoCull decodes
+  with Image I/O or turbojpeg before resizing. Resampling can move variance
+  and hash values slightly; thresholds and verdicts are unchanged.
+- Results persist in DarkNeg's catalog and `.negs` sidecars; OpenPhotoCull
+  keeps them in memory per scan.
+- Grouping runs through the native helper (`cull_regroup`, `cull_cluster`) so
+  Swift and Rust share one implementation and threshold changes need no
+  re-decode.

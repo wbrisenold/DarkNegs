@@ -16,14 +16,6 @@ UI: Library workspace showing the sample group, project photo count, review filt
 
 ![Live Library showing albums, nested folders, scoped review filters and the photo inspector](readme/library-projects.webp)
 
-### AI culling suggestions
-
-Library analysis combines local Vision signals and deterministic image signals to show culling scores and Top Picks/review filters. These are suggestions, not automatic keep/delete decisions. The aesthetic model requires macOS 15 or later; other available signals may differ by system version.
-
-UI: Library grid and selected-photo culling detail, with analysis/filter controls. Sources: `macos/Sources/NegsApp/CullAnalyzer.swift`, `PhotoLibrary.swift`, `LibraryWorkspaceView.swift`.
-
-![Live sample Library after AI culling, with per-photo scores and Top Picks](readme/ai-culling.webp)
-
 ### Editable subject and background masks
 
 Apple Vision selection options include subject, background, foreground object, other foreground objects, and people. Users can paint and erase on the photograph, refine a selection, toggle its overlay, and adjust exposure, temperature, tint, and saturation through a mask.

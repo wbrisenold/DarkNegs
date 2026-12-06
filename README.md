@@ -36,12 +36,11 @@ DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and th
 
 <table>
   <tr>
-    <td width="50%"><a href="#project-library"><img src="docs/readme/library-projects.webp" alt="The Library with projects, folders and rated photographs"></a><br><sub><b>Library</b> · projects, culling and ratings over folders you keep</sub></td>
+    <td width="50%"><a href="#project-library"><img src="docs/readme/library-projects.webp" alt="The Library with projects, folders and rated photographs"></a><br><sub><b>Library</b> · projects, albums and ratings over folders you keep</sub></td>
     <td width="50%"><a href="#custom-scopes-and-analysis"><img src="docs/readme/custom-vectorscope.webp" alt="A custom vectorscope drawn over the editor preview"></a><br><sub><b>Scopes</b> · vectorscope, waveform and false colour, built to your own targets</sub></td>
   </tr>
   <tr>
-    <td><a href="#editable-masks"><img src="docs/readme/editable-masks.webp" alt="An editable mask with handles on the photograph"></a><br><sub><b>Masks</b> · editable and depth-derived, with feather and density</sub></td>
-    <td><a href="#ai-culling-suggestions"><img src="docs/readme/ai-culling.webp" alt="Culling suggestions sorted by score in the Library"></a><br><sub><b>Culling</b> · on-device analysis ranked by the film engine's scorer</sub></td>
+    <td colspan="2"><a href="#editable-masks"><img src="docs/readme/editable-masks.webp" alt="An editable mask with handles on the photograph"></a><br><sub><b>Masks</b> · editable and depth-derived, with feather and density</sub></td>
   </tr>
 </table>
 
@@ -50,7 +49,7 @@ DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and th
 - A selectable RAW developer — Automatic, Apple RAW, FlashRaw or rawler — saved with the edit and switchable per photograph in the Inspector.
 - Settings › Defaults, one tab for what an unedited photograph starts from: film, paper, film format, RAW decoder, spectral upsampling and camera-brightness matching. Changing one follows the open unedited photograph and the grid's thumbnails, not only the next photograph.
 - Horizon-aware Auto straighten: Vision's horizon detector first, with the line-vote fallback for architecture and interiors.
-- Subject-masked Skin Shaper, project Library, AI culling suggestions, editable and depth masks, ME deSatch, custom scopes, and the extra output looks described below.
+- Subject-masked Skin Shaper, project Library, editable and depth masks, ME deSatch, custom scopes, and the extra output looks described below.
 - Export hardening: files are written through a temporary file and renamed into place, so a failed or cancelled export cannot truncate an existing photograph; 16-bit TIFF strips are Deflated automatically once an export passes 512 MiB.
 
 ### Custom scopes and analysis
@@ -81,19 +80,13 @@ How each overlay looks on the developed, cropped preview:
 
 **Highlight neutrals** marks pixels whose RGB channels sit within 2% of each other and whose mean brightness is above 10%: the neutral highlights where a colour cast shows.
 
-The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library and culling images show only the repository's eight-photo sample group; the user's personal project is excluded. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
+The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library images show only the repository's eight-photo sample group; the user's personal project is excluded. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
 
 ### Project Library
 
 Group photographs into projects, then browse, filter and inspect them, mark or rate a selection, and develop or export it in one go.
 
 ![Live Library showing albums, nested folders, scoped review filters and the photo inspector](docs/readme/library-projects.webp)
-
-### AI culling suggestions
-
-On-device analysis scores focus, faces and aesthetics. Scores and Top Picks show up in the Library as suggestions for sorting a shoot; they don't decide for you which photographs to keep. The aesthetic model needs macOS 15 or later.
-
-![Live sample Library after AI culling, with per-photo scores and Top Picks](docs/readme/ai-culling.webp)
 
 ### Editable masks
 

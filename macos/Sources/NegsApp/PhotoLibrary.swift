@@ -1,61 +1,6 @@
 import AppKit
 import Observation
 import UniformTypeIdentifiers
-import Vision
-
-// Adapted from Whittle's BurstClusterEngine, Copyright (c) 2026 Surendran
-// Balachandran, MIT licensed. Source: https://github.com/surendranb/whittle
-
-extension UTType {
-    static let negsProject = UTType(filenameExtension: "negproject", conformingTo: .json) ?? .json
-    static let negsBin = UTType(filenameExtension: "negbin", conformingTo: .json) ?? .json
-}
-
-/// Reused temporal and single-linkage grouping from Whittle's MIT-licensed
-/// `ClusterEngine` (https://github.com/surendranb/whittle).
-private struct BurstTimedItem: Equatable {
-    let id: String
-    let date: Date?
-}
-
-private enum BurstClusterEngine {
-    static func temporalGroups(_ items: [BurstTimedItem], maxGap: TimeInterval) -> [[BurstTimedItem]] {
-        let dated = items.filter { $0.date != nil }.sorted { $0.date! < $1.date! }
-        guard let first = dated.first else { return [] }
-        var groups: [[BurstTimedItem]] = []
-        var current = [first]
-        for item in dated.dropFirst() {
-            if item.date!.timeIntervalSince(current.last!.date!) <= maxGap {
-                current.append(item)
-            } else {
-                groups.append(current)
-                current = [item]
-            }
-        }
-        groups.append(current)
-        return groups
-    }
-
-    static func visualSubclusters(
-        _ ids: [String], threshold: Double,
-        distance: (String, String) -> Double?
-    ) -> [[String]] {
-        var clusters: [[String]] = []
-        for id in ids {
-            if let index = clusters.indices.first(where: { index in
-                clusters[index].contains { member in
-                    guard let measured = distance(id, member) else { return false }
-                    return measured <= threshold
-                }
-            }) {
-                clusters[index].append(id)
-            } else {
-                clusters.append([id])
-            }
-        }
-        return clusters
-    }
-}
 
 enum LibraryFlag: String, CaseIterable, Codable, Identifiable, Sendable {
     case none, picked, rejected
@@ -106,7 +51,7 @@ enum LibraryFilter: String, CaseIterable, Codable, Hashable, Identifiable, Senda
 }
 
 enum LibrarySort: String, CaseIterable, Equatable, Identifiable, Sendable {
-    case name, newest, oldest, cullScore, sharpness, aesthetics
+    case name, newest, oldest
     var id: String {
         rawValue
     }
@@ -116,109 +61,8 @@ enum LibrarySort: String, CaseIterable, Equatable, Identifiable, Sendable {
         case .name: "Name"
         case .newest: "Modified · Newest"
         case .oldest: "Modified · Oldest"
-        case .cullScore: "Cull Score · Highest"
-        case .sharpness: "Sharpness · Highest"
-        case .aesthetics: "Aesthetics · Highest"
         }
     }
-}
-
-// Filter chips read the crate's scores and the app's own measurements. No
-// chip decides a reject: Facet's port has no reject verdict, and a reject is
-// the user's flag.
-enum CullFilterChip: CaseIterable, Hashable, Sendable {
-    case eyesOpen, sharp, exposure, aesthetics, composition, aiScore, topPicks, burstLeads
-    var title: String {
-        switch self {
-        case .eyesOpen: "Eyes Open"
-        case .sharp: "Sharpness 70+"
-        case .exposure: "Exposure 70+"
-        case .aesthetics: "Aesthetics 70+"
-        case .composition: "Composition 70+"
-        case .aiScore: "Cull Score 70+"
-        case .topPicks: "Top Picks"
-        case .burstLeads: "Burst Leads"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .eyesOpen: "eye"
-        case .sharp: "viewfinder"
-        case .exposure: "sun.max"
-        case .aesthetics: "sparkles"
-        case .composition: "viewfinder.rectangular"
-        case .aiScore: "sparkles"
-        case .topPicks: "rosette"
-        case .burstLeads: "square.stack.3d.up"
-        }
-    }
-}
-
-enum CullDecision: String, Codable, Sendable {
-    case topPick, review, reject
-    var title: String {
-        switch self {
-        case .topPick: "Top Pick"
-        case .review: "Review"
-        case .reject: "Reject"
-        }
-    }
-}
-
-enum TopPickUnit: String, CaseIterable, Identifiable {
-    case images, percent
-    var id: String {
-        rawValue
-    }
-
-    var title: String {
-        self == .images ? "images per scene" : "% per scene"
-    }
-}
-
-struct CullAnalysisSummary: Equatable {
-    let attempted: Int
-    let failed: Int
-    let cancelled: Bool
-    let candidateURLs: Set<URL>
-    let completedURLs: Set<URL>
-    let failedURLs: Set<URL>
-}
-
-/// Local Vision results plus transparent, deterministic technical signals.
-/// A missing aesthetic score means this macOS version did not provide Apple's
-/// on-device aesthetics request; it is never replaced with a guessed value.
-struct CullAnalysis: Codable, Hashable, Sendable {
-    /// The scorer that produced this analysis. A frame scored by an older one is
-    /// re-analyzed by the next pass, so a library is never left with scores the
-    /// current engine would not give.
-    static let currentVersion = 5
-    var version: Int = CullAnalysis.currentVersion
-    var score: Int
-    /// Facet's category for this frame (`negs-cull`); nil on older catalogs.
-    var facetCategory: String? = nil
-    var sharpness: Int
-    var faceSharpness: Int? = nil
-    var faceCaptureQuality: Int? = nil
-    var faceExposure: Int? = nil
-    var exposure: Int? = nil
-    var clippedHighlightsPercent: Double? = nil
-    var crushedShadowsPercent: Double? = nil
-    /// Pre-schema-3 catalogs carried the archive here; migration moves it to
-    /// `CullFingerprintStore` and clears this.
-    var sceneFingerprint: Data? = nil
-    /// Key into `CullFingerprintStore`; nil when Vision gave no print.
-    var fingerprintKey: String? = nil
-    var captureDate: Date? = nil
-    var aesthetics: Int?
-    var composition: Int?
-    var eyesOpen: Bool?
-    var faceCount: Int
-    var utilityImage: Bool
-    var failed = false
-    var reasons: [String]
-
 }
 
 struct LibraryPhoto: Codable, Hashable, Identifiable, Sendable {
@@ -232,8 +76,10 @@ struct LibraryPhoto: Codable, Hashable, Identifiable, Sendable {
     /// Removed from its folder's listing while staying in the Library, where
     /// Rejected still lists it. Optional so catalogs written before it decode.
     var removedFromFolder: Bool? = nil
+    /// OpenPhotoCull's measurements; nil until analyzed (a schema 3 catalog
+    /// loads with nil and is analyzed again on request).
+    var analysis: CullAnalysis?
     var albumIDs = Set<UUID>()
-    var cull: CullAnalysis?
     var id: URL {
         file.url
     }
@@ -326,7 +172,8 @@ struct LibraryProject: Codable, Hashable, Identifiable, Sendable {
 }
 
 private struct PhotoLibraryDocument: Codable, Sendable {
-    var schema = 3
+    /// 4 adds each photograph's OpenPhotoCull analysis.
+    var schema = 4
     var folders: [LibraryFolder] = []
     var photos: [LibraryPhoto] = []
     var albums: [LibraryAlbum] = []
@@ -348,7 +195,7 @@ private struct PhotoLibraryDocument: Codable, Sendable {
 
     init() {}
 
-    init(schema: Int = 3, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
+    init(schema: Int = 4, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
          smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil,
          selectedAlbumID: UUID? = nil, selectedFolderID: UUID? = nil, filter: LibraryFilter = .all,
          metadataSynced: Bool = false)
@@ -459,7 +306,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     }
 }
 
-/// Persistent photo references and Lightroom-style culling metadata. Originals
+/// Persistent photo references and Lightroom-style ratings and flags. Originals
 /// stay in their folders; the catalog stores bookmarks and sidecar metadata.
 @MainActor @Observable final class PhotoLibrary {
     private(set) var folders: [LibraryFolder] = [] {
@@ -468,7 +315,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     private(set) var photos: [LibraryPhoto] = [] {
         didSet {
-            sceneGroupsCache = nil; topPicksCache = nil; burstLeadsCache = nil
             sidebarCountsCache = nil; scopedFilterCountsCache = nil
             scopePhotosCache = nil; photoByURLCache = nil; photoCountsCache = nil
         }
@@ -488,8 +334,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     var filter: LibraryFilter = .all {
         didSet { if loaded { persist() } }
     }
-    /// Shared culling filters stay active as the user moves between Library and Edit.
-    var cullFilters = Set<CullFilterChip>()
     var sort: LibrarySort = .name
     var searchText = ""
     var selectedFolderID: UUID? {
@@ -503,28 +347,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     var selectedPhotoURL: URL?
     /// Transient grid selection; the catalog's selected photo remains the inspector focus.
     var gridSelection = LibrarySelection()
-    var topPickUnit: TopPickUnit =
-        .init(rawValue: UserDefaults.standard.string(forKey: "negs.library.topPickUnit") ?? "images") ?? .images
-    {
-        didSet {
-            let maximum = topPickUnit == .percent ? 100 : 10000
-            if topPickValue > maximum {
-                topPickValue = maximum
-            }
-            UserDefaults.standard.set(topPickUnit.rawValue, forKey: "negs.library.topPickUnit")
-        }
-    }
-
-    var topPickValue: Int = max(1, UserDefaults.standard.object(forKey: "negs.library.topPickValue") as? Int ?? 4) {
-        didSet {
-            let bounded = min(max(topPickValue, 1), topPickUnit == .percent ? 100 : 10000)
-            if bounded != topPickValue {
-                topPickValue = bounded; return
-            }
-            UserDefaults.standard.set(topPickValue, forKey: "negs.library.topPickValue")
-        }
-    }
-
     private(set) var loaded = false
     /// The catalog's own ratings and flags still have to go into the sidecars,
     /// which Edit and Library share from then on. A catalog written before
@@ -533,17 +355,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
     private(set) var refreshing = false
     private(set) var refreshProgress = 0
     private(set) var refreshTotal = 0
-    /// The helper that scores culls through `negs-cull`. Set by `EditorModel`
-    /// when it starts the engine; nil fails cull analysis rather than scoring
-    /// with a second model.
-    @ObservationIgnored weak var engine: EngineClient?
+    private(set) var error: String?
+    /// The helper that measures culls through `negs-cull`. Set when the model
+    /// starts its engine; nil fails cull analysis rather than using a second model.
+    @ObservationIgnored weak var cullEngine: EngineClient?
     private(set) var analyzingCull = false
     private(set) var cullProgress = 0
     private(set) var cullTotal = 0
-    private(set) var cullAnalysisSummary: CullAnalysisSummary?
-    /// Why a cull run scored nothing, or how many frames failed. Shown by bar.
-    private(set) var cullStatus: String?
-    private(set) var error: String?
+    private(set) var cullError: String?
     /// Where ratings and flags live beside the photographs, as Edit keeps
     /// them; nil, with sidecars off, the catalog alone holds them.
     @ObservationIgnored var store: SidecarStore?
@@ -552,9 +371,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     @ObservationIgnored var metadataChanged: ((Set<URL>) -> Void)?
     @ObservationIgnored private var scopedFolders: [UUID: URL] = [:]
     @ObservationIgnored private var loadStarted = false
-    @ObservationIgnored private var sceneGroupsCache: (scope: Set<URL>, groups: [[LibraryPhoto]])?
-    @ObservationIgnored private var topPicksCache: (unit: TopPickUnit, value: Int, scope: Set<URL>, urls: Set<URL>)?
-    @ObservationIgnored private var burstLeadsCache: (scope: Set<URL>, urls: Set<URL>)?
     @ObservationIgnored private var sidebarCountsCache: LibrarySidebarCounts?
     @ObservationIgnored private var scopedFilterCountsCache: (scope: LibraryFilterCountScope, counts: [LibraryFilter: Int])?
     @ObservationIgnored private var scopePhotosCache: (scope: LibraryPhotoScope, photos: [LibraryPhoto])?
@@ -568,8 +384,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
     @ObservationIgnored private var activeRefreshID: UUID?
     @ObservationIgnored private let storeURL: URL
     @ObservationIgnored private var metadataSynced = false
-
-    private static let sceneDistanceThreshold = 0.45
 
     var sidebarCounts: LibrarySidebarCounts {
         // Keep Observation dependencies even when the ignored cache answers.
@@ -642,8 +456,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     init(storeURL: URL? = nil) {
         self.storeURL = storeURL ?? AppDataLocations.supportDirectory.appendingPathComponent("photo-library.json")
-        let maximum = topPickUnit == .percent ? 100 : 10000
-        topPickValue = min(max(topPickValue, 1), maximum)
     }
 
     /// The active folder/project/album/search scope before its Library category filter.
@@ -685,12 +497,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
             result.sorted { ($0.file.modified ?? .distantPast) > ($1.file.modified ?? .distantPast) }
         case .oldest:
             result.sorted { ($0.file.modified ?? .distantFuture) < ($1.file.modified ?? .distantFuture) }
-        case .cullScore:
-            result.sorted { ($0.cull?.score ?? -1) > ($1.cull?.score ?? -1) }
-        case .sharpness:
-            result.sorted { ($0.cull?.faceSharpness ?? $0.cull?.sharpness ?? -1) > ($1.cull?.faceSharpness ?? $1.cull?.sharpness ?? -1) }
-        case .aesthetics:
-            result.sorted { ($0.cull?.aesthetics ?? -1) > ($1.cull?.aesthetics ?? -1) }
         }
         scopePhotosCache = (scope, sorted)
         return sorted
@@ -716,167 +522,20 @@ private struct LibraryProjectDocument: Codable, Sendable {
         guard category != .missing || scoped else { return [] }
         return scopePhotos.filter { photo in
             guard photo.matches(category), scoped || !photo.missing else { return false }
-            // Removed from its folder, it stays under Rejected so the cull
-            // can still be reviewed and put back.
+            // Removed from its folder, it stays under Rejected so it can be
+            // reviewed and put back.
             guard photo.removedFromFolder == true else { return true }
             return category == .rejected
         }
     }
 
-    /// The same Library and AI filters, applied to a caller's current scope.
-    func filteredPhotos(from visible: [LibraryPhoto]? = nil, topPicks suppliedTopPicks: Set<URL>? = nil) -> [LibraryPhoto] {
-        let candidates = visible ?? visiblePhotos
-        // The Library screen already computes this set for its Top Picks
-        // label and inspector. Reuse it instead of rebuilding the scope and
-        // looking up the cached ranking a second time during the same update.
-        let top = cullFilters.contains(.topPicks)
-            ? (suppliedTopPicks ?? Set(topPickURLs(in: candidates))) : []
-        let burstLeads = cullFilters.contains(.burstLeads) ? burstLeadURLs(in: candidates) : []
-        return candidates.filter { photo in
-            cullFilters.allSatisfy { filter in
-                switch filter {
-                case .eyesOpen: photo.cull?.eyesOpen == true
-                case .sharp: (photo.cull?.faceSharpness ?? photo.cull?.sharpness ?? -1) >= 70
-                case .exposure: (photo.cull?.exposure ?? -1) >= 70
-                case .aesthetics: (photo.cull?.aesthetics ?? -1) >= 70
-                case .composition: (photo.cull?.composition ?? -1) >= 70
-                case .aiScore: (photo.cull?.score ?? -1) >= 70
-                case .topPicks: top.contains(photo.file.url)
-                case .burstLeads: burstLeads.contains(photo.file.url)
-                }
-            }
-        }
+    /// The Library filters are its rating and flag categories, applied by
+    /// `visiblePhotos`; a caller's own scope passes through unchanged.
+    func filteredPhotos(from visible: [LibraryPhoto]? = nil) -> [LibraryPhoto] {
+        visible ?? visiblePhotos
     }
 
-    /// Optional burst review powered by Whittle's MIT-licensed clustering
-    /// implementation. Undated or unanalysed images are always preserved.
-    private func burstLeadURLs(in candidates: [LibraryPhoto]) -> Set<URL> {
-        let scope = Set(candidates.map(\.file.url))
-        if let burstLeadsCache, burstLeadsCache.scope == scope {
-            return burstLeadsCache.urls
-        }
-        let dated = candidates.compactMap { photo -> (LibraryPhoto, Date)? in
-            guard let date = photo.cull?.captureDate,
-                  photo.cull?.failed == false,
-                  hasSceneFingerprint(photo) else { return nil }
-            return (photo, date)
-        }
-        let groups = BurstClusterEngine.temporalGroups(
-            dated.map { BurstTimedItem(id: $0.0.file.url.path, date: $0.1) }, maxGap: 10
-        )
-        let byPath = Dictionary(uniqueKeysWithValues: dated.map { ($0.0.file.url.path, $0.0) })
-        var retained = Set(candidates.filter {
-            $0.cull?.failed != false || $0.cull?.captureDate == nil || !hasSceneFingerprint($0)
-        }.map(\.file.url))
-
-        for group in groups {
-            let paths = group.map(\.id)
-            var fingerprints: [String: VNFeaturePrintObservation] = [:]
-            for path in paths {
-                guard let photo = byPath[path], let print = sceneFingerprint(of: photo) else { continue }
-                fingerprints[path] = print
-            }
-            let clusters = BurstClusterEngine.visualSubclusters(paths, threshold: 0.6) { first, second in
-                guard let firstPrint = fingerprints[first], let secondPrint = fingerprints[second] else { return nil }
-                return Self.sceneDistance(firstPrint, secondPrint)
-            }
-            for cluster in clusters {
-                let ranked = cluster.compactMap { byPath[$0] }.sorted {
-                    let a = $0.cull?.score ?? -1, b = $1.cull?.score ?? -1
-                    return a == b ? $0.file.url.path < $1.file.url.path : a > b
-                }
-                if cluster.count > 1, let lead = ranked.first {
-                    retained.insert(lead.file.url)
-                } else {
-                    ranked.forEach { retained.insert($0.file.url) }
-                }
-            }
-        }
-        burstLeadsCache = (scope, retained)
-        return retained
-    }
-
-    /// A stored print, or a pre-migration catalog's inline archive.
-    private func sceneFingerprint(of photo: LibraryPhoto) -> VNFeaturePrintObservation? {
-        if let key = photo.cull?.fingerprintKey,
-           let data = CullFingerprintStore.shared.data(for: key),
-           let print = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data) {
-            return print
-        }
-        guard let data = photo.cull?.sceneFingerprint else { return nil }
-        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
-    }
-
-    private func hasSceneFingerprint(_ photo: LibraryPhoto) -> Bool {
-        photo.cull?.fingerprintKey != nil || photo.cull?.sceneFingerprint != nil
-    }
-
-    var detectedScenes: [[LibraryPhoto]] {
-        detectedScenes(in: visiblePhotos)
-    }
-
-    func detectedScenes(in visiblePhotos: [LibraryPhoto]) -> [[LibraryPhoto]] {
-        let scope = Set(visiblePhotos.map(\.file.url))
-        if let sceneGroupsCache, sceneGroupsCache.scope == scope {
-            return sceneGroupsCache.groups
-        }
-        // Keep every successfully analyzed frame in the ranking: a low Facet
-        // score still ranks low, but a configured Top N must mean N frames when
-        // a scene contains N analyzed photos. Rank only the current Library view,
-        // so photos in another folder cannot consume this folder's top slots.
-        let eligible = visiblePhotos.filter { $0.cull != nil && !($0.cull?.failed ?? true) }
-            .sorted { $0.file.url.path < $1.file.url.path }
-        var scenes: [[LibraryPhoto]] = []
-        var exemplars: [VNFeaturePrintObservation] = []
-        var legacyScene: [LibraryPhoto] = []
-        for photo in eligible {
-            guard let fingerprint = sceneFingerprint(of: photo) else {
-                legacyScene.append(photo)
-                continue
-            }
-            let match = exemplars.indices.first { Self.sceneDistance(fingerprint, exemplars[$0]) <= Self.sceneDistanceThreshold }
-            guard let match else {
-                scenes.append([photo])
-                exemplars.append(fingerprint)
-                continue
-            }
-            scenes[match].append(photo)
-        }
-        if !legacyScene.isEmpty {
-            scenes.append(legacyScene)
-        }
-        sceneGroupsCache = (scope, scenes)
-        return scenes
-    }
-
-    /// Select the best configured number or share per scene, or across the whole view.
-    var topPickURLs: Set<URL> {
-        topPickURLs(in: visiblePhotos)
-    }
-
-    func topPickURLs(in visiblePhotos: [LibraryPhoto]) -> Set<URL> {
-        let scope = Set(visiblePhotos.map(\.file.url))
-        if let topPicksCache, topPicksCache.unit == topPickUnit,
-           topPicksCache.value == topPickValue, topPicksCache.scope == scope
-        {
-            return topPicksCache.urls
-        }
-        let eligible = visiblePhotos.filter { $0.cull != nil && !($0.cull?.failed ?? true) }
-        let ranked = eligible.sorted {
-            let a = $0.cull?.score ?? -1, b = $1.cull?.score ?? -1
-            return a == b ? $0.file.url.path < $1.file.url.path : a > b
-        }
-        let limit = topPickUnit == .images ? topPickValue : Int(ceil(Double(ranked.count) * Double(topPickValue) / 100))
-        let picks = Set(ranked.prefix(limit).map(\.file.url))
-        topPicksCache = (topPickUnit, topPickValue, scope, picks)
-        return picks
-    }
-
-    private static func sceneDistance(_ first: VNFeaturePrintObservation, _ second: VNFeaturePrintObservation) -> Double {
-        var distance: Float = .infinity
-        guard (try? first.computeDistance(&distance, to: second)) != nil else { return .infinity }
-        return Double(distance)
-    }
+    private let burstReviewRemoved = true
 
     var selectedPhoto: LibraryPhoto? {
         _ = photos
@@ -986,7 +645,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
             do {
                 let data = try Data(contentsOf: url)
                 let document = try JSONDecoder().decode(PhotoLibraryDocument.self, from: data)
-                guard (1 ... 3).contains(document.schema)
+                guard (1 ... 4).contains(document.schema)
                 else { return .failure(.message("This Library catalog version isn’t supported.")) }
                 return .success(document)
             } catch {
@@ -1001,17 +660,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return
         }
         var document = decoded
-        // Schema 3 moved scene fingerprints out of the catalog. Do it once,
-        // before any save, so a rating never re-encodes the archives.
-        if document.schema < 3 {
-            for index in document.photos.indices {
-                guard var cull = document.photos[index].cull, let data = cull.sceneFingerprint else { continue }
-                cull.fingerprintKey = CullFingerprintStore.shared.store(data, for: document.photos[index].file.url)
-                cull.sceneFingerprint = nil
-                document.photos[index].cull = cull
-            }
-            document.schema = 3
-        }
         folders = document.folders
         // One row per photograph: a re-scan must never duplicate a URL, which
         // is the grid's identity.
@@ -1394,113 +1042,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
         return "Couldn’t read \(shown)\(extra). Check folder access and retry."
     }
 
-    func analyzeCull(in scope: Set<URL>? = nil, replacingExisting: Bool = false) async {
-        guard !analyzingCull else { return }
-        guard engine != nil else {
-            // No helper, no Facet score. Say it; a second model is not an option.
-            cullStatus = "Culling needs the image engine. Reopen Negs to start it."
-            return
-        }
-        let candidates = photos.filter {
-            // A failed frame holds no score, so it retries; so does one an older
-            // scorer wrote, which is how existing libraries pick up new scoring.
-            !$0.missing && (scope?.contains($0.file.url) ?? true)
-                && (replacingExisting || $0.cull == nil || ($0.cull?.failed ?? false)
-                    || ($0.cull?.version ?? 0) < CullAnalysis.currentVersion)
-        }
-        guard !candidates.isEmpty else {
-            cullStatus = "Nothing new to analyze."
-            cullAnalysisSummary = CullAnalysisSummary(attempted: 0, failed: 0, cancelled: false,
-                                                      candidateURLs: [], completedURLs: [], failedURLs: [])
-            return
-        }
-        var photoIndices = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($0.element.file.url, $0.offset) })
-        analyzingCull = true
-        cullProgress = 0
-        cullTotal = candidates.count
-        cullAnalysisSummary = nil
-        cullStatus = nil
-        defer { analyzingCull = false }
-
-        var failedCount = 0
-        var completedURLs = Set<URL>()
-        var failedURLs = Set<URL>()
-        var lastFailure: CullFailure?
-        let engine = engine
-        // The catalog is the library identity the helper calibrates against.
-        let library = storeURL.path
-
-        // One Observation change per frame redraws the grid 90 times. Apply
-        // four at a time; the analyzer caps its own Vision concurrency.
-        func apply(_ batch: [(URL, Result<CullAnalysis, CullFailure>)]) {
-            for (url, result) in batch {
-                let index = photoIndices[url].flatMap { index in
-                    photos.indices.contains(index) && photos[index].file.url == url ? index : nil
-                } ?? photos.firstIndex(where: { $0.file.url == url })
-                if let index {
-                    switch result {
-                    case let .success(analysis):
-                        photos[index].cull = analysis
-                    case let .failure(failure):
-                        photos[index].cull = CullAnalysis(score: 0, sharpness: 0, aesthetics: nil,
-                                                          composition: nil, eyesOpen: nil, faceCount: 0,
-                                                          utilityImage: false, failed: true,
-                                                          reasons: [failure.reason])
-                    }
-                    photoIndices[url] = index
-                }
-                switch result {
-                case .success:
-                    break
-                case let .failure(failure):
-                    failedCount += 1
-                    failedURLs.insert(url)
-                    lastFailure = failure
-                }
-                completedURLs.insert(url)
-                cullProgress += 1
-            }
-        }
-
-        await withTaskGroup(of: (URL, Result<CullAnalysis, CullFailure>).self) { group in
-            for photo in candidates {
-                group.addTask {
-                    (photo.file.url, await CullAnalyzer.analyze(photo.file.url, engine: engine, library: library))
-                }
-            }
-            var batch: [(URL, Result<CullAnalysis, CullFailure>)] = []
-            for await result in group {
-                if Task.isCancelled {
-                    group.cancelAll()
-                    break
-                }
-                batch.append(result)
-                if batch.count >= 4 {
-                    apply(batch)
-                    batch.removeAll(keepingCapacity: true)
-                }
-            }
-            if !batch.isEmpty {
-                apply(batch)
-            }
-        }
-        persist()
-        cullAnalysisSummary = CullAnalysisSummary(
-            attempted: cullProgress,
-            failed: failedCount,
-            cancelled: Task.isCancelled,
-            candidateURLs: Set(candidates.map(\.file.url)),
-            completedURLs: completedURLs,
-            failedURLs: failedURLs
-        )
-        // Failures must show the real reason; a silent nil hides it.
-        if let lastFailure {
-            cullStatus = "\(failedCount) of \(cullProgress) frames failed to score: \(lastFailure.reason)"
-        } else {
-            cullStatus = nil
-        }
-    }
-
     func setRating(_ rating: Int, for url: URL? = nil) {
         guard let target = url ?? selectedPhotoURL else { return }
         setRating(rating, for: [target])
@@ -1536,6 +1077,120 @@ private struct LibraryProjectDocument: Codable, Sendable {
         guard changed else { return }
         persist()
         metadataChanged?(targets)
+    }
+
+    // MARK: Cull analysis
+
+    func beginCullAnalysis(total: Int) {
+        analyzingCull = true
+        cullProgress = 0
+        cullTotal = total
+        cullError = nil
+    }
+
+    func noteCullProgress() {
+        cullProgress += 1
+    }
+
+    func endCullAnalysis() {
+        analyzingCull = false
+    }
+
+    /// Stores each frame's measurements in one catalog write.
+    func applyCull(_ analyses: [URL: CullAnalysis], clearing: [URL] = []) {
+        let clearing = Set(clearing)
+        guard !analyses.isEmpty || !clearing.isEmpty else { return }
+        var updated = photos
+        var changed = false
+        for index in updated.indices {
+            let url = updated[index].file.url
+            if let analysis = analyses[url] {
+                updated[index].analysis = analysis
+                changed = true
+            } else if clearing.contains(url), updated[index].analysis != nil {
+                // A failed reanalysis must not leave the old measurements in
+                // place: the next review has to retry the frame.
+                updated[index].analysis = nil
+                changed = true
+            }
+        }
+        guard changed else { return }
+        photos = updated
+        cullError = nil
+        persist()
+    }
+
+    /// Applies duplicate and scene IDs; nil clears the old group.
+    func applyCullGrouping(duplicates: [URL: String?], scenes: [URL: String?]) {
+        var updated = photos
+        var changed = false
+        for index in updated.indices {
+            let url = updated[index].file.url
+            if let duplicate = duplicates[url] {
+                updated[index].analysis?.duplicateGroupID = duplicate
+                changed = true
+            }
+            if let scene = scenes[url] {
+                updated[index].analysis?.sceneGroupID = scene
+                changed = true
+            }
+        }
+        guard changed else { return }
+        photos = updated
+        cullError = nil
+        persist()
+    }
+
+    /// Assigns each face its clustered person, keeping the IDs in the catalog.
+    func applyCullPeople(_ people: [URL: [Int: String]]) {
+        guard !people.isEmpty else { return }
+        var updated = photos
+        var changed = false
+        for index in updated.indices {
+            guard let assignments = people[updated[index].file.url],
+                  var faces = updated[index].analysis?.faces
+            else { continue }
+            for faceIndex in faces.indices {
+                // A face whose embedding failed this run has no match; clear
+                // the person a previous run gave it instead of leaving it.
+                faces[faceIndex].personID = assignments[faces[faceIndex].faceIndex]
+            }
+            updated[index].analysis?.faces = faces
+            changed = true
+        }
+        guard changed else { return }
+        photos = updated
+        persist()
+    }
+
+    func cullFail(_ message: String) {
+        cullError = message
+    }
+
+    /// Drops photographs the cull review moved to the Trash. Their catalog
+    /// rows are only references; the files and sidecars are already gone.
+    func removeCullPhotos(_ urls: Set<URL>) {
+        guard !urls.isEmpty else { return }
+        let kept = photos.filter { !urls.contains($0.file.url) }
+        guard kept.count != photos.count else { return }
+        photos = kept
+        if let selectedPhotoURL, urls.contains(selectedPhotoURL) { self.selectedPhotoURL = nil }
+        gridSelection.prune(to: Set(kept.map(\.file.url)))
+        persist()
+    }
+
+    /// Puts back the catalog rows a cull delete removed, at their old
+    /// positions, when Edit's Undo returns the files from the Trash.
+    func restoreCullPhotos(_ rows: [(index: Int, photo: LibraryPhoto)]) {
+        guard !rows.isEmpty else { return }
+        var updated = photos
+        let present = Set(updated.map(\.file.url))
+        for row in rows.sorted(by: { $0.index < $1.index }) where !present.contains(row.photo.file.url) {
+            updated.insert(row.photo, at: min(row.index, updated.count))
+        }
+        guard updated.count != photos.count else { return }
+        photos = updated
+        persist()
     }
 
     /// Takes rating and flag for the photographs Edit already knows here, so
@@ -1881,7 +1536,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
 
     /// Removes every rejected photograph in the current scope from its
     /// folder's listing, keeping the reject. Rejected still lists them, so
-    /// the cull can be reviewed or put back, and the file, its sidecar and
+    /// it can be reviewed or put back, and the file, its sidecar and
     /// the catalog entry stay as they are.
     @discardableResult
     func removeRejectedFromFolders() -> Int {

@@ -83,9 +83,6 @@ struct LibraryWorkspaceView: View {
         .background(Theme.bg)
         .font(Theme.ui(12))
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showingCullReview) {
-            CullReviewSheet(library: library, photos: photos)
-        }
         .task {
             model.attachLibraryStore()
             await library.load()
@@ -140,6 +137,12 @@ struct LibraryWorkspaceView: View {
                         importPhotos(into: id)
                     }
                 }
+            }
+        }
+        .sheet(isPresented: $showingCullReview) {
+            if let engine = model.cullEngine {
+                CullReview(library: library, model: model,
+                           scope: Set(photos.map(\.file.url)), engine: engine)
             }
         }
     }
@@ -284,12 +287,7 @@ struct LibraryWorkspaceView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            // Review filters belong to the selected album, never to the Library.
-            if library.selectedAlbumID != nil || library.selectedFolderID != nil {
-                filterBar
-                Divider()
-            }
-            cullBar
+            controls
             Divider()
             if !library.loaded {
                 ProgressView("Loading Library…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -316,105 +314,59 @@ struct LibraryWorkspaceView: View {
         }
     }
 
-    /// Facet's cull controls: analyze this scope, then narrow the grid by its
-    /// chips. Score, category and reasons come from `negs-cull` through the
-    /// helper; this bar only asks for them.
-    private var cullBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                // Facet's Culling page: review scene groups, keep the keepers.
-                Button { showingCullReview = true } label: {
-                    chip("Review", "rectangle.split.2x1", selected: false)
-                }
-                .buttonStyle(.plain)
-                .help("Pick the keepers from bursts and similar shots")
-                Button {
-                    Task { await library.analyzeCull(in: Set(library.scopePhotos.map(\.file.url))) }
-                } label: {
-                    HStack(spacing: 4) {
-                        if library.analyzingCull {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "sparkles").font(.system(size: 9))
+    /// The grid's control row: what is shown, on one line.
+    private var controls: some View {
+        HStack(spacing: 6) {
+            // Review filters belong to the selected album, never to the Library.
+            if library.selectedAlbumID != nil || library.selectedFolderID != nil {
+                Menu {
+                    Picker("Show", selection: Binding(get: { library.filter },
+                                                      set: { library.filter = $0 })) {
+                        ForEach(LibraryFilter.allCases.filter { $0 != .missing }) { filter in
+                            Text("\(filter.title)  \(filterCount(filter))").tag(filter)
                         }
-                        Text(library.analyzingCull
-                             ? "Analyzing \(library.cullProgress)/\(library.cullTotal)"
-                             : "Analyze Culling")
-                            .font(Theme.ui(10.5)).monospacedDigit()
                     }
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 7).padding(.vertical, 3.5)
-                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(Theme.accent.opacity(0.55), lineWidth: 1))
+                    .pickerStyle(.inline)
+                } label: {
+                    control(library.filter.title, symbol: library.filter.symbol,
+                            detail: "\(filterCount(library.filter))", active: library.filter != .all)
                 }
-                .buttonStyle(.plain)
-                .disabled(library.analyzingCull || library.scopePhotos.isEmpty)
-                .help("Score every frame here through Facet's cull engine")
-                Rectangle().fill(Theme.line).frame(width: 1, height: 14).padding(.horizontal, 2)
-                ForEach(CullFilterChip.allCases, id: \.self) { option in
-                    let selected = library.cullFilters.contains(option)
-                    Button { model.toggleCullFilter(option) } label: {
-                        chip(option.title, option.symbol, selected: selected)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let status = library.cullStatus {
-                    Text(status).font(Theme.ui(9.5)).foregroundStyle(Theme.warn)
-                        .lineLimit(1).padding(.leading, 2)
-                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Show one kind of photo; counts are within this album")
+                .accessibilityLabel("Show, \(library.filter.title), \(filterCount(library.filter)) photos")
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
+
+            Spacer(minLength: 8)
         }
+        .padding(.horizontal, 14).padding(.vertical, 6)
         .background(Theme.bg)
     }
 
-    /// One quiet control: 22 pt tall, 5 pt radius, blue when on. Amber is
-    /// left for the action text alone.
-    private func chip(_ title: String, _ symbol: String, selected: Bool) -> some View {
+    /// A popup's label: the quiet pill, with a chevron so it reads as a menu
+    /// rather than a toggle. Amber stays for the action text alone.
+    private func control(_ title: String, symbol: String, detail: String? = nil, active: Bool) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol).font(.system(size: 9))
             Text(title).font(Theme.ui(10.5))
+            if let detail {
+                Text(detail).font(Theme.ui(9)).monospacedDigit()
+                    .foregroundStyle(active ? Theme.paper.opacity(0.7) : Theme.dim)
+            }
+            Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .semibold))
+                .foregroundStyle(Theme.dim)
         }
         .padding(.horizontal, 7).padding(.vertical, 3.5)
-        .foregroundStyle(selected ? Theme.paper : Theme.label)
-        .background(selected ? Theme.select.opacity(0.18) : Theme.panel,
+        .foregroundStyle(active ? Theme.paper : Theme.label)
+        .background(active ? Theme.select.opacity(0.18) : Theme.panel,
                     in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-            .stroke(selected ? Theme.select : Theme.line, lineWidth: 1))
+            .stroke(active ? Theme.select : Theme.line, lineWidth: 1))
     }
 
-    private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(LibraryFilter.allCases.filter { $0 != .missing }) { filter in
-                    let count = filter == .all
-                        ? scopedPhotos.count
-                        : scopedPhotos.filter { $0.matches(filter) }.count
-                    let selected = library.filter == filter
-                    Button {
-                        // A filter narrows the grid; it must not leave the album.
-                        library.filter = filter
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: filter.symbol).font(.system(size: 9))
-                            Text(filter.title).font(Theme.ui(10.5))
-                            Text("\(count)").font(Theme.ui(9)).monospacedDigit()
-                                .foregroundStyle(selected ? Theme.paper.opacity(0.7) : Theme.dim)
-                        }
-                        .padding(.horizontal, 7).padding(.vertical, 3.5)
-                        .foregroundStyle(selected ? Theme.paper : Theme.label)
-                        .background(selected ? Theme.select.opacity(0.18) : Theme.panel,
-                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(selected ? Theme.select : Theme.line, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 6)
-        }
-        .background(Theme.bg)
+    private func filterCount(_ filter: LibraryFilter) -> Int {
+        filter == .all ? scopedPhotos.count : scopedPhotos.filter { $0.matches(filter) }.count
     }
 
     private var header: some View {
@@ -450,6 +402,14 @@ struct LibraryWorkspaceView: View {
             .buttonStyle(StudioActionButtonStyle(kind: .secondary))
             .disabled(selectedCollectionRoot == nil)
             .help(selectedCollectionRoot == nil ? "Select an album first" : "Add a folder with photographs")
+            Button {
+                showingCullReview = true
+            } label: {
+                Label("Cull", systemImage: "rectangle.stack.badge.minus")
+            }
+            .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+            .disabled(photos.isEmpty || model.cullEngine == nil)
+            .help(model.cullEngine == nil ? "The image engine is not running" : "Review these photos for focus, exposure, eyes and duplicates")
             Button { showingInspector.toggle() } label: {
                 Image(systemName: "sidebar.trailing")
                     .foregroundStyle(showingInspector ? Theme.paper : Theme.dim)
@@ -631,18 +591,6 @@ struct LibraryWorkspaceView: View {
                         }
                         flagButton("Reject", "xmark.circle", active: photo.flag == .rejected, color: .red) {
                             library.setFlag(photo.flag == .rejected ? .none : .rejected)
-                        }
-                    }
-                    if let cull = photo.cull, !cull.failed {
-                        Divider()
-                        Text("AI CULL").font(Theme.text(9, weight: 700)).tracking(1).foregroundStyle(Theme.dim)
-                        detail("Score", "\(cull.score) / 100")
-                        if let category = cull.facetCategory {
-                            detail("Category", category.replacingOccurrences(of: "_", with: " "))
-                        }
-                        ForEach(cull.reasons.prefix(4), id: \.self) { reason in
-                            Text("· \(reason)").font(Theme.ui(9.5)).foregroundStyle(Theme.dim)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Divider()
@@ -987,7 +935,7 @@ private struct LibraryCard: View {
                         .strokeBorder(selected || isActive ? Theme.select : Theme.line,
                                       lineWidth: selected || isActive ? 1.5 : 0.5)
                 }
-                // Two lines: name, then rating, Facet's 0–10 score and flag.
+                // Two lines: name, then rating and flag.
                 Text(photo.file.name).font(Theme.ui(11, weight: .medium)).lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(selected ? Theme.paper : Theme.label)
@@ -996,11 +944,6 @@ private struct LibraryCard: View {
                         Image(systemName: score <= photo.rating ? "star.fill" : "star")
                             .font(.system(size: 7.5))
                             .foregroundStyle(score <= photo.rating ? Theme.label : Theme.line)
-                    }
-                    if let cull = photo.cull, !cull.failed {
-                        Text(String(format: "%.1f", Double(cull.score) / 10))
-                            .font(Theme.ui(9, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(Theme.dim)
                     }
                     Spacer(minLength: 0)
                     if photo.flag == .picked {

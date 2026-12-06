@@ -3,11 +3,12 @@ name = "negs-cull"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "On-device culling engine ported 1:1 from Facet (MIT), usable by every Negs target"
+description = "OpenPhotoCull's cull analysis, translated 1:1: blur, exposure, subject focus, dHash, grouping and face clustering"
 
 [dependencies]
+image = { workspace = true }
+image_hasher = "2.0.0"
+serde = { workspace = true }
 
 [dev-dependencies]
-serde.workspace = true
-serde_json.workspace = true
-base64 = "0.22"
+serde_json = { workspace = true }

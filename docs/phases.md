@@ -11,12 +11,6 @@ Preview clamping, cached decode, asynchronous coalesced work.
 **Done when** slider changes never block the main thread and the meter test
 stays under its ceiling.
 
-## Phase 3 — Culling 1:1 (active)
-
-Facet's scorer ported into `negs-cull`, wired through the native bridge.
-**Done when** the app's categories, weights and filters match Facet's and the
-upstream drift check is clean.
-
 ## Phase 4 — Export and print output
 
 Tiled full-resolution export, then print-scan output parity work.

@@ -532,8 +532,8 @@ import SwiftUI
         case #selector(unflag): item.state = state { $0.flag == nil }; return rating
         case #selector(toggleAdvance): item.state = model.advanceAfterRating ? .on : .off; return true
         case #selector(clearFilter):
-            return inEditor ? model.library.filter.active : model.photoLibrary.filter != .all || model.photoLibrary
-                .selectedSmartCollectionID != nil || !model.photoLibrary.cullFilters.isEmpty
+            return inEditor ? model.library.filter.active
+                : model.photoLibrary.filter != .all || model.photoLibrary.selectedSmartCollectionID != nil
         default: return true
         }
     }

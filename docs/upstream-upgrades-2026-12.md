@@ -23,7 +23,7 @@ from the project that owns it; the source is named next to it.
 - **One genuinely new capability** is worth considering: neural denoise as an
   *optional* per-photo step (NAFNet/NIND ONNX models), because the app currently
   has only a chroma filter and no luminance denoise. Everything else on the
-  model side (masks, culling) already uses Apple Vision and does not need SAM.
+  model side (masks) already uses Apple Vision and does not need SAM.
 
 ## 1. The Fotufilm engine as a second engine
 
@@ -191,13 +191,12 @@ own provenance line, not as a resize mode.
   decision (what is "HDR" in a film scan?), so treat it as a later, product-led
   step rather than a code graft.
 
-## 7. Masks and culling — already ahead
+## 7. Masks — already ahead
 
 `macos/Sources/NegsApp` already runs `VNGenerateForegroundInstanceMaskRequest`
-and `VNGeneratePersonSegmentationRequest` (`BackgroundMask.swift`), plus face
-capture quality, attention saliency, aesthetics scores and feature prints
-(`CullAnalyzer.swift`). Those are the jobs that other editors import SAM 2.1
-(GPL-3 ONNX, in darktable-ai) to do. There is no gap worth a model here.
+and `VNGeneratePersonSegmentationRequest` (`BackgroundMask.swift`). Those are
+the jobs that other editors import SAM 2.1 (GPL-3 ONNX, in darktable-ai) to do.
+There is no gap worth a model here.
 
 ## 8. Open-source lens effects
 
@@ -298,7 +297,7 @@ Repository (primary):
   `docs/lens-corrections-plan.md`, `docs/upscale-plan.md`,
   `docs/handoff-fotufilm-bw.md`, `docs/handoff-fotufilm-grain.md`
 - `data/FOTUFILM_LICENSE.txt`, `macos/Package.swift`,
-  `macos/Sources/NegsApp/{BackgroundMask,CullAnalyzer}.swift`
+  `macos/Sources/NegsApp/BackgroundMask.swift`
 
 External:
 

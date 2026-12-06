@@ -21,7 +21,7 @@ The Swift RAW preview XCTest could not run. The app target compiled, but the tes
 
 1. **Thumbnail scheduling repeated work — confirmed source hotspot; targeted synthetic measurement improved.** Each completed thumbnail pumps the Library scheduler again. The old scheduler rescanned the folder, accumulated every off-screen eligible item, copied that list into an ordered list, then sorted all candidates by distance even though only the first few missing thumbnails could fill the free helper slots. The nearby prefetch path separately built and sorted a short list. This work is control-plane scheduling in Swift, so it does not support a language rewrite.
 2. **Edited-thumbnail file checks — possible smaller opportunity, not changed.** Presence checks and ImageIO reads both query the filesystem in their respective workflows, but call sites do not establish a redundant same-request check strongly enough to justify weakening missing-file handling.
-3. **Cull analysis and color-processing paths — unranked pending Intel runtime profiles.** Static complexity or per-pixel code alone is not evidence that these are user-visible bottlenecks. No algorithm or image-quality shortcuts were made.
+3. **Color-processing paths — unranked pending Intel runtime profiles.** Static complexity or per-pixel code alone is not evidence that these are user-visible bottlenecks. No algorithm or image-quality shortcuts were made.
 4. **Language replacement — no measured case.** The largest confirmed issue here is repeated Swift-side list construction and sorting. The current Swift UI/Rust processing split stays in place.
 
 ## Change and focused measurement

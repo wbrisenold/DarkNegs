@@ -2,14 +2,16 @@
 
 Plain-English record of what the agent shipped. Newest last.
 
-## 2026-12-04 — Culling ported from Facet
+## 2026-12-06 — Culling ported from OpenPhotoCull
 
-**What it does:** The library can score photos the way Facet does and sort them
-into Facet's categories.
-**How:** Facet's scorer was ported into a Rust crate; the app sends measurements
-to it and shows the result.
-**Why:** Culling now behaves like the tool the workflow already uses.
-**Status:** Merged locally, not pushed.
+**What it does:** The Library's Cull sheet finds blurry, badly exposed,
+closed-eye, back-focused and duplicate photographs across the visible scope,
+with person filters and a side-by-side Pick Best view.
+**How:** OpenPhotoCull's analysis, grouping and review were ported 1:1 into a
+pure Rust crate, three native helper commands and a SwiftUI sheet; Vision runs
+in the app and results live in the Library catalog.
+**Why:** Replaces the previous cull with the tool the workflow already uses.
+**Status:** Uncommitted; headless checks pass.
 **PR:** none
 
 ## 2026-12-04 — Relight depth mapping fixed

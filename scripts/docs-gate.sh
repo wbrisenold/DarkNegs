@@ -51,15 +51,27 @@ fi
 
 # ---- Collect changed files -------------------------------------------------
 
-mapfile -t CHANGED < <(git diff --name-only "$BASE" "$HEAD" | grep -v '^$' || true)
+# macOS ships Bash 3.2: no mapfile and no associative arrays. Keep the
+# module sets as space-separated strings; module names admit no spaces.
+CHANGED=()
+while IFS= read -r path; do
+    [ -n "$path" ] && CHANGED+=("$path")
+done < <(git diff --name-only "$BASE" "$HEAD" || true)
 
 if [ "${#CHANGED[@]}" -eq 0 ]; then
     echo "docs-gate: no changed files."
     exit 0
 fi
 
-declare -A CODE_MODULES=()
-declare -A DOC_MODULES=()
+CODE_MODULES=""
+DOC_MODULES=""
+add_module() {
+    # add_module <list> <module>: append unless already present.
+    case " $1 " in
+        *" $2 "*) ;;
+        *) printf -v "$1" '%s %s' "${!1}" "$2" ;;
+    esac
+}
 
 CODE_RE="^${SOURCE_ROOT}/([a-zA-Z_][a-zA-Z0-9_-]*)/.+\.${EXT}$"
 DOC_RE='^docs/codebase/([a-zA-Z_][a-zA-Z0-9_-]*)\.md$'
@@ -71,34 +83,35 @@ for path in "${CHANGED[@]}"; do
         if [[ "$path" =~ $TEST_RE ]]; then
             continue
         fi
-        CODE_MODULES["$module"]=1
+        add_module CODE_MODULES "$module"
         continue
     fi
     if [[ "$path" =~ $DOC_RE ]]; then
-        DOC_MODULES["${BASH_REMATCH[1]}"]=1
+        add_module DOC_MODULES "${BASH_REMATCH[1]}"
     fi
 done
 
 # ---- Report missing docs ---------------------------------------------------
 
-missing=()
-for mod in "${!CODE_MODULES[@]}"; do
-    if [ -z "${DOC_MODULES[$mod]+set}" ]; then
-        missing+=("$mod")
-    fi
+missing=""
+for mod in $CODE_MODULES; do
+    case " $DOC_MODULES " in
+        *" $mod "*) ;;
+        *) missing="$missing $mod" ;;
+    esac
 done
 
-if [ "${#missing[@]}" -eq 0 ]; then
-    if [ "${#CODE_MODULES[@]}" -eq 0 ]; then
+if [ -z "${missing# }" ]; then
+    if [ -z "${CODE_MODULES# }" ]; then
         echo "docs-gate: OK (no code modules changed)."
     else
-        echo "docs-gate: OK (modules touched: ${!CODE_MODULES[*]})."
+        echo "docs-gate: OK (modules touched:${CODE_MODULES})."
     fi
     exit 0
 fi
 
 echo "docs-gate: FAIL — the following module(s) changed without a matching doc update:"
-for mod in "${missing[@]}"; do
+for mod in $missing; do
     echo "  - ${SOURCE_ROOT}/$mod/ → expected docs/codebase/$mod.md in this PR"
 done
 echo ""

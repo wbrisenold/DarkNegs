@@ -11,21 +11,12 @@ spektrafilm-math.workspace = true
 spektrafilm-io.workspace = true
 # The Develop panel's scopes, counted where the preview buffer is.
 negs-scopes = { path = "../negs-scopes" }
-# Facet's cull score, the only cull model the app uses.
+# OpenPhotoCull's cull analysis, the only cull model the app uses.
 negs-cull = { path = "../negs-cull" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 image.workspace = true
 tracing-subscriber.workspace = true
-# Facet's aesthetic input needs a CLIP encoder: the crate owns the axis maths,
-# this runtime owns the model. Weights are fetched once at run time, never
-# vendored, so a clean build needs no network (see `clip_aesthetic`).
-candle-core = "0.11"
-candle-nn = "0.11"
-candle-transformers = "0.11"
-tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
-ureq = "2"
-
 [dev-dependencies]
 spektrafilm-model.workspace = true

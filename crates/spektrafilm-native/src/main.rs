@@ -28,7 +28,6 @@ use std::{
     time::Instant,
 };
 
-mod clip_aesthetic;
 mod pipelines;
 mod scopes;
 
@@ -70,6 +69,38 @@ struct ScopesRequest {
     rotate_cw: i32,
 }
 
+/// EXIF values OpenPhotoCull's intent flags read.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct CullExif {
+    #[serde(default)]
+    aperture: Option<f64>,
+    #[serde(default)]
+    focal_length_mm: Option<f64>,
+    #[serde(default)]
+    shutter_speed: Option<String>,
+}
+
+/// One photograph's grouping inputs; hashes travel as hex.
+#[derive(Debug, Clone, Deserialize)]
+struct CullEntryPayload {
+    index: usize,
+    timestamp: i64,
+    #[serde(default)]
+    phash: Option<String>,
+}
+
+fn default_duplicate_threshold() -> u32 {
+    negs_cull::grouping::DUPLICATE_HASH_DISTANCE
+}
+
+fn default_scene_window() -> i64 {
+    negs_cull::grouping::SCENE_WINDOW_SECS
+}
+
+fn default_person_similarity() -> f32 {
+    negs_cull::cluster::PERSON_SIMILARITY
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 enum Command {
@@ -81,19 +112,32 @@ enum Command {
         params: Box<RuntimeParams>,
     },
     Catalog,
-    /// Facet's cull score over one frame: an RGB8 buffer plus the face and
-    /// EXIF inputs the app measured. Scores through `negs_cull`, never a
-    /// second model; a missing input keeps Facet's own default.
-    CullScore {
+    /// OpenPhotoCull's per-frame analysis over packed RGB8. Vision boxes come
+    /// from the app; blur, exposure, subject focus and dHash are measured here.
+    CullAnalyze {
         image: PathBuf,
         width: u32,
         height: u32,
         #[serde(default)]
-        inputs: CullInputs,
-        /// The catalog the frame belongs to. Its aesthetic calibration is kept
-        /// per library and refined by each batch of new photographs.
+        exif: CullExif,
         #[serde(default)]
-        library: Option<String>,
+        face_boxes: Vec<[f64; 4]>,
+        #[serde(default)]
+        saliency_boxes: Vec<[f64; 4]>,
+    },
+    /// Duplicate and scene groups from stored timestamps and dHashes.
+    CullRegroup {
+        entries: Vec<CullEntryPayload>,
+        #[serde(default = "default_duplicate_threshold")]
+        duplicate_threshold: u32,
+        #[serde(default = "default_scene_window")]
+        scene_window_secs: i64,
+    },
+    /// Person clusters from face feature-print embeddings.
+    CullCluster {
+        embeddings: Vec<Vec<f32>>,
+        #[serde(default = "default_person_similarity")]
+        similarity_threshold: f32,
     },
     ExportLut {
         film: String,
@@ -670,148 +714,229 @@ struct Rendered {
     image: ImageBuf,
 }
 
-/// Face, EXIF and model inputs the app measures for Facet's scorer.
-///
-/// Every field is optional and stays absent when the app cannot measure it:
-/// Facet's own default then applies, never a guessed value. Scores the app
-/// carries on a 0–100 scale travel here on Facet's 0–10 scale.
-#[derive(Deserialize, Default, Clone, Copy)]
-#[serde(default)]
-struct CullInputs {
-    iso: Option<f64>,
-    f_stop: Option<f64>,
-    shutter_speed: Option<f64>,
-    aesthetic: Option<f64>,
-    /// The app's on-device aesthetic model, on Facet's 0–10 scale. Used only
-    /// when the CLIP axis is unavailable, and reported as such.
-    aesthetic_vision: Option<f64>,
-    face_count: u32,
-    face_ratio: f64,
-    is_group_portrait: bool,
-    is_blink: bool,
-    is_silhouette: bool,
-    face_quality: Option<f64>,
-    eye_sharpness: Option<f64>,
-    face_sharpness: Option<f64>,
-    comp_score: Option<f64>,
-    isolation_bonus: Option<f64>,
-    power_point_score: Option<f64>,
-    leading_lines_score: Option<f64>,
-    liqe: Option<f64>,
-    aesthetic_iaa: Option<f64>,
-    face_quality_iqa: Option<f64>,
-}
-
-/// Facet's cull score for one RGB8 frame (`negs_cull`), with the technical
-/// metrics it measured returned beside the score and category.
-fn cull_score(
-    image: &Path,
+/// OpenPhotoCull `process_single_image`'s pixel half: sharpen, expose, focus,
+/// hash. Faces and eyes arrive measured.
+fn cull_analyze(
+    image_path: &Path,
     width: u32,
     height: u32,
-    inputs: CullInputs,
-    library: Option<&str>,
+    exif: &CullExif,
+    face_boxes: &[[f64; 4]],
+    saliency_boxes: &[[f64; 4]],
 ) -> Result<Value> {
-    let pixels = std::fs::read(image).with_context(|| format!("Reading the cull frame {}", image.display()))?;
-    let image = negs_cull::Rgb8Image::new(width as usize, height as usize, &pixels)
-        .ok_or_else(|| anyhow::anyhow!("The cull frame is not width × height × 3 bytes"))?;
+    let bytes = std::fs::read(image_path)
+        .with_context(|| format!("Reading the cull frame {}", image_path.display()))?;
+    let rgb = image::RgbImage::from_raw(width, height, bytes).context("Cull frame size")?;
+    let frame = image::DynamicImage::ImageRgb8(rgb);
+    let gray = frame.to_luma8();
 
-    // Facet's aesthetic weight is the largest block in every category, so an
-    // absent value must not sit at Facet's neutral 5.0. This machine's CLIP
-    // encoder is preferred, the app's own on-device model second, and with
-    // neither the aggregate rescales over the metrics that were measured.
-    let clip_value = inputs
-        .aesthetic
-        .is_none()
-        .then(|| clip_aesthetic::score(&pixels, width as usize, height as usize, library))
-        .flatten();
-    let aesthetic = inputs
-        .aesthetic
-        .or_else(|| clip_value.map(|value| value.calibrated))
-        .or(inputs.aesthetic_vision);
-    // What the aggregate would receive if every metric were available; the
-    // reply pairs it with `aesthetic_source` and `score_basis`.
-    let aesthetic_used = aesthetic.unwrap_or(5.0);
-
-    // One grey plane and one grey histogram feed sharpness, exposure,
-    // contrast and noise; monochrome and harmony need the colour pixels.
-    let technical = negs_cull::technical::technical(&image);
-    let sharpness = technical.sharpness;
-    let histogram = technical.histogram;
-    let contrast = technical.contrast;
-    let noise = technical.noise;
-    let monochrome = negs_cull::technical::detect_monochrome(&image);
-    let harmony = negs_cull::technical::color_harmony(&image);
-
-    let metrics = negs_cull::PhotoMetrics {
-        aesthetic: aesthetic_used,
-        tech_sharpness: sharpness.normalized,
-        exposure_score: histogram.exposure_score,
-        comp_score: inputs.comp_score.unwrap_or(5.0),
-        color_score: harmony.normalized,
-        contrast_score: contrast.contrast_score,
-        noise_sigma: noise.noise_sigma,
-        mean_saturation: monochrome.mean_saturation,
-        histogram_spread: histogram.spread,
-        iso: inputs.iso,
-        f_stop: inputs.f_stop,
-        shutter_speed: inputs.shutter_speed,
-        isolation_bonus: inputs.isolation_bonus.unwrap_or(1.0),
-        face_quality: inputs.face_quality.unwrap_or(0.0),
-        eye_sharpness: inputs.eye_sharpness.unwrap_or(0.0),
-        face_sharpness: inputs.face_sharpness.unwrap_or(0.0),
-        power_point_score: inputs.power_point_score.unwrap_or(5.0),
-        leading_lines_score: inputs.leading_lines_score.unwrap_or(0.0),
-        is_blink: inputs.is_blink,
-        is_silhouette: inputs.is_silhouette,
-        shadow_clipped: histogram.shadow_clipped,
-        highlight_clipped: histogram.highlight_clipped,
-        mean_luminance: histogram.mean_luminance,
-        is_monochrome: monochrome.is_monochrome == 1,
-        is_group_portrait: inputs.is_group_portrait,
-        face_count: inputs.face_count,
-        face_ratio: inputs.face_ratio,
-        liqe: inputs.liqe,
-        aesthetic_iaa: inputs.aesthetic_iaa,
-        face_quality_iqa: inputs.face_quality_iqa,
+    let intent = negs_cull::blur::ExifIntent {
+        aperture: exif.aperture,
+        focal_length_mm: exif.focal_length_mm,
+        shutter_speed: exif.shutter_speed.clone(),
     };
-    let (score, category) = negs_cull::aggregate_measured(metrics, aesthetic);
-    let aesthetic_source = if inputs.aesthetic.is_some() {
-        "input"
-    } else if clip_value.is_some() {
-        "clip"
-    } else if inputs.aesthetic_vision.is_some() {
-        "vision"
+    let mut blur = negs_cull::blur::compute_blur(&gray, Some(&intent));
+    let exposure = negs_cull::exposure::compute_exposure(&gray);
+    // Faces when Vision found them; class-agnostic saliency only when it did
+    // not, so people-photos pay no extra Vision cost.
+    let subject_focus = if !face_boxes.is_empty() {
+        negs_cull::subject::compute_subject_focus(&gray, face_boxes, "face")
+    } else if !saliency_boxes.is_empty() {
+        negs_cull::subject::compute_subject_focus(&gray, saliency_boxes, "saliency")
     } else {
-        "facet-default"
+        None
     };
+    // Vision's subject verdict wins over the tile default, as upstream.
+    if let Some(focus) = &subject_focus {
+        match focus.verdict.as_str() {
+            "AllBlurry" | "SubjectBlurry" => blur.is_blurry = true,
+            "SubjectSharp" => blur.is_blurry = false,
+            _ => {}
+        }
+    }
+    let phash = negs_cull::hash::to_hex(&negs_cull::hash::dhash(&frame));
+
     Ok(json!({
-        "score": score,
-        "category": category.name(),
-        "score_basis": if aesthetic.is_some() { "facet" } else { "measured-without-aesthetic" },
-        "facet_commit": negs_cull::FACET_COMMIT,
-        "metrics": {
-            "aesthetic": aesthetic_used,
-            "aesthetic_raw": inputs
-                .aesthetic
-                .or_else(|| clip_value.map(|value| value.raw)),
-            "aesthetic_source": aesthetic_source,
-            "aesthetic_calibration": clip_value.map(|value| json!({
-                "source": if value.calibration.library { "library" } else { "corpus" },
-                "frames": value.calibration.frames,
-                "center": value.calibration.center,
-                "spread": value.calibration.spread,
-            })),
-            "tech_sharpness": sharpness.normalized,
-            "exposure_score": histogram.exposure_score,
-            "contrast_score": contrast.contrast_score,
-            "noise_sigma": noise.noise_sigma,
-            "histogram_spread": histogram.spread,
-            "mean_luminance": histogram.mean_luminance,
-            "mean_saturation": monochrome.mean_saturation,
-            "color_score": harmony.normalized,
-            "is_monochrome": monochrome.is_monochrome == 1,
-        },
+        "blur": blur,
+        "exposure": exposure,
+        // Camel-case, like the stored records Swift decodes with.
+        "subjectFocus": subject_focus,
+        "phash": phash,
     }))
+}
+
+fn cull_regroup(
+    entries: &[CullEntryPayload],
+    duplicate_threshold: u32,
+    scene_window_secs: i64,
+) -> Result<Value> {
+    let entries: Vec<negs_cull::grouping::DupEntry> = entries
+        .iter()
+        .map(|entry| negs_cull::grouping::DupEntry {
+            index: entry.index,
+            timestamp: entry.timestamp,
+            phash: entry.phash.as_deref().and_then(negs_cull::hash::from_hex),
+        })
+        .collect();
+    let duplicate_groups = negs_cull::grouping::find_duplicate_groups(
+        &entries,
+        negs_cull::grouping::DUPLICATE_WINDOW_SECS,
+        duplicate_threshold,
+    );
+    let scene_groups = negs_cull::grouping::find_scene_groups(&entries, scene_window_secs);
+    Ok(json!({
+        "duplicate_groups": duplicate_groups,
+        "scene_groups": scene_groups,
+    }))
+}
+
+#[cfg(test)]
+mod cull_tests {
+    use super::*;
+
+    fn write_frame(width: u32, height: u32, value: u8) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "negs-cull-test-{}-{width}x{height}.rgb",
+            std::process::id()
+        ));
+        std::fs::write(&path, vec![value; (width * height * 3) as usize]).unwrap();
+        path
+    }
+
+    fn write_golden_frame() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("negs-cull-golden-{}.rgb", std::process::id()));
+        let mut bytes = Vec::with_capacity(128 * 128 * 3);
+        for y in 0..128 {
+            for x in 0..128 {
+                let value = if (48..80).contains(&x) && (48..80).contains(&y) {
+                    if ((x / 4) ^ (y / 4)) & 1 == 0 { 0 } else { 255 }
+                } else {
+                    128
+                };
+                bytes.extend_from_slice(&[value, value, value]);
+            }
+        }
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn analyze_flags_flat_frame_and_hashes_it() {
+        let path = write_frame(64, 64, 128);
+        let value = cull_analyze(&path, 64, 64, &CullExif::default(), &[], &[]).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(value["blur"]["isBlurry"], json!(true));
+        assert_eq!(value["exposure"]["verdict"], json!("Normal"));
+        assert!(value["subjectFocus"].is_null());
+        assert!(!value["phash"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn analyze_uses_saliency_when_faces_are_absent() {
+        let path = write_frame(128, 128, 128);
+        let value = cull_analyze(
+            &path,
+            128,
+            128,
+            &CullExif::default(),
+            &[],
+            &[[0.3, 0.3, 0.4, 0.4]],
+        )
+        .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(value["subjectFocus"]["subjectSource"], json!("saliency"));
+    }
+
+    #[test]
+    fn regroup_groups_twins_and_scenes() {
+        let entries = vec![
+            CullEntryPayload { index: 0, timestamp: 0, phash: Some("00".repeat(32)) },
+            CullEntryPayload { index: 1, timestamp: 2, phash: Some("00".repeat(32)) },
+            CullEntryPayload { index: 2, timestamp: 300, phash: Some("ff".repeat(32)) },
+        ];
+        let value = cull_regroup(&entries, 10, 60).unwrap();
+        assert_eq!(value["duplicate_groups"]["0"], value["duplicate_groups"]["1"]);
+        assert!(value["duplicate_groups"]["2"].is_null());
+    }
+
+    #[test]
+    fn cluster_returns_index_groups() {
+        let embeddings = vec![vec![1.0f32, 0.0], vec![1.0f32, 0.0], vec![0.0f32, 1.0]];
+        let groups = negs_cull::cluster::cluster_faces(&embeddings, 0.65);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0], vec![0, 1]);
+    }
+
+    #[test]
+    fn cull_commands_accept_their_json_inputs() {
+        let analyze: Command = serde_json::from_value(json!({
+            "command": "cull_analyze",
+            "image": "/tmp/frame.rgb",
+            "width": 128,
+            "height": 128,
+            "exif": {"aperture": 2.8, "focal_length_mm": 50.0, "shutter_speed": "1/125"},
+            "face_boxes": [],
+            "saliency_boxes": [[0.1, 0.1, 0.2, 0.2]],
+        }))
+        .unwrap();
+        match analyze {
+            Command::CullAnalyze { width, height, exif, .. } => {
+                assert_eq!((width, height), (128, 128));
+                assert_eq!(exif.aperture, Some(2.8));
+            }
+            _ => panic!("cull_analyze JSON did not parse as CullAnalyze"),
+        }
+
+        let regroup: Command = serde_json::from_value(json!({
+            "command": "cull_regroup",
+            "entries": [{"index": 0, "timestamp": 1, "phash": null}],
+            "duplicate_threshold": 10,
+            "scene_window_secs": 60,
+        }))
+        .unwrap();
+        assert!(matches!(regroup, Command::CullRegroup { .. }));
+
+        let cluster: Command = serde_json::from_value(json!({
+            "command": "cull_cluster",
+            "embeddings": [[1.0, 0.0]],
+            "similarity_threshold": 0.65,
+        }))
+        .unwrap();
+        assert!(matches!(cluster, Command::CullCluster { .. }));
+    }
+
+    #[test]
+    fn synthetic_frame_matches_golden_analysis() {
+        let path = write_golden_frame();
+        let value = cull_analyze(
+            &path,
+            128,
+            128,
+            &CullExif::default(),
+            &[],
+            &[[0.375, 0.375, 0.25, 0.25]],
+        )
+        .unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert_eq!(value["blur"]["laplacianVariance"], json!(5775.0891912320485));
+        assert_eq!(value["blur"]["meanTileVariance"], json!(5775.089191232048));
+        assert_eq!(value["blur"]["maxTileVariance"], json!(5775.153439153439));
+        assert_eq!(value["blur"]["p95TileVariance"], json!(5775.153439153439));
+        assert_eq!(value["blur"]["sharpTileFraction"], json!(1.0));
+        assert_eq!(value["blur"]["largestSharpCluster"], json!(1.0));
+        assert_eq!(value["blur"]["isBlurry"], json!(false));
+        assert_eq!(value["exposure"]["meanLuminance"], json!(0.5018382352941176));
+        assert_eq!(value["exposure"]["pctUnderexposed"], json!(0.03125));
+        assert_eq!(value["exposure"]["pctOverexposed"], json!(0.03125));
+        assert_eq!(value["exposure"]["verdict"], json!("Normal"));
+        assert_eq!(value["phash"], json!("000000181024000000000000181024000000"));
+        assert_eq!(value["subjectFocus"]["verdict"], json!("SubjectSharp"));
+        assert_eq!(value["subjectFocus"]["subjectSource"], json!("saliency"));
+        assert_eq!(value["subjectFocus"]["subjectBlurVariance"], json!(83236.82190972248));
+        assert_eq!(value["subjectFocus"]["backgroundBlurVariance"], json!(70.36017655710982));
+        assert_eq!(value["subjectFocus"]["focusRatio"], json!(1183.0104184312409));
+    }
 }
 
 fn catalog(data: &Path) -> Result<Value> {
@@ -1311,13 +1436,25 @@ impl Session {
     fn handle(&mut self, request: Request, data: &Path) -> Result<Value> {
         match request.command {
             Command::Catalog => catalog(data),
-            Command::CullScore {
+            Command::CullAnalyze {
                 image,
                 width,
                 height,
-                inputs,
-                library,
-            } => cull_score(&image, width, height, inputs, library.as_deref()),
+                exif,
+                face_boxes,
+                saliency_boxes,
+            } => cull_analyze(&image, width, height, &exif, &face_boxes, &saliency_boxes),
+            Command::CullRegroup {
+                entries,
+                duplicate_threshold,
+                scene_window_secs,
+            } => cull_regroup(&entries, duplicate_threshold, scene_window_secs),
+            Command::CullCluster {
+                embeddings,
+                similarity_threshold,
+            } => Ok(json!({
+                "groups": negs_cull::cluster::cluster_faces(&embeddings, similarity_threshold),
+            })),
             Command::Scopes {
                 preview_path,
                 width,

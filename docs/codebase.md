@@ -9,7 +9,7 @@ Crates are grouped by job:
 | Group | Crates |
 |---|---|
 | Image processing | `spektrafilm-core`, `spektrafilm-math`, `spektrafilm-model`, `spektrafilm-gpu`, `spektrafilm-shaders`, `spektrafilm-io` |
-| Editor features | `negs-cull`, `negs-marks`, `negs-scopes`, `negs-borders-wasm` |
+| Editor features | `negs-marks`, `negs-scopes`, `negs-borders-wasm` |
 | Library and app support | `negs-library`, `negs-libraw`, `negs-app`, `spektrafilm-native` |
 | Front-ends | `spektrafilm-cli`, `spektrafilm-wasm` |
 

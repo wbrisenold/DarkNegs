@@ -163,6 +163,10 @@ struct DeletePlan: Equatable, Sendable {
 @MainActor final class TrashRecord {
     var moves: [(original: URL, trashed: URL)] = []
     var task: Task<Void, Never>?
+    /// Catalog rows to drop after the files moved, and to put back on Undo.
+    /// Kept with the record so Redo runs the same transaction.
+    var onDelete: (@MainActor () -> Void)?
+    var onRestore: (@MainActor () -> Void)?
 }
 
 extension PhotoSidecar {

@@ -19,8 +19,8 @@ This is a fork (`wbrisenold/DarkNegs`) of `noahhaasis/negs`. Fork work lands on
 
 - Film-simulation tools approximate with LUTs; Negs evaluates the model.
 - Previewing a physical pipeline is slow unless it is area-reduced and cached.
-- Culling and library work usually lives in a separate app; Negs keeps it in
-  the same editor.
+- Library work usually lives in a separate app; Negs keeps ratings, flags and
+  albums in the same editor.
 
 ## Target users
 
@@ -35,11 +35,9 @@ Open source. No account, no telemetry.
 
 - Preview stays interactive at the documented area-reduction ceiling.
 - Export matches the preview's model, not a separate approximation.
-- The cull port tracks Facet upstream without drift.
 
 ## Open decisions
 
-- How far to take the Facet 1:1 surface (see `crates/negs-cull/UPSTREAM.md`).
 - Fotufilm export parity scope.
 
 ## Out of scope

@@ -2,7 +2,7 @@
 
 ## Context
 
-Negs is a public fork of `noahhaasis/negs`. Fork releases and culling work are
+Negs is a public fork of `noahhaasis/negs`. Fork releases and library work are
 not upstream's direction, and an accidental push to upstream `main` would
 publish unreviewed work to the original project.
 

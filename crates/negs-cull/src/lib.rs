@@ -1,52 +1,68 @@
-//! 1:1 port of Facet's culling engine, free of I/O and platform types.
+//! OpenPhotoCull's culling analysis, translated 1:1 into a pure Rust crate.
 //!
-//! Source: <https://github.com/ncoevoet/facet> at commit
-//! `5ef9b43e9e4ba49ee5a382a5dbe62614330dc15d`, MIT licensed (see
-//! `ATTRIBUTION.md`). Port keeps Facet's names, 0–10 scale, formulas and default
-//! weights; it does not reinterpret them.
-//!
-//! Deliberately additive: no dependencies on this repository's other crates, no
-//! platform frameworks, no file access, so it can land upstream unchanged and be
-//! called from the macOS app, the CLI or the web build.
-//!
-//! # The engine
-//!
-//! * [`technical`] — Facet's `TechnicalAnalyzer`: Laplacian sharpness, histogram
-//!   exposure score, percentile contrast, Immerkaer noise, dynamic range,
-//!   monochrome detection, colour-harmony entropy, from an RGB8 preview.
-//! * [`score`] — `build_metric_vector` and `calculate_aggregate_logic`: category
-//!   chosen by its measurable filters, category percent weights, weighted sum,
-//!   blink/clipping/noise/oversaturation penalties.
-//! * [`category`] — `CategoryFilter` rules and the six categories this port ships
-//!   (decidable without VLM tags or model-only signals).
-//! * [`normalize`] — `PercentileNormalizer`: raw metric whose category
-//!   percentile maps to 10.
-//! * [`burst`] — `compute_burst_score`, fixed blend used to rank a group.
-//! * [`aesthetic`] — `build_aesthetic_axis` and `score_embedding`: Facet's
-//!   prompt-axis aesthetic score over CLIP/SigLIP embeddings. No trained head,
-//!   which keeps the model stack redistributable.
-//! * [`profiles`] — default `cull_profiles` data.
-//!
-//! # Scale
-//!
-//! Every score is 0–10, as in Facet. Callers displaying 0–100 (Library chips)
-//! convert at their boundary; the engine never does.
+//! Upstream: `zwoodard/OpenPhotoCull@8824c83`, MIT. See `UPSTREAM.md` for the
+//! file map and `ATTRIBUTION.md` for the licence. No I/O and no platform
+//! frameworks: decoded buffers and Vision boxes in, verdicts out.
 
-pub mod aesthetic;
-pub mod burst;
-pub mod category;
-pub mod normalize;
-pub mod profiles;
-pub mod score;
-pub mod technical;
+pub mod blur;
+pub mod cluster;
+pub mod exposure;
+pub mod grouping;
+pub mod hash;
+pub mod subject;
+pub mod types;
 
-/// Facet commit this port mirrors.
-pub const FACET_COMMIT: &str = "5ef9b43e9e4ba49ee5a382a5dbe62614330dc15d";
+pub use types::{
+    AnalysisResults, BlurResult, ClosedEyesResult, ExposureResult, FaceEyeResult, FaceInfo,
+    SubjectFocusResult,
+};
 
-/// Score bound from Facet's default `scoring` block.
-pub const SCORE_MIN: f64 = 0.0;
-/// Score bound from Facet's default `scoring` block.
-pub const SCORE_MAX: f64 = 10.0;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, GrayImage, Luma, RgbImage};
 
-pub use score::{aggregate, aggregate_measured, Category, PhotoMetrics};
-pub use technical::Rgb8Image;
+    /// One deterministic frame: a sharp checker subject on a flat field.
+    #[test]
+    fn synthetic_frame_matches_golden_metrics() {
+        let mut gray = GrayImage::new(128, 128);
+        let mut rgb = RgbImage::new(128, 128);
+        for y in 0..128 {
+            for x in 0..128 {
+                let value = if (48..80).contains(&x) && (48..80).contains(&y) {
+                    if ((x / 4) ^ (y / 4)) & 1 == 0 { 0 } else { 255 }
+                } else {
+                    128
+                };
+                gray.put_pixel(x, y, Luma([value]));
+                rgb.put_pixel(x, y, image::Rgb([value, value, value]));
+            }
+        }
+
+        let blur = blur::compute_blur(&gray, None);
+        assert_eq!(blur.laplacian_variance, 5775.0891912320485);
+        assert_eq!(blur.mean_tile_variance, 5775.089191232048);
+        assert_eq!(blur.max_tile_variance, 5775.153439153439);
+        assert_eq!(blur.p95_tile_variance, 5775.153439153439);
+        assert_eq!(blur.sharp_tile_fraction, 1.0);
+        assert_eq!(blur.largest_sharp_cluster, 1.0);
+        assert!(!blur.is_blurry);
+
+        let exposure = exposure::compute_exposure(&gray);
+        assert_eq!(exposure.mean_luminance, 0.5018382352941176);
+        assert_eq!(exposure.pct_underexposed, 0.03125);
+        assert_eq!(exposure.pct_overexposed, 0.03125);
+        assert_eq!(exposure.verdict, "Normal");
+
+        let focus = subject::compute_subject_focus(&gray, &[[0.375, 0.375, 0.25, 0.25]], "saliency")
+            .unwrap();
+        assert_eq!(focus.verdict, "SubjectSharp");
+        assert_eq!(focus.subject_source, "saliency");
+        assert_eq!(focus.subject_blur_variance, 83236.82190972248);
+        assert_eq!(focus.background_blur_variance, 70.36017655710982);
+        assert_eq!(focus.focus_ratio, 1183.0104184312409);
+
+        let hash = hash::to_hex(&hash::dhash(&DynamicImage::ImageRgb8(rgb)));
+        assert_eq!(hash, "000000181024000000000000181024000000");
+    }
+}

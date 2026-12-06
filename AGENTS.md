@@ -47,15 +47,17 @@
 - Never pass `--confirm` here. Its rules flag required scientific CSV data and active specs; its delete plan removes `target/**/incremental`, `target/**/examples` and `.fingerprint` entries, warm-build state, not junk. Apply only individually verified changes.
 - Protected: `target/`, `macos/.build/`, `dist/`, fixtures, licensed assets, user files. Record remaining candidates and why they stay.
 
+## Culling
+
+- The Library's Cull sheet is OpenPhotoCull 1:1 (`zwoodard/OpenPhotoCull@8824c83`, MIT): same thresholds, verdicts, grouping, chips and keyboard. `crates/negs-cull` holds the pure maths; `spektrafilm-native` bridges `cull_analyze`, `cull_regroup`, `cull_cluster`; Vision stays in `CullAnalyzer.swift`; no second model.
+- Results live in `LibraryPhoto.analysis` (catalog schema 4). Ratings and flags stay in the `.negs` sidecars: keep → picked, delete → rejected, unmark → none. Never add a cull-only mark store.
+- `CullReview.swift` opens over the Library's visible scope. Grouping uses stored timestamp + dHash only, so duplicate/scene threshold changes regroup without decoding; blur/exposure thresholds refilter instantly.
+- Port map and deviations: [`docs/codebase/negs-cull.md`](docs/codebase/negs-cull.md). The deliberate mapping deviations are SwiftUI/AppKit instead of React/Tauri, the 1024 px analysis frame, the native helper's camelCase `subjectFocus` field, cached thumbnails in the detail/comparison views, catalog persistence, and scoping to the Library's visible photographs. Keep each listed there.
+
 ## Library and sidecar metadata
 
 - A photograph's rating and flag live in its `.negs` sidecar. Editor and Library workspace both read and write them there: `PhotoLibrary.setFlag`/`setRating` hand the change to `EditorModel.libraryFlagsChanged`, and `PhotoLibrary.reloadMetadata` takes each sidecar's values when the Library opens. The Library catalog only mirrors them. Never add a second store for ratings or flags; never reset one view from a cached copy of the other.
 - Catalog `metadataSynced` covers catalogs written before that sharing: their ratings and flags go into the sidecars once, on first Library open, so earlier rejects aren't lost. Don't remove the migration without moving that data first.
-
-## Culling
-
-- Culling is the Facet port, 1:1. `crates/negs-cull` owns the score: technical metrics, category rules, profiles, burst blend and aggregate, matching Facet commit `5ef9b43e`. No bespoke heuristic scoring in Swift, and no second cull model.
-- Facet takes inputs the app must supply (face analysis, CLIP/SigLIP embeddings). Missing inputs stay missing; never substitute a guessed value.
 
 ## Preview performance contract
 

@@ -724,8 +724,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// The selected photographs and the current one, which in the edit view
     /// is `source`. In the grid it moves without developing anything.
     private(set) var selection = LibrarySelection()
-    /// Temporary set carried from the Library cull view into its edit grid.
-    private var libraryCullScope: Set<URL>?
+    /// Temporary set carried from the Library's selection into its edit grid.
+    private var libraryScopeSelection: Set<URL>?
     /// The strip shows the Library's album or folder as it stands now, so
     /// photographs added to that album appear without reopening one.
     private var followsLibraryScope = false
@@ -782,6 +782,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     @ObservationIgnored private var parameterSchema = ParameterSchema(catalog: .null)
     @ObservationIgnored private var catalogRequest: Task<(Int, JSONValue), Error>?
     @ObservationIgnored private var engine: EngineClient?
+    /// The helper the Library's cull review analyzes through.
+    var cullEngine: EngineClient? { engine }
     @ObservationIgnored private(set) lazy var filmCacheRelease = FilmCacheRelease { [weak self] in self?.engine }
     @ObservationIgnored private var exportJob: ExportJob?
     @ObservationIgnored private let previewLifecycle = PreviewLifecycle()
@@ -1141,7 +1143,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         do {
             let engine = try EngineClient(paths: paths ?? EnginePaths.locate())
             self.engine = engine
-            photoLibrary.engine = engine
+            photoLibrary.cullEngine = engine
             filmCacheRelease.watchMemoryPressure()
             catalogRequest = Task.detached { try await engine.request(["command": .string("catalog")]) }
             let data = engine.paths.data
@@ -2502,7 +2504,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             return open(raw)
         }
         explicitOpenRequested = true
-        libraryCullScope = nil
+        libraryScopeSelection = nil
         followsLibraryScope = false
         mode = .photo
         // During launch it undoes a restore at launch; later it supersedes it.
@@ -3727,10 +3729,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 return scoped.filter { library.filter.includes(library.summary(for: $0.url)) }
             }
         }
-        if let libraryCullScope {
+        if let libraryScopeSelection {
             // The scope is already the album or folder: do not narrow it again
             // with the review filter, or only the opened frame survives.
-            return photoLibrary.scopePhotos.filter { libraryCullScope.contains($0.file.url) }.map(\.file)
+            return photoLibrary.scopePhotos.filter { libraryScopeSelection.contains($0.file.url) }.map(\.file)
         }
         var kept = selection.visible
         if let sourceItem {
@@ -3749,7 +3751,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // clicked photographs; they are selected inside it.
         if !followLibraryScope() {
             followsLibraryScope = false
-            libraryCullScope = Set(targets)
+            libraryScopeSelection = Set(targets)
         }
         selection.select(targets)
     }
@@ -3762,10 +3764,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         return photoLibrary.scopePhotos.contains { $0.file.url == sourceItem }
     }
 
-    /// Whether the strip's scope is the Library's at all, as a cull selection
+    /// Whether the strip's scope is the Library's at all, as a Library selection
     /// still is.
     private var stripUsesLibraryScope: Bool {
-        stripFollowsLibraryLive || libraryCullScope != nil
+        stripFollowsLibraryLive || libraryScopeSelection != nil
     }
 
     /// What the rail header names: the Library's album or folder when the
@@ -3787,7 +3789,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         guard let sourceItem,
               photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) else { return false }
         followsLibraryScope = true
-        libraryCullScope = nil
+        libraryScopeSelection = nil
         return true
     }
 
@@ -3802,7 +3804,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         // follows that album rather than a copy of it taken now.
         open(url)
         followsLibraryScope = true
-        libraryCullScope = nil
+        libraryScopeSelection = nil
         selection.select(url)
     }
 
@@ -3845,19 +3847,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         selection.prune(to: Set(shownPhotos.map(\.url)))
     }
 
-    func toggleCullFilter(_ filter: CullFilterChip) {
-        if photoLibrary.cullFilters.contains(filter) {
-            photoLibrary.cullFilters.remove(filter)
-        } else {
-            photoLibrary.cullFilters.insert(filter)
-        }
-        selection.prune(to: Set(shownPhotos.map(\.url)))
-    }
-
     func clearLibraryFilters() {
         photoLibrary.filter = .all
         photoLibrary.selectedSmartCollectionID = nil
-        photoLibrary.cullFilters.removeAll()
         selection.prune(to: Set(shownPhotos.map(\.url)))
     }
 
@@ -3973,9 +3965,9 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if let sourceItem, selection.current == nil {
             selection.select(sourceItem)
         }
-        if let sourceItem, libraryCullScope == nil, !followsLibraryScope,
+        if let sourceItem, libraryScopeSelection == nil, !followsLibraryScope,
            photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) {
-            libraryCullScope = Set(photoLibrary.scopePhotos.map(\.file.url))
+            libraryScopeSelection = Set(photoLibrary.scopePhotos.map(\.file.url))
         }
     }
 
@@ -5018,8 +5010,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         library.items.map(\.url).filter { library.summary(for: $0).flag == .reject }
     }
 
-    func deletePlan(_ items: [URL]) -> DeletePlan {
-        DeletePlan(items) { library.duplicates[$0] ?? [] }
+    func deletePlan(_ items: [URL], duplicateIDs: ((URL) -> [String])? = nil) -> DeletePlan {
+        DeletePlan(items) { duplicateIDs?($0) ?? library.duplicates[$0] ?? [] }
     }
 
     /// ⌫ asks first and ⌘⌫ doesn't. Without a Trash it always asks, as
@@ -5047,7 +5039,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// removes the rest from theirs, as one undo step. If what was current
     /// goes, the next photograph shown becomes current; a duplicate that
     /// takes its photograph's place is that photograph from then on.
-    func delete(_ plan: DeletePlan, permanent: Bool = false) {
+    func delete(_ plan: DeletePlan, permanent: Bool = false,
+                onDelete: (@MainActor () -> Void)? = nil,
+                onRestore: (@MainActor () -> Void)? = nil,
+                completion: (@MainActor (Bool) -> Void)? = nil) {
         guard canDelete, !plan.isEmpty else { return }
         // The open photograph's last edits go to its sidecar first, and so
         // to the Trash with it, or into the snapshot Undo puts back.
@@ -5124,6 +5119,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
 
         let record = TrashRecord()
+        record.onDelete = onDelete
+        record.onRestore = onRestore
         if !permanent || !before.isEmpty {
             let reopen = openGone || openRenamed != nil ? open : nil
             undoManager?.registerUndo(withTarget: libraryUndo) { [weak self] _ in
@@ -5173,6 +5170,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 error = reason
             }
             library.unhide(files)
+            // The files moved unless a move itself failed. A sidecar-only
+            // error still leaves the photographs gone.
+            if moved.failure == nil { record.onDelete?() }
+            completion?(moved.failure == nil)
         }
         if files.isEmpty, let failure {
             error = failure
@@ -5191,8 +5192,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// edit view opens the photograph it showed.
     private func undoDelete(_ plan: DeletePlan, record: TrashRecord, sidecars before: [URL: JSONValue?], reopen: URL?) {
         guard !closing else { return }
-        // Redo deletes them again, without asking.
-        undoManager?.registerUndo(withTarget: libraryUndo) { [weak self] _ in MainActor.assumeIsolated { self?.delete(plan) } }
+        // Redo deletes them again, without asking, with the same catalog
+        // transaction so its rows go away once more.
+        undoManager?.registerUndo(withTarget: libraryUndo) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.delete(plan, onDelete: record.onDelete, onRestore: record.onRestore)
+            }
+        }
         undoManager?.setActionName(plan.actionName)
         let sidecars = sidecars
         for (photo, raw) in before {
@@ -5231,6 +5237,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 error = failure
             }
             library.unhide(plan.files)
+            if failure == nil { record.onRestore?() }
             let restored = plan.items.filter { FileManager.default.fileExists(atPath: $0.photoFile.path) }
             if mode == .photo, let reopen, restored.contains(reopen) || restored.contains(reopen.photoFile) {
                 open(reopen, restoring: nil)

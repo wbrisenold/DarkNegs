@@ -1,5 +1,4 @@
 image	sample_photo	anchors	captured_sha	note
-ai-culling.webp	web/sample/DSC_2498.dng	Top Picks	a02fc50f	Sample library after on-device analysis; per-photo scores and Top Picks.
 app-window.webp	web/sample/DSC_6377.dng	Match camera brightness|Vectorscope	8ad21f54	Hero capture of the canonical debug app; the tray lists sample photographs only.
 auto-straighten.webp	web/sample/DSC_2498.dng	Auto straighten	a02fc50f	Reports no reliable straight lines on this sample; the photograph is unchanged.
 border-35mm.webp	-	-	cac77495	Rendered border sample kept from upstream, not an app capture.
