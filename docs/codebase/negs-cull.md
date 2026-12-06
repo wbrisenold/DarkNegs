@@ -78,17 +78,14 @@ the web UI and Tauri state.
 
 ## Verification
 
+CI runs the Rust tests, clippy, Swift app build and package gates. Push `main`,
+inspect `.github/workflows/source-of-truth-macos.yml`, then open the artifact:
+
 ```sh
-cargo test --locked -p negs-cull
-cargo clippy --locked -p negs-cull --all-targets -- -D warnings
-cargo test --locked -p spektrafilm-native
-cargo build --locked --profile intel-debug -p spektrafilm-native \
-    --target x86_64-apple-darwin --target-dir target/macos-app
-swift build --package-path macos \
-    --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 \
-    -c debug --triple x86_64-apple-macosx14.0
-rtk scripts/run_cached_debug_app.sh
+rtk scripts/open_ci_app.sh
 ```
+
+Do not run these checks locally.
 
 The user verifies the UI: analyze a folder, chips and counts, badges, scene
 dividers, comparison and Pick Best, K/D/U, settings, person filter and the

@@ -21,10 +21,11 @@ also requires Python 3.11+; set `PYTHON=/path/to/python3` if needed.
 ```bash
 git clone <this-repo> && cd negs
 
-# Native macOS app (macOS 14+, Xcode / Swift 5.9+)
-bash scripts/package_macos_app.sh
-open dist/negs-macos/Negs.app
-# Installer and app-only update ZIP: dist/releases/
+# Native macOS app (macOS 14+)
+# CI builds, packages and uploads it; open the verified artifact:
+git push origin main
+rtk scripts/open_ci_app.sh
+# Installer and app-only update ZIP are CI artifacts.
 
 # f32 CLI — fast batch processor, defaults to GPU backend
 cargo build --release -p spektrafilm-cli

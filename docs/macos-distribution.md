@@ -156,17 +156,15 @@ GitHub also exposes the repository. Keep the tagged source and dependency
 versions available. The public source and asset URLs are immutable; the feed is
 the small mutable entry point. Full ZIP updates are used initially, without deltas.
 
-## Local build and validation
+## CI build and validation
 
-Requires Rust, Xcode/Swift, and Python 3.11+. `PYTHON` can select the interpreter.
+GitHub Actions builds and validates the package. Do not package locally.
 
 ```sh
-PYTHON=/opt/homebrew/bin/python3 bash scripts/package_macos_app.sh
-swift test --package-path macos --force-resolved-versions
-python3 -m unittest discover -s scripts -p 'test_macos_release.py'
+rtk scripts/open_ci_app.sh
 ```
 
-The local package is `dist/releases/Negs-0.21.0-macos-universal.dmg`; the folder
+The CI package is `dist/releases/Negs-0.21.0-macos-universal.dmg`; the folder
 also includes the update ZIP, source archive, installation instructions, build
 information, and SHA-256 checksums. `scripts/verify_macos_package.py` audits an
 extracted ZIP independently of the build tree. No production key is necessary

@@ -233,20 +233,14 @@ JPEG inputs now use the same shared loader for CLI export as for preview.
 
 ## Build and run
 
-From the repository root, with Rust and Xcode installed:
+GitHub Actions owns the app build. Push `main`, then open the verified Intel artifact:
 
 ```sh
-bash scripts/package_macos_app.sh
-open dist/negs-macos/Negs.app
+rtk scripts/open_ci_app.sh
 ```
 
-For an unpackaged development run:
-
-```sh
-cargo build --release -p spektrafilm-native
-cargo build --release -p spektrafilm-cli --bin spektrafilm-f64 --features precision-f64
-swift run --package-path macos --scratch-path target/swift-native NegsApp
-```
+Do not run a local app or unpackaged development build. See
+[`macos-app-build.md`](macos-app-build.md).
 
 Build f32 and f64 targets separately to avoid Cargo feature unification. Open
 `macos/Package.swift` in Xcode for Swift editing. When running outside the checkout,
@@ -278,23 +272,7 @@ rejects stale save requests, recovers from an invalid input, scans B&W reversal
 film, verifies clean EOF, and exports at f64. Run with `SPEKTRAFILM_BACKEND=cpu`
 for CPU or in a normal macOS session for Metal.
 
-An interaction benchmark is compiled only with a flag. It opens a photograph,
-drags a slider at 60 Hz for 4 s on the real event loop, and prints how long each
-main run-loop pass stayed busy (keep the window on screen, as Stage Manager and
-App Nap throttle background windows):
-
-```sh
-swift build --package-path macos \
-  --scratch-path target/macos-app/swift-x86_64-apple-macosx14.0 \
-  --triple x86_64-apple-macosx14.0 -c release -Xswiftc -DSPEKTRAFILM_BENCHMARK
-SPEKTRAFILM_ROOT=$PWD SPEKTRAFILM_BENCHMARK_PHOTO=/path/to/photo.jpg \
-SPEKTRAFILM_NATIVE_HELPER=$PWD/dist/negs-macos/Negs.app/Contents/MacOS/spektrafilm-native \
-SPEKTRAFILM_F64_CLI=$PWD/dist/negs-macos/Negs.app/Contents/MacOS/spektrafilm-f64 \
-SPEKTRAFILM_F32_CLI=$PWD/dist/negs-macos/Negs.app/Contents/MacOS/spektrafilm \
-SPEKTRAFILM_DATA_DIR=$PWD/dist/negs-macos/Negs.app/Contents/Resources/data \
-  target/macos-app/swift-x86_64-apple-macosx14.0/x86_64-apple-macosx/release/NegsApp \
-  /path/to/photo.jpg
-```
+The interaction benchmark is CI-only now. Do not compile or run a local benchmark build; use the regression gates in the GitHub workflow.
 
 For repeatable Library layout and scroll runs, prepare 1,000- and 5,000-entry
 hard-link catalogs under the ignored `target/` tree:

@@ -49,8 +49,8 @@ page reads as one set.
 
 ## Capturing (the user's)
 
-1. Build the canonical app with `rtk scripts/run_cached_debug_app.sh`; the
-   runner prints the source SHA and the `dist/negs-macos/Negs.app` path.
+1. Push `main`, then run `rtk scripts/open_ci_app.sh`; it downloads and opens
+   the CI-built app and prints the source SHA and downloaded app path.
 2. Ask the user to open the sample photograph, set the control state the
    capture shows, and screenshot the window only: no menu bar, no desktop.
 3. Ask them to downscale to about 1200 px wide and save WebP in `docs/readme/`

@@ -331,7 +331,13 @@ private struct LibraryProjectDocument: Codable, Sendable {
     var searchText = ""
     var selectedProjectID: UUID?
     var selectedAlbumID: UUID? {
-        didSet { if loaded { persist() } }
+        didSet {
+            if oldValue != selectedAlbumID {
+                selectedPhotoURL = nil
+                gridSelection = LibrarySelection()
+            }
+            if loaded { persist() }
+        }
     }
     var selectedSmartCollectionID: UUID?
     var selectedPhotoURL: URL?
@@ -906,6 +912,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
                 .values.joined())
             photos = refreshedPhotos.sorted { $0.file.url.path < $1.file.url.path }
             dropDuplicateRows()
+            normalizeAlbumMembership()
             if projectID == selectedProjectID {
                 error = refreshError(for: scans)
             }
@@ -1652,15 +1659,27 @@ private struct LibraryProjectDocument: Codable, Sendable {
         }
     }
 
-    /// Every folder membership implies its root album. Old catalogs can hold
-    /// only the folder ID; keeping both is what lets a folder be deleted
-    /// without taking its photographs out of the album.
+    /// Every photograph belongs to an album. A new import without an album
+    /// context gets one real album instead of becoming invisible; every
+    /// folder membership also implies its root album.
     private func normalizeAlbumMembership() {
-        guard !albums.isEmpty else { return }
+        guard !photos.isEmpty else { return }
+        if albums.isEmpty {
+            albums.append(LibraryAlbum(id: UUID(), name: projects.first?.name ?? "Library"))
+        }
+        if selectedAlbumID == nil || !albums.contains(where: { $0.id == selectedAlbumID }) {
+            selectedAlbumID = albums.first(where: { $0.parentID == nil })?.id ?? albums.first?.id
+        }
+        guard let fallbackID = selectedAlbumID else { return }
+        let fallbackRoot = collectionRootID(of: fallbackID)
         let roots = Dictionary(uniqueKeysWithValues: albums.map {
             ($0.id, collectionRootID(of: $0.id))
         })
         for index in photos.indices {
+            if photos[index].albumIDs.isEmpty {
+                photos[index].albumIDs.insert(fallbackID)
+                photos[index].albumIDs.insert(fallbackRoot)
+            }
             let rootIDs = Set(photos[index].albumIDs.compactMap { roots[$0] })
             guard !rootIDs.isEmpty else { continue }
             photos[index].albumIDs.formUnion(rootIDs)
