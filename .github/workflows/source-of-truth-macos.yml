@@ -25,6 +25,9 @@ jobs:
       BUILD_TARGET_DIR: target/macos-app
       CARGO_TARGET_DIR: target/macos-app
       CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: arch -x86_64
+      # Incremental state is large, reusable only within a single checkout, and
+      # would dominate the cache below. Cargo still reuses cached artifacts.
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -34,11 +37,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # Only the crate downloads are worth caching. Four runs of this job spread
-      # 34m43s-48m00s on the shared Intel runners, so a warm target/macos-app
-      # cache (39m41s) showed no measurable gain while costing minutes of
-      # transfer, and the clippy gate rebuilds every workspace crate before the
-      # packaging build could reuse the restored artifacts.
       - name: Restore Cargo registry
         uses: actions/cache@v4
         with:
@@ -47,6 +45,21 @@ jobs:
             ~/.cargo/git
           key: macos-intel-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: macos-intel-cargo-
+      # The packaging build is the only writer of target/macos-app, so the tree
+      # it leaves behind is genuinely warm: Rust release artifacts, the SwiftPM
+      # scratch path under swift-<triple>, and the depth runtime's CMake output.
+      # The earlier cache attempt restored this tree and then the lint step's
+      # clippy build rewrote it with --all-targets artifacts, so packaging
+      # recompiled everything anyway (39m41s warm against 34m43s-48m00s cold).
+      # The lint step below now builds into target/lint, which is deliberately
+      # not cached: it is the cheaper half, and both trees together would not
+      # fit the repository cache budget.
+      - name: Restore the Intel packaging build tree
+        uses: actions/cache@v4
+        with:
+          path: target/macos-app
+          key: macos-intel-packaging-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}
+          restore-keys: macos-intel-packaging-
       - name: Validate fork README screenshots
         run: python scripts/check_readme_screenshots.py
       - name: Lint and format-check Python
@@ -62,6 +75,8 @@ jobs:
           rustc -vV
           swift --version
       - name: Run Intel preview regression gates
+        env:
+          CARGO_TARGET_DIR: target/lint
         run: |
           cargo clippy --workspace --all-targets --locked --release --target x86_64-apple-darwin -- -D warnings
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib metering_preview_keeps_area_reduction_on_large_raw_frames
