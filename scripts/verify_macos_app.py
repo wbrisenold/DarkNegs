@@ -110,7 +110,12 @@ def verify_app(
 def distribution_app_bundles(dist_root):
     """Find app bundles shipped at the distribution level, excluding app internals."""
     bundles = []
+    dist_root = Path(dist_root)
     for current, directories, _ in os.walk(dist_root):
+        if Path(current) == dist_root:
+            # dist/ci mirrors downloaded CI artifacts (scripts/open_ci_app.sh),
+            # so its copies are not bundles this checkout distributes.
+            directories[:] = [name for name in directories if name != "ci"]
         for name in directories[:]:
             if name.endswith(".app"):
                 bundles.append((Path(current) / name).resolve())
