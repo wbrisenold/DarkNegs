@@ -120,7 +120,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ditto "$canonical_app" "$staged_app"
+# APFS clone: the staged bundle shares unchanged blocks with the canonical app
+# instead of copying 300 MB per iteration.
+cp -cR "$canonical_app" "$staged_app" 2>/dev/null || cp -R "$canonical_app" "$staged_app"
 cp "$build_bin" "$staged_app/Contents/MacOS/NegsApp"
 cp "$native_helper" "$staged_app/Contents/MacOS/spektrafilm-native"
 cp "$exporter_dir/spektrafilm" "$staged_app/Contents/MacOS/spektrafilm"
@@ -128,13 +130,21 @@ cp "$exporter_dir/spektrafilm-f64" "$staged_app/Contents/MacOS/spektrafilm-f64"
 # The app's data is part of the build, not a one-off seed: a stale snapshot
 # silently drops resources the code now expects (a newer sidecar defaults
 # table, for one), which reads as every photograph opening unedited.
-rm -rf "$staged_app/Contents/Resources/data"
-cp -R "$repo_root/data" "$staged_app/Contents/Resources/data"
+# Copy only changed data (and drop stale entries) rather than rewriting all
+# 1,390 files. `profile-sources` is build-time input the app never reads.
+mkdir -p "$staged_app/Contents/Resources/data"
+rsync -a --delete --exclude 'profile-sources/' \
+    "$repo_root/data/" "$staged_app/Contents/Resources/data/"
 mkdir -p "$staged_app/Contents/Resources/ThirdPartyLicenses"
 rm -rf "$staged_app/Contents/Resources/RapidRetouch"
 python3 scripts/verify_macos_app.py stamp --app "$staged_app" \
     --build-mode debug --architectures "$arch"
-codesign --force --deep --sign - "$staged_app"
+# Sign the five executables and the outer bundle, as packaging does: --deep
+# re-signed every Sparkle file on each iteration for no gain.
+for binary in spektrafilm-native spektrafilm spektrafilm-f64 da3-cli NegsApp; do
+    codesign --force --sign - "$staged_app/Contents/MacOS/$binary"
+done
+codesign --force --sign - "$staged_app"
 python3 scripts/verify_macos_app.py verify --app "$staged_app" \
     --architectures "$arch" --source-revision "$source_revision" --source-branch "$source_branch" --allow-dirty
 

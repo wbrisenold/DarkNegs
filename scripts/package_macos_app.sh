@@ -203,6 +203,9 @@ cp "$depth_cli" "$APP_BUNDLE/Contents/MacOS/da3-cli"
 # keeps stale tables and profiles.
 rm -rf "$APP_BUNDLE/Contents/Resources/data"
 cp -R data "$APP_BUNDLE/Contents/Resources/data"
+# Build-time profile sources (PDFs, CSVs) are for tools and tests only; the app
+# reads the built tables. Keep them out of the bundle and its update archive.
+rm -rf "$APP_BUNDLE/Contents/Resources/data/profile-sources"
 # Newsreader, subset by scripts/subset_newsreader.sh, with its licence (OFL 1.1).
 mkdir -p "$APP_BUNDLE/Contents/Resources/Fonts"
 cp macos/Fonts/Newsreader-Negs.ttf macos/Fonts/Newsreader-Negs-Italic.ttf macos/Fonts/OFL-Newsreader.txt \
@@ -316,6 +319,12 @@ COPYFILE_DISABLE=1 tar --exclude='.DS_Store' --exclude='__pycache__' --exclude='
     -czf "$DIST_DIR/SOURCE.tar.gz" AGENTS.md .gitignore Cargo.toml Cargo.lock LICENSE README.md \
     crates vendor macos data assets scripts docs .github release
 
+# Symbol tables are for debugging, not shipping: strip the copied binaries so
+# the app carries no link-time symbols. Cargo profiles stay untouched, so CI
+# tests keep their backtraces.
+for binary in spektrafilm-native spektrafilm spektrafilm-f64 da3-cli NegsApp; do
+    strip -x "$APP_BUNDLE/Contents/MacOS/$binary"
+done
 # Ad-hoc sign our own executables and the outer app. Do not recursively
 # overwrite Sparkle's supplied signatures. No Apple account is required.
 # Sign the helpers before NegsApp: signing the main executable checks its
