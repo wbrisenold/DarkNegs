@@ -19,6 +19,7 @@ pub mod brightness;
 pub mod colour;
 pub mod crop;
 pub mod encoding;
+pub mod export;
 pub mod film35;
 mod gain_map;
 pub mod icc;
