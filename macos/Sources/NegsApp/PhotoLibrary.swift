@@ -670,16 +670,6 @@ private struct LibraryProjectDocument: Codable, Sendable {
         beginFolderAccess()
         await refresh()
         dropDuplicateRows()
-        // Albums own the photographs. A catalog from before that rule, or one
-        // whose last album was deleted, gets one real album rather than an
-        // unscoped view.
-        if albums.isEmpty, !photos.isEmpty {
-            let album = LibraryAlbum(id: UUID(), name: projects.first?.name ?? "Library")
-            albums.append(album)
-            for index in photos.indices {
-                photos[index].albumIDs.insert(album.id)
-            }
-        }
         normalizeAlbumMembership()
         selectedAlbumID = document.selectedAlbumID.flatMap { id in albums.contains(where: { $0.id == id }) ? id : nil }
             ?? albums.first(where: { $0.parentID == nil })?.id
@@ -767,6 +757,13 @@ private struct LibraryProjectDocument: Codable, Sendable {
             if selectedProjectID != owner.id {
                 selectedProjectID = owner.id
             }
+            if let photo = photos.first(where: { $0.file.url.standardizedFileURL.path == photoPath }) {
+                selectedPhotoURL = photo.file.url
+                return
+            }
+            // Folder is already known but this file is new. Refresh it so the
+            // new photograph cannot wait for an unrelated Library pass.
+            _ = await importFolders([folderURL], to: owner.id)
             if let photo = photos.first(where: { $0.file.url.standardizedFileURL.path == photoPath }) {
                 selectedPhotoURL = photo.file.url
             }
@@ -1470,9 +1467,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
         if selectedProjectID == id {
             selectedProjectID = projects.first?.id
         }
-        if let selectedAlbumID, !albums.contains(where: { $0.id == selectedAlbumID }) {
-            self.selectedAlbumID = albums.first(where: { $0.parentID == nil })?.id ?? albums.first?.id
-        }
+        // Deleting legacy project categories must not leave photographs
+        // outside every album; this repairs them like any other load path.
+        normalizeAlbumMembership()
         persist()
     }
 

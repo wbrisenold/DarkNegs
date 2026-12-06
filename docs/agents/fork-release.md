@@ -21,21 +21,16 @@ names the fork repository, because this checkout's upstream is `noahhaasis/negs`
 - The CI bundle's manifest records the source revision, branch, build mode and
   `x86_64`. The release needs a clean, pushed commit whose CI run succeeded.
 
-## Building the assets
+## Using the CI assets
+
+CI already produced the app ZIP and DMG. Use those files; do not build or
+package locally.
 
 ```sh
-app="$(find dist/ci/unpacked -maxdepth 2 -name 'Negs.app' -print -quit)"
 version=$(python3 -c 'import tomllib,pathlib;print(tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["package"]["version"])')
-ditto -c -k --keepParent "$app" "DarkNegs-$version-macos-intel-debug.zip"
-
-stage=$(mktemp -d)
-cp -R "$app" "$stage/Negs.app"
-ln -s /Applications "$stage/Applications"
-hdiutil create -volname Negs -srcfolder "$stage" -ov -format UDZO "DarkNegs-$version-macos-intel-debug.dmg"
-rm -rf "$stage"
-
+ls -l dist/ci/releases/
 git archive --format=tar.gz --prefix="DarkNegs-$version/" -o "DarkNegs-$version-source.tar.gz" HEAD
-shasum -a 256 DarkNegs-"$version"-* > "SHA256SUMS-DarkNegs-$version.txt"
+shasum -a 256 dist/ci/releases/* DarkNegs-"$version"-source.tar.gz > "SHA256SUMS-DarkNegs-$version.txt"
 ```
 
 ## Publishing
