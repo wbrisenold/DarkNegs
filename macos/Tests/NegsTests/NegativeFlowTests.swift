@@ -95,7 +95,7 @@ enum SyntheticNegative {
     private func model(store: SidecarStore? = nil, presets: PresetLibrary = PresetLibrary()) async throws -> EditorModel {
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         let defaults = UserDefaults.standard
-        let cleared = ["advanceAfterRating", LibraryFilter.defaultsKey, EditorModel.newPhotoFilmKey, EditorModel.newPhotoPaperKey]
+        let cleared = ["advanceAfterRating", FolderLibraryFilter.defaultsKey, EditorModel.newPhotoFilmKey, EditorModel.newPhotoPaperKey]
         let saved = (["autoPlaceNewImages", "sidecars"] + cleared).map { ($0, defaults.object(forKey: $0)) }
         addTeardownBlock { for (key, value) in saved {
             defaults.set(value, forKey: key)

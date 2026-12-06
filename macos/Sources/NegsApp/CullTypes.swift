@@ -54,7 +54,7 @@ struct CullFace: Codable, Hashable, Sendable {
     var faceThumbnailPath: String?
 }
 
-/// Everything the catalog keeps for one analyzed frame.
+/// Everything the Library keeps for one analyzed frame.
 struct CullAnalysis: Codable, Hashable, Sendable {
     var blur: CullBlur?
     var exposure: CullExposure?

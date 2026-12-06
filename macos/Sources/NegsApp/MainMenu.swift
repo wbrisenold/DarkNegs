@@ -533,7 +533,7 @@ import SwiftUI
         case #selector(toggleAdvance): item.state = model.advanceAfterRating ? .on : .off; return true
         case #selector(clearFilter):
             return inEditor ? model.library.filter.active
-                : model.photoLibrary.filter != .all || model.photoLibrary.selectedSmartCollectionID != nil
+                : model.mediaLibrary.filter != .all || model.mediaLibrary.hasReviewFilters || !model.mediaLibrary.search.isEmpty
         default: return true
         }
     }

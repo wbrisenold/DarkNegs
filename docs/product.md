@@ -20,7 +20,7 @@ This is a fork (`wbrisenold/DarkNegs`) of `noahhaasis/negs`. Fork work lands on
 - Film-simulation tools approximate with LUTs; Negs evaluates the model.
 - Previewing a physical pipeline is slow unless it is area-reduced and cached.
 - Library work usually lives in a separate app; Negs keeps ratings, flags and
-  albums in the same editor.
+  culling in the same editor.
 
 ## Target users
 

@@ -8,13 +8,11 @@ The screenshots below are actual captures from the canonical macOS app and use r
 
 ## Fork-only macOS features
 
-### Album Library
+### Folder Library and culling
 
-Album organization with folders inside each album and a dedicated Library workspace; album-scoped browsing, filtering, detail inspection, selection, marking/rating, development handoff, and batch export actions. This extends upstream's folder Gallery rather than introducing the basic concept of a photo library.
+One chosen folder tree with a Lumina-style cull workspace: sidebar facets, search, OpenPhotoCull chips, justified mosaic or grid, inspector, selection bar and keyboard rating/flagging. Analysis, duplicate and scene grouping, Pick Best and Trash deletion run in place. This replaces the fork's earlier album catalog; there is no import, album, project or smart-collection store.
 
-UI: Library workspace showing the sample group, album photo count, review filters, and batch actions. Sources: `macos/Sources/NegsApp/LibraryWorkspaceView.swift`, `LibraryWorkflow.swift`, `PhotoLibrary.swift`, `EditorWindowController.swift`, `TitleBar.swift`.
-
-![Live Library showing albums, nested folders, scoped review filters and the photo inspector](readme/library-projects.webp)
+Sources: `macos/Sources/NegsApp/LibraryWorkspaceView.swift`, `MediaLibrary.swift`, `MediaCull.swift`, `CullAnalyzer.swift`, `EditorWindowController.swift`.
 
 ### Editable subject and background masks
 

@@ -133,14 +133,14 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
             photos.append(url)
         }
         let defaults = UserDefaults.standard
-        let keys = ["autoPlaceNewImages", "sidecars", "advanceAfterRating", LibraryFilter.defaultsKey, OriginalMode.key, "filmstripVisible"]
+        let keys = ["autoPlaceNewImages", "sidecars", "advanceAfterRating", FolderLibraryFilter.defaultsKey, OriginalMode.key, "filmstripVisible"]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
         addTeardownBlock { for (key, value) in saved {
             defaults.set(value, forKey: key)
         } }
         defaults.set(false, forKey: "autoPlaceNewImages")
         defaults.set(true, forKey: "sidecars")
-        defaults.removeObject(forKey: LibraryFilter.defaultsKey)
+        defaults.removeObject(forKey: FolderLibraryFilter.defaultsKey)
         defaults.removeObject(forKey: "advanceAfterRating")
         let model = EditorModel(sidecars: SidecarStore())
         addTeardownBlock { @MainActor in model.shutdown() }

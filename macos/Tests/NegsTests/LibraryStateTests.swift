@@ -62,7 +62,7 @@ private let paths = EnginePaths(helper: root.appendingPathComponent("target/rele
         guard FileManager.default.isExecutableFile(atPath: paths.helper.path) else { throw XCTSkip("Build the release helper first") }
         if !relaunch {
             let defaults = UserDefaults.standard
-            let cleared = ["advanceAfterRating", LibraryFilter.defaultsKey, EditorModel.newPhotoFilmKey, EditorModel.newPhotoPaperKey]
+            let cleared = ["advanceAfterRating", FolderLibraryFilter.defaultsKey, EditorModel.newPhotoFilmKey, EditorModel.newPhotoPaperKey]
             let saved = (["autoPlaceNewImages", "sidecars", "recentFiles"] + cleared).map { ($0, defaults.object(forKey: $0)) }
             restoreDefaults.append { for (key, value) in saved {
                 defaults.set(value, forKey: key)

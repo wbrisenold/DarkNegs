@@ -48,17 +48,19 @@
 - Never pass `--confirm` here. Its rules flag required scientific CSV data and active specs; its delete plan removes `target/**/incremental`, `target/**/examples` and `.fingerprint` entries, warm-build state, not junk. Apply only individually verified changes.
 - Protected: `target/`, `macos/.build/`, `dist/`, fixtures, licensed assets, user files. Record remaining candidates and why they stay.
 
+## Library
+
+- One root folder tree, recursively read. There are no albums, projects, smart collections, imports or catalog database: `MediaLibrary.swift` owns the root bookmark, listing, filters, selection and cull results. `docs/library.md` is the behaviour reference.
+- Ratings and flags live only in each photograph's `.negs` sidecar. `MediaLibrary.setFlag`/`setRating` queue the same `SidecarPatch` the editor uses, then mirror the values into `FolderPhotoLibrary`; Develop mirrors its own changes back. Never add a second store or a migration catalog.
+- The Library is a three-pane Lumina-style surface: sidebar facets, justified mosaic or grid, inspector, filter chips, selection bar and keyboard. The root persists and a cached analysis is reused; selection does not.
+- Missing files are remembered paths under the root, not catalog rows; their last rating and flag stay in the root's known-mark table. Choosing another root starts separate known tables. A root's scan never moves, copies or imports a photograph.
+
 ## Culling
 
-- The Library's Cull sheet is OpenPhotoCull 1:1 (`zwoodard/OpenPhotoCull@8824c83`, MIT): same thresholds, verdicts, grouping, chips and keyboard. `crates/negs-cull` holds the pure maths; `spektrafilm-native` bridges `cull_analyze`, `cull_regroup`, `cull_cluster`; Vision stays in `CullAnalyzer.swift`; no second model.
-- Results live in `LibraryPhoto.analysis` (catalog schema 4). Ratings and flags stay in the `.negs` sidecars: keep → picked, delete → rejected, unmark → none. Never add a cull-only mark store.
-- `CullReview.swift` opens over the Library's visible scope. Grouping uses stored timestamp + dHash only, so duplicate/scene threshold changes regroup without decoding; blur/exposure thresholds refilter instantly.
-- Port map and deviations: [`docs/codebase/negs-cull.md`](docs/codebase/negs-cull.md). The deliberate mapping deviations are SwiftUI/AppKit instead of React/Tauri, the 1024 px analysis frame, the native helper's camelCase `subjectFocus` field, cached thumbnails in the detail/comparison views, catalog persistence, and scoping to the Library's visible photographs. Keep each listed there.
-
-## Library and sidecar metadata
-
-- A photograph's rating and flag live in its `.negs` sidecar. Editor and Library workspace both read and write them there: `PhotoLibrary.setFlag`/`setRating` hand the change to `EditorModel.libraryFlagsChanged`, and `PhotoLibrary.reloadMetadata` takes each sidecar's values when the Library opens. The Library catalog only mirrors them. Never add a second store for ratings or flags; never reset one view from a cached copy of the other.
-- Catalog `metadataSynced` covers catalogs written before that sharing: their ratings and flags go into the sidecars once, on first Library open, so earlier rejects aren't lost. Don't remove the migration without moving that data first.
+- The Library's cull surface is OpenPhotoCull 1:1 (`zwoodard/OpenPhotoCull@8824c83`, MIT): same thresholds, verdicts, grouping, chips and keyboard. `crates/negs-cull` holds the pure maths; `spektrafilm-native` bridges `cull_analyze`, `cull_regroup`, `cull_cluster`; Vision stays in `CullAnalyzer.swift`; no second model.
+- `MediaCull.swift` drives frames through `CullFrameAnalyzer`, writes `CullAnalysis` into `MediaLibrary`, and stores the cache in `MediaCull.json`, keyed by path, size and modification date. Ratings and flags stay in the `.negs` sidecars: keep → picked, delete → rejected, unmark → none. Never add a cull-only mark store.
+- Grouping uses stored timestamp + dHash only, so duplicate/scene threshold changes regroup without decoding; blur/exposure thresholds refilter instantly.
+- Port map and deviations: [`docs/codebase/negs-cull.md`](docs/codebase/negs-cull.md). Keep the deliberate deviations listed there.
 
 ## Preview performance contract
 

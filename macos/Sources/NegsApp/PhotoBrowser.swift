@@ -517,7 +517,7 @@ struct PhotoRail: View {
                     Label(model.railScopeTitle, systemImage: "square.grid.2x2")
                 }
                 .buttonStyle(OutlinedButtonStyle())
-                .help("Show this album or folder in the Library (G)")
+                .help("Show this folder in the Library (G)")
                 .accessibilityLabel("Show all photographs")
                 Spacer(minLength: 0)
                 Text("\(shown.count)")

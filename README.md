@@ -32,12 +32,11 @@ The Prep tab, camera brightness matching, the RGB waveform and the Apple RAW 9 �
 
 ## macOS fork additions
 
-DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and the credits stay as they came; what I added is an album-based Library, some editing tools and custom scopes in the Mac app. The browser build and the other platforms behave as upstream left them. The screenshots are real controls on sample photographs from this repository, which shows what a control looks like, not that every optional model is installed or that an edit will do what you hope on your photo.
+DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and the credits stay as they came; what I added is a folder-tree Library with OpenPhotoCull culling, some editing tools and custom scopes in the Mac app. The browser build and the other platforms behave as upstream left them. The screenshots are real controls on sample photographs from this repository, which shows what a control looks like, not that every optional model is installed or that an edit will do what you hope on your photo.
 
 <table>
   <tr>
-    <td width="50%"><a href="#album-library"><img src="docs/readme/library-projects.webp" alt="The Library with albums, folders and rated photographs"></a><br><sub><b>Library</b> · albums, folders and ratings over photographs you keep</sub></td>
-    <td width="50%"><a href="#custom-scopes-and-analysis"><img src="docs/readme/custom-vectorscope.webp" alt="A custom vectorscope drawn over the editor preview"></a><br><sub><b>Scopes</b> · vectorscope, waveform and false colour, built to your own targets</sub></td>
+    <td colspan="2"><a href="#custom-scopes-and-analysis"><img src="docs/readme/custom-vectorscope.webp" alt="A custom vectorscope drawn over the editor preview"></a><br><sub><b>Scopes</b> · vectorscope, waveform and false colour, built to your own targets</sub></td>
   </tr>
   <tr>
     <td colspan="2"><a href="#editable-masks"><img src="docs/readme/editable-masks.webp" alt="An editable mask with handles on the photograph"></a><br><sub><b>Masks</b> · editable and depth-derived, with feather and density</sub></td>
@@ -49,7 +48,7 @@ DarkNegs is my Intel macOS build of Negs. The film engine, the stock data and th
 - A selectable RAW developer — Automatic, Apple RAW, FlashRaw or rawler — saved with the edit and switchable per photograph in the Inspector.
 - Settings › Defaults, one tab for what an unedited photograph starts from: film, paper, film format, RAW decoder, spectral upsampling and camera-brightness matching. Changing one follows the open unedited photograph and the grid's thumbnails, not only the next photograph.
 - Horizon-aware Auto straighten: Vision's horizon detector first, with the line-vote fallback for architecture and interiors.
-- Subject-masked Skin Shaper, project Library, editable and depth masks, ME deSatch, custom scopes, and the extra output looks described below.
+- Subject-masked Skin Shaper, folder Library with culling, editable and depth masks, ME deSatch, custom scopes, and the extra output looks described below.
 - Export hardening: files are written through a temporary file and renamed into place, so a failed or cancelled export cannot truncate an existing photograph; 16-bit TIFF strips are Deflated automatically once an export passes 512 MiB.
 
 ### Custom scopes and analysis
@@ -80,13 +79,11 @@ How each overlay looks on the developed, cropped preview:
 
 **Highlight neutrals** marks pixels whose RGB channels sit within 2% of each other and whose mean brightness is above 10%: the neutral highlights where a colour cast shows.
 
-The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). Library images show only the repository's eight-photo sample group; the user's personal project is excluded. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
+The screenshots use repository sample photographs. The portrait `DSC_2498.dng` is credited to **Skrypchenko / Signature Edits**, as recorded in the original Artist metadata. See the [sample provenance](web/sample/README.md) and [Signature Edits license review](web/sample/LICENSE-signature-edits.txt). The Library is culling-first; its screenshots are omitted until a capture of the new surface exists. [`docs/readme/captures.tsv`](docs/readme/captures.tsv) records the sample photograph and the labels each capture shows, and the screenshot check fails when a capture names a photo outside `web/sample` or shows a control the app has since renamed.
 
-### Album Library
+### Library and culling
 
-Group photographs into albums, with folders inside them, then browse, filter and inspect them, mark or rate a selection, and develop or export it in one go.
-
-![Live Library showing albums, nested folders, scoped review filters and the photo inspector](docs/readme/library-projects.webp)
+Choose one folder and browse everything inside it, recursively. The Library is a Lumina-style cull surface: sidebar facets, search and OpenPhotoCull chips, a justified mosaic or grid, an inspector, and keyboard rating, flagging and rejection. Analyze frames in place, group duplicates and scenes, pick the sharpest frame, then send a selection to Develop or the Trash. Ratings and flags stay in each photograph's `.negs` sidecar; there is no album catalog and no import step.
 
 ### Editable masks
 

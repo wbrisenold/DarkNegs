@@ -243,7 +243,7 @@ import SwiftUI
 
     /// Save once at quit/relaunch, not on slider changes or the rendering path.
     /// A failed write cancels termination instead of silently losing the
-    /// session or Library catalog. The photograph's edits go to its sidecar first.
+    /// session. The photograph's edits go to its sidecar first.
     private func saveAndTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard ProcessInfo.processInfo.environment["SPEKTRAFILM_BENCHMARK_PHOTO"] == nil else { return .terminateNow }
         terminating = true
@@ -254,7 +254,7 @@ import SwiftUI
                     try await sessions.save(session)
                     await model.flushPreviewCache()
                 }
-                try await model.photoLibrary.flushPersistence()
+                await model.flushMediaLibraryCache()
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
                 terminating = false

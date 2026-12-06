@@ -18,8 +18,8 @@ struct CullEmbedding: Sendable {
 
 struct CullFrameResult: Sendable {
     var url: URL
-    /// nil when decoding or the helper failed. The catalog stores no record,
-    /// so the next review retries the frame instead of treating it as done.
+    /// nil when decoding or the helper failed. Nothing is stored for it, so
+    /// the next run retries the frame instead of treating it as done.
     var analysis: CullAnalysis?
     var embeddings: [CullEmbedding]
 }
@@ -43,14 +43,14 @@ enum CullFrameAnalyzer {
     private static let thumbPad = 0.20
 
     /// Decode and Vision in a detached task, then the helper request.
-    static func analyzeAsync(photo: LibraryPhoto, engine: EngineClient, faceDirectory: URL) async -> CullFrameResult {
-        let url = photo.file.url
+    static func analyzeAsync(file: PhotoFile, engine: EngineClient, faceDirectory: URL) async -> CullFrameResult {
+        let url = file.url
         let decoded = await Task.detached(priority: .utility) { () -> DecodedFrame? in
             autoreleasepool {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let image = decode(source, maxPixel: analysisPixelSize)
                 else { return nil }
-                let exif = readEXIF(source, photo: photo)
+                let exif = readEXIF(source, file: file)
                 // Upstream only has a JPEG payload for Vision; RAW, HEIC and
                 // other formats get the pixel metrics but no faces/saliency.
                 let visionEnabled = ["jpg", "jpeg"].contains(url.pathExtension.lowercased())
@@ -60,7 +60,7 @@ enum CullFrameAnalyzer {
                 // 1024 px analysis frame.
                 let saliency = visionEnabled && boxes.isEmpty
                     ? detectSaliency(saliencyImage(image)) : []
-                let cacheID = stableKey("\(url.path)|\(photo.file.modified?.timeIntervalSince1970 ?? 0)")
+                let cacheID = stableKey("\(url.path)|\(file.modified?.timeIntervalSince1970 ?? 0)")
                 let faceInfos = visionEnabled
                     ? extractFaces(image, boxes: boxes, cacheID: cacheID, directory: faceDirectory) : []
                 let embeddings = visionEnabled ? boxes.indices.map { index in
@@ -169,7 +169,7 @@ enum CullFrameAnalyzer {
         return resize(full, to: maxPixel)
     }
 
-    private static func readEXIF(_ source: CGImageSource, photo: LibraryPhoto) -> CullEXIF {
+    private static func readEXIF(_ source: CGImageSource, file: PhotoFile) -> CullEXIF {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         func number(_ key: CFString) -> Double? {
@@ -196,7 +196,7 @@ enum CullFrameAnalyzer {
                 }
             }
         }
-        if timestamp == nil, let modified = photo.file.modified {
+        if timestamp == nil, let modified = file.modified {
             timestamp = Int64(modified.timeIntervalSince1970)
         }
         return CullEXIF(
@@ -438,152 +438,4 @@ enum CullFrameAnalyzer {
         }
         return String(hash, radix: 16)
     }
-}
-
-/// Runs the whole upstream pipeline for the review's scope and keeps the
-/// catalog in step: frames in parallel, then grouping and person clustering.
-@MainActor
-final class CullPipeline {
-    let library: PhotoLibrary
-    let engine: EngineClient
-    /// The review's photographs: grouping never links across another scope.
-    let scope: Set<URL>
-    /// Read at the end of an analysis, so a setting changed while frames are
-    /// still decoding does not regroup them with the old thresholds.
-    private let currentSettings: @MainActor () -> CullSettings
-    private var warmed = false
-    /// Person grouping can fail after duplicate grouping succeeds. Keep its
-    /// message until the whole pipeline is done, so regrouping's success does
-    /// not clear a real face-cluster failure.
-    private var clusterFailure: String?
-    /// Bumped by every regrouping request; an older reply must not install
-    /// groups computed with thresholds the review has already left behind.
-    private var regroupGeneration = 0
-
-    init(library: PhotoLibrary, engine: EngineClient, scope: Set<URL>,
-         settings: @escaping @MainActor () -> CullSettings) {
-        self.library = library
-        self.engine = engine
-        self.scope = scope
-        currentSettings = settings
-    }
-
-    func analyze(_ photos: [LibraryPhoto]) async {
-        guard !photos.isEmpty else { return }
-        library.beginCullAnalysis(total: photos.count)
-        if !warmed {
-            await CullFrameAnalyzer.warmUp()
-            warmed = true
-        }
-        let faceDirectory = AppDataLocations.supportDirectory.appendingPathComponent("CullFaces", isDirectory: true)
-        var frames: [CullFrameResult] = []
-        await withTaskGroup(of: CullFrameResult.self) { group in
-            var next = 0
-            for _ in 0 ..< min(8, photos.count) {
-                let photo = photos[next]
-                next += 1
-                group.addTask {
-                    await CullFrameAnalyzer.analyzeAsync(photo: photo, engine: self.engine, faceDirectory: faceDirectory)
-                }
-            }
-            for await frame in group {
-                frames.append(frame)
-                library.noteCullProgress()
-                if next < photos.count {
-                    let photo = photos[next]
-                    next += 1
-                    group.addTask {
-                        await CullFrameAnalyzer.analyzeAsync(photo: photo, engine: self.engine, faceDirectory: faceDirectory)
-                    }
-                }
-            }
-        }
-        library.endCullAnalysis()
-        let byURL = Dictionary(uniqueKeysWithValues: frames.map { ($0.url, $0) })
-        let ordered = photos.compactMap { byURL[$0.file.url] }
-        library.applyCull(
-            Dictionary(uniqueKeysWithValues: ordered.compactMap { frame in
-                frame.analysis.map { (frame.url, $0) }
-            }),
-            clearing: ordered.filter { $0.analysis == nil }.map(\.url)
-        )
-        clusterFailure = nil
-        await clusterFaces(ordered.flatMap(\.embeddings))
-        await regroup(settings: currentSettings())
-        let failed = ordered.filter { $0.analysis == nil }.count
-        if let clusterFailure {
-            library.cullFail(clusterFailure)
-            self.clusterFailure = nil
-        } else if failed > 0 {
-            library.cullFail("\(failed) photograph\(failed == 1 ? "" : "s") couldn’t be analyzed; they’ll be retried next time.")
-        }
-    }
-
-    /// Re-runs duplicate and scene grouping from stored hash + timestamp only.
-    func regroup(settings: CullSettings) async {
-        regroupGeneration += 1
-        let generation = regroupGeneration
-        let analyzed = library.photos.filter { scope.contains($0.file.url) && $0.analysis != nil }
-        guard !analyzed.isEmpty else { return }
-        let entries = analyzed.enumerated().map { index, photo -> JSONValue in
-            let analysis = photo.analysis
-            return .object([
-                "index": .number(Double(index)),
-                "timestamp": .number(Double(analysis?.captureTimestamp
-                        ?? photo.file.modified.map { Int64($0.timeIntervalSince1970) } ?? 0)),
-                "phash": analysis?.phash.map(JSONValue.string) ?? .null,
-            ])
-        }
-        let command: [String: JSONValue] = [
-            "command": .string("cull_regroup"),
-            "entries": .array(entries),
-            "duplicate_threshold": .number(Double(settings.duplicateThreshold)),
-            "scene_window_secs": .number(Double(settings.sceneWindowSecs)),
-        ]
-        do {
-            let (_, reply) = try await engine.request(command)
-            guard generation == regroupGeneration, !Task.isCancelled else { return }
-            var duplicates: [URL: String?] = [:]
-            var scenes: [URL: String?] = [:]
-            for (index, photo) in analyzed.enumerated() {
-                let duplicate = reply["duplicate_groups"]["\(index)"].string
-                let scene = reply["scene_groups"]["\(index)"].string
-                duplicates[photo.file.url] = duplicate.isEmpty ? nil : duplicate
-                scenes[photo.file.url] = scene.isEmpty ? nil : scene
-            }
-            library.applyCullGrouping(duplicates: duplicates, scenes: scenes)
-        } catch {
-            guard generation == regroupGeneration, !Task.isCancelled else { return }
-            library.cullFail(error.localizedDescription)
-        }
-    }
-
-    private func clusterFaces(_ refs: [CullEmbedding]) async {
-        guard refs.count >= 2 else { return }
-        let command: [String: JSONValue] = [
-            "command": .string("cull_cluster"),
-            "embeddings": .array(refs.map { .array($0.values.map { .number(Double($0)) }) }),
-            "similarity_threshold": .number(Double(negsCullPersonSimilarity)),
-        ]
-        do {
-            let (_, reply) = try await engine.request(command)
-            // Every clustered frame gets an entry, so faces with no match
-            // lose the person a previous run gave them.
-            var people: [URL: [Int: String]] = [:]
-            for ref in refs { people[ref.url] = people[ref.url] ?? [:] }
-            for (groupIndex, group) in reply["groups"].array.enumerated() {
-                let person = "person-\(groupIndex + 1)"
-                for value in group.array {
-                    let index = Int(value.double)
-                    guard refs.indices.contains(index) else { continue }
-                    people[refs[index].url, default: [:]][refs[index].faceIndex] = person
-                }
-            }
-            library.applyCullPeople(people)
-        } catch {
-            clusterFailure = error.localizedDescription
-        }
-    }
-
-    private var negsCullPersonSimilarity: Float { 0.65 }
 }

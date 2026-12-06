@@ -112,7 +112,7 @@ final class LibraryFormatTests: XCTestCase {
         XCTAssertEqual([unrated, three, fivePick, reject, edited].map(filter.includes), [true, true, true, false, true])
         filter = FolderLibraryFilter(editedOnly: true)
         XCTAssertEqual([unrated, three, fivePick, reject, edited].map(filter.includes), [false, false, false, false, true])
-        filter = LibraryFilter(edits: .unedited)
+        filter = FolderLibraryFilter(edits: .unedited)
         XCTAssertEqual([unrated, three, fivePick, reject, edited].map(filter.includes), [true, true, true, true, false])
     }
 
@@ -185,7 +185,7 @@ final class LibraryFormatTests: XCTestCase {
 }
 
 /// The folder as the library: listing, reading sidecars, outside changes.
-@MainActor final class PhotoLibraryTests: XCTestCase {
+@MainActor final class FolderLibraryRegressionTests: XCTestCase {
     /// After those on screen, thumbnails are developed outward from the middle
     /// of the screen, else from the open photograph, not from the folder's top.
     func testThumbnailsAreDevelopedOutwardFromTheView() {
@@ -781,19 +781,19 @@ final class LibraryFormatTests: XCTestCase {
         model.click(c, shift: true)
         model.setRating(4)
         model.click(a)
-        model.library.filter = LibraryFilter(rating: .atLeast(4))
+        model.library.filter = FolderLibraryFilter(rating: .atLeast(4))
         XCTAssertEqual(model.selection.current, b)
         XCTAssertEqual(model.shownPhotos.map(\.url), [b, c])
-        model.library.filter = LibraryFilter()
+        model.library.filter = FolderLibraryFilter()
         model.click(a)
         model.click(c, command: true)
-        model.library.filter = LibraryFilter(rating: .atLeast(4))
+        model.library.filter = FolderLibraryFilter(rating: .atLeast(4))
         XCTAssertEqual(model.selection.current, c)
         XCTAssertEqual(model.selection.selected, [c])
-        model.library.filter = LibraryFilter(edits: .edited)
+        model.library.filter = FolderLibraryFilter(edits: .edited)
         XCTAssertNil(model.selection.current, "nothing passes")
         XCTAssertEqual(model.shownPhotos.map(\.url), [])
-        model.library.filter = LibraryFilter()
+        model.library.filter = FolderLibraryFilter()
         model.click(b)
         model.click(c, shift: true)
         model.setRating(0)

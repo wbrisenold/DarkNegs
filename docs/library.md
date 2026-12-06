@@ -27,49 +27,58 @@ Photo › Advance After Rating moves on to the next photograph after each key.
 
 ## The Library
 
-The Library is a sidebar of albums, the folders inside them, review filters,
-a grid, and a metadata inspector. Every view is scoped to an album. It reads
-the same `.negs` sidecars as Edit, so a pick, reject or rating made in either
-place is one decision. **Add Photos…** on an album or folder accepts photo files
-or folders from Finder, a removable drive or a mounted card, reads the
-photographs where they are, and never moves them. Add Folder creates another
-folder inside the selected album first.
+The Library is one folder tree, not an album catalog. Choose a folder with
+**Choose Folder…**; Negs reads it and every folder inside it, and nothing is
+imported, moved or copied. Changing the root changes the whole Library.
+The choice is remembered with a security-scoped bookmark.
 
-A photograph can belong to more than one album. Right-click a selection to add
-it to an album or a folder, or to move it between folders. Deleting a folder
-removes that grouping only: its photographs stay in the album.
+The sidebar has **All Media**, **Unflagged**, **Picks**, **Rejected**,
+**Recently Added**, **Five Stars**, **Unrated** and, when files are missing,
+**Missing**. The search field matches file and folder names. The filter row adds OpenPhotoCull's
+**Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and **Duplicates**
+chips. Filters narrow what the grid shows; they never change a mark. A file that
+goes offline stays under **Missing** with the rating and flag it had, so a
+disconnected drive does not erase the decisions made on it.
 
-Photo › Delete Rejected Photographs… in the edit view moves the open folder's
-rejected originals to the Trash and is separate from anything the Library does.
+The grid is a justified mosaic by default; **Grid** adds file names and a
+thumbnail-size slider. Click selects, ⌘-click toggles, ⇧-click extends a
+range, and double-click opens the photograph in Develop. The inspector shows
+the photograph, its folder, rating, flag, file metadata and, once analyzed,
+the cull verdicts, duplicate group, scene and face count.
 
-Thumbnails show the stars at the bottom, a flag or ✕ at the top left, and a
-sliders mark at the top right once a photograph has edits. Rejects are greyed.
+Ratings and flags are written to the same `.negs` file as Develop:
 
-Every photograph shows as developed, as Lightroom shows its own renders: an
-edited one with its edits (cropped, turned and inside its border, as in the edit
-view), one you haven't edited as opening it would, with the film and paper of
-Settings › New photographs. The open photograph's thumbnail is made from the
-preview on screen when you leave it for another photograph or the grid, so it
-costs no extra render. The rest of the folder is developed in the background one
-at a time, those on screen first, and Negs waits while you edit. A pasted Match
-camera brightness is solved then too, from the whole photograph, and stored, as
-opening it would. An unedited photograph's match is solved on the small read the
-thumbnail needs and stored nowhere. Thumbnails read only as much of a RAW as they
-need, except to solve a match that's stored: about 0.43 s each for a 24 MP NEF
-on an M1 Pro, half of it the match, and two at a time, each in a helper of its
-own, on a Mac with 8 cores and 16 GB or more (see [Large folders](#large-folders)). On battery
-they're developed as on mains power, since each is made once and kept. In Low Power
-Mode only those on screen are developed, one at a time, and the rest of the folder
-waits until it's turned off. A new default film or paper, or turning the match for new
-photographs on or off, develops the unedited photographs again; edited ones stay.
-Until a thumbnail is ready the camera's preview shows. Thumbnails are kept in
-`~/Library/Caches` (up to 1 GB, the least recently used go first) and are safe to
-delete: Settings › Empty Thumbnail Cache shows their size and removes them, and
-the open folder's are developed again in the background. They're about 48 KB each (Z 6 NEFs with the default film, grain and
-halation: 17–92 KB, 72 KB for nine in ten), so 1 GB holds about 21,000 and a
-folder of 1,000 takes about 50 MB. Past the limit the cache is cut to three
-quarters, about 16,000. After a new default film the old unedited thumbnails are
-never shown again, so they're the first to go.
+| Action | Key |
+| --- | --- |
+| Pick | P |
+| Reject | X |
+| Unflag | U |
+| Rate 1–5 stars | 1–5 |
+| Clear the rating | 0 |
+| Move the selection | Arrow keys |
+| Open in Develop | Return or Space |
+| Move the selection to the Trash | Delete |
+
+They act on the whole selection, or on the current photograph when nothing is
+selected. **Move to Trash…** asks first and uses the editor's existing Trash
+and Undo path; a photograph's sidecar goes with it.
+
+### Culling
+
+**Analyze** runs the OpenPhotoCull port on photographs that have no stored
+result. **Analyze All Again** re-runs every frame, and **Regroup Duplicates &
+Scenes** uses stored timestamps and dHashes so it never decodes again. The
+progress count is in the toolbar and the analyzed total is at the bottom of
+the sidebar. Results are cached in `MediaCull.json`; the cache is keyed by the
+file's path, size and modification date, so a replaced file is measured again.
+
+The cull chips and the inspector use the same thresholds as the port. **Cull
+Settings…** changes the blur variance, exposure tail percentage, duplicate
+Hamming distance and scene window; grouping thresholds apply immediately to
+stored results. **Reject Blurry Frames** marks every frame whose verdict is
+blurry. **Pick Best** in a duplicate group keeps the sharpest frame and rejects
+the rest. **Move to Trash…** deletes the selection through Edit, so Undo puts
+the files and sidecars back.
 
 ## Edits per photograph
 
@@ -179,13 +188,11 @@ none. Picks have no standard field. Adding it never changes the pixels.
 
 ## Filtering
 
-The Filter button in the toolbar shows only some photographs, in the film strip
-and the grid alike: by rating (at least so many stars, or unrated only), by
-flag (picks, unflagged, rejected; several at once) and edited only. Its icon is
-filled while a filter is on. Clear it from the same menu or with ⌥⌘L.
-
-A photograph you rate out of the filter stays until you move on, so rating a
-run of photographs never makes the selection jump.
+The Library's sidebar and filter row are described under [The Library](#the-library).
+The Develop toolbar's Filter button still filters the film strip and grid by
+rating, flag and edited state. Clear it from the menu or with ⌥⌘L. The
+Library's **Clear** button clears its search and every chip; it does not rate,
+flag or edit anything.
 
 ## The grid
 

@@ -184,7 +184,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 @MainActor @Observable final class EditorModel {
     var workspace: EditorWorkspace = .library
     private(set) var librarySearchFocusRequest = 0
-    @ObservationIgnored let photoLibrary = PhotoLibrary()
+    let mediaLibrary = MediaLibrary()
+    @ObservationIgnored private var mediaCullPipeline: MediaCullPipeline?
     /// The whole edit, for rendering, undo, and export. Views read the
     /// per-parameter accessors below, so an edit only invalidates its own row.
     private(set) var state = EditState() {
@@ -578,7 +579,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             sidecarWrite?.cancel(); sidecarWrite = nil
             if !sidecarsEnabled { editsSaveState = .off }
             library.store = sidecarsEnabled ? sidecars : nil
-            photoLibrary.store = sidecarsEnabled ? sidecars : nil
+            mediaLibrary.store = sidecarsEnabled ? sidecars : nil
             // Off, every photograph develops as new; on, once read.
             pumpThumbnails()
             // The photograph shown is saved from its next edit on.
@@ -726,8 +727,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private(set) var selection = LibrarySelection()
     /// Temporary set carried from the Library's selection into its edit grid.
     private var libraryScopeSelection: Set<URL>?
-    /// The strip shows the Library's album or folder as it stands now, so
-    /// photographs added to that album appear without reopening one.
+    /// The strip shows the Library's root as it stands now, so photographs
+    /// added to it appear without reopening one.
     private var followsLibraryScope = false
     /// The width of the grid's photographs, in points.
     var gridCellSize = UserDefaults.standard.object(forKey: "gridThumbnailSize") as? Double ?? SheetLayout.defaultSize {
@@ -1115,10 +1116,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         self.sidecars = sidecars
         let enabled = UserDefaults.standard.object(forKey: "sidecars") as? Bool ?? true
         library = FolderPhotoLibrary(store: enabled ? sidecars : nil)
-        photoLibrary.store = enabled ? sidecars : nil
-        // One decision in both views: a reject or a pick made in the Library
-        // goes into the photograph's `.negs` file and into Edit's library.
-        photoLibrary.metadataChanged = { [weak self] urls in self?.libraryFlagsChanged(urls) }
+        mediaLibrary.store = enabled ? sidecars : nil
+        // One decision in both views: the Library writes the sidecar and
+        // Develop's folder model mirrors the same rating and flag at once.
+        mediaLibrary.metadataChanged = { [weak self] urls in self?.mirrorMediaMetadata(urls) }
         recentFiles = (UserDefaults.standard.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
         library.sidecarChanged = { [weak self] photo in self?.sidecarChangedOnDisk(photo) }
         library.filterChanged = { [weak self] in self?.filterChanged() }
@@ -1143,7 +1144,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         do {
             let engine = try EngineClient(paths: paths ?? EnginePaths.locate())
             self.engine = engine
-            photoLibrary.cullEngine = engine
             filmCacheRelease.watchMemoryPressure()
             catalogRequest = Task.detached { try await engine.request(["command": .string("catalog")]) }
             let data = engine.paths.data
@@ -3495,6 +3495,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 unsaved = reason
             }
             library.set(after, for: photo)
+            mediaLibrary.mirror(after, for: photo)
         }
         if queued {
             flushLibraryChanges()
@@ -3506,56 +3507,16 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         registerLibraryUndo(befores, from: libraryView, to: view, action: action)
     }
 
-    /// The Library workspace rated or flagged photographs: the same decision
-    /// goes into each photograph's `.negs` file, as Edit writes it, and into
-    /// Edit's library at once, so both views and every later export agree.
-    private func libraryFlagsChanged(_ urls: Set<URL>) {
-        guard !urls.isEmpty else { return }
-        let catalog = Dictionary(photoLibrary.photos.map { ($0.file.url, $0) }, uniquingKeysWith: { first, _ in first })
-        let store = sidecarsEnabled ? sidecars : nil
-        let writes = store?.writes == true
-        var queued = false
+    /// The Library rated or flagged photographs. Its own `.negs` write is
+    /// already queued; this only mirrors the values into Develop's folder
+    /// model, so the film strip and inspector agree immediately.
+    private func mirrorMediaMetadata(_ urls: Set<URL>) {
         for url in urls {
-            guard let photo = catalog[url], !photo.missing else { continue }
+            guard let item = mediaLibrary.items.first(where: { $0.url == url }) else { continue }
             var summary = library.summary(for: url)
-            summary.rating = photo.rating
-            summary.flag = Self.sidecarFlag(photo.flag)
+            summary.rating = item.rating
+            summary.flag = item.flag.sidecar
             library.set(summary, for: url)
-            guard let store, writes, FolderPhotoLibrary.canWrite(beside: url) else { continue }
-            store.enqueue(
-                SidecarPatch(variant: SidecarRestore.newVariantID(), primary: true, rating: photo.rating,
-                             flag: .some(Self.sidecarFlag(photo.flag)), defaultsVersion: SidecarDefaults.latest,
-                             app: Self.appVersion),
-                for: url
-            )
-            queued = true
-        }
-        if queued {
-            flushLibraryChanges()
-        }
-    }
-
-    /// Before the Library reads ratings and flags from the sidecars, the ones
-    /// it kept on its own go into them, once, so its rejects aren't lost.
-    func migrateLibraryMetadata() async {
-        guard photoLibrary.needsMetadataMigration else { return }
-        let marked = photoLibrary.photos.filter { $0.flag != .none || $0.rating > 0 }
-        // A source that is offline or read-only writes nothing now, so try
-        // again next time rather than dropping its decisions.
-        guard !marked.isEmpty
-        else { photoLibrary.markMetadataMigrated(); return }
-        guard marked.allSatisfy({ !$0.missing }) else { return }
-        libraryFlagsChanged(Set(marked.map(\.file.url)))
-        guard let sidecars else { return }
-        guard await sidecars.flush().isEmpty else { return }
-        photoLibrary.markMetadataMigrated()
-    }
-
-    nonisolated static func sidecarFlag(_ flag: LibraryFlag) -> PhotoSidecar.Flag? {
-        switch flag {
-        case .picked: .pick
-        case .rejected: .reject
-        case .none: nil
         }
     }
 
@@ -3647,6 +3608,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 queued = true
             }
             library.set(after, for: photo)
+            mediaLibrary.mirror(after, for: photo)
         }
         if queued {
             flushLibraryChanges()
@@ -3718,21 +3680,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// through, the current one, and those just rated.
     var shownPhotos: [PhotoFile] {
         if stripFollowsLibraryLive {
-            // The scope is already the album or folder: do not narrow it again
-            // with the review filter, and read it live rather than keeping the
-            // set the album held when its first photograph was opened.
-            let scoped = photoLibrary.scopePhotos.map(\.file)
+            // The Library's whole tree is the scope. Cull filters are for
+            // finding photographs, not for hiding them once one is opened.
+            let scoped = mediaLibrary.items.filter { !$0.missing }.map(\.file)
             if sourceItem == nil || scoped.contains(where: { $0.url == sourceItem }) {
-                // The grid keeps its own review filter; the rail shows the
-                // album whole.
-                guard mode == .grid, library.filter.active else { return scoped }
-                return scoped.filter { library.filter.includes(library.summary(for: $0.url)) }
+                return scoped
             }
         }
         if let libraryScopeSelection {
-            // The scope is already the album or folder: do not narrow it again
-            // with the review filter, or only the opened frame survives.
-            return photoLibrary.scopePhotos.filter { libraryScopeSelection.contains($0.file.url) }.map(\.file)
+            return mediaLibrary.items.filter { libraryScopeSelection.contains($0.url) && !$0.missing }.map(\.file)
         }
         var kept = selection.visible
         if let sourceItem {
@@ -3747,7 +3703,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let targets = urls.filter { seen.insert($0).inserted }
         guard let first = targets.first, !targets.isEmpty else { return }
         open(first)
-        // The Library's album or folder comes along whole, not just the
+        // The Library's root comes along whole, not just the
         // clicked photographs; they are selected inside it.
         if !followLibraryScope() {
             followsLibraryScope = false
@@ -3756,12 +3712,12 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         selection.select(targets)
     }
 
-    /// The strip is reading the Library's album or folder now, rather than
+    /// The strip is reading the Library's root now, rather than
     /// the folder the photographs were opened from.
     private var stripFollowsLibraryLive: Bool {
         guard followsLibraryScope else { return false }
         guard let sourceItem else { return true }
-        return photoLibrary.scopePhotos.contains { $0.file.url == sourceItem }
+        return mediaLibrary.items.contains { $0.url == sourceItem }
     }
 
     /// Whether the strip's scope is the Library's at all, as a Library selection
@@ -3770,24 +3726,24 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         stripFollowsLibraryLive || libraryScopeSelection != nil
     }
 
-    /// What the rail header names: the Library's album or folder when the
+    /// What the rail header names: the Library's root when the
     /// strip reads it, else the folder the photographs were opened from.
     var railScopeTitle: String {
         if stripUsesLibraryScope {
-            return photoLibrary.scopeTitle
+            return mediaLibrary.rootURL?.lastPathComponent ?? "Library"
         }
         if let name = library.directory?.lastPathComponent, !name.isEmpty {
             return name
         }
-        return photoLibrary.scopeTitle
+        return mediaLibrary.rootURL?.lastPathComponent ?? "Library"
     }
 
-    /// Points the strip at the Library's album when the open photograph is
+    /// Points the strip at the Library's root when the open photograph is
     /// part of it; returns whether it did.
     @discardableResult
     func followLibraryScope() -> Bool {
         guard let sourceItem,
-              photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) else { return false }
+              mediaLibrary.items.contains(where: { $0.url == sourceItem }) else { return false }
         followsLibraryScope = true
         libraryScopeSelection = nil
         return true
@@ -3795,65 +3751,131 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// The Library reads and writes the same `.negs` sidecars as Edit.
     func attachLibraryStore() {
-        photoLibrary.store = sidecarsEnabled ? sidecars : nil
+        mediaLibrary.store = sidecarsEnabled ? sidecars : nil
+    }
+
+    /// Opens the Library on first use with the folder of the photograph the
+    /// app already has, then reads its sidecars again.
+    func prepareMediaLibrary() async {
+        if mediaLibrary.rootURL == nil, let source {
+            mediaLibrary.adoptRootIfNeeded(from: source)
+        }
+        await mediaLibrary.scanIfNeeded()
+        await mediaLibrary.reloadMetadata()
+    }
+
+    /// Runs the OpenPhotoCull pipeline over the whole Library or a selection.
+    func analyzeMediaLibrary(force: Bool = false) {
+        guard let engine else { return }
+        let pipeline = MediaCullPipeline(library: mediaLibrary, engine: engine)
+        mediaCullPipeline = pipeline
+        Task {
+            await pipeline.analyze(force: force)
+            if self.mediaCullPipeline === pipeline { self.mediaCullPipeline = nil }
+        }
+    }
+
+    func analyzeMediaItems(_ urls: [URL]) {
+        guard let engine, !urls.isEmpty else { return }
+        let pipeline = MediaCullPipeline(library: mediaLibrary, engine: engine)
+        mediaCullPipeline = pipeline
+        Task {
+            await pipeline.analyze(force: false, urls: Set(urls))
+            if self.mediaCullPipeline === pipeline { self.mediaCullPipeline = nil }
+        }
+    }
+
+    func analyzeMediaItem(_ url: URL) {
+        analyzeMediaItems([url])
+    }
+
+    func regroupMediaLibrary() {
+        guard let engine else { return }
+        let pipeline = MediaCullPipeline(library: mediaLibrary, engine: engine)
+        mediaCullPipeline = pipeline
+        Task {
+            await pipeline.regroup()
+            self.mediaLibrary.saveAnalysisCache()
+            if self.mediaCullPipeline === pipeline { self.mediaCullPipeline = nil }
+        }
+    }
+
+    /// Writes the analysis cache before the app terminates.
+    func flushMediaLibraryCache() async {
+        await mediaLibrary.flushAnalysisCache()
+    }
+
+    /// The sharpest duplicate wins; the rest become rejects. OpenPhotoCull's
+    /// Pick Best uses the Laplacian variance for the same reason.
+    func pickBestMediaDuplicate(_ url: URL) {
+        guard let item = mediaLibrary.items.first(where: { $0.url == url }) else { return }
+        let members = mediaLibrary.duplicateMembers(of: item)
+        guard members.count > 1 else { return }
+        let best = members.max {
+            ($0.analysis?.blur?.laplacianVariance ?? 0) < ($1.analysis?.blur?.laplacianVariance ?? 0)
+        } ?? item
+        mediaLibrary.setFlag(.picked, for: [best.url])
+        mediaLibrary.setFlag(.rejected, for: Set(members.filter { $0.url != best.url }.map(\.url)))
+        mediaLibrary.open(best.url)
+    }
+
+    /// Deletes the chosen photographs through the editor's existing Trash and
+    /// undo path. A file goes only with all of its sidecar duplicates, so the
+    /// chosen set includes them.
+    func deleteMediaItems(_ urls: [URL]) {
+        let urls = Array(Set(urls))
+        guard !urls.isEmpty, canDelete else { return }
+        var variants: [URL: [String]] = [:]
+        var chosen = Set(urls)
+        for url in urls {
+            var raw: JSONValue?
+            if let sidecars { raw = try? sidecars.readPending(photo: url) }
+            let ids: [String] = raw?["variants"].array.compactMap { $0["id"].string }
+                ?? library.duplicates[url] ?? []
+            variants[url] = ids
+            for id in ids { chosen.insert(url.variant(id)) }
+        }
+        let plan = deletePlan(Array(chosen), duplicateIDs: { variants[$0] ?? [] })
+        delete(plan, onDelete: { [weak self] in
+            self?.mediaLibrary.remove(Set(urls))
+        }, onRestore: { [weak self] in
+            Task {
+                guard let self else { return }
+                await self.mediaLibrary.scan()
+            }
+        }) { [weak self] succeeded in
+            guard succeeded else { return }
+            self?.mediaLibrary.pruneSelection()
+        }
     }
 
     func openLibraryPhoto(_ url: URL) {
-        // Develop inherits the album the photograph was opened from, ignoring
-        // the review filter so the whole album stays browsable. It follows
-        // that album rather than a copy of it taken now.
         open(url)
         followsLibraryScope = true
         libraryScopeSelection = nil
+        mediaLibrary.open(url)
         selection.select(url)
     }
 
-    /// The Develop rail's header: the Library, showing the album the strip is
-    /// scoped to.
+    /// The Develop rail's header: return to the Library on the photograph
+    /// the strip is showing.
     func openLibraryScope() {
         guard !cropping else { return }
-        guard stripUsesLibraryScope else {
-            // The strip shows the source folder's photographs. Open the album
-            // that owns one of them; with no album, leave the Library's
-            // selected album in charge.
-            let directory = library.directory
-            showLibrary()
-            if let directory {
-                let folderIDs = Set(photoLibrary.folders.filter {
-                    URL(fileURLWithPath: $0.path).standardizedFileURL == directory.standardizedFileURL
-                }.map(\.id))
-                if let photo = photoLibrary.photos.first(where: { folderIDs.contains($0.folderID) }),
-                   let albumID = photo.albumIDs.first {
-                    photoLibrary.selectedAlbumID = photoLibrary.collectionRootID(of: albumID)
-                }
-            }
-            photoLibrary.selectedSmartCollectionID = nil
-            return
-        }
-        let albumID = photoLibrary.selectedAlbumID
-        followLibraryScope()
         showLibrary()
-        // The Library may have dropped a scope that no longer resolves while
-        // it switched; the album the header named still opens.
-        if let albumID, photoLibrary.albums.contains(where: { $0.id == albumID }) {
-            photoLibrary.selectedAlbumID = albumID
-        } else if photoLibrary.selectedAlbumID == nil {
-            photoLibrary.selectedAlbumID = photoLibrary.albums.first(where: { $0.parentID == nil })?.id
-                ?? photoLibrary.albums.first?.id
-        }
-        photoLibrary.selectedSmartCollectionID = nil
+        if let sourceItem { mediaLibrary.open(sourceItem) }
     }
 
     func chooseLibraryFilter(_ filter: LibraryFilter) {
-        photoLibrary.selectedSmartCollectionID = nil
-        photoLibrary.filter = filter
-        selection.prune(to: Set(shownPhotos.map(\.url)))
+        mediaLibrary.filter = filter
+        mediaLibrary.reviewFilters = []
+        mediaLibrary.pruneSelection()
     }
 
     func clearLibraryFilters() {
-        photoLibrary.filter = .all
-        photoLibrary.selectedSmartCollectionID = nil
-        selection.prune(to: Set(shownPhotos.map(\.url)))
+        mediaLibrary.filter = .all
+        mediaLibrary.reviewFilters = []
+        mediaLibrary.search = ""
+        mediaLibrary.pruneSelection()
     }
 
     func findLibraryPhotos() {
@@ -3949,12 +3971,15 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     func showLibrary() {
         guard !cropping else { return }
         prepareToBrowse()
-        // What this folder's sidecars gave Edit is the Library's too, at once.
-        photoLibrary.adopt(library.summaries)
-        if let source {
-            Task { await photoLibrary.syncEditedPhoto(source) }
+        if mediaLibrary.rootURL == nil, let source {
+            mediaLibrary.adoptRootIfNeeded(from: source)
         }
         workspace = .library
+        Task { [weak self] in
+            guard let self else { return }
+            await self.mediaLibrary.scanIfNeeded()
+            await self.mediaLibrary.reloadMetadata()
+        }
     }
 
     private func prepareToBrowse() {
@@ -3967,10 +3992,6 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         saveOpenRender()
         if let sourceItem, selection.current == nil {
             selection.select(sourceItem)
-        }
-        if let sourceItem, libraryScopeSelection == nil, !followsLibraryScope,
-           photoLibrary.scopePhotos.contains(where: { $0.file.url == sourceItem }) {
-            libraryScopeSelection = Set(photoLibrary.scopePhotos.map(\.file.url))
         }
     }
 

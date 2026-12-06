@@ -505,18 +505,14 @@ final class EdgeSplitView: NSSplitView {
         }
     }
 
-    /// Carries the Library's visible selection into the existing export flow.
-    /// Keep its current filter and ordering, and skip offline files.
+    /// Carries the Library's selection into the existing export flow, in the
+    /// order the Library shows, and skips offline files.
     private static func libraryExportTargets(for model: EditorModel) -> [URL] {
-        let library = model.photoLibrary
-        let selected = library.gridSelection.selected.union(library.selectedPhotoURL.map { Set([$0]) } ?? [])
-        guard !selected.isEmpty else { return [] }
-        return library.filteredPhotos().filter { !$0.missing && selected.contains($0.file.url) }.map(\.file.url)
+        model.mediaLibrary.exportTargets
     }
 
     static func hasLibraryExportSelection(_ model: EditorModel) -> Bool {
-        let library = model.photoLibrary
-        return !library.gridSelection.selected.isEmpty || library.selectedPhotoURL != nil
+        !model.mediaLibrary.exportTargets.isEmpty
     }
 
     static func exportFromCurrentWorkspace(_ model: EditorModel) {
@@ -537,8 +533,8 @@ final class EdgeSplitView: NSSplitView {
                 model.editLibrarySelection(targets); return
             }
             guard model.source != nil else { return }
-            // Develop opens on the Library's album or folder, even with no
-            // photograph selected there.
+            // Develop opens on the Library's root, even with no photograph
+            // selected there.
             model.followLibraryScope()
             model.workspace = .editor
         }
@@ -699,9 +695,7 @@ final class EdgeSplitView: NSSplitView {
     /// chain only when no text field takes them first.
     override func selectAll(_: Any?) {
         if model.workspace == .library {
-            let library = model.photoLibrary
-            library.gridSelection.selectAll(library.filteredPhotos().map(\.file.url))
-            library.selectedPhotoURL = library.gridSelection.current
+            model.mediaLibrary.selectAll()
         } else {
             model.selectAll()
         }
@@ -709,7 +703,7 @@ final class EdgeSplitView: NSSplitView {
 
     @objc func deselectAll(_: Any?) {
         if model.workspace == .library {
-            model.photoLibrary.gridSelection.deselectAll()
+            model.mediaLibrary.deselectAll()
         } else {
             model.deselectAll()
         }
@@ -717,7 +711,7 @@ final class EdgeSplitView: NSSplitView {
 
     /// The photographs are selected where they're shown: the grid, or the strip.
     private var selecting: Bool {
-        model.workspace == .library ? !model.photoLibrary.filteredPhotos().isEmpty
+        model.workspace == .library ? !model.mediaLibrary.visibleItems.isEmpty
             : model.source != nil && !model.cropping && (model.mode == .grid || model.stripShown)
     }
 
