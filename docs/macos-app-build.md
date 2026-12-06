@@ -1,56 +1,53 @@
 # macOS app source and build contract
 
-## One source and one app
+## One source, one build host
 
-- `/Users/A1990/Downloads/negs-main-source-truth` on `main` is the only source checkout. The local gate rejects another path, another branch, or more than one Git worktree. Debug builds may include local uncommitted edits; release packaging still requires a clean commit pushed to `origin/main`.
-- The only app users should open is `dist/negs-macos/Negs.app`. `target/macos-app` contains compiler caches and temporary promotion staging only. The debug runner promotes a debug-build executable into that same canonical bundle: “debug” is the build mode, not a second app path. Never manually launch a bundle from `target/` or from a sibling checkout.
-- App bundles and screenshots are generated output and stay out of Git. The commit is the durable source record; the push triggers the Intel packaging workflow, which uploads a SHA-named GitHub Actions artifact.
+- `/Users/A1990/Downloads/negs-main-source-truth` on `main` is the only source checkout. The local gate rejects another path, another branch, or more than one Git worktree.
+- GitHub Actions is the only build host. Local Cargo, SwiftPM, package and app builds are forbidden. `scripts/run_cached_debug_app.sh` and `scripts/package_macos_app.sh` refuse to build outside GitHub Actions; `scripts/run_cached_debug_app.sh` now opens the CI artifact instead.
+- The commit is the durable source record. Every push to `main` runs `.github/workflows/source-of-truth-macos.yml` on `macos-15-intel`, which lints, runs the regression gates, packages the app, verifies it, and uploads `negs-macos-intel-<commit-sha>` for 90 days.
+- The only app users should open is the verified downloaded CI bundle. Do not launch an app from `target/`, a sibling checkout, or a stale local package.
 
-## Debug promotion gate
+## Opening the CI build
 
-- The debug build is approved for local use only when the runner exits successfully: it builds the current local source, records whether the tree is dirty, validates architecture, manifest, feature markers, and signature, promotes the candidate, and confirms the running process uses the canonical path.
-- Promote the debug executable into the existing `dist/negs-macos/Negs.app` bundle. This replaces the prior app at the same path; do not retain or open a second debug app bundle or create another `dist` directory.
-- Keep the current canonical app in place until the staged candidate passes pre-promotion verification. If build, verification, promotion, or launch-path checks fail, restore the prior canonical app and report the failure.
-- The optimized package uses the same canonical path. The app's source revision and build mode in its manifest identify whether the current canonical app came from a debug or release build.
-
-## Local builds
-
-For an iterative Intel build:
+After pushing:
 
 ```sh
-rtk scripts/run_cached_debug_app.sh
+rtk scripts/open_ci_app.sh
 ```
 
-The runner checks the canonical path, branch, and single-worktree rule, reuses `target/macos-app` SwiftPM and Cargo output, and builds the current local source. The Rust helper uses the `intel-debug` profile: opt-level 3 with incremental compilation, 16 codegen units, and LTO disabled. This keeps optimized iteration builds separate from the release profile and its package cache. It also builds the two export tools it stages beside the app, `spektrafilm` (f32) and `spektrafilm-f64` with `precision-f64`, so Export never runs an exporter left over from an older package that rejects parameters this tree writes. It copies the existing app resources into a staging bundle under `target/macos-app`, stamps the bundle with its commit and dirty status, and verifies the executable contains the saturation overlay, skin-tone overlay, and depth-map controls. Only after those checks pass does it replace and open `dist/negs-macos/Negs.app`; it verifies the running process path. A failed build leaves the previous canonical app in place.
+The script finds the `source-of-truth-macos.yml` run for the pushed `main` commit, waits for it when it is still building, downloads the `negs-macos-intel-<sha>` artifact into `dist/ci`, checks the bundle's recorded `source_revision` and `x86_64` slice, quits any running Negs, and opens the verified app. `rtk scripts/open_ci_app.sh <sha>` opens a specific revision. `NEGS_CI_NO_WAIT=1` fails instead of waiting.
 
-For the optimized Intel package and its ZIP/DMG:
+If CI fails, read the failing step and push a fix:
 
 ```sh
-MACOS_ARCHS=x86_64 rtk bash scripts/package_macos_app.sh
+gh run view <run-id> -R wbrisenold/DarkNegs --log-failed
 ```
 
-The package script assembles and verifies the new bundle under `target/macos-app` before promoting it to the canonical path. It rejects alternate `DIST_DIR` and `APP_NAME` values. Local builds retain compiler caches by default; only set `CLEAN_BUILD_CACHE=1` when intentionally reclaiming storage. After a successful promotion it removes stale `Negs.app` variants under `dist/negs-*`; the verifier fails if any extra app bundle remains under `dist`.
-
-Verify Swift app code with the app runner, which uses `swift build` and reuses the app-module cache:
-
-```sh
-rtk scripts/run_cached_debug_app.sh
-```
-
-CI verifies Swift app code through its app build and package steps. Do not invoke XCTest or `swift test` in CI for this repository, and do not attempt a local XCTest run: the selected Command Line Tools do not ship XCTest, so the test target fails with `no such module 'XCTest'`. That failure is the environment, not the change. A Swift change is verified by the app build above; do not list XCTest as pending verification.
+Do not reproduce the build locally. The workflow is the gate.
 
 ## UI acceptance (the user runs it)
 
 For every user-visible UI change:
 
-1. Run `rtk scripts/run_cached_debug_app.sh` from the canonical checkout and confirm the runner reports the expected source SHA, `x86_64`, and the canonical `dist/negs-macos/Negs.app` process path.
-2. Ask the user to open the affected screen in that build and try each changed control or workflow.
-3. Record their verdict. Report the parts they could not try as unverified; a compile, a merged PR, a process launch, or a screenshot the agent took is not visual acceptance.
+1. Push the commit, then run `rtk scripts/open_ci_app.sh` from the canonical checkout. Confirm it reports the expected source SHA, `x86_64`, and the downloaded app path.
+2. Ask the user to open the affected screen in that CI build and try each changed control or workflow.
+3. Record their verdict. Report the parts they could not try as unverified; a compile, a process launch, or a screenshot the agent took is not visual acceptance.
 
-For the fork's GitHub README, every fork-specific user-facing feature needs its own current screenshot of the canonical app, supplied by the user. Store these documentation images in `docs/readme/`, embed each beside its feature description, and use repository sample photos rather than private library photos. Keep the sample's attribution with the screenshots. The capture format and the `docs/readme/captures.tsv` manifest rule are in [`agents/readme-captures.md`](agents/readme-captures.md).
+For the fork's GitHub README, every fork-specific user-facing feature needs its own current screenshot of the CI app, supplied by the user. Store these documentation images in `docs/readme/`, embed each beside its feature description, and use repository sample photos rather than private library photos. Keep the sample's attribution with the screenshots. The capture format and the `docs/readme/captures.tsv` manifest rule are in [`agents/readme-captures.md`](agents/readme-captures.md).
+
+## Local disk
+
+- Build output belongs to GitHub, not this workstation. Reclaim local compiler trees with `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping any download or open. The script removes `target/macos-app`, `target/x86_64-apple-darwin` and `target/debug` while preserving `target/release` and `dist/`.
+- Keep only the downloaded CI bundle under `dist/ci` while it is in use. App bundles, archives and screenshots are generated output and stay out of Git.
 
 ## Regression gate and retained build
 
-`.github/workflows/source-of-truth-macos.yml` runs on every push to `main` on a native Intel macOS runner. It runs the Rust RAW meter and interactive preview-quality regression tests, and the Intel package verification. It uploads the ZIP, DMG, build manifest, and package report under `negs-macos-intel-<commit-sha>` for 90 days. The app manifest records the exact source SHA, source branch, build mode, and `x86_64` architecture. The package gate checks the Intel executable and all four feature markers: `Saturation overlay`, `Skin tone overlay`, `Depth map preview`, and `Create Depth Mask`.
+`.github/workflows/source-of-truth-macos.yml` runs on every push to `main` on a native Intel macOS runner. It runs `cargo clippy --workspace --all-targets`, the Rust RAW meter and interactive preview-quality regression tests, the catalog schema test, and the Intel package verification. It uploads the ZIP, DMG, build manifest and package report under `negs-macos-intel-<commit-sha>` for 90 days.
+
+The app manifest records the exact source SHA, source branch, build mode, and `x86_64` architecture. The package gate checks the Intel executable and all four feature markers: `Saturation overlay`, `Skin tone overlay`, `Depth map preview`, and `Create Depth Mask`.
 
 The Git commit remains after the Actions artifact expires, so the matching app can always be rebuilt from the exact source revision. The app bundle itself is never committed.
+
+## Swift tests
+
+CI builds the Swift app and packages it. This repository has no XCTest target and does not run `swift test`; the selected Command Line Tools do not ship XCTest. Do not attempt a local XCTest run or report it as pending verification. Rely on the CI app build, then the user's screen check.

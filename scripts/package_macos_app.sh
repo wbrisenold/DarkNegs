@@ -18,24 +18,9 @@ CLEAN_BUILD_CACHE="${CLEAN_BUILD_CACHE:-0}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-source_branch="main"
-current_branch="$(git branch --show-current)"
 if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
-    "$PYTHON" scripts/ensure_canonical_checkout.py
-    [[ "$current_branch" == "$source_branch" ]] || {
-        echo "Package refused: Negs source of truth is $source_branch (current: ${current_branch:-detached})." >&2
-        exit 2
-    }
-    [[ -z "$(git status --porcelain)" ]] || {
-        echo "Package refused: commit all source changes before packaging." >&2
-        git status --short >&2
-        exit 2
-    }
-    git fetch --quiet origin "refs/heads/$source_branch:refs/remotes/origin/$source_branch"
-    [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$source_branch")" ]] || {
-        echo "Package refused: push the source commit before packaging." >&2
-        exit 2
-    }
+    echo "Package refused: local builds are disabled. Push main; GitHub Actions builds the app." >&2
+    exit 2
 fi
 
 [[ "$DIST_DIR" == "dist/negs-macos" ]] || {

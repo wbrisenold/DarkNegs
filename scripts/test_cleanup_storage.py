@@ -88,13 +88,6 @@ class StorageCleanupTests(unittest.TestCase):
         study = self.write("target/memory-study/incremental/cache")
         self.assertNotIn(study.parent, set(cleanup_storage.candidates(self.root)))
 
-    def test_build_script_reclaims_before_it_refuses(self):
-        script = Path(__file__).resolve().parent / "run_cached_debug_app.sh"
-        text = script.read_text()
-        reclaim = text.index("cleanup_storage.py --apply")
-        refusal = text.index("Build refused: ${available_mib} MiB free")
-        self.assertLess(reclaim, refusal)
-
     def test_full_debug_removal_is_opt_in(self):
         self.cleanup("--apply", "--debug")
         self.assertFalse((self.root / "target/debug").exists())

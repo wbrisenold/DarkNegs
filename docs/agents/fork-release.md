@@ -1,6 +1,6 @@
 # Fork release procedure
 
-This fork ships the app the app runner built. The owning rules are in
+This fork ships the CI-built app. The owning rules are in
 [`../macos-app-build.md`](../macos-app-build.md); this file is the publishing
 half.
 
@@ -16,21 +16,15 @@ names the fork repository, because this checkout's upstream is `noahhaasis/negs`
 
 ## Before packaging
 
-- Build and open with `rtk scripts/run_cached_debug_app.sh`, then run the
-  owner's manual checks in that app. Do not repackage with
-  `scripts/package_macos_app.sh` for a fork release, and do not rebuild after
-  the app already passed: `dist/negs-macos/Negs.app` as it stands is the
-  artifact.
-- Re-run the runner first only when source changed after that build, so the
-  bundle's manifest names the commit it was built from. The manifest records
-  the source revision, branch, build mode, and `x86_64`.
-- The release needs a clean, pushed commit. `git status` must be empty and
-  `origin/main` must hold the same revision.
+- Open the CI artifact with `rtk scripts/open_ci_app.sh` and run the owner's
+  manual checks in that app. Do not build or repackage locally.
+- The CI bundle's manifest records the source revision, branch, build mode and
+  `x86_64`. The release needs a clean, pushed commit whose CI run succeeded.
 
 ## Building the assets
 
 ```sh
-app=dist/negs-macos/Negs.app
+app="$(find dist/ci/unpacked -maxdepth 2 -name 'Negs.app' -print -quit)"
 version=$(python3 -c 'import tomllib,pathlib;print(tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["package"]["version"])')
 ditto -c -k --keepParent "$app" "DarkNegs-$version-macos-intel-debug.zip"
 

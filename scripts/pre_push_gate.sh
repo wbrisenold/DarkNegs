@@ -1,26 +1,14 @@
 #!/usr/bin/env bash
-# Local push gate: run the checks CI runs first, for the crates this push touches.
-#
-# CI's "Run Intel preview regression gates" step starts with
-# `cargo clippy --workspace --all-targets ... -D warnings`, and that step has
-# failed on pushed commits while the local app build stayed green: the app
-# runner never lints a library target. This gate closes that gap before the
-# push instead of after it.
-#
-# Scope: only the crates the push touches, so unrelated pre-existing lints
-# cannot block a push. README screenshot validation always runs; it is cheap
-# and it catches captures that no longer match the app.
-#
-# `NEGS_SKIP_PREPUSH=1` bypasses the gate for an emergency push. Say why.
+# CI is the push gate. Local lint and build work are disabled.
 set -euo pipefail
+
+if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+    echo "pre-push gate skipped: local builds disabled. CI gates the push." >&2
+    exit 0
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
-
-if [[ "${NEGS_SKIP_PREPUSH:-0}" == "1" ]]; then
-    echo "pre-push gate skipped (NEGS_SKIP_PREPUSH=1)." >&2
-    exit 0
-fi
 
 changed_files=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
@@ -119,5 +107,5 @@ else
 fi
 
 if grep -qE '^macos/' <<<"$changed_files"; then
-    echo "note: Swift/UI changed. Build it ('rtk scripts/run_cached_debug_app.sh'), then ask the user to try the change in the app." >&2
+    echo "note: Swift/UI changed. CI builds it; open the artifact with rtk scripts/open_ci_app.sh." >&2
 fi
