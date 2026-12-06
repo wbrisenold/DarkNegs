@@ -30,8 +30,10 @@ Photo › Advance After Rating moves on to the next photograph after each key.
 The Library is a sidebar of albums, the folders inside them, review filters,
 a grid, and a metadata inspector. Every view is scoped to an album. It reads
 the same `.negs` sidecars as Edit, so a pick, reject or rating made in either
-place is one decision. Adding a folder reads the photographs where they are and
-never moves them.
+place is one decision. **Add Photos…** on an album or folder accepts photo files
+or folders from Finder, a removable drive or a mounted card, reads the
+photographs where they are, and never moves them. Add Folder creates another
+folder inside the selected album first.
 
 A photograph can belong to more than one album. Right-click a selection to add
 it to an album or a folder, or to move it between folders. Deleting a folder

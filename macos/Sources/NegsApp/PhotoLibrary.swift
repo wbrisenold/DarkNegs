@@ -695,6 +695,104 @@ private struct LibraryProjectDocument: Codable, Sendable {
         _ = await importFolders(urls, to: projectID)
     }
 
+    /// Adds selected photo files or whole folders to one album or folder.
+    /// Files are cataloged in place; folders keep their existing scan path.
+    @discardableResult
+    func addPhotos(_ urls: [URL], to albumID: UUID) async -> [String] {
+        guard !urls.isEmpty, albums.contains(where: { $0.id == albumID }) else {
+            return ["Choose photos and a destination album first."]
+        }
+        let targetRoot = collectionRootID(of: albumID)
+        let directoryURLs = urls.filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        let fileURLs = urls.filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+        }
+        var failures: [String] = []
+        if !directoryURLs.isEmpty {
+            if selectedProjectID == nil {
+                if projects.isEmpty {
+                    projects.append(LibraryProject(id: UUID(), name: "Library"))
+                }
+                selectedProjectID = projects.first?.id
+            }
+            if let projectID = selectedProjectID {
+                let result = await importFolders(directoryURLs, to: projectID)
+                failures.append(contentsOf: result.failures)
+            }
+        }
+        var directoryIDs = Set<UUID>()
+        for directory in directoryURLs {
+            let path = directory.standardizedFileURL.path
+            if let folder = folders.first(where: {
+                URL(fileURLWithPath: $0.path).standardizedFileURL.path == path
+            }) {
+                directoryIDs.insert(folder.id)
+            }
+        }
+        var added = Set<URL>()
+        for fileURL in fileURLs {
+            let standardized = fileURL.standardizedFileURL
+            guard PhotoFolder.extensions.contains(standardized.pathExtension.lowercased()) else {
+                failures.append("Skipped \(fileURL.lastPathComponent): unsupported photograph format.")
+                continue
+            }
+            guard let folderID = attachFolder(standardized.deletingLastPathComponent()) else {
+                failures.append("Could not read the folder holding \(fileURL.lastPathComponent).")
+                continue
+            }
+            if let index = photos.firstIndex(where: {
+                $0.file.url.standardizedFileURL == standardized
+            }) {
+                photos[index].albumIDs.insert(albumID)
+                photos[index].albumIDs.insert(targetRoot)
+            } else if added.insert(standardized).inserted {
+                var photo = LibraryPhoto(file: PhotoFile(url: standardized), folderID: folderID)
+                photo.albumIDs = [albumID, targetRoot]
+                photos.append(photo)
+            }
+        }
+        for index in photos.indices where directoryIDs.contains(photos[index].folderID) {
+            photos[index].albumIDs.insert(albumID)
+            photos[index].albumIDs.insert(targetRoot)
+        }
+        normalizeAlbumMembership()
+        persist()
+        return failures
+    }
+
+    /// Makes a source folder part of the Library without scanning it.
+    private func attachFolder(_ url: URL) -> UUID? {
+        let standardized = url.standardizedFileURL
+        if let existing = folders.first(where: {
+            URL(fileURLWithPath: $0.path).standardizedFileURL.path == standardized.path
+        }) {
+            if let projectID = selectedProjectID,
+               let index = projects.firstIndex(where: { $0.id == projectID }) {
+                projects[index].folderIDs.insert(existing.id)
+            }
+            return existing.id
+        }
+        if projects.isEmpty {
+            projects.append(LibraryProject(id: UUID(), name: "Library"))
+        }
+        if selectedProjectID == nil {
+            selectedProjectID = projects.first?.id
+        }
+        guard let projectID = selectedProjectID,
+              let index = projects.firstIndex(where: { $0.id == projectID }) else { return nil }
+        let bookmark = try? standardized.bookmarkData(options: [.withSecurityScope],
+                                                       includingResourceValuesForKeys: nil, relativeTo: nil)
+        let folder = LibraryFolder(id: UUID(), path: standardized.path, bookmark: bookmark)
+        folders.append(folder)
+        projects[index].folderIDs.insert(folder.id)
+        if standardized.startAccessingSecurityScopedResource() {
+            scopedFolders[folder.id] = standardized
+        }
+        return folder.id
+    }
+
     func importFolders(_ urls: [URL], to projectID: UUID,
                        onProgress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) async -> FolderImportResult
     {

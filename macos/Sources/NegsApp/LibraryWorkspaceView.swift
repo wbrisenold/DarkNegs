@@ -205,7 +205,7 @@ struct LibraryWorkspaceView: View {
                     Button("New Folder & Import…", systemImage: "folder.badge.plus") {
                         collectionEditor = CollectionEditor(parentID: album.id, importing: true, memberURLs: selectedURLs)
                     }
-                    Button("Import Folder Here…", systemImage: "tray.and.arrow.down") {
+                    Button("Add Photos…", systemImage: "photo.badge.plus") {
                         importPhotos(into: album.id)
                     }
                     Button("Rename…", systemImage: "pencil") {
@@ -387,6 +387,14 @@ struct LibraryWorkspaceView: View {
             }
             .menuStyle(.borderlessButton).fixedSize().controlSize(.small)
             Button {
+                if let albumID = library.selectedAlbumID { importPhotos(into: albumID) }
+            } label: {
+                Label("Add Photos…", systemImage: "photo.badge.plus")
+            }
+            .buttonStyle(StudioActionButtonStyle(kind: .secondary))
+            .disabled(library.selectedAlbumID == nil)
+            .help(library.selectedAlbumID == nil ? "Select an album or folder first" : "Add photos or folders from Finder, a drive or a card")
+            Button {
                 collectionEditor = CollectionEditor(parentID: selectedCollectionRoot?.id, importing: true, memberURLs: selectedURLs)
             } label: {
                 Label("Add Folder", systemImage: "folder.badge.plus")
@@ -433,10 +441,14 @@ struct LibraryWorkspaceView: View {
                 Button("Show All in Album") {
                     library.filter = .all
                 }.buttonStyle(StudioActionButtonStyle(kind: .primary))
-            } else if selectedCollectionRoot != nil {
-                Button("Add Folder…") {
-                    collectionEditor = CollectionEditor(parentID: selectedCollectionRoot?.id, importing: true, memberURLs: selectedURLs)
-                }.buttonStyle(StudioActionButtonStyle(kind: .primary))
+            } else if let albumID = library.selectedAlbumID {
+                HStack(spacing: 8) {
+                    Button("Add Photos…") { importPhotos(into: albumID) }
+                        .buttonStyle(StudioActionButtonStyle(kind: .primary))
+                    Button("Add Folder…") {
+                        collectionEditor = CollectionEditor(parentID: selectedCollectionRoot?.id, importing: true, memberURLs: selectedURLs)
+                    }.buttonStyle(StudioActionButtonStyle(kind: .secondary))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -780,14 +792,15 @@ struct LibraryWorkspaceView: View {
         return library.albums.first { $0.id == rootID }
     }
 
-    /// Imports photographs from Finder into one in-app folder. The originals
-    /// keep living in the source folder, which is also added to the Library.
+    /// Adds photographs from Finder, a removable drive or a mounted card to
+    /// one in-app folder. Originals stay where they are.
     private func importPhotos(into albumID: UUID) {
+        let albumName = library.albums.first { $0.id == albumID }?.name ?? "Folder"
         let panel = NSOpenPanel()
-        panel.title = "Import into \(library.albums.first { $0.id == albumID }?.name ?? "Folder")"
-        panel.prompt = "Import"
-        panel.message = "Choose the folders that hold these photographs. They stay where they are."
-        panel.canChooseFiles = false
+        panel.title = "Add Photos to \(albumName)"
+        panel.prompt = "Add"
+        panel.message = "Choose photos, or folders of photos. They stay where they are."
+        panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.begin { response in
@@ -795,13 +808,9 @@ struct LibraryWorkspaceView: View {
             let urls = panel.urls
             Task {
                 // The destination is the album the user chose, not whatever
-                // happened to be selected while the scan ran.
+                // happened to be selected while the panel ran.
                 library.selectedAlbumID = albumID
-                await library.importFolders(urls)
-                let paths = Set(urls.map { $0.standardizedFileURL.path })
-                let folderIDs = Set(library.folders.filter { paths.contains($0.path) }.map(\.id))
-                let matched = library.photos.filter { folderIDs.contains($0.folderID) }
-                library.addToBin(matched, binID: albumID)
+                _ = await library.addPhotos(urls, to: albumID)
                 library.selectedAlbumID = albumID
             }
         }
