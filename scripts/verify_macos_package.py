@@ -186,8 +186,14 @@ def main():
         "Assets.car (the accent colour) missing",
     )
     data = app / "Contents/Resources/data"
+    # The packager keeps the swappable profile sources out of the app payload;
+    # they travel in SOURCE.tar.gz, which this audit checks separately below.
+    shipped = {"profile-sources"}
     expected_paths = {
-        p.relative_to(ROOT / "data") for p in (ROOT / "data").rglob("*") if p.is_file()
+        relative
+        for p in (ROOT / "data").rglob("*")
+        if p.is_file()
+        and (relative := p.relative_to(ROOT / "data")).parts[0] not in shipped
     }
     actual_paths = {p.relative_to(data) for p in data.rglob("*") if p.is_file()}
     require(
