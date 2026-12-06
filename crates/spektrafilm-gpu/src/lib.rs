@@ -283,6 +283,70 @@ pub struct DisplayPost {
     pub skin_shaper: DisplaySkinShaper,
     pub film_compression: DisplayFilmCompression,
     pub film_expand: DisplayFilmExpand,
+    pub elastic_color: DisplayElasticColor,
+    pub hue_shaper: DisplayHueShaper,
+    pub split_tone: DisplaySplitTone,
+    /// The output space's RGB → XYZ rows, for the Oklab analysis stage.
+    pub to_xyz: [[f32; 3]; 3],
+    pub from_xyz: [[f32; 3]; 3],
+    /// `a` and `b` per unit of Oklab lightness on the grey axis.
+    pub neutral_a: f32,
+    pub neutral_b: f32,
+    /// 18% grey on the output space's own curve.
+    pub mid_encoded: f32,
+}
+
+/// Elastic Colour: the target and the three pulls.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayElasticColor {
+    pub target: [f32; 3],
+    pub hue_compress: f32,
+    pub sat_compress: f32,
+    pub luma_compress: f32,
+    pub hue_range: f32,
+    pub sat_range: f32,
+    pub luma_range: f32,
+    pub mix: f32,
+}
+
+/// Derin, in hue-anchor order: red, yellow, green, cyan, blue, magenta.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayHueShaper {
+    pub shifts: [f32; 6],
+    pub sats: [f32; 6],
+    pub densities: [f32; 6],
+    pub ranges: [f32; 6],
+    pub channel_model: bool,
+    pub deep: f32,
+    pub protect: f32,
+    pub preserve_luma: bool,
+    pub mix: f32,
+}
+
+/// Viraj: nine offsets, the zone shape and the guards.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplaySplitTone {
+    pub shadow: [f32; 3],
+    pub mid: [f32; 3],
+    pub highlight: [f32; 3],
+    pub shadow_reach: f32,
+    pub highlight_reach: f32,
+    pub shadow_knee: f32,
+    pub highlight_knee: f32,
+    pub pivot: f32,
+    pub pivot_lock: bool,
+    pub black_guard: f32,
+    pub black_pivot: f32,
+    pub specular_guard: f32,
+    pub specular_pivot: f32,
+    pub skin_guard: f32,
+    pub skin_hue: f32,
+    pub skin_width: f32,
+    pub chroma_guard: f32,
+    pub density_lock: f32,
+    pub perceptual_luma: bool,
+    pub master: f32,
+    pub blend: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -13,6 +13,9 @@
 //! The arithmetic is f32 even in the f64 build: the tables already limit
 //! accuracy to about 2e-7, far below a 16-bit output step, and the f64
 //! build's purpose, parity with the Python reference, doesn't cover Post.
+use crate::color_shaping::{
+    self, ColorContext, ElasticColorParams, HueShaperParams, SplitToneParams,
+};
 use base64::Engine as _;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -50,6 +53,15 @@ pub struct PostParams {
     /// ME deSatch cone-space density controls from SpektraFilm Studio.
     #[serde(default)]
     pub color_density: ColorDensityParams,
+    /// Elastic Colour: colours near a target are pulled toward it.
+    #[serde(default)]
+    pub elastic_color: ElasticColorParams,
+    /// Hue Shaper (Derin): six hue anchors with shift, saturation and density.
+    #[serde(default)]
+    pub hue_shaper: HueShaperParams,
+    /// Split Tone (Viraj): per-channel shadow, midtone and highlight offsets.
+    #[serde(default)]
+    pub split_tone: SplitToneParams,
     /// PNG-encoded grayscale background mask, base64 encoded for sidecar portability.
     #[serde(default)]
     pub background_mask_png_base64: String,
@@ -335,6 +347,9 @@ impl PostParams {
             && self.saturation == 0.0
             && self.skin_shaper.is_identity()
             && self.color_density.is_identity()
+            && self.elastic_color.is_identity()
+            && self.hue_shaper.is_identity()
+            && self.split_tone.is_identity()
             && (self.background_mask_png_base64.is_empty()
                 || (self.background_exposure_ev == 0.0
                     && self.background_temperature == 0.0
@@ -589,6 +604,10 @@ pub struct PostProcess {
     skin_shaper: SkinShaperParams,
     skin_subject_mask: Option<image::GrayImage>,
     color_density: ColorDensityParams,
+    elastic_color: ElasticColorParams,
+    hue_shaper: HueShaperParams,
+    split_tone: SplitToneParams,
+    color: ColorContext,
     film_compression: FilmCompressionParams,
     film_expand: FilmExpandParams,
     background_masks: Vec<BackgroundMaskData>,
@@ -757,6 +776,7 @@ impl PostProcess {
         let skin_subject_mask = decode_mask(&params.skin_subject_mask_png_base64);
         let decode = samples(&|v| space.decode(v));
         let encode = samples(&|s| space.encode(s * s));
+        let mid_encoded = lookup(&encode, 0.18_f32.sqrt());
         Self {
             saturation: params.saturation / 100.0,
             luma: luminance_weights(color_space),
@@ -767,6 +787,10 @@ impl PostProcess {
             skin_shaper: params.skin_shaper,
             skin_subject_mask,
             color_density: params.color_density,
+            elastic_color: params.elastic_color.clone(),
+            hue_shaper: params.hue_shaper.clone(),
+            split_tone: params.split_tone.clone(),
+            color: ColorContext::new(RgbColourspace::output(color_space), mid_encoded),
             film_compression: params.film_compression,
             film_expand: params.film_expand,
             background_masks,
@@ -822,6 +846,9 @@ impl PostProcess {
             || (self.film_compression.enabled && self.film_compression.impact > 0.0)
             || !self.skin_shaper.is_identity()
             || !self.color_density.is_identity()
+            || !self.elastic_color.is_identity()
+            || !self.hue_shaper.is_identity()
+            || !self.split_tone.is_identity()
         {
             let mut display = c.map(|v| lookup(&self.encode, v.max(0.0).sqrt()));
             if self.film_expand.enabled && self.film_expand.impact > 0.0 {
@@ -872,6 +899,21 @@ impl PostProcess {
             if !self.color_density.is_identity() {
                 display = apply_color_density(display, self.color_density);
             }
+            display = color_shaping::elastic(
+                display,
+                &self.elastic_color,
+                &self.color,
+                &self.decode,
+                &self.encode,
+            );
+            display = color_shaping::hue_shaper(display, &self.hue_shaper);
+            display = color_shaping::split_tone(
+                display,
+                &self.split_tone,
+                &self.color,
+                &self.decode,
+                &self.encode,
+            );
             c = display.map(|v| lookup(&self.decode, v));
         }
         if self.encoded {
@@ -965,6 +1007,59 @@ impl PostProcess {
                     0.0
                 },
             },
+            elastic_color: spektrafilm_gpu::DisplayElasticColor {
+                target: [
+                    self.elastic_color.target_r,
+                    self.elastic_color.target_g,
+                    self.elastic_color.target_b,
+                ],
+                hue_compress: self.elastic_color.hue_compress,
+                sat_compress: self.elastic_color.sat_compress,
+                luma_compress: self.elastic_color.luma_compress,
+                hue_range: self.elastic_color.hue_range,
+                sat_range: self.elastic_color.sat_range,
+                luma_range: self.elastic_color.luma_range,
+                mix: self.elastic_color.mix,
+            },
+            hue_shaper: spektrafilm_gpu::DisplayHueShaper {
+                shifts: self.hue_shaper.shifts(),
+                sats: self.hue_shaper.sats(),
+                densities: self.hue_shaper.densities(),
+                ranges: self.hue_shaper.ranges(),
+                channel_model: self.hue_shaper.channel_model,
+                deep: self.hue_shaper.deep,
+                protect: self.hue_shaper.protect,
+                preserve_luma: self.hue_shaper.preserve_luma,
+                mix: self.hue_shaper.mix,
+            },
+            split_tone: spektrafilm_gpu::DisplaySplitTone {
+                shadow: self.split_tone.shadow(),
+                mid: self.split_tone.mid(),
+                highlight: self.split_tone.highlight(),
+                shadow_reach: self.split_tone.shadow_reach,
+                highlight_reach: self.split_tone.highlight_reach,
+                shadow_knee: self.split_tone.shadow_knee,
+                highlight_knee: self.split_tone.highlight_knee,
+                pivot: self.split_tone.pivot,
+                pivot_lock: self.split_tone.pivot_lock,
+                black_guard: self.split_tone.black_guard,
+                black_pivot: self.split_tone.black_pivot,
+                specular_guard: self.split_tone.specular_guard,
+                specular_pivot: self.split_tone.specular_pivot,
+                skin_guard: self.split_tone.skin_guard,
+                skin_hue: self.split_tone.skin_hue,
+                skin_width: self.split_tone.skin_width,
+                chroma_guard: self.split_tone.chroma_guard,
+                density_lock: self.split_tone.density_lock,
+                perceptual_luma: self.split_tone.perceptual_luma,
+                master: self.split_tone.master,
+                blend: self.split_tone.blend,
+            },
+            to_xyz: self.color.to_xyz,
+            from_xyz: self.color.from_xyz,
+            neutral_a: self.color.neutral_a,
+            neutral_b: self.color.neutral_b,
+            mid_encoded: self.color.mid_encoded,
         }
     }
 

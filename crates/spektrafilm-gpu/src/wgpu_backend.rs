@@ -2767,7 +2767,7 @@ impl WgpuBackend {
                 skin_flags: [0.0; 4],
             },
         };
-        let tables: Vec<f32> = match post {
+        let mut tables: Vec<f32> = match post {
             Some(p) => [&p.decode, &p.encode, &p.tone]
                 .into_iter()
                 .flatten()
@@ -2775,6 +2775,12 @@ impl WgpuBackend {
                 .collect(),
             None => vec![0.0; 4],
         };
+        // The colour-shaping parameters ride after the three tables, where
+        // `display_post.wgsl` reads them at `POST_PARAMS`. A storage buffer
+        // keeps their layout independent of the uniform's vec4 packing.
+        if let Some(p) = post {
+            tables.extend(display_shape_params(p));
+        }
         let uniform = self.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("display_post"),
             contents: bytemuck::bytes_of(&uniform),
@@ -9711,4 +9717,80 @@ mod film_cache_tests {
             film_side_signature(&p, b"frame 1", 0)
         );
     }
+}
+
+/// The colour-shaping parameters `display_post.wgsl` reads after the three
+/// post tables. Fixed order; keep it in step with the WGSL's `POST_PARAMS`
+/// indices.
+fn display_shape_params(p: &crate::DisplayPost) -> Vec<f32> {
+    let mut v = Vec::with_capacity(88);
+    v.extend([
+        p.elastic_color.target[0],
+        p.elastic_color.target[1],
+        p.elastic_color.target[2],
+        p.elastic_color.hue_compress,
+        p.elastic_color.sat_compress,
+        p.elastic_color.luma_compress,
+        p.elastic_color.hue_range,
+        p.elastic_color.sat_range,
+        p.elastic_color.luma_range,
+        p.elastic_color.mix,
+    ]);
+    v.extend(p.hue_shaper.shifts);
+    v.extend(p.hue_shaper.sats);
+    v.extend(p.hue_shaper.densities);
+    v.extend(p.hue_shaper.ranges);
+    v.extend([
+        p.hue_shaper.channel_model as u8 as f32,
+        p.hue_shaper.deep,
+        p.hue_shaper.protect,
+        p.hue_shaper.preserve_luma as u8 as f32,
+        p.hue_shaper.mix,
+    ]);
+    v.extend(p.split_tone.shadow);
+    v.extend(p.split_tone.mid);
+    v.extend(p.split_tone.highlight);
+    v.extend([
+        p.split_tone.shadow_reach,
+        p.split_tone.highlight_reach,
+        p.split_tone.shadow_knee,
+        p.split_tone.highlight_knee,
+        p.split_tone.pivot,
+        p.split_tone.pivot_lock as u8 as f32,
+        p.split_tone.master,
+        p.split_tone.black_guard,
+        p.split_tone.black_pivot,
+        p.split_tone.specular_guard,
+        p.split_tone.specular_pivot,
+        p.split_tone.skin_guard,
+        p.split_tone.skin_hue,
+        p.split_tone.skin_width,
+        p.split_tone.chroma_guard,
+        p.split_tone.density_lock,
+        p.split_tone.blend,
+        p.split_tone.perceptual_luma as u8 as f32,
+        p.mid_encoded,
+        p.neutral_a,
+        p.neutral_b,
+    ]);
+    for row in p.to_xyz {
+        v.extend(row);
+    }
+    for row in p.from_xyz {
+        v.extend(row);
+    }
+    let elastic = p.elastic_color.hue_compress > 0.0
+        || p.elastic_color.sat_compress > 0.0
+        || p.elastic_color.luma_compress > 0.0;
+    let hue = p.hue_shaper.mix > 0.0
+        && (p.hue_shaper.shifts.iter().any(|v| *v != 0.0)
+            || p.hue_shaper.sats.iter().any(|v| *v != 0.0)
+            || p.hue_shaper.densities.iter().any(|v| *v != 0.0));
+    let split = p.split_tone.master > 0.0
+        && p.split_tone.blend > 0.0
+        && (p.split_tone.shadow.iter().any(|v| *v != 0.0)
+            || p.split_tone.mid.iter().any(|v| *v != 0.0)
+            || p.split_tone.highlight.iter().any(|v| *v != 0.0));
+    v.push((elastic || hue || split) as u8 as f32);
+    v
 }

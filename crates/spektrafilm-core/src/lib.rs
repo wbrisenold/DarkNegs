@@ -3,6 +3,7 @@ pub mod bases;
 pub mod catalog;
 pub mod color_filters;
 pub mod color_reference;
+pub mod color_shaping;
 pub mod convert;
 pub mod couplers_presets;
 pub mod data;

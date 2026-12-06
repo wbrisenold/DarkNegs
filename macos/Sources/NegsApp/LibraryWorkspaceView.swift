@@ -712,13 +712,13 @@ struct LibraryWorkspaceView: View {
     private var scopedPhotos: [LibraryPhoto] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
+            // One name map per search, not a library scan per photo.
+            let folderNames = Dictionary(uniqueKeysWithValues: library.folders.map { ($0.id, $0.name) })
+            let albumNames = Dictionary(uniqueKeysWithValues: library.albums.map { ($0.id, $0.name) })
             return library.photos.filter { photo in
                 photo.file.name.localizedCaseInsensitiveContains(query)
-                    || (library.folders.first { $0.id == photo.folderID }?.name
-                        .localizedCaseInsensitiveContains(query) ?? false)
-                    || library.albums.contains {
-                        photo.albumIDs.contains($0.id) && $0.name.localizedCaseInsensitiveContains(query)
-                    }
+                    || (folderNames[photo.folderID]?.localizedCaseInsensitiveContains(query) ?? false)
+                    || photo.albumIDs.contains { albumNames[$0]?.localizedCaseInsensitiveContains(query) ?? false }
             }
         }
         if let albumID = library.selectedAlbumID {
@@ -732,12 +732,11 @@ struct LibraryWorkspaceView: View {
     }
 
     private func count(in folder: LibraryFolder) -> Int {
-        library.photos.filter { $0.folderID == folder.id && $0.removedFromFolder != true }.count
+        library.photoCounts.folders[folder.id, default: 0]
     }
 
     private func count(in album: LibraryAlbum) -> Int {
-        let ids = library.collectionIDs(in: album.id)
-        return library.photos.filter { !$0.albumIDs.isDisjoint(with: ids) }.count
+        library.photoCounts.albums[album.id, default: 0]
     }
 
     /// Collections at depth 0, each followed by the folders inside it.

@@ -67,7 +67,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 /// block the saved order doesn't name, so an update never hides a section.
 enum InspectorBlock: String, CaseIterable, Identifiable {
     case autoCorrections, expand, light, tone, printCurves, silverRetention, matchBrightness, detail
-    case whiteBalance, color, skinShaper, scanAndColor, outputTransform
+    case whiteBalance, color, skinShaper, elasticColor, hueShaper, splitTone, scanAndColor, outputTransform
     case selection, maskAdjustments
     case camera, film, print
     case imageSize, border
@@ -78,7 +78,7 @@ enum InspectorBlock: String, CaseIterable, Identifiable {
         switch self {
         case .autoCorrections, .expand, .light, .tone, .printCurves, .silverRetention, .matchBrightness, .detail:
             .exposure
-        case .whiteBalance, .color, .skinShaper, .scanAndColor, .outputTransform:
+        case .whiteBalance, .color, .skinShaper, .elasticColor, .hueShaper, .splitTone, .scanAndColor, .outputTransform:
             .color
         case .selection, .maskAdjustments:
             .mask
@@ -102,6 +102,9 @@ enum InspectorBlock: String, CaseIterable, Identifiable {
         case .whiteBalance: "White Balance"
         case .color: "Colour"
         case .skinShaper: "Skin Shaper"
+        case .elasticColor: "Elastic Colour"
+        case .hueShaper: "Hue Shaper"
+        case .splitTone: "Split Tone"
         case .scanAndColor: "Scan & Colour"
         case .outputTransform: "Output Transform"
         case .selection: "Selection"
@@ -1236,6 +1239,8 @@ struct AdjustmentInspector: View {
     @AppStorage("negs.whiteBalance.fineTuneExpanded") private var fineTuneWhiteBalance = false
     @AppStorage("negs.whiteBalance.cameraMetadataExpanded") private var cameraMetadataExpanded = false
     @AppStorage("negs.whiteBalance.adaptationExpanded") private var adaptationExpanded = false
+    /// Hue Shaper: the anchored hue family whose four controls are shown.
+    @AppStorage("negs.hueShaper.family") private var hueFamily = "red"
     /// View › Show All Controls: every control, as the Lab's Advanced
     /// controls switch did. Off, each module shows the few most photographs
     /// need, plus any setting that is off its default.
@@ -1325,6 +1330,9 @@ struct AdjustmentInspector: View {
         case .whiteBalance: wb
         case .color: colorSection
         case .skinShaper: skinShaperSection
+        case .elasticColor: elasticColorSection
+        case .hueShaper: hueShaperSection
+        case .splitTone: splitToneSection
         case .scanAndColor: scanAndColorSection
         case .outputTransform: outputTransform
         case .selection: selectionSection
@@ -1594,6 +1602,224 @@ struct AdjustmentInspector: View {
                         changed: model.isModified("post.skin_shaper.phighlighter"),
                         help: "Shows the selected hue and luminance range against a dim neutral image.")
             }
+    }
+
+    // MARK: Colour shaping
+
+    /// The target colour as the output space delivers it. The well edits three
+    /// encoded channels, the same values the engine compares a pixel against.
+    private var elasticTarget: Binding<CGColor> {
+        Binding(
+            get: {
+                CGColor(
+                    srgbRed: model.value("post.elastic_color.target_r").double,
+                    green: model.value("post.elastic_color.target_g").double,
+                    blue: model.value("post.elastic_color.target_b").double,
+                    alpha: 1
+                )
+            },
+            set: { color in
+                let space = CGColorSpace(name: CGColorSpace.sRGB)!,
+                    srgb = color.converted(to: space, intent: .defaultIntent, options: nil) ?? color,
+                    c = srgb.components ?? [0, 0, 0, 1]
+                _ = model.set("post.elastic_color.target_r", .number(Double(c[0])))
+                _ = model.set("post.elastic_color.target_g", .number(Double(c[1])))
+                _ = model.set("post.elastic_color.target_b", .number(Double(c[2])))
+            }
+        )
+    }
+
+    @ViewBuilder private func shapingSlider(
+        _ title: String,
+        _ path: String,
+        _ range: ClosedRange<Double>,
+        defaultValue: Double,
+        step: Double = 0.001,
+        unit: String = "",
+        help: String
+    ) -> some View {
+        LabeledSlider(
+            title: title,
+            value: model.number(path, range: range, step: step),
+            range: range,
+            step: step,
+            unit: unit,
+            defaultValue: defaultValue,
+            modified: model.isModified(path),
+            reset: { model.resetValue(path) },
+            editing: { $0 ? model.beginInteraction() : model.endInteraction(action: "Change Colour Shaping") },
+            help: help
+        )
+    }
+
+    @ViewBuilder private func shapingHeading(_ title: String) -> some View {
+        Text(title).font(Theme.ui(10, weight: .semibold)).foregroundStyle(Theme.label)
+            .padding(.horizontal, Theme.Size.gutter)
+            .padding(.top, 3)
+    }
+
+    @ViewBuilder private var elasticColorSection: some View {
+        let fields = ["target_r", "target_g", "target_b", "hue_compress", "sat_compress",
+                      "luma_compress", "hue_range", "sat_range", "luma_range", "mix"]
+        InkSection(title: "Elastic Colour",
+                   edited: fields.contains { model.isModified("post.elastic_color.\($0)") })
+        {
+            HintText("Pulls colours near a target toward it in hue, saturation and lightness. The pull fades with distance, so there is no key and no edge, and greys never move.")
+            ColourWellRow(title: "Target", color: elasticTarget,
+                          help: "The colour the pull aims at, as the chosen output space delivers it.")
+            shapingSlider("Hue compress", "post.elastic_color.hue_compress", 0 ... 0.99,
+                          defaultValue: 0.5, help: "How strongly hue is pulled toward the target hue.")
+            shapingSlider("Saturation compress", "post.elastic_color.sat_compress", 0 ... 0.99,
+                          defaultValue: 0.3, help: "How strongly saturation is pulled toward the target's.")
+            shapingSlider("Lightness compress", "post.elastic_color.luma_compress", 0 ... 0.99,
+                          defaultValue: 0, help: "How strongly lightness is pulled toward the target's. Zero leaves lightness alone.")
+            shapingSlider("Hue zone", "post.elastic_color.hue_range", 3 ... 120,
+                          defaultValue: 25, step: 0.5, unit: "°",
+                          help: "Width of the zone around the target hue. Wider pulls more hues, more gently.")
+            shapingSlider("Saturation zone", "post.elastic_color.sat_range", 0.1 ... 3,
+                          defaultValue: 0.7, step: 0.01,
+                          help: "Width of the zone around the target saturation, in natural-log chroma units.")
+            shapingSlider("Lightness zone", "post.elastic_color.luma_range", 0.02 ... 1,
+                          defaultValue: 0.25, step: 0.01,
+                          help: "How far in lightness the pull reaches. It shapes the lightness pull only.")
+            shapingSlider("Mix", "post.elastic_color.mix", 0 ... 1,
+                          defaultValue: 1, step: 0.01,
+                          help: "Scales every pull. Zero leaves the photograph unchanged.")
+            HintText("Elastic Color Compressor · Max Lainz · GPL-3.0")
+        }
+    }
+
+    @ViewBuilder private var hueShaperSection: some View {
+        let family = hueFamily
+        let name = ["red": "Red", "yellow": "Yellow", "green": "Green",
+                    "cyan": "Cyan", "blue": "Blue", "magenta": "Magenta"][family] ?? "Red"
+        let fields = ["shift", "sat", "density", "range"].map { "post.hue_shaper.\($0)_\(family)" }
+        InkSection(title: "Hue Shaper",
+                   edited: (fields + ["post.hue_shaper.deep", "post.hue_shaper.protect",
+                                      "post.hue_shaper.preserve_luma", "post.hue_shaper.mix",
+                                      "post.hue_shaper.channel_model"])
+                        .contains { model.isModified($0) })
+        {
+            HintText("Shapes one hue family without touching its neighbours. The windows tile the hue circle, so a wide range cannot double-treat a colour.")
+            ChoiceRow(
+                title: "Hue",
+                items: [.option("Red", tag: "red"), .option("Yellow", tag: "yellow"),
+                        .option("Green", tag: "green"), .option("Cyan", tag: "cyan"),
+                        .option("Blue", tag: "blue"), .option("Magenta", tag: "magenta")],
+                selection: family,
+                help: "The hue anchor being shaped.",
+                choose: { hueFamily = $0 }
+            )
+            shapingSlider("\(name) shift", "post.hue_shaper.shift_\(family)", -60 ... 60,
+                          defaultValue: 0, step: 0.1, unit: "°",
+                          help: "Moves the hue toward its neighbours. Sixty degrees lands it on the adjacent anchor.")
+            shapingSlider("\(name) saturation", "post.hue_shaper.sat_\(family)", -1 ... 1,
+                          defaultValue: 0,
+                          help: "Raises or lowers colour in this hue. Negative takes it toward neutral.")
+            shapingSlider("\(name) density", "post.hue_shaper.density_\(family)", -1 ... 1,
+                          defaultValue: 0,
+                          help: "Adds or removes dye: the colour darkens and enriches in one move. Neutrals have no density to change.")
+            shapingSlider("\(name) range", "post.hue_shaper.range_\(family)", 20 ... 100,
+                          defaultValue: 60, step: 0.5, unit: "°",
+                          help: "How far the adjustment reaches into the hues either side. Sixty tiles the circle exactly.")
+            InkRule()
+            ChoiceRow(
+                title: "Hue model",
+                items: [.option("Vector", tag: "vector"), .option("Channel", tag: "channel")],
+                selection: model.value("post.hue_shaper.channel_model").bool ? "channel" : "vector",
+                help: "Vector rotates about the neutral axis and keeps greys exactly fixed. Channel rewrites the hue in the hexagonal model, for more edge between colours.",
+                choose: { _ = model.set("post.hue_shaper.channel_model", .bool($0 == "channel")) }
+            )
+            shapingSlider("Deep", "post.hue_shaper.deep", 0 ... 1, defaultValue: 0, step: 0.01,
+                          help: "Keeps saturation and density out of the highlights, so cheeks and speculars stay put.")
+            shapingSlider("Neutral protect", "post.hue_shaper.protect", 0 ... 0.2, defaultValue: 0.02,
+                          help: "Chroma below this counts as neutral and is shielded from density, so greys and noise do not pump.")
+            TickRow(title: "Preserve lightness",
+                    isOn: model.toggle("post.hue_shaper.preserve_luma"),
+                    changed: model.isModified("post.hue_shaper.preserve_luma"),
+                    help: "Puts the Rec.709 lightness back after hue shifts and saturation. Density is exempt: darkening is its job.")
+            shapingSlider("Mix", "post.hue_shaper.mix", 0 ... 1, defaultValue: 1, step: 0.01,
+                          help: "Blends the shaped colour against the input. Zero is a bit-exact bypass.")
+            HintText("Derin · Mustafa Ekinci · MIT")
+        }
+    }
+
+    @ViewBuilder private var splitToneSection: some View {
+        let fields = ["shadow_r", "shadow_g", "shadow_b", "shadow_reach", "shadow_knee",
+                      "mid_r", "mid_g", "mid_b",
+                      "highlight_r", "highlight_g", "highlight_b", "highlight_reach", "highlight_knee",
+                      "pivot", "pivot_lock", "black_guard", "black_pivot", "specular_guard",
+                      "specular_pivot", "chroma_guard", "skin_guard", "skin_hue", "skin_width",
+                      "density_lock", "perceptual_luma", "master", "blend"]
+        InkSection(title: "Split Tone",
+                   edited: fields.contains { model.isModified("post.split_tone.\($0)") })
+        {
+            HintText("Shapes the three colour channels apart, so shadows and highlights cross instead of taking a flat cast. Neutral colours stay neutral.")
+            shapingHeading("Shadows")
+            shapingSlider("Shadow Red", "post.split_tone.shadow_r", -1 ... 1, defaultValue: 0,
+                          help: "The red curve in the shadows. Equal values across the three channels are a density move.")
+            shapingSlider("Shadow Green", "post.split_tone.shadow_g", -1 ... 1, defaultValue: 0,
+                          help: "The green curve in the shadows.")
+            shapingSlider("Shadow Blue", "post.split_tone.shadow_b", -1 ... 1, defaultValue: 0,
+                          help: "The blue curve in the shadows.")
+            shapingSlider("Shadow reach", "post.split_tone.shadow_reach", 0 ... 1, defaultValue: 0.55,
+                          help: "How far the shadow zone reaches up toward the pivot.")
+            shapingSlider("Shadow knee", "post.split_tone.shadow_knee", -1 ... 1, defaultValue: 0,
+                          help: "How sharply the shadow zone ends. Positive is sharper, negative softer.")
+            shapingHeading("Midtones")
+            shapingSlider("Midtone Red", "post.split_tone.mid_r", -1 ... 1, defaultValue: 0,
+                          help: "The red curve around middle grey.")
+            shapingSlider("Midtone Green", "post.split_tone.mid_g", -1 ... 1, defaultValue: 0,
+                          help: "The green curve around middle grey.")
+            shapingSlider("Midtone Blue", "post.split_tone.mid_b", -1 ... 1, defaultValue: 0,
+                          help: "The blue curve around middle grey.")
+            shapingHeading("Highlights")
+            shapingSlider("Highlight Red", "post.split_tone.highlight_r", -1 ... 1, defaultValue: 0,
+                          help: "The red curve in the highlights.")
+            shapingSlider("Highlight Green", "post.split_tone.highlight_g", -1 ... 1, defaultValue: 0,
+                          help: "The green curve in the highlights.")
+            shapingSlider("Highlight Blue", "post.split_tone.highlight_b", -1 ... 1, defaultValue: 0,
+                          help: "The blue curve in the highlights.")
+            shapingSlider("Highlight reach", "post.split_tone.highlight_reach", 0 ... 1, defaultValue: 0.55,
+                          help: "How far the highlight zone reaches down toward the pivot.")
+            shapingSlider("Highlight knee", "post.split_tone.highlight_knee", -1 ... 1, defaultValue: 0,
+                          help: "How sharply the highlight zone ends. Positive is sharper, negative softer.")
+            InkRule()
+            shapingSlider("Neutral pivot", "post.split_tone.pivot", 0.15 ... 0.85, defaultValue: 0.5,
+                          help: "Where middle grey sits on the tone axis. Eighteen percent grey is 0.5 in every output space.")
+            TickRow(title: "Pivot lock",
+                    isOn: model.toggle("post.split_tone.pivot_lock"),
+                    changed: model.isModified("post.split_tone.pivot_lock"),
+                    help: "Pins both outer zones to zero at the pivot, so the three channel curves cross at middle grey and neutrals stay neutral.")
+            shapingHeading("Guards")
+            shapingSlider("Black guard", "post.split_tone.black_guard", 0 ... 1, defaultValue: 0.55,
+                          help: "Keeps the deepest shadows from becoming coloured haze.")
+            shapingSlider("Black pivot", "post.split_tone.black_pivot", 0 ... 0.35, defaultValue: 0.06,
+                          help: "Where the black guard lets go.")
+            shapingSlider("Specular guard", "post.split_tone.specular_guard", 0 ... 1, defaultValue: 0.25,
+                          help: "Rolls the toning off as pixels approach white, so speculars stay neutral.")
+            shapingSlider("Specular pivot", "post.split_tone.specular_pivot", 0.6 ... 1, defaultValue: 0.9,
+                          help: "Where the specular roll-off begins.")
+            shapingSlider("Chroma guard", "post.split_tone.chroma_guard", 0 ... 1, defaultValue: 0,
+                          help: "Already-saturated colour resists tinting, so primaries do not muddy.")
+            shapingSlider("Skin guard", "post.split_tone.skin_guard", 0 ... 1, defaultValue: 0,
+                          help: "Protects skin from the toning, so cool shadows cannot turn faces green.")
+            shapingSlider("Skin hue", "post.split_tone.skin_hue", 20 ... 90, defaultValue: 51, step: 0.1,
+                          unit: "°", help: "The skin hue the guard protects, in Oklab degrees.")
+            shapingSlider("Skin width", "post.split_tone.skin_width", 5 ... 60, defaultValue: 24, step: 0.1,
+                          unit: "°", help: "How wide the skin guard's hue window is.")
+            shapingSlider("Density lock", "post.split_tone.density_lock", 0 ... 1, defaultValue: 0,
+                          help: "Puts perceived lightness back after the split, so toning does not smuggle in a density change.")
+            TickRow(title: "Perceptual luma driver",
+                    isOn: model.toggle("post.split_tone.perceptual_luma"),
+                    changed: model.isModified("post.split_tone.perceptual_luma"),
+                    help: "Places all three channels by one shared lightness instead of each channel's own value: a clean tint rather than a cross-process.")
+            shapingSlider("Master", "post.split_tone.master", 0 ... 2, defaultValue: 1,
+                          help: "Scales all nine offsets.")
+            shapingSlider("Blend", "post.split_tone.blend", 0 ... 1, defaultValue: 1,
+                          help: "Blends the toned result against the input.")
+            HintText("Viraj · Mustafa Ekinci · MIT")
+        }
     }
 
     @ViewBuilder private var scanAndColorSection: some View {

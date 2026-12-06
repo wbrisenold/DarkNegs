@@ -2,6 +2,25 @@ import AppKit
 import ImageIO
 import Vision
 
+/// Why a frame could not be scored. The reason reaches the user; a fabricated
+/// one hides the real failure.
+enum CullFailure: Error, Sendable {
+    case unreadable
+    case vision(String)
+    case engine(String)
+
+    var reason: String {
+        switch self {
+        case .unreadable:
+            return "Could not decode this image for culling; review it manually."
+        case let .vision(detail):
+            return "Vision could not analyze this image: \(detail)"
+        case let .engine(detail):
+            return "The image engine could not score this image: \(detail)"
+        }
+    }
+}
+
 /// A private, on-device culling pass. Vision supplies face/eye and aesthetic
 /// inference; sharpness and subject placement remain explicitly labeled
 /// image-analysis heuristics rather than opaque model claims. The blended score
@@ -16,12 +35,67 @@ enum CullAnalyzer {
         let medianLuma: Int
     }
 
+    /// Everything the analysis thumbnail yields before Facet scores it.
+    private struct Prepared: @unchecked Sendable {
+        let source: CGImageSource
+        let image: CGImage
+        let faces: [VNFaceObservation]
+        let eyesOpen: Bool?
+        let frameSharpness: Int
+        let faceSharpness: Int?
+        let faceQuality: Int?
+        let exposure: ExposureMetrics
+        let composition: Int?
+        let fingerprint: Data?
+        let aesthetic: (score: Int, utility: Bool)?
+    }
+
+    /// Vision blocks its caller, and enough blocked threads deadlock Swift's
+    /// cooperative pool. Count on a plain concurrent queue, two frames at once.
+    private static let queue = DispatchQueue(label: "dev.negs.cull", qos: .utility, attributes: .concurrent)
+    private static let gate = DispatchSemaphore(value: 2)
+
     /// `library` is the catalog this frame belongs to, so the helper can score
     /// it against that library's own aesthetic distribution rather than the
     /// reference one.
-    static func analyze(_ url: URL, engine: EngineClient?, library: String) async -> CullAnalysis? {
+    static func analyze(_ url: URL, engine: EngineClient?, library: String) async -> Result<CullAnalysis, CullFailure> {
+        let measured: Result<Prepared, CullFailure> = await withCheckedContinuation { continuation in
+            queue.async {
+                gate.wait()
+                defer { gate.signal() }
+                continuation.resume(returning: measure(url))
+            }
+        }
+        let prepared: Prepared
+        switch measured {
+        case let .success(value): prepared = value
+        case let .failure(failure): return .failure(failure)
+        }
+        do {
+            let facet = try await facetScore(prepared.image, source: prepared.source, engine: engine,
+                                             library: library,
+                                             faces: prepared.faces, eyesOpen: prepared.eyesOpen,
+                                             faceSharpness: prepared.faceSharpness,
+                                             faceQuality: prepared.faceQuality,
+                                             composition: prepared.composition,
+                                             aesthetic: prepared.aesthetic?.score)
+            // The archive leaves the catalog here, once: one cache file per
+            // photo, referenced by key.
+            let fingerprintKey = prepared.fingerprint.flatMap {
+                CullFingerprintStore.shared.store($0, for: url)
+            }
+            return .success(analysis(prepared, facet: facet, fingerprintKey: fingerprintKey))
+        } catch let failure as CullFailure {
+            return .failure(failure)
+        } catch {
+            return .failure(.engine(error.localizedDescription))
+        }
+    }
+
+    /// Decode and measure on the cull queue. No engine calls here.
+    private static func measure(_ url: URL) -> Result<Prepared, CullFailure> {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
+            return .failure(.unreadable)
         }
         let raw = EditorModel.rawExtensions.contains(url.pathExtension.lowercased())
         var options: [CFString: Any] = [
@@ -32,15 +106,21 @@ enum CullAnalyzer {
         if !raw {
             options[kCGImageSourceCreateThumbnailFromImageAlways] = true
         }
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return .failure(.unreadable)
+        }
 
         let faceRequest = VNDetectFaceLandmarksRequest()
         let saliencyRequest = VNGenerateAttentionBasedSaliencyImageRequest()
+        let fingerprintRequest = VNGenerateImageFeaturePrintRequest()
+        fingerprintRequest.revision = VNGenerateImageFeaturePrintRequestRevision2
+        fingerprintRequest.imageCropAndScaleOption = .scaleFit
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do {
-            try handler.perform([faceRequest, saliencyRequest])
+            // One perform for all three whole-frame requests.
+            try handler.perform([faceRequest, saliencyRequest, fingerprintRequest])
         } catch {
-            return nil
+            return .failure(.vision(error.localizedDescription))
         }
 
         let faces = faceRequest.results ?? []
@@ -59,25 +139,28 @@ enum CullAnalyzer {
             } catch { return nil }
         }()
         let composition = compositionScore(saliencyRequest.results?.first)
-        let sceneFingerprint = sceneFingerprint(image)
+        let fingerprint = fingerprintRequest.results?.first.flatMap { observation in
+            try? NSKeyedArchiver.archivedData(withRootObject: observation, requiringSecureCoding: true)
+        }
         let aesthetic = aestheticScore(image)
-        let utility = aesthetic?.utility ?? false
-        let exposure = sharpness.exposure
 
-        // Facet's scorer owns the score (`negs-cull`, through the helper). The
-        // face, eye and EXIF measurements travel with the frame; inputs only
-        // Facet's own models could supply (CLIP aesthetic, IQA, placement) stay
-        // absent rather than being replaced by a different model's value.
-        guard let facet = await facetScore(image, source: source, engine: engine,
-                                           library: library,
-                                           faces: faces, eyesOpen: eyesOpen,
-                                           faceSharpness: sharpness.face,
-                                           faceQuality: faceCaptureQuality,
-                                           composition: composition,
-                                           aesthetic: aesthetic?.score)
-        else { return nil }
-        let score = Int((facet.score * 10).rounded())
+        return .success(Prepared(source: source, image: image, faces: faces, eyesOpen: eyesOpen,
+                                 frameSharpness: sharpness.frame, faceSharpness: sharpness.face,
+                                 faceQuality: faceCaptureQuality, exposure: sharpness.exposure,
+                                 composition: composition, fingerprint: fingerprint,
+                                 aesthetic: aesthetic))
+    }
 
+    /// Facet's score is in; explain it in the same terms the UI shows.
+    private static func analysis(_ prepared: Prepared, facet: FacetScore,
+                                 fingerprintKey: String?) -> CullAnalysis {
+        let aesthetic = prepared.aesthetic
+        let exposure = prepared.exposure
+        let sharpness = (frame: prepared.frameSharpness, face: prepared.faceSharpness)
+        let faceCaptureQuality = prepared.faceQuality
+        let faces = prepared.faces
+        let eyesOpen = prepared.eyesOpen
+        let composition = prepared.composition
         var reasons: [String] = []
         if let aesthetic {
             if aesthetic.score >= 72 {
@@ -143,15 +226,16 @@ enum CullAnalyzer {
             reasons.append("Could not confidently determine eye state")
         }
 
-        return CullAnalysis(score: score, facetCategory: facet.category,
+        return CullAnalysis(score: Int((facet.score * 10).rounded()), facetCategory: facet.category,
                             sharpness: sharpness.frame, faceSharpness: sharpness.face,
                             faceCaptureQuality: faceCaptureQuality, faceExposure: exposure.faceScore,
                             exposure: exposure.score, clippedHighlightsPercent: exposure.clippedHighlightsPercent,
                             crushedShadowsPercent: exposure.crushedShadowsPercent,
-                            sceneFingerprint: sceneFingerprint, captureDate: captureDate(source),
+                            sceneFingerprint: nil, fingerprintKey: fingerprintKey,
+                            captureDate: captureDate(prepared.source),
                             aesthetics: aesthetic?.score,
                             composition: composition, eyesOpen: eyesOpen, faceCount: faces.count,
-                            utilityImage: utility, reasons: reasons)
+                            utilityImage: aesthetic?.utility ?? false, reasons: reasons)
     }
 
     private struct FacetScore {
@@ -159,16 +243,17 @@ enum CullAnalyzer {
         let category: String
     }
 
-    /// Facet's aggregate via the helper. `nil` fails the frame: there is no
-    /// second scorer to fall back on.
+    /// Facet's aggregate via the helper. Throws rather than failing silently:
+    /// there is no second scorer to fall back on.
     private static func facetScore(_ image: CGImage, source: CGImageSource,
                                    engine: EngineClient?, library: String,
                                    faces: [VNFaceObservation],
                                    eyesOpen: Bool?, faceSharpness: Int?,
                                    faceQuality: Int?, composition: Int?,
-                                   aesthetic: Int?) async -> FacetScore?
+                                   aesthetic: Int?) async throws -> FacetScore
     {
-        guard let engine, let rgb = rgbBytes(image) else { return nil }
+        guard let engine else { throw CullFailure.engine("The image engine is not running.") }
+        guard let rgb = rgbBytes(image) else { throw CullFailure.unreadable }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.doubleValue
@@ -180,7 +265,7 @@ enum CullAnalyzer {
             : 0
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("negs-cull-\(UUID().uuidString).rgb")
-        do { try rgb.write(to: url) } catch { return nil }
+        do { try rgb.write(to: url) } catch { throw CullFailure.unreadable }
         defer { try? FileManager.default.removeItem(at: url) }
 
         // The helper nests every measurement under `inputs`; sent flat, they are
@@ -213,7 +298,12 @@ enum CullAnalyzer {
             "inputs": .object(inputs),
         ]
 
-        guard let (_, reply) = try? await engine.request(command) else { return nil }
+        let reply: JSONValue
+        do {
+            (_, reply) = try await engine.request(command)
+        } catch {
+            throw CullFailure.engine(error.localizedDescription)
+        }
         return FacetScore(score: reply["score"].double, category: reply["category"].string)
     }
 
@@ -263,19 +353,6 @@ enum CullAnalyzer {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
         return formatter.date(from: value)
-    }
-
-    /// A compact secure archive of Vision's semantic image feature print.
-    /// The 1024px analysis thumbnail keeps this entirely on-device.
-    private static func sceneFingerprint(_ image: CGImage) -> Data? {
-        let request = VNGenerateImageFeaturePrintRequest()
-        request.revision = VNGenerateImageFeaturePrintRequestRevision2
-        request.imageCropAndScaleOption = .scaleFit
-        do {
-            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-            guard let observation = request.results?.first else { return nil }
-            return try NSKeyedArchiver.archivedData(withRootObject: observation, requiringSecureCoding: true)
-        } catch { return nil }
     }
 
     private static func aestheticScore(_ image: CGImage) -> (score: Int, utility: Bool)? {

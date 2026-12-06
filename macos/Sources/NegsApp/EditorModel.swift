@@ -5684,6 +5684,21 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         if ImageSize.mode(of: snapshot.params) == .longestSide, let crop = Self.cropJSON(snapshot.crop) {
             command["crop"] = crop
         }
+        // Scopes ride this render: the helper counts the display buffer it
+        // already holds, same crop and turn, so no surface copy and no second
+        // request. Hidden inspector means nothing to show, nothing to count.
+        let scopesPacket: URL? = inspectorVisible && !imageOnly && requestedScopeMode != .picker
+            ? engine.directory.appendingPathComponent("scopes.packet") : nil
+        if let scopesPacket {
+            var scopes: [String: JSONValue] = [
+                "output": .string(scopesPacket.path),
+                "rotate_cw": .number(Double(imageRotation)),
+            ]
+            if let crop = Self.cropJSON(snapshot.crop) {
+                scopes["crop"] = crop
+            }
+            command["scopes"] = .object(scopes)
+        }
         let reuseKey = Self.reuseKey(command)
         // While a slider moves, render only as many pixels as the canvas
         // shows; the frame on release is the export-size one. A discrete
@@ -5808,7 +5823,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 if isCurrent(frame) {
                     trialImage = nil
                 }
-                updateScopes()
+                updateScopes(packet: scopesPacket)
                 let film = FilmHistogram(result["film_histogram"])
                 if film != filmHistogram {
                     filmHistogram = film
@@ -5916,7 +5931,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     ///
     /// `persisting` is a restored surface whose preview buffer is gone: it is
     /// copied out first, BGRA, so the engine counts the frame on screen.
-    private func updateScopes(persisting surface: IOSurface? = nil) {
+    private func updateScopes(persisting surface: IOSurface? = nil, packet: URL? = nil) {
         histogramRequest += 1
         histogramTask?.cancel()
         guard let image else {
@@ -5936,24 +5951,38 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             histogramTask = nil; scopesUpdating = false
             return
         }
+        // Inspector hidden: nothing shows scopes, so nothing counts them. A
+        // later frame, or reopening the inspector, counts again.
+        guard inspectorVisible, !imageOnly else {
+            histogramTask = nil; scopesUpdating = false
+            return
+        }
         scopesUpdating = true
         let directory = engine.directory
         let packetURL = directory.appendingPathComponent("scopes.packet")
         let copiedURL = directory.appendingPathComponent("scopes-surface.rgba")
         let width = image.width, height = image.height
         histogramTask = Task.detached(priority: .utility) { [weak self] in
-            var preview = directory.appendingPathComponent("preview.rgba")
-            var bgra = false
-            if let surface, Self.writeSurface(surface, to: copiedURL) {
-                preview = copiedURL
-                bgra = true
+            let data: Data
+            if let packet {
+                // The render just wrote this packet from its own buffer.
+                guard let counted = try? Data(contentsOf: packet), !counted.isEmpty else { return }
+                data = counted
+            } else {
+                var preview = directory.appendingPathComponent("preview.rgba")
+                var bgra = false
+                if let surface, Self.writeSurface(surface, to: copiedURL) {
+                    preview = copiedURL
+                    bgra = true
+                }
+                guard !Task.isCancelled,
+                      let counted = try? await Self.scopePacket(
+                          engine: engine, preview: preview, bgra: bgra, width: width, height: height,
+                          crop: crop, rotation: rotation, output: packetURL
+                      ) else { return }
+                data = counted
             }
-            guard !Task.isCancelled,
-                  let data = try? await Self.scopePacket(
-                      engine: engine, preview: preview, bgra: bgra, width: width, height: height,
-                      crop: crop, rotation: rotation, output: packetURL
-                  ),
-                  !Task.isCancelled, let raster = ScopeRaster.decode(data) else { return }
+            guard !Task.isCancelled, let raster = ScopeRaster.decode(data) else { return }
             await self?.showScopes(raster, request: request)
         }
         updateDiagnosticOverlay()
@@ -9047,6 +9076,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     func showPane(_ pane: InspectorPane) {
         leaveImageOnly(); inspectorPane = pane; inspectorVisible = true
+        updateScopes()
     }
 
     // MARK: Image Only and upside down

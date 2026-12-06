@@ -48,15 +48,29 @@ final class RenderedPreviewCache: @unchecked Sendable {
             var state: EditState
             var files: [String]
         }
-        func stamp(_ url: URL) throws -> String {
-            let a = try FileManager.default.attributesOfItem(atPath: url.path)
-            guard let modified = a[.modificationDate] as? Date, let created = a[.creationDate] as? Date else {
-                throw EngineError(message: "File identity unavailable")
-            }
-            return "\(url.standardizedFileURL.path)|\(a[.systemNumber] ?? "")|\(a[.systemFileNumber] ?? "")|\(a[.size] ?? "")|\(modified.timeIntervalSince1970)|\(created.timeIntervalSince1970)"
-        }
         do {
-            var files = try [stamp(source), stamp(paths.helper), stamp(paths.data)]
+            guard let identity = dataIdentity(paths) else { return nil }
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            return try digest(encoder.encode(Identity(state: state.rendered,
+                                                      files: ([try stamp(source)] + identity).sorted())))
+        } catch { return nil }
+    }
+
+    private static let stampLock = NSLock()
+    /// Helper and data tree stamped once per launch: 1,390 stat calls per
+    /// settled render bought nothing when the bundle cannot change underfoot.
+    private static var dataIdentityCache: [String: [String]] = [:]
+
+    private static func dataIdentity(_ paths: EnginePaths) -> [String]? {
+        let name = paths.helper.standardizedFileURL.path + "|" + paths.data.standardizedFileURL.path
+        stampLock.lock()
+        if let hit = dataIdentityCache[name] {
+            stampLock.unlock()
+            return hit
+        }
+        stampLock.unlock()
+        do {
+            var files = try [stamp(paths.helper), stamp(paths.data)]
             guard let items = FileManager.default.enumerator(at: paths.data, includingPropertiesForKeys: [.isRegularFileKey])
             else { return nil }
             for case let url as URL in items {
@@ -64,9 +78,20 @@ final class RenderedPreviewCache: @unchecked Sendable {
                     try files.append(stamp(url))
                 }
             }
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            return try digest(encoder.encode(Identity(state: state.rendered, files: files.sorted())))
+            let sorted = files.sorted()
+            stampLock.lock()
+            dataIdentityCache[name] = sorted
+            stampLock.unlock()
+            return sorted
         } catch { return nil }
+    }
+
+    private static func stamp(_ url: URL) throws -> String {
+        let a = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard let modified = a[.modificationDate] as? Date, let created = a[.creationDate] as? Date else {
+            throw EngineError(message: "File identity unavailable")
+        }
+        return "\(url.standardizedFileURL.path)|\(a[.systemNumber] ?? "")|\(a[.systemFileNumber] ?? "")|\(a[.size] ?? "")|\(modified.timeIntervalSince1970)|\(created.timeIntervalSince1970)"
     }
 
     func invalidate() {

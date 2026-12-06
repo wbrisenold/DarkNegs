@@ -59,6 +59,17 @@ struct ThumbnailRequest {
     auto_negative: Option<AutoNegative>,
 }
 
+/// Scopes counted from the render's own display buffer: same crop and turn as
+/// the `scopes` command, without the app copying a surface or sending again.
+#[derive(Debug, Clone, Deserialize)]
+struct ScopesRequest {
+    output: PathBuf,
+    #[serde(default)]
+    crop: Option<Crop>,
+    #[serde(default)]
+    rotate_cw: i32,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 enum Command {
@@ -192,6 +203,10 @@ enum Command {
         /// sRGB renders read back compact 4 B/px RGBA8 directly from the GPU.
         #[serde(default)]
         retain_output: Option<bool>,
+        /// Count the scopes from this render's display buffer. The app asks
+        /// only while the inspector shows them.
+        #[serde(default)]
+        scopes: Option<ScopesRequest>,
     },
     /// A small render of the current source with another film/paper or a
     /// preset, for the stock and preset previews. Independent of the main render: it never replaces the
@@ -717,10 +732,13 @@ fn cull_score(
     // reply pairs it with `aesthetic_source` and `score_basis`.
     let aesthetic_used = aesthetic.unwrap_or(5.0);
 
-    let sharpness = negs_cull::technical::sharpness_data(&image);
-    let histogram = negs_cull::technical::histogram_metrics(&image);
-    let contrast = negs_cull::technical::contrast_score(&image);
-    let noise = negs_cull::technical::noise_estimate(&image);
+    // One grey plane and one grey histogram feed sharpness, exposure,
+    // contrast and noise; monochrome and harmony need the colour pixels.
+    let technical = negs_cull::technical::technical(&image);
+    let sharpness = technical.sharpness;
+    let histogram = technical.histogram;
+    let contrast = technical.contrast;
+    let noise = technical.noise;
     let monochrome = negs_cull::technical::detect_monochrome(&image);
     let harmony = negs_cull::technical::color_harmony(&image);
 
@@ -1170,7 +1188,7 @@ impl Session {
             &params.io.output_color_space,
             params.io.output_cctf_encoding,
         );
-        let (width, height) = write_display(output, encoding, &post, Some(&preview_path))?;
+        let (width, height) = write_display(output, encoding, &post, Some(&preview_path), None)?;
         // The scan can exceed white here, but finishing controls (especially
         // highlight recovery) can map those pixels below white. Preserve the
         // scan's clipping provenance beside the finished display proxy.
@@ -1446,7 +1464,13 @@ impl Session {
                 let (encoding, converted) = original_encoding(&params, &colour, working);
                 let working = converted.as_ref().unwrap_or(working);
                 let (width, height) =
-                    write_display(working, encoding, &PostParams::default(), Some(&preview_path))?;
+                    write_display(
+                        working,
+                        encoding,
+                        &PostParams::default(),
+                        Some(&preview_path),
+                        None,
+                    )?;
                 Ok(
                     json!({"width": width, "height": height, "input_colour": colour,
                           "display_color_space": DisplaySpace::of(encoding).name()}),
@@ -1954,6 +1978,7 @@ impl Session {
                 crop,
                 max_source_pixels,
                 retain_output,
+                scopes: scope_request,
             } => {
                 let started = Instant::now();
                 ensure!(
@@ -2061,7 +2086,13 @@ impl Session {
                     .filter(|last| last.key == render_key);
                 if let Some(last) = reused {
                     let (width, height) = match &preview_path {
-                        Some(path) => write_display(&last.image, last.encoding, &post, Some(path))?,
+                        Some(path) => write_display(
+                            &last.image,
+                            last.encoding,
+                            &post,
+                            Some(path),
+                            scope_request.as_ref(),
+                        )?,
                         None => (last.image.width as usize, last.image.height as usize),
                     };
                     let mut response = last.response.clone();
@@ -2210,7 +2241,13 @@ impl Session {
                     &params.io.output_color_space,
                     params.io.output_cctf_encoding,
                 );
-                let (width, height) = write_display(&output, encoding, &post, preview_path.as_deref())?;
+                let (width, height) = write_display(
+                    &output,
+                    encoding,
+                    &post,
+                    preview_path.as_deref(),
+                    scope_request.as_ref(),
+                )?;
                 if stage_timings {
                     eprintln!(
                         "native display encode: {} ms",
@@ -2331,13 +2368,26 @@ fn write_display(
     encoding: Encoding,
     post: &PostParams,
     path: Option<&Path>,
+    scopes: Option<&ScopesRequest>,
 ) -> Result<(usize, usize)> {
     let post = (!post.is_identity())
         .then(|| PostProcess::new(post, encoding.encoded, encoding.space.name));
     let (width, height, bytes) =
         display_rgba_with_post(image, DISPLAY_MAX_DIM, encoding, post.as_ref());
     if let Some(path) = path {
-        std::fs::write(path, bytes).context("Writing preview buffer")?;
+        std::fs::write(path, &bytes).context("Writing preview buffer")?;
+    }
+    if let Some(scopes) = scopes {
+        crate::scopes::write_packet(
+            &bytes,
+            width,
+            height,
+            scopes.crop.as_ref(),
+            scopes.rotate_cw,
+            false,
+            &scopes.output,
+        )
+        .context("Writing scopes packet")?;
     }
     Ok((width, height))
 }
@@ -3083,6 +3133,7 @@ mod tests {
                                     crop: None,
                                     max_source_pixels: None,
                                     retain_output: None,
+                                    scopes: None,
                                 },
                             },
                             &data,
@@ -3411,6 +3462,7 @@ mod tests {
             crop: None,
             max_source_pixels: None,
             retain_output: None,
+            scopes: None,
         };
         let response = session
             .handle(
@@ -3516,6 +3568,7 @@ mod tests {
             crop,
             max_source_pixels: None,
             retain_output: None,
+            scopes: None,
         }
     }
 
@@ -3551,6 +3604,7 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
+                scopes: None,
             }
         };
         let settled = |quick_first: bool| {
@@ -3639,6 +3693,7 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
+                scopes: None,
             }
         };
         let settled = |decode_first: bool| {
@@ -3831,6 +3886,7 @@ mod tests {
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
+                scopes: None,
             }
         };
         assert!(

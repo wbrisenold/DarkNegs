@@ -205,7 +205,11 @@ struct CullAnalysis: Codable, Hashable, Sendable {
     var exposure: Int? = nil
     var clippedHighlightsPercent: Double? = nil
     var crushedShadowsPercent: Double? = nil
+    /// Pre-schema-3 catalogs carried the archive here; migration moves it to
+    /// `CullFingerprintStore` and clears this.
     var sceneFingerprint: Data? = nil
+    /// Key into `CullFingerprintStore`; nil when Vision gave no print.
+    var fingerprintKey: String? = nil
     var captureDate: Date? = nil
     var aesthetics: Int?
     var composition: Int?
@@ -322,7 +326,7 @@ struct LibraryProject: Codable, Hashable, Identifiable, Sendable {
 }
 
 private struct PhotoLibraryDocument: Codable, Sendable {
-    var schema = 2
+    var schema = 3
     var folders: [LibraryFolder] = []
     var photos: [LibraryPhoto] = []
     var albums: [LibraryAlbum] = []
@@ -344,7 +348,7 @@ private struct PhotoLibraryDocument: Codable, Sendable {
 
     init() {}
 
-    init(schema: Int = 2, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
+    init(schema: Int = 3, folders: [LibraryFolder], photos: [LibraryPhoto], albums: [LibraryAlbum],
          smartCollections: [SmartLibraryCollection], projects: [LibraryProject] = [], selectedProjectID: UUID? = nil,
          selectedAlbumID: UUID? = nil, selectedFolderID: UUID? = nil, filter: LibraryFilter = .all,
          metadataSynced: Bool = false)
@@ -385,6 +389,13 @@ struct LibrarySidebarCounts {
     var albums: [UUID: Int] = [:]
     var projects: [UUID: Int] = [:]
     var smartCollections: [String: Int] = [:]
+}
+
+/// Sidebar counts that include photos removed from their folder: Rejected
+/// still lists them, so these differ from `LibrarySidebarCounts`.
+struct LibraryPhotoCounts {
+    var folders: [UUID: Int] = [:]
+    var albums: [UUID: Int] = [:]
 }
 
 private struct LibraryFilterCountScope: Equatable {
@@ -459,11 +470,13 @@ private struct LibraryProjectDocument: Codable, Sendable {
         didSet {
             sceneGroupsCache = nil; topPicksCache = nil; burstLeadsCache = nil
             sidebarCountsCache = nil; scopedFilterCountsCache = nil
-            scopePhotosCache = nil; photoByURLCache = nil
+            scopePhotosCache = nil; photoByURLCache = nil; photoCountsCache = nil
         }
     }
 
-    private(set) var albums: [LibraryAlbum] = []
+    private(set) var albums: [LibraryAlbum] = [] {
+        didSet { photoCountsCache = nil }
+    }
     private(set) var projects: [LibraryProject] = [] {
         didSet { sidebarCountsCache = nil; scopedFilterCountsCache = nil; scopePhotosCache = nil }
     }
@@ -545,6 +558,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
     @ObservationIgnored private var sidebarCountsCache: LibrarySidebarCounts?
     @ObservationIgnored private var scopedFilterCountsCache: (scope: LibraryFilterCountScope, counts: [LibraryFilter: Int])?
     @ObservationIgnored private var scopePhotosCache: (scope: LibraryPhotoScope, photos: [LibraryPhoto])?
+    @ObservationIgnored private var photoCountsCache: LibraryPhotoCounts?
     @ObservationIgnored private var photoByURLCache: [URL: LibraryPhoto]?
     @ObservationIgnored private let persistenceID = UUID()
     @ObservationIgnored private var persistenceRevision = 0
@@ -604,6 +618,28 @@ private struct LibraryProjectDocument: Codable, Sendable {
         return counts
     }
 
+    /// One pass per photos/albums change instead of one scan per sidebar row.
+    var photoCounts: LibraryPhotoCounts {
+        _ = photos; _ = albums
+        if let photoCountsCache {
+            return photoCountsCache
+        }
+        var counts = LibraryPhotoCounts()
+        for photo in photos {
+            counts.folders[photo.folderID, default: 0] += 1
+        }
+        if !albums.isEmpty {
+            let scopes = albums.map { ($0.id, collectionIDs(in: $0.id)) }
+            for photo in photos {
+                for (id, ids) in scopes where !photo.albumIDs.isDisjoint(with: ids) {
+                    counts.albums[id, default: 0] += 1
+                }
+            }
+        }
+        photoCountsCache = counts
+        return counts
+    }
+
     init(storeURL: URL? = nil) {
         self.storeURL = storeURL ?? AppDataLocations.supportDirectory.appendingPathComponent("photo-library.json")
         let maximum = topPickUnit == .percent ? 100 : 10000
@@ -621,6 +657,9 @@ private struct LibraryProjectDocument: Codable, Sendable {
             return cached.photos
         }
         let folderNames = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.name) })
+        // Names only matter while searching; skip the per-photo scan otherwise.
+        let albumNamesByID = query.isEmpty
+            ? [:] : Dictionary(uniqueKeysWithValues: albums.map { ($0.id, $0.name) })
         let project = projects.first { $0.id == selectedProjectID }
         let result = photos.filter { photo in
             let path = photo.file.url.standardizedFileURL.path
@@ -632,10 +671,11 @@ private struct LibraryProjectDocument: Codable, Sendable {
             let albumScope = searching ? nil : selectedAlbumID.map(collectionIDs(in:))
             let albumMatches = albumScope.map { !photo.albumIDs.isDisjoint(with: $0) } ?? true
             let folderMatches = searching ? true : (selectedFolderID.map { $0 == photo.folderID } ?? true)
-            let albumNames = albums.filter { photo.albumIDs.contains($0.id) }.map(\.name)
             let textMatches = !searching || photo.file.name.localizedCaseInsensitiveContains(query)
                 || (folderNames[photo.folderID]?.localizedCaseInsensitiveContains(query) ?? false)
-                || albumNames.contains { $0.localizedCaseInsensitiveContains(query) }
+                || photo.albumIDs.contains {
+                    albumNamesByID[$0]?.localizedCaseInsensitiveContains(query) ?? false
+                }
             return projectMatches && albumMatches && folderMatches && textMatches
         }
         let sorted: [LibraryPhoto] = switch sort {
@@ -718,7 +758,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         let dated = candidates.compactMap { photo -> (LibraryPhoto, Date)? in
             guard let date = photo.cull?.captureDate,
                   photo.cull?.failed == false,
-                  photo.cull?.sceneFingerprint != nil else { return nil }
+                  hasSceneFingerprint(photo) else { return nil }
             return (photo, date)
         }
         let groups = BurstClusterEngine.temporalGroups(
@@ -726,17 +766,14 @@ private struct LibraryProjectDocument: Codable, Sendable {
         )
         let byPath = Dictionary(uniqueKeysWithValues: dated.map { ($0.0.file.url.path, $0.0) })
         var retained = Set(candidates.filter {
-            $0.cull?.failed != false || $0.cull?.captureDate == nil || $0.cull?.sceneFingerprint == nil
+            $0.cull?.failed != false || $0.cull?.captureDate == nil || !hasSceneFingerprint($0)
         }.map(\.file.url))
 
         for group in groups {
             let paths = group.map(\.id)
             var fingerprints: [String: VNFeaturePrintObservation] = [:]
             for path in paths {
-                guard let data = byPath[path]?.cull?.sceneFingerprint,
-                      let print = try? NSKeyedUnarchiver.unarchivedObject(
-                          ofClass: VNFeaturePrintObservation.self, from: data
-                      ) else { continue }
+                guard let photo = byPath[path], let print = sceneFingerprint(of: photo) else { continue }
                 fingerprints[path] = print
             }
             let clusters = BurstClusterEngine.visualSubclusters(paths, threshold: 0.6) { first, second in
@@ -759,6 +796,21 @@ private struct LibraryProjectDocument: Codable, Sendable {
         return retained
     }
 
+    /// A stored print, or a pre-migration catalog's inline archive.
+    private func sceneFingerprint(of photo: LibraryPhoto) -> VNFeaturePrintObservation? {
+        if let key = photo.cull?.fingerprintKey,
+           let data = CullFingerprintStore.shared.data(for: key),
+           let print = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data) {
+            return print
+        }
+        guard let data = photo.cull?.sceneFingerprint else { return nil }
+        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
+    }
+
+    private func hasSceneFingerprint(_ photo: LibraryPhoto) -> Bool {
+        photo.cull?.fingerprintKey != nil || photo.cull?.sceneFingerprint != nil
+    }
+
     var detectedScenes: [[LibraryPhoto]] {
         detectedScenes(in: visiblePhotos)
     }
@@ -778,9 +830,7 @@ private struct LibraryProjectDocument: Codable, Sendable {
         var exemplars: [VNFeaturePrintObservation] = []
         var legacyScene: [LibraryPhoto] = []
         for photo in eligible {
-            guard let data = photo.cull?.sceneFingerprint,
-                  let fingerprint = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
-            else {
+            guard let fingerprint = sceneFingerprint(of: photo) else {
                 legacyScene.append(photo)
                 continue
             }
@@ -936,19 +986,31 @@ private struct LibraryProjectDocument: Codable, Sendable {
             do {
                 let data = try Data(contentsOf: url)
                 let document = try JSONDecoder().decode(PhotoLibraryDocument.self, from: data)
-                guard (1 ... 2).contains(document.schema)
+                guard (1 ... 3).contains(document.schema)
                 else { return .failure(.message("This Library catalog version isn’t supported.")) }
                 return .success(document)
             } catch {
                 return .failure(.message("Could not read the photo Library: \(error.localizedDescription)"))
             }
         }.value
-        guard case let .success(document) = result else {
+        guard case let .success(decoded) = result else {
             if case let .failure(.message(message)) = result {
                 error = message
             }
             loaded = true
             return
+        }
+        var document = decoded
+        // Schema 3 moved scene fingerprints out of the catalog. Do it once,
+        // before any save, so a rating never re-encodes the archives.
+        if document.schema < 3 {
+            for index in document.photos.indices {
+                guard var cull = document.photos[index].cull, let data = cull.sceneFingerprint else { continue }
+                cull.fingerprintKey = CullFingerprintStore.shared.store(data, for: document.photos[index].file.url)
+                cull.sceneFingerprint = nil
+                document.photos[index].cull = cull
+            }
+            document.schema = 3
         }
         folders = document.folders
         // One row per photograph: a re-scan must never duplicate a URL, which
@@ -1363,32 +1425,64 @@ private struct LibraryProjectDocument: Codable, Sendable {
         var failedCount = 0
         var completedURLs = Set<URL>()
         var failedURLs = Set<URL>()
-        for photo in candidates {
-            if Task.isCancelled {
-                break
+        var lastFailure: CullFailure?
+        let engine = engine
+        // The catalog is the library identity the helper calibrates against.
+        let library = storeURL.path
+
+        // One Observation change per frame redraws the grid 90 times. Apply
+        // four at a time; the analyzer caps its own Vision concurrency.
+        func apply(_ batch: [(URL, Result<CullAnalysis, CullFailure>)]) {
+            for (url, result) in batch {
+                let index = photoIndices[url].flatMap { index in
+                    photos.indices.contains(index) && photos[index].file.url == url ? index : nil
+                } ?? photos.firstIndex(where: { $0.file.url == url })
+                if let index {
+                    switch result {
+                    case let .success(analysis):
+                        photos[index].cull = analysis
+                    case let .failure(failure):
+                        photos[index].cull = CullAnalysis(score: 0, sharpness: 0, aesthetics: nil,
+                                                          composition: nil, eyesOpen: nil, faceCount: 0,
+                                                          utilityImage: false, failed: true,
+                                                          reasons: [failure.reason])
+                    }
+                    photoIndices[url] = index
+                }
+                switch result {
+                case .success:
+                    break
+                case let .failure(failure):
+                    failedCount += 1
+                    failedURLs.insert(url)
+                    lastFailure = failure
+                }
+                completedURLs.insert(url)
+                cullProgress += 1
             }
-            let engine = engine
-            // The catalog is the library identity the helper calibrates against.
-            let library = storeURL.path
-            let result = await Task.detached(priority: .utility) {
-                await CullAnalyzer.analyze(photo.file.url, engine: engine, library: library)
-            }.value
-            let index = photoIndices[photo.file.url].flatMap { index in
-                photos.indices.contains(index) && photos[index].file.url == photo.file.url ? index : nil
-            } ?? photos.firstIndex(where: { $0.file.url == photo.file.url })
-            if let index {
-                photos[index].cull = result ?? CullAnalysis(score: 0, sharpness: 0, aesthetics: nil,
-                                                            composition: nil, eyesOpen: nil, faceCount: 0, utilityImage: false,
-                                                            failed: true,
-                                                            reasons: ["Could not decode this image for culling; review it manually"])
-                photoIndices[photo.file.url] = index
+        }
+
+        await withTaskGroup(of: (URL, Result<CullAnalysis, CullFailure>).self) { group in
+            for photo in candidates {
+                group.addTask {
+                    (photo.file.url, await CullAnalyzer.analyze(photo.file.url, engine: engine, library: library))
+                }
             }
-            if result == nil {
-                failedCount += 1
-                failedURLs.insert(photo.file.url)
+            var batch: [(URL, Result<CullAnalysis, CullFailure>)] = []
+            for await result in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                batch.append(result)
+                if batch.count >= 4 {
+                    apply(batch)
+                    batch.removeAll(keepingCapacity: true)
+                }
             }
-            completedURLs.insert(photo.file.url)
-            cullProgress += 1
+            if !batch.isEmpty {
+                apply(batch)
+            }
         }
         persist()
         cullAnalysisSummary = CullAnalysisSummary(
@@ -1399,8 +1493,12 @@ private struct LibraryProjectDocument: Codable, Sendable {
             completedURLs: completedURLs,
             failedURLs: failedURLs
         )
-        // Failures must show; a silent nil hides the reason.
-        cullStatus = failedCount > 0 ? "\(failedCount) of \(cullProgress) frames failed to score." : nil
+        // Failures must show the real reason; a silent nil hides it.
+        if let lastFailure {
+            cullStatus = "\(failedCount) of \(cullProgress) frames failed to score: \(lastFailure.reason)"
+        } else {
+            cullStatus = nil
+        }
     }
 
     func setRating(_ rating: Int, for url: URL? = nil) {

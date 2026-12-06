@@ -107,6 +107,26 @@ struct TabEdit: Identifiable, Equatable {
         for field in ["master", "red", "yellow", "green", "cyan", "blue", "magenta"] {
             path("Color density · \(words(field))", "post.color_density.\(field)")
         }
+        for field in ["target_r", "target_g", "target_b", "hue_compress", "sat_compress",
+                      "luma_compress", "hue_range", "sat_range", "luma_range", "mix"] {
+            path("Elastic colour · \(words(field))", "post.elastic_color.\(field)")
+        }
+        for family in ["red", "yellow", "green", "cyan", "blue", "magenta"] {
+            for field in ["shift", "sat", "density", "range"] {
+                path("Hue shaper · \(words(family)) \(field)", "post.hue_shaper.\(field)_\(family)")
+            }
+        }
+        for field in ["channel_model", "deep", "protect", "preserve_luma", "mix"] {
+            path("Hue shaper · \(words(field))", "post.hue_shaper.\(field)")
+        }
+        for field in ["shadow_r", "shadow_g", "shadow_b", "shadow_reach", "shadow_knee",
+                      "mid_r", "mid_g", "mid_b",
+                      "highlight_r", "highlight_g", "highlight_b", "highlight_reach", "highlight_knee",
+                      "pivot", "pivot_lock", "black_guard", "black_pivot", "specular_guard",
+                      "specular_pivot", "chroma_guard", "skin_guard", "skin_hue", "skin_width",
+                      "density_lock", "perceptual_luma", "master", "blend"] {
+            path("Split tone · \(words(field))", "post.split_tone.\(field)")
+        }
         out += labEdits(.scan, model)
         return out
     }

@@ -168,7 +168,12 @@ pub struct Sharpness {
 /// Laplacian-variance sharpness, normalised as `min(10, variance / 50)`.
 pub fn sharpness_data(image: &Rgb8Image<'_>) -> Sharpness {
     let gray = image.gray();
-    let variance = laplacian_variance(image.width, image.height, &gray);
+    sharpness_of(image.width, image.height, &gray)
+}
+
+/// `sharpness_data` over a grey plane already converted.
+fn sharpness_of(width: usize, height: usize, gray: &[u8]) -> Sharpness {
+    let variance = laplacian_variance(width, height, gray);
     Sharpness {
         raw_variance: variance,
         normalized: (variance / 50.0).min(10.0),
@@ -223,6 +228,12 @@ fn kurtosis(values: &[f64]) -> f64 {
 pub fn histogram_metrics(image: &Rgb8Image<'_>) -> HistogramMetrics {
     let gray = image.gray();
     let bins = histogram(image.width, image.height, &gray);
+    histogram_of(image, &bins)
+}
+
+/// `histogram_metrics` from an existing grey histogram; the channel clip pass
+/// still reads `image`.
+fn histogram_of(image: &Rgb8Image<'_>, bins: &[u64; 256]) -> HistogramMetrics {
     let total: u64 = bins.iter().sum();
     let n = total.max(1) as f64;
     let probabilities: [f64; 256] = std::array::from_fn(|index| bins[index] as f64 / n);
@@ -295,10 +306,15 @@ pub struct Contrast {
 pub fn contrast_score(image: &Rgb8Image<'_>) -> Contrast {
     let gray = image.gray();
     let bins = histogram(image.width, image.height, &gray);
-    let p5 = histogram_percentile(&bins, 5.0);
-    let p95 = histogram_percentile(&bins, 95.0);
+    contrast_of(&bins)
+}
+
+/// `contrast_score` from an existing grey histogram.
+fn contrast_of(bins: &[u64; 256]) -> Contrast {
+    let p5 = histogram_percentile(bins, 5.0);
+    let p95 = histogram_percentile(bins, 95.0);
     let percentile_contrast = (p95 - p5) / 255.0;
-    let rms = histogram_std(&bins) / 255.0;
+    let rms = histogram_std(bins) / 255.0;
     Contrast {
         contrast_score: round_to((percentile_contrast * 5.0 + rms * 20.0).min(10.0), 2),
         percentile_contrast: round_to(percentile_contrast, 4),
@@ -315,14 +331,19 @@ pub struct Noise {
 /// The 3×3 Immerkaer kernel's L1 response, scaled to a sigma.
 pub fn noise_estimate(image: &Rgb8Image<'_>) -> Noise {
     let gray = image.gray();
-    let (w, h) = (image.width as isize, image.height as isize);
+    noise_of(image.width, image.height, &gray)
+}
+
+/// `noise_estimate` over a grey plane already converted.
+fn noise_of(width: usize, height: usize, gray: &[u8]) -> Noise {
+    let (w, h) = (width as isize, height as isize);
     // filter2D flips the kernel; the Immerkaer kernel is symmetric, so the
     // response is the same either way.
     let mut total = 0.0;
     for y in 0..h {
         for x in 0..w {
             let at = |dx: isize, dy: isize| {
-                gray[reflect101(y + dy, h) * image.width + reflect101(x + dx, w)] as f64
+                gray[reflect101(y + dy, h) * width + reflect101(x + dx, w)] as f64
             };
             let response = at(-1, -1) - 2.0 * at(0, -1) + at(1, -1)
                 - 2.0 * at(-1, 0)
@@ -347,6 +368,29 @@ pub fn noise_estimate(image: &Rgb8Image<'_>) -> Noise {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DynamicRange {
     pub dynamic_range_stops: f64,
+}
+
+/// Every Facet technical metric for one frame, from one grey plane and one
+/// grey histogram. Same numbers as the individual calls; less work.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Technical {
+    pub sharpness: Sharpness,
+    pub histogram: HistogramMetrics,
+    pub contrast: Contrast,
+    pub noise: Noise,
+}
+
+/// Measures `sharpness`, `histogram_metrics`, `contrast_score` and
+/// `noise_estimate` together. The channel clip pass still reads `image`.
+pub fn technical(image: &Rgb8Image<'_>) -> Technical {
+    let gray = image.gray();
+    let bins = histogram(image.width, image.height, &gray);
+    Technical {
+        sharpness: sharpness_of(image.width, image.height, &gray),
+        histogram: histogram_of(image, &bins),
+        contrast: contrast_of(&bins),
+        noise: noise_of(image.width, image.height, &gray),
+    }
 }
 
 /// `get_dynamic_range`: `log2(p98 / p2)`, with p2 floored at 1.

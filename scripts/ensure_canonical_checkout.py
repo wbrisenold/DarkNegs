@@ -7,6 +7,9 @@ from pathlib import Path
 
 EXPECTED_ROOT = Path.home() / "Downloads" / "negs-main-source-truth"
 EXPECTED_BRANCH = "main"
+# Agent worktrees are scratch copies of this same checkout; the human tree stays
+# the only build target, so they must not make the gate refuse every build.
+AGENT_WORKTREES = Path.home() / ".freebuff" / "worktrees"
 
 
 def git(root: Path, *args: str) -> str:
@@ -37,6 +40,12 @@ def main() -> int:
 
     worktrees = git(root, "worktree", "list", "--porcelain").split("\n\n")
     paths = [block.splitlines()[0][9:] for block in worktrees if block.strip()]
+    agent_worktrees = AGENT_WORKTREES.resolve()
+    paths = [
+        path
+        for path in paths
+        if not Path(path).resolve().is_relative_to(agent_worktrees)
+    ]
     if paths != [str(root)]:
         print(
             "Build refused: Negs must have exactly one Git worktree, at "
