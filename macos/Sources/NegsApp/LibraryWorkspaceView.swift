@@ -74,9 +74,19 @@ struct LibraryWorkspaceView: View {
             await model.prepareMediaLibrary()
             gridFocused = true
         }
-        .onChange(of: library.filter) { _, _ in library.pruneSelection() }
-        .onChange(of: library.reviewFilters) { _, _ in library.pruneSelection() }
+        .onChange(of: library.filter) { _, _ in
+            library.pruneSelection()
+            if !searchFocused { gridFocused = true }
+        }
+        .onChange(of: library.reviewFilters) { _, _ in
+            library.pruneSelection()
+            if !searchFocused { gridFocused = true }
+        }
         .onChange(of: library.search) { _, _ in library.pruneSelection() }
+        .onChange(of: library.isLoading) { _, loading in
+            guard !loading, !searchFocused else { return }
+            gridFocused = true
+        }
         .onChange(of: model.librarySearchFocusRequest) { _, _ in searchFocused = true }
         .alert("Move to Trash?", isPresented: $confirmingDelete) {
             Button("Move to Trash", role: .destructive) {
@@ -422,7 +432,7 @@ struct LibraryWorkspaceView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .disabled(library.rootURL == nil || model.engine == nil)
+                .disabled(library.rootURL == nil || model.cullEngine == nil)
                 .help("Run the OpenPhotoCull analysis on this Library")
             }
         }
@@ -530,10 +540,10 @@ struct LibraryWorkspaceView: View {
                                selectedURLs: library.selectedURLs, currentURL: library.currentURL,
                                settings: library.cullSettings,
                                onSelect: select, onOpen: { model.openLibraryPhoto($0) },
-                               onDelete: { requestDelete($0) },
+                               onDelete: { requestDelete([$0]) },
                                onAnalyze: { model.analyzeMediaItem($0) },
-                               onSetFlag: { library.setFlag($0) },
-                               onSetRating: { library.setRating($0) })
+                               onSetFlag: { library.setFlag($0, for: [$1]) },
+                               onSetRating: { library.setRating($0, for: [$1]) })
                         .padding(8)
                 }
                 .scrollIndicators(.hidden)
@@ -633,7 +643,7 @@ struct LibraryWorkspaceView: View {
             .fixedSize()
             Button("Analyze") { model.analyzeMediaItems(library.targetItems.map(\.url)) }
                 .buttonStyle(LibraryActionButton(kind: .secondary))
-                .disabled(library.isAnalyzing || model.engine == nil)
+                .disabled(library.isAnalyzing || model.cullEngine == nil)
             Spacer(minLength: 6)
             Button("Move to Trash…") { confirmingDelete = true }
                 .buttonStyle(LibraryActionButton(kind: .danger))
@@ -679,6 +689,11 @@ struct LibraryWorkspaceView: View {
                             if item.missing {
                                 Label("File not found", systemImage: "externaldrive.badge.exclamationmark")
                                     .font(Theme.ui(10)).foregroundStyle(Theme.warn)
+                            }
+                            if let problem = item.problem {
+                                Label(problem, systemImage: "exclamationmark.triangle")
+                                    .font(Theme.ui(9.5)).foregroundStyle(Theme.warn)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         ratingRow(item)
@@ -766,13 +781,19 @@ struct LibraryWorkspaceView: View {
                     infoRow("Pixels", "\(width) × \(height)")
                 }
                 if let camera = analysis.camera, !camera.isEmpty { infoRow("Camera", camera) }
-                var exposure: [String] = []
-                if let shutter = analysis.shutterSpeed { exposure.append("\(shutter)s") }
-                if let aperture = analysis.aperture { exposure.append("f/\(aperture.formatted(.number.precision(.fractionLength(1))))") }
-                if let iso = analysis.iso { exposure.append("ISO \(iso)") }
-                if !exposure.isEmpty { infoRow("Exposure", exposure.joined(separator: " · ")) }
+                if let exposure = exposureText(analysis) { infoRow("Exposure", exposure) }
             }
         }
+    }
+
+    private func exposureText(_ analysis: CullAnalysis) -> String? {
+        var parts: [String] = []
+        if let shutter = analysis.shutterSpeed { parts.append("\(shutter)s") }
+        if let aperture = analysis.aperture {
+            parts.append("f/\(aperture.formatted(.number.precision(.fractionLength(1))))")
+        }
+        if let iso = analysis.iso { parts.append("ISO \(iso)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func infoRow(_ title: String, _ value: String) -> some View {
@@ -886,6 +907,7 @@ struct LibraryWorkspaceView: View {
         }
         if let star = Int(press.characters), (0 ... 5).contains(star) {
             library.setRating(star)
+            if model.advanceAfterRating { step(1, extend: false) }
             return .handled
         }
         switch press.characters.lowercased() {
@@ -956,8 +978,8 @@ private struct MosaicGrid: View {
     let onOpen: (URL) -> Void
     let onDelete: (URL) -> Void
     let onAnalyze: (URL) -> Void
-    let onSetFlag: (LibraryFlag) -> Void
-    let onSetRating: (Int) -> Void
+    let onSetFlag: (LibraryFlag, URL) -> Void
+    let onSetRating: (Int, URL) -> Void
 
     private var rows: [MosaicRow] {
         let gap: CGFloat = 4
@@ -1002,8 +1024,8 @@ private struct MosaicGrid: View {
                             onOpen: { onOpen(item.url) },
                             onDelete: { onDelete(item.url) },
                             onAnalyze: { onAnalyze(item.url) },
-                            onSetFlag: onSetFlag,
-                            onSetRating: onSetRating
+                            onSetFlag: { onSetFlag($0, item.url) },
+                            onSetRating: { onSetRating($0, item.url) }
                         )
                     }
                     Spacer(minLength: 0)

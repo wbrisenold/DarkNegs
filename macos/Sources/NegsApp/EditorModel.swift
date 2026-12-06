@@ -3766,7 +3766,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// Runs the OpenPhotoCull pipeline over the whole Library or a selection.
     func analyzeMediaLibrary(force: Bool = false) {
-        guard let engine else { return }
+        guard let engine, !mediaLibrary.isAnalyzing else { return }
         let pipeline = MediaCullPipeline(library: mediaLibrary, engine: engine)
         mediaCullPipeline = pipeline
         Task {
@@ -3776,7 +3776,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func analyzeMediaItems(_ urls: [URL]) {
-        guard let engine, !urls.isEmpty else { return }
+        guard let engine, !urls.isEmpty, !mediaLibrary.isAnalyzing else { return }
         let pipeline = MediaCullPipeline(library: mediaLibrary, engine: engine)
         mediaCullPipeline = pipeline
         Task {
@@ -3790,7 +3790,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func regroupMediaLibrary() {
-        guard let engine else { return }
+        guard let engine, !mediaLibrary.isAnalyzing else { return }
         let pipeline = MediaCullPipeline(library: mediaLibrary, engine: engine)
         mediaCullPipeline = pipeline
         Task {
@@ -3846,6 +3846,30 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }) { [weak self] succeeded in
             guard succeeded else { return }
             self?.mediaLibrary.pruneSelection()
+        }
+    }
+
+    /// Photo › Move to Trash in the Library: the same Trash, undo and sidecar
+    /// path as Develop, but asking first for the Library's selection.
+    func requestDeleteMediaItems(_ urls: [URL], asking: Bool) {
+        let urls = Array(Set(urls)).filter { url in
+            mediaLibrary.items.contains { $0.url == url && !$0.missing }
+        }
+        guard canDelete, let first = urls.first else { return }
+        let folder = first.deletingLastPathComponent()
+        guard FolderPhotoLibrary.canWrite(in: folder) else {
+            error = "Nothing was deleted: the folder “\(folder.lastPathComponent)” is read-only."
+            return
+        }
+        let plan = deletePlan(urls)
+        let permanent = !plan.files.isEmpty && !trash.available(folder)
+        guard asking || permanent else { return deleteMediaItems(urls) }
+        let question = plan.question(name: library.name(of:), permanent: permanent)
+        let alert = AppAlert(title: question.message, detail: question.information,
+                             buttons: [.init(title: question.button, role: .destructive), .init(title: "Cancel", role: .cancel)])
+        Task { [weak self] in
+            guard await self?.ask(alert).button == 0 else { return }
+            self?.deleteMediaItems(urls)
         }
     }
 

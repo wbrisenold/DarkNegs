@@ -33,8 +33,9 @@ imported, moved or copied. Changing the root changes the whole Library.
 The choice is remembered with a security-scoped bookmark.
 
 The sidebar has **All Media**, **Unflagged**, **Picks**, **Rejected**,
-**Recently Added**, **Five Stars**, **Unrated** and, when files are missing,
-**Missing**. The search field matches file and folder names. The filter row adds OpenPhotoCull's
+**Recently Added** (all media, newest first), **Five Stars**, **Unrated** and,
+when files are missing, **Missing**. The search field matches file and folder
+names. The filter row adds OpenPhotoCull's
 **Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and **Duplicates**
 chips. Filters narrow what the grid shows; they never change a mark. A file that
 goes offline stays under **Missing** with the rating and flag it had, so a
@@ -133,8 +134,10 @@ shows the same photograph developed its own way.
 | Move to the Trash at once | ⌘⌫ | Photo › Move to Trash (hold ⌘) |
 | Delete every rejected photograph, after asking | | Photo › Delete Rejected Photographs… |
 
-In the grid these act on every selected photograph; in the edit view on the
-open one only, as the rating keys do. A photograph that has duplicates keeps
+In the develop grid these act on every selected photograph; in the edit view on
+the open one only, as the rating keys do. In the Library they act on its
+selection, or on the current photograph when nothing is selected, from the
+same Photo menu and keys. A photograph that has duplicates keeps
 its file while any of them stays: deleting the photograph removes its rating
 and edits from the `.negs` file, and its first duplicate takes its place and
 name. A duplicate on its own is removed from the `.negs` file, and the
@@ -308,8 +311,10 @@ main thread's busy passes were the same.
 
 ## Selecting
 
-There is always one current photograph (the one the edit view shows, outlined
-thickly) and any number of other selected ones (outlined thinly).
+In Develop's grid there is always one current photograph (the one the edit
+view shows, outlined thickly) and any number of other selected ones (outlined
+thinly). The Library uses the same click, ⌘-click, ⇧-click and ⌘A, and clears
+a selection when a filter or a new mark hides it.
 
 | Action | Shortcut |
 | --- | --- |

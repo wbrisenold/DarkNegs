@@ -63,9 +63,9 @@ enum CullFrameAnalyzer {
                 let cacheID = stableKey("\(url.path)|\(file.modified?.timeIntervalSince1970 ?? 0)")
                 let faceInfos = visionEnabled
                     ? extractFaces(image, boxes: boxes, cacheID: cacheID, directory: faceDirectory) : []
-                let embeddings = visionEnabled ? boxes.indices.map { index in
-                    CullEmbedding(url: url, faceIndex: index,
-                                  values: featurePrint(image, box: boxes[index]) ?? [])
+                let embeddings = visionEnabled ? boxes.indices.compactMap { index -> CullEmbedding? in
+                    guard let values = featurePrint(image, box: boxes[index]), !values.isEmpty else { return nil }
+                    return CullEmbedding(url: url, faceIndex: index, values: values)
                 } : []
                 guard let packed = packRGB(image),
                       let temp = write(packed.data, to: FileManager.default.temporaryDirectory)
@@ -199,6 +199,12 @@ enum CullFrameAnalyzer {
         if timestamp == nil, let modified = file.modified {
             timestamp = Int64(modified.timeIntervalSince1970)
         }
+        // The analysis compares shape as shown. EXIF stores the sensor frame,
+        // so orientations 5–8 turn it a quarter to show it upright.
+        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let turned = (5 ... 8).contains(orientation)
+        let pixelWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
+        let pixelHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
         return CullEXIF(
             aperture: number(kCGImagePropertyExifFNumber),
             focalLength: number(kCGImagePropertyExifFocalLength),
@@ -206,8 +212,8 @@ enum CullFrameAnalyzer {
             iso: iso,
             camera: [make, model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "),
             timestamp: timestamp,
-            width: (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-            height: (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+            width: turned ? pixelHeight : pixelWidth,
+            height: turned ? pixelWidth : pixelHeight
         )
     }
 

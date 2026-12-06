@@ -320,27 +320,51 @@ import SwiftUI
     }
 
     @objc private func rate(_ item: NSMenuItem) {
-        model.setRating(item.tag)
+        if model.workspace == .library {
+            model.mediaLibrary.setRating(item.tag)
+        } else {
+            model.setRating(item.tag)
+        }
     }
 
     @objc private func raiseRating() {
-        model.changeRating(by: 1)
+        if model.workspace == .library {
+            model.mediaLibrary.changeRating(by: 1)
+        } else {
+            model.changeRating(by: 1)
+        }
     }
 
     @objc private func lowerRating() {
-        model.changeRating(by: -1)
+        if model.workspace == .library {
+            model.mediaLibrary.changeRating(by: -1)
+        } else {
+            model.changeRating(by: -1)
+        }
     }
 
     @objc private func pick() {
-        model.setFlag(.pick)
+        if model.workspace == .library {
+            model.mediaLibrary.setFlag(.picked)
+        } else {
+            model.setFlag(.pick)
+        }
     }
 
     @objc private func reject() {
-        model.setFlag(.reject)
+        if model.workspace == .library {
+            model.mediaLibrary.setFlag(.rejected)
+        } else {
+            model.setFlag(.reject)
+        }
     }
 
     @objc private func unflag() {
-        model.setFlag(nil)
+        if model.workspace == .library {
+            model.mediaLibrary.setFlag(.none)
+        } else {
+            model.setFlag(nil)
+        }
     }
 
     @objc private func toggleAdvance() {
@@ -388,15 +412,27 @@ import SwiftUI
     }
 
     @objc private func moveToTrash() {
-        model.requestDelete(asking: true)
+        if model.workspace == .library {
+            model.requestDeleteMediaItems(model.mediaLibrary.targetItems.map(\.url), asking: true)
+        } else {
+            model.requestDelete(asking: true)
+        }
     }
 
     @objc private func moveToTrashNow() {
-        model.requestDelete(asking: false)
+        if model.workspace == .library {
+            model.requestDeleteMediaItems(model.mediaLibrary.targetItems.map(\.url), asking: false)
+        } else {
+            model.requestDelete(asking: false)
+        }
     }
 
     @objc private func deleteRejected() {
-        model.requestDelete(model.rejected, asking: true)
+        if model.workspace == .library {
+            model.requestDeleteMediaItems(model.mediaLibrary.rejectedItems.map(\.url), asking: true)
+        } else {
+            model.requestDelete(model.rejected, asking: true)
+        }
     }
 
     /// Copy Edits…: the groups to copy, in the alert sheet; the choice is remembered.
@@ -420,7 +456,9 @@ import SwiftUI
     /// Rating and flag keys act on the photograph in the editing window,
     /// and not while a text field there (or any other window) has the keys.
     private var rating: Bool {
-        model.workspace == .editor && !model.ratingTargets.isEmpty && Self.takesRatingKeys(NSApp.keyWindow)
+        guard Self.takesRatingKeys(NSApp.keyWindow) else { return false }
+        if model.workspace == .library { return !model.mediaLibrary.targetItems.isEmpty }
+        return model.workspace == .editor && !model.ratingTargets.isEmpty
     }
 
     /// On when every photograph a rating command acts on passes `test`,
@@ -429,6 +467,13 @@ import SwiftUI
         let summaries = model.ratingTargets.map { model.library.summary(for: $0) }
         let passing = summaries.filter(test).count
         return passing == 0 ? .off : passing == summaries.count ? .on : .mixed
+    }
+
+    /// The Library's own marks, which are not Develop's `LibrarySummary`.
+    private func libraryState(_ test: (LibraryAsset) -> Bool) -> NSControl.StateValue {
+        let items = model.mediaLibrary.targetItems
+        let passing = items.filter(test).count
+        return passing == 0 ? .off : passing == items.count ? .on : .mixed
     }
 
     /// ⌫ also deletes the selected preset while the presets list has the keys.
@@ -519,17 +564,44 @@ import SwiftUI
         case #selector(duplicate), #selector(resetEdits):
             return inEditor && model.canChangeEdits && !model.editTargets.isEmpty && Self.takesRatingKeys(NSApp.keyWindow)
         case #selector(moveToTrash), #selector(moveToTrashNow):
-            let count = model.deleteTargets.count
+            let count = model.workspace == .library ? model.mediaLibrary.targetItems.count : model.deleteTargets.count
             let title = count > 1 ? "Move \(count) Photographs to Trash" : "Move to Trash"
             item.title = item.action == #selector(moveToTrash) ? title + "…" : title
-            return inEditor && model.canDelete && count > 0 && Self.takesDeleteKey(NSApp.keyWindow)
-        case #selector(deleteRejected): return inEditor && model.canDelete && !model.rejected.isEmpty
+            return model.canDelete && count > 0 && Self.takesDeleteKey(NSApp.keyWindow)
+        case #selector(deleteRejected):
+            if model.workspace == .library {
+                return model.canDelete && !model.mediaLibrary.rejectedItems.isEmpty
+            }
+            return inEditor && model.canDelete && !model.rejected.isEmpty
         case #selector(rate(_:)):
-            item.state = state { $0.rating == item.tag }; return rating
+            if model.workspace == .library {
+                item.state = libraryState { $0.rating == item.tag }
+            } else {
+                item.state = state { $0.rating == item.tag }
+            }
+            return rating
         case #selector(raiseRating), #selector(lowerRating): return rating
-        case #selector(pick): item.state = state { $0.flag == .pick }; return rating
-        case #selector(reject): item.state = state { $0.flag == .reject }; return rating
-        case #selector(unflag): item.state = state { $0.flag == nil }; return rating
+        case #selector(pick):
+            if model.workspace == .library {
+                item.state = libraryState { $0.flag == .picked }
+            } else {
+                item.state = state { $0.flag == .pick }
+            }
+            return rating
+        case #selector(reject):
+            if model.workspace == .library {
+                item.state = libraryState { $0.flag == .rejected }
+            } else {
+                item.state = state { $0.flag == .reject }
+            }
+            return rating
+        case #selector(unflag):
+            if model.workspace == .library {
+                item.state = libraryState { $0.flag == .none }
+            } else {
+                item.state = state { $0.flag == nil }
+            }
+            return rating
         case #selector(toggleAdvance): item.state = model.advanceAfterRating ? .on : .off; return true
         case #selector(clearFilter):
             return inEditor ? model.library.filter.active

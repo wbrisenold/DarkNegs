@@ -58,7 +58,6 @@ final class MediaCullPipeline {
                 }
             }
         }
-        library.endCull(total: photos.count)
         let byURL = Dictionary(uniqueKeysWithValues: frames.map { ($0.url, $0) })
         for photo in photos {
             guard let frame = byURL[photo.url] else { continue }
@@ -71,6 +70,9 @@ final class MediaCullPipeline {
         clusterFailure = nil
         await clusterFaces(frames.flatMap(\.embeddings))
         await regroup()
+        // Faces and grouping are part of the same run; until they finish a
+        // second scan must not start over the same cache.
+        library.endCull(total: photos.count)
         library.saveAnalysisCache()
         let failed = photos.filter { byURL[$0.url]?.analysis == nil }.count
         if let clusterFailure {
@@ -121,7 +123,8 @@ final class MediaCullPipeline {
         }
     }
 
-    private func clusterFaces(_ refs: [CullEmbedding]) async {
+    private func clusterFaces(_ allRefs: [CullEmbedding]) async {
+        let refs = allRefs.filter { !$0.values.isEmpty }
         guard refs.count >= 2 else { return }
         let command: [String: JSONValue] = [
             "command": .string("cull_cluster"),

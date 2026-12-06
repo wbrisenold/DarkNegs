@@ -94,18 +94,14 @@ struct LibraryAsset: Identifiable, Sendable {
     var missing = false
     var folder = ""
     var analysis: CullAnalysis?
+    /// Width ÷ height as shown, read from the header when analysis has none.
+    var aspect: CGFloat = PhotoAspects.fallback
+    /// Why the sidecar's marks aren't used, when it is unreadable or newer.
+    var problem: String?
 
     var id: URL { file.url }
     var url: URL { file.url }
     var isAnalyzed: Bool { analysis != nil }
-
-    /// A display aspect for the mosaic. Before analysis the camera frame is
-    /// unknown, so a neutral 3:2 is used.
-    var aspect: CGFloat {
-        guard let width = analysis?.pixelWidth, let height = analysis?.pixelHeight,
-              width > 0, height > 0 else { return 3 / 2 }
-        return CGFloat(width) / CGFloat(height)
-    }
 
     func matches(_ filter: LibraryFilter) -> Bool {
         switch filter {
@@ -159,6 +155,10 @@ private struct KnownMark: Codable, Sendable {
     var flag: LibraryFlag = .none
 }
 
+private struct ScanFailure: Error, Sendable {
+    var message: String
+}
+
 @MainActor @Observable final class MediaLibrary {
     static let rootBookmarkKey = "negs.mediaLibrary.rootBookmark"
     static let rootPathKey = "negs.mediaLibrary.rootPath"
@@ -202,11 +202,30 @@ private struct KnownMark: Codable, Sendable {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var scanGeneration = 0
     @ObservationIgnored private var analysisCache: [String: CullAnalysis] = [:]
+    @ObservationIgnored private var cacheWrite: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        analysisCache = Self.loadAnalysisCache()
         resolveRoot()
+        // A large MediaCull.json must not delay the first frame. The scan may
+        // finish before it loads, so apply what it holds to the items after.
+        Task { [weak self] in
+            let stored = await Task.detached(priority: .utility) { Self.loadAnalysisCache() }.value
+            guard let self else { return }
+            self.analysisCache.merge(stored) { current, _ in current }
+            self.applyCachedAnalysis()
+        }
+    }
+
+    private func applyCachedAnalysis() {
+        for index in items.indices where items[index].analysis == nil {
+            let path = items[index].url.standardizedFileURL.path
+            let cached = analysisCache[Self.cacheKey(for: items[index])]
+                ?? analysisCache.first { $0.key.hasPrefix(path + "|") }?.value
+            guard let cached else { continue }
+            items[index].analysis = cached
+            items[index].aspect = Self.aspect(of: items[index].file, analysis: cached)
+        }
     }
 
     // MARK: Root
@@ -306,7 +325,7 @@ private struct KnownMark: Codable, Sendable {
         let marks = knownMarks(for: root)
         let store = store
         let analysis = analysisCache
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<[LibraryAsset], String> in
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<[LibraryAsset], ScanFailure> in
             do {
                 let files = try Self.walk(root)
                 var assets: [LibraryAsset] = []
@@ -319,6 +338,8 @@ private struct KnownMark: Codable, Sendable {
                     var asset = LibraryAsset(file: file, rating: summary.rating,
                                              flag: LibraryFlag(summary.flag), folder: Self.folder(of: file.url, under: root))
                     asset.analysis = analysis[Self.cacheKey(path: path, file: file)]
+                    asset.aspect = Self.aspect(of: file, analysis: asset.analysis)
+                    asset.problem = summary.problem
                     assets.append(asset)
                 }
                 // Previously seen files that are no longer here stay visible,
@@ -332,12 +353,13 @@ private struct KnownMark: Codable, Sendable {
                     // The cache key has the last known size and date, so a
                     // missing file asks by prefix rather than today's empty one.
                     asset.analysis = analysis.first { $0.key.hasPrefix(path + "|") }?.value
+                    asset.aspect = Self.aspect(of: file, analysis: asset.analysis)
                     assets.append(asset)
                 }
                 assets.sort { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
                 return .success(assets)
             } catch {
-                return .failure(error.localizedDescription)
+                return .failure(ScanFailure(message: error.localizedDescription))
             }
         }.value
         guard generation == scanGeneration else { return }
@@ -348,12 +370,12 @@ private struct KnownMark: Codable, Sendable {
             saveKnown(assets, for: root)
             // A restored file is no longer missing; a changed selection is
             // pruned rather than pointing at an item the grid cannot show.
-            selectedURLs.formIntersection(Set(assets.map(\.url)))
+            selectedURLs.formIntersection(Set(assets.map { $0.url }))
             if let currentURL, !assets.contains(where: { $0.url == currentURL }) {
                 self.currentURL = nil
             }
-        case let .failure(message):
-            loadError = message
+        case let .failure(failure):
+            loadError = failure.message
             hasScanned = true
         }
         isLoading = false
@@ -375,7 +397,15 @@ private struct KnownMark: Codable, Sendable {
             guard let summary = read[items[index].url] else { continue }
             items[index].rating = summary.rating
             items[index].flag = LibraryFlag(summary.flag)
+            items[index].problem = summary.problem
         }
+    }
+
+    nonisolated private static func aspect(of file: PhotoFile, analysis: CullAnalysis?) -> CGFloat {
+        if let width = analysis?.pixelWidth, let height = analysis?.pixelHeight, width > 0, height > 0 {
+            return CGFloat(width) / CGFloat(height)
+        }
+        return PhotoAspects.header(of: file.url) ?? PhotoAspects.fallback
     }
 
     nonisolated private static func walk(_ root: URL) throws -> [PhotoFile] {
@@ -500,8 +530,6 @@ private struct KnownMark: Codable, Sendable {
 
     var analyzedCount: Int { items.reduce(0) { $0 + ($1.isAnalyzed ? 1 : 0) } }
 
-    var unanalyzedCount: Int { items.reduce(0) { $0 + (!$1.missing && !$1.isAnalyzed ? 1 : 0) } }
-
     var rejectedItems: [LibraryAsset] { visibleItems.filter { $0.flag == .rejected } }
 
     var hasReviewFilters: Bool { !reviewFilters.isEmpty }
@@ -521,9 +549,12 @@ private struct KnownMark: Codable, Sendable {
     /// What a keyboard mark acts on: the whole selection, or the current
     /// photograph when nothing is selected.
     var targetItems: [LibraryAsset] {
-        let selected = selectedItems
+        let selected = selectedItems.filter { !$0.missing }
         if !selected.isEmpty { return selected }
-        return currentItem.map { [$0] } ?? []
+        guard let currentURL, let current = visibleItems.first(where: { $0.url == currentURL && !$0.missing }) else {
+            return []
+        }
+        return [current]
     }
 
     var selectionCount: Int { selectedItems.count }
@@ -584,46 +615,84 @@ private struct KnownMark: Codable, Sendable {
         guard let index = items.firstIndex(where: { $0.url == url }) else { return }
         items[index].rating = summary.rating
         items[index].flag = LibraryFlag(summary.flag)
+        items[index].problem = summary.problem
     }
 
     private func mutate(_ urls: Set<URL>, _ change: (inout LibraryAsset) -> Void) {
         guard !urls.isEmpty else { return }
         var changed = Set<URL>()
+        var before: [URL: KnownMark] = [:]
         for index in items.indices where urls.contains(items[index].url) && !items[index].missing {
-            let before = items[index]
+            let previous = KnownMark(rating: items[index].rating, flag: items[index].flag)
             change(&items[index])
-            guard items[index].rating != before.rating || items[index].flag != before.flag else { continue }
+            guard items[index].rating != previous.rating || items[index].flag != previous.flag else { continue }
             changed.insert(items[index].url)
+            before[items[index].url] = previous
         }
         guard !changed.isEmpty else { return }
-        writeMetadata(changed)
+        writeMetadata(changed, revertingTo: before)
+        // A mark that the current filter hides must not stay selected: Delete
+        // would then act on a photograph the grid no longer shows.
+        pruneSelection()
         metadataChanged?(changed)
     }
 
-    private func writeMetadata(_ urls: Set<URL>) {
+    private func writeMetadata(_ urls: Set<URL>, revertingTo before: [URL: KnownMark]) {
         guard let store, store.writes else { return }
-        var queued = false
+        var queued: [URL: KnownMark] = [:]
+        var refused: [URL: String] = [:]
         for url in urls {
             guard let item = items.first(where: { $0.url == url }), !item.missing,
-                  FolderPhotoLibrary.canWrite(beside: url) else { continue }
+                  FolderPhotoLibrary.canWrite(beside: url) else {
+                refused[url] = "its folder is read-only"
+                continue
+            }
+            let mark = KnownMark(rating: item.rating, flag: item.flag)
             store.enqueue(
                 SidecarPatch(variant: SidecarRestore.newVariantID(), primary: true,
                              rating: item.rating, flag: .some(item.flag.sidecar),
                              defaultsVersion: SidecarDefaults.latest, app: EditorModel.appVersion),
                 for: url
             )
-            queued = true
+            queued[url] = mark
         }
-        guard queued else { return }
+        if !refused.isEmpty {
+            for url in refused.keys {
+                revert(url, from: nil, to: before[url])
+            }
+            reportUnsaved(refused.count, reason: "its folder is read-only")
+            metadataChanged?(Set(refused.keys))
+        }
+        guard !queued.isEmpty else { return }
         Task { [weak self, store] in
             let failures = await store.flush()
-            guard let self, !failures.isEmpty else { return }
-            for (url, reason) in failures {
-                if self.currentURL == url {
-                    self.cullFailure = "Mark not saved: \(reason)"
-                }
+            guard let self else { return }
+            let failed = queued.keys.filter { failures[$0] != nil }
+            for url in failed {
+                revert(url, from: queued[url], to: before[url])
+            }
+            if !failed.isEmpty {
+                metadataChanged?(Set(failed))
+                let reason = failed.first.flatMap { failures[$0] } ?? "the sidecar could not be written"
+                reportUnsaved(failed.count, reason: reason)
             }
         }
+    }
+
+    /// A failed write leaves the mark as it was, not as the grid optimistically
+    /// showed it, unless the user has changed it again since.
+    private func revert(_ url: URL, from attempted: KnownMark?, to previous: KnownMark?) {
+        guard let index = items.firstIndex(where: { $0.url == url }) else { return }
+        if let attempted, items[index].rating != attempted.rating || items[index].flag != attempted.flag {
+            return
+        }
+        items[index].rating = previous?.rating ?? 0
+        items[index].flag = previous?.flag ?? .none
+    }
+
+    private func reportUnsaved(_ count: Int, reason: String) {
+        let what = count == 1 ? "1 mark was not saved" : "\(count) marks were not saved"
+        cullFailure = "\(what): \(reason)"
     }
 
     func remove(_ urls: Set<URL>) {
@@ -777,12 +846,19 @@ private struct KnownMark: Codable, Sendable {
 
     func saveAnalysisCache() {
         let entries = analysisCache
-        Task { await Self.writeAnalysisCache(entries) }
+        let previous = cacheWrite
+        // Writes are chained so an older, smaller cache can never finish
+        // after a newer one and win.
+        cacheWrite = Task {
+            await previous?.value
+            await Self.writeAnalysisCache(entries)
+        }
     }
 
     /// Waits for the cache write, for quit. The app must not lose the results
     /// of a cull because the last write was still in a detached task.
     func flushAnalysisCache() async {
+        await cacheWrite?.value
         await Self.writeAnalysisCache(analysisCache)
     }
 
