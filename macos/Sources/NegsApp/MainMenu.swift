@@ -11,6 +11,8 @@ import SwiftUI
     private let removeAppData: () -> Void
     private let recent = NSMenu(title: "Open Recent")
     private var settings: SettingsWindowController?
+    /// File › Plan Instagram Post; one planner window per session.
+    private var socialPlanner: SocialPlannerWindowController?
     /// File › Open in Lightroom and Open in Lightroom Classic, hidden without them.
     private var lightroomItems: [LightroomKind: NSMenuItem] = [:]
     private var removingAppData = false
@@ -56,6 +58,7 @@ import SwiftUI
         command(file, "Export Photograph…", #selector(exportPhotograph), "e", [.command, .shift])
         // ⇧⌘L is reserved for the single Library workspace (View › Library).
         command(file, "Export LUT…", #selector(exportLUT), "")
+        command(file, "Plan Instagram Post…", #selector(openSocialPlanner), "")
         file.addItem(.separator())
         command(file, "New Preset", #selector(newPreset), "s", [.command, .shift])
         command(file, "Import Presets…", #selector(importPresets), "o", [.command, .shift])
@@ -261,6 +264,18 @@ import SwiftUI
 
     @objc private func exportLUT() {
         model.exportLUTPanel()
+    }
+
+    /// Opens the planner with the Library's selection, if any, as its first
+    /// posts; otherwise its own photo picker fills it.
+    @objc private func openSocialPlanner() {
+        if socialPlanner == nil {
+            let selected = model.mediaLibrary.selectedURLs.sorted { $0.path < $1.path }
+            socialPlanner = SocialPlannerWindowController(model: SocialPlannerModel(initialPhotos: selected))
+        }
+        socialPlanner?.showWindow(nil)
+        socialPlanner?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func toggleImageOnly() {
