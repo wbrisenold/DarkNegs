@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Negs
+GenericName=Raw Developer
+Comment=Spectral film simulation darkroom with a project Library
+Exec=negs %f
+Icon=negs
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=image/tiff;image/jpeg;image/png;image/x-canon-cr2;image/x-nikon-nef;image/x-sony-arw;image/x-fuji-raf;image/x-adobe-dng;
