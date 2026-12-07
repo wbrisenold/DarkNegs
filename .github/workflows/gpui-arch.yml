@@ -1,0 +1,57 @@
+name: GPUI Arch
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gpui-arch.yml'
+      - 'app/**'
+      - 'crates/**'
+      - 'data/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  pull_request:
+    paths:
+      - '.github/workflows/gpui-arch.yml'
+      - 'app/**'
+      - 'crates/**'
+      - 'data/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Shared app on Arch x86_64
+    # GitHub-hosted runners are Ubuntu/Windows/macOS only, so Arch runs as the
+    # official image in a container job. Real Arch userland: pacman, glibc,
+    # clang and Arch package versions.
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 60
+    steps:
+      # Before checkout: the container needs git for actions/checkout.
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git ca-certificates curl \
+            base-devel pkgconf cmake clang \
+            fontconfig freetype2 \
+            wayland wayland-protocols \
+            libxkbcommon libxkbcommon-x11 \
+            libx11 libxcb \
+            mesa vulkan-headers vulkan-icd-loader vulkan-swrast \
+            openssl xorg-server-xvfb
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.1
+      - name: Check the shared app
+        run: cargo check --manifest-path app/Cargo.toml --locked
+      - name: Test the shared app headless
+        run: xvfb-run -a cargo test --manifest-path app/Cargo.toml --locked
