@@ -1,0 +1,55 @@
+# Maintainer: Negs fork (wbrisenold)
+# Builds the shared GPUI app (`app/`) against Arch's own toolchain and libraries.
+# The film engine is linked in, so this installs one binary and no helper.
+pkgname=negs-gpui-git
+pkgver=0.21.0
+pkgrel=1
+pkgdesc="Spectral film simulation darkroom with a project Library (shared GPUI app)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/wbrisenold/DarkNegs"
+license=('GPL-3.0-only')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'fontconfig'
+  'freetype2'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'wayland'
+  'libx11'
+  'libxcb'
+  'mesa'
+  'vulkan-icd-loader'
+)
+makedepends=(
+  'git'
+  'rust'
+  'cmake'
+  'clang'
+  'pkgconf'
+)
+source=("${pkgname}::git+${url}.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "${pkgname}"
+  printf '%s.r%s.g%s' \
+    "$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -n1)" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "${pkgname}"
+  # `app/` is its own workspace, so the binary lands in app/target/release.
+  cargo build --release --locked --manifest-path app/Cargo.toml
+}
+
+package() {
+  cd "${pkgname}"
+  install -Dm755 app/target/release/Negs "${pkgdir}/usr/bin/negs"
+  # Pixmaps takes any icon size, so no hicolor directory has to match the PNG.
+  install -Dm644 assets/negs-icon.png "${pkgdir}/usr/share/pixmaps/negs.png"
+  install -Dm644 packaging/arch/negs.desktop "${pkgdir}/usr/share/applications/negs.desktop"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
