@@ -31,7 +31,7 @@ struct SocialPlannerView: View {
                 .foregroundStyle(Theme.label)
                 .padding(.horizontal, 12)
                 .padding(.top, 14)
-            Text("\(model.plan.slides.count) post\(model.plan.slides.count == 1 ? "" : "s") · uploads in this order")
+            Text("\(model.plan.posts.count) post\(model.plan.posts.count == 1 ? "" : "s") · \(model.plan.slides.count) slide\(model.plan.slides.count == 1 ? "" : "s")")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 12)
@@ -39,8 +39,24 @@ struct SocialPlannerView: View {
 
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(Array(model.plan.slides.enumerated()), id: \.element.id) { index, slide in
-                        slideRow(index: index, slide: slide)
+                    ForEach(Array(model.plan.posts.enumerated()), id: \.element.id) { postIndex, post in
+                        HStack(spacing: 5) {
+                            Text("POST \(postIndex + 1)")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Theme.dim)
+                            if post.slides.count > 1 {
+                                Text("\(post.slides.count) slides")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(Theme.accent.opacity(0.8))
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.top, postIndex == 0 ? 0 : 8)
+                        ForEach(post.slides) { slide in
+                            slideRow(number: (model.plan.slides.firstIndex { $0.id == slide.id } ?? 0) + 1,
+                                     slide: slide)
+                        }
                     }
                 }
                 .padding(8)
@@ -52,6 +68,18 @@ struct SocialPlannerView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PlanButtonStyle(prominent: true))
+
+                Button { model.addCarousel() } label: {
+                    Label("Add Carousel…", systemImage: "rectangle.stack.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PlanButtonStyle())
+
+                Button { model.addSlideToPost() } label: {
+                    Label("Add to Post…", systemImage: "text.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PlanButtonStyle())
 
                 Button { model.addPhotoToSlide() } label: {
                     Label("Photos to Slide…", systemImage: "square.grid.2x2")
@@ -77,7 +105,7 @@ struct SocialPlannerView: View {
         .background(Theme.panel)
     }
 
-    private func slideRow(index: Int, slide: SocialSlide) -> some View {
+    private func slideRow(number: Int, slide: SocialSlide) -> some View {
         Button { model.select(slide.id) } label: {
             HStack(spacing: 8) {
                 ZStack {
@@ -92,7 +120,7 @@ struct SocialPlannerView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 3))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(format: "%02d", index + 1))
+                    Text(String(format: "%02d", number))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(slide.id == model.selectedSlideID ? Theme.accent : Theme.label)
                     Text(slide.template.name)
@@ -126,7 +154,7 @@ struct SocialPlannerView: View {
                 Text("Instagram Planner")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.paper)
-                Text("\(model.plan.aspect.short) · \(Int(model.plan.pixels.width))×\(Int(model.plan.pixels.height)) px · \(model.plan.previewSize)")
+                Text("\(model.plan.aspect.short) · \(Int(model.plan.pixels.width))×\(Int(model.plan.pixels.height)) px · live preview")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.dim)
             }
@@ -158,6 +186,17 @@ struct SocialPlannerView: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: proxy.size.width - 48, maxHeight: proxy.size.height - 48)
                         .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                } else if model.plan.slides.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "rectangle.stack.badge.plus")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(Theme.dim)
+                        Text("Add photos or a carousel to start")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.label)
+                        Button { model.addPhoto() } label: { Label("Add Photos…", systemImage: "plus") }
+                            .buttonStyle(PlanButtonStyle(prominent: true))
+                    }
                 } else {
                     VStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -207,8 +246,9 @@ struct SocialPlannerView: View {
                     .frame(width: 150)
             }
 
-            Text("Caption").font(.system(size: 11)).foregroundStyle(Theme.label)
-            TextEditor(text: slideBinding(\.caption, fallback: ""))
+            Text(model.selectedPost.map { $0.slides.count > 1 ? "Caption · one for all \($0.slides.count) slides" : "Caption" } ?? "Caption")
+                .font(.system(size: 11)).foregroundStyle(Theme.label)
+            TextEditor(text: Binding(get: { model.postCaption }, set: { model.setCaption($0) }))
                 .font(.system(size: 11))
                 .frame(height: 54)
                 .scrollContentBackground(.hidden)
@@ -216,10 +256,29 @@ struct SocialPlannerView: View {
                 .background(Theme.film)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
 
-            Toggle("Grid order (newest top-left, last tile uploads first)", isOn: $model.reverseForGrid)
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.label)
-                .toggleStyle(.checkbox)
+            HStack {
+                Button { model.movePost(by: -1) } label: { Label("Earlier Post", systemImage: "arrow.up") }
+                    .disabled(model.selectedPost.flatMap { post in
+                        model.plan.posts.firstIndex { $0.id == post.id }
+                    } == 0)
+                Button { model.movePost(by: 1) } label: { Label("Later Post", systemImage: "arrow.down") }
+                    .disabled(model.selectedPost.flatMap { post in
+                        model.plan.posts.firstIndex { $0.id == post.id }
+                    } == (model.plan.posts.count - 1))
+            }
+            .buttonStyle(PlanButtonStyle())
+
+            if let index = model.selectedIndex, index > 0,
+               let post = model.selectedPost, post.slides.first?.id == model.selectedSlideID,
+               model.plan.slides[index - 1].postID != post.id
+            {
+                Button { model.joinPreviousPost() } label: { Label("Join Previous Post", systemImage: "link") }
+                    .buttonStyle(PlanButtonStyle())
+            }
+            if (model.selectedPost?.slides.count ?? 0) > 1 {
+                Button { model.splitFromPost() } label: { Label("Split Here", systemImage: "scissors") }
+                    .buttonStyle(PlanButtonStyle())
+            }
         }
     }
 
@@ -450,20 +509,21 @@ struct SocialPlannerView: View {
 
     private var instagramSection: some View {
         PlanSection(title: "On Instagram") {
+            let post = model.selectedPost
+            let position = post?.slides.firstIndex { $0.id == model.selectedSlideID } ?? 0
             InstagramFeedPreview(image: model.preview(model.selectedSlideID),
                                  handle: model.plan.handle,
-                                 caption: model.slide?.caption ?? "")
-            Text("Profile grid · newest first")
+                                 caption: post?.caption ?? "",
+                                 aspect: model.plan.aspect,
+                                 carouselIndex: position,
+                                 carouselCount: post?.slides.count ?? 1)
+            Text("Profile grid · one cover per post, newest first")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Theme.dim)
                 .padding(.top, 2)
-            InstagramGridPreview(images: model.plan.slides.map { (id: $0.id, image: model.previews[$0.id]) },
-                                 selected: model.selectedSlideID) { model.select($0) }
-            if model.reverseForGrid {
-                Text("Grid export writes \(model.plan.slides.count) tiles right-to-left; upload in the numbered order.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.dim)
-            }
+            InstagramGridPreview(images: model.plan.posts.compactMap { post in
+                post.cover.map { (id: $0.id, image: model.previews[$0.id]) }
+            }, selected: post?.cover?.id) { model.select($0) }
         }
     }
 
@@ -561,8 +621,6 @@ struct SocialPlannerView: View {
 }
 
 private extension SocialPlan {
-    var previewSize: String { "preview 900 px" }
-
     /// Everything that changes the pixels. Captions and the handle save and
     /// preview in Instagram's card without a full re-render.
     var renderKey: String {

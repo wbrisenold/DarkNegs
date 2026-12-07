@@ -73,6 +73,9 @@ struct SocialPhoto: Codable, Equatable, Identifiable {
 
 struct SocialSlide: Codable, Equatable, Identifiable {
     var id = UUID()
+    /// Slides that share a post ID are one carousel post, one caption, one
+    /// profile-grid tile.
+    var postID = UUID()
     var photos: [SocialPhoto] = []
     var templateID = "1-full"
     var text: [SocialTextLayer] = []
@@ -80,6 +83,33 @@ struct SocialSlide: Codable, Equatable, Identifiable {
 
     var template: SocialTemplate {
         SocialTemplate.named(templateID) ?? SocialTemplate.all[0]
+    }
+}
+
+/// A post as Instagram sees it: ordered slides, one caption, one grid cover.
+struct SocialPost: Identifiable, Equatable {
+    let id: UUID
+    var slides: [SocialSlide]
+
+    var caption: String { slides.first?.caption ?? "" }
+    var cover: SocialSlide? { slides.first }
+}
+
+extension SocialPlan {
+    /// Posts in authored order; slides keep their carousel order.
+    var posts: [SocialPost] {
+        var order: [UUID] = []
+        var grouped: [UUID: [SocialSlide]] = [:]
+        for slide in slides {
+            if grouped[slide.postID] == nil { order.append(slide.postID) }
+            grouped[slide.postID, default: []].append(slide)
+        }
+        return order.compactMap { id in grouped[id].map { SocialPost(id: id, slides: $0) } }
+    }
+
+    func post(containing slideID: UUID?) -> SocialPost? {
+        guard let slideID else { return nil }
+        return posts.first { $0.slides.contains { $0.id == slideID } }
     }
 }
 

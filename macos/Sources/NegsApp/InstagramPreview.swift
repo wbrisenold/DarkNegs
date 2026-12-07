@@ -6,6 +6,14 @@ struct InstagramFeedPreview: View {
     let image: CGImage?
     let handle: String
     let caption: String
+    let aspect: SocialAspect
+    let carouselIndex: Int
+    let carouselCount: Int
+
+    /// Feed shows 4:5, square, or a 4:5 crop of a taller story.
+    private var feedRatio: CGFloat {
+        aspect == .story ? InstagramRules.feedAspect : aspect.pixels.width / aspect.pixels.height
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +45,7 @@ struct InstagramFeedPreview: View {
 
             Rectangle()
                 .fill(Color.black)
-                .aspectRatio(InstagramRules.feedAspect, contentMode: .fit)
+                .aspectRatio(feedRatio, contentMode: .fit)
                 .overlay {
                     if let image {
                         Image(decorative: image, scale: 1)
@@ -47,6 +55,18 @@ struct InstagramFeedPreview: View {
                         Image(systemName: "photo")
                             .font(.system(size: 24))
                             .foregroundStyle(.white.opacity(0.4))
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if carouselCount > 1 {
+                        HStack(spacing: 4) {
+                            ForEach(0 ..< carouselCount, id: \.self) { index in
+                                Circle()
+                                    .fill(index == carouselIndex ? Color.white : Color.white.opacity(0.45))
+                                    .frame(width: 4, height: 4)
+                            }
+                        }
+                        .padding(.bottom, 8)
                     }
                 }
                 .clipped()

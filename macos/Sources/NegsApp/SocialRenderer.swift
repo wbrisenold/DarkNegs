@@ -8,8 +8,6 @@ import UniformTypeIdentifiers
 enum SocialRenderer {
     struct Drawn {
         let image: CGImage
-        /// Each text layer's box, in image pixels, for hit testing.
-        let textRects: [UUID: CGRect]
     }
 
     static func render(plan: SocialPlan, slide: SocialSlide, images: [URL: CGImage],
@@ -50,14 +48,11 @@ enum SocialRenderer {
             draw(image, in: inner, photo: photo, radius: radius, context: context)
         }
 
-        var textRects: [UUID: CGRect] = [:]
         for layer in slide.text where !layer.text.isEmpty {
-            if let rect = draw(layer, in: canvas, short: short, context: context) {
-                textRects[layer.id] = rect
-            }
+            draw(layer, in: canvas, short: short, context: context)
         }
         guard let image = context.makeImage() else { return nil }
-        return Drawn(image: image, textRects: textRects)
+        return Drawn(image: image)
     }
 
     private static func draw(_ image: CGImage, in cell: CGRect, photo: SocialPhoto,
@@ -95,7 +90,7 @@ enum SocialRenderer {
     }
 
     private static func draw(_ layer: SocialTextLayer, in canvas: CGRect, short: CGFloat,
-                             context: CGContext) -> CGRect?
+                             context: CGContext)
     {
         let pointSize = max(4, CGFloat(layer.size) * short)
         let font = font(for: layer, size: pointSize)
@@ -113,7 +108,7 @@ enum SocialRenderer {
         let maxWidth = canvas.width * 0.88
         let bounds = string.boundingRect(with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        guard bounds.width > 0, bounds.height > 0 else { return }
 
         let centre = CGPoint(x: canvas.minX + CGFloat(layer.x) * canvas.width,
                              y: canvas.minY + CGFloat(layer.y) * canvas.height)
@@ -129,7 +124,10 @@ enum SocialRenderer {
         context.translateBy(x: centre.x, y: centre.y)
         context.rotate(by: -CGFloat(layer.rotation) * .pi / 180)
 
-        let box = CGRect(x: -maxWidth / 2, y: -bounds.height / 2, width: maxWidth, height: bounds.height)
+        // Box hugs the longest line, so a short label gets a short background,
+        // not an 88%-wide bar.
+        let textWidth = min(maxWidth, max(1, ceil(bounds.width)))
+        let box = CGRect(x: -textWidth / 2, y: -bounds.height / 2, width: textWidth, height: bounds.height)
         if layer.background {
             let pad = short * 0.015
             let backgroundRect = box.insetBy(dx: -pad, dy: -pad)
@@ -178,11 +176,6 @@ enum SocialRenderer {
 
         context.restoreGState()
         NSGraphicsContext.restoreGraphicsState()
-
-        // Rotation is rare; report the unrotated box for hit testing.
-        let rect = CGRect(x: box.midX + centre.x, y: box.midY + centre.y,
-                          width: box.width, height: box.height)
-        return rect
     }
 
     /// Gradient fill clips the glyphs out of a white mask, then paints the
@@ -231,21 +224,32 @@ enum SocialRenderer {
         var files: [URL]
         var captions: URL?
         var skipped: Int
+        var missing: Int
     }
 
-    /// Writes JPEGs numbered in posting order. For a tiled feed grid the
-    /// newest post sits top-left, so tiles upload right-to-left/bottom-up:
-    /// reverse the authored order for that.
-    static func export(plan: SocialPlan, to folder: URL, reversed: Bool,
+    /// Writes JPEGs in authored order: slide 1 is the carousel cover.
+    static func export(plan: SocialPlan, to folder: URL,
                        images: [URL: CGImage]) throws -> ExportResult
     {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let ordered = reversed ? Array(plan.slides.reversed()) : plan.slides
+        // A shorter re-export must not leave older, higher-numbered slides.
+        let existing = (try? FileManager.default.contentsOfDirectory(at: folder,
+                                                                     includingPropertiesForKeys: nil)) ?? []
+        for file in existing where file.pathExtension.lowercased() == "jpg" {
+            let head = file.lastPathComponent.split(separator: "-", maxSplits: 1).first ?? ""
+            if head.count == 2, Int(head) != nil { try? FileManager.default.removeItem(at: file) }
+        }
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent("captions.txt"))
+        let missing = plan.slides.flatMap(\.photos).filter { images[$0.url] == nil }.count
         var files: [URL] = []
         var skipped = 0
+        var written = 0
         var captionLines: [String] = []
-        for (index, slide) in ordered.enumerated() {
-            let number = String(format: "%02d", index + 1)
+        var captioned: Set<UUID> = []
+        for slide in plan.slides {
+            // An untouched placeholder is not a slide.
+            if slide.photos.isEmpty, slide.text.isEmpty { skipped += 1; continue }
+            let number = String(format: "%02d", written + 1)
             guard let drawn = render(plan: plan, slide: slide, images: images,
                                      width: Int(plan.pixels.width)) else {
                 skipped += 1
@@ -259,19 +263,23 @@ enum SocialRenderer {
             }
             CGImageDestinationAddImage(destination, drawn.image,
                                        [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
-            if CGImageDestinationFinalize(destination) {
-                files.append(url)
-            } else {
+            guard CGImageDestinationFinalize(destination) else {
                 skipped += 1
+                continue
             }
-            captionLines.append("\(number) — \(slide.caption.replacingOccurrences(of: "\n", with: " "))")
+            files.append(url)
+            written += 1
+            // One caption per Instagram post, on its cover's number.
+            if captioned.insert(slide.postID).inserted {
+                captionLines.append("\(number) — \(slide.caption.replacingOccurrences(of: "\n", with: " "))")
+            }
         }
         if !captionLines.isEmpty {
             let captions = folder.appendingPathComponent("captions.txt")
             try? captionLines.joined(separator: "\n\n").write(to: captions, atomically: true, encoding: .utf8)
-            return ExportResult(files: files, captions: captions, skipped: skipped)
+            return ExportResult(files: files, captions: captions, skipped: skipped, missing: missing)
         }
-        return ExportResult(files: files, captions: nil, skipped: skipped)
+        return ExportResult(files: files, captions: nil, skipped: skipped, missing: missing)
     }
 
     private static func slug(_ slide: SocialSlide) -> String {

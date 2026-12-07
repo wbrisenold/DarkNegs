@@ -566,7 +566,7 @@ struct ExportSheet: View {
                 .frame(width: 64, alignment: .leading)
             Slider(value: Binding(get: { border[keyPath: key] * 100 },
                                   set: { border[keyPath: key] = $0 / 100 }),
-                   in: (range.lowerBound * 100) ... (range.upperBound * 100), step: step * 100)
+                   in: range, step: step)
                 .tint(Theme.accent)
             Text(String(format: "%.1f%%", border[keyPath: key] * 100))
                 .font(Theme.ui(10)).foregroundStyle(Theme.dim).monospacedDigit()
