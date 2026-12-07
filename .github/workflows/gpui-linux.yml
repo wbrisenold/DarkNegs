@@ -1,0 +1,59 @@
+name: GPUI Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gpui-linux.yml'
+      - 'app/**'
+      - 'crates/negs-app/**'
+      - 'crates/negs-library/**'
+      - 'crates/negs-marks/**'
+      - 'crates/spektrafilm-io/**'
+      - 'crates/spektrafilm-core/**'
+      - 'crates/spektrafilm-math/**'
+      - 'crates/spektrafilm-model/**'
+      - 'crates/spektrafilm-native/**'
+      - 'data/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  pull_request:
+    paths:
+      - '.github/workflows/gpui-linux.yml'
+      - 'app/**'
+      - 'crates/**'
+      - 'data/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Shared app on Linux x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.1
+      - name: Install windowing and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev mesa-vulkan-drivers \
+            libssl-dev xvfb
+      - name: Check the shared app
+        run: cargo check --manifest-path app/Cargo.toml --locked
+      - name: Test the shared app headless
+        run: xvfb-run -a cargo test --manifest-path app/Cargo.toml --locked
