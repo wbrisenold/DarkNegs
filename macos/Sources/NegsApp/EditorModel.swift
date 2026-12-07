@@ -3890,16 +3890,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func chooseLibraryFilter(_ filter: LibraryFilter) {
+        mediaLibrary.clearFilters()
         mediaLibrary.filter = filter
-        mediaLibrary.reviewFilters = []
         mediaLibrary.pruneSelection()
     }
 
     func clearLibraryFilters() {
-        mediaLibrary.filter = .all
-        mediaLibrary.reviewFilters = []
-        mediaLibrary.search = ""
-        mediaLibrary.pruneSelection()
+        mediaLibrary.clearFilters()
     }
 
     func findLibraryPhotos() {
@@ -8532,7 +8529,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         return true
     }
 
-    func export(to url: URL, engine exportEngine: ExportEngine, size: ExportSize = .full, save: SaveSettings = SaveSettings()) async {
+    func export(to url: URL, engine exportEngine: ExportEngine, size: ExportSize = .full,
+                save: SaveSettings = SaveSettings(), canvas: SocialCanvasPreset = .none) async {
         // Claim the export slot before the first suspension. Otherwise two
         // rapid Export actions can both wait for brightness matching and then
         // race through the fast-preview path, writing the same destination.
@@ -8565,7 +8563,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let exportBorder = state.border.exported(for: photoSize)
         let rating = currentSummary.flatMap(ExportRating.value)
         // An edit made meanwhile makes the save fail; develop the photograph then.
-        if exportEngine == .fast, await exportPreview(to: url, size: size, save: save) {
+        if exportEngine == .fast, canvas == .none, await exportPreview(to: url, size: size, save: save) {
             let elapsed = Date().timeIntervalSince(exportStarted)
             ExportTiming.record(engine: .fast, raw: rawInput, megapixels: timingMegapixels,
                                 duration: elapsed, cachedPreview: true)
@@ -8588,6 +8586,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 size: size,
                 save: save,
                 engine: exportEngine,
+                canvas: canvas,
                 rating: rating
             )
             let elapsed = Date().timeIntervalSince(exportStarted)
@@ -8643,24 +8642,108 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         batch?.running == true
     }
 
-    /// Export: a single export, or a batch of the grid's selection.
+    /// Export: the active photographs open the one export card, then the
+    /// destination panel.
     func exportPanel() {
         guard canExport, !cropping else { return }
-        if exportsSingle {
-            return savePanel(export: true)
-        }
-        batchPanel(exportTargets)
+        let targets = exportsSingle ? sourceItem.map { [$0] } ?? [] : exportTargets
+        presentExport(targets, single: exportsSingle)
     }
 
-    /// The context menu's Export…: what Export acts on, or the batch panel
-    /// for the right-clicked photographs.
+    /// The context menu's Export…: what Export acts on, or the clicked
+    /// photographs, always through the same card.
     func exportPanel(_ targets: [URL]) {
         guard !targets.isEmpty else { return }
         if targets == exportTargets {
             return exportPanel()
         }
         guard canStartBatch, ready, !saving, !cropping else { return }
-        batchPanel(targets)
+        presentExport(targets, single: false)
+    }
+
+    /// The size an export is measured on: the cropped picture, upright, as
+    /// Fotufilm measures `cropSize`, before its print frame or social canvas.
+    private func exportPictureSize() -> CGSize {
+        let size = photographSize
+        return imageRotation % 2 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
+
+    private func presentExport(_ targets: [URL], single: Bool) {
+        guard !targets.isEmpty else { return }
+        let name = single ? sourceItem?.photoFile.deletingPathExtension().lastPathComponent : nil
+        presentExportSheet(ExportSheetRequest(
+            targets: targets,
+            single: single,
+            outputSize: single ? exportPictureSize() : .zero,
+            suggestedName: "\(name ?? "Export")_\(state.film)"
+        ))
+    }
+
+    /// Sends the card's choices through the normal panels for a destination,
+    /// then to the one engine both single and batch exports use.
+    func exportFromSheet(_ request: ExportSheetRequest, preferences: ExportPreferences) {
+        let panel: NSSavePanel
+        if request.single {
+            panel = NSSavePanel()
+            panel.title = "Export Photograph"
+            panel.allowedContentTypes = [preferences.outputFormat.type]
+            panel.nameFieldStringValue = request.suggestedName
+                .replacingOccurrences(of: ".", with: "_") + "." + preferences.outputFormat.rawValue
+            panel.message = "Display P3 · \(preferences.outputFormat == .tiff ? "16-bit" : "8-bit")"
+        } else {
+            let open = NSOpenPanel()
+            open.canChooseFiles = false
+            open.canChooseDirectories = true
+            open.allowsMultipleSelection = false
+            open.prompt = "Export"
+            panel = open
+            panel.title = "Export \(request.count) Photographs"
+            panel.message = "Each photograph keeps its own film, crop, border and adjustments."
+        }
+        panel.canCreateDirectories = true
+        if let folder = Self.lastSaveFolder {
+            panel.directoryURL = folder
+        }
+        let generation = sourceGeneration
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            let folder = request.single ? url.deletingLastPathComponent() : url
+            if request.single {
+                guard !self.closing, generation == self.sourceGeneration else {
+                    self.error = "The photograph changed while choosing an export location. Choose Export again for the current photograph."
+                    return
+                }
+                guard let source = self.source, !Self.sameFile(url, source) else {
+                    self.error = "Choose a different filename to preserve the original photograph."
+                    return
+                }
+                Self.lastSaveFolder = folder
+                let size = preferences.size(for: request.outputSize)
+                let save = preferences.saveSettings
+                Task {
+                    await self.export(to: url, engine: ExportEngine.selected, size: size,
+                                      save: save, canvas: preferences.socialCanvas)
+                }
+            } else {
+                Self.lastSaveFolder = folder
+                let size = preferences.size(for: request.outputSize, batch: true)
+                var options = BatchOptions(
+                    format: preferences.outputFormat.rawValue,
+                    engine: ExportEngine.selected.rawValue,
+                    edge: size.edge.rawValue,
+                    pixels: size.pixels,
+                    bitDepth: preferences.saveSettings.bitDepth,
+                    colorSpace: preferences.saveSettings.colorSpace,
+                    jpegQuality: preferences.saveSettings.jpegQuality,
+                    metadata: preferences.saveSettings.metadata.rawValue,
+                    lowMemory: self.lowMemoryExport,
+                    canvas: preferences.socialCanvas.rawValue,
+                    sizeFraction: preferences.sizeChoice(for: request.outputSize, batch: true).fraction
+                )
+                options.existing = .number
+                Task { await self.exportBatch(request.targets, to: folder, options: options) }
+            }
+        }
     }
 
     /// Whether the context menu's Export… can start now.
@@ -8753,10 +8836,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Opens the normal format and destination flow for a Library folder export.
+    /// Opens the export card for a Library folder export.
     func exportLibraryPhotos(_ urls: [URL]) {
         guard !urls.isEmpty, !cropping, canStartBatch else { return }
-        batchPanel(urls)
+        presentExport(urls, single: false)
     }
 
     /// The name `{name}` stands for: the file's without its extension, a
@@ -8954,11 +9037,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             let raw = Self.rawExtensions.contains(photo.pathExtension.lowercased())
             let measuredSize = size ?? Self.imagePixelSize(of: photo)
             let megapixels = measuredSize.map { max(0.1, Double($0.width * $0.height) / 1_000_000) } ?? 0.1
+            let croppedSize = state.crop.size(of: measuredSize ?? .zero)
             let exportStarted = Date()
             let outcome = try await job.run(paths: paths, scratch: scratch, source: photo, destination: destination, state: exportState,
                                             crop: state.crop.cropped ? state.crop : nil,
-                                            border: state.border.exported(for: state.crop.size(of: size ?? .zero)),
-                                            size: options.size, save: options.save, engine: options.exportEngine, rating: item.rating)
+                                            border: state.border.exported(for: croppedSize),
+                                            size: options.size(for: croppedSize), save: options.save,
+                                            engine: options.exportEngine, canvas: options.socialCanvas, rating: item.rating)
             let duration = Date().timeIntervalSince(exportStarted)
             let actualEngine: ExportEngine = outcome.fellBackToCPU ? .reference : options.exportEngine
             if outcome.fellBackToCPU {
@@ -9069,6 +9154,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
 
     /// Whether the popover is open: it clears a finished batch when it closes.
     @ObservationIgnored var batchPopoverShown = false
+    /// The window shows the export card; the model owns what it exports.
+    @ObservationIgnored var presentExportSheet: (ExportSheetRequest) -> Void = { _ in }
     /// Shows the batch's popover under a view; set by the window controller.
     @ObservationIgnored var presentBatch: (NSView) -> Void = { _ in }
 

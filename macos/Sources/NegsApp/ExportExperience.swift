@@ -1,0 +1,770 @@
+import AppKit
+import CoreImage
+import ImageIO
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+// The export experience follows Fotufilm's 480 pt dialog: one format, one
+// finished size, quality, metadata, a live delivered-pixel line, and Cancel
+// beside Export. Its posting canvases — Cover, Square, Portrait and Story —
+// are here as finish choices, so the photograph is fitted whole on display
+// white rather than cropped to a feed.
+
+/// A fixed-aspect posting canvas. The aspects and 5% margin are Fotufilm's;
+/// Cover is the 16:9 screen shape the same family needs.
+enum SocialCanvasPreset: String, CaseIterable, Codable, Identifiable, Sendable {
+    case none, cover, square, portrait, story
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .cover: "Cover"
+        case .square: "Square Post"
+        case .portrait: "Portrait Post"
+        case .story: "Story"
+        }
+    }
+
+    var shape: String? {
+        switch self {
+        case .none: nil
+        case .cover: "16:9"
+        case .square: "1:1"
+        case .portrait: "4:5"
+        case .story: "9:16"
+        }
+    }
+
+    var detail: String? {
+        switch self {
+        case .none: nil
+        case .cover: "A 16:9 landscape canvas with a white margin."
+        case .square: "A square 1:1 canvas for posting."
+        case .portrait: "A 4:5 portrait canvas for posting."
+        case .story: "A 9:16 story canvas."
+        }
+    }
+
+    var aspect: CGSize? {
+        switch self {
+        case .none: nil
+        case .cover: CGSize(width: 16, height: 9)
+        case .square: CGSize(width: 1, height: 1)
+        case .portrait: CGSize(width: 4, height: 5)
+        case .story: CGSize(width: 9, height: 16)
+        }
+    }
+
+    /// The finished canvas around a photograph, exactly as
+    /// `PrintFramePlacement.layout` in Fotufilm's engine computes it: the
+    /// photograph is fitted whole, touching the 5%-of-short-side margin on
+    /// the binding side. Never rotated or cropped.
+    func canvasSize(for photo: CGSize) -> CGSize {
+        guard let aspect, photo.width > 0, photo.height > 0 else { return photo }
+        let ratio = aspect.width / aspect.height
+        let margin = 0.05 * min(1, ratio)
+        let height = max(photo.width / (ratio - 2 * margin), photo.height / (1 - 2 * margin))
+        return CGSize(width: ceil(height * ratio), height: ceil(height))
+    }
+
+    /// Where the photograph sits in the canvas, its edges rounded outward the
+    /// way the native compositor places it.
+    func imageRect(for photo: CGSize) -> CGRect {
+        let canvas = canvasSize(for: photo)
+        guard canvas.width > 0, canvas.height > 0 else { return .zero }
+        return CGRect(x: ((canvas.width - photo.width) / 2).rounded(),
+                      y: ((canvas.height - photo.height) / 2).rounded(),
+                      width: photo.width, height: photo.height)
+    }
+}
+
+/// The sizes Fotufilm's dialog offers, measured on the finished picture.
+struct ExportSizeChoice: Identifiable, Equatable, Sendable {
+    enum Scale: Equatable, Sendable {
+        case full
+        case fraction(Double)
+        case edge(Int)
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    let scale: Scale
+
+    var fraction: Double? {
+        if case let .fraction(value) = scale { return value }
+        return nil
+    }
+
+    func size(for photo: CGSize) -> ExportSize {
+        let long = max(photo.width, photo.height)
+        switch scale {
+        case .full:
+            return .full
+        case let .fraction(fraction):
+            guard long > 0 else { return .full }
+            return .long(edge: max(1, Int((long * fraction).rounded())))
+        case let .edge(edge):
+            return .long(edge: edge)
+        }
+    }
+
+    /// The pixels this size delivers of a finished picture.
+    func pixels(for photo: CGSize) -> CGSize {
+        guard photo.width > 0, photo.height > 0 else { return photo }
+        let long = max(photo.width, photo.height)
+        let edge: CGFloat = switch scale {
+        case .full: long
+        case let .fraction(fraction): (long * fraction).rounded()
+        case let .edge(edge): min(CGFloat(edge), long)
+        }
+        guard edge < long - 0.5 else { return photo }
+        func outward(_ value: CGFloat) -> CGFloat {
+            max(1, ceil(value * edge / long - 1e-6))
+        }
+        return CGSize(width: outward(photo.width), height: outward(photo.height))
+    }
+
+    /// All the sizes the dialog lists for a finished picture. Fractions and
+    /// fixed long edges only appear when they make a useful smaller file.
+    static func options(for photo: CGSize, batch: Bool) -> [ExportSizeChoice] {
+        let long = max(photo.width, photo.height)
+        if long <= 0 {
+            guard batch else {
+                return [ExportSizeChoice(id: "full", title: "Full resolution", detail: "", scale: .full)]
+            }
+            // A batch is measured per photograph. Its card still lists the
+            // common long-edge sizes, named plainly because no one dimensions
+            // line can stand for the whole selection.
+            return [ExportSizeChoice(id: "full", title: "Full resolution", detail: "", scale: .full)]
+                + [("Large", 0.75), ("Medium", 0.5), ("Small", 0.25)].map { title, fraction in
+                    ExportSizeChoice(id: "\(fraction)", title: title,
+                                     detail: "\(Int(fraction * 100))%", scale: .fraction(fraction))
+                }
+                + [3840, 2048, 1600].map { edge in
+                    ExportSizeChoice(id: "\(edge)", title: "\(edge) px long edge",
+                                     detail: "Long edge", scale: .edge(edge))
+                }
+        }
+        var choices = [ExportSizeChoice(id: "full", title: "Full resolution",
+                                        detail: "\(Int(photo.width)) × \(Int(photo.height))", scale: .full)]
+        if !batch {
+            for (title, fraction) in [("Large", 0.75), ("Medium", 0.5), ("Small", 0.25)] {
+                let edge = (long * fraction).rounded()
+                guard edge >= 640, edge < long - 1 else { continue }
+                let pixels = ExportSizeChoice(id: "\(fraction)", title: title, detail: "",
+                                              scale: .fraction(fraction)).pixels(for: photo)
+                choices.append(ExportSizeChoice(id: "\(fraction)", title: title,
+                                                detail: "\(Int(pixels.width)) × \(Int(pixels.height))",
+                                                scale: .fraction(fraction)))
+            }
+        } else {
+            for (title, fraction) in [("Large", 0.75), ("Medium", 0.5), ("Small", 0.25)] {
+                choices.append(ExportSizeChoice(id: "\(fraction)", title: title,
+                                                detail: "\(Int(fraction * 100))%", scale: .fraction(fraction)))
+            }
+        }
+        for edge in [3840, 2048, 1600] where CGFloat(edge) < long - 1 {
+            let pixels = ExportSizeChoice(id: "\(edge)", title: "\(edge) px long edge", detail: "",
+                                          scale: .edge(edge)).pixels(for: photo)
+            choices.append(ExportSizeChoice(id: "\(edge)", title: "\(edge) px long edge",
+                                            detail: "\(Int(pixels.width)) × \(Int(pixels.height))",
+                                            scale: .edge(edge)))
+        }
+        return choices
+    }
+
+    static func choice(id: String, in options: [ExportSizeChoice]) -> ExportSizeChoice {
+        options.first { $0.id == id } ?? options[0]
+    }
+}
+
+private extension ExportSize {
+    static func long(edge: Int) -> ExportSize {
+        ExportSize(edge: .long, pixels: min(max(edge, pixelRange.lowerBound), pixelRange.upperBound))
+    }
+}
+
+/// The dialog's choices, remembered for the next export.
+struct ExportPreferences: Codable, Equatable, Sendable {
+    var format = OutputFormat.png.rawValue
+    var sizeID = "full"
+    var quality = 95
+    var metadata = SaveSettings.MetadataChoice.noLocation.rawValue
+    var canvas = SocialCanvasPreset.none.rawValue
+
+    var outputFormat: OutputFormat {
+        OutputFormat(rawValue: format) ?? .png
+    }
+
+    var metadataChoice: SaveSettings.MetadataChoice {
+        SaveSettings.MetadataChoice(rawValue: metadata) ?? .noLocation
+    }
+
+    var socialCanvas: SocialCanvasPreset {
+        SocialCanvasPreset(rawValue: canvas) ?? .none
+    }
+
+    var saveSettings: SaveSettings {
+        SaveSettings(bitDepth: outputFormat == .tiff ? 16 : 8,
+                     colorSpace: 1, // Display P3, as Fotufilm's desktop encoder writes.
+                     jpegQuality: min(max(quality, SaveSettings.qualityRange.lowerBound),
+                                      SaveSettings.qualityRange.upperBound),
+                     metadata: metadataChoice)
+    }
+
+    func sizeChoice(for output: CGSize, batch: Bool) -> ExportSizeChoice {
+        ExportSizeChoice.choice(id: sizeID, in: ExportSizeChoice.options(for: output, batch: batch))
+    }
+
+    func size(for output: CGSize, batch: Bool = false) -> ExportSize {
+        sizeChoice(for: output, batch: batch).size(for: output)
+    }
+
+    static var defaults: ExportPreferences {
+        var value = ExportPreferences()
+        value.format = OutputFormat.last.rawValue
+        value.quality = SaveSettings.lastQuality
+        value.metadata = SaveSettings.lastMetadata.rawValue
+        return value
+    }
+
+    static var lastExport: ExportPreferences? {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: "exportPreferences.v2") else { return nil }
+            return try? JSONDecoder().decode(ExportPreferences.self, from: data)
+        }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: "exportPreferences.v2")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "exportPreferences.v2")
+            }
+        }
+    }
+
+    func remember() {
+        OutputFormat.last = outputFormat
+        SaveSettings.lastQuality = quality
+        SaveSettings.lastMetadata = metadataChoice
+        Self.lastExport = self
+    }
+}
+
+/// What the sheet exports: one open photograph, or the photographs chosen in
+/// the Library or grid.
+struct ExportSheetRequest {
+    let targets: [URL]
+    let single: Bool
+    let outputSize: CGSize
+    let suggestedName: String
+
+    var count: Int { targets.count }
+    var title: String { single ? "Export image" : "Export \(count) photo\(count == 1 ? "" : "s")" }
+    var exportTitle: String {
+        single ? "Export" : "Export \(count) Photo\(count == 1 ? "" : "s")"
+    }
+}
+
+/// The export card, presented over the workspace like an alert.
+@MainActor
+struct ExportSheet: View {
+    let request: ExportSheetRequest
+    let commit: (ExportPreferences) -> Void
+    let close: () -> Void
+
+    @State private var preference: ExportPreferences
+    @State private var last = ExportPreferences.lastExport
+
+    init(request: ExportSheetRequest, commit: @escaping (ExportPreferences) -> Void, close: @escaping () -> Void) {
+        self.request = request
+        self.commit = commit
+        self.close = close
+        _preference = State(initialValue: .defaults)
+    }
+
+    private var sizes: [ExportSizeChoice] {
+        ExportSizeChoice.options(for: request.outputSize, batch: !request.single)
+    }
+
+    private var selectedSize: ExportSizeChoice {
+        ExportSizeChoice.choice(id: preference.sizeID, in: sizes)
+    }
+
+    private var socialCanvas: SocialCanvasPreset { preference.socialCanvas }
+
+    private var delivered: CGSize {
+        guard request.single else { return request.outputSize }
+        let sized = selectedSize.pixels(for: request.outputSize)
+        return socialCanvas == .none ? sized : socialCanvas.canvasSize(for: sized)
+    }
+
+    private var formatBits: String {
+        preference.outputFormat == .tiff ? "16-bit" : "8-bit"
+    }
+
+    private var formatDetail: String {
+        "Display P3 · \(formatBits)"
+    }
+
+    private var supportsQuality: Bool {
+        preference.outputFormat == .jpeg
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ScrollView {
+                settings
+                    .padding(.top, 2)
+            }
+            .scrollIndicators(.never)
+            .frame(maxHeight: 470)
+            actions
+        }
+        .padding(24)
+        .frame(width: 480, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.cardLine, lineWidth: 1))
+        .shadow(color: .black.opacity(0.35 * Theme.shadowStrength), radius: 32, y: 14)
+        .onExitCommand(perform: close)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(request.title)
+    }
+
+    private var header: some View {
+        Text(request.title)
+            .font(Theme.text(21, weight: 700))
+            .foregroundStyle(Theme.paper)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            lastSettings
+            formatRow
+            sizeRow
+            if supportsQuality { qualityRow }
+            metadataRow
+            canvasPicker
+            socialDetail
+            ExportDetail(summary)
+            ExportDetail(request.single
+                         ? "Exports the finished image with the current crop, border and adjustments."
+                         : "Exports every photo with its own film, crop, border and adjustments into one folder.")
+        }
+    }
+
+    @ViewBuilder
+    private var lastSettings: some View {
+        if let last, last != preference {
+            Button("Use Last Export Settings") { preference = last }
+                .buttonStyle(ExportPillStyle())
+                .padding(.top, 12)
+        }
+    }
+
+    private var formatRow: some View {
+        ExportSelectRow(title: "Format") {
+            exportMenu(title: formatTitle(preference.outputFormat)) {
+                ForEach([OutputFormat.png, .tiff, .jpeg], id: \.self) { format in
+                    choice(formatTitle(format), selected: preference.format == format.rawValue) {
+                        preference.format = format.rawValue
+                    }
+                }
+            }
+        }
+    }
+
+    private var sizeRow: some View {
+        ExportSelectRow(title: "Size") {
+            exportMenu(title: selectedSize.title) {
+                ForEach(sizes) { size in
+                    choice(size.title, detail: size.detail, selected: preference.sizeID == size.id) {
+                        preference.sizeID = size.id
+                    }
+                }
+            }
+        }
+    }
+
+    private var qualityRow: some View {
+        HStack(spacing: 12) {
+            Text("Quality")
+                .font(Theme.ui(13))
+                .foregroundStyle(Theme.label)
+                .frame(width: 82, alignment: .leading)
+            Slider(value: Binding(get: { Double(preference.quality) },
+                                  set: { preference.quality = Int($0.rounded()) }),
+                   in: 1 ... 100, step: 1)
+                .tint(Theme.accent)
+                .accessibilityLabel("JPEG quality")
+            Text("\(preference.quality)")
+                .font(Theme.text(13))
+                .foregroundStyle(Theme.paper)
+                .frame(width: 30, alignment: .trailing)
+        }
+        .frame(height: 38)
+    }
+
+    private var metadataRow: some View {
+        ExportSelectRow(title: "Metadata") {
+            exportMenu(title: metadataTitle(preference.metadataChoice)) {
+                ForEach(SaveSettings.MetadataChoice.allCases, id: \.rawValue) { metadata in
+                    choice(metadataTitle(metadata), selected: preference.metadata == metadata.rawValue) {
+                        preference.metadata = metadata.rawValue
+                    }
+                }
+            }
+        }
+    }
+
+    private var canvasPicker: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Canvas")
+                .font(Theme.ui(13))
+                .foregroundStyle(Theme.label)
+            HStack(spacing: 7) {
+                ForEach(SocialCanvasPreset.allCases) { preset in
+                    SocialCanvasButton(preset: preset, selected: socialCanvas == preset) {
+                        preference.canvas = preset.rawValue
+                    }
+                }
+            }
+        }
+        .padding(.top, 10)
+    }
+
+    @ViewBuilder
+    private var socialDetail: some View {
+        if let detail = socialCanvas.detail {
+            ExportDetail(detail + " The photograph is fitted whole, never cropped.")
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Button("Cancel", action: close)
+                .buttonStyle(ExportPillStyle())
+                .keyboardShortcut(.cancelAction)
+            Button(request.exportTitle) {
+                preference.remember()
+                commit(preference)
+            }
+            .buttonStyle(ExportPillStyle(accent: true))
+            .keyboardShortcut(.defaultAction)
+            .disabled(request.targets.isEmpty)
+        }
+        .padding(.top, 20)
+    }
+
+    private var summary: String {
+        if request.single {
+            "\(Int(delivered.width)) × \(Int(delivered.height)) pixels · \(formatDetail)"
+        } else {
+            "\(request.count) photo\(request.count == 1 ? "" : "s") · \(formatDetail)"
+        }
+    }
+
+    private func formatTitle(_ format: OutputFormat) -> String {
+        switch format {
+        case .png: "PNG"
+        case .tiff: "TIFF · 16-bit"
+        case .jpeg: "JPEG"
+        }
+    }
+
+    private func metadataTitle(_ choice: SaveSettings.MetadataChoice) -> String {
+        switch choice {
+        case .preserve: "Include Location"
+        case .noLocation: "Capture Details"
+        case .strip: "No Metadata"
+        }
+    }
+
+    private func exportMenu<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu(content: content) {
+            ExportMenuLabel(title: title)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+    }
+
+    @ViewBuilder
+    private func choice(_ title: String, detail: String? = nil, selected: Bool,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                if let detail, !detail.isEmpty {
+                    Spacer()
+                    Text(detail).foregroundStyle(Theme.dim)
+                }
+                if selected {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+    }
+}
+
+private struct ExportSelectRow<Control: View>: View {
+    let title: String
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(Theme.ui(13))
+                .foregroundStyle(Theme.label)
+                .frame(width: 82, alignment: .leading)
+            control
+                .frame(maxWidth: 260)
+        }
+        .frame(height: 38)
+    }
+}
+
+private struct ExportMenuLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(Theme.ui(13))
+                .foregroundStyle(Theme.paper)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(Theme.dim)
+        }
+        .padding(.horizontal, 9)
+        .frame(width: 260, height: 28)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.cardLine, lineWidth: 1))
+        .contentShape(Rectangle())
+    }
+}
+
+private struct ExportDetail: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(Theme.ui(11.5))
+            .foregroundStyle(Theme.dim)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 9)
+    }
+}
+
+private struct SocialCanvasButton: View {
+    let preset: SocialCanvasPreset
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Theme.dim.opacity(0.22))
+                    RoundedRectangle(cornerRadius: 2)
+                        .strokeBorder(selected ? Theme.accent : hovered ? Theme.label : Theme.track,
+                                      lineWidth: selected ? 1.4 : 1)
+                    if let aspect = preset.aspect {
+                        let ratio = aspect.width / aspect.height
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(Theme.paper.opacity(0.8))
+                            .frame(width: ratio >= 1 ? 25 : 25 * ratio,
+                                   height: ratio >= 1 ? 25 / ratio : 25)
+                    } else {
+                        Image(systemName: "slash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .frame(width: 43, height: 35)
+                Text(preset.title)
+                    .font(Theme.ui(10.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.paper : Theme.dim)
+                    .lineLimit(1)
+                if let shape = preset.shape {
+                    Text(shape).font(Theme.text(8.5)).foregroundStyle(Theme.dim.opacity(0.75))
+                } else {
+                    Text(" ").font(Theme.text(8.5))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(hovered ? Theme.card : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(preset.shape.map { "\(preset.title) \($0) canvas" } ?? "No social canvas")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct ExportPillStyle: ButtonStyle {
+    var accent = false
+    func makeBody(configuration: Configuration) -> some View {
+        Pill(configuration: configuration, accent: accent)
+    }
+
+    private struct Pill: View {
+        let configuration: Configuration
+        let accent: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .font(Theme.ui(13, weight: .medium))
+                .foregroundStyle(accent ? Theme.onAccent : Theme.paper)
+                .padding(.horizontal, 15)
+                .frame(height: 30)
+                .background(Capsule().fill(accent ? Theme.accent : Theme.card))
+                .overlay(Capsule().strokeBorder(accent ? .clear : Theme.cardLine, lineWidth: 1))
+                .brightness(configuration.isPressed ? -0.08 : hovered ? 0.03 : 0)
+                .opacity(enabled ? 1 : Theme.disabledOpacity)
+                .contentShape(Capsule())
+                .onHover { hovered = $0 && enabled }
+        }
+    }
+}
+
+/// Shows the export card over the workspace, the way an alert hangs beneath
+/// the title bar. It takes the window's keys while it is up and restores the
+/// previous focus when it closes.
+@MainActor
+final class ExportSheetPresenter {
+    private let model: EditorModel
+    private weak var window: NSWindow?
+    private let root: NSView
+    private var cover: AlertCover?
+    private var host: NSHostingView<AnyView>?
+    private weak var returnFocus: NSResponder?
+    private var request: ExportSheetRequest?
+
+    init(model: EditorModel, window: NSWindow, root: NSView) {
+        self.model = model
+        self.window = window
+        self.root = root
+    }
+
+    var isShown: Bool { cover?.superview != nil }
+
+    func show(_ request: ExportSheetRequest) {
+        guard let window else { return }
+        self.request = request
+        let cover = cover ?? {
+            let cover = AlertCover(frame: root.bounds)
+            cover.autoresizingMask = [.width, .height]
+            cover.clipsToBounds = true
+            self.cover = cover
+            return cover
+        }()
+        if cover.superview == nil {
+            cover.frame = root.bounds
+            root.addSubview(cover, positioned: .above, relativeTo: nil)
+            returnFocus = window.firstResponder
+        }
+        cover.dim.frame = cover.bounds
+        cover.dim.autoresizingMask = [.width, .height]
+        let view = AnyView(ExportSheet(
+            request: request,
+            commit: { [weak self] preference in
+                guard let self else { return }
+                let request = self.request
+                self.close()
+                guard let request else { return }
+                self.model.exportFromSheet(request, preferences: preference)
+            },
+            close: { [weak self] in self?.close() }
+        ).padding(24))
+        let host = host ?? NSHostingView(rootView: view)
+        host.rootView = view
+        self.host = host
+        if host.superview !== cover {
+            cover.addSubview(host)
+        }
+        let size = host.fittingSize
+        let height = min(size.height, max(320, cover.bounds.height - 28))
+        host.frame = NSRect(x: ((cover.bounds.width - 528) / 2).rounded(),
+                            y: ((cover.bounds.height - height) / 2).rounded(),
+                            width: 528, height: height)
+        host.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        host.setAccessibilityLabel(request.title)
+        window.standardWindowButton(.closeButton)?.isEnabled = false
+        window.makeFirstResponder(host)
+        cover.dim.alphaValue = 1
+    }
+
+    func close() {
+        guard let cover, cover.superview != nil else { return }
+        window?.standardWindowButton(.closeButton)?.isEnabled = true
+        if let window, let returnFocus, (returnFocus as? NSView)?.window === window {
+            window.makeFirstResponder(returnFocus)
+        }
+        cover.removeFromSuperview()
+        request = nil
+    }
+}
+
+/// Writes the engine's finished image onto the posting canvas without
+/// touching its pixels. ImageIO carries the source metadata across; the
+/// composite stays in the encoder's colour space and bit depth.
+enum SocialCanvasComposer {
+    static func compose(source: URL, destination: URL, preset: SocialCanvasPreset,
+                        jpegQuality: Int) throws {
+        guard preset != .none else {
+            try FileManager.default.copyItem(at: source, to: destination)
+            return
+        }
+        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
+              let type = CGImageSourceGetType(imageSource) else {
+            throw EngineError(message: "Could not read the finished export for its social canvas.")
+        }
+        let photo = CGSize(width: image.width, height: image.height)
+        let canvas = preset.canvasSize(for: photo)
+        let rect = preset.imageRect(for: photo)
+        let colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = CIContext(options: [.workingColorSpace: colorSpace,
+                                          .outputColorSpace: colorSpace,
+                                          .cacheIntermediates: false])
+        let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 1))
+            .cropped(to: CGRect(origin: .zero, size: canvas))
+        let placed = CIImage(cgImage: image)
+            .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
+        let composite = placed.composited(over: white)
+        let format: CIFormat = image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8
+        guard let rendered = context.createCGImage(composite, from: CGRect(origin: .zero, size: canvas),
+                                                   format: format, colorSpace: colorSpace) else {
+            throw EngineError(message: "Could not fit the photograph onto its social canvas.")
+        }
+        var properties = (CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]) ?? [:]
+        properties[kCGImagePropertyOrientation] = 1
+        properties[kCGImageDestinationLossyCompressionQuality] = Double(jpegQuality) / 100
+        guard let destinationSource = CGImageDestinationCreateWithURL(
+            destination as CFURL, type, 1, nil
+        ) else {
+            throw EngineError(message: "Could not prepare the social canvas file.")
+        }
+        CGImageDestinationAddImage(destinationSource, rendered, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destinationSource) else {
+            throw EngineError(message: "Could not write the social canvas file.")
+        }
+    }
+}

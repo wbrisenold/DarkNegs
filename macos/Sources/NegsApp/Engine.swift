@@ -517,6 +517,7 @@ final class EngineClient: @unchecked Sendable {
         size: ExportSize = .full,
         save: SaveSettings = SaveSettings(),
         engine: ExportEngine = .reference,
+        canvas: SocialCanvasPreset = .none,
         rating: Int? = nil
     ) async throws -> ExportOutcome {
         let fm = FileManager.default
@@ -583,6 +584,26 @@ final class EngineClient: @unchecked Sendable {
             throw EngineError(
                 message: "Export failed.\(hint)\n\(diagnostic.isEmpty ? "Unknown exporter error" : String(diagnostic.suffix(4000)))"
             )
+        }
+        if canvas != .none {
+            // The exporter's file is complete; the social frame is only white
+            // around it. Compose off the main actor, then commit that file in
+            // its place before the rating is embedded.
+            let composed = destination.deletingLastPathComponent()
+                .appendingPathComponent(".negs-canvas-\(UUID().uuidString).\(destination.pathExtension)")
+            temporaryFiles.append(composed)
+            defer { try? fm.removeItem(at: composed) }
+            try await Task.detached(priority: .userInitiated) {
+                try SocialCanvasComposer.compose(source: staging, destination: composed,
+                                                 preset: canvas, jpegQuality: save.jpegQuality)
+            }.value
+            if cancelled {
+                throw CancellationError()
+            }
+            try fm.removeItem(at: staging)
+            guard rename(composed.path, staging.path) == 0 else {
+                throw EngineError(message: "Could not prepare the social canvas: \(String(cString: strerror(errno)))")
+            }
         }
         if let rating {
             try await ExportRating.embedOffMain(rating, in: staging)

@@ -32,20 +32,27 @@ The Library is one folder tree, not an album catalog. Choose a folder with
 imported, moved or copied. Changing the root changes the whole Library.
 The choice is remembered with a security-scoped bookmark.
 
-The sidebar has **All Media**, **Unflagged**, **Picks**, **Rejected**,
-**Recently Added** (all media, newest first), **Five Stars**, **Unrated** and,
-when files are missing, **Missing**. The search field matches file and folder
-names. The filter row adds OpenPhotoCull's
-**Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and **Duplicates**
-chips. Filters narrow what the grid shows; they never change a mark. A file that
-goes offline stays under **Missing** with the rating and flag it had, so a
-disconnected drive does not erase the decisions made on it.
+The sidebar has **All Assets**, **Review**, **Unflagged**, **Picks**,
+**Rejected** and **Unrated**, then every folder in the tree, OpenPhotoCull's
+cull filters, and **Statistics**. **Missing** appears when files are offline.
+The search field matches file and folder names. The toolbar's filter button
+opens the **Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and
+**Duplicates** chips. Filters narrow what the grid shows; they never change a
+mark. A file that goes offline stays under **Missing** with the rating and flag
+it had, so a disconnected drive does not erase the decisions made on it.
 
-The grid is a justified mosaic by default; **Grid** adds file names and a
-thumbnail-size slider. Click selects, ⌘-click toggles, ⇧-click extends a
-range, and double-click opens the photograph in Develop. The inspector shows
-the photograph, its folder, rating, flag, file metadata and, once analyzed,
-the cull verdicts, duplicate group, scene and face count.
+The gallery is a justified contact sheet by default; **Grid** switches to equal
+squares, and **Waterfall** keeps fixed columns with the photographs' own
+heights. Click selects, ⌘-click toggles, ⇧-click extends a range, and
+double-click opens the photograph in Develop. The inspector shows the
+photograph, its folder, rating, flag, file metadata and, once analyzed, the
+cull verdicts, duplicate group, scene and face count.
+
+**Review** (sidebar, toolbar, or R) is a full-stage culling page: one photograph,
+its rating and flag controls, the cull verdicts, and a filmstrip of the filtered
+set. ← and → move; P, X and U mark; 0–5 rate; Return opens Develop; Esc returns
+to the gallery. The details rail hides automatically on narrow windows and can
+be toggled from the Review toolbar.
 
 Ratings and flags are written to the same `.negs` file as Develop:
 

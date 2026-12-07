@@ -436,6 +436,7 @@ private struct NameField: NSViewRepresentable {
         field.cell?.wraps = false
         field.setAccessibilityLabel("Preset name")
         field.delegate = context.coordinator
+        Theme.follow(field) { [weak field] in field?.textColor = Theme.NS.paper }
         return field
     }
 

@@ -167,6 +167,18 @@ final class TitleBand: NSView {
         showAdjustmentsButton.isHidden = true
         addSubview(showAdjustmentsButton)
         synchronizeWorkspaceSelection()
+        Theme.follow(self) { [weak self] in
+            guard let self else { return }
+            layer?.backgroundColor = Theme.NS.bg.cgColor
+            name.textColor = Theme.NS.paper
+            workspaceSwitcher.appearance = Theme.appearance
+            exportButton.appearance = Theme.appearance
+            exportButton.bezelColor = Theme.NS.panel
+            exportButton.contentTintColor = Theme.NS.paper
+            showAdjustmentsButton.appearance = Theme.appearance
+            showAdjustmentsButton.bezelColor = Theme.NS.panel
+            showAdjustmentsButton.contentTintColor = Theme.NS.paper
+        }
     }
 
     @available(*, unavailable)

@@ -50,4 +50,10 @@ The Git commit remains after the Actions artifact expires, so the matching app c
 
 ## Swift tests
 
-CI builds the Swift app and packages it. This repository has no XCTest target and does not run `swift test`; the selected Command Line Tools do not ship XCTest. Do not attempt a local XCTest run or report it as pending verification. Rely on the CI app build, then the user's screen check.
+CI builds the Swift app and packages it. The selected Command Line Tools do not ship XCTest, so the older XCTest target cannot run on this workstation. They do ship Swift Testing; the Statistics model checks run without launching the UI:
+
+```sh
+scripts/check_stats.sh
+```
+
+`scripts/check_stats.sh` runs the `NegsStatsTests` target with `NEGS_STATS_ONLY=1`, which leaves the XCTest target out of that focused run. The XCTest target remains in `macos/Package.swift` for a full Xcode toolchain. Do not report an XCTest run as missing or pending verification.

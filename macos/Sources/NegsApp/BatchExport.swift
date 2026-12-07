@@ -46,6 +46,11 @@ struct BatchOptions: Codable, Equatable, Sendable {
     var custom = "{name}_{film}"
     var existing = BatchExisting.number
     var lowMemory = false
+    /// The social canvas raw value; nil for a plain export.
+    var canvas: String?
+    /// A fraction of the finished long edge (0.75, 0.5, 0.25); nil for a
+    /// fixed or full size.
+    var sizeFraction: Double?
     /// Handed to Lightroom when the batch ends (ticket 48).
     var lightroom: LightroomKind?
 
@@ -59,6 +64,19 @@ struct BatchOptions: Codable, Equatable, Sendable {
 
     var size: ExportSize {
         ExportSize(edge: ExportSize.Edge(rawValue: edge) ?? .full, pixels: pixels)
+    }
+
+    var socialCanvas: SocialCanvasPreset {
+        SocialCanvasPreset(rawValue: canvas ?? "") ?? .none
+    }
+
+    /// The size chosen in the export card, measured on this photograph's
+    /// finished picture. `size` remains the fallback when its crop is unknown.
+    func size(for photo: CGSize) -> ExportSize {
+        guard let sizeFraction, photo.width > 0, photo.height > 0 else { return size }
+        let edge = Int((max(photo.width, photo.height) * sizeFraction).rounded())
+        return ExportSize(edge: .long, pixels: min(max(edge, ExportSize.pixelRange.lowerBound),
+                                                  ExportSize.pixelRange.upperBound))
     }
 
     var save: SaveSettings {

@@ -818,6 +818,14 @@ private struct TraySearchField: NSViewRepresentable {
         field.setAccessibilityLabel("Search films")
         field.delegate = context.coordinator
         field.stringValue = visit.query
+        Theme.follow(field) { [weak field] in
+            guard let field else { return }
+            field.textColor = Theme.NS.paper
+            field.placeholderAttributedString = NSAttributedString(
+                string: "Search films",
+                attributes: [.font: font, .foregroundColor: Theme.NS.dim]
+            )
+        }
         return field
     }
 

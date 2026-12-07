@@ -29,7 +29,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Sendable {
     /// The line under the swatches in Settings › Look.
     var hint: String {
         switch self {
-        case .darkroom: "Warm black, cream ink and the yellow pencil. The default."
+        case .darkroom: "AfterFrame black, neutral ink and the amber pencil. The default."
         case .contactSheet: "Ivory paper and the red grease pencil; the strip stays black film."
         case .lightTable: "Lit white, graphite type and a yellow highlighter."
         case .daylight: "Soft grey with an amber pencil, the calmest of the light ones."
@@ -123,12 +123,16 @@ struct Palette: Sendable {
         filmNS = NSColors(filmHex)
     }
 
-    private static let darkroomHex = Hex(bg: 0x0C0B0A, panel: 0x161513, film: 0x000000, grid: 0x000000,
-                                         line: 0x2B2925, track: 0x47443D, dim: 0x918A7C, label: 0xBEB6A7, paper: 0xF2EBDD,
-                                         accent: 0xFFD23F, fill: 0xFFD23F, onFill: 0x14120C, warn: 0xFF8A66, blank: 0x1C1B18)
+    // AfterFrame's studio black, with Omarchy's amber pencil. Built from
+    // Theme.Hex so chrome, the viewer sheet and the swatches cannot drift.
+    private static let darkroomHex = Hex(bg: Theme.Hex.bg, panel: Theme.Hex.panel, film: Theme.Hex.film,
+                                         grid: Theme.Hex.bg, line: Theme.Hex.line, track: Theme.Hex.track,
+                                         dim: Theme.Hex.dim, label: Theme.Hex.label, paper: Theme.Hex.paper,
+                                         accent: Theme.Hex.accent, fill: Theme.Hex.accent, onFill: Theme.Hex.onAccent,
+                                         warn: Theme.Hex.warn, blank: Theme.Hex.blank)
 
     static let all: [AppTheme: Palette] = [
-        // The T2 · Label tokens (IMPLEMENTATION.md §2.1), unchanged.
+        // AfterFrame's near-black studio chrome, Omarchy's amber pencil.
         .darkroom: Palette(darkroomHex, dark: true),
         // Ivory paper and the red grease pencil of a Magnum contact sheet; the
         // strip stays black film, its inks Darkroom's with a brighter red.

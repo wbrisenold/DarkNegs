@@ -13,45 +13,85 @@ enum Theme {
         ThemeStore.shared.palette
     }
 
-    /// The colour tokens as 0xRRGGBB, for the contrast tests and the hex
-    /// lookups below. The chosen theme's.
+    /// Darkroom's fixed 0xRRGGBB tokens: the viewer sheet's reference, the
+    /// contrast tests and the palette seed. Live chrome reads `palette`.
     enum Hex {
         /// The sheet the photograph lies on (canvas, grid).
-        static let bg: UInt32 = 0x1B1B1B
-        static let panel: UInt32 = 0x262626
-        /// Warm raised surface for inspector cards, distinct from the rail.
-        static let card: UInt32 = 0x2B2B2B
-        static let cardLine: UInt32 = 0x3A3A3A
-        static let film: UInt32 = 0x121212
-        static let line: UInt32 = 0x3A3A3A
-        static let track: UInt32 = 0x555555
-        static let dim: UInt32 = 0x969696
-        static let label: UInt32 = 0xC8C8C8
-        static let paper: UInt32 = 0xF1F1F1
-        /// Omarchy / Gruvbox inspired amber over Resolve graphite.
+        static let bg: UInt32 = 0x060607
+        static let panel: UInt32 = 0x111113
+        /// Raised surface for inspector cards and selected rows.
+        static let card: UInt32 = 0x19191C
+        static let cardLine: UInt32 = 0x2A2A2F
+        static let film: UInt32 = 0x040405
+        static let line: UInt32 = 0x222226
+        static let track: UInt32 = 0x3B3B42
+        static let dim: UInt32 = 0x8B8B92
+        static let label: UInt32 = 0xBEBEC3
+        static let paper: UInt32 = 0xF2F2F2
+        /// Omarchy / Gruvbox inspired amber over AfterFrame black.
         static let accent: UInt32 = 0xD79921
         static let warn: UInt32 = 0xEF7265
-        /// Selection ring. Blue, so amber stays the action colour.
-        static let select: UInt32 = 0x4C8DFF
-        static let onAccent: UInt32 = 0x171717
-        static let blank: UInt32 = 0x222222
+        /// Selection ring stays white, like AfterFrame; amber is action only.
+        static let select: UInt32 = 0xEDEDEF
+        static let onAccent: UInt32 = 0x17130A
+        static let blank: UInt32 = 0x141416
     }
 
-    static let bg = color(Hex.bg), panel = color(Hex.panel), film = color(Hex.film)
-    static let card = color(Hex.card), cardLine = color(Hex.cardLine)
-    static let line = color(Hex.line), track = color(Hex.track), dim = color(Hex.dim)
-    static let label = color(Hex.label), paper = color(Hex.paper), accent = color(Hex.accent)
-    static let warn = color(Hex.warn), onAccent = color(Hex.onAccent), blank = color(Hex.blank)
-    static let select = color(Hex.select)
+    // The live tokens follow the chosen palette. Theme.Hex stays the
+    // Darkroom reference for the viewer sheet, tests and palette seeds.
+    static var bg: Color { palette.colors.bg }
+    static var panel: Color { palette.colors.panel }
+    static var film: Color { palette.colors.film }
+    static var card: Color { color(cardHex) }
+    static var cardLine: Color { palette.colors.line }
+    static var line: Color { palette.colors.line }
+    static var track: Color { palette.colors.track }
+    static var dim: Color { palette.colors.dim }
+    static var label: Color { palette.colors.label }
+    static var paper: Color { palette.colors.paper }
+    static var accent: Color { palette.colors.accent }
+    static var warn: Color { palette.colors.warn }
+    static var onAccent: Color { palette.colors.onFill }
+    static var blank: Color { palette.colors.blank }
+    static var select: Color { color(selectHex) }
+
+    /// A raised surface: a touch of paper over the panel on dark themes,
+    /// the sheet itself on light ones.
+    private static var cardHex: UInt32 {
+        palette.dark ? blend(palette.hex.panel, palette.hex.paper, 0.04) : palette.hex.bg
+    }
+
+    /// White ring on dark, amber on light.
+    private static var selectHex: UInt32 {
+        palette.dark ? palette.hex.paper : palette.hex.accent
+    }
+
+    private static func blend(_ a: UInt32, _ b: UInt32, _ amount: Double) -> UInt32 {
+        let (ar, ag, ab) = components(a), (br, bg, bb) = components(b)
+        func channel(_ x: Double, _ y: Double) -> UInt32 {
+            UInt32((x + (y - x) * amount) * 255 + 0.5)
+        }
+        return channel(ar, br) << 16 | channel(ag, bg) << 8 | channel(ab, bb)
+    }
 
     /// The same tokens for AppKit and Core Animation. Colours set once on a
     /// view or layer must be set again on `Theme.didChange`.
     enum NS {
-        static let bg = nsColor(Hex.bg), panel = nsColor(Hex.panel), film = nsColor(Hex.film)
-        static let card = nsColor(Hex.card), cardLine = nsColor(Hex.cardLine)
-        static let line = nsColor(Hex.line), track = nsColor(Hex.track), dim = nsColor(Hex.dim)
-        static let label = nsColor(Hex.label), paper = nsColor(Hex.paper), accent = nsColor(Hex.accent)
-        static let warn = nsColor(Hex.warn), onAccent = nsColor(Hex.onAccent), blank = nsColor(Hex.blank)
+        static var bg: NSColor { nsColor(palette.hex.bg) }
+        static var panel: NSColor { nsColor(palette.hex.panel) }
+        static var film: NSColor { nsColor(palette.hex.film) }
+        static var card: NSColor { nsColor(cardHex) }
+        static var cardLine: NSColor { nsColor(palette.hex.line) }
+        static var line: NSColor { nsColor(palette.hex.line) }
+        static var track: NSColor { nsColor(palette.hex.track) }
+        static var dim: NSColor { nsColor(palette.hex.dim) }
+        static var label: NSColor { nsColor(palette.hex.label) }
+        static var paper: NSColor { nsColor(palette.hex.paper) }
+        static var accent: NSColor { nsColor(palette.hex.accent) }
+        static var warn: NSColor { nsColor(palette.hex.warn) }
+        static var onAccent: NSColor { nsColor(palette.hex.onFill) }
+        static var blank: NSColor { nsColor(palette.hex.blank) }
+        static var select: NSColor { nsColor(selectHex) }
     }
 
     /// The inks on the film (the strip, the tray, the leader). The same as

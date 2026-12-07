@@ -573,6 +573,7 @@ struct ValueField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.setAccessibilityLabel(title)
         field.delegate = context.coordinator
+        Theme.follow(field) { [weak field] in field?.textColor = Theme.NS.paper }
         return field
     }
 

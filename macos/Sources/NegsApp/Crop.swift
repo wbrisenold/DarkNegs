@@ -134,6 +134,8 @@ struct Orientation: Equatable, Sendable {
 enum CropAspect: String, Codable, Sendable, CaseIterable, Identifiable {
     case original, freeform, square
     case sixteenNine = "16:9", threeTwo = "3:2", fourThree = "4:3", fiveFour = "5:4", sevenFive = "7:5"
+    /// The portrait posting shapes, alongside the camera ratios.
+    case fourFive = "4:5", nineSixteen = "9:16"
     case custom
 
     var id: String {
@@ -173,6 +175,8 @@ enum CropAspect: String, Codable, Sendable, CaseIterable, Identifiable {
         case .fourThree: 4.0 / 3
         case .fiveFour: 1.25
         case .sevenFive: 1.4
+        case .fourFive: 5.0 / 4
+        case .nineSixteen: 16.0 / 9
         }
     }
 
@@ -534,6 +538,10 @@ enum CropGeometry {
         self.aspect = aspect
         if aspect == .original {
             portrait = photo.height > photo.width
+        } else if aspect == .fourFive || aspect == .nineSixteen {
+            // The posting shapes are portrait first; Orientation can still
+            // turn them if that is what the photograph needs.
+            portrait = true
         }
         refit()
     }

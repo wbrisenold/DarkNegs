@@ -47,7 +47,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .all: "All Media"
+        case .all: "All Assets"
         case .unflagged: "Unflagged"
         case .picked: "Picks"
         case .rejected: "Rejected"
@@ -175,6 +175,19 @@ private struct ScanFailure: Error, Sendable {
     var filter: LibraryFilter = .all
     var sort: LibrarySort = .newest
     var search = ""
+    /// Set by a Statistics row; narrows the grid without touching marks.
+    var cameraFilter: String?
+    var unknownCameraFilter = false
+    var lensFilter: String?
+    var statFilter: LibraryStatsFilter?
+    var dateFilter: LibraryStatsDateFilter?
+    var folderFilter: String?
+    /// Set by the shooting-calendar summary: only photographs with a capture
+    /// date belong to the set that calendar counted.
+    var requiresCaptureDate = false
+    /// The range the Statistics page is showing. The page and the date filter
+    /// its rows hand to the grid come from this one value, never two copies.
+    var statsRange: LibraryStatsRange = .all
     var reviewFilters: Set<CullFilter> = []
     var selectedURLs: Set<URL> = []
     var currentURL: URL?
@@ -281,9 +294,7 @@ private struct ScanFailure: Error, Sendable {
         currentURL = nil
         hasScanned = false
         isLoading = true
-        filter = .all
-        reviewFilters = []
-        search = ""
+        clearFilters()
         loadError = nil
         Task { await scan() }
     }
@@ -453,10 +464,108 @@ private struct ScanFailure: Error, Sendable {
 
     // MARK: Visible items
 
+    var hasScopedFilters: Bool {
+        cameraFilter != nil || unknownCameraFilter || lensFilter != nil || statFilter != nil
+            || dateFilter != nil || folderFilter != nil || requiresCaptureDate
+    }
+
+    func clearScopes() {
+        cameraFilter = nil
+        unknownCameraFilter = false
+        lensFilter = nil
+        statFilter = nil
+        dateFilter = nil
+        folderFilter = nil
+        requiresCaptureDate = false
+        pruneSelection()
+    }
+
+    /// Clear every browse filter, including Statistics scopes. Marks stay.
+    func clearFilters() {
+        filter = .all
+        reviewFilters = []
+        search = ""
+        statsRange = .all
+        clearScopes()
+    }
+
+    /// Statistics is a whole-library view. Reset every grid filter and range
+    /// before showing it, so no row can describe a narrower set than the grid
+    /// it opens.
+    func beginStatistics() {
+        clearFilters()
+    }
+
+    /// Apply a Statistics row's scope to the grid. Scopes not named by the row
+    /// are cleared, and the row's date filter is the only date filter used.
+    func applyStatsSelection(_ selection: LibraryStatsSelection,
+                             dateFilter: LibraryStatsDateFilter?)
+    {
+        cameraFilter = nil
+        unknownCameraFilter = false
+        lensFilter = nil
+        statFilter = nil
+        folderFilter = nil
+        requiresCaptureDate = false
+        self.dateFilter = dateFilter
+        switch selection {
+        case let .filter(filter):
+            self.filter = filter
+            reviewFilters = []
+            search = ""
+        case let .camera(camera):
+            filter = .all
+            reviewFilters = []
+            search = ""
+            cameraFilter = camera
+        case .unknownCamera:
+            filter = .all
+            reviewFilters = []
+            search = ""
+            unknownCameraFilter = true
+        case let .lens(lens):
+            filter = .all
+            reviewFilters = []
+            search = ""
+            lensFilter = lens
+        case let .histogram(filter):
+            self.filter = .all
+            reviewFilters = []
+            search = ""
+            statFilter = filter
+        case let .cull(filter):
+            self.filter = .all
+            search = ""
+            reviewFilters = [filter]
+        case let .folder(folder):
+            filter = .all
+            reviewFilters = []
+            search = ""
+            folderFilter = folder
+        case .dated:
+            filter = .all
+            reviewFilters = []
+            search = ""
+            requiresCaptureDate = true
+        }
+        pruneSelection()
+    }
+
     var visibleItems: [LibraryAsset] {
         let tokens = search.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         var list = items.filter { item in
+            let captureDate = dateFilter != nil || requiresCaptureDate
+                ? LibraryStats.date(of: item, calendar: .current) : nil
             guard item.matches(filter) else { return false }
+            if let cameraFilter, item.analysis?.cameraName != cameraFilter { return false }
+            if unknownCameraFilter {
+                guard let analysis = item.analysis, analysis.cameraName == nil else { return false }
+            }
+            if let lensFilter, item.analysis?.lensName != lensFilter { return false }
+            if let statFilter, !statFilter.matches(item.analysis) { return false }
+            if let dateFilter, !dateFilter.contains(captureDate) { return false }
+            if let folderFilter, item.folder != folderFilter { return false }
+            if requiresCaptureDate, captureDate == nil { return false }
             guard !tokens.isEmpty || !reviewFilters.isEmpty else { return true }
             if !tokens.isEmpty {
                 let haystack = "\(item.file.name) \(item.folder)".lowercased()

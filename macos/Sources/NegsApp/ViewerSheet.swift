@@ -33,7 +33,7 @@ enum ViewerSheet: String, CaseIterable, Identifiable, Sendable {
     /// 0xRRGGBB, sRGB.
     var hex: UInt32 {
         switch self {
-        case .theme: Theme.Hex.bg
+        case .theme: Theme.palette.hex.bg
         case .darkroom: AppTheme.darkroom.palette.hex.bg
         case .black: 0x000000
         // Lightroom's and Photoshop's Dark Gray, about.
@@ -52,12 +52,10 @@ enum ViewerSheet: String, CaseIterable, Identifiable, Sendable {
         Theme.color(hex)
     }
 
-    /// The canvas's inks on this sheet, worked out once.
+    /// The canvas's inks on this sheet; the theme's own follow a theme change.
     var ink: SheetInk {
-        Self.inks[self] ?? SheetInk(sheet: Theme.Hex.bg)
+        SheetInk(sheet: hex)
     }
-
-    private static let inks = Dictionary(uniqueKeysWithValues: allCases.map { ($0, SheetInk(sheet: $0.hex)) })
 }
 
 /// The inks the canvas draws with on a sheet: the caption, the label, the
@@ -156,8 +154,8 @@ struct SheetInk: Equatable, Sendable {
             }
             hex[keyPath: role.ink] = OKLCH.solve(sheet: sheet, contrast: target, chroma: role.chroma, hue: role.hue, light: light)
         }
-        if Theme.contrast(sheet, Theme.Hex.accent) >= Self.markFloor {
-            hex.accent = Theme.Hex.accent
+        if Theme.contrast(sheet, palette.hex.accent) >= Self.markFloor {
+            hex.accent = palette.hex.accent
         } else if Theme.contrast(sheet, AppTheme.darkroom.palette.hex.accent) >= Self.markFloor {
             hex.accent = AppTheme.darkroom.palette.hex.accent
         } else if light {
@@ -173,7 +171,7 @@ struct SheetInk: Equatable, Sendable {
 }
 
 private struct SheetInkKey: EnvironmentKey {
-    static let defaultValue = ViewerSheet.theme.ink
+    static var defaultValue: SheetInk { ViewerSheet.theme.ink }
 }
 
 extension EnvironmentValues {

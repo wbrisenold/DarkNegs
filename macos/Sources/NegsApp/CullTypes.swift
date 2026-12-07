@@ -67,14 +67,33 @@ struct CullAnalysis: Codable, Hashable, Sendable {
     var phash: String?
     /// EXIF DateTimeOriginal, else the file's modification time.
     var captureTimestamp: Int64?
+    /// EXIF local calendar day (`yyyy-MM-dd`) before time-zone conversion.
+    var captureDay: String?
     /// Display values read with the frame, not used by any verdict.
     var pixelWidth: Int?
     var pixelHeight: Int?
     var camera: String?
+    var lens: String?
     var iso: Int?
     var aperture: Double?
     var shutterSpeed: String?
     var focalLengthMM: Double?
+
+    /// Camera and lens trimmed for grouping; nil when the frame has none.
+    var cameraName: String? {
+        guard let camera else { return nil }
+        var words = camera.split(whereSeparator: \.isWhitespace).map(String.init)
+        while words.count > 1, words[0].caseInsensitiveCompare(words[1]) == .orderedSame {
+            words.removeFirst()
+        }
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    var lensName: String? {
+        guard let lens else { return nil }
+        let name = lens.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
 
     var isEmpty: Bool {
         blur == nil && exposure == nil && closedEyes == nil && subjectFocus == nil

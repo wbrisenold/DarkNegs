@@ -30,7 +30,9 @@ private struct CullEXIF {
     var shutter: String?
     var iso: Int?
     var camera: String?
+    var lens: String?
     var timestamp: Int64?
+    var captureDay: String?
     var width: Int?
     var height: Int?
 }
@@ -99,9 +101,11 @@ enum CullFrameAnalyzer {
             return CullFrameResult(url: url, analysis: nil, embeddings: decoded.embeddings)
         }
         analysis.captureTimestamp = decoded.exif.timestamp
+        analysis.captureDay = decoded.exif.captureDay
         analysis.pixelWidth = decoded.exif.width
         analysis.pixelHeight = decoded.exif.height
         analysis.camera = decoded.exif.camera
+        analysis.lens = decoded.exif.lens
         analysis.iso = decoded.exif.iso
         analysis.aperture = decoded.exif.aperture
         analysis.shutterSpeed = decoded.exif.shutter
@@ -180,7 +184,11 @@ enum CullFrameAnalyzer {
             .flatMap { ($0 as? [CFString: Any])?[kCGImagePropertyTIFFMake] as? String }
         let model = properties?[kCGImagePropertyTIFFDictionary]
             .flatMap { ($0 as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String }
+        let lens = exif?[kCGImagePropertyExifLensModel] as? String
+            ?? (properties?[kCGImagePropertyExifAuxDictionary]
+                .flatMap { ($0 as? [CFString: Any])?[kCGImagePropertyExifAuxLensModel] as? String })
         var timestamp: Int64?
+        var captureDay: String?
         if let text = exif?[kCGImagePropertyExifDateTimeOriginal] as? String {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -192,12 +200,19 @@ enum CullFrameAnalyzer {
                 formatter.dateFormat = format
                 if let date = formatter.date(from: cleaned) {
                     timestamp = Int64(date.timeIntervalSince1970)
+                    captureDay = cleaned.split(separator: " ").first.map {
+                        $0.replacingOccurrences(of: ":", with: "-")
+                    }
                     break
                 }
             }
         }
         if timestamp == nil, let modified = file.modified {
             timestamp = Int64(modified.timeIntervalSince1970)
+            let parts = Calendar.current.dateComponents([.year, .month, .day], from: modified)
+            if let year = parts.year, let month = parts.month, let day = parts.day {
+                captureDay = String(format: "%04d-%02d-%02d", year, month, day)
+            }
         }
         // The analysis compares shape as shown. EXIF stores the sensor frame,
         // so orientations 5–8 turn it a quarter to show it upright.
@@ -210,11 +225,24 @@ enum CullFrameAnalyzer {
             focalLength: number(kCGImagePropertyExifFocalLength),
             shutter: number(kCGImagePropertyExifExposureTime).map(shutterText),
             iso: iso,
-            camera: [make, model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "),
+            camera: cameraName(make: make, model: model),
+            lens: lens,
             timestamp: timestamp,
+            captureDay: captureDay,
             width: turned ? pixelHeight : pixelWidth,
             height: turned ? pixelWidth : pixelHeight
         )
+    }
+
+    /// Drop repeated brand word so `Canon Canon EOS R5` reads once.
+    private static func cameraName(make: String?, model: String?) -> String {
+        let make = make?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let model = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !make.isEmpty else { return model }
+        guard !model.isEmpty else { return make }
+        let brand = make.split(separator: " ").first.map(String.init) ?? make
+        if model.lowercased().hasPrefix(brand.lowercased()) { return model }
+        return "\(make) \(model)"
     }
 
     /// `0.008` reads as `1/125`; a whole second or more as `2`.

@@ -605,7 +605,8 @@ import SwiftUI
         case #selector(toggleAdvance): item.state = model.advanceAfterRating ? .on : .off; return true
         case #selector(clearFilter):
             return inEditor ? model.library.filter.active
-                : model.mediaLibrary.filter != .all || model.mediaLibrary.hasReviewFilters || !model.mediaLibrary.search.isEmpty
+                : model.mediaLibrary.filter != .all || model.mediaLibrary.hasReviewFilters
+                    || !model.mediaLibrary.search.isEmpty || model.mediaLibrary.hasScopedFilters
         default: return true
         }
     }

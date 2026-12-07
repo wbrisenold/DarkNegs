@@ -115,10 +115,10 @@ final class ThemeTests: XCTestCase {
         ThemeStore.shared.choose(.daylight, defaults: defaults)
         wait(for: [posted], timeout: 1)
         XCTAssertEqual(AppTheme.stored(defaults), .daylight)
-        XCTAssertEqual(Theme.Hex.panel, 0xD8D5CF)
+        XCTAssertEqual(Theme.palette.hex.panel, 0xD8D5CF)
         XCTAssertEqual(Theme.colorScheme, .light)
         ThemeStore.shared.choose(.darkroom, defaults: defaults)
-        XCTAssertEqual(Theme.Hex.panel, 0x161513)
+        XCTAssertEqual(Theme.palette.hex.panel, 0x111113)
         XCTAssertEqual(Theme.colorScheme, .dark)
     }
 
@@ -130,10 +130,10 @@ final class ThemeTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(Theme.contrast(Theme.Hex.onAccent, Theme.Hex.accent), 4.5, "Export's words on the pencil")
-        // The spec's table (§2.1): dim 5.3 on the panel, paper 16.6 on the sheet.
-        XCTAssertEqual(Theme.contrast(Theme.Hex.dim, Theme.Hex.panel), 5.3, accuracy: 0.1)
-        XCTAssertEqual(Theme.contrast(Theme.Hex.paper, Theme.Hex.bg), 16.6, accuracy: 0.1)
-        XCTAssertEqual(Theme.contrast(Theme.Hex.warn, Theme.Hex.panel), 7.9, accuracy: 0.1)
+        // AfterFrame black: dim 5.6 on the panel, paper 18.1 on the sheet.
+        XCTAssertEqual(Theme.contrast(Theme.Hex.dim, Theme.Hex.panel), 5.57, accuracy: 0.1)
+        XCTAssertEqual(Theme.contrast(Theme.Hex.paper, Theme.Hex.bg), 18.09, accuracy: 0.1)
+        XCTAssertEqual(Theme.contrast(Theme.Hex.warn, Theme.Hex.panel), 6.53, accuracy: 0.1)
     }
 
     func testPencilStrokeSpansItsWord() {

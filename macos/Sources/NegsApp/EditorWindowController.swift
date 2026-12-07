@@ -72,12 +72,17 @@ final class EdgeSplitView: NSSplitView {
     private weak var libraryContainer: NSView?
     /// The alert sheet's window and the dimming, made the first time one shows.
     private var alertPresenter: AlertPresenter?
+    /// The export card over the workspace, made the first time Export is chosen.
+    private var exportPresenter: ExportSheetPresenter?
     /// The narrowest canvas, and the narrowest the content can be with the
     /// inspector shown beside it. The split view can't keep both columns at
     /// their minimums in a narrower window, so the window enforces the sum.
     private let canvasMinimum: CGFloat
     private let columnsMinimum: CGFloat
     private static let minimumHeight: CGFloat = 560
+    /// The Library's sidebar and inspector are fixed columns; keep enough
+    /// centre for the compact toolbar (220 + 300 + 458 + dividers).
+    private static let libraryMinimum: CGFloat = 980
     /// The key held to show the original, so its release is found even if
     /// a modifier (⌥⇧ on some layouts) was let go first.
     private var originalKey: UInt16?
@@ -180,12 +185,14 @@ final class EdgeSplitView: NSSplitView {
         shouldCascadeWindows = false
         window.delegate = self
         Theme.follow(self) { [weak window, weak split] in
+            window?.appearance = Theme.appearance
             window?.backgroundColor = Theme.NS.bg
             split?.splitView.needsDisplay = true
         }
 
         model.undoManager = window.undoManager
         model.presentBatch = { [weak self] view in self?.showBatchPopover(below: view) }
+        model.presentExportSheet = { [weak self] request in self?.showExportSheet(request) }
         // Dragging the inspector closed hides the adjustments, like ⌥⌘I.
         collapsing = inspector.observe(\.isCollapsed) { [weak self] item, _ in
             MainActor.assumeIsolated {
@@ -276,8 +283,26 @@ final class EdgeSplitView: NSSplitView {
     /// The window's own keys, before the menus and the views see them. True
     /// if the event was handled.
     func handleKey(_ event: NSEvent) -> Bool {
-        alertKeys(event) || holdOriginal(event) || holdUpsideDown(event) || trayKeys(event) || cropKeys(event)
+        // The export card keeps the window's keys: Escape closes it rather
+        // than the Library or grid behind it, and the card's own controls get
+        // Return, Tab and Space.
+        if exportPresenter?.isShown == true, event.window === window {
+            if event.type == .keyDown, event.keyCode == 53 {
+                exportPresenter?.close()
+                return true
+            }
+            return false
+        }
+        return alertKeys(event) || holdOriginal(event) || holdUpsideDown(event) || trayKeys(event) || cropKeys(event)
             || whiteBalancePickerEscape(event) || enterInspector(event) || escapeToGrid(event) || compareKeys(event) || arrowsToStep(event)
+    }
+
+    private func showExportSheet(_ request: ExportSheetRequest) {
+        guard let window else { return }
+        if exportPresenter == nil {
+            exportPresenter = ExportSheetPresenter(model: model, window: window, root: root)
+        }
+        exportPresenter?.show(request)
     }
 
     private func whiteBalancePickerEscape(_ event: NSEvent) -> Bool {
@@ -519,6 +544,14 @@ final class EdgeSplitView: NSSplitView {
         if model.workspace == .library {
             let targets = libraryExportTargets(for: model)
             guard !targets.isEmpty else { return }
+            // A batch stays in the Library and keeps every chosen photograph;
+            // opening the first one would leave only it in the edit view's
+            // export scope. One photograph still opens for its single file
+            // destination and full-size measurement.
+            if targets.count > 1 {
+                model.exportLibraryPhotos(targets)
+                return
+            }
             model.editLibrarySelection(targets)
         }
         model.exportPanel()
@@ -564,11 +597,15 @@ final class EdgeSplitView: NSSplitView {
             host.autoresizingMask = [.width, .height]
             container.addSubview(host, positioned: .above, relativeTo: nil)
             root.removeFromSuperview()
+            if let window { Self.fitMinimum(of: window, width: Self.libraryMinimum) }
             window?.makeFirstResponder(host)
         } else {
             host.removeFromSuperview()
             container.addSubview(root, positioned: .above, relativeTo: nil)
             (container as? EditorFrameView)?.place()
+            if let window {
+                Self.fitMinimum(of: window, width: inspector.isCollapsed ? canvasMinimum : columnsMinimum)
+            }
             window?.makeFirstResponder(canvasView)
         }
     }

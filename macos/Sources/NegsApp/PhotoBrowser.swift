@@ -161,10 +161,10 @@ actor PhotoThumbnails {
     }
 
     /// The film strip's size (its frames are 114 pt tall, up to about 171
-    /// wide), and the grid's two (for pictures up to about 190 and 380
-    /// points on their long side on a Retina screen).
+    /// wide), the grid's two (for pictures up to about 190 and 380 points on
+    /// their long side on a Retina screen), and Review's stage.
     enum Size: Int, CaseIterable, Equatable, Sendable {
-        case strip = 360, medium = 384, large = 768
+        case strip = 360, medium = 384, large = 768, review = 1536
         static func grid(points: CGFloat, scale: CGFloat) -> Size {
             points * scale <= 384 ? .medium : .large
         }
@@ -172,7 +172,7 @@ actor PhotoThumbnails {
 
     private let caches: [Size: NSCache<NSURL, Cached>] = {
         var caches: [Size: NSCache<NSURL, Cached>] = [:]
-        for (size, megabytes, count) in [(Size.strip, 48, 120), (.medium, 48, 400), (.large, 96, 200)] {
+        for (size, megabytes, count) in [(Size.strip, 48, 120), (.medium, 48, 400), (.large, 96, 200), (.review, 128, 30)] {
             let cache = NSCache<NSURL, Cached>()
             cache.totalCostLimit = megabytes * 1024 * 1024
             cache.countLimit = count
