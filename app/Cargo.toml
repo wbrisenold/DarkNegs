@@ -48,3 +48,6 @@ image = { version = "0.25", default-features = false, features = ["png", "ico"] 
 
 [patch.crates-io]
 rawler = { path = "../vendor/rawler" }
+# GPUI's zed-async-tar pins xattr 0.2.3, which no longer builds on Linux
+# against current libc (ENOATTR); see vendor/README.md.
+xattr = { path = "../vendor/xattr" }

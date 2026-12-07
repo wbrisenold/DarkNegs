@@ -1,5 +1,15 @@
 # Vendored crates
 
+## xattr 0.2.3
+
+[xattr](https://github.com/Stebalien/xattr) (MIT/Apache-2.0, see
+`xattr/LICENSE-*`) from crates.io, patched in through `[patch.crates-io]` in
+`app/Cargo.toml`. GPUI's `zed-async-tar` pins 0.2.3, whose `ENOATTR` uses
+`libc::ENOATTR`; current libc has no such constant on Linux, so the Linux and
+Android build failed. The patch uses `libc::ENODATA`, the value Linux reports
+for a missing xattr. Apple's `ENOATTR` is unchanged. Remove this directory and
+the patch once a released `zed-async-tar` moves off xattr 0.2.
+
 ## rawler 0.8.0
 
 [rawler](https://github.com/dnglab/dnglab) (LGPL-2.1, see `rawler/LICENSE`)
