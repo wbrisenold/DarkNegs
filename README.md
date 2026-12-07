@@ -83,7 +83,7 @@ The screenshots use repository sample photographs. The portrait `DSC_2498.dng` i
 
 ### Library and culling
 
-Choose one folder and browse everything inside it, recursively. The Library is a Lumina-style cull surface: sidebar facets, search and OpenPhotoCull chips, a justified mosaic or grid, an inspector, and keyboard rating, flagging and rejection. Analyze frames in place, group duplicates and scenes, pick the sharpest frame, then send a selection to Develop or the Trash. Ratings and flags stay in each photograph's `.negs` sidecar; there is no album catalog and no import step.
+Choose one folder and browse everything inside it, recursively. The Library is a Lumina-style cull surface: sidebar facets, search and OpenPhotoCull chips, a justified mosaic or grid, an inspector, and keyboard rating, flagging and rejection. Analyze frames in place, group duplicates and scenes, pick the sharpest frame, then send a selection to Develop or the Trash. Ratings and flags stay in each photograph's `.negs` sidecar; there is no album catalog. **New Folder** creates a folder in the chosen tree; **Import Photos** copies new files into it, leaving the originals where they are.
 
 ### Editable masks
 
@@ -196,7 +196,7 @@ In your browser, or as a native app on Mac, Windows and Linux. Pick a film, pick
 
 **Open and organise**
 - Opens RAW files from most cameras, including Nikon HE and HE★ and 60 MP medium format, plus JPEG, TIFF and PNG. Reads JPEG, PNG and TIFF colour profiles
-- **Gallery (Mac and Windows):** open a folder and it is your library, with nothing to import. Browse it as a grid or a film strip, rate with stars, flag picks and rejects, filter, and see every photo developed, not as a grey thumbnail. Ratings and edits are kept in a small file beside each photo, and exports carry the rating as `xmp:Rating` for Bridge and Photo Mechanic
+- **Gallery (Mac and Windows):** open a folder and it is your library; **Import Photos** copies new photographs in. Browse it as a grid or a film strip, rate with stars, flag picks and rejects, filter, and see every photo developed, not as a grey thumbnail. Ratings and edits are kept in a small file beside each photo, and exports carry the rating as `xmp:Rating` for Bridge and Photo Mechanic
 - Batch export a rating, a filter or a selection in one go (Mac and Windows)
 
 **Develop**

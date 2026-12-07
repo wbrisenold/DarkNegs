@@ -3,9 +3,9 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-// The Library is one folder tree. Nothing is imported and nothing is copied:
-// every photograph's rating and flag live in the `.negs` file beside it, the
-// same file the editor writes. Albums, projects and smart collections are
+// The Library is one folder tree. Import copies photographs into it; every
+// photograph's rating and flag live in the `.negs` file beside it, the same
+// file the editor writes. Albums, projects and smart collections are
 // deliberately absent. Culling is the OpenPhotoCull port in `MediaCull.swift`.
 
 enum LibraryFlag: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -87,6 +87,11 @@ enum LibrarySort: String, CaseIterable, Identifiable, Sendable {
 
 /// One photograph on disk. Duplicates live in the sidecar and are edited in
 /// Develop; the Library lists the photograph itself, once.
+struct LibraryPerson: Identifiable, Hashable, Sendable {
+    let id: String
+    let count: Int
+}
+
 struct LibraryAsset: Identifiable, Sendable {
     var file: PhotoFile
     var rating = 0
@@ -102,6 +107,7 @@ struct LibraryAsset: Identifiable, Sendable {
     var id: URL { file.url }
     var url: URL { file.url }
     var isAnalyzed: Bool { analysis != nil }
+    var folderLabel: String { folder.isEmpty ? "Library root" : folder }
 
     func matches(_ filter: LibraryFilter) -> Bool {
         switch filter {
@@ -159,6 +165,40 @@ private struct ScanFailure: Error, Sendable {
     var message: String
 }
 
+/// What a folder creation or import did, in words the Library can show.
+struct LibraryFileReport: Sendable {
+    var imported = 0
+    var skipped = 0
+    var failures: [String] = []
+
+    var summary: String {
+        var parts: [String] = []
+        if imported > 0 { parts.append("Imported \(imported) photograph\(imported == 1 ? "" : "s")") }
+        if skipped > 0 { parts.append("skipped \(skipped)") }
+        if !failures.isEmpty {
+            parts.append(failures.prefix(2).joined(separator: "; "))
+            if failures.count > 2 { parts.append("and \(failures.count - 2) more") }
+        }
+        return parts.isEmpty ? "Nothing to import" : parts.joined(separator: "; ")
+    }
+}
+
+enum LibraryFileError: LocalizedError {
+    case noRoot
+    case invalidName
+    case alreadyExists(String)
+    case destinationInsideSource
+
+    var errorDescription: String? {
+        switch self {
+        case .noRoot: "Choose a Library folder first."
+        case .invalidName: "Use a name without slashes or a leading dot."
+        case let .alreadyExists(name): "“\(name)” already exists."
+        case .destinationInsideSource: "Choose a destination outside the folder being imported."
+        }
+    }
+}
+
 @MainActor @Observable final class MediaLibrary {
     static let rootBookmarkKey = "negs.mediaLibrary.rootBookmark"
     static let rootPathKey = "negs.mediaLibrary.rootPath"
@@ -168,9 +208,13 @@ private struct ScanFailure: Error, Sendable {
 
     private(set) var rootURL: URL?
     private(set) var items: [LibraryAsset] = []
+    /// Every folder under the root, empty ones included, as the sidebar's
+    /// relative paths. Photographs alone would hide a folder just created.
+    private(set) var folderPaths: [String] = []
     private(set) var isLoading = false
     private(set) var hasScanned = false
     private(set) var loadError: String?
+    private(set) var isImporting = false
 
     var filter: LibraryFilter = .all
     var sort: LibrarySort = .newest
@@ -182,6 +226,9 @@ private struct ScanFailure: Error, Sendable {
     var statFilter: LibraryStatsFilter?
     var dateFilter: LibraryStatsDateFilter?
     var folderFilter: String?
+    /// A face cluster from the local cull analysis. The Library only displays
+    /// the cluster IDs; naming people is not stored.
+    var personFilter: String?
     /// Set by the shooting-calendar summary: only photographs with a capture
     /// date belong to the set that calendar counted.
     var requiresCaptureDate = false
@@ -288,8 +335,9 @@ private struct ScanFailure: Error, Sendable {
         }
         _ = url.startAccessingSecurityScopedResource()
         rootURL = url.standardizedFileURL
-        rememberRoot(rootURL!)
+        if let rootURL { rememberRoot(rootURL) }
         items = []
+        folderPaths = []
         selectedURLs = []
         currentURL = nil
         hasScanned = false
@@ -297,6 +345,61 @@ private struct ScanFailure: Error, Sendable {
         clearFilters()
         loadError = nil
         Task { await scan() }
+    }
+
+    /// The folder a relative Library path names; nil when the path is not
+    /// under the chosen root.
+    func folderURL(for path: String?) -> URL? {
+        guard let rootURL else { return nil }
+        guard let path, !path.isEmpty else { return rootURL }
+        let url = rootURL.appendingPathComponent(path, isDirectory: true).standardizedFileURL
+        guard url.path == rootURL.standardizedFileURL.path
+            || url.path.hasPrefix(rootURL.standardizedFileURL.path + "/") else { return nil }
+        return url
+    }
+
+    /// The relative path the Library uses for a folder URL under its root.
+    func folderPath(for url: URL) -> String? {
+        guard let rootURL else { return nil }
+        let root = rootURL.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        guard path == root || path.hasPrefix(root + "/") else { return nil }
+        let tail = String(path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return tail
+    }
+
+    /// Creates one folder under the current Library folder, rescans, and
+    /// returns the relative path the sidebar selects.
+    @discardableResult
+    func createFolder(named rawName: String, in parent: String?) async throws -> String {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.hasPrefix("."),
+              name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:")) == nil else {
+            throw LibraryFileError.invalidName
+        }
+        guard let parentURL = folderURL(for: parent) else { throw LibraryFileError.noRoot }
+        let url = parentURL.appendingPathComponent(name, isDirectory: true)
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            throw LibraryFileError.alreadyExists(name)
+        }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        await scan()
+        return folderPath(for: url) ?? name
+    }
+
+    /// Copies photographs (and their `.negs` sidecars) or whole folders into
+    /// the current Library folder. Originals stay where they are.
+    func importPhotos(from urls: [URL], into parent: String?) async -> LibraryFileReport {
+        guard let destination = folderURL(for: parent), !urls.isEmpty else {
+            return LibraryFileReport(failures: [LibraryFileError.noRoot.localizedDescription])
+        }
+        isImporting = true
+        defer { isImporting = false }
+        let report = await Task.detached(priority: .userInitiated) {
+            LibraryImporter.copyPhotos(urls, to: destination)
+        }.value
+        if report.imported > 0 { await scan() }
+        return report
     }
 
     /// Used when the editor opens a photograph before a Library folder was
@@ -325,6 +428,7 @@ private struct ScanFailure: Error, Sendable {
     func scan() async {
         guard let root = rootURL else {
             items = []
+            folderPaths = []
             hasScanned = true
             return
         }
@@ -336,13 +440,13 @@ private struct ScanFailure: Error, Sendable {
         let marks = knownMarks(for: root)
         let store = store
         let analysis = analysisCache
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<[LibraryAsset], ScanFailure> in
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<(assets: [LibraryAsset], folders: [String]), ScanFailure> in
             do {
-                let files = try Self.walk(root)
+                let walked = try Self.walk(root)
                 var assets: [LibraryAsset] = []
-                assets.reserveCapacity(files.count + known.count)
+                assets.reserveCapacity(walked.photos.count + known.count)
                 var found = Set<String>()
-                for file in files {
+                for file in walked.photos {
                     let path = file.url.standardizedFileURL.path
                     found.insert(path)
                     let summary = Self.readSummary(file.url, store: store)
@@ -368,21 +472,22 @@ private struct ScanFailure: Error, Sendable {
                     assets.append(asset)
                 }
                 assets.sort { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
-                return .success(assets)
+                return .success((assets, walked.folders))
             } catch {
                 return .failure(ScanFailure(message: error.localizedDescription))
             }
         }.value
         guard generation == scanGeneration else { return }
         switch result {
-        case let .success(assets):
-            items = assets
+        case let .success(result):
+            items = result.assets
+            folderPaths = result.folders
             hasScanned = true
-            saveKnown(assets, for: root)
+            saveKnown(result.assets, for: root)
             // A restored file is no longer missing; a changed selection is
             // pruned rather than pointing at an item the grid cannot show.
-            selectedURLs.formIntersection(Set(assets.map { $0.url }))
-            if let currentURL, !assets.contains(where: { $0.url == currentURL }) {
+            selectedURLs.formIntersection(Set(result.assets.map { $0.url }))
+            if let currentURL, !result.assets.contains(where: { $0.url == currentURL }) {
                 self.currentURL = nil
             }
         case let .failure(failure):
@@ -419,36 +524,46 @@ private struct ScanFailure: Error, Sendable {
         return PhotoAspects.header(of: file.url) ?? PhotoAspects.fallback
     }
 
-    nonisolated private static func walk(_ root: URL) throws -> [PhotoFile] {
+    nonisolated private static func walk(_ root: URL) throws -> (photos: [PhotoFile], folders: [String]) {
         var photos: [PhotoFile] = []
+        // Empty string is the root sentinel; a child may share the root's
+        // display name without colliding with it.
+        var folders = [""]
         var stack = [root]
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
-        while let folder = stack.popLast() {
-            if let listing = try? PhotoFolder.listing(in: folder) {
+        while let directory = stack.popLast() {
+            if let listing = try? PhotoFolder.listing(in: directory) {
                 photos.append(contentsOf: listing.photos)
-            } else if folder == root {
+            } else if directory == root {
                 throw CocoaError(.fileReadNoSuchFile)
             }
             guard let children = try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
+                at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
             ) else { continue }
             for child in children {
                 guard let values = try? child.resourceValues(forKeys: Set(keys)),
                       values.isDirectory == true, values.isPackage != true,
                       values.isSymbolicLink != true, !child.lastPathComponent.hasPrefix(".")
                 else { continue }
+                folders.append(relativePath(of: child, under: root))
                 stack.append(child)
             }
         }
-        return photos
+        return (photos, Array(Set(folders)))
     }
 
     nonisolated private static func folder(of url: URL, under root: URL) -> String {
+        relativePath(of: url.deletingLastPathComponent(), under: root)
+    }
+
+    /// A folder's own relative path, including its last component. `folder(of:)`
+    /// names the folder that contains a file; this names the folder itself.
+    nonisolated private static func relativePath(of url: URL, under root: URL) -> String {
         let rootPath = root.standardizedFileURL.path
-        let parent = url.deletingLastPathComponent().standardizedFileURL.path
-        guard parent.hasPrefix(rootPath) else { return parent }
-        let tail = String(parent.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return tail.isEmpty ? root.lastPathComponent : tail
+        let path = url.standardizedFileURL.path
+        guard path == rootPath || path.hasPrefix(rootPath + "/") else { return path }
+        let tail = String(path.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return tail
     }
 
     nonisolated private static func readSummary(_ url: URL, store: SidecarStore?) -> LibrarySummary {
@@ -466,7 +581,38 @@ private struct ScanFailure: Error, Sendable {
 
     var hasScopedFilters: Bool {
         cameraFilter != nil || unknownCameraFilter || lensFilter != nil || statFilter != nil
-            || dateFilter != nil || folderFilter != nil || requiresCaptureDate
+            || dateFilter != nil || folderFilter != nil || personFilter != nil || requiresCaptureDate
+    }
+
+    /// Filters that narrow which photographs match. Folder choice is a
+    /// location, not a narrowing filter, so an empty folder still offers
+    /// Import and New Folder.
+    var hasNarrowingFilters: Bool {
+        hasReviewFilters || !search.isEmpty || filter != .all
+            || cameraFilter != nil || lensFilter != nil || statFilter != nil
+            || unknownCameraFilter || dateFilter != nil || personFilter != nil
+            || requiresCaptureDate
+    }
+
+    var hasBrowseFilter: Bool { hasNarrowingFilters || folderFilter != nil }
+
+    /// Face clusters found by Analyze, largest first. Empty until analysis
+    /// produces person IDs.
+    var people: [LibraryPerson] {
+        var counts: [String: Set<URL>] = [:]
+        for item in items {
+            for face in item.analysis?.faces ?? [] {
+                guard let id = face.personID else { continue }
+                counts[id, default: []].insert(item.url)
+            }
+        }
+        return counts.map { LibraryPerson(id: $0.key, count: $0.value.count) }
+            .sorted { $0.count == $1.count ? $0.id < $1.id : $0.count > $1.count }
+    }
+
+    nonisolated static func personLabel(_ id: String) -> String {
+        guard id.hasPrefix("person-"), let number = Int(id.dropFirst(7)) else { return id }
+        return "Person \(number)"
     }
 
     func clearScopes() {
@@ -476,6 +622,7 @@ private struct ScanFailure: Error, Sendable {
         statFilter = nil
         dateFilter = nil
         folderFilter = nil
+        personFilter = nil
         requiresCaptureDate = false
         pruneSelection()
     }
@@ -487,6 +634,13 @@ private struct ScanFailure: Error, Sendable {
         search = ""
         statsRange = .all
         clearScopes()
+    }
+
+    /// Show one face cluster across the whole tree, replacing other scopes.
+    func showPerson(_ id: String) {
+        clearFilters()
+        personFilter = id
+        pruneSelection()
     }
 
     /// Statistics is a whole-library view. Reset every grid filter and range
@@ -506,6 +660,7 @@ private struct ScanFailure: Error, Sendable {
         lensFilter = nil
         statFilter = nil
         folderFilter = nil
+        personFilter = nil
         requiresCaptureDate = false
         self.dateFilter = dateFilter
         switch selection {
@@ -565,6 +720,8 @@ private struct ScanFailure: Error, Sendable {
             if let statFilter, !statFilter.matches(item.analysis) { return false }
             if let dateFilter, !dateFilter.contains(captureDate) { return false }
             if let folderFilter, item.folder != folderFilter { return false }
+            if let personFilter,
+               item.analysis?.faces?.contains(where: { $0.personID == personFilter }) != true { return false }
             if requiresCaptureDate, captureDate == nil { return false }
             guard !tokens.isEmpty || !reviewFilters.isEmpty else { return true }
             if !tokens.isEmpty {

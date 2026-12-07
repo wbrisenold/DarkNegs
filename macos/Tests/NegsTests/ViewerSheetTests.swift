@@ -37,21 +37,34 @@ final class ViewerSheetTests: XCTestCase {
         }
     }
 
-    /// The inks design/proposals/r27-sheets.html shows (its `inksFor`).
-    func testInksMatchTheProposal() {
+    /// design/proposals/r27-sheets.html fixes the neutral ramp. The pencil
+    /// follows the chosen theme while it holds a mark's 3 : 1 on the sheet;
+    /// where it cannot, SheetInk solves one. This is the policy, not the
+    /// proposal's old fixed yellow.
+    @MainActor func testFixedSheetsKeepTheProposalRampAndAMarkablePencil() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ViewerSheetTests.fixed"))
+        defer { ThemeStore.shared.choose(.darkroom, defaults: defaults) }
+        ThemeStore.shared.choose(.darkroom, defaults: defaults)
         let expected: [ViewerSheet: (light: Bool, inks: [UInt32])] = [
-            .black: (true, [0xEBE4D6, 0xB9B0A1, 0x8C8578, 0x424039, 0x25241F, 0xFFD23F]),
-            .charcoal: (true, [0xFFFFFF, 0xD0C7B8, 0xA09A8B, 0x55524A, 0x3B3934, 0xFFD23F]),
-            .grey22: (true, [0xFFFFFF, 0xD5CDBD, 0xAAA294, 0x636058, 0x4B4944, 0xFFD23F]),
-            .middleGrey: (false, [0x000000, 0x0B0601, 0x0B0601, 0x605C55, 0x6E6B67, 0xFFD23F]),
-            .lightGrey: (false, [0x000000, 0x342D21, 0x4C463A, 0x88847D, 0xA19E99, 0xBB2214]),
-            .paper: (false, [0x0F0A03, 0x3E382B, 0x615A4D, 0xABA79F, 0xCFCCC6, 0xC83122]),
+            .black: (true, [0xEBE4D6, 0xB9B0A1, 0x8C8578, 0x424039, 0x25241F]),
+            .charcoal: (true, [0xFFFFFF, 0xD0C7B8, 0xA09A8B, 0x55524A, 0x3B3934]),
+            .grey22: (true, [0xFFFFFF, 0xD5CDBD, 0xAAA294, 0x636058, 0x4B4944]),
+            .middleGrey: (false, [0x000000, 0x0B0601, 0x0B0601, 0x605C55, 0x6E6B67]),
+            .lightGrey: (false, [0x000000, 0x342D21, 0x4C463A, 0x88847D, 0xA19E99]),
+            .paper: (false, [0x0F0A03, 0x3E382B, 0x615A4D, 0xABA79F, 0xCFCCC6]),
         ]
         for (sheet, want) in expected {
             let ink = sheet.ink.hex
             XCTAssertEqual(sheet.ink.light, want.light, sheet.title)
-            XCTAssertEqual([ink.paper, ink.label, ink.dim, ink.track, ink.line, ink.accent].map { String($0, radix: 16) },
+            XCTAssertEqual([ink.paper, ink.label, ink.dim, ink.track, ink.line].map { String($0, radix: 16) },
                            want.inks.map { String($0, radix: 16) }, sheet.title)
+            XCTAssertGreaterThanOrEqual(Theme.contrast(sheet.hex, ink.accent), SheetInk.markFloor,
+                                        "\(sheet.title) pencil")
+            if [.black, .charcoal, .grey22].contains(sheet) {
+                XCTAssertEqual(ink.accent, Theme.Hex.accent, "\(sheet.title) uses the theme's pencil")
+            } else if sheet == .paper {
+                XCTAssertEqual(ink.accent, SheetInk.grease, "paper uses the grease pencil")
+            }
         }
     }
 

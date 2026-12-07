@@ -61,6 +61,12 @@ struct Palette: Sendable {
         var film: UInt32
         /// Behind the grid.
         var grid: UInt32
+        /// Raised card and selected row; own token so every theme names it.
+        var card: UInt32
+        /// Card outline; may differ from the plain rule.
+        var cardLine: UInt32
+        /// Selection ring: white on dark, the pencil colour on light.
+        var select: UInt32
         var line, track, dim, label, paper: UInt32
         /// The pencil's thin marks: rings, dots, fills, lines.
         var accent: UInt32
@@ -72,24 +78,28 @@ struct Palette: Sendable {
     }
 
     struct Colors: Sendable {
-        let bg, panel, film, grid, line, track, dim, label, paper, accent, fill, onFill, warn, blank: Color
+        let bg, panel, film, grid, card, cardLine, select, line, track, dim, label, paper, accent, fill, onFill, warn, blank: Color
         init(_ h: Hex) {
             func c(_ v: UInt32) -> Color {
                 Theme.color(v)
             }
-            (bg, panel, film, grid, line, track) = (c(h.bg), c(h.panel), c(h.film), c(h.grid), c(h.line), c(h.track))
+            (bg, panel, film, grid, card, cardLine, select, line, track) = (
+                c(h.bg), c(h.panel), c(h.film), c(h.grid), c(h.card), c(h.cardLine),
+                c(h.select), c(h.line), c(h.track))
             (dim, label, paper, accent, fill, onFill) = (c(h.dim), c(h.label), c(h.paper), c(h.accent), c(h.fill), c(h.onFill))
             (warn, blank) = (c(h.warn), c(h.blank))
         }
     }
 
     struct NSColors: @unchecked Sendable {
-        let bg, panel, film, line, track, dim, label, paper, accent, onFill, warn, blank: NSColor
+        let bg, panel, film, card, cardLine, select, line, track, dim, label, paper, accent, onFill, warn, blank: NSColor
         init(_ h: Hex) {
             func c(_ v: UInt32) -> NSColor {
                 Theme.nsColor(v)
             }
-            (bg, panel, film, line, track, dim) = (c(h.bg), c(h.panel), c(h.film), c(h.line), c(h.track), c(h.dim))
+            (bg, panel, film, card, cardLine, select, line, track, dim) = (
+                c(h.bg), c(h.panel), c(h.film), c(h.card), c(h.cardLine),
+                c(h.select), c(h.line), c(h.track), c(h.dim))
             (label, paper, accent, onFill, warn, blank) = (c(h.label), c(h.paper), c(h.accent), c(h.onFill), c(h.warn), c(h.blank))
         }
     }
@@ -126,7 +136,8 @@ struct Palette: Sendable {
     // AfterFrame's studio black, with Omarchy's amber pencil. Built from
     // Theme.Hex so chrome, the viewer sheet and the swatches cannot drift.
     private static let darkroomHex = Hex(bg: Theme.Hex.bg, panel: Theme.Hex.panel, film: Theme.Hex.film,
-                                         grid: Theme.Hex.bg, line: Theme.Hex.line, track: Theme.Hex.track,
+                                         grid: Theme.Hex.bg, card: Theme.Hex.card, cardLine: Theme.Hex.cardLine,
+                                         select: Theme.Hex.select, line: Theme.Hex.line, track: Theme.Hex.track,
                                          dim: Theme.Hex.dim, label: Theme.Hex.label, paper: Theme.Hex.paper,
                                          accent: Theme.Hex.accent, fill: Theme.Hex.accent, onFill: Theme.Hex.onAccent,
                                          warn: Theme.Hex.warn, blank: Theme.Hex.blank)
@@ -137,22 +148,26 @@ struct Palette: Sendable {
         // Ivory paper and the red grease pencil of a Magnum contact sheet; the
         // strip stays black film, its inks Darkroom's with a brighter red.
         .contactSheet: Palette(Hex(bg: 0xF7F3EA, panel: 0xE9E2D3, film: 0x0C0B0A, grid: 0xF7F3EA,
+                                   card: 0xF7F3EA, cardLine: 0xD6CDBB, select: 0xC63A26,
                                    line: 0xD6CDBB, track: 0xB3AA99, dim: 0x655C4E, label: 0x463F35, paper: 0x1D1A15,
                                    accent: 0xC63A26, fill: 0xC63A26, onFill: 0xFFF8EE, warn: 0x9A2F18, blank: 0xE2DCCD),
                                dark: false, filmInk: { var h = darkroomHex; h.accent = 0xE2492F; return h }()),
         // A lit white table, graphite type; the yellow stays as a highlighter
         // and in the Export button, ochre where it's a thin line.
         .lightTable: Palette(Hex(bg: 0xFFFFFF, panel: 0xEDEDEB, film: 0xF3F3F1, grid: 0xF3F3F1,
+                                 card: 0xFFFFFF, cardLine: 0xDCDCD9, select: 0xAD7B00,
                                  line: 0xDCDCD9, track: 0xBDBDBA, dim: 0x666663, label: 0x41413F, paper: 0x151514,
                                  accent: 0xAD7B00, fill: 0xFFD23F, onFill: 0x14120C, warn: 0xB4381E, blank: 0xE4E4E1),
                              dark: false, highlighter: true),
         // Soft warm grey with an amber pencil.
         .daylight: Palette(Hex(bg: 0xE8E6E1, panel: 0xD8D5CF, film: 0xC9C6BF, grid: 0xC9C6BF,
+                               card: 0xE8E6E1, cardLine: 0xC6C2BB, select: 0xA35000,
                                line: 0xC6C2BB, track: 0xA29E96, dim: 0x57524B, label: 0x3A3631, paper: 0x161411,
                                accent: 0xA35000, fill: 0xA35000, onFill: 0xFFFFFF, warn: 0x912A16, blank: 0xD0CDC7), dark: false),
         // Near native: neutral greys, near-black words (7 : 1 and up on every
         // ground), a plain blue mark and the system font.
         .plain: Palette(Hex(bg: 0xF7F7F7, panel: 0xECECEC, film: 0xE2E2E2, grid: 0xF7F7F7,
+                            card: 0xF7F7F7, cardLine: 0xD2D2D2, select: 0x0058D0,
                             line: 0xD2D2D2, track: 0xA6A6A6, dim: 0x4A4A4A, label: 0x1D1D1D, paper: 0x000000,
                             accent: 0x0058D0, fill: 0x0062D9, onFill: 0xFFFFFF, warn: 0xB0160A, blank: 0xE0E0E0),
                         dark: false, plain: true),
@@ -161,6 +176,7 @@ struct Palette: Sendable {
         // Darkroom, the strip darker. Words 7 : 1 and up on every ground,
         // the system blue (dark) for marks, Apple's readable dark red.
         .plainDark: Palette(Hex(bg: 0x1E1E1E, panel: 0x282828, film: 0x141414, grid: 0x1E1E1E,
+                                card: 0x303030, cardLine: 0x3A3A3A, select: 0xF5F5F5,
                                 line: 0x3A3A3A, track: 0x5E5E5E, dim: 0xB4B4B4, label: 0xDCDCDC, paper: 0xF5F5F5,
                                 accent: 0x0091FF, fill: 0x0059D1, onFill: 0xFFFFFF, warn: 0xFF6961, blank: 0x2E2E2E),
                             dark: true, plain: true),

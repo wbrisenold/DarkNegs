@@ -91,6 +91,9 @@ final class ThemeTests: XCTestCase {
             }
             check(f.accent, on: h.film, 3, "film pencil")
             check(h.onFill, on: h.fill, 4.5, "Export's words")
+            check(h.select, on: h.card, 3, "selection ring")
+            XCTAssertGreaterThan(Theme.contrast(h.cardLine, h.card), 1.05,
+                                 "\(theme.title): the card outline is visible")
             XCTAssertNotEqual(h.panel, h.bg, "\(theme.title): the panel stands apart from the sheet")
             if !theme.palette.dark {
                 XCTAssertLessThan(

@@ -50,7 +50,7 @@
 
 ## Library
 
-- One root folder tree, recursively read. There are no albums, projects, smart collections, imports or catalog database: `MediaLibrary.swift` owns the root bookmark, listing, filters, selection and cull results. `docs/library.md` is the behaviour reference.
+- One root folder tree, recursively read. There are no albums, projects, smart collections or catalog database: `MediaLibrary.swift` owns the root bookmark, listing, filters, selection, folder creation, import and cull results. **Import Photos** copies files and `.negs` sidecars into the tree; originals stay put. `docs/library.md` is the behaviour reference.
 - Ratings and flags live only in each photograph's `.negs` sidecar. `MediaLibrary.setFlag`/`setRating` queue the same `SidecarPatch` the editor uses, then mirror the values into `FolderPhotoLibrary`; Develop mirrors its own changes back. Never add a second store or a migration catalog.
 - The Library is a three-pane Lumina-style surface: sidebar facets, justified mosaic or grid, inspector, filter chips, selection bar and keyboard. The root persists and a cached analysis is reused; selection does not.
 - Missing files are remembered paths under the root, not catalog rows; their last rating and flag stay in the root's known-mark table. Choosing another root starts separate known tables. A root's scan never moves, copies or imports a photograph.
@@ -74,7 +74,7 @@
 
 - Local artifact trees are disposable. Reclaim them with `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping downloads; this removes `target/macos-app`, `target/x86_64-apple-darwin` and `target/debug`, preserving `target/release` and `dist/`.
 - `rtk scripts/open_ci_app.sh [sha]` is the only app-opening path. It waits for the CI run, downloads `negs-macos-intel-<sha>` into `dist/ci`, verifies the recorded revision and `x86_64` slice, then opens it.
-- Do not run `cargo build`, `swift build`, `scripts/package_macos_app.sh`, or the old debug builder. Do not keep local build trees warm.
+- Do not run `cargo build`, `scripts/package_macos_app.sh`, or the old debug builder. `swift build` is a compile check only; do not package or launch a local build. Do not keep local build trees warm.
 - `.githooks/pre-push` is a no-op locally: CI is the gate. If CI fails, fix on `main` and push again; never reproduce the build locally.
 
 ## Checks before a push
@@ -82,7 +82,7 @@
 - Push `main` to `origin`; CI runs the README screenshot check, Python lint and format, Rust clippy, regression tests and the Intel package gate.
 - A green CI app build proves compilation and packaging, not behaviour. The user covers the screen.
 - Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before opening Negs; it owns the CI artifact path. Its UI acceptance section is the user's to run; [`docs/native-macos-ui.md`](docs/native-macos-ui.md) is reference for what they look at.
-- No XCTest or `swift test` here; this workstation has Command Line Tools only. Verify Swift through the CI app build; never report an XCTest run as missing or pending verification.
+- No XCTest here; this workstation has Command Line Tools only. `scripts/check_stats.sh` runs the Swift Testing statistics and Library file-operation checks locally; CI runs no `swift test`. Never report an XCTest run as missing or pending verification.
 
 ## Build and package
 

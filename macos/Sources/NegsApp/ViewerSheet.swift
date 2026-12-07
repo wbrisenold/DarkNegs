@@ -54,7 +54,7 @@ enum ViewerSheet: String, CaseIterable, Identifiable, Sendable {
 
     /// The canvas's inks on this sheet; the theme's own follow a theme change.
     var ink: SheetInk {
-        SheetInk(sheet: hex)
+        SheetInk.cached(sheet: hex)
     }
 }
 
@@ -75,6 +75,35 @@ struct SheetInk: Equatable, Sendable {
     /// 0xRRGGBB.
     struct Hex: Equatable, Sendable {
         var sheet, paper, label, dim, track, line, accent: UInt32
+    }
+
+    private struct CacheKey: Hashable {
+        let sheet: UInt32
+        let theme: AppTheme
+    }
+
+    /// OKLCH solving is not free; every view on the canvas reads the same
+    /// ink. Key by theme so a change cannot serve the old palette.
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [CacheKey: SheetInk] = [:]
+
+        func value(for key: CacheKey, build: () -> SheetInk) -> SheetInk {
+            lock.lock()
+            defer { lock.unlock() }
+            if let value = values[key] { return value }
+            let value = build()
+            values[key] = value
+            return value
+        }
+    }
+
+    private static let cache = Cache()
+
+    static func cached(sheet: UInt32) -> SheetInk {
+        cache.value(for: CacheKey(sheet: sheet, theme: ThemeStore.shared.theme)) {
+            SheetInk(sheet: sheet)
+        }
     }
 
     let hex: Hex

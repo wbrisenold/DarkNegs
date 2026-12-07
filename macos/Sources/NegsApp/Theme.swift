@@ -42,8 +42,8 @@ enum Theme {
     static var bg: Color { palette.colors.bg }
     static var panel: Color { palette.colors.panel }
     static var film: Color { palette.colors.film }
-    static var card: Color { color(cardHex) }
-    static var cardLine: Color { palette.colors.line }
+    static var card: Color { palette.colors.card }
+    static var cardLine: Color { palette.colors.cardLine }
     static var line: Color { palette.colors.line }
     static var track: Color { palette.colors.track }
     static var dim: Color { palette.colors.dim }
@@ -53,26 +53,7 @@ enum Theme {
     static var warn: Color { palette.colors.warn }
     static var onAccent: Color { palette.colors.onFill }
     static var blank: Color { palette.colors.blank }
-    static var select: Color { color(selectHex) }
-
-    /// A raised surface: a touch of paper over the panel on dark themes,
-    /// the sheet itself on light ones.
-    private static var cardHex: UInt32 {
-        palette.dark ? blend(palette.hex.panel, palette.hex.paper, 0.04) : palette.hex.bg
-    }
-
-    /// White ring on dark, amber on light.
-    private static var selectHex: UInt32 {
-        palette.dark ? palette.hex.paper : palette.hex.accent
-    }
-
-    private static func blend(_ a: UInt32, _ b: UInt32, _ amount: Double) -> UInt32 {
-        let (ar, ag, ab) = components(a), (br, bg, bb) = components(b)
-        func channel(_ x: Double, _ y: Double) -> UInt32 {
-            UInt32((x + (y - x) * amount) * 255 + 0.5)
-        }
-        return channel(ar, br) << 16 | channel(ag, bg) << 8 | channel(ab, bb)
-    }
+    static var select: Color { palette.colors.select }
 
     /// The same tokens for AppKit and Core Animation. Colours set once on a
     /// view or layer must be set again on `Theme.didChange`.
@@ -80,8 +61,8 @@ enum Theme {
         static var bg: NSColor { nsColor(palette.hex.bg) }
         static var panel: NSColor { nsColor(palette.hex.panel) }
         static var film: NSColor { nsColor(palette.hex.film) }
-        static var card: NSColor { nsColor(cardHex) }
-        static var cardLine: NSColor { nsColor(palette.hex.line) }
+        static var card: NSColor { palette.ns.card }
+        static var cardLine: NSColor { palette.ns.cardLine }
         static var line: NSColor { nsColor(palette.hex.line) }
         static var track: NSColor { nsColor(palette.hex.track) }
         static var dim: NSColor { nsColor(palette.hex.dim) }
@@ -91,7 +72,7 @@ enum Theme {
         static var warn: NSColor { nsColor(palette.hex.warn) }
         static var onAccent: NSColor { nsColor(palette.hex.onFill) }
         static var blank: NSColor { nsColor(palette.hex.blank) }
-        static var select: NSColor { nsColor(selectHex) }
+        static var select: NSColor { palette.ns.select }
     }
 
     /// The inks on the film (the strip, the tray, the leader). The same as

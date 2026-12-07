@@ -3,7 +3,7 @@
 ## One source, one build host
 
 - `/Users/A1990/Downloads/negs-main-source-truth` on `main` is the only source checkout. The local gate rejects another path, another branch, or more than one Git worktree.
-- GitHub Actions is the only build host. Local Cargo, SwiftPM, package and app builds are forbidden. `scripts/run_cached_debug_app.sh` and `scripts/package_macos_app.sh` refuse to build outside GitHub Actions; `scripts/run_cached_debug_app.sh` now opens the CI artifact instead.
+- GitHub Actions is the only packaging host. A local `swift build` is allowed as a compile check, but local Cargo, package and app launches are not the gate. `scripts/run_cached_debug_app.sh` and `scripts/package_macos_app.sh` refuse to build outside GitHub Actions; `scripts/run_cached_debug_app.sh` opens the CI artifact instead.
 - The commit is the durable source record. Every push to `main` runs `.github/workflows/source-of-truth-macos.yml` on `macos-15-intel`, which lints, runs the regression gates, packages the app, verifies it, and uploads `negs-macos-intel-<commit-sha>` for 90 days.
 - The only app users should open is the verified downloaded CI bundle. Do not launch an app from `target/`, a sibling checkout, or a stale local package.
 
@@ -23,7 +23,7 @@ If CI fails, read the failing step and push a fix:
 gh run view <run-id> -R wbrisenold/DarkNegs --log-failed
 ```
 
-Do not reproduce the build locally. The workflow is the gate.
+Do not package or launch the app from a local build. The workflow is the packaging gate; a local `swift build` only proves the Swift sources compile.
 
 ## UI acceptance (the user runs it)
 
@@ -50,10 +50,10 @@ The Git commit remains after the Actions artifact expires, so the matching app c
 
 ## Swift tests
 
-CI builds the Swift app and packages it. The selected Command Line Tools do not ship XCTest, so the older XCTest target cannot run on this workstation. They do ship Swift Testing; the Statistics model checks run without launching the UI:
+CI builds the Swift app and packages it; it runs no `swift test`. The selected Command Line Tools do not ship XCTest, so the older XCTest target cannot run on this workstation. They do ship Swift Testing; the Statistics and Library file-operation checks run locally without launching the UI:
 
 ```sh
 scripts/check_stats.sh
 ```
 
-`scripts/check_stats.sh` runs the `NegsStatsTests` target with `NEGS_STATS_ONLY=1`, which leaves the XCTest target out of that focused run. The XCTest target remains in `macos/Package.swift` for a full Xcode toolchain. Do not report an XCTest run as missing or pending verification.
+The script uses a separate `target/macos-stats` scratch tree so test compilation cannot invalidate the cached packaging build. `NEGS_STATS_ONLY=1` leaves the XCTest target out of that focused run; the target remains in `macos/Package.swift` for a full Xcode toolchain. Do not report an XCTest run as missing or pending verification.

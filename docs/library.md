@@ -1,10 +1,11 @@
 # Rating, filtering and the grid (macOS)
 
-The folder of the photograph you open is your library: there is nothing to
-import. Each photograph remembers its own rating, flag and edits in a small
-file beside it, `IMG_0412.CR3.negs`, written only once you rate, flag or edit
-it ([format](sidecar-format.md)). Turn this off in Settings with *Save ratings
-and edits next to photos*.
+The folder you choose is your library. **Import Photos…** copies photographs,
+folders and their `.negs` sidecars into it; the originals stay where they are.
+Each photograph remembers its own rating, flag and edits in a small file beside
+it, `IMG_0412.CR3.negs`, written only once you rate, flag or edit it
+([format](sidecar-format.md)). Turn this off in Settings with *Save ratings and
+edits next to photos*.
 
 ## Rating and flagging
 
@@ -28,13 +29,24 @@ Photo › Advance After Rating moves on to the next photograph after each key.
 ## The Library
 
 The Library is one folder tree, not an album catalog. Choose a folder with
-**Choose Folder…**; Negs reads it and every folder inside it, and nothing is
-imported, moved or copied. Changing the root changes the whole Library.
-The choice is remembered with a security-scoped bookmark.
+**Choose Folder…**; Negs reads it and every folder inside it. Changing the root
+changes the whole Library. The choice is remembered with a security-scoped
+bookmark.
+
+**New Folder…** in the sidebar creates a folder in the current folder, and
+**Import Photos…** copies photographs or whole folders into it. Both also
+appear when a folder is empty, in the Library toolbar's **+** menu and in a
+folder's context menu. Import accepts the same formats as the grid; a selected
+folder is recreated with only its photographs and `.negs` files, and its other
+files are left behind. A name already in the destination gets a number:
+`IMG_0412 (2).CR3`, with its sidecar. Importing never moves or rewrites an
+original, and the result is reported above the grid. Rescan reads the tree
+again; neither command changes ratings or flags.
 
 The sidebar has **All Assets**, **Review**, **Unflagged**, **Picks**,
-**Rejected** and **Unrated**, then every folder in the tree, OpenPhotoCull's
-cull filters, and **Statistics**. **Missing** appears when files are offline.
+**Rejected** and **Unrated**, then every folder in the tree, face clusters
+under **People** once Analyze finds them, OpenPhotoCull's cull filters, and
+**Statistics**. **Missing** appears when files are offline.
 The search field matches file and folder names. The toolbar's filter button
 opens the **Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and
 **Duplicates** chips. Filters narrow what the grid shows; they never change a

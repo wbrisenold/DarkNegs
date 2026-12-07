@@ -10,7 +10,7 @@ The screenshots below are actual captures from the canonical macOS app and use r
 
 ### Folder Library and culling
 
-One chosen folder tree with a Lumina-style cull workspace: sidebar facets, search, OpenPhotoCull chips, justified mosaic or grid, inspector, selection bar and keyboard rating/flagging. Analysis, duplicate and scene grouping, Pick Best and Trash deletion run in place. This replaces the fork's earlier album catalog; there is no import, album, project or smart-collection store.
+One chosen folder tree with a Lumina-style cull workspace: sidebar facets, search, OpenPhotoCull chips, justified mosaic or grid, inspector, selection bar and keyboard rating/flagging. Analysis, duplicate and scene grouping, Pick Best and Trash deletion run in place. This replaces the fork's earlier album catalog; there is no album, project or smart-collection store. Import copies files and their `.negs` sidecars into the chosen folder tree.
 
 Sources: `macos/Sources/NegsApp/LibraryWorkspaceView.swift`, `MediaLibrary.swift`, `MediaCull.swift`, `CullAnalyzer.swift`, `EditorWindowController.swift`.
 
