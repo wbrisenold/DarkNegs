@@ -7,6 +7,7 @@ import SwiftUI
 /// `ThumbnailComposer`, the compositor behind the grid's edited thumbnails,
 /// so the card and the exported file cannot disagree about geometry.
 struct ExportPreviewSource {
+    let id = UUID()
     let image: CGImage
     /// The photograph's pixels, before crop and rotation.
     let size: CGSize
@@ -21,7 +22,8 @@ struct ExportPreviewSource {
     /// The finished photograph at preview resolution, or nil if it can't be
     /// composed. `strip` is the 35mm strip the card loaded for the chosen
     /// style; other styles never use one.
-    @MainActor func render(border: BorderSettings?, strip loadedStrip: FilmStrip? = nil) -> CGImage? {
+    @MainActor func render(border: BorderSettings?, strip loadedStrip: FilmStrip? = nil,
+                           space chosenSpace: CGColorSpace? = nil) -> CGImage? {
         var strip: FilmStrip?
         if border?.style == .film35, let format = FilmFormat(crop.size(of: size)) {
             strip = loadedStrip ?? self.strip
@@ -39,7 +41,7 @@ struct ExportPreviewSource {
             texture: texture,
             strip: strip,
             longSide: 640,
-            space: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            space: chosenSpace ?? image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         )
     }
 }
@@ -55,18 +57,26 @@ struct ExportPreviewPane: View {
     let strip: FilmStrip?
     let framedPixels: CGSize
     let plainPixels: CGSize
+    let colorSpace: CGColorSpace?
 
     @State private var framed: CGImage?
     @State private var plain: CGImage?
 
     private struct RenderKey: Equatable {
+        var sourceID: UUID?
         var border: BorderSettings
         var frameOn: Bool
         var strip: FilmStrip?
+        var spaceName: String?
     }
 
     private var key: RenderKey {
-        RenderKey(border: border, frameOn: frameOn, strip: strip)
+        RenderKey(sourceID: source?.id, border: border, frameOn: frameOn, strip: strip,
+                  spaceName: colorSpace?.name as String?)
+    }
+
+    private var plainKey: String {
+        "\(source?.id.uuidString ?? "none")|\(colorSpace?.name as String? ?? "none")"
     }
 
     var body: some View {
@@ -91,26 +101,25 @@ struct ExportPreviewPane: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task {
-            plain = source?.render(border: nil)
+        .task(id: plainKey) {
+            plain = source?.render(border: nil, space: colorSpace)
         }
         .task(id: key) {
             guard frameOn else { framed = nil; return }
             // Coalesce slider drags: only the last setting renders.
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled, let source else { return }
-            framed = source.render(border: border, strip: strip)
+            framed = source.render(border: border, strip: strip, space: colorSpace)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Export preview")
     }
 
     private var caption: String {
-        let crop = "Crop \(pixelText(sizedPixels))"
         if frameOn {
-            return "\(crop). With frame \(pixelText(framedPixels)), without \(pixelText(plainPixels)). Frame settings apply to this export; the saved border is unchanged."
+            return "\(pixelText(sizedPixels)) crop. With frame \(pixelText(framedPixels)); without \(pixelText(plainPixels))."
         }
-        return "\(crop). \(pixelText(plainPixels)) as exported, with the photograph's saved border left out."
+        return "\(pixelText(sizedPixels)) crop · \(pixelText(plainPixels)) file. Saved border left out."
     }
 
     private func pixelText(_ size: CGSize) -> String {
@@ -127,16 +136,16 @@ struct ExportPreviewPane: View {
                 } else {
                     VStack(spacing: 5) {
                         Image(systemName: source == nil ? "photo.badge.exclamationmark" : "hourglass")
-                            .font(.system(size: 16, weight: .light))
-                        Text(source == nil ? "No preview" : "Rendering…")
-                            .font(Theme.ui(9.5))
+                            .font(.system(size: 18, weight: .light))
+                        Text(source == nil ? "Preview unavailable" : "Rendering…")
+                            .font(Theme.ui(10))
                     }
                     .foregroundStyle(Theme.dim)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.cardLine, lineWidth: 0.8))
-            .frame(height: 190)
+            .frame(height: 260)
             Text(title)
                 .font(Theme.ui(10, weight: .medium))
                 .foregroundStyle(Theme.label)

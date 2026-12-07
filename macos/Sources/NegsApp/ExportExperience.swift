@@ -195,6 +195,30 @@ struct ExportPreferences: Codable, Equatable, Sendable {
     var quality = 95
     var metadata = SaveSettings.MetadataChoice.noLocation.rawValue
     var canvas = SocialCanvasPreset.none.rawValue
+    /// 0 = sRGB. Social posts should start in sRGB, not the preview's P3.
+    var colorSpace = 0
+    /// nil uses the format's default: 16-bit TIFF, 8-bit PNG/JPEG.
+    var bitDepth: Int?
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case format, sizeID, quality, metadata, canvas, colorSpace, bitDepth
+    }
+
+    /// Cards saved before colour/depth controls keep their old choices and
+    /// take sRGB/8-bit for the two new fields.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        format = try container.decodeIfPresent(String.self, forKey: .format) ?? "png"
+        sizeID = try container.decodeIfPresent(String.self, forKey: .sizeID) ?? "full"
+        quality = try container.decodeIfPresent(Int.self, forKey: .quality) ?? 95
+        metadata = try container.decodeIfPresent(String.self, forKey: .metadata)
+            ?? SaveSettings.MetadataChoice.noLocation.rawValue
+        canvas = try container.decodeIfPresent(String.self, forKey: .canvas) ?? "none"
+        colorSpace = try container.decodeIfPresent(Int.self, forKey: .colorSpace) ?? 0
+        bitDepth = try container.decodeIfPresent(Int.self, forKey: .bitDepth)
+    }
 
     var outputFormat: OutputFormat {
         OutputFormat(rawValue: format) ?? .png
@@ -208,9 +232,21 @@ struct ExportPreferences: Codable, Equatable, Sendable {
         SocialCanvasPreset(rawValue: canvas) ?? .none
     }
 
+    /// JPEG cannot be 16-bit, whatever the menu holds.
+    var effectiveDepth: Int {
+        if outputFormat == .jpeg { return 8 }
+        if let bitDepth { return bitDepth == 16 ? 16 : 8 }
+        return outputFormat == .tiff ? 16 : 8
+    }
+
+    /// ProPhoto RGB needs 16 bits; SaveSettings substitutes Adobe RGB at 8.
+    var effectiveColorSpace: Int {
+        SaveSettings.effectiveSpace(colorSpace, bitDepth: effectiveDepth)
+    }
+
     var saveSettings: SaveSettings {
-        SaveSettings(bitDepth: outputFormat == .tiff ? 16 : 8,
-                     colorSpace: 1, // Display P3, as Fotufilm's desktop encoder writes.
+        SaveSettings(bitDepth: effectiveDepth,
+                     colorSpace: effectiveColorSpace,
                      jpegQuality: min(max(quality, SaveSettings.qualityRange.lowerBound),
                                       SaveSettings.qualityRange.upperBound),
                      metadata: metadataChoice)
@@ -225,7 +261,8 @@ struct ExportPreferences: Codable, Equatable, Sendable {
     }
 
     static var defaults: ExportPreferences {
-        var value = ExportPreferences()
+        let saved = lastExport
+        var value = saved ?? ExportPreferences()
         value.format = OutputFormat.last.rawValue
         value.quality = SaveSettings.lastQuality
         value.metadata = SaveSettings.lastMetadata.rawValue
@@ -265,13 +302,17 @@ struct ExportSheetRequest {
     var border = BorderSettings()
     /// The crop, turn and frame the card previews for a single export.
     var preview: ExportPreviewSource?
+    /// Fresh per presentation: the presenter reuses its hosting view, and
+    /// SwiftUI state must not carry a previous photo into this card.
+    let identity = UUID()
 
     var count: Int { targets.count }
-    var title: String { single ? "Export image" : "Export \(count) photo\(count == 1 ? "" : "s")" }
+    var title: String { single ? "Export Image" : "Export \(count) Photo\(count == 1 ? "" : "s")" }
     var exportTitle: String {
         single ? "Export" : "Export \(count) Photo\(count == 1 ? "" : "s")"
     }
 }
+
 
 /// The export card, presented over the workspace like an alert.
 @MainActor
@@ -342,16 +383,25 @@ struct ExportSheet: View {
         return socialCanvas == .none ? extended : socialCanvas.canvasSize(for: extended)
     }
 
-    private var formatBits: String {
-        preference.outputFormat == .tiff ? "16-bit" : "8-bit"
-    }
+    private var formatBits: String { "\(preference.effectiveDepth)-bit" }
 
     private var formatDetail: String {
-        "Display P3 · \(formatBits)"
+        "\(SaveSettings.colorSpaces[preference.effectiveColorSpace]) · \(formatBits)"
     }
 
     private var supportsQuality: Bool {
         preference.outputFormat == .jpeg
+    }
+
+    /// Render the preview through the selected export gamut, so sRGB clipping
+    /// and P3/Adobe width are visible before writing.
+    private var previewColorSpace: CGColorSpace? {
+        switch preference.effectiveColorSpace {
+        case 0: CGColorSpace(name: CGColorSpace.sRGB)
+        case 1: CGColorSpace(name: CGColorSpace.displayP3)
+        case 2: CGColorSpace(name: CGColorSpace.adobeRGB1998)
+        default: nil
+        }
     }
 
     var body: some View {
@@ -367,7 +417,7 @@ struct ExportSheet: View {
                     .frame(maxHeight: 470)
                     actions
                 }
-                .frame(width: 400, alignment: .leading)
+                .frame(width: 396, alignment: .leading)
                 if request.single {
                     ExportPreviewPane(
                         source: request.preview,
@@ -377,16 +427,17 @@ struct ExportSheet: View {
                         sizedPixels: sizedPixels,
                         strip: strip,
                         framedPixels: delivered(frameOn ? border : nil),
-                        plainPixels: delivered(nil)
+                        plainPixels: delivered(nil),
+                        colorSpace: previewColorSpace
                     )
-                    .frame(width: 336)
-                    .padding(.top, 14)
+                    .frame(width: 372)
+                    .padding(.top, 4)
                 }
             }
             .padding(.top, 10)
         }
         .padding(24)
-        .frame(width: request.single ? 812 : 480, alignment: .leading)
+        .frame(width: request.single ? 864 : 480, alignment: .leading)
         .task(id: border.style) { loadStrip() }
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.panel))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.cardLine, lineWidth: 1))
@@ -397,10 +448,16 @@ struct ExportSheet: View {
     }
 
     private var header: some View {
-        Text(request.title)
-            .font(Theme.text(21, weight: 700))
-            .foregroundStyle(Theme.paper)
-            .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(request.title)
+                .font(Theme.text(21, weight: 700))
+                .foregroundStyle(Theme.paper)
+                .accessibilityAddTraits(.isHeader)
+            Text(summary)
+                .font(Theme.ui(11))
+                .foregroundStyle(Theme.dim)
+                .monospacedDigit()
+        }
     }
 
     @ViewBuilder
@@ -408,13 +465,14 @@ struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             lastSettings
             formatRow
+            colorRow
+            depthRow
             sizeRow
             if supportsQuality { qualityRow }
             metadataRow
             canvasPicker
             socialDetail
             if request.single { frameSection }
-            ExportDetail(summary)
             ExportDetail(request.single
                          ? "Exports the finished image with the current crop, border and adjustments."
                          : "Exports every photo with its own film, crop, border and adjustments into one folder.")
@@ -436,6 +494,53 @@ struct ExportSheet: View {
                 ForEach([OutputFormat.png, .tiff, .jpeg], id: \.self) { format in
                     choice(formatTitle(format), selected: preference.format == format.rawValue) {
                         preference.format = format.rawValue
+                        preference.bitDepth = nil
+                        if format == .jpeg, preference.colorSpace == SaveSettings.prophoto {
+                            preference.colorSpace = SaveSettings.prophotoFallback
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var colorRow: some View {
+        ExportSelectRow(title: "Colour") {
+            exportMenu(title: SaveSettings.colorSpaces[preference.effectiveColorSpace]) {
+                ForEach(Array(SaveSettings.colorSpaces.enumerated()), id: \.offset) { index, space in
+                    choice(space, detail: index == SaveSettings.prophoto ? "16-bit" : nil,
+                           selected: preference.effectiveColorSpace == index) {
+                        preference.colorSpace = index
+                        if index == SaveSettings.prophoto {
+                            if preference.outputFormat == .jpeg {
+                                preference.colorSpace = SaveSettings.prophotoFallback
+                            } else {
+                                preference.bitDepth = 16
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var depthRow: some View {
+        ExportSelectRow(title: "Depth") {
+            if preference.outputFormat == .jpeg {
+                Text("8-bit · JPEG")
+                    .font(Theme.ui(13))
+                    .foregroundStyle(Theme.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 9)
+            } else {
+                exportMenu(title: "\(preference.effectiveDepth)-bit") {
+                    ForEach([8, 16], id: \.self) { depth in
+                        choice("\(depth)-bit", selected: preference.effectiveDepth == depth) {
+                            preference.bitDepth = depth
+                            if depth == 8, preference.colorSpace == SaveSettings.prophoto {
+                                preference.colorSpace = SaveSettings.prophotoFallback
+                            }
+                        }
                     }
                 }
             }
@@ -626,7 +731,7 @@ struct ExportSheet: View {
     private func formatTitle(_ format: OutputFormat) -> String {
         switch format {
         case .png: "PNG"
-        case .tiff: "TIFF · 16-bit"
+        case .tiff: "TIFF"
         case .jpeg: "JPEG"
         }
     }
@@ -844,7 +949,7 @@ final class ExportSheetPresenter {
                 self.model.exportFromSheet(request, preferences: preference, border: border)
             },
             close: { [weak self] in self?.close() }
-        ).padding(24))
+        ).id(request.identity).padding(24))
         let host = host ?? NSHostingView(rootView: view)
         host.rootView = view
         self.host = host

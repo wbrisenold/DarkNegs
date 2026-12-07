@@ -8690,11 +8690,13 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// The photograph as the export card previews it: the developed preview
     /// pixels, its crop and turn, and the film frame's textures.
     private func exportPreviewSource() -> ExportPreviewSource? {
-        guard source != nil, previewCurrent, !cropping, !rendering, !showingInteractiveFrame,
-              heldPreview == nil, let surface = image,
-              let frame = ThumbnailComposer.image(of: surface, maxPixels: 1600),
-              frame.width > 0, frame.height > 0 else { return nil }
-        return ExportPreviewSource(image: frame, size: imageSize, crop: crop,
+        // The card can open while a slider, frame preview or hold-original is
+        // still active; the last developed frame is still the right preview.
+        guard source != nil, !cropping else { return nil }
+        let frame = image.flatMap { ThumbnailComposer.image(of: $0, maxPixels: 1600) } ?? placeholder
+        guard let frame, frame.width > 0, frame.height > 0 else { return nil }
+        let size = imageSize == .zero ? CGSize(width: frame.width, height: frame.height) : imageSize
+        return ExportPreviewSource(image: frame, size: size, crop: crop,
                                    rotation: imageRotation, film: state.film,
                                    texture: filmTexture, strip: filmStrip,
                                    data: engine?.paths.data)
@@ -8711,7 +8713,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
             panel.allowedContentTypes = [preferences.outputFormat.type]
             panel.nameFieldStringValue = request.suggestedName
                 .replacingOccurrences(of: ".", with: "_") + "." + preferences.outputFormat.rawValue
-            panel.message = "Display P3 · \(preferences.outputFormat == .tiff ? "16-bit" : "8-bit")"
+            panel.message = "\(SaveSettings.colorSpaces[preferences.effectiveColorSpace]) · \(preferences.effectiveDepth)-bit"
         } else {
             let open = NSOpenPanel()
             open.canChooseFiles = false
