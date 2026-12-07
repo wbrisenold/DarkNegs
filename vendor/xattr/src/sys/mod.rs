@@ -10,10 +10,12 @@ macro_rules! platforms {
 
             // Linux and Android report a missing xattr as ENODATA; libc no
             // longer exposes Apple's ENOATTR there.
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            #[cfg(all(any($(target_os = $platform),*),
+                      any(target_os = "linux", target_os = "android")))]
             pub const ENOATTR: ::libc::c_int = ::libc::ENODATA;
 
-            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            #[cfg(all(any($(target_os = $platform),*),
+                      not(any(target_os = "linux", target_os = "android"))))]
             pub const ENOATTR: ::libc::c_int = ::libc::ENOATTR;
         )*
 
