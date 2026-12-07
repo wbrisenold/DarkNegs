@@ -54,8 +54,12 @@ def candidates(root, debug=False, build_caches=False):
     if not safe_path(root, target):
         return []
     if build_caches:
-        paths = [target / "macos-app", target / "macos-stats",
-                 target / "x86_64-apple-darwin", target / "debug"]
+        paths = [
+            target / "macos-app",
+            target / "macos-stats",
+            target / "x86_64-apple-darwin",
+            target / "debug",
+        ]
         return sorted(p for p in paths if safe_path(root, p) and p.exists())
     if debug:
         paths = [target / "debug"]
