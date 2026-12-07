@@ -8441,13 +8441,14 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     /// Saves the current preview with the crop, flip, rotation, border, size, and encoding.
-    private func saveCommand(to url: URL, size: ExportSize, save: SaveSettings) -> [String: JSONValue] {
+    private func saveCommand(to url: URL, size: ExportSize, save: SaveSettings,
+                             border override: BorderSettings? = nil) -> [String: JSONValue] {
         var command: [String: JSONValue] = ["command": .string("save"), "render_id": .number(Double(renderID)), "output": .string(url.path),
                                             "rotate_cw": .number(Double(imageRotation)), "save_options": save.json]
         if let crop = Self.cropJSON(state.crop) {
             command["crop"] = crop
         }
-        if let border = state.border.exported(for: photoSize) {
+        if let border = (override ?? state.border).exported(for: photoSize) {
             command["border"] = .string(border.style.rawValue)
             command["border_options"] = .object(border.options)
             command["instagram"] = .bool(border.instagram)
@@ -8505,7 +8506,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     /// write a sibling temporary file and rename it, so a failure leaves an
     /// existing file untouched. False if the preview could not be saved.
     /// Another colour space than the preview's develops again in it.
-    private func exportPreview(to url: URL, size: ExportSize, save: SaveSettings) async -> Bool {
+    private func exportPreview(to url: URL, size: ExportSize, save: SaveSettings,
+                               border: BorderSettings? = nil) async -> Bool {
         // Fast export is allowed while `exporting` reserves the action, but
         // all other save requirements still apply.
         guard previewCurrent, image != nil, !rendering, !saving, !cropping,
@@ -8515,7 +8517,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         let rating = currentSummary.flatMap(ExportRating.value), onGPU = renderOnGPU
         let staging = url.deletingLastPathComponent().appendingPathComponent(".negs-\(UUID().uuidString).\(url.pathExtension)")
         defer { try? FileManager.default.removeItem(at: staging) }
-        guard await (try? engine.request(saveCommand(to: staging, size: size, save: save))) != nil else { return false }
+        guard await (try? engine.request(saveCommand(to: staging, size: size, save: save, border: border))) != nil else { return false }
         if let rating {
             do { try await ExportRating.embedOffMain(rating, in: staging) } catch { report(error); return true }
         }
@@ -8530,7 +8532,8 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     }
 
     func export(to url: URL, engine exportEngine: ExportEngine, size: ExportSize = .full,
-                save: SaveSettings = SaveSettings(), canvas: SocialCanvasPreset = .none) async {
+                save: SaveSettings = SaveSettings(), canvas: SocialCanvasPreset = .none,
+                border override: BorderSettings? = nil) async {
         // Claim the export slot before the first suspension. Otherwise two
         // rapid Export actions can both wait for brightness matching and then
         // race through the fast-preview path, writing the same destination.
@@ -8560,10 +8563,10 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                                                        megapixels: timingMegapixels, cachedPreview: cachedPreview)
         var exportState = state
         exportState.params["settings.serial_grain"] = .bool(lowMemoryExport)
-        let exportBorder = state.border.exported(for: photoSize)
+        let exportBorder = (override ?? state.border).exported(for: photoSize)
         let rating = currentSummary.flatMap(ExportRating.value)
         // An edit made meanwhile makes the save fail; develop the photograph then.
-        if exportEngine == .fast, canvas == .none, await exportPreview(to: url, size: size, save: save) {
+        if exportEngine == .fast, canvas == .none, await exportPreview(to: url, size: size, save: save, border: override) {
             let elapsed = Date().timeIntervalSince(exportStarted)
             ExportTiming.record(engine: .fast, raw: rawInput, megapixels: timingMegapixels,
                                 duration: elapsed, cachedPreview: true)
@@ -8671,17 +8674,36 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func presentExport(_ targets: [URL], single: Bool) {
         guard !targets.isEmpty else { return }
         let name = single ? sourceItem?.photoFile.deletingPathExtension().lastPathComponent : nil
-        presentExportSheet(ExportSheetRequest(
+        var request = ExportSheetRequest(
             targets: targets,
             single: single,
             outputSize: single ? exportPictureSize() : .zero,
             suggestedName: "\(name ?? "Export")_\(state.film)"
-        ))
+        )
+        if single {
+            request.border = state.border
+            request.preview = exportPreviewSource()
+        }
+        presentExportSheet(request)
+    }
+
+    /// The photograph as the export card previews it: the developed preview
+    /// pixels, its crop and turn, and the film frame's textures.
+    private func exportPreviewSource() -> ExportPreviewSource? {
+        guard source != nil, previewCurrent, !cropping, !rendering, !showingInteractiveFrame,
+              heldPreview == nil, let surface = image,
+              let frame = ThumbnailComposer.image(of: surface, maxPixels: 1600),
+              frame.width > 0, frame.height > 0 else { return nil }
+        return ExportPreviewSource(image: frame, size: imageSize, crop: crop,
+                                   rotation: imageRotation, film: state.film,
+                                   texture: filmTexture, strip: filmStrip,
+                                   data: engine?.paths.data)
     }
 
     /// Sends the card's choices through the normal panels for a destination,
     /// then to the one engine both single and batch exports use.
-    func exportFromSheet(_ request: ExportSheetRequest, preferences: ExportPreferences) {
+    func exportFromSheet(_ request: ExportSheetRequest, preferences: ExportPreferences,
+                         border: BorderSettings? = nil) {
         let panel: NSSavePanel
         if request.single {
             panel = NSSavePanel()
@@ -8722,7 +8744,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
                 let save = preferences.saveSettings
                 Task {
                     await self.export(to: url, engine: ExportEngine.selected, size: size,
-                                      save: save, canvas: preferences.socialCanvas)
+                                      save: save, canvas: preferences.socialCanvas, border: border)
                 }
             } else {
                 Self.lastSaveFolder = folder

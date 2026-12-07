@@ -261,6 +261,10 @@ struct ExportSheetRequest {
     let single: Bool
     let outputSize: CGSize
     let suggestedName: String
+    /// The open photograph's border, which the card starts from.
+    var border = BorderSettings()
+    /// The crop, turn and frame the card previews for a single export.
+    var preview: ExportPreviewSource?
 
     var count: Int { targets.count }
     var title: String { single ? "Export image" : "Export \(count) photo\(count == 1 ? "" : "s")" }
@@ -273,17 +277,24 @@ struct ExportSheetRequest {
 @MainActor
 struct ExportSheet: View {
     let request: ExportSheetRequest
-    let commit: (ExportPreferences) -> Void
+    /// The card's frame settings go with the export; nil for a batch, which
+    /// keeps each photograph's own frame.
+    let commit: (ExportPreferences, BorderSettings?) -> Void
     let close: () -> Void
 
     @State private var preference: ExportPreferences
     @State private var last = ExportPreferences.lastExport
+    @State private var border: BorderSettings
+    /// The 35mm strip the preview needs when the card chooses that style.
+    @State private var strip: FilmStrip?
 
-    init(request: ExportSheetRequest, commit: @escaping (ExportPreferences) -> Void, close: @escaping () -> Void) {
+    init(request: ExportSheetRequest, commit: @escaping (ExportPreferences, BorderSettings?) -> Void,
+         close: @escaping () -> Void) {
         self.request = request
         self.commit = commit
         self.close = close
         _preference = State(initialValue: .defaults)
+        _border = State(initialValue: request.border)
     }
 
     private var sizes: [ExportSizeChoice] {
@@ -296,10 +307,39 @@ struct ExportSheet: View {
 
     private var socialCanvas: SocialCanvasPreset { preference.socialCanvas }
 
+    /// Whether the export gets a frame. The toggle owns both border flags,
+    /// so the photograph's preview-only border starts out included here only
+    /// when it was already meant for export.
+    private var frameOn: Bool {
+        request.single && border.exported(for: request.outputSize) != nil
+    }
+
+    private var frameExport: Binding<Bool> {
+        Binding(get: { frameOn }, set: { on in
+            border.enabled = on
+            border.export = on
+        })
+    }
+
+    private var sizedPixels: CGSize {
+        request.single ? selectedSize.pixels(for: request.outputSize) : request.outputSize
+    }
+
     private var delivered: CGSize {
+        delivered(frameOn ? border : nil)
+    }
+
+    /// What the file measures: the chosen size, then the frame, Instagram's
+    /// extension and the posting canvas, in the exporter's order.
+    private func delivered(_ border: BorderSettings?) -> CGSize {
         guard request.single else { return request.outputSize }
-        let sized = selectedSize.pixels(for: request.outputSize)
-        return socialCanvas == .none ? sized : socialCanvas.canvasSize(for: sized)
+        let sized = sizedPixels
+        guard let border = border?.exported(for: request.outputSize) else {
+            return socialCanvas == .none ? sized : socialCanvas.canvasSize(for: sized)
+        }
+        let canvas = border.canvas(for: sized, strip: strip)
+        let extended = border.instagram ? border.instagramCanvas(for: canvas) : canvas
+        return socialCanvas == .none ? extended : socialCanvas.canvasSize(for: extended)
     }
 
     private var formatBits: String {
@@ -317,16 +357,37 @@ struct ExportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            ScrollView {
-                settings
-                    .padding(.top, 2)
+            HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView {
+                        settings
+                            .padding(.top, 2)
+                    }
+                    .scrollIndicators(.never)
+                    .frame(maxHeight: 470)
+                    actions
+                }
+                .frame(width: 400, alignment: .leading)
+                if request.single {
+                    ExportPreviewPane(
+                        source: request.preview,
+                        border: border,
+                        canvas: socialCanvas,
+                        frameOn: frameOn,
+                        sizedPixels: sizedPixels,
+                        strip: strip,
+                        framedPixels: delivered(frameOn ? border : nil),
+                        plainPixels: delivered(nil)
+                    )
+                    .frame(width: 336)
+                    .padding(.top, 14)
+                }
             }
-            .scrollIndicators(.never)
-            .frame(maxHeight: 470)
-            actions
+            .padding(.top, 10)
         }
         .padding(24)
-        .frame(width: 480, alignment: .leading)
+        .frame(width: request.single ? 812 : 480, alignment: .leading)
+        .task(id: border.style) { loadStrip() }
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.panel))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.cardLine, lineWidth: 1))
         .shadow(color: .black.opacity(0.35 * Theme.shadowStrength), radius: 32, y: 14)
@@ -352,6 +413,7 @@ struct ExportSheet: View {
             metadataRow
             canvasPicker
             socialDetail
+            if request.single { frameSection }
             ExportDetail(summary)
             ExportDetail(request.single
                          ? "Exports the finished image with the current crop, border and adjustments."
@@ -446,6 +508,96 @@ struct ExportSheet: View {
         }
     }
 
+    /// The frame the file gets. These choices belong to this export; the
+    /// inspector's border stays the photograph's saved one.
+    @ViewBuilder
+    private var frameSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle().fill(Theme.cardLine).frame(height: 1).padding(.top, 12)
+            Toggle(isOn: frameExport) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Frame").font(Theme.ui(13)).foregroundStyle(Theme.label)
+                    Text("This export only. The photograph's saved border is unchanged.")
+                        .font(Theme.ui(10)).foregroundStyle(Theme.dim)
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(Theme.accent)
+            let photo = request.outputSize == .zero ? nil : request.outputSize
+            BorderStylePicker(selection: $border.style, photo: photo,
+                              colors: (border.color, border.lineColor))
+                .inkDisabled(!frameOn)
+            if frameOn {
+                frameControls
+                Toggle("Extend to 3:4 for Instagram", isOn: $border.instagram)
+                    .font(Theme.ui(12))
+                    .toggleStyle(.switch)
+                    .tint(Theme.accent)
+                    .foregroundStyle(Theme.label)
+            }
+        }
+    }
+
+    /// The chosen style's width and colours, as the inspector offers them.
+    @ViewBuilder
+    private var frameControls: some View {
+        switch border.style {
+        case .solid, .keyline:
+            framePercent("Width", \.width)
+            if border.style == .keyline {
+                framePercent("Line", \.line, range: 0.05 ... 2, step: 0.05)
+            }
+            frameColor("Colour", \.color)
+            if border.style == .keyline {
+                frameColor("Line colour", \.lineColor)
+            }
+        case .film:
+            framePercent("Width", \.filmWidth)
+        case .film35:
+            ExportDetail("A 35mm negative strip, in the photograph's 3:2 or 3:4 frame.")
+        }
+    }
+
+    private func framePercent(_ title: String, _ key: WritableKeyPath<BorderSettings, Double>,
+                              range: ClosedRange<Double> = 0 ... 15, step: Double = 0.1) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(Theme.ui(12)).foregroundStyle(Theme.label)
+                .frame(width: 64, alignment: .leading)
+            Slider(value: Binding(get: { border[keyPath: key] * 100 },
+                                  set: { border[keyPath: key] = $0 / 100 }),
+                   in: (range.lowerBound * 100) ... (range.upperBound * 100), step: step * 100)
+                .tint(Theme.accent)
+            Text(String(format: "%.1f%%", border[keyPath: key] * 100))
+                .font(Theme.ui(10)).foregroundStyle(Theme.dim).monospacedDigit()
+                .frame(width: 40, alignment: .trailing)
+        }
+        .frame(height: 30)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func frameColor(_ title: String, _ key: WritableKeyPath<BorderSettings, BorderColor>) -> some View {
+        ColorPicker(title, selection: Binding(
+            get: { Color(cgColor: border[keyPath: key].cgColor) },
+            set: { border[keyPath: key] = BorderColor(NSColor($0).cgColor) }
+        ), supportsOpacity: false)
+            .font(Theme.ui(12))
+            .foregroundStyle(Theme.label)
+            .frame(height: 30)
+    }
+
+    /// The strip the 35mm preview draws on, or nil when another style or
+    /// frame is chosen. Only 35mm reads it.
+    private func loadStrip() {
+        guard request.single, border.style == .film35, let source = request.preview,
+              let data = source.data,
+              let format = FilmFormat(source.crop.size(of: source.size)) else {
+            strip = nil
+            return
+        }
+        strip = FilmStrip.load(data: data, film: source.film, format: format)
+    }
+
     private var actions: some View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
@@ -454,7 +606,7 @@ struct ExportSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button(request.exportTitle) {
                 preference.remember()
-                commit(preference)
+                commit(preference, request.single ? border : nil)
             }
             .buttonStyle(ExportPillStyle(accent: true))
             .keyboardShortcut(.defaultAction)
@@ -684,12 +836,12 @@ final class ExportSheetPresenter {
         cover.dim.autoresizingMask = [.width, .height]
         let view = AnyView(ExportSheet(
             request: request,
-            commit: { [weak self] preference in
+            commit: { [weak self] preference, border in
                 guard let self else { return }
                 let request = self.request
                 self.close()
                 guard let request else { return }
-                self.model.exportFromSheet(request, preferences: preference)
+                self.model.exportFromSheet(request, preferences: preference, border: border)
             },
             close: { [weak self] in self?.close() }
         ).padding(24))
@@ -700,10 +852,11 @@ final class ExportSheetPresenter {
             cover.addSubview(host)
         }
         let size = host.fittingSize
+        let width = min(size.width, max(320, cover.bounds.width - 20))
         let height = min(size.height, max(320, cover.bounds.height - 28))
-        host.frame = NSRect(x: ((cover.bounds.width - 528) / 2).rounded(),
+        host.frame = NSRect(x: ((cover.bounds.width - width) / 2).rounded(),
                             y: ((cover.bounds.height - height) / 2).rounded(),
-                            width: 528, height: height)
+                            width: width, height: height)
         host.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         host.setAccessibilityLabel(request.title)
         window.standardWindowButton(.closeButton)?.isEnabled = false
