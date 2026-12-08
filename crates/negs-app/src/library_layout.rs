@@ -40,12 +40,12 @@ impl LibraryLayout {
         let inner = (width.max(MARGIN * 2.0 + GAP + target) - MARGIN * 2.0).max(target);
         let mut layout = LibraryLayout { frames: Vec::with_capacity(ratios.len()), height: 0.0, columns: 0 };
         let mut y = MARGIN;
-        let mut row: Vec<(usize, f64)> = Vec::new();
+        let mut row: Vec<f64> = Vec::new();
         let mut ratio_sum = 0.0;
         for (index, ratio) in ratios.iter().enumerate() {
             // A shape the header couldn't read still gets a cell.
             let ratio = if ratio.is_finite() && *ratio > 0.05 { ratio.clamp(0.25, 4.0) } else { 1.5 };
-            row.push((index, ratio));
+            row.push(ratio);
             ratio_sum += ratio;
             let natural = ratio_sum * target + GAP * (row.len() - 1) as f64;
             let last = index + 1 == ratios.len();
@@ -55,7 +55,7 @@ impl LibraryLayout {
             // A full row is justified to the sheet; a short last one isn't.
             let height = if natural >= inner { (inner - GAP * (row.len() - 1) as f64) / ratio_sum } else { target };
             let mut x = MARGIN;
-            for &(cell, ratio) in &row {
+            for &ratio in &row {
                 let w = ratio * height;
                 layout.frames.push(Rect::new(x, y, w, height));
                 x += w + GAP;
