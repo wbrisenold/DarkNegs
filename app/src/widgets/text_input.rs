@@ -433,7 +433,9 @@ pub fn render_text_input<V: 'static>(
     cx: &mut Context<V>,
     on_key: impl Fn(&mut V, &KeyDownEvent, &mut Window, &mut Context<V>) + 'static,
     on_focus_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
+    // Element owns every string and token it shows: callers may use `cx`
+    // again after building one.
     let focused = state.is_focused(window);
     let border_color = if style.error {
         theme.warn
