@@ -507,7 +507,7 @@ impl FramePaint {
         }
     }
 
-    /// Looks up (or makes, within the frame's budget) the sprites for a
+    /// Looks up (or makes) the sprites for a
     /// `w` × `h` picture. `grid`: the grid's boxes, else the strip's.
     pub fn with_sprites(mut self, sprites: &mut MarkSprites, w: f32, h: f32, scale: f32, inks: &Inks, grid: bool) -> Self {
         if self.rating > 0 {

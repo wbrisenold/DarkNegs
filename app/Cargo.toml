@@ -51,3 +51,8 @@ rawler = { path = "../vendor/rawler" }
 # GPUI's zed-async-tar pins xattr 0.2.3, which no longer builds on Linux
 # against current libc (ENOATTR); see vendor/README.md.
 xattr = { path = "../vendor/xattr" }
+
+# Sprite rasterisation is timed by a unit test; like shipped builds, the test
+# target runs optimised so the measurement is of the code users get.
+[profile.test]
+opt-level = 2

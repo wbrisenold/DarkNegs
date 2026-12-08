@@ -12,13 +12,12 @@
 //!   Size slider drag reuses them);
 //! - **cross**, **pick box**, **selection box**: at the frame's size.
 //!
-//! A frame's new sprites are made within a small budget (`BUDGET`); past it
-//! the caller paints the marks as vector paths this frame. Sprites live in
-//! a bounded `Lru`; one let go is released from the atlas through the same
-//! queue as thumbnails (`thumbs::release`).
+//! A sprite is made the first frame it is needed and comes from the cache
+//! after; the caller paints vector paths for any mark it could not make.
+//! Sprites live in a bounded `Lru`; one let go is released from the atlas
+//! through the same queue as thumbnails (`thumbs::release`).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use gpui::{Bounds, Hsla, Pixels, Point, RenderImage, Rgba, Window, point, px, size};
 use negs_app::sheet_rules::Lru;
@@ -27,8 +26,6 @@ use negs_marks::Pt;
 use crate::color_display::bgra_to_render_image;
 use crate::marks_gpui::BoxInk;
 
-/// How long a frame may spend making new sprites.
-const BUDGET: Duration = Duration::from_millis(3);
 /// Sub-scanlines per pixel row.
 const SUB: usize = 4;
 /// How far a halo reaches past its mark, in DIPs.
@@ -85,24 +82,16 @@ fn rgba(c: Hsla) -> [f32; 4] {
 
 pub struct MarkSprites {
     lru: Lru<Key, Arc<Sprite>>,
-    frame_started: Instant,
-    spent: Duration,
     pub made: u64,
 }
 
 impl Default for MarkSprites {
     fn default() -> Self {
-        Self { lru: Lru::new(96 << 20, 1500), frame_started: Instant::now(), spent: Duration::ZERO, made: 0 }
+        Self { lru: Lru::new(96 << 20, 1500), made: 0 }
     }
 }
 
 impl MarkSprites {
-    /// A new frame: a fresh budget.
-    pub fn begin_frame(&mut self) {
-        self.frame_started = Instant::now();
-        self.spent = Duration::ZERO;
-    }
-
     /// Everything goes (the theme or the window's scale changed).
     pub fn clear(&mut self) {
         self.lru.clear();
@@ -112,12 +101,7 @@ impl MarkSprites {
         if let Some(s) = self.lru.get(&key) {
             return Some(s.clone());
         }
-        if self.spent >= BUDGET {
-            return None;
-        }
-        let started = Instant::now();
         let sprite = Arc::new(make()?);
-        self.spent += started.elapsed();
         self.made += 1;
         let bytes = (sprite.size.0 * sprite.size.1 * 4.0 * 4.0) as usize;
         self.lru.insert(key, sprite.clone(), bytes.max(64));
@@ -227,10 +211,12 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
         }
         return any.then(|| image(bgra));
     }
-    // Premultiplied RGBA accumulation.
-    let mut acc = vec![[0f32; 4]; w * h];
+    // Each pixel blended once and packed straight to BGRA: reading a coverage
+    // row and writing a pixel row, rather than a full RGBA buffer per layer.
     let haloed: Vec<usize> = (0..layers.len()).filter(|&i| layers[i].halo).collect();
-    if !haloed.is_empty() {
+    let halo = if haloed.is_empty() {
+        None
+    } else {
         let mut sum = vec![0f32; w * h];
         for &i in &haloed {
             for (s, c) in sum.iter_mut().zip(&covers[i]) {
@@ -239,40 +225,70 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
         }
         let strength = haloed.iter().map(|&i| layers[i].color[3]).fold(0.0f32, f32::max).max(0.4);
         let halo = blur(&sum, w, h, (1.6 * scale).max(1.0));
-        composite(&mut acc, &halo, [0.0, 0.0, 0.0, 0.62 * strength]);
+        Some((halo, 0.62 * strength))
+    };
+    // Only the pixels a stroke or its halo reaches: a cross or a box covers
+    // a small part of the frame, and the rest stays transparent.
+    let mut seen = vec![false; w * h];
+    let mut wet_px: Vec<u32> = Vec::new();
+    if let Some((halo, _)) = &halo {
+        for (i, &v) in halo.iter().enumerate() {
+            if v > 0.0 {
+                seen[i] = true;
+                wet_px.push(i as u32);
+            }
+        }
     }
-    for (layer, cov) in layers.iter().zip(&covers) {
-        composite(&mut acc, cov, layer.color);
+    for cov in &covers {
+        for (i, &v) in cov.iter().enumerate() {
+            if v > 0.0 && !seen[i] {
+                seen[i] = true;
+                wet_px.push(i as u32);
+            }
+        }
     }
     let mut bgra = vec![0u8; w * h * 4];
     let mut any = false;
-    for (px_, a) in bgra.chunks_exact_mut(4).zip(&acc) {
+    for &i in &wet_px {
+        let i = i as usize;
+        let px_ = &mut bgra[i * 4..i * 4 + 4];
+        let mut a = [0f32; 4];
+        let mut touched = false;
+        if let Some((halo, alpha)) = &halo {
+            let wet = halo[i] * alpha;
+            if wet > 0.0 {
+                a[3] = wet;
+                touched = true;
+            }
+        }
+        for (layer, cov) in layers.iter().zip(&covers) {
+            let c = cov[i];
+            if c <= 0.0 {
+                continue;
+            }
+            let alpha = c.min(1.0) * layer.color[3];
+            let keep = 1.0 - alpha;
+            a[0] = layer.color[0] * alpha + a[0] * keep;
+            a[1] = layer.color[1] * alpha + a[1] * keep;
+            a[2] = layer.color[2] * alpha + a[2] * keep;
+            a[3] = alpha + a[3] * keep;
+            touched = true;
+        }
+        if !touched {
+            continue;
+        }
         let alpha = a[3].clamp(0.0, 1.0);
         if alpha <= 1.0 / 512.0 {
             continue;
         }
         any = true;
-        let straight = |v: f32| ((v / alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
-        px_[0] = straight(a[2]);
-        px_[1] = straight(a[1]);
-        px_[2] = straight(a[0]);
+        let inv = 255.0 / alpha;
+        px_[0] = (a[2] * inv).clamp(0.0, 255.0).round() as u8;
+        px_[1] = (a[1] * inv).clamp(0.0, 255.0).round() as u8;
+        px_[2] = (a[0] * inv).clamp(0.0, 255.0).round() as u8;
         px_[3] = (alpha * 255.0).round() as u8;
     }
     any.then(|| image(bgra))
-}
-
-fn composite(acc: &mut [[f32; 4]], cov: &[f32], color: [f32; 4]) {
-    for (a, &c) in acc.iter_mut().zip(cov) {
-        if c <= 0.0 {
-            continue;
-        }
-        let alpha = c.min(1.0) * color[3];
-        let keep = 1.0 - alpha;
-        a[0] = color[0] * alpha + a[0] * keep;
-        a[1] = color[1] * alpha + a[1] * keep;
-        a[2] = color[2] * alpha + a[2] * keep;
-        a[3] = alpha + a[3] * keep;
-    }
 }
 
 /// Coverage of `polys` (pixel coordinates) on a `w` × `h` grid, nonzero.
@@ -295,13 +311,31 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize) -> Vec<f32> {
     let top = edges.iter().map(|e| e.1).fold(f32::INFINITY, f32::min).max(0.0);
     let bottom = edges.iter().map(|e| e.3).fold(f32::NEG_INFINITY, f32::max).min(h as f32);
     let weight = 1.0 / SUB as f32;
-    let mut crossings: Vec<(f32, i32)> = Vec::with_capacity(16);
     let first = (top * SUB as f32).floor() as usize;
     let last = ((bottom * SUB as f32).ceil() as usize).min(h * SUB);
+    if last <= first {
+        return cov;
+    }
+    // An edge enters and leaves a sub-scanline: only the ones crossing the
+    // sub-scanline are tested, not the whole outline for every sub-row.
+    let mut entering: Vec<Vec<u32>> = vec![Vec::new(); last - first];
+    let mut leaving = vec![0usize; edges.len()];
+    for (i, &(_, y0, _, y1, _)) in edges.iter().enumerate() {
+        let enter = ((y0 * SUB as f32).floor().max(0.0) as usize).clamp(first, last);
+        leaving[i] = ((y1 * SUB as f32).ceil().max(0.0) as usize).clamp(first, last);
+        if enter < last {
+            entering[enter - first].push(i as u32);
+        }
+    }
+    let mut active: Vec<u32> = Vec::with_capacity(16);
+    let mut crossings: Vec<(f32, i32)> = Vec::with_capacity(16);
     for sub in first..last {
         let y = (sub as f32 + 0.5) / SUB as f32;
+        active.retain(|&i| leaving[i as usize] > sub);
+        active.extend_from_slice(&entering[sub - first]);
         crossings.clear();
-        for &(x0, y0, x1, y1, dir) in &edges {
+        for &i in &active {
+            let (x0, y0, x1, y1, dir) = edges[i as usize];
             if y >= y0 && y < y1 {
                 crossings.push((x0 + (y - y0) * (x1 - x0) / (y1 - y0), dir));
             }
@@ -368,8 +402,8 @@ fn blur(src: &[f32], w: usize, h: usize, radius: f32) -> Vec<f32> {
     let mut a: Vec<f32> = (0..bh).flat_map(|y| src[(y0 + y) * w + x0..(y0 + y) * w + x1].iter().copied()).collect();
     let mut b = vec![0f32; a.len()];
     for _ in 0..3 {
-        box_pass(&a, &mut b, bw, bh, r, true);
-        box_pass(&b, &mut a, bw, bh, r, false);
+        box_pass_rows(&a, &mut b, bw, bh, r);
+        box_pass_cols(&b, &mut a, bw, bh, r);
     }
     let mut out = vec![0f32; w * h];
     for y in 0..bh {
@@ -378,22 +412,49 @@ fn blur(src: &[f32], w: usize, h: usize, radius: f32) -> Vec<f32> {
     out
 }
 
-fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizontal: bool) {
-    let (outer, inner) = if horizontal { (h, w) } else { (w, h) };
-    let at = |o: usize, i: usize| if horizontal { o * w + i } else { i * w + o };
+/// Across each row, a running sum: O(r + w) a row.
+fn box_pass_rows(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
     let norm = 1.0 / (2 * r + 1) as f32;
-    for o in 0..outer {
+    for y in 0..h {
+        let (src, dst) = (&src[y * w..(y + 1) * w], &mut dst[y * w..(y + 1) * w]);
         let mut sum = 0f32;
-        for i in 0..=r.min(inner - 1) {
-            sum += src[at(o, i)];
+        for &v in src.iter().take(r + 1) {
+            sum += v;
         }
-        for i in 0..inner {
-            dst[at(o, i)] = sum * norm;
-            if i + r + 1 < inner {
-                sum += src[at(o, i + r + 1)];
+        for (x, d) in dst.iter_mut().enumerate() {
+            *d = sum * norm;
+            if x + r + 1 < w {
+                sum += src[x + r + 1];
             }
-            if i >= r {
-                sum -= src[at(o, i - r)];
+            if x >= r {
+                sum -= src[x - r];
+            }
+        }
+    }
+}
+
+/// Down each column the same, whole rows at a time so reads stay sequential
+/// (a column-at-a-time pass misses the cache on every pixel of a tall sprite).
+fn box_pass_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    let mut sum = vec![0f32; w];
+    for y in 0..=r.min(h - 1) {
+        for (s, &v) in sum.iter_mut().zip(&src[y * w..(y + 1) * w]) {
+            *s += v;
+        }
+    }
+    for y in 0..h {
+        for (d, &s) in dst[y * w..(y + 1) * w].iter_mut().zip(&sum) {
+            *d = s * norm;
+        }
+        if y + r + 1 < h {
+            for (s, &v) in sum.iter_mut().zip(&src[(y + r + 1) * w..(y + r + 2) * w]) {
+                *s += v;
+            }
+        }
+        if y >= r {
+            for (s, &v) in sum.iter_mut().zip(&src[(y - r) * w..(y - r + 1) * w]) {
+                *s -= v;
             }
         }
     }
@@ -402,6 +463,7 @@ fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizont
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn coverage_of_a_square_is_exact_inside_and_fractional_at_its_edges() {
@@ -453,7 +515,6 @@ mod tests {
         let mut sprites = MarkSprites::default();
         let started = Instant::now();
         for i in 0..20 {
-            sprites.begin_frame();
             let name = format!("IMG_{i:04}.CR3");
             let _ = sprites.stars(&name, 5, 2.0, gpui::white());
             let _ = sprites.pick_box(BoxInk::Grid, &name, 264.0, 176.0, 2.0, gpui::white());
