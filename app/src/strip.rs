@@ -467,8 +467,8 @@ impl Inks {
     }
 }
 
-/// A frame's marks as cached sprites (`marks_raster`); a `None` where one's
-/// wanted is drawn as paths this frame (the sprite budget ran out).
+/// A frame's marks as cached sprites (`marks_raster`); `None` only for a mark
+/// too large to rasterise at all, which is drawn as paths.
 #[derive(Clone, Default)]
 pub struct FrameSprites {
     pub stars: Option<Arc<Sprite>>,
@@ -592,7 +592,7 @@ pub fn paint_marks(window: &mut Window, cx: &mut App, f: &FramePaint, r: Bounds<
 }
 
 /// A frame's pick box (or, `selection`, its selection box): a sprite, or
-/// paths when faded (a flight's) or past the sprite budget.
+/// paths when faded (a flight's) or too large to rasterise.
 pub fn paint_frame_box(window: &mut Window, f: &FramePaint, r: Bounds<Pixels>, kind: BoxInk, color: Hsla, alpha: f32) {
     if alpha <= 0.0 {
         return;
