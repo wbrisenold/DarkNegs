@@ -274,6 +274,10 @@ pub struct NegsApp {
     pub preview_compare: develop_capsule::PreviewCompare,
     pub frame_border: bool,
     pub capsule_menu: Option<develop_capsule::CapsuleMenu>,
+    /// The Format row's nested menu is open.
+    pub format_list: bool,
+    /// Tab stops for the capsule's three controls.
+    pub capsule_focus: [FocusHandle; 3],
     /// `NEGS_FRAME_BENCH`: the app driving itself and timing its frames.
     bench: Option<bench::Bench>,
     pub startup: StartupReport,
@@ -313,6 +317,7 @@ impl NegsApp {
         let theme = GpuiTheme::from_name(theme_name);
         sync_window_appearance(window, theme.tokens.dark);
         let focus_handle = cx.focus_handle();
+        let capsule_focus = [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()];
 
         // Record native HWND on Windows so `negs_app::icc` & `platform` know the owner window.
         #[cfg(windows)]
@@ -471,6 +476,8 @@ impl NegsApp {
             preview_compare: develop_capsule::PreviewCompare::Off,
             frame_border: false,
             capsule_menu: None,
+            format_list: false,
+            capsule_focus,
             bench: bench::Bench::from_env(),
             startup,
             focus_handle,
@@ -546,6 +553,9 @@ impl NegsApp {
 
     pub fn after_model_update(&mut self, cx: &mut Context<Self>) {
         self.keep_ticking(cx);
+        if self.preview_compare == develop_capsule::PreviewCompare::ThreeUp {
+            self.model.build_three_up();
+        }
         // File's Lightroom items follow what's installed.
         // File's Lightroom items and Open Recent follow the model.
         let kinds = self.model.lightroom_kinds();
@@ -570,6 +580,7 @@ impl NegsApp {
             self.canvas.mac_wipe = false;
             self.preview_compare = develop_capsule::PreviewCompare::Off;
             self.capsule_menu = None;
+            self.format_list = false;
             self.canvas.reset_fit();
             self.canvas.invalidate_images();
             self.inspector.close_popovers();
@@ -580,6 +591,7 @@ impl NegsApp {
             self.canvas.image_only = false;
             self.canvas.upside_down = false;
             self.capsule_menu = None;
+            self.format_list = false;
         }
         if !self.model.cropping() {
             self.canvas.crop_drag = None;
@@ -1125,7 +1137,11 @@ impl NegsApp {
             return true;
         }
         if self.capsule_menu.is_some() && key == "escape" {
-            self.capsule_menu = None;
+            if self.format_list {
+                self.format_list = false;
+            } else {
+                self.capsule_menu = None;
+            }
             cx.notify();
             return true;
         }
@@ -1260,8 +1276,10 @@ impl gpui::Render for NegsApp {
         let show_status = !library && self.model.tray_shown().is_none() && !image_only;
         let status_el = if show_status { render_status_bar(self, cx) } else { None };
         let original_menu_el = if show_status { status::render_original_menu(self, cx) } else { None };
-        let capsule_el = if !library && !covered && self.model.source.is_some() && !self.model.cropping() {
-            Some(develop_capsule::render(self, cx))
+        // The Mac's capsule is gated only by a photograph and Crop
+        // (`NegsApp.swift:515-516`), never by inspector or canvas size.
+        let capsule_el = if !library && self.model.source.is_some() && !self.model.cropping() {
+            Some(develop_capsule::render(self, window, cx))
         } else {
             None
         };

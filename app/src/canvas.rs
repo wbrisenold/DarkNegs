@@ -566,7 +566,11 @@ pub fn render_canvas(
     let shown_print = app.canvas.print_rect.map(|r| Rect::new(r.x - canvas_origin.x, r.y - canvas_origin.y, r.width, r.height));
     let hide_photo = app.canvas.hide_photo;
     let cropping = app.model.crop_session.clone();
-    let badge = app.model.badge().filter(|_| cropping.is_none() && !dropping);
+    let badge = app.model.badge().filter(|_| {
+        cropping.is_none()
+            && !dropping
+            && app.preview_compare != crate::develop_capsule::PreviewCompare::VersionWipe
+    });
     let picking = app.model.negative_pick().is_some();
     let cursor = if let Some(_) = &cropping {
         crop_view::cursor_for(app.canvas.crop_hover)
@@ -658,6 +662,8 @@ pub fn render_canvas(
                     before_after,
                     split_mode,
                     mac_wipe,
+                    version_wipe,
+                    three_up,
                     split_fraction,
                     profile,
                 ) = entity.update(cx, |this, cx| {
@@ -672,7 +678,9 @@ pub fn render_canvas(
                     let crop = scene.shown_crop;
                     // Frame is monitor-only: `enabled` and `export` change on
                     // this copy, never on the photograph's edit.
-                    let border = if whole {
+                    let border = if whole
+                        || this.preview_compare == crate::develop_capsule::PreviewCompare::ThreeUp
+                    {
                         None
                     } else {
                         let mut border = this.model.state.border;
@@ -709,7 +717,21 @@ pub fn render_canvas(
                                 .or_else(|| this.model.stand_in.clone());
                             (primary, is_dev, false, (0.0, 0.0))
                         };
+                    let version_wipe = this.preview_compare == crate::develop_capsule::PreviewCompare::VersionWipe;
+                    let three_up = this.preview_compare == crate::develop_capsule::PreviewCompare::ThreeUp;
+                    if three_up {
+                        this.model.build_three_up();
+                    }
                     let original = this.model.original.clone();
+                    let (primary, original) = if version_wipe {
+                        (
+                            this.model.version_images[2].clone().or(primary),
+                            this.model.version_images[1].clone().or(original),
+                        )
+                    } else {
+                        (primary, original)
+                    };
+                    let primary = if three_up { this.model.three_up.clone().or(primary) } else { primary };
                     (
                         primary,
                         original,
@@ -726,6 +748,8 @@ pub fn render_canvas(
                         this.canvas.before_after,
                         this.canvas.split_mode,
                         this.canvas.mac_wipe,
+                        this.preview_compare == crate::develop_capsule::PreviewCompare::VersionWipe,
+                        this.preview_compare == crate::develop_capsule::PreviewCompare::ThreeUp,
                         this.canvas.split_fraction,
                         this.canvas.display_profile.clone(),
                     )
@@ -737,11 +761,12 @@ pub fn render_canvas(
 
                 // Stock trial stand-ins are already cropped by the engine (only unturned),
                 // and scale to the photograph's oriented cropped size until full-res finishes.
-                let primary_crop = if is_trial_stand_in {
+                let primary_crop = if is_trial_stand_in || version_wipe || three_up {
                     CropSettings::default()
                 } else {
                     crop
                 };
+                let original_crop = if version_wipe { CropSettings::default() } else { crop };
                 let (oriented_w, oriented_h) = if is_trial_stand_in {
                     let (tw, th) = oriented_cropped_dimensions(
                         primary_pic.width,
@@ -873,7 +898,7 @@ pub fn render_canvas(
                                 &mut this.canvas.pending_drops,
                                 orig_pic,
                                 orientation,
-                                &crop,
+                                &original_crop,
                                 active_border,
                                 &film,
                                 effective_zoom,

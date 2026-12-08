@@ -360,6 +360,21 @@ pub struct FrameTag {
     pub kind: FrameKind,
 }
 
+/// One of the two saved comparison edits, as the Mac's `SavedEditVersion`
+/// keeps it: the whole edit state, not a rendered buffer. Version 1 and
+/// Version 2 are the only slots.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedEditVersion {
+    pub slot: u8,
+    pub state: EditState,
+}
+
+impl SavedEditVersion {
+    pub fn name(&self) -> String {
+        format!("Version {}", self.slot)
+    }
+}
+
 /// A render request as the model sent it, for the lifecycle tests.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
@@ -622,6 +637,18 @@ pub struct Model {
     /// so the slider stays. Start fresh and Reset Adjustments clear it, as
     /// they do the edits.
     pub custom_film_format: bool,
+    /// The two saved comparison slots (`SavedEditVersion` in the Mac's
+    /// `Parameters.swift`), and the preview renders made for the version wipe.
+    pub saved_versions: Vec<SavedEditVersion>,
+    pub version_images: [Option<Picture>; 3],
+    /// The version whose edit is on screen, and the one the controls edit.
+    pub preview_version_slot: Option<u8>,
+    pub editing_version_slot: Option<u8>,
+    pub version_rendering: bool,
+    /// The three-up canvas: Before, Version 1 and Version 2 composed once
+    /// their pictures are all in, as the Mac lays out `comparePanels`.
+    pub three_up: Option<Picture>,
+    version_request: u64,
     /// A brightness solve is with the helper.
     pub matching_brightness: bool,
     /// The solve in flight; an answer for another one is dropped. Shared with
@@ -815,6 +842,13 @@ impl Model {
             negative: Default::default(),
             compare: Default::default(),
             custom_film_format: false,
+            saved_versions: Vec::new(),
+            version_images: [None, None, None],
+            preview_version_slot: None,
+            editing_version_slot: None,
+            version_rendering: false,
+            three_up: None,
+            version_request: 0,
             matching_brightness: false,
             match_request: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             brightness_failure: None,
@@ -1477,6 +1511,160 @@ impl Model {
         self.params().film_format_custom(self.custom_film_format)
     }
 
+    /// Saves the current edit into one of the two comparison slots. The
+    /// snapshot is the whole edit, as the Mac's `saveVersion` keeps it.
+    pub fn save_version(&mut self, slot: u8) {
+        if !(1..=2).contains(&slot) || self.source.is_none() {
+            return;
+        }
+        let snapshot = SavedEditVersion { slot, state: self.state.clone() };
+        self.saved_versions.retain(|v| v.slot != slot);
+        self.saved_versions.push(snapshot);
+        self.saved_versions.sort_by_key(|v| v.slot);
+        self.version_images[slot as usize] = None;
+        self.three_up = None;
+        self.mark(dirty::CANVAS | dirty::CHROME);
+        self.render_version_images();
+    }
+
+    /// Applies a saved edit to the controls, as the Mac's `applyVersion`.
+    pub fn apply_version(&mut self, slot: u8) {
+        let Some(state) = self.saved_versions.iter().find(|v| v.slot == slot).map(|v| v.state.clone()) else { return };
+        self.apply(state, format!("Apply Version {slot}"));
+        self.preview_version_slot = Some(slot);
+        self.mark(dirty::CANVAS | dirty::STATUS | dirty::CHROME);
+    }
+
+    /// Loads a saved version into the controls, keeping changes in that slot
+    /// while Compare stays open (`selectVersionForEditing`).
+    pub fn select_version_for_editing(&mut self, slot: u8) {
+        let Some(state) = self.saved_versions.iter().find(|v| v.slot == slot).map(|v| v.state.clone()) else { return };
+        self.editing_version_slot = Some(slot);
+        self.apply(state, format!("Edit Version {slot}"));
+        self.preview_version_slot = Some(slot);
+        self.mark(dirty::CANVAS | dirty::STATUS | dirty::CHROME);
+    }
+
+    /// Ends writing edits back to a saved version (leaving Compare).
+    pub fn stop_editing_version(&mut self) {
+        self.editing_version_slot = None;
+    }
+
+    /// Renders saved versions at preview quality for the version wipe. The
+    /// Mac does the same in `renderVersionPreviews`.
+    pub fn render_version_images(&mut self) {
+        let (Some(source), Some(engine)) = (self.source.clone(), self.engine.clone()) else { return };
+        let missing: Vec<(u8, EditState)> = self
+            .saved_versions
+            .iter()
+            .filter(|v| self.version_images[v.slot as usize].is_none())
+            .map(|v| (v.slot, v.state.clone()))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.version_request += 1;
+        let request = self.version_request;
+        self.version_rendering = true;
+        let generation = 3_000_000_000 + u64::from(request);
+        let space = self.preview_space().to_string();
+        for (slot, mut state) in missing {
+            json::set(&mut state.params, "io.output_color_space", Value::String(space.clone()));
+            let buffer = engine.directory().join(format!("version-{slot}-{request}.rgba"));
+            let command = json!({
+                "command": "render", "input": source, "source_generation": generation,
+                "film": state.film, "paper": state.paper, "params": state.params,
+                "limit_preview": state.limit_preview, "preview_path": buffer,
+            });
+            let engine = engine.clone();
+            std::thread::spawn(move || {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                engine.request(command, engine::timeout_for("render"), move |result| {
+                    let _ = sender.send(result);
+                });
+                let picture = receiver
+                    .recv()
+                    .map_err(|_| "The helper stopped".to_string())
+                    .and_then(|result| result.map_err(|error| format!("{error:#}")))
+                    .and_then(|(_, reply)| {
+                        let rgba = std::fs::read(&buffer).map_err(|error| error.to_string())?;
+                        let width = json::number(&reply["width"]) as u32;
+                        let height = json::number(&reply["height"]) as u32;
+                        if rgba.len() != width as usize * height as usize * 4 {
+                            return Err("The image engine returned an invalid preview buffer.".to_string());
+                        }
+                        Ok(Picture::kept(rgba, width, height)
+                            .in_display_space(json::string(&reply["display_color_space"])))
+                    });
+                let _ = std::fs::remove_file(&buffer);
+                host::post(move |model| model.version_rendered(request, slot, picture));
+            });
+        }
+    }
+
+    fn version_rendered(&mut self, request: u64, slot: u8, picture: Result<Picture, String>) {
+        if request != self.version_request {
+            return;
+        }
+        match picture {
+            Ok(picture) => {
+                self.version_images[slot as usize] = Some(picture);
+                self.three_up = None;
+            }
+            Err(error) => {
+                self.status = format!("Couldn’t render Version {slot} for comparison: {error}");
+            }
+        }
+        self.version_rendering = self.saved_versions.iter().any(|v| self.version_images[v.slot as usize].is_none());
+        self.mark(dirty::CANVAS | dirty::CHROME | dirty::STATUS);
+    }
+
+    /// Composes Before and the two saved versions into one picture for the
+    /// Mac's three-up (`comparePanels`): three equal columns, each picture
+    /// fitted to the same height, on a black field.
+    pub fn build_three_up(&mut self) {
+        if self.three_up.is_some() {
+            return;
+        }
+        let (Some(before), Some(one), Some(two)) = (
+            self.original.clone(),
+            self.version_images[1].clone(),
+            self.version_images[2].clone(),
+        ) else {
+            return;
+        };
+        let height = 800u32;
+        let mut scaled: Vec<(Vec<u8>, u32, u32)> = Vec::new();
+        for picture in [before, one, two] {
+            let Some(source) = picture.with_pixels(|pixels| {
+                image::RgbaImage::from_raw(picture.width, picture.height, pixels.to_vec())
+            }).flatten() else {
+                return;
+            };
+            let width = ((picture.width as f64 * height as f64 / picture.height.max(1) as f64).round() as u32).max(1);
+            let fitted = image::imageops::resize(&source, width, height, image::imageops::FilterType::Triangle);
+            scaled.push((fitted.into_raw(), width, height));
+        }
+        let cell = scaled.iter().map(|(_, width, _)| *width).max().unwrap_or(1);
+        let gap = 1u32;
+        let width = cell * 3 + gap * 2;
+        let mut screen = vec![0u8; width as usize * height as usize * 4];
+        for alpha in screen.iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
+        }
+        for (i, (pixels, w, h)) in scaled.iter().enumerate() {
+            let x0 = (i as u32 * (cell + gap) + (cell - w) / 2) as usize;
+            let stride = width as usize * 4;
+            for row in 0..*h as usize {
+                let src = std::ops::Range { start: row * *w as usize * 4, end: (row + 1) * *w as usize * 4 };
+                let dst = row * stride + x0 * 4;
+                screen[dst..dst + (src.end - src.start)].copy_from_slice(&pixels[src]);
+            }
+        }
+        self.three_up = Some(Picture::kept(screen, width, height));
+        self.mark(dirty::CANVAS);
+    }
+
     /// Stars a film or paper, or unstars it; favourites lead the grid.
     pub fn toggle_favorite(&mut self, id: &str, paper: bool) {
         self.prefs.toggle_favorite(id, paper);
@@ -1554,12 +1742,24 @@ impl Model {
     /// A border, crop, or rotation change only redraws the canvas; anything
     /// else re-renders.
     fn replace_state(&mut self, next: EditState) {
+        // An edit after applying a saved version leaves its badge.
+        self.preview_version_slot = None;
         let next = self.with_preferences(next);
         let render = next.rendered() != self.state.rendered();
         let structure = self.structure_key(&next) != self.structure_key(&self.state);
         let crop_changed = next.crop != self.state.crop;
         let rotation_changed = next.orientation() != self.state.orientation();
         let old = std::mem::replace(&mut self.state, next);
+        // Editing a saved version writes changes back to it, as the Mac's
+        // `replaceState` does (`EditorModel.swift:2178-2196`).
+        if let Some(slot) = self.editing_version_slot
+            && let Some(version) = self.saved_versions.iter_mut().find(|v| v.slot == slot)
+            && version.state != self.state
+        {
+            version.state = self.state.clone();
+            self.version_images[slot as usize] = None;
+            self.three_up = None;
+        }
         if rotation_changed {
             let (shown, rotation, flip) = (self.shown_image_size(), self.rotation(), self.state.flip());
             if let Some(session) = &mut self.crop_session {
@@ -2223,6 +2423,12 @@ impl Model {
         self.original_loading = false;
         self.original_failed = false;
         self.holding_original = false;
+        self.saved_versions.clear();
+        self.version_images = [None, None, None];
+        self.preview_version_slot = None;
+        self.editing_version_slot = None;
+        self.version_rendering = false;
+        self.three_up = None;
         self.cancel_brightness_match();
         self.drop_held("open");
         self.brightness_failure = None;
