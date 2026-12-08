@@ -62,3 +62,17 @@ history rewrite and rotating the exposed credentials (#99). `make ci` still
 stops at `cargo fmt --check`, which fails on main for unrelated files (#76).
 **PR:** none (the branch first opened as #98 was closed and deleted: it carried
 main's 53 unmerged commits, credentials included)
+
+## 2026-12-07 — Library/Develop workspace shell starts
+
+**What it does:** The Linux build opens on a Library workspace with a
+`Library | Develop` switcher in the title band, `Ctrl+Shift+L` / `E` to move
+between them, and the last one restored at launch; Develop keeps every edit
+and returns where it was.
+**How:** A `Workspace` enum on the shared model, saved in the session; the GPUI
+title bar reads it, and the Library draws its three-pane shell (catalog rail,
+centre, inspector) in the darkroom style until the browse slice fills it.
+**Why:** Slice 1 of the macOS parity ticket (#103): the workspace shell the
+Library, culling and planner slices hang off.
+**Status:** Uncommitted; no build run (CI-only builds), so nothing verified yet.
+**PR:** none

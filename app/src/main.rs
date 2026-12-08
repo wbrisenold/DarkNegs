@@ -21,6 +21,7 @@ mod grid;
 mod host_gpui;
 mod inspector;
 mod library_menu;
+mod library_shell;
 mod marks_gpui;
 mod marks_raster;
 mod motion;
@@ -57,7 +58,7 @@ use gpui::{
     prelude::*, px, size,
 };
 use negs_app::host;
-use negs_app::model::{LibraryKey, Model, Pane};
+use negs_app::model::{LibraryKey, Model, Pane, Workspace};
 use negs_app::platform;
 use negs_app::session::{Preferences, SessionStore};
 use negs_app::theme::ThemeName;
@@ -143,6 +144,8 @@ actions!(
         FlagUnflag,
         CycleTheme,
         ToggleInspector,
+        ShowLibrary,
+        ShowDevelop,
         ShowAdjustments,
         ShowPresets,
         ToggleGrid,
@@ -661,6 +664,32 @@ impl NegsApp {
         cx.notify();
     }
 
+    /// View › Library and Edit Photograph, the title bar's switcher and E:
+    /// the model owns the choice and refuses what the Mac's switcher refuses.
+    pub fn show_workspace(&mut self, workspace: Workspace, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.model.show_workspace(workspace) {
+            return;
+        }
+        if workspace == Workspace::Library {
+            self.canvas.image_only = false;
+            self.canvas.before_after = false;
+            self.canvas.split_mode = false;
+            self.canvas.crop_drag = None;
+            self.inspector.close_popovers();
+            self.close_menu();
+            // The grid belongs to Develop: it leaves without a fold.
+            if self.grid.shown || self.grid.flight.is_some() {
+                self.grid.shown = false;
+                self.grid.flight = None;
+                self.model.shelf.in_grid = false;
+                self.model.dirty |= negs_app::model::dirty::STRIP | negs_app::model::dirty::CHROME;
+            }
+        }
+        window.focus(&self.focus_handle.clone());
+        self.after_model_update(cx);
+        cx.notify();
+    }
+
     pub fn toggle_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
         self.inspector.close_popovers();
         self.close_menu();
@@ -1156,23 +1185,28 @@ impl gpui::Render for NegsApp {
             self.inspector_width = inspector::clamp_inspector_width(self.inspector_width, viewport_w);
         }
         self.sprites.begin_frame();
+        let library = self.model.workspace == Workspace::Library;
         let titlebar_el = render_titlebar(self, window, cx).into_any_element();
         // The grid first: a flight that ends shows the photograph view again.
-        let grid_el = grid::render_grid(self, window, cx);
+        let grid_el = if library { None } else { grid::render_grid(self, window, cx) };
         // Under the open grid the photograph view isn't drawn (its size is
         // kept, so the strip under it stays laid out for the fold).
         let covered = self.grid.covers();
         self.canvas.hide_photo = self.grid.flight.as_ref().is_some_and(|f| f.canvas_flyer.is_some());
         compare_view::sync(self);
-        let canvas_el = if covered {
+        let canvas_el = if library {
+            library_shell::render(self, window, cx)
+        } else if covered {
             div().flex_1().w_full().min_h_0().bg(self.theme.canvas).into_any_element()
         } else {
             render_canvas(self, window, cx).into_any_element()
         };
-        let tray_el = render_tray(self, window, cx);
-        let strip_el = strip::render_strip(self, window, cx);
+        let tray_el = if library { None } else { render_tray(self, window, cx) };
+        let strip_el = if library { None } else { strip::render_strip(self, window, cx) };
         let image_only = self.canvas.image_only && !covered;
-        let inspector_el = if covered && self.model.inspector_visible {
+        let inspector_el = if library {
+            None
+        } else if covered && self.model.inspector_visible {
             Some(div().w(px(self.inspector_width)).h_full().flex_shrink_0().bg(self.theme.panel).border_t_1().border_l_1().border_color(self.theme.line).into_any_element())
         } else if self.model.cropping() {
             crop_view::render_panel(self, window, cx)
@@ -1188,9 +1222,9 @@ impl gpui::Render for NegsApp {
         let menu_scrim = menu_bar::render_scrim(self, cx);
         let batch_el = batch_view::render_popover(self, cx);
         self.stamp_startup("inspector_shown");
-        let show_status = self.model.tray_shown().is_none() && !image_only;
+        let show_status = !library && self.model.tray_shown().is_none() && !image_only;
         let status_el = if show_status { render_status_bar(self, cx) } else { None };
-        let strip_leader_el = strip::render_strip_leader(self, cx);
+        let strip_leader_el = if library { None } else { strip::render_strip_leader(self, cx) };
         let original_menu_el = if show_status { status::render_original_menu(self, cx) } else { None };
         if let Some(bench) = self.bench.as_mut() {
             bench.frame_end();
@@ -1471,6 +1505,12 @@ impl gpui::Render for NegsApp {
             .on_action(cx.listener(|this, _: &ShowPresets, _window, cx| {
                 this.toggle_pane(Pane::Presets, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowLibrary, window, cx| {
+                this.show_workspace(Workspace::Library, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowDevelop, window, cx| {
+                this.show_workspace(Workspace::Develop, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleGrid, window, cx| {
                 this.toggle_grid(window, cx);
             }))
@@ -1713,7 +1753,8 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new(&format!("{modifier}-o"), OpenPhoto, None),
         KeyBinding::new(&format!("{modifier}-s"), SavePreview, None),
         KeyBinding::new(&format!("{modifier}-shift-e"), ExportPhoto, None),
-        KeyBinding::new(&format!("{modifier}-shift-l"), ExportLut, None),
+        // ⇧⌘L is the Library, as on the Mac; Export LUT has no key there.
+        KeyBinding::new(&format!("{modifier}-shift-l"), ShowLibrary, None),
         KeyBinding::new(&format!("{modifier}-,"), OpenSettings, None),
         KeyBinding::new(&format!("{modifier}-shift-c"), CopyEdits, non_text),
         KeyBinding::new(&format!("{modifier}-shift-v"), PasteEdits, non_text),
@@ -1751,6 +1792,8 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new(&format!("{modifier}-1"), ZoomActual, None),
         KeyBinding::new("i", ToggleInspector, non_text),
         KeyBinding::new("g", ToggleGrid, non_text),
+        // View › Edit Photograph's key on the Mac, plain as it is there.
+        KeyBinding::new("e", ShowDevelop, non_text),
         KeyBinding::new("f6", ToggleFilmstrip, None),
         KeyBinding::new("f7", ShowAdjustments, None),
         KeyBinding::new("f8", ShowPresets, None),
@@ -1879,6 +1922,9 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
     let view_menu = Menu {
         name: "&View".into(),
         items: vec![
+            MenuItem::action("&Library", ShowLibrary),
+            MenuItem::action("Edit &Photograph", ShowDevelop),
+            MenuItem::separator(),
             MenuItem::action("&Film Strip", ToggleFilmstrip),
             MenuItem::action("&Adjustments", ShowAdjustments),
             MenuItem::action("&Presets", ShowPresets),

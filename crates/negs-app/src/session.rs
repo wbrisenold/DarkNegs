@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::crop::MAX_ANGLE;
+use crate::model::Workspace;
 use crate::state::EditState;
 
 pub fn settings_dir() -> PathBuf {
@@ -74,6 +75,10 @@ pub struct EditorSession {
     /// is the photograph's edits, which go to a sidecar without any.
     #[serde(default)]
     pub library: bool,
+    /// Which surface the window showed. Sessions from before the Library
+    /// workspace lack it: they open in the Library, as the Mac does.
+    #[serde(default)]
+    pub workspace: Workspace,
 }
 
 fn yes() -> bool {
@@ -516,6 +521,7 @@ mod tests {
             inspector_visible: true,
             fit_image: true,
             library: false,
+            workspace: Workspace::Develop,
         }
     }
 
@@ -553,6 +559,27 @@ mod tests {
         assert_eq!(store.load().unwrap(), Some(s));
         std::fs::write(&store.file, vec![b' '; 1_048_577]).unwrap();
         assert!(store.load().unwrap_err().to_string().contains("too large"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_without_a_workspace_opens_in_the_library() {
+        let dir = std::env::temp_dir().join(format!("negs-session-workspace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("photo.png");
+        std::fs::write(&photo, b"x").unwrap();
+        let mut saved = serde_json::to_value(session()).unwrap();
+        saved.as_object_mut().unwrap().remove("workspace");
+        saved["source"] = serde_json::json!(photo);
+        let store = SessionStore { file: dir.join("session.json") };
+        std::fs::write(&store.file, saved.to_string()).unwrap();
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(loaded.workspace, Workspace::Library, "sessions from before the workspace open in the Library");
+        // And the chosen surface survives a save.
+        let mut develop = loaded;
+        develop.workspace = Workspace::Develop;
+        store.save(&develop).unwrap();
+        assert_eq!(store.load().unwrap().unwrap().workspace, Workspace::Develop);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::border::{BorderColor, BorderSettings, BorderStyle};
@@ -537,6 +538,8 @@ pub struct Model {
     pub status: String,
     pub inspector_visible: bool,
     pub fit_image: bool,
+    /// Which surface the window shows: the Library's browse or Develop's edit.
+    pub workspace: Workspace,
     pub zoom_command: u64,
     pub crop_session: Option<CropSession>,
     pub holding_original: bool,
@@ -687,6 +690,19 @@ pub enum Pane {
     Presets,
 }
 
+/// The one window's two surfaces (`EditorWorkspace` in `EditorModel.swift`):
+/// the Library's browse, and Develop's edit. The model owns it, so the title
+/// bar's switcher and the session only read it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Workspace {
+    /// One folder tree; where the app opens, as on the Mac.
+    #[default]
+    Library,
+    /// The open photograph.
+    Develop,
+}
+
 /// Files being imported, one engine check at a time.
 struct PresetImport {
     paths: VecDeque<PathBuf>,
@@ -742,6 +758,7 @@ impl Model {
             status: "Starting…".into(),
             inspector_visible: true,
             fit_image: true,
+            workspace: Workspace::Library,
             zoom_command: 0,
             crop_session: None,
             holding_original: false,
@@ -1660,7 +1677,7 @@ impl Model {
         }
         // With a library, the photograph's sidecar keeps its edits.
         let library = self.library_item().is_some_and(|i| i.photo == source);
-        Some(EditorSession { schema: EditorSession::SCHEMA, source, state: saved, inspector_visible: self.inspector_visible, fit_image: self.fit_image, library })
+        Some(EditorSession { schema: EditorSession::SCHEMA, source, state: saved, inspector_visible: self.inspector_visible, fit_image: self.fit_image, library, workspace: self.workspace })
     }
 
     fn restore(&mut self, session: EditorSession) -> Result<()> {
@@ -1669,6 +1686,9 @@ impl Model {
         if !known(&session.state.film, false) || !known(&session.state.paper, true) {
             return Err(anyhow!("The previous session uses an unavailable film or paper. Open a photograph to continue."));
         }
+        // The window opens where it was left.
+        self.workspace = session.workspace;
+        self.mark(dirty::CHROME | dirty::LAYOUT);
         let source = session.source.clone();
         self.open_restoring(&source, Some(session));
         Ok(())
@@ -1678,6 +1698,34 @@ impl Model {
 
     pub fn pane(&self) -> Pane {
         if self.prefs.inspector_pane == "Presets" { Pane::Presets } else { Pane::Adjustments }
+    }
+
+    // MARK: Workspaces
+
+    /// Develop needs a photograph; the Library refuses while cropping
+    /// (`EditorModel.showLibrary`, `EditorWindowController.editFromCurrentWorkspace`).
+    pub fn can_show_workspace(&self, workspace: Workspace) -> bool {
+        match workspace {
+            Workspace::Library => !self.cropping(),
+            Workspace::Develop => self.source.is_some(),
+        }
+    }
+
+    /// The title bar's switcher and View › Library / Edit Photograph. A
+    /// refused switch leaves the workspace where it was, as the Mac's
+    /// segment does (`prepareToBrowse` before the Library opens).
+    pub fn show_workspace(&mut self, workspace: Workspace) -> bool {
+        if !self.can_show_workspace(workspace) {
+            return false;
+        }
+        if self.workspace != workspace {
+            self.workspace = workspace;
+            if workspace == Workspace::Library {
+                self.hold_original(false);
+            }
+            self.mark(dirty::CHROME | dirty::LAYOUT);
+        }
+        true
     }
 
     /// The toolbar's Adjustments and Presets buttons: show that panel, or
@@ -2085,6 +2133,10 @@ impl Model {
 
     pub fn open(&mut self, path: &Path) {
         self.explicit_open_requested = true;
+        // An opened photograph shows in Develop, as on the Mac
+        // (`EditorModel.open(_:restoring:)`).
+        self.workspace = Workspace::Develop;
+        self.mark(dirty::CHROME | dirty::LAYOUT);
         self.open_restoring(path, None);
     }
 
@@ -4121,6 +4173,27 @@ mod tests {
         });
         let picture = Picture::new(vec![0; width as usize * height as usize * 4], width, height);
         Rendered { id: 1, revision: model.revision, generation: model.source_generation, interactive, result, picture, cached: None }
+    }
+
+    /// The switcher's rules, as the Mac's: the app opens in the Library,
+    /// Develop needs a photograph, and a refused switch changes nothing.
+    #[test]
+    fn the_workspace_switcher_needs_a_photograph_to_develop() {
+        let mut model = Model::new(Preferences::default());
+        assert_eq!(model.workspace, Workspace::Library, "the app opens in the Library");
+        assert!(!model.can_show_workspace(Workspace::Develop));
+        assert!(!model.show_workspace(Workspace::Develop));
+        assert_eq!(model.workspace, Workspace::Library);
+        assert!(model.show_workspace(Workspace::Library), "already there");
+        // An opened photograph shows in Develop, and either way back is free.
+        model.source = Some(PathBuf::from("/photos/DSC_1.NEF"));
+        assert!(model.show_workspace(Workspace::Develop));
+        assert_eq!(model.workspace, Workspace::Develop);
+        assert!(model.show_workspace(Workspace::Library));
+        assert_eq!(model.workspace, Workspace::Library);
+        // A photograph opened later still lands in Develop.
+        model.open(Path::new("/photos/missing.NEF"));
+        assert_eq!(model.workspace, Workspace::Develop);
     }
 
     /// Settings › Fotufilm films: From datasheets hides the sampled ports,

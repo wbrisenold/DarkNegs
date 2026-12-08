@@ -9,6 +9,7 @@ use gpui::{
     PathBuilder, Pixels, SharedString, Styled, TextRun, Window, WindowControlArea, canvas, div,
     fill, point, prelude::*, px, size,
 };
+use negs_app::model::Workspace;
 use negs_app::theme::DISABLED_OPACITY;
 
 use crate::NegsApp;
@@ -27,6 +28,9 @@ const MENU_INSET: f32 = 6.0;
 
 /// Gap between the menu bar (or macOS traffic lights) and the title (`14 pt`).
 const NAME_GAP: f32 = 14.0;
+
+/// The `Library | Develop` switcher's width, kept out of the title's room.
+pub const WORKSPACE_SWITCHER_WIDTH: f32 = 136.0;
 
 /// Left inset on macOS in windowed mode (matches SwiftUI's `88 pt` = traffic
 /// lights ending at `74 pt` + `14 pt` gap).
@@ -130,6 +134,7 @@ pub fn title_room(
     fullscreen: bool,
     has_photo: bool,
     menu_bar_width: f32,
+    switcher_w: f32,
 ) -> f32 {
     let left_used = if is_mac {
         if fullscreen {
@@ -140,6 +145,7 @@ pub fn title_room(
     } else {
         MENU_INSET + menu_bar_width + NAME_GAP
     };
+    let left_used = left_used + (if switcher_w > 0.0 { switcher_w + 2.0 * NAME_GAP } else { 0.0 });
     let view_switch_w = if has_photo { 196.0 + 18.0 } else { 0.0 };
     let captions_w = if !is_mac && !fullscreen {
         3.0 * CAPTION_BUTTON_WIDTH
@@ -148,6 +154,83 @@ pub fn title_room(
     };
     let right_gap = 16.0;
     (viewport_w - left_used - view_switch_w - captions_w - right_gap).max(0.0)
+}
+
+/// One segment of the workspace switcher (`TitleBar.swift`
+/// `workspaceSwitcher`): the selected word filled, the other quiet.
+fn workspace_word(
+    id: &'static str,
+    word: &'static str,
+    selected: bool,
+    tooltip: &'static str,
+    theme: &GpuiTheme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let font = theme.ui_font(FontWeight::SEMIBOLD);
+    let (fill, on_fill) = (theme.fill, theme.on_fill);
+    let (dim, label) = (theme.dim, theme.label);
+
+    div()
+        .id(id)
+        .h(px(20.0))
+        .px(px(9.0))
+        .flex()
+        .items_center()
+        .rounded(px(4.0))
+        .font(font)
+        .text_size(px(12.0))
+        .line_height(px(16.0))
+        .whitespace_nowrap()
+        .when(selected, move |d| d.bg(fill).text_color(on_fill))
+        .when(!selected, move |d| {
+            d.text_color(dim)
+                .hover(move |s| s.text_color(label))
+                .active(|s| s.opacity(0.62))
+        })
+        .cursor_pointer()
+        .on_click(on_click)
+        .tooltip(crate::tooltip::tip(tooltip, theme))
+        .child(word)
+        .into_any_element()
+}
+
+/// `Library | Develop`, the choice the model owns.
+fn workspace_switcher(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let selected = app.model.workspace;
+
+    div()
+        .id("workspace-switcher")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(1.0))
+        .h(px(22.0))
+        .p(px(1.0))
+        .rounded(px(5.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.line)
+        .child(workspace_word(
+            "workspace-library",
+            "Library",
+            selected == Workspace::Library,
+            "Browse and organize photographs",
+            theme,
+            cx.listener(|this, _, window, cx| this.show_workspace(Workspace::Library, window, cx)),
+        ))
+        .child(workspace_word(
+            "workspace-develop",
+            "Develop",
+            selected == Workspace::Develop,
+            "Develop the selected photograph",
+            theme,
+            cx.listener(|this, _, window, cx| this.show_workspace(Workspace::Develop, window, cx)),
+        ))
+        .into_any_element()
 }
 
 fn view_switch_word(
@@ -241,6 +324,9 @@ pub fn render_titlebar(
     let is_mac = cfg!(target_os = "macos");
     let fullscreen = window.is_fullscreen();
     let has_photo = app.model.source.is_some();
+    let library = app.model.workspace == Workspace::Library;
+    // Develop's Grid · Photo · Compare has no meaning over the Library.
+    let view_switch = has_photo && !library;
 
     let in_grid = app.model.shelf.in_grid;
     let can_grid = app.model.shelf.library.is_some() && has_photo && !app.model.cropping();
@@ -266,8 +352,9 @@ pub fn render_titlebar(
         f32::from(window.viewport_size().width),
         is_mac,
         fullscreen,
-        has_photo,
+        view_switch,
         menu_bar_approx,
+        WORKSPACE_SWITCHER_WIDTH,
     );
     let shown_title = fitted_middle(&raw_title, &title_font, title_size, room, window);
     let title_color = if active { theme.paper } else { theme.dim };
@@ -296,9 +383,18 @@ pub fn render_titlebar(
         .child(
             div()
                 .flex()
+                .flex_none()
                 .items_center()
                 .h_full()
                 .when(!is_mac, |d| d.pl(px(NAME_GAP)))
+                .pr(px(NAME_GAP))
+                .child(workspace_switcher(app, theme, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h_full()
                 .window_control_area(WindowControlArea::Drag)
                 .child(
                     div()
@@ -318,7 +414,7 @@ pub fn render_titlebar(
                 .window_control_area(WindowControlArea::Drag),
         )
         // Right: bare italic Newsreader `Grid · Photo · Compare` (only when a photo is open, `L10`).
-        .when(has_photo, |d| {
+        .when(view_switch, |d| {
             let grid_tip = if comparing {
                 "Stop comparing and show all photographs (G)".to_string()
             } else {
@@ -547,12 +643,15 @@ mod tests {
 
     #[test]
     fn title_room_accounts_for_platform_chrome_and_view_switch() {
-        let mac_room = title_room(1280.0, true, false, true, 0.0);
-        let mac_empty = title_room(1280.0, true, false, false, 0.0);
+        let mac_room = title_room(1280.0, true, false, true, 0.0, 0.0);
+        let mac_empty = title_room(1280.0, true, false, false, 0.0, 0.0);
         assert!(mac_empty > mac_room + 180.0);
+        // The switcher keeps its width out of the title's room, either platform.
+        let mac_switched = title_room(1280.0, true, false, true, 0.0, WORKSPACE_SWITCHER_WIDTH);
+        assert!((mac_room - mac_switched - WORKSPACE_SWITCHER_WIDTH - 2.0 * NAME_GAP).abs() < 1e-3);
 
-        let win_room = title_room(1280.0, false, false, true, 232.0);
-        let win_full = title_room(1280.0, false, true, true, 232.0);
+        let win_room = title_room(1280.0, false, false, true, 232.0, 0.0);
+        let win_full = title_room(1280.0, false, true, true, 232.0, 0.0);
         assert!((win_full - win_room - 3.0 * CAPTION_BUTTON_WIDTH).abs() < 1e-3);
     }
 }
