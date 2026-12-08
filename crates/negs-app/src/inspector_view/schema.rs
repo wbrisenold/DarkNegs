@@ -232,6 +232,8 @@ fn build_rows() -> Vec<Row> {
     add(&mut rows, Kind::Choice("White balance", "io.raw_white_balance.mode", state::WHITE_BALANCE), prep, None, When::Raw);
     add(&mut rows, Kind::Slider(state::WB_TEMPERATURE), prep, None, When::CustomWhiteBalance);
     add(&mut rows, Kind::Slider(state::WB_TINT), prep, None, When::CustomWhiteBalance);
+    // Which RAW developer reads the file, as on the Mac's Auto corrections.
+    add(&mut rows, Kind::Choice("RAW decoder", "io.raw_decoder", state::RAW_DECODERS), prep, None, When::Raw);
     // Your negative: the film base, the scan light and the balance.
     add(&mut rows, Kind::Section("Film base"), prep, None, When::Negative);
     add(&mut rows, Kind::Note(Note::NegativeBase), prep, None, When::Note);
@@ -259,14 +261,23 @@ fn build_rows() -> Vec<Row> {
     add(&mut rows, Kind::Note(Note::Brightness), prep, None, When::Note);
     add(&mut rows, Kind::Toggle("Auto exposure", "camera.auto_exposure"), prep, None, When::Meter);
     add(&mut rows, Kind::Choice("Metering", "camera.auto_exposure_method", state::METERING), prep, None, When::MeterAuto);
+    let mut agx_look = None;
     for (title, sliders) in [("Tone", state::PREP_TONE), ("Color", state::PREP_COLOR), ("Detail", state::PREP_DETAIL)] {
         add(&mut rows, Kind::Section(title), prep, None, When::Always);
         for slider in sliders {
             add(&mut rows, Kind::Slider(*slider), prep, None, When::Always);
         }
+        // Blender's contrast looks sit with the tone controls, as on the Mac.
+        if title == "Tone" {
+            agx_look = Some(add(&mut rows, Kind::Choice("AgX Look", "io.blender_agx_look", state::AGX_LOOKS), prep, None, When::Always));
+        }
     }
     for row in &mut rows[scene..] {
         row.scene = true;
+    }
+    // The AgX look runs after the scan, so a negative keeps it.
+    if let Some(row) = agx_look {
+        rows[row].scene = false;
     }
     // How the file is read; set once per photograph.
     add(&mut rows, Kind::Section("Lens"), prep, None, When::LensCorrection);
@@ -341,6 +352,9 @@ fn build_rows() -> Vec<Row> {
     let output = add(&mut rows, Kind::Group { title: "Output", enable: None }, lab, None, When::OutputGroup);
     add(&mut rows, Kind::PreviewSpace, lab, Some(output), When::OutputGroup);
     add(&mut rows, Kind::Toggle("Encode with the colour space’s curve", "io.output_cctf_encoding"), lab, Some(output), When::OutputGroup);
+    // The final film-workflow step, after scan and colour management.
+    add(&mut rows, Kind::Section("Output Transform"), lab, None, When::Always);
+    add(&mut rows, Kind::Choice("Output look", "io.render_look", state::RENDER_LOOKS), lab, None, When::Always);
     section_more(&mut rows, Section::Scan);
 
     // The size and frame of the finished photograph. Tone and colour edits

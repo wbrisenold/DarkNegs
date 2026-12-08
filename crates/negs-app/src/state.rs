@@ -614,6 +614,21 @@ pub fn option_title(option: &str) -> String {
         "highlight_weighted" => "Highlight-Weighted",
         "as_shot" => "As Shot",
         "auto" => "Automatic",
+        "apple" => "Apple RAW",
+        "flashraw" => "FlashRaw",
+        "rawler" => "rawler",
+        "blender_agx_base" => "AgX · Blender Base",
+        "referent_agx" => "AgX · Referent Hue",
+        "none" => "None",
+        "punchy" => "Punchy",
+        "greyscale" => "Greyscale",
+        "very_high_contrast" => "Very High Contrast",
+        "high_contrast" => "High Contrast",
+        "medium_high_contrast" => "Medium High Contrast",
+        "base_contrast" => "Base Contrast",
+        "medium_low_contrast" => "Medium Low Contrast",
+        "low_contrast" => "Low Contrast",
+        "very_low_contrast" => "Very Low Contrast",
         "daylight" => "Daylight",
         "tungsten" => "Tungsten",
         "D55" => "Daylight, 5500 K",
@@ -921,6 +936,23 @@ pub const ASSUMED_SPACES: &[&str] = &["sRGB", "Display P3", "Adobe RGB (1998)", 
 /// Manual: the pipeline's own input colour space, as Negs 0.8 used it.
 pub const MANUAL_SPACES: &[&str] = &["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB", "ITU-R BT.2020", "ACES2065-1", "ACEScg"];
 pub const WHITE_BALANCE: &[&str] = &["as_shot", "daylight", "tungsten", "custom"];
+/// The RAW developer that reads the file (`io.raw_decoder`), as the Mac offers it.
+pub const RAW_DECODERS: &[&str] = &["auto", "apple", "flashraw", "rawler"];
+/// The transform applied after the film scan (`io.render_look`).
+pub const RENDER_LOOKS: &[&str] = &["off", "blender_agx_base", "referent_agx"];
+/// Blender's AgX contrast looks (`io.blender_agx_look`).
+pub const AGX_LOOKS: &[&str] = &[
+    "none",
+    "punchy",
+    "greyscale",
+    "very_high_contrast",
+    "high_contrast",
+    "medium_high_contrast",
+    "base_contrast",
+    "medium_low_contrast",
+    "low_contrast",
+    "very_low_contrast",
+];
 
 pub const NEGATIVE_EXPOSURE: Adjustment = slider("Negative exposure (EV)", "camera.exposure_compensation_ev", -5.0, 5.0, 0.1);
 pub const LENS_BLUR: Adjustment = slider("Lens blur (µm)", "camera.lens_blur_um", 0.0, 100.0, 0.1);

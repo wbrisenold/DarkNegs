@@ -195,6 +195,31 @@ fn prep_follows_the_file_and_the_brightness_match() {
     assert!(!shows(&f, |k| *k == Kind::MatchBrightness) && !shows(&f, slider("prep.highlights")));
 }
 
+#[test]
+fn raw_decoder_agx_look_and_output_look_match_the_mac() {
+    let mut f = full();
+    f.is_raw = true;
+    f.tab = Tab::Prep;
+    // Prep offers the Mac's four developers, and FlashRaw is one of them.
+    assert!(shows(&f, |k| matches!(k, Kind::Choice("RAW decoder", ..))));
+    let decoder = id_of(|k| matches!(k, Kind::Choice("RAW decoder", ..)));
+    let effects = dispatch(&f.facts(), &f.ui(), decoder, RowAction::Select(2));
+    apply(&mut f, effects);
+    assert_eq!(f.facts().value("io.raw_decoder"), &json!("flashraw"));
+    // The AgX contrast look sits with Prep's tone controls.
+    let agx = id_of(|k| matches!(k, Kind::Choice("AgX Look", ..)));
+    let effects = dispatch(&f.facts(), &f.ui(), agx, RowAction::Select(1));
+    apply(&mut f, effects);
+    assert_eq!(f.facts().value("io.blender_agx_look"), &json!("punchy"));
+    // Lab › Scan & Color ends with the output transform: AgX and Referent.
+    f.tab = Tab::Lab;
+    assert!(shows(&f, |k| matches!(k, Kind::Choice("Output look", ..))));
+    let render = id_of(|k| matches!(k, Kind::Choice("Output look", ..)));
+    let effects = dispatch(&f.facts(), &f.ui(), render, RowAction::Select(2));
+    apply(&mut f, effects);
+    assert_eq!(f.facts().value("io.render_look"), &json!("referent_agx"));
+}
+
 impl Fixture {
     fn failure_set(&mut self, message: &str) {
         self.failure = Some((self.generation, None, message.into()));

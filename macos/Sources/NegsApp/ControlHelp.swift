@@ -142,6 +142,9 @@ enum ControlHelp {
         "io.input_gamut_compress.algorithm": "Pulls the photograph’s colours that lie outside what eyes can see (possible in wide-gamut RAWs) inside, before they become spectra. Off passes them as they are.",
         "settings.use_cat16": "Controls CAT16 versus CAT02 for spectral RGB-to-spectrum conversion. RAW white balance has its own CAT16 chromatic adaptation control in the WB tab.",
         "settings.rgb_to_raw_method": "How each colour is turned into the spectrum of light the film is exposed to. Arctic 2026 (Beta 04) is the default; Hanatos 2025 and Mallett 2019 remain available for comparison.",
+        "io.raw_decoder": "Which RAW developer reads the photograph. Automatic uses Apple RAW where it reads the file and falls back to rawler; FlashRaw and rawler are portable developers with their own demosaic and colour. Previews and exports use the same one, and the choice is saved with the edit.",
+        "io.blender_agx_look": "Blender 4.5’s AgX contrast look, applied between the log allocation and the formation LUT. It applies with the AgX · Blender Base output look; the other looks ignore it.",
+        "io.render_look": "The transform applied after the film scan. Original Tone Mapper keeps Negs’ normal output path; AgX · Blender Base applies Blender 4.5’s reference AgX view and formation LUT; AgX · Referent Hue keeps AgX’s tone and takes hue from Cullen Kelly’s Referent viewing LUT.",
     ]
 
     private static let groups: [String: String] = [
