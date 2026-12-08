@@ -20,6 +20,27 @@ See [gpui-app-plan.md](gpui-app-plan.md) and [gpui-app-coordinator.md](gpui-app-
 
 ---
 
+## 2026-12-08 — Library page geometry after `LibraryBrowser` (branch `library-workspace-shell`)
+
+### What landed
+- `negs_app::library_layout` now measures the Library page as `LibraryBrowser.swift` does, not as the Develop sheet does: 14 pt sides and top, 20 pt bottom; mosaic rows chase a 205 pt height with 10 pt gaps, a full row capped at 286 and a short last row at 232; shapes clamp to 0.62–2.6; the square grid gaps 10 across and 12 between rows, with Size 110–260. Frames are the pictures' boxes; every tile hangs a 31 pt caption under it and a row advances by picture, caption and gap.
+- `app/src/library_shell.rs`: tiles draw that caption (name, stars, flag, `size · type`); the chip row is the Mac's capsule row with counts; toolbar and selection bar pad 12; rail rows indent 9 and space 2, the rail head pads 14/18; the 28 pt status foot is gone, replaced by the Mac's two banners (an import's word above the toolbar, a failed scan under it).
+
+### Verification
+- `cargo test --manifest-path app/Cargo.toml -p negs-app library_layout`: 4 passed. `cargo check --manifest-path app/Cargo.toml --locked`: clean. Built and relaunched locally at the owner's request to open the app; this pass is not a CI gate.
+- Appearance unviewed: the window was not captured or driven, so the page is the Mac's numbers by construction, not a visual pass.
+
+### Review page after `LibraryReviewPage`
+- Header: card buttons at 28 pt (Back, Details, Develop filled in the accent), the 9 pt `REVIEW` label, the name at 11 pt, and the step chevrons moved out of the header.
+- Stage: the picture pads 54 across and 24 down; 34 pt round chevrons at the stage's middle; the caption sits 18/14 from the corner with the technical line (`size · type`) and a dark flag capsule, matching the Mac's lower band.
+- Rail: 300 pt wide, 14 pt padding; the compact overlay the Mac draws under 820 pt is **not** ported, the rail still hides there (that needs the pinned/auto-collapsed state).
+- Filmstrip: 3.5 pt radius, current frame 1.6 pt `paper`, others 0.7 pt `line`, rejected frames at 0.48 opacity.
+
+### Verification
+- `cargo check --manifest-path app/Cargo.toml --locked` clean after both layout passes; `cargo build` and relaunch on the Wayland session.
+
+---
+
 ## 2026-12-07 — Slice 2: Library browse (branch `library-workspace-shell`, PR #104)
 
 ### What landed

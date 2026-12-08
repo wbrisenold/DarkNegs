@@ -17,7 +17,7 @@ use gpui::{
     ParentElement, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Styled, Window, canvas,
     div, point, prelude::*, px, size,
 };
-use negs_app::library_layout::{LibraryLayout, TILE_DEFAULT, TILE_STEP, clamp_tile};
+use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT, TILE_STEP, clamp_tile};
 use negs_app::model::{LibraryKey, Workspace};
 use negs_app::sheet_rules::ThumbSize;
 use negs_library::browse::{Chip, Set, Sort, modified_text};
@@ -38,16 +38,16 @@ pub const SIDEBAR_WIDTH: f32 = 220.0;
 /// The inspector rail's width (the Mac's `300`).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
 
-/// The search bar over the sheet, the chip row under it and the foot under
-/// that.
+/// The toolbar over the sheet, the chip row under it, and the one-line
+/// banners an import or a failed scan shows.
 const TOOLBAR: f32 = 46.0;
-const CHIPS: f32 = 30.0;
-const FOOT: f32 = 28.0;
+const CHIPS: f32 = 34.0;
+const BANNER: f32 = 26.0;
 /// The bar naming the selection, above the foot.
 const SELECTION: f32 = 34.0;
 /// One rail row, and the rail's head and foot.
 const ROW: f32 = 24.0;
-const RAIL_HEAD: f32 = 74.0;
+const RAIL_HEAD: f32 = 78.0;
 const RAIL_FOOT: f32 = 36.0;
 /// Review: its header, and the filmstrip under the stage.
 const REVIEW_HEADER: f32 = 46.0;
@@ -165,17 +165,18 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     let sheet_w = (width - SIDEBAR_WIDTH - 1.0 - rail - 1.0).max(240.0) as f64;
     let chips = app.model.browse.chips();
     let selected = app.model.browse.selection().selected().len();
-    let total = app.model.browse.scanned();
     let chips_h = if chips.is_empty() { 0.0 } else { CHIPS };
     let selection_h = if selected > 0 { SELECTION } else { 0.0 };
     let folder_h = if app.library.new_folder.is_some() { SELECTION } else { 0.0 };
-    let sheet_h = (height - TOOLBAR - folder_h - chips_h - selection_h - FOOT).max(80.0) as f64;
+    let report_h = if app.library.report.is_some() { BANNER } else { 0.0 };
+    let failure_h = if app.model.browse.failure().is_some() { BANNER } else { 0.0 };
+    let sheet_h = (height - TOOLBAR - folder_h - report_h - failure_h - chips_h - selection_h).max(80.0) as f64;
 
     // The sheet's cells, and the previews of the ones in view.
     let wants: Vec<Want> = cards.iter().map(|card| Want { item: card.item(), key: None, loose: None }).collect();
     let ratios: Vec<f64> = wants.iter().map(|want| app.thumbs.ratio(want).unwrap_or(1.5)).collect();
     let layout = if app.library.mosaic {
-        LibraryLayout::mosaic(&ratios, sheet_w, app.library.tile)
+        LibraryLayout::mosaic(&ratios, sheet_w)
     } else {
         LibraryLayout::grid(cards.len(), sheet_w, app.library.tile)
     };
@@ -203,7 +204,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     app.library.layout = layout.clone();
 
     let sidebar_el = sidebar(app, &theme, cx);
-    let centre_el = centre(app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, chips_h, total, selected, window, cx);
+    let centre_el = centre(app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, chips_h, selected, window, cx);
     let inspector_el = if app.library.inspector {
         inspector(app, &theme, preview, height, cx)
     } else {
@@ -239,7 +240,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "No source".into());
 
-    let mut rows = div().w_full().flex().flex_col().gap(px(1.0));
+    let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
     for set in Set::ALL {
         let count = browse.count(set);
         // Missing only shows once something is.
@@ -252,7 +253,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         }
     }
 
-    let mut folders = div().w_full().flex().flex_col().gap(px(1.0)).pt(px(10.0)).child(section_head(theme, "FOLDERS"));
+    let mut folders = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(section_head(theme, "FOLDERS"));
     if browse.folders().is_empty() {
         folders = folders.child(
             div()
@@ -275,8 +276,8 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                     .h(px(ROW))
                     .w_full()
                     .rounded(px(4.0))
-                    .pl(px(8.0 + folder.depth as f32 * 10.0))
-                    .pr(px(8.0))
+                    .pl(px(7.0 + folder.depth as f32 * 9.0))
+                    .pr(px(7.0))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -376,8 +377,8 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
             div()
                 .h(px(RAIL_HEAD))
                 .flex_shrink_0()
-                .px(px(16.0))
-                .pt(px(14.0))
+                .px(px(14.0))
+                .pt(px(18.0))
                 .child(section_head(theme, "LIBRARY"))
                 .child(
                     div()
@@ -408,8 +409,8 @@ fn set_row(theme: &GpuiTheme, set: Set, count: usize, selected: bool, cx: &mut C
         .id(SharedString::from(format!("library-set-{}", set.key())))
         .h(px(ROW))
         .w_full()
-        .rounded(px(4.0))
-        .px(px(8.0))
+        .rounded(px(5.0))
+        .px(px(7.0))
         .flex()
         .items_center()
         .justify_between()
@@ -445,8 +446,8 @@ fn review_row(theme: &GpuiTheme, count: usize, selected: bool, cx: &mut Context<
         .id("library-set-review")
         .h(px(ROW))
         .w_full()
-        .rounded(px(4.0))
-        .px(px(8.0))
+        .rounded(px(5.0))
+        .px(px(7.0))
         .flex()
         .items_center()
         .justify_between()
@@ -530,7 +531,6 @@ fn centre(
     sheet_w: f64,
     sheet_h: f64,
     chips_h: f32,
-    total: usize,
     selected: usize,
     window: &mut Window,
     cx: &mut Context<NegsApp>,
@@ -552,8 +552,8 @@ fn centre(
         "library-search",
         &app.library.search,
         TextInputStyle {
-            width: 170.0,
-            height: 22.0,
+            width: 168.0,
+            height: 28.0,
             font_size: scale::HINT,
             placeholder: SharedString::from("Search"),
             ruled: true,
@@ -592,10 +592,10 @@ fn centre(
     let toolbar = div()
         .h(px(TOOLBAR))
         .flex_shrink_0()
-        .px(px(18.0))
+        .px(px(12.0))
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(8.0))
         .border_b_1()
         .border_color(theme.line)
         .child(
@@ -723,27 +723,50 @@ fn centre(
         let mut row = div()
             .h(px(chips_h))
             .flex_shrink_0()
-            .px(px(18.0))
+            .px(px(12.0))
+            .py(px(6.0))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .border_b_1()
             .border_color(theme.line)
             .font(note_font.clone())
             .text_size(px(note_size));
         for chip in chips {
             let label = chip.label(app.model.browse.search());
+            let count = match chip {
+                Chip::Set(set) => app.model.browse.count(*set),
+                Chip::Folder(path) => app
+                    .model
+                    .browse
+                    .folders()
+                    .iter()
+                    .find(|folder| folder.path == *path)
+                    .map(|folder| folder.count)
+                    .unwrap_or_else(|| app.model.browse.visible_count()),
+                Chip::Search => app.model.browse.visible_count(),
+            };
             let chip = chip.clone();
             row = row.child(
                 div()
                     .id(SharedString::from(format!("library-chip-{label}")))
                     .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded(px(9.0))
+                    .py(px(3.5))
+                    .rounded(px(11.0))
+                    .border_1()
+                    .border_color(theme.line)
                     .bg(theme.subtle_active)
-                    .text_color(theme.paper)
+                    .text_color(theme.label)
                     .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
                     .child(label)
+                    .child(
+                        div()
+                            .text_color(theme.dim)
+                            .child(count.to_string()),
+                    )
                     .on_click(cx.listener(move |this, _, _window, cx| {
                         this.model.browse_mut().clear_chip(&chip);
                         this.library.search.sync_external("");
@@ -797,26 +820,9 @@ fn centre(
         sheet(app, theme, cards, layout, sheet_w, sheet_h, cx)
     };
 
-    let filtered = !chips.is_empty();
-    let words = negs_library::filter::count_words(cards.len(), total, selected, filtered);
-    let foot = div()
-        .h(px(FOOT))
-        .flex_shrink_0()
-        .px(px(18.0))
-        .flex()
-        .items_center()
-        .justify_between()
-        .border_t_1()
-        .border_color(theme.line)
-        .font(note_font.clone())
-        .text_size(px(note_size))
-        .text_color(theme.dim)
-        .child(words)
-        .child(
-            div()
-                .text_color(if app.model.browse.failure().is_some() { theme.warn } else { theme.dim })
-                .child(one_line(div().child(app.model.browse.failure().map(str::to_string).or_else(|| app.library.report.clone()).unwrap_or_default()))),
-        );
+    // An import's word, then a failed scan's: the Mac's two banners.
+    let report = app.library.report.clone().map(|text| banner(theme, &note_font, note_size, text, false));
+    let failure = app.model.browse.failure().map(|text| banner(theme, &note_font, note_size, text.to_string(), true));
 
     div()
         .id("library-centre")
@@ -825,12 +831,33 @@ fn centre(
         .h_full()
         .flex()
         .flex_col()
+        .children(report)
         .child(toolbar)
         .children(folder_bar)
+        .children(failure)
         .children(chip_row)
         .child(body)
         .children(if selected > 0 { Some(selection_bar(app, theme, selected, cx)) } else { None })
-        .child(foot)
+        .into_any_element()
+}
+
+/// One line over the sheet: what an import did, or why the scan failed
+/// (`operationBanner` and `failureBanner`).
+fn banner(theme: &GpuiTheme, font: &gpui::Font, size: f32, text: String, failed: bool) -> AnyElement {
+    div()
+        .id(if failed { "library-failure" } else { "library-report" })
+        .h(px(BANNER))
+        .flex_shrink_0()
+        .px(px(14.0))
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(theme.line)
+        .bg(if failed { theme.warn.opacity(0.10) } else { theme.panel })
+        .font(font.clone())
+        .text_size(px(size))
+        .text_color(if failed { theme.warn } else { theme.label })
+        .child(one_line(div().child(text)))
         .into_any_element()
 }
 
@@ -1004,7 +1031,12 @@ fn sheet(
         let problem = card.problem;
         let rating = card.rating;
         let flag = card.flag;
-        let (paper, accent, warn, dim, blank, badge) = (theme.paper, theme.accent, theme.warn, theme.dim, theme.blank, theme.badge_bg);
+        let (paper, accent, warn, dim, blank, badge, label) =
+            (theme.paper, theme.accent, theme.warn, theme.dim, theme.blank, theme.badge_bg, theme.label);
+        let technical = technical_line(card);
+        let (name_font, name_size) = theme.serif_spec(10.5, if selected { 600.0 } else { 400.0 }, false);
+        let (tech_font, tech_size) = theme.serif_spec(8.5, 400.0, false);
+        let (tag_font, tag_size) = theme.serif_spec(7.5, 600.0, false);
 
         let picture: AnyElement = match thumb {
             Some(thumb) => painted(thumb, false),
@@ -1048,23 +1080,78 @@ fn sheet(
                 .left(px(frame.x as f32))
                 .top(px((frame.y - scroll) as f32))
                 .w(px(frame.w as f32))
-                .h(px(frame.h as f32))
-                .overflow_hidden()
-                .rounded(px(2.0))
-                .bg(blank)
+                .h(px((frame.h + CAPTION) as f32))
+                .flex()
+                .flex_col()
                 .cursor_pointer()
-                .when(selected, |el| el.border_1().border_color(if current { paper } else { accent }))
-                .child(picture)
                 .child(
                     div()
-                        .absolute()
-                        .left(px(5.0))
-                        .bottom(px(3.0))
-                        .px(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(badge)
-                        .when(problem, |el| el.text_color(warn))
-                        .child(marks),
+                        .relative()
+                        .w_full()
+                        .h(px(frame.h as f32))
+                        .overflow_hidden()
+                        .rounded(px(6.0))
+                        .bg(blank)
+                        .when(selected, |el| el.border_1().border_color(if current { paper } else { accent }))
+                        .child(picture)
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(5.0))
+                                .bottom(px(3.0))
+                                .px(px(4.0))
+                                .rounded(px(2.0))
+                                .bg(badge)
+                                .when(problem, |el| el.text_color(warn))
+                                .child(marks),
+                        ),
+                )
+                .child(
+                    div()
+                        .pt(px(6.0))
+                        .px(px(1.0))
+                        .h(px(CAPTION as f32))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .font(name_font)
+                                        .text_size(px(name_size))
+                                        .text_color(if selected { paper } else { label })
+                                        .child(one_line(div().child(name.clone()))),
+                                )
+                                .children((rating > 0).then(|| {
+                                    div()
+                                        .font(tag_font.clone())
+                                        .text_size(px(tag_size))
+                                        .text_color(accent)
+                                        .child("★".repeat(rating as usize))
+                                }))
+                                .children(match flag {
+                                    Some(Flag::Pick) => Some(
+                                        div().font(tag_font.clone()).text_size(px(tag_size)).text_color(accent).child("✓"),
+                                    ),
+                                    Some(Flag::Reject) => Some(
+                                        div().font(tag_font.clone()).text_size(px(tag_size)).text_color(warn).child("✕"),
+                                    ),
+                                    None => None,
+                                }),
+                        )
+                        .child(
+                            div()
+                                .font(tech_font)
+                                .text_size(px(tech_size))
+                                .text_color(dim)
+                                .child(one_line(div().child(technical))),
+                        ),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1148,7 +1235,7 @@ fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Contex
     div()
         .h(px(SELECTION))
         .flex_shrink_0()
-        .px(px(18.0))
+        .px(px(12.0))
         .flex()
         .items_center()
         .gap(px(10.0))
@@ -1540,9 +1627,11 @@ fn trash_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> An
 fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let cards = cards(app);
     let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (word_font, word_size) = theme.serif_spec(scale::HINT, 600.0, false);
-    let (name_font, name_size) = theme.serif_spec(11.5, 600.0, false);
-    let (caption_font, caption_size) = theme.serif_spec(10.5, 400.0, false);
+    let (review_font, review_size) = theme.serif_spec(9.0, 700.0, false);
+    let (name_font, name_size) = theme.serif_spec(11.0, 500.0, false);
+    let (caption_font, caption_size) = theme.serif_spec(10.5, 500.0, false);
+    let (tech_font, tech_size) = theme.serif_spec(9.0, 400.0, false);
+    let (tag_font, tag_size) = theme.serif_spec(9.0, 500.0, false);
 
     if cards.is_empty() {
         return div()
@@ -1614,7 +1703,7 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
             .bg(theme.panel)
             .border_b_1()
             .border_color(theme.line)
-            .child(word_button(theme, "library-review-back", "‹ Library", false, cx, |this, _window, cx| {
+            .child(review_button(theme, "library-review-back", "‹ Library", false, false, cx, |this, _window, cx| {
                 this.library.page = Page::Photos;
                 this.after_model_update(cx);
                 cx.notify()
@@ -1622,8 +1711,8 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
             .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
             .child(
                 div()
-                    .font(word_font.clone())
-                    .text_size(px(word_size))
+                    .font(review_font)
+                    .text_size(px(review_size))
                     .text_color(theme.accent)
                     .child("REVIEW"),
             )
@@ -1642,13 +1731,11 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                     .text_color(theme.dim)
                     .child(format!("{} / {}", index + 1, cards.len())),
             )
-            .child(word_button(theme, "library-review-prev", "‹", false, cx, |this, window, cx| step_review(this, -1, window, cx)))
-            .child(word_button(theme, "library-review-next", "›", false, cx, |this, window, cx| step_review(this, 1, window, cx)))
-            .child(word_button(theme, "library-review-details", "Details", app.library.details, cx, |this, _window, cx| {
+            .child(review_button(theme, "library-review-details", "Details", app.library.details, false, cx, |this, _window, cx| {
                 this.library.details = !this.library.details;
                 cx.notify()
             }))
-            .child(word_button(theme, "library-review-develop", "Develop", false, cx, move |this, window, cx| {
+            .child(review_button(theme, "library-review-develop", "Develop", true, true, cx, move |this, window, cx| {
                 let item = this.model.browse.selection().current().cloned();
                 if let Some(item) = item {
                     open_in_develop(this, item, window, cx);
@@ -1674,10 +1761,10 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                 .into_any_element(),
         }
     };
-    let flag_badge = card.flag.map(|flag| match flag {
-        Flag::Pick => ("✓ Pick", theme.accent),
-        Flag::Reject => ("✕ Reject", theme.warn),
-    });
+    // The step chevrons float over the stage, centred on it.
+    let stage_h = (height - REVIEW_HEADER - REVIEW_STRIP).max(0.0);
+    let step_top = ((stage_h - 34.0) * 0.5).max(0.0);
+    let technical = technical_line(card);
     let stage = div()
         .id("library-review-stage")
         .flex_1()
@@ -1685,13 +1772,16 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
         .relative()
         .w_full()
         .bg(gpui::black())
-        .child(div().absolute().left(px(54.0)).right(px(54.0)).top(px(20.0)).bottom(px(52.0)).child(stage_picture))
+        .child(div().absolute().left(px(54.0)).right(px(54.0)).top(px(24.0)).bottom(px(24.0)).child(stage_picture))
+        .child(div().absolute().left(px(14.0)).top(px(step_top)).child(review_step(theme, "library-review-prev", "‹", -1, cx)))
+        .child(div().absolute().right(px(14.0)).top(px(step_top)).child(review_step(theme, "library-review-next", "›", 1, cx)))
         .child(
             div()
                 .absolute()
                 .left(px(18.0))
                 .right(px(18.0))
-                .bottom(px(10.0))
+                .bottom(px(14.0))
+                .pt(px(34.0))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1699,6 +1789,7 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                     div()
                         .flex()
                         .flex_col()
+                        .gap(px(2.0))
                         .child(
                             div()
                                 .font(caption_font)
@@ -1708,20 +1799,24 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                         )
                         .child(
                             div()
-                                .font(note_font.clone())
-                                .text_size(px(note_size))
-                                .text_color(theme.dim)
-                                .child(one_line(div().child(if card.folder.is_empty() { "Library root".to_string() } else { card.folder.clone() }))),
+                                .font(tech_font)
+                                .text_size(px(tech_size))
+                                .text_color(theme.on_photo.opacity(0.62))
+                                .child(one_line(div().child(technical))),
                         ),
                 )
-                .children(flag_badge.map(|(word, ink)| {
+                .children(card.flag.map(|flag| {
+                    let (word, ink) = match flag {
+                        Flag::Pick => ("✓ Pick", theme.accent),
+                        Flag::Reject => ("✕ Reject", theme.warn),
+                    };
                     div()
                         .px(px(7.0))
                         .py(px(3.0))
                         .rounded(px(9.0))
-                        .bg(theme.badge_bg)
-                        .font(note_font.clone())
-                        .text_size(px(note_size))
+                        .bg(gpui::black().opacity(0.45))
+                        .font(tag_font)
+                        .text_size(px(tag_size))
                         .text_color(ink)
                         .child(word)
                 })),
@@ -1736,7 +1831,7 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                 .bg(theme.panel)
                 .border_l_1()
                 .border_color(theme.line)
-                .px(px(16.0))
+                .px(px(14.0))
                 .pt(px(14.0))
                 .overflow_hidden()
                 .child(details(theme, card, true, cx)),
@@ -1757,10 +1852,11 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                 .w(px(66.0))
                 .h(px(46.0))
                 .flex_shrink_0()
-                .rounded(px(3.0))
+                .rounded(px(3.5))
                 .overflow_hidden()
+                .border(px(if is_current { 1.6 } else { 0.7 }))
+                .border_color(if is_current { theme.paper } else { theme.line.opacity(0.55) })
                 .cursor_pointer()
-                .when(is_current, |el| el.border_1().border_color(theme.paper))
                 .when(candidate.flag == Some(Flag::Reject), |el| el.opacity(0.48))
                 .child(match thumb {
                     Some(thumb) => painted(thumb, false),
@@ -1785,6 +1881,70 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
         .child(header)
         .child(div().flex_1().min_h_0().flex().flex_row().child(stage).children(rail))
         .child(strip)
+        .into_any_element()
+}
+
+/// Dimensions · size · type, the line under a photograph (`libraryAssetTechnicalLine`).
+fn technical_line(card: &Card) -> String {
+    let kind = card.path.extension().map(|ext| ext.to_string_lossy().to_uppercase()).unwrap_or_default();
+    match (card.size.map(byte_count), kind.is_empty()) {
+        (Some(bytes), false) => format!("{bytes}  ·  {kind}"),
+        (Some(bytes), true) => bytes,
+        (None, false) => kind,
+        (None, true) => String::new(),
+    }
+}
+
+/// A 28 pt card button in the Review header (`LibraryReviewPage`'s).
+fn review_button(
+    theme: &GpuiTheme,
+    id: &'static str,
+    word: &'static str,
+    active: bool,
+    filled: bool,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let (font, size) = theme.serif_spec(10.0, 500.0, false);
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(9.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(if filled { theme.fill } else if active { theme.accent.opacity(0.4) } else { theme.line })
+        .bg(if filled { theme.fill } else if active { theme.subtle_active } else { theme.panel })
+        .font(font)
+        .text_size(px(size))
+        .text_color(if filled { theme.on_fill } else if active { theme.accent } else { theme.label })
+        .cursor_pointer()
+        .child(word)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .into_any_element()
+}
+
+/// A 34 pt round chevron over the Review stage.
+fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: isize, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(12.0, 600.0, false);
+    div()
+        .id(id)
+        .w(px(34.0))
+        .h(px(34.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(17.0))
+        .border_1()
+        .border_color(gpui::white().opacity(0.18))
+        .bg(gpui::black().opacity(0.42))
+        .font(font)
+        .text_size(px(size))
+        .text_color(gpui::white().opacity(0.86))
+        .cursor_pointer()
+        .child(word)
+        .on_click(cx.listener(move |this, _, window, cx| step_review(this, offset, window, cx)))
         .into_any_element()
 }
 
