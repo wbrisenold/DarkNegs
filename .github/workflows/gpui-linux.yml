@@ -84,7 +84,11 @@ jobs:
       - name: Build the app
         run: cargo build --release --locked --manifest-path app/Cargo.toml
       # Separate invocations keep precision-f64 out of the Fast/helper build.
+      # The engine links Ubuntu's shared OpenBLAS; `$ORIGIN` makes the bundled
+      # copy resolve beside the executables on hosts without the package.
       - name: Build the engine executables
+        env:
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,$ORIGIN
         run: |
           cargo build --release --locked -p spektrafilm-native
           cargo build --release --locked -p spektrafilm-cli --bin spektrafilm
@@ -97,8 +101,11 @@ jobs:
           cp app/target/release/Negs "$bundle/"
           cp target/release/spektrafilm-native target/release/spektrafilm "$bundle/"
           cp target/release/spektrafilm-f64 "$bundle/"
+          cp -a /usr/lib/x86_64-linux-gnu/libopenblas.so.0* "$bundle/"
           cp -r data "$bundle/data"
           ls -lh "$bundle"
+      - name: Smoke-test the bundled engine
+        run: target/gpui-linux/spektrafilm list-profiles --data-dir target/gpui-linux/data > /dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: negs-gpui-linux
