@@ -1,0 +1,824 @@
+//! OpenPhotoCull's stored analysis and verdicts (`CullTypes.swift`): what one
+//! frame measured, the four thresholds, the review chips, the verdict rules
+//! and the `MediaCull.json` cache.
+//!
+//! Records stay in the Mac's camelCase JSON shapes, so a cache written here
+//! reads there. Measuring is the front end's (`negs_app::cull`); this module
+//! decides what a measurement means.
+//!
+//! No dependencies: the crate's own `Json` does the reading and writing.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::json::Json;
+
+/// The cache file, beside the app's data (`MediaCull.json`).
+pub const CACHE_FILE: &str = "MediaCull.json";
+
+/// Whole-frame and tile sharpness, as `negs-cull` measures it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Blur {
+    pub laplacian_variance: f64,
+    pub mean_tile_variance: f64,
+    pub max_tile_variance: f64,
+    pub p95_tile_variance: f64,
+    pub sharp_tile_fraction: f64,
+    pub largest_sharp_cluster: f64,
+    pub bokeh_likely: bool,
+    pub shake_risk: bool,
+    /// The tile default; the app re-derives it with the user's threshold.
+    pub is_blurry: bool,
+}
+
+/// Luma tails (`ExposureResult`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exposure {
+    pub mean_luminance: f64,
+    pub pct_underexposed: f64,
+    pub pct_overexposed: f64,
+    /// Normal | Underexposed | Overexposed | HighContrast.
+    pub verdict: String,
+}
+
+impl Default for Exposure {
+    fn default() -> Self {
+        Exposure { mean_luminance: 0.0, pct_underexposed: 0.0, pct_overexposed: 0.0, verdict: "Normal".into() }
+    }
+}
+
+/// One face's eye openness, with Vision's bottom-left normalized box.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FaceEyes {
+    pub left_eye_open: f64,
+    pub right_eye_open: f64,
+    pub eyes_closed: bool,
+    pub bounding_box: Option<[f64; 4]>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClosedEyes {
+    pub face_count: u32,
+    pub faces: Vec<FaceEyes>,
+    pub has_closed_eyes: bool,
+}
+
+/// Subject against background sharpness (`SubjectFocusResult`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubjectFocus {
+    pub subject_blur_variance: f64,
+    pub background_blur_variance: f64,
+    pub focus_ratio: f64,
+    /// SubjectSharp | SubjectBlurry | BackFocus | AllBlurry.
+    pub verdict: String,
+    /// `face` or `saliency`.
+    pub subject_source: String,
+}
+
+/// A detected face, with its person assigned after clustering.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Face {
+    pub face_index: u32,
+    pub bounding_box: [f64; 4],
+    pub person_id: Option<String>,
+    pub face_thumbnail_path: Option<String>,
+}
+
+/// Everything measured for one frame (`CullAnalysis`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analysis {
+    pub blur: Option<Blur>,
+    pub exposure: Option<Exposure>,
+    pub duplicate_group_id: Option<String>,
+    pub scene_group_id: Option<String>,
+    pub closed_eyes: Option<ClosedEyes>,
+    pub subject_focus: Option<SubjectFocus>,
+    pub faces: Option<Vec<Face>>,
+    /// dHash hex; the only input duplicate grouping needs.
+    pub phash: Option<String>,
+    /// EXIF DateTimeOriginal, else the file's modification time.
+    pub capture_timestamp: Option<i64>,
+    /// EXIF local calendar day (`yyyy-MM-dd`).
+    pub capture_day: Option<String>,
+    pub pixel_width: Option<u32>,
+    pub pixel_height: Option<u32>,
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    pub iso: Option<u32>,
+    pub aperture: Option<f64>,
+    pub shutter_speed: Option<String>,
+    pub focal_length_mm: Option<f64>,
+}
+
+impl Analysis {
+    /// Camera trimmed for grouping: repeated brand word dropped.
+    pub fn camera_name(&self) -> Option<String> {
+        let camera = self.camera.as_deref()?;
+        let mut words: Vec<&str> = camera.split_whitespace().collect();
+        while words.len() > 1 && words[0].eq_ignore_ascii_case(words[1]) {
+            words.remove(0);
+        }
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    pub fn lens_name(&self) -> Option<String> {
+        self.lens.as_deref().map(str::trim).filter(|lens| !lens.is_empty()).map(str::to_string)
+    }
+
+    /// Nothing measured: not stored, so the frame is retried next time.
+    pub fn is_empty(&self) -> bool {
+        self.blur.is_none() && self.exposure.is_none() && self.closed_eyes.is_none() && self.subject_focus.is_none()
+    }
+
+    pub fn to_json(&self) -> Json {
+        let mut pairs: Vec<(&str, Json)> = Vec::new();
+        if let Some(blur) = &self.blur {
+            pairs.push(("blur", blur.to_json()));
+        }
+        if let Some(exposure) = &self.exposure {
+            pairs.push(("exposure", exposure.to_json()));
+        }
+        if let Some(group) = &self.duplicate_group_id {
+            pairs.push(("duplicateGroupID", Json::string(group.clone())));
+        }
+        if let Some(group) = &self.scene_group_id {
+            pairs.push(("sceneGroupID", Json::string(group.clone())));
+        }
+        if let Some(eyes) = &self.closed_eyes {
+            pairs.push(("closedEyes", eyes.to_json()));
+        }
+        if let Some(focus) = &self.subject_focus {
+            pairs.push(("subjectFocus", focus.to_json()));
+        }
+        if let Some(faces) = &self.faces {
+            pairs.push(("faces", Json::Array(faces.iter().map(Face::to_json).collect())));
+        }
+        for (key, value) in [
+            ("phash", &self.phash),
+            ("captureDay", &self.capture_day),
+            ("camera", &self.camera),
+            ("lens", &self.lens),
+            ("shutterSpeed", &self.shutter_speed),
+        ] {
+            if let Some(text) = value {
+                pairs.push((key, Json::string(text.clone())));
+            }
+        }
+        if let Some(timestamp) = self.capture_timestamp {
+            pairs.push(("captureTimestamp", Json::from(timestamp)));
+        }
+        for (key, value) in [("pixelWidth", self.pixel_width), ("pixelHeight", self.pixel_height), ("iso", self.iso)] {
+            if let Some(number) = value {
+                pairs.push((key, Json::from(number as i64)));
+            }
+        }
+        if let Some(aperture) = self.aperture {
+            pairs.push(("aperture", Json::from(aperture)));
+        }
+        if let Some(focal) = self.focal_length_mm {
+            pairs.push(("focalLengthMM", Json::from(focal)));
+        }
+        Json::from_pairs(pairs)
+    }
+
+    /// Anything unreadable reads as nothing measured.
+    pub fn from_json(json: &Json) -> Analysis {
+        let text = |key: &str| json.get(key).as_str().map(str::to_string);
+        let number = |key: &str| json.get(key).as_f64();
+        let integer = |key: &str| json.get(key).as_integer();
+        Analysis {
+            blur: non_null(json.get("blur")).map(Blur::from_json),
+            exposure: non_null(json.get("exposure")).map(Exposure::from_json),
+            duplicate_group_id: text("duplicateGroupID"),
+            scene_group_id: text("sceneGroupID"),
+            closed_eyes: non_null(json.get("closedEyes")).map(ClosedEyes::from_json),
+            subject_focus: non_null(json.get("subjectFocus")).map(SubjectFocus::from_json),
+            faces: json.get("faces").as_array().map(|faces| faces.iter().map(Face::from_json).collect()),
+            phash: text("phash"),
+            capture_timestamp: integer("captureTimestamp"),
+            capture_day: text("captureDay"),
+            pixel_width: integer("pixelWidth").and_then(|v| u32::try_from(v).ok()),
+            pixel_height: integer("pixelHeight").and_then(|v| u32::try_from(v).ok()),
+            camera: text("camera"),
+            lens: text("lens"),
+            iso: integer("iso").and_then(|v| u32::try_from(v).ok()),
+            aperture: number("aperture"),
+            shutter_speed: text("shutterSpeed"),
+            focal_length_mm: number("focalLengthMM"),
+        }
+    }
+}
+
+fn non_null(json: &Json) -> Option<&Json> {
+    (!json.is_null()).then_some(json)
+}
+
+impl Blur {
+    fn to_json(&self) -> Json {
+        Json::from_pairs([
+            ("laplacianVariance", Json::from(self.laplacian_variance)),
+            ("meanTileVariance", Json::from(self.mean_tile_variance)),
+            ("maxTileVariance", Json::from(self.max_tile_variance)),
+            ("p95TileVariance", Json::from(self.p95_tile_variance)),
+            ("sharpTileFraction", Json::from(self.sharp_tile_fraction)),
+            ("largestSharpCluster", Json::from(self.largest_sharp_cluster)),
+            ("bokehLikely", Json::Bool(self.bokeh_likely)),
+            ("shakeRisk", Json::Bool(self.shake_risk)),
+            ("isBlurry", Json::Bool(self.is_blurry)),
+        ])
+    }
+
+    fn from_json(json: &Json) -> Blur {
+        let number = |key: &str| json.get(key).as_f64().unwrap_or(0.0);
+        Blur {
+            laplacian_variance: number("laplacianVariance"),
+            mean_tile_variance: number("meanTileVariance"),
+            max_tile_variance: number("maxTileVariance"),
+            p95_tile_variance: number("p95TileVariance"),
+            sharp_tile_fraction: number("sharpTileFraction"),
+            largest_sharp_cluster: number("largestSharpCluster"),
+            bokeh_likely: json.get("bokehLikely").as_bool().unwrap_or(false),
+            shake_risk: json.get("shakeRisk").as_bool().unwrap_or(false),
+            is_blurry: json.get("isBlurry").as_bool().unwrap_or(true),
+        }
+    }
+}
+
+impl Exposure {
+    fn to_json(&self) -> Json {
+        Json::from_pairs([
+            ("meanLuminance", Json::from(self.mean_luminance)),
+            ("pctUnderexposed", Json::from(self.pct_underexposed)),
+            ("pctOverexposed", Json::from(self.pct_overexposed)),
+            ("verdict", Json::string(self.verdict.clone())),
+        ])
+    }
+
+    fn from_json(json: &Json) -> Exposure {
+        Exposure {
+            mean_luminance: json.get("meanLuminance").as_f64().unwrap_or(0.0),
+            pct_underexposed: json.get("pctUnderexposed").as_f64().unwrap_or(0.0),
+            pct_overexposed: json.get("pctOverexposed").as_f64().unwrap_or(0.0),
+            verdict: json.get("verdict").as_str().unwrap_or("Normal").to_string(),
+        }
+    }
+}
+
+impl FaceEyes {
+    fn to_json(&self) -> Json {
+        let mut pairs = vec![
+            ("leftEyeOpen", Json::from(self.left_eye_open)),
+            ("rightEyeOpen", Json::from(self.right_eye_open)),
+            ("eyesClosed", Json::Bool(self.eyes_closed)),
+        ];
+        if let Some(box_) = self.bounding_box {
+            pairs.push(("boundingBox", Json::Array(box_.iter().map(|v| Json::from(*v)).collect())));
+        }
+        Json::from_pairs(pairs)
+    }
+
+    fn from_json(json: &Json) -> FaceEyes {
+        FaceEyes {
+            left_eye_open: json.get("leftEyeOpen").as_f64().unwrap_or(1.0),
+            right_eye_open: json.get("rightEyeOpen").as_f64().unwrap_or(1.0),
+            eyes_closed: json.get("eyesClosed").as_bool().unwrap_or(false),
+            bounding_box: box_of(json.get("boundingBox")),
+        }
+    }
+}
+
+fn box_of(json: &Json) -> Option<[f64; 4]> {
+    let values = json.as_array()?;
+    let values: Vec<f64> = values.iter().filter_map(Json::as_f64).collect();
+    (values.len() == 4).then(|| [values[0], values[1], values[2], values[3]])
+}
+
+impl ClosedEyes {
+    fn to_json(&self) -> Json {
+        Json::from_pairs([
+            ("faceCount", Json::from(self.face_count as i64)),
+            ("faces", Json::Array(self.faces.iter().map(FaceEyes::to_json).collect())),
+            ("hasClosedEyes", Json::Bool(self.has_closed_eyes)),
+        ])
+    }
+
+    fn from_json(json: &Json) -> ClosedEyes {
+        ClosedEyes {
+            face_count: json.get("faceCount").as_integer().and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            faces: json.get("faces").as_array().map(|faces| faces.iter().map(FaceEyes::from_json).collect()).unwrap_or_default(),
+            has_closed_eyes: json.get("hasClosedEyes").as_bool().unwrap_or(false),
+        }
+    }
+}
+
+impl SubjectFocus {
+    fn to_json(&self) -> Json {
+        Json::from_pairs([
+            ("subjectBlurVariance", Json::from(self.subject_blur_variance)),
+            ("backgroundBlurVariance", Json::from(self.background_blur_variance)),
+            ("focusRatio", Json::from(self.focus_ratio)),
+            ("verdict", Json::string(self.verdict.clone())),
+            ("subjectSource", Json::string(self.subject_source.clone())),
+        ])
+    }
+
+    fn from_json(json: &Json) -> SubjectFocus {
+        SubjectFocus {
+            subject_blur_variance: json.get("subjectBlurVariance").as_f64().unwrap_or(0.0),
+            background_blur_variance: json.get("backgroundBlurVariance").as_f64().unwrap_or(0.0),
+            focus_ratio: json.get("focusRatio").as_f64().unwrap_or(0.0),
+            verdict: json.get("verdict").as_str().unwrap_or("AllBlurry").to_string(),
+            subject_source: json.get("subjectSource").as_str().unwrap_or("face").to_string(),
+        }
+    }
+}
+
+impl Face {
+    fn to_json(&self) -> Json {
+        let mut pairs = vec![
+            ("faceIndex", Json::from(self.face_index as i64)),
+            ("boundingBox", Json::Array(self.bounding_box.iter().map(|v| Json::from(*v)).collect())),
+        ];
+        if let Some(person) = &self.person_id {
+            pairs.push(("personID", Json::string(person.clone())));
+        }
+        if let Some(thumbnail) = &self.face_thumbnail_path {
+            pairs.push(("faceThumbnailPath", Json::string(thumbnail.clone())));
+        }
+        Json::from_pairs(pairs)
+    }
+
+    fn from_json(json: &Json) -> Face {
+        Face {
+            face_index: json.get("faceIndex").as_integer().and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            bounding_box: box_of(json.get("boundingBox")).unwrap_or([0.0; 4]),
+            person_id: json.get("personID").as_str().map(str::to_string),
+            face_thumbnail_path: json.get("faceThumbnailPath").as_str().map(str::to_string),
+        }
+    }
+}
+
+/// OpenPhotoCull's four thresholds; defaults are upstream's (`CullSettings`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub blur_threshold: f64,
+    pub exposure_threshold: f64,
+    pub duplicate_threshold: i64,
+    pub scene_window_secs: i64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { blur_threshold: 100.0, exposure_threshold: 0.3, duplicate_threshold: 10, scene_window_secs: 60 }
+    }
+}
+
+impl Settings {
+    pub fn to_json(&self) -> Json {
+        Json::from_pairs([
+            ("blurThreshold", Json::from(self.blur_threshold)),
+            ("exposureThreshold", Json::from(self.exposure_threshold)),
+            ("duplicateThreshold", Json::from(self.duplicate_threshold)),
+            ("sceneWindowSecs", Json::from(self.scene_window_secs)),
+        ])
+    }
+
+    /// Anything unreadable keeps its default, threshold by threshold.
+    pub fn from_json(json: &Json) -> Settings {
+        let default = Settings::default();
+        Settings {
+            blur_threshold: json.get("blurThreshold").as_f64().unwrap_or(default.blur_threshold).clamp(1.0, 5_000.0),
+            exposure_threshold: json.get("exposureThreshold").as_f64().unwrap_or(default.exposure_threshold).clamp(0.0, 1.0),
+            duplicate_threshold: json.get("duplicateThreshold").as_integer().unwrap_or(default.duplicate_threshold).clamp(0, 64),
+            scene_window_secs: json.get("sceneWindowSecs").as_integer().unwrap_or(default.scene_window_secs).clamp(0, 86_400),
+        }
+    }
+}
+
+/// OpenPhotoCull's review chips, independent of the sidebar's rating/flag set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Filter {
+    Blurry,
+    Exposure,
+    ClosedEyes,
+    BackFocus,
+    Duplicates,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 5] = [Filter::Blurry, Filter::Exposure, Filter::ClosedEyes, Filter::BackFocus, Filter::Duplicates];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Filter::Blurry => "Blurry",
+            Filter::Exposure => "Exposure",
+            Filter::ClosedEyes => "Closed Eyes",
+            Filter::BackFocus => "Back Focus",
+            Filter::Duplicates => "Duplicates",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Filter::Blurry => "blurry",
+            Filter::Exposure => "exposure",
+            Filter::ClosedEyes => "closedEyes",
+            Filter::BackFocus => "backFocus",
+            Filter::Duplicates => "duplicates",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Filter> {
+        Filter::ALL.into_iter().find(|filter| filter.key() == key)
+    }
+
+    /// Whether an analyzed frame belongs to this chip. Unanalyzed frames
+    /// match none of them, as upstream's filters do.
+    pub fn matches(self, analysis: &Analysis, settings: &Settings) -> bool {
+        match self {
+            Filter::Blurry => is_blurry(analysis, settings),
+            Filter::Exposure => has_exposure_issue(analysis, settings),
+            Filter::ClosedEyes => analysis.closed_eyes.as_ref().is_some_and(|eyes| eyes.has_closed_eyes),
+            Filter::BackFocus => analysis.subject_focus.as_ref().is_some_and(|focus| focus.verdict == "BackFocus"),
+            Filter::Duplicates => analysis.duplicate_group_id.is_some(),
+        }
+    }
+}
+
+// MARK: Verdicts, ported from `store/index.ts`
+
+/// A strong sharp region survives a small subject in bokeh: peak, or a
+/// fraction of tiles plus a cluster.
+fn has_strong_sharp_region(blur: &Blur) -> bool {
+    let (peak, fraction, cluster) = if blur.bokeh_likely { (700.0, 0.04, 0.025) } else { (900.0, 0.12, 0.06) };
+    if blur.max_tile_variance >= peak {
+        return true;
+    }
+    blur.sharp_tile_fraction >= fraction && blur.largest_sharp_cluster >= cluster
+}
+
+/// Subject-focus verdicts are semantic evidence and win over tile heuristics.
+pub fn is_blurry(analysis: &Analysis, settings: &Settings) -> bool {
+    let Some(blur) = &analysis.blur else { return false };
+    if let Some(focus) = &analysis.subject_focus {
+        match focus.verdict.as_str() {
+            "AllBlurry" | "SubjectBlurry" => return true,
+            "SubjectSharp" => return false,
+            _ => {} // BackFocus has its own chip; the tile rule decides.
+        }
+    }
+    if has_strong_sharp_region(blur) {
+        return false;
+    }
+    let global = if blur.mean_tile_variance != 0.0 { blur.mean_tile_variance } else { blur.laplacian_variance };
+    global < settings.blur_threshold
+}
+
+/// What kind of blur, for the inspector's word (`CullBlurIntent`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlurIntent {
+    Sharp,
+    IntentionalBokeh,
+    ShakeBlur,
+    OutOfFocus,
+    #[default]
+    Unknown,
+}
+
+impl BlurIntent {
+    pub fn title(self) -> &'static str {
+        match self {
+            BlurIntent::Sharp => "Sharp",
+            BlurIntent::IntentionalBokeh => "Intentional bokeh",
+            BlurIntent::ShakeBlur => "Shake blur",
+            BlurIntent::OutOfFocus => "Out of focus",
+            BlurIntent::Unknown => "Unknown",
+        }
+    }
+}
+
+pub fn blur_intent(analysis: &Analysis) -> BlurIntent {
+    let Some(blur) = &analysis.blur else { return BlurIntent::Unknown };
+    if let Some(focus) = &analysis.subject_focus {
+        match focus.verdict.as_str() {
+            "AllBlurry" | "SubjectBlurry" => {
+                return if blur.shake_risk { BlurIntent::ShakeBlur } else { BlurIntent::OutOfFocus };
+            }
+            "SubjectSharp" => {
+                return if blur.bokeh_likely || blur.mean_tile_variance < 100.0 {
+                    BlurIntent::IntentionalBokeh
+                } else {
+                    BlurIntent::Sharp
+                };
+            }
+            _ => {}
+        }
+    }
+    if has_strong_sharp_region(blur) {
+        return if blur.mean_tile_variance >= 100.0 && !blur.bokeh_likely { BlurIntent::Sharp } else { BlurIntent::IntentionalBokeh };
+    }
+    if blur.shake_risk { BlurIntent::ShakeBlur } else { BlurIntent::OutOfFocus }
+}
+
+pub fn has_exposure_issue(analysis: &Analysis, settings: &Settings) -> bool {
+    let Some(exposure) = &analysis.exposure else { return false };
+    exposure.pct_underexposed > settings.exposure_threshold || exposure.pct_overexposed > settings.exposure_threshold
+}
+
+pub fn exposure_verdict(analysis: &Analysis, settings: &Settings) -> &'static str {
+    let Some(exposure) = &analysis.exposure else { return "Normal" };
+    let under = exposure.pct_underexposed > settings.exposure_threshold;
+    let over = exposure.pct_overexposed > settings.exposure_threshold;
+    match (under, over) {
+        (true, true) => "HighContrast",
+        (true, false) => "Underexposed",
+        (false, true) => "Overexposed",
+        (false, false) => "Normal",
+    }
+}
+
+/// Upstream's twelve duplicate colours (`CullDuplicatePalette`).
+pub const DUPLICATE_COLORS: [u32; 12] =
+    [0x818CF8, 0xF472B6, 0x34D399, 0xFBBF24, 0x60A5FA, 0xA78BFA, 0xFB923C, 0x2DD4BF, 0xF87171, 0x4ADE80, 0xE879F9, 0x38BDF8];
+
+/// The digits in `dup-3`: the tile badge and the inspector's word.
+pub fn duplicate_label(group: &str) -> String {
+    let number: String = group.chars().filter(char::is_ascii_digit).collect();
+    if number.is_empty() { group.chars().take(4).collect() } else { number }
+}
+
+pub fn duplicate_color_index(group: &str) -> usize {
+    let number: i64 = group.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
+    (((number - 1) % DUPLICATE_COLORS.len() as i64 + DUPLICATE_COLORS.len() as i64) % DUPLICATE_COLORS.len() as i64) as usize
+}
+
+/// Duplicate members sit where their group's first sorted member is, as
+/// OpenPhotoCull's `filteredImages` re-anchors them. Returns the new order.
+pub fn duplicate_order(groups: &[Option<String>]) -> Vec<usize> {
+    let mut first: BTreeMap<&str, usize> = BTreeMap::new();
+    for (index, group) in groups.iter().enumerate() {
+        if let Some(group) = group {
+            first.entry(group.as_str()).or_insert(index);
+        }
+    }
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (ga, gb) = (groups[a].as_deref(), groups[b].as_deref());
+        let anchor = |group: Option<&str>, index: usize| group.and_then(|g| first.get(g).copied()).unwrap_or(index);
+        anchor(ga, a).cmp(&anchor(gb, b)).then_with(|| match (ga.is_some(), gb.is_some()) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.cmp(&b),
+        })
+    });
+    order
+}
+
+// MARK: The cache
+
+/// `MediaCull.json`: results by cache key, keyed by path, size and
+/// modification date so a replaced file is analyzed again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cache {
+    pub entries: BTreeMap<String, Analysis>,
+}
+
+impl Cache {
+    pub fn path(data: &Path) -> PathBuf {
+        data.join(CACHE_FILE)
+    }
+
+    /// A missing or unreadable file is an empty cache.
+    pub fn load(path: &Path) -> Cache {
+        let Ok(bytes) = std::fs::read(path) else { return Cache::default() };
+        let Ok(json) = Json::parse(&bytes) else { return Cache::default() };
+        let mut entries = BTreeMap::new();
+        if let Some(map) = json.get("entries").as_object() {
+            for (key, value) in map {
+                entries.insert(key.clone(), Analysis::from_json(value));
+            }
+        }
+        Cache { entries }
+    }
+
+    /// Written beside the file and renamed, so a crash leaves the last cache.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let entries = Json::Object(self.entries.iter().map(|(key, analysis)| (key.clone(), analysis.to_json())).collect());
+        let json = Json::from_pairs([("entries", entries)]);
+        let temporary = path.with_extension("json.tmp");
+        std::fs::write(&temporary, json.to_compact_sorted()).map_err(|e| e.to_string())?;
+        std::fs::rename(&temporary, path).map_err(|e| e.to_string())
+    }
+
+    /// The Mac's key: `path|size|modified`, seconds since the epoch.
+    pub fn key(path: &Path, size: Option<u64>, modified: Option<SystemTime>) -> String {
+        let seconds = modified.map(seconds_of).unwrap_or(0);
+        format!("{}|{}|{}", path.display(), size.unwrap_or(0), seconds)
+    }
+}
+
+// MARK: Dates
+
+/// Seconds since the epoch, negative before it.
+pub fn seconds_of(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as i64,
+        Err(before) => -(before.duration().as_secs() as i64),
+    }
+}
+
+/// EXIF's `yyyy:MM:dd HH:mm:ss` (or with dashes) as UTC seconds, and the
+/// day before any time-zone conversion. Grouping windows must not shift
+/// with the machine's zone.
+pub fn exif_time(text: &str) -> Option<(i64, String)> {
+    let cleaned = text.trim().trim_matches('"');
+    let (day, clock) = cleaned.split_once(' ')?;
+    let mut parts = day.split([':', '-']).map(str::parse::<i64>);
+    let (year, month, date) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+    if year <= 0 {
+        return None;
+    }
+    let seconds_of_day = clock
+        .split(':')
+        .map(str::parse::<i64>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .filter(|parts| parts.len() >= 2)?;
+    let seconds = days_from_civil(year, month, date) * 86_400
+        + seconds_of_day[0] * 3_600
+        + seconds_of_day[1] * 60
+        + seconds_of_day.get(2).copied().unwrap_or(0);
+    Some((seconds, format!("{year:04}-{month:02}-{date:02}")))
+}
+
+/// `yyyy-MM-dd` for the day `seconds` falls on, UTC.
+pub fn day_of(seconds: i64) -> String {
+    let (year, month, day) = crate::browse::civil_from_days(seconds.div_euclid(86_400));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Howard Hinnant's days-from-civil: 1970-01-01 is day 0.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analysis(sharpness: f64, under: f64, over: f64) -> Analysis {
+        Analysis {
+            blur: Some(Blur { laplacian_variance: sharpness, mean_tile_variance: sharpness, ..Default::default() }),
+            exposure: Some(Exposure { pct_underexposed: under, pct_overexposed: over, ..Default::default() }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_thresholds_keep_upstreams_defaults_and_round_trip() {
+        let settings = Settings::default();
+        assert_eq!(settings.blur_threshold, 100.0);
+        assert_eq!(settings.exposure_threshold, 0.3);
+        assert_eq!(settings.duplicate_threshold, 10);
+        assert_eq!(settings.scene_window_secs, 60);
+        assert_eq!(Settings::from_json(&settings.to_json()), settings);
+        let read = Settings::from_json(&Json::parse(br#"{"blurThreshold":42.5,"duplicateThreshold":7}"#).unwrap());
+        assert_eq!(read.blur_threshold, 42.5);
+        assert_eq!(read.duplicate_threshold, 7);
+        assert_eq!(read.scene_window_secs, 60, "unreadable keys keep their defaults");
+        assert_eq!(Settings::from_json(&Json::Null).blur_threshold, 100.0);
+    }
+
+    #[test]
+    fn a_strong_sharp_region_survives_a_blurred_average() {
+        let settings = Settings::default();
+        let mut blurry = analysis(40.0, 0.0, 0.0);
+        assert!(is_blurry(&blurry, &settings));
+        blurry.blur.as_mut().unwrap().max_tile_variance = 1_200.0;
+        assert!(!is_blurry(&blurry, &settings), "a sharp tile is kept, as bokeh is");
+        let mut bokeh = analysis(40.0, 0.0, 0.0);
+        if let Some(blur) = bokeh.blur.as_mut() {
+            blur.bokeh_likely = true;
+            blur.max_tile_variance = 750.0;
+        }
+        assert!(!is_blurry(&bokeh, &settings), "bokeh's peak is 700");
+        assert_eq!(blur_intent(&bokeh), BlurIntent::IntentionalBokeh);
+    }
+
+    #[test]
+    fn subject_verdicts_win_over_tile_heuristics() {
+        let settings = Settings::default();
+        let mut subject_sharp = analysis(10.0, 0.0, 0.0);
+        subject_sharp.subject_focus = Some(SubjectFocus { verdict: "SubjectSharp".into(), subject_source: "saliency".into(), ..Default::default() });
+        assert!(!is_blurry(&subject_sharp, &settings));
+        assert_eq!(blur_intent(&subject_sharp), BlurIntent::IntentionalBokeh);
+
+        let mut back_focus = analysis(4_000.0, 0.0, 0.0);
+        back_focus.subject_focus = Some(SubjectFocus { verdict: "BackFocus".into(), ..Default::default() });
+        assert!(!is_blurry(&back_focus, &settings), "Back Focus has its own chip");
+        assert!(Filter::BackFocus.matches(&back_focus, &settings));
+
+        let mut all_blurry = analysis(4_000.0, 0.0, 0.0);
+        all_blurry.subject_focus = Some(SubjectFocus { verdict: "AllBlurry".into(), ..Default::default() });
+        assert!(is_blurry(&all_blurry, &settings));
+    }
+
+    #[test]
+    fn exposure_verdicts_read_the_two_tails() {
+        let settings = Settings::default();
+        assert_eq!(exposure_verdict(&analysis(200.0, 0.1, 0.1), &settings), "Normal");
+        assert_eq!(exposure_verdict(&analysis(200.0, 0.4, 0.1), &settings), "Underexposed");
+        assert_eq!(exposure_verdict(&analysis(200.0, 0.1, 0.5), &settings), "Overexposed");
+        assert_eq!(exposure_verdict(&analysis(200.0, 0.4, 0.5), &settings), "HighContrast");
+        assert!(Filter::Exposure.matches(&analysis(200.0, 0.4, 0.1), &settings));
+        assert!(!Filter::Exposure.matches(&analysis(200.0, 0.2, 0.2), &settings));
+    }
+
+    #[test]
+    fn an_analysis_round_trips_through_the_macs_json() {
+        let mut analysis = analysis(5775.0891912320485, 0.03125, 0.03125);
+        analysis.closed_eyes = Some(ClosedEyes {
+            face_count: 1,
+            faces: vec![FaceEyes { left_eye_open: 0.2, right_eye_open: 0.9, eyes_closed: true, bounding_box: Some([0.1, 0.2, 0.3, 0.4]) }],
+            has_closed_eyes: true,
+        });
+        analysis.duplicate_group_id = Some("dup-2".into());
+        analysis.scene_group_id = Some("scene-1".into());
+        analysis.subject_focus = Some(SubjectFocus { verdict: "SubjectSharp".into(), subject_source: "saliency".into(), ..Default::default() });
+        analysis.faces = Some(vec![Face { face_index: 0, bounding_box: [0.1, 0.2, 0.3, 0.4], person_id: Some("person-1".into()), face_thumbnail_path: None }]);
+        analysis.phash = Some("000000181024000000000000181024000000".into());
+        analysis.capture_timestamp = Some(1_700_000_000);
+        analysis.capture_day = Some("2023-11-14".into());
+        analysis.pixel_width = Some(1024);
+        analysis.pixel_height = Some(683);
+        analysis.camera = Some("Nikon Z 6".into());
+        analysis.lens = Some("NIKKOR Z 50mm f/1.8 S".into());
+        analysis.iso = Some(400);
+        analysis.aperture = Some(1.8);
+        analysis.shutter_speed = Some("1/125".into());
+        analysis.focal_length_mm = Some(50.0);
+
+        let text = analysis.to_json().to_compact_sorted();
+        let read = Analysis::from_json(&Json::parse(text.as_bytes()).unwrap());
+        assert_eq!(read, analysis);
+        assert!(text.contains("\"duplicateGroupID\""));
+        assert!(!text.contains("duplicate_group_id"));
+        assert_eq!(Analysis::from_json(&Json::Null), Analysis::default());
+        assert_eq!(analysis.camera_name().as_deref(), Some("Nikon Z 6"));
+        let repeated = Analysis { camera: Some("Canon Canon EOS R5".into()), ..Default::default() };
+        assert_eq!(repeated.camera_name().as_deref(), Some("Canon EOS R5"), "the doubled brand drops once");
+        let doubled = Analysis { camera: Some("Nikon Nikon Z 6".into()), ..Default::default() };
+        assert_eq!(doubled.camera_name().as_deref(), Some("Nikon Z 6"));
+    }
+
+    #[test]
+    fn the_cache_keys_by_path_size_and_time_and_round_trips() {
+        let key = Cache::key(Path::new("/p/a.NEF"), Some(1_234), Some(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)));
+        assert_eq!(key, "/p/a.NEF|1234|1700000000");
+        assert_eq!(Cache::key(Path::new("/p/b.jpg"), None, None), "/p/b.jpg|0|0");
+        let dir = std::env::temp_dir().join(format!("negs-cull-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = Cache::path(&dir);
+        let mut cache = Cache::default();
+        cache.entries.insert(key.clone(), analysis(5775.0, 0.0, 0.0));
+        cache.save(&file).unwrap();
+        let read = Cache::load(&file);
+        assert_eq!(read, cache);
+        assert!(Cache::load(&dir.join("absent.json")).entries.is_empty());
+        std::fs::write(&file, b"not json").unwrap();
+        assert!(Cache::load(&file).entries.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn duplicate_members_hang_on_their_groups_first_frame() {
+        let groups = [None, Some("dup-2".to_string()), Some("dup-1".to_string()), Some("dup-2".to_string()), None, Some("dup-1".to_string())];
+        // dup-2 first sits at 1, dup-1 at 2: group members move beside it.
+        assert_eq!(duplicate_order(&groups), vec![0, 1, 3, 2, 5, 4]);
+        assert_eq!(duplicate_order(&[None, None]), vec![0, 1]);
+        assert_eq!(duplicate_label("dup-12"), "12");
+        assert_eq!(duplicate_color_index("dup-1"), 0);
+        assert_eq!(duplicate_color_index("dup-12"), 11);
+    }
+
+    #[test]
+    fn exif_dates_read_as_upstream_parses_them() {
+        assert_eq!(exif_time("2023:11:14 22:13:20"), Some((1_700_000_000, "2023-11-14".into())));
+        assert_eq!(exif_time("2023-11-14 22:13:20"), Some((1_700_000_000, "2023-11-14".into())));
+        assert_eq!(exif_time("0000:00:00 00:00:00"), None);
+        assert_eq!(exif_time("garbage"), None);
+        assert_eq!(day_of(1_700_000_000), "2023-11-14");
+        assert_eq!(day_of(0), "1970-01-01");
+        assert_eq!(exif_time("1970:01:01 00:00:00").unwrap().0, 0);
+    }
+}

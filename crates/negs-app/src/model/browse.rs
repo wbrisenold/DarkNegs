@@ -65,6 +65,7 @@ impl Model {
         match &read {
             Ok(_) => {
                 self.library_remember_known();
+                self.cull_apply_cache();
                 self.mark(dirty::CHROME | dirty::STRIP);
             }
             Err(reason) => {
@@ -273,7 +274,7 @@ impl Model {
 
     /// Writes the current root's known paths and marks back, so a drive that
     /// goes offline keeps the ratings and flags it had.
-    fn library_remember_known(&mut self) {
+    pub(super) fn library_remember_known(&mut self) {
         let Some(root) = self.browse.root().map(|root| root.display().to_string()) else { return };
         let mut tables: Map<String, Value> = self
             .prefs

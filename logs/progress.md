@@ -76,3 +76,24 @@ centre, inspector) in the darkroom style until the browse slice fills it.
 Library, culling and planner slices hang off.
 **Status:** Uncommitted; no build run (CI-only builds), so nothing verified yet.
 **PR:** none
+
+## 2026-12-08 — Library culling after OpenPhotoCull
+
+**What it does:** The Linux Library can analyze its root tree and narrow it by
+OpenPhotoCull's five review chips, with counts in the rail and filter row, a
+CULL block in the inspector (blur intent, focus, exposure, sharpness,
+duplicate with Pick Best, scene) and a Cull Settings card.
+**How:** `negs-library::cull` adds the records, verdicts, thresholds and the
+`MediaCull.json` cache without new dependencies; `negs-app::cull` measures
+frames in-process at 1024 px with `negs-cull` and reads EXIF for grouping;
+`model/cull.rs` runs eight workers with a generation cancel, persists the
+cache and owns the mark actions; `library_shell.rs` draws the chips, rail,
+inspector and settings.
+**Why:** Slice 3 of the macOS parity ticket (#103). Keeps one shared core and
+no second mark store: culling still writes the sidecar's flag.
+**Status:** Uncommitted. `cargo check -p negs-gpui` clean; `negs-library` 49
+tests and `negs-app` cull 3 tests pass; full three-crate run has three
+failures in untouched files (help texts, inspector trackbars) that predate
+this slice. Clippy is not installed on the toolchain, so CI owns it. No
+window captured or driven: the owner verifies the UI.
+**PR:** none

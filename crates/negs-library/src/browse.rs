@@ -6,6 +6,7 @@
 //! remembered paths of files gone offline are handed in and out (`Known`), so
 //! the front end owns where they are kept.
 
+use crate::cull::{self, Analysis, Filter as CullFilter, Settings};
 use crate::delete::{Bin, DeletePlan, Question};
 use crate::folder::{self, PhotoFile};
 use crate::item::Item;
@@ -296,6 +297,12 @@ pub struct Browse {
     failure: Option<String>,
     /// The scan's count of photographs, before filters.
     scanned: usize,
+    /// OpenPhotoCull's stored measurements, by photograph path.
+    analysis: HashMap<String, Analysis>,
+    /// The cull chips narrowing the sheet; independent of the rail's set.
+    review: BTreeSet<CullFilter>,
+    /// The thresholds the verdicts and counts read (`CullSettings`).
+    settings: Settings,
 }
 
 impl Browse {
@@ -318,6 +325,7 @@ impl Browse {
         self.root = root;
         self.photos.clear();
         self.folders.clear();
+        self.analysis.clear();
         self.selection = Selection::default();
         self.folder = None;
         self.failure = None;
@@ -459,9 +467,11 @@ impl Browse {
         self.photos.iter().find(|p| p.file.path == current.photo)
     }
 
+    /// A rail set; choosing one clears the cull chips, as the Mac's rail does.
     pub fn set_set(&mut self, set: Set) {
-        if self.set != set {
+        if self.set != set || !self.review.is_empty() {
             self.set = set;
+            self.review.clear();
             self.prune_selection();
         }
     }
@@ -508,10 +518,23 @@ impl Browse {
                         return false;
                     }
                 }
+                if !self.review.is_empty() {
+                    let Some(analysis) = self.analysis.get(&key_of(&photo.file.path)) else { return false };
+                    if !self.review.iter().all(|filter| filter.matches(analysis, &self.settings)) {
+                        return false;
+                    }
+                }
                 true
             })
             .collect();
         list.sort_by(|a, b| self.compare(a, b));
+        // Duplicate members hang on their group's first shown frame.
+        let groups: Vec<Option<String>> =
+            list.iter().map(|photo| self.analysis.get(&key_of(&photo.file.path)).and_then(|analysis| analysis.duplicate_group_id.clone())).collect();
+        if groups.iter().any(Option::is_some) {
+            let order = cull::duplicate_order(&groups);
+            return order.into_iter().map(|index| list[index]).collect();
+        }
         list
     }
 
@@ -572,12 +595,104 @@ impl Browse {
         }
     }
 
-    /// Clears the sets, the folder scope and the search. Marks stay.
+    /// Clears the sets, the cull chips, the folder scope and the search.
+    /// Marks stay.
     pub fn clear_filters(&mut self) {
         self.set = Set::All;
+        self.review.clear();
         self.folder = None;
         self.search.clear();
         self.prune_selection();
+    }
+
+    // MARK: Culling
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) {
+        if self.settings != settings {
+            self.settings = settings;
+            self.prune_selection();
+        }
+    }
+
+    /// The cull chips narrowing the sheet, in the Mac's order.
+    pub fn review_filters(&self) -> Vec<CullFilter> {
+        CullFilter::ALL.into_iter().filter(|filter| self.review.contains(filter)).collect()
+    }
+
+    pub fn has_review_filters(&self) -> bool {
+        !self.review.is_empty()
+    }
+
+    /// Adds or removes one cull chip, as clicking it does; either way the
+    /// selection is pruned to what still shows.
+    pub fn toggle_review(&mut self, filter: CullFilter) {
+        if !self.review.remove(&filter) {
+            self.review.insert(filter);
+        }
+        self.prune_selection();
+    }
+
+    pub fn clear_review(&mut self) {
+        if !self.review.is_empty() {
+            self.review.clear();
+            self.prune_selection();
+        }
+    }
+
+    pub fn analysis(&self, photo: &Path) -> Option<&Analysis> {
+        self.analysis.get(&key_of(photo))
+    }
+
+    pub fn set_analysis(&mut self, photo: &Path, analysis: Analysis) {
+        self.analysis.insert(key_of(photo), analysis);
+    }
+
+    pub fn clear_analysis(&mut self, photo: &Path) {
+        self.analysis.remove(&key_of(photo));
+    }
+
+    /// Duplicate and scene labels after a regroup, without decoding again.
+    pub fn set_grouping(&mut self, photo: &Path, duplicate: Option<String>, scene: Option<String>) {
+        if let Some(analysis) = self.analysis.get_mut(&key_of(photo)) {
+            analysis.duplicate_group_id = duplicate;
+            analysis.scene_group_id = scene;
+        }
+    }
+
+    /// How many photographs the chip names (`count(_ CullFilter)`).
+    pub fn count_cull(&self, filter: CullFilter) -> usize {
+        self.photos
+            .iter()
+            .filter(|photo| self.analysis.get(&key_of(&photo.file.path)).is_some_and(|analysis| filter.matches(analysis, &self.settings)))
+            .count()
+    }
+
+    pub fn analyzed_count(&self) -> usize {
+        self.photos.iter().filter(|photo| self.analysis.contains_key(&key_of(&photo.file.path))).count()
+    }
+
+    /// Every photograph in the same duplicate group, this one included.
+    pub fn duplicate_members(&self, photo: &Path) -> Vec<&Browsed> {
+        let Some(group) = self.analysis(photo).and_then(|analysis| analysis.duplicate_group_id.clone()) else {
+            return self.photos.iter().filter(|p| p.file.path == photo).collect();
+        };
+        self.photos
+            .iter()
+            .filter(|p| self.analysis(&p.file.path).and_then(|a| a.duplicate_group_id.as_deref()) == Some(group.as_str()))
+            .collect()
+    }
+
+    /// The sharpest frame of a duplicate group; OpenPhotoCull's Pick Best uses
+    /// the Laplacian variance for the same reason.
+    pub fn best_duplicate(&self, photo: &Path) -> Option<&Browsed> {
+        self.duplicate_members(photo).into_iter().max_by(|a, b| {
+            let sharpness = |photo: &Browsed| self.analysis(&photo.file.path).and_then(|a| a.blur.as_ref()).map_or(0.0, |blur| blur.laplacian_variance);
+            sharpness(a).total_cmp(&sharpness(b))
+        })
     }
 
     /// The items a keyboard mark acts on: the selection in the grid's order,
@@ -888,11 +1003,11 @@ pub fn modified_text(time: SystemTime) -> String {
     let days = seconds.div_euclid(86_400);
     let of_day = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
-    format!("{day} {}, {year}, {:02}:{:02}", MONTHS[(month - 1) as usize], of_day / 3600, (of_day % 3600) / 60)
+    format!("{day} {} {year}, {:02}:{:02}", MONTHS[(month - 1) as usize], of_day / 3600, (of_day % 3600) / 60)
 }
 
 /// Howard Hinnant's days-from-civil, inverted: 1970-01-01 is day 0.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -1033,6 +1148,40 @@ mod tests {
         browse.set_sort(Sort::Rating);
         let ratings: Vec<u8> = browse.shown().iter().map(|p| p.rating).collect();
         assert_eq!(ratings, [5, 3, 1, 0]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn cull_chips_narrow_the_sheet_and_duplicates_hang_on_their_groups_first_frame() {
+        let (mut browse, root) = browsed("cull");
+        let one = root.join("one.jpg");
+        let four = root.join("shoot-b/four.jpg");
+        let two = root.join("shoot-a/two.jpg");
+        browse.set_analysis(&one, Analysis { blur: Some(crate::cull::Blur { laplacian_variance: 20.0, mean_tile_variance: 20.0, ..Default::default() }), ..Default::default() });
+        browse.set_analysis(&two, Analysis { duplicate_group_id: Some("dup-1".into()), ..Default::default() });
+        let mut grouped = Analysis { duplicate_group_id: Some("dup-1".into()), ..Default::default() };
+        grouped.blur = Some(crate::cull::Blur { laplacian_variance: 900.0, ..Default::default() });
+        browse.set_analysis(&four, grouped);
+
+        assert_eq!(browse.analyzed_count(), 3);
+        assert_eq!(browse.count_cull(CullFilter::Blurry), 1);
+        assert_eq!(browse.count_cull(CullFilter::Duplicates), 2);
+        browse.toggle_review(CullFilter::Blurry);
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.shown()[0].name(), "one.jpg");
+        browse.toggle_review(CullFilter::Blurry);
+        browse.toggle_review(CullFilter::Duplicates);
+        assert_eq!(browse.shown().len(), 2);
+        browse.clear_review();
+        assert_eq!(browse.shown().len(), 4);
+        browse.set_sort(Sort::Name);
+        let order: Vec<&str> = browse.shown().iter().map(|p| p.name()).collect();
+        assert_eq!(order, ["four.jpg", "two.jpg", "one.jpg", "three.cr3"], "the later duplicate joins its group's first frame");
+        assert_eq!(browse.duplicate_members(&two).len(), 2);
+        assert_eq!(browse.best_duplicate(&two).map(|photo| photo.name()), Some("four.jpg"), "the sharpest frame wins");
+
+        browse.set_set(Set::Picks);
+        assert!(!browse.has_review_filters(), "a rail set clears the cull chips");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

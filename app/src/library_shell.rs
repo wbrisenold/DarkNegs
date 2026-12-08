@@ -21,6 +21,7 @@ use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT, TILE_STEP, 
 use negs_app::model::{LibraryKey, Workspace};
 use negs_app::sheet_rules::ThumbSize;
 use negs_library::browse::{Chip, Set, Sort, modified_text};
+use negs_library::cull::{self, Analysis, Filter as CullFilter, Settings};
 use negs_library::{Flag, Item};
 
 use crate::NegsApp;
@@ -43,6 +44,8 @@ pub const INSPECTOR_WIDTH: f32 = 300.0;
 const TOOLBAR: f32 = 46.0;
 const CHIPS: f32 = 34.0;
 const BANNER: f32 = 26.0;
+/// Cull Settings, open under the toolbar.
+const CULL_SETTINGS: f32 = 176.0;
 /// The bar naming the selection, above the foot.
 const SELECTION: f32 = 34.0;
 /// One rail row, and the rail's head and foot.
@@ -88,6 +91,8 @@ pub struct LibraryState {
     pub details: bool,
     /// The Review filmstrip's first frame.
     pub review_from: usize,
+    /// Cull Settings, open over the page with the values being edited.
+    pub cull_settings: Option<Settings>,
 }
 
 impl LibraryState {
@@ -107,6 +112,7 @@ impl LibraryState {
             inspector: true,
             details: true,
             review_from: 0,
+            cull_settings: None,
         }
     }
 }
@@ -124,6 +130,8 @@ struct Card {
     problem_text: Option<String>,
     modified: Option<std::time::SystemTime>,
     size: Option<u64>,
+    /// OpenPhotoCull's stored results, when the frame has been analyzed.
+    analysis: Option<Analysis>,
 }
 
 impl Card {
@@ -148,6 +156,7 @@ fn cards(app: &NegsApp) -> Vec<Card> {
             problem_text: photo.problem.clone(),
             modified: photo.file.modified,
             size: photo.file.size,
+            analysis: app.model.browse.analysis(&photo.file.path).cloned(),
         })
         .collect()
 }
@@ -165,12 +174,14 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     let sheet_w = (width - SIDEBAR_WIDTH - 1.0 - rail - 1.0).max(240.0) as f64;
     let chips = app.model.browse.chips();
     let selected = app.model.browse.selection().selected().len();
-    let chips_h = if chips.is_empty() { 0.0 } else { CHIPS };
+    // The cull chips sit in the same row and need it even with no browse chip.
+    let chips_h = if chips.is_empty() && app.model.browse.root().is_none() { 0.0 } else { CHIPS };
     let selection_h = if selected > 0 { SELECTION } else { 0.0 };
     let folder_h = if app.library.new_folder.is_some() { SELECTION } else { 0.0 };
+    let settings_h = if app.library.cull_settings.is_some() { CULL_SETTINGS } else { 0.0 };
     let report_h = if app.library.report.is_some() { BANNER } else { 0.0 };
     let failure_h = if app.model.browse.failure().is_some() { BANNER } else { 0.0 };
-    let sheet_h = (height - TOOLBAR - folder_h - report_h - failure_h - chips_h - selection_h).max(80.0) as f64;
+    let sheet_h = (height - TOOLBAR - folder_h - report_h - failure_h - chips_h - selection_h - settings_h).max(80.0) as f64;
 
     // The sheet's cells, and the previews of the ones in view.
     let wants: Vec<Want> = cards.iter().map(|card| Want { item: card.item(), key: None, loose: None }).collect();
@@ -310,6 +321,72 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         }
     }
 
+    // OpenPhotoCull's rail section: each chip with its count, the credibility
+    // controls, and how much of the tree has been measured (`CULL`).
+    let mut cull_section = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(section_head(theme, "CULL"));
+    for filter in CullFilter::ALL {
+        let count = browse.count_cull(filter);
+        let active = browse.review_filters().contains(&filter);
+        let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+        let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+        cull_section = cull_section.child(
+            div()
+                .id(SharedString::from(format!("library-cull-row-{}", filter.key())))
+                .h(px(ROW))
+                .w_full()
+                .rounded(px(4.0))
+                .px(px(7.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .when(active, |el| el.bg(theme.subtle_active))
+                .child(
+                    one_line(
+                        div()
+                            .font(row_font)
+                            .text_size(px(row_size))
+                            .text_color(if active { theme.warn } else { theme.label })
+                            .child(filter.title()),
+                    ),
+                )
+                .child(div().font(count_font).text_size(px(count_size)).text_color(theme.dim).child(count.to_string()))
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.library.page = Page::Photos;
+                    this.model.cull_toggle(filter);
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    cull_section = cull_section
+        .child(
+            div()
+                .px(px(7.0))
+                .py(px(4.0))
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child(format!("{}/{} analyzed", browse.analyzed_count(), browse.photos().len())),
+        )
+        .child(word_button(theme, "library-analyze-all", "Analyze All Again", false, cx, |this, _window, cx| {
+            this.model.cull_analyze(true);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .child(word_button(theme, "library-reject-blurry", "Reject Blurry Frames", false, cx, |this, _window, cx| {
+            this.model.cull_reject_blurry();
+            this.after_model_update(cx);
+            cx.notify();
+        }));
+    if browse.has_review_filters() {
+        cull_section = cull_section.child(word_button(theme, "library-clear-cull", "Clear Cull Filters", false, cx, |this, _window, cx| {
+            this.model.cull_clear_filters();
+            this.after_model_update(cx);
+            cx.notify();
+        }));
+    }
+
     let tree = div()
         .id("library-tree")
         .relative()
@@ -323,7 +400,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 ScrollDelta::Lines(l) => (l.y as f64, true),
             };
             let step = if notch { dy * 40.0 } else { dy };
-            let content = this.model.browse.folders().len() as f64 * (ROW + 1.0) as f64 + 40.0;
+            let content = (this.model.browse.folders().len() + CullFilter::ALL.len() + 6) as f64 * (ROW + 1.0) as f64 + 40.0;
             let max = (content - this.library.sidebar_viewport).max(0.0);
             this.library.sidebar_scroll = (this.library.sidebar_scroll - step).clamp(0.0, max);
             cx.notify();
@@ -338,7 +415,8 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .flex()
                 .flex_col()
                 .child(rows)
-                .child(folders),
+                .child(folders)
+                .child(cull_section),
         );
 
     let footer = div()
@@ -540,8 +618,11 @@ fn centre(
     let (word_font, word_size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
     let browse = &app.model.browse;
 
+    let review = browse.review_filters();
     let title = if let Some(folder) = browse.folder_filter() {
         if folder.is_empty() { "Library root".to_string() } else { folder.rsplit('/').next().unwrap_or(folder).to_string() }
+    } else if review.len() == 1 {
+        review[0].title().to_string()
     } else if !browse.search().trim().is_empty() {
         "Search".to_string()
     } else {
@@ -619,6 +700,7 @@ fn centre(
                 ),
         )
         .child(div().flex_1())
+        .child(analyze_control(app, theme, cx))
         .child(sort_button(theme, sort_word, cx))
         .child(search)
         .child(
@@ -717,7 +799,7 @@ fn centre(
             .into_any_element()
     });
 
-    let chip_row = if chips.is_empty() {
+    let chip_row = if chips.is_empty() && browse.root().is_none() {
         None
     } else {
         let mut row = div()
@@ -775,12 +857,45 @@ fn centre(
                     })),
             );
         }
-        row = row.child(word_button(theme, "library-clear-chips", "Clear", false, cx, |this, _window, cx| {
-            this.model.browse_mut().clear_filters();
-            this.library.search.sync_external("");
-            this.after_model_update(cx);
-            cx.notify()
-        }));
+        if !chips.is_empty() {
+            row = row.child(div().w(px(1.0)).h(px(16.0)).flex_shrink_0().bg(theme.line));
+        }
+        // OpenPhotoCull's review chips, independent of the rail's set.
+        for filter in CullFilter::ALL {
+            let active = review.contains(&filter);
+            let count = browse.count_cull(filter);
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("library-cull-chip-{}", filter.key())))
+                    .px(px(8.0))
+                    .py(px(3.5))
+                    .rounded(px(11.0))
+                    .border_1()
+                    .border_color(if active { theme.warn } else { theme.line })
+                    .bg(if active { theme.subtle_active } else { theme.panel })
+                    .text_color(if active { theme.warn } else { theme.label })
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(filter.title())
+                    .child(div().text_color(theme.dim).child(count.to_string()))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.model.cull_toggle(filter);
+                        this.after_model_update(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        if !chips.is_empty() || !review.is_empty() {
+            row = row.child(word_button(theme, "library-clear-chips", "Clear", false, cx, |this, _window, cx| {
+                this.model.browse_mut().clear_filters();
+                this.model.cull_clear_filters();
+                this.library.search.sync_external("");
+                this.after_model_update(cx);
+                cx.notify()
+            }));
+        }
         Some(row)
     };
 
@@ -833,6 +948,7 @@ fn centre(
         .flex_col()
         .children(report)
         .child(toolbar)
+        .children((app.library.cull_settings.is_some()).then(|| cull_settings_bar(app, theme, cx)))
         .children(folder_bar)
         .children(failure)
         .children(chip_row)
@@ -858,6 +974,161 @@ fn banner(theme: &GpuiTheme, font: &gpui::Font, size: f32, text: String, failed:
         .text_size(px(size))
         .text_color(if failed { theme.warn } else { theme.label })
         .child(one_line(div().child(text)))
+        .into_any_element()
+}
+
+/// Analyze: the menu's primary action, or the run's progress and Cancel
+/// (`LibraryToolbar`'s `analyzeControl`).
+fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    if app.model.cull.running {
+        return div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .font(font)
+                    .text_size(px(size))
+                    .text_color(theme.accent)
+                    .child(format!("Analyzing {}/{}", app.model.cull.done, app.model.cull.total)),
+            )
+            .child(word_button(theme, "library-cull-cancel", "Cancel", false, cx, |this, _window, cx| {
+                this.model.cull_cancel();
+                this.after_model_update(cx);
+                cx.notify();
+            }))
+            .into_any_element();
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(word_button(theme, "library-analyze", "Analyze", false, cx, |this, _window, cx| {
+            this.model.cull_analyze(false);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .child(word_button(theme, "library-cull-settings", "Cull…", false, cx, |this, _window, cx| {
+            this.library.cull_settings = Some(this.model.browse.settings().clone());
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// Cull Settings over the sheet (`CullSettingsSheet`): four thresholds,
+/// stepped rather than slid, and Save regroups from stored results.
+fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let Some(settings) = app.library.cull_settings.clone() else { return div().into_any_element() };
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let rows = [
+        ("blur", "Blur threshold", format!("{:.0}", settings.blur_threshold), "Laplacian variance below this reads as blurry."),
+        ("exposure", "Exposure threshold", format!("{:.0}%", settings.exposure_threshold * 100.0), "Percentage of pixels in either luma tail."),
+        ("duplicate", "Duplicate distance", settings.duplicate_threshold.to_string(), "Hamming distance within the 5 s window."),
+        ("scene", "Scene window", format!("{} s", settings.scene_window_secs), "Seconds between scene breaks."),
+    ];
+    let mut grid = div().flex().flex_wrap().gap(px(10.0));
+    for (index, (key, label, value, help)) in rows.into_iter().enumerate() {
+        let step = match index {
+            0 => 5.0,
+            1 => 1.0,
+            _ => 1.0,
+        };
+        let value_text = value.clone();
+        let cell = div()
+            .w(px(210.0))
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .font(font.clone())
+                    .text_size(px(size))
+                    .text_color(theme.label)
+                    .child(label)
+                    .child(div().flex_1())
+                    .child(step_word(theme, key, index, "cull-step-down", "−", -step, cx))
+                    .child(div().text_color(theme.paper).child(value_text))
+                    .child(step_word(theme, key, index, "cull-step-up", "+", step, cx)),
+            )
+            .child(div().font(font.clone()).text_size(px(size - 1.0)).text_color(theme.dim).child(help));
+        grid = grid.child(cell);
+    }
+    div()
+        .id("library-cull-settings")
+        .h(px(CULL_SETTINGS))
+        .flex_shrink_0()
+        .px(px(14.0))
+        .py(px(8.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .bg(theme.panel)
+        .border_b_1()
+        .border_color(theme.line)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(section_head(theme, "CULL SETTINGS"))
+                .child(
+                    div()
+                        .flex_1()
+                        .font(font.clone())
+                        .text_size(px(size))
+                        .text_color(theme.dim)
+                        .child("OpenPhotoCull’s thresholds. Duplicate and scene changes regroup stored results without decoding."),
+                )
+                .child(word_button(theme, "cull-settings-cancel", "Cancel", false, cx, |this, _window, cx| {
+                    this.library.cull_settings = None;
+                    cx.notify();
+                }))
+                .child(word_button(theme, "cull-settings-save", "Save", false, cx, |this, _window, cx| {
+                    if let Some(settings) = this.library.cull_settings.clone() {
+                        this.model.cull_set_settings(settings);
+                    }
+                    this.library.cull_settings = None;
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        )
+        .child(grid)
+        .into_any_element()
+}
+
+fn step_word(
+    theme: &GpuiTheme,
+    key: &'static str,
+    row: usize,
+    id: &'static str,
+    word: &'static str,
+    delta: f64,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .id(SharedString::from(format!("{id}-{key}")))
+        .cursor_pointer()
+        .px(px(5.0))
+        .font(font)
+        .text_size(px(size))
+        .text_color(theme.dim)
+        .child(word)
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            if let Some(settings) = this.library.cull_settings.as_mut() {
+                match row {
+                    0 => settings.blur_threshold = (settings.blur_threshold + delta).clamp(10.0, 500.0),
+                    1 => settings.exposure_threshold = (settings.exposure_threshold + delta / 100.0).clamp(0.05, 0.9),
+                    2 => settings.duplicate_threshold = (settings.duplicate_threshold + delta as i64).clamp(0, 30),
+                    _ => settings.scene_window_secs = (settings.scene_window_secs + delta as i64).clamp(5, 300),
+                }
+            }
+            cx.notify();
+        }))
         .into_any_element()
 }
 
@@ -1017,6 +1288,7 @@ fn sheet(
     let scroll = app.library.scroll;
     let selection = app.model.browse.selection();
 
+    let cull_settings = app.model.browse.settings().clone();
     let mut tiles = div().absolute().left(px(0.0)).top(px(0.0)).w(px(sheet_w as f32)).h(px(sheet_h as f32));
     for index in layout.range(scroll, scroll + sheet_h) {
         let card = &cards[index];
@@ -1037,6 +1309,41 @@ fn sheet(
         let (name_font, name_size) = theme.serif_spec(10.5, if selected { 600.0 } else { 400.0 }, false);
         let (tech_font, tech_size) = theme.serif_spec(8.5, 400.0, false);
         let (tag_font, tag_size) = theme.serif_spec(7.5, 600.0, false);
+        // OpenPhotoCull's tile badges (`cullBadges`): duplicate group, blur and
+        // exposure, at the frame's top trailing corner.
+        let cull_badges: Option<AnyElement> = card.analysis.as_ref().map(|analysis| {
+            let glyph = |word: &'static str| {
+                div()
+                    .px(px(3.5))
+                    .rounded(px(6.0))
+                    .bg(theme.badge_bg)
+                    .font(tag_font.clone())
+                    .text_size(px(tag_size))
+                    .text_color(paper)
+                    .child(word)
+            };
+            let mut row = div().absolute().right(px(5.0)).top(px(4.0)).flex().items_center().gap(px(3.0));
+            if let Some(group) = &analysis.duplicate_group_id {
+                let color = cull::DUPLICATE_COLORS[cull::duplicate_color_index(group)];
+                row = row.child(
+                    div()
+                        .px(px(4.0))
+                        .rounded(px(7.0))
+                        .bg(gpui::rgb(color))
+                        .font(tag_font.clone())
+                        .text_size(px(tag_size))
+                        .text_color(paper)
+                        .child(cull::duplicate_label(group)),
+                );
+            }
+            if cull::is_blurry(analysis, &cull_settings) {
+                row = row.child(glyph("≈"));
+            }
+            if cull::has_exposure_issue(analysis, &cull_settings) {
+                row = row.child(glyph("◐"));
+            }
+            row.into_any_element()
+        });
 
         let picture: AnyElement = match thumb {
             Some(thumb) => painted(thumb, false),
@@ -1104,7 +1411,8 @@ fn sheet(
                                 .bg(badge)
                                 .when(problem, |el| el.text_color(warn))
                                 .child(marks),
-                        ),
+                        )
+                        .children(cull_badges),
                 )
                 .child(
                     div()
@@ -1331,6 +1639,7 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
                 problem_text: photo.problem.clone(),
                 modified: photo.file.modified,
                 size: photo.file.size,
+                analysis: app.model.browse.analysis(&photo.file.path).cloned(),
             };
             column
                 .child(
@@ -1356,7 +1665,7 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
                             (None, false) => div().into_any_element(),
                         }),
                 )
-                .child(details(theme, &card, false, cx))
+                .child(details(theme, &card, false, app.model.browse.settings(), cx))
         }
     };
 
@@ -1375,7 +1684,7 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
 
 /// Rating, flag, properties and the actions for one photograph. The Review
 /// rail and the inspector draw the same block (`LibraryDetails`).
-fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Settings, cx: &mut Context<NegsApp>) -> AnyElement {
     let (name_font, name_size) = theme.serif_spec(13.5, 600.0, false);
     let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
     let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
@@ -1500,12 +1809,21 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, cx: &mut Context<N
         .child(detail_row(theme, "Folder", if card.folder.is_empty() { "Library root".into() } else { card.folder.clone() }))
         .children(card.modified.map(|time| detail_row(theme, "Modified", modified_text(time))))
         .children(card.size.map(|bytes| detail_row(theme, "Size", byte_count(bytes))))
+        .children(card.analysis.as_ref().and_then(|analysis| match (analysis.pixel_width, analysis.pixel_height) {
+            (Some(width), Some(height)) => Some(detail_row(theme, "Pixels", format!("{width} × {height}"))),
+            _ => None,
+        }))
+        .children(card.analysis.as_ref().and_then(|analysis| analysis.camera.clone().filter(|camera| !camera.is_empty()).map(|camera| detail_row(theme, "Camera", camera))))
+        .children(card.analysis.as_ref().and_then(exposure_text).map(|exposure| detail_row(theme, "Exposure", exposure)))
+        .child(div().h(px(1.0)).w_full().bg(theme.line))
+        .child(cull_block(theme, card, settings, cx))
         .child(div().h(px(1.0)).w_full().bg(theme.line))
         .child(open_button(theme, card, cx))
         .child(
             div()
                 .flex()
                 .gap(px(8.0))
+                .child(analyze_button(theme, card, cx))
                 .child(reveal_button(theme, card, cx))
                 .child(trash_button(theme, card, cx)),
         )
@@ -1516,6 +1834,108 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, cx: &mut Context<N
                 .text_color(theme.dim)
                 .child("P pick · X reject · U unflag · 0–5 rate · ← → move · Return develop")
         }))
+        .into_any_element()
+}
+
+/// Shutter, aperture and ISO joined as the Mac's metadata row (`exposureText`).
+fn exposure_text(analysis: &Analysis) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(shutter) = &analysis.shutter_speed {
+        parts.push(format!("{shutter}s"));
+    }
+    if let Some(aperture) = analysis.aperture {
+        parts.push(format!("f/{aperture:.1}"));
+    }
+    if let Some(iso) = analysis.iso {
+        parts.push(format!("ISO {iso}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// OpenPhotoCull's verdicts for the selected frame (`LibraryDetails`'s
+/// `cullResults`): the blur intent, focus and exposure, the duplicate group
+/// with Pick Best, and the scene.
+fn cull_block(theme: &GpuiTheme, card: &Card, settings: &Settings, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+    let mut block = div()
+        .id("library-cull-details")
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_head(theme, "CULL"))
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(note_size))
+                        .text_color(theme.label)
+                        .child(card.analysis.as_ref().map(|analysis| cull::blur_intent(analysis).title()).unwrap_or("—")),
+                ),
+        );
+    let Some(analysis) = &card.analysis else {
+        return div().into_any_element();
+    };
+    block = block
+        .child(verdict_row(theme, "Focus", analysis.subject_focus.as_ref().map(|focus| focus.verdict.clone()).unwrap_or_else(|| "—".into()), analysis.subject_focus.as_ref().is_some_and(|focus| focus.verdict == "BackFocus") || cull::is_blurry(analysis, settings)))
+        .child(verdict_row(theme, "Exposure", cull::exposure_verdict(analysis, settings).to_string(), cull::has_exposure_issue(analysis, settings)));
+    if let Some(eyes) = &analysis.closed_eyes {
+        block = block.child(verdict_row(theme, "Eyes", if eyes.has_closed_eyes { "Closed" } else { "Open" }.into(), eyes.has_closed_eyes));
+    }
+    if let Some(blur) = &analysis.blur {
+        block = block.child(detail_row(theme, "Sharpness", format!("{:.0}", blur.laplacian_variance)));
+    }
+    if let Some(group) = &analysis.duplicate_group_id {
+        let item = card.item();
+        block = block.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .font(row_font.clone())
+                .text_size(px(row_size))
+                .text_color(theme.label)
+                .child(format!("Duplicate {}", cull::duplicate_label(group)))
+                .child(div().flex_1())
+                .child(word_button(theme, "library-pick-best", "Pick Best", false, cx, move |this, _window, cx| {
+                    this.model.cull_pick_best(&item);
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    if let Some(scene) = &analysis.scene_group_id {
+        block = block.child(detail_row(theme, "Scene", scene.replace("scene-", "")));
+    }
+    if let Some(faces) = analysis.faces.as_ref().filter(|faces| !faces.is_empty()) {
+        block = block.child(detail_row(theme, "Faces", faces.len().to_string()));
+    }
+    block.into_any_element()
+}
+
+fn verdict_row(theme: &GpuiTheme, label: &'static str, value: String, bad: bool) -> AnyElement {
+    let (label_font, label_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (value_font, value_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .child(div().w(px(5.0)).h(px(5.0)).rounded(px(2.5)).bg(if bad { theme.warn } else { theme.accent }))
+        .child(div().font(label_font).text_size(px(label_size)).text_color(theme.dim).child(label))
+        .child(div().flex_1())
+        .child(
+            div()
+                .font(value_font)
+                .text_size(px(value_size))
+                .text_color(if bad { theme.warn } else { theme.label })
+                .child(value),
+        )
         .into_any_element()
 }
 
@@ -1545,6 +1965,18 @@ fn detail_row(theme: &GpuiTheme, label: &'static str, value: String) -> AnyEleme
                 .child(one_line(div().child(value))),
         )
         .into_any_element()
+}
+
+fn analyze_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
+    let missing = card.missing;
+    word_button(theme, "library-analyze-photo", "Analyze", false, cx, move |this, _window, cx| {
+        if missing {
+            return;
+        }
+        this.model.cull_analyze_selection();
+        this.after_model_update(cx);
+        cx.notify();
+    })
 }
 
 fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
@@ -1834,7 +2266,7 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                 .px(px(14.0))
                 .pt(px(14.0))
                 .overflow_hidden()
-                .child(details(theme, card, true, cx)),
+                .child(details(theme, card, true, app.model.browse.settings(), cx)),
         )
     } else {
         None

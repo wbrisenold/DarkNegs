@@ -66,6 +66,29 @@ changes call `cull_regroup`, which uses only the stored timestamp and dHash.
   selected scope, analysis cache, visible-item filtering and grouping anchors.
 - `macos/Sources/NegsApp/LibraryWorkspaceView.swift`: the cull UI.
 
+## GPUI shell (Linux)
+
+The shared GPUI app ports the same surface through `negs-library` and
+`negs-app`; `spektrafilm-native` is not spawned there.
+
+- `crates/negs-library/src/cull.rs`: records, verdicts, thresholds, duplicate
+  palette and `MediaCull.json`. The crate has no dependencies, so the cache
+  uses the crate's own JSON and SHA-256 rather than serde.
+- `crates/negs-app/src/cull.rs`: the frame measure. RAW goes through the
+  embedded preview at 1024 px, other formats through the thumbnail decoder.
+  Grouping calls `negs_cull::grouping` on stored timestamp + dHash.
+- `crates/negs-app/src/model/cull.rs`: eight worker threads, a generation
+  counter for Cancel, analysis cache load/save and the mark actions the UI
+  calls. Settings persist in `LibraryPreferences.cull_settings`.
+- `app/src/library_shell.rs`: cull chips and counts in the filter row, CULL
+  rail section with `N/M analyzed` and the three actions, the inspector CULL
+  block and a Cull Settings card.
+
+Linux deviations beyond the list below: no Vision, so no face landmarks,
+closed-eye count or saliency and the Closed Eyes and Back Focus chips stay
+empty; Cull Settings steps its four thresholds instead of sliding them; the
+statistics page and People clusters are not ported.
+
 ## Deliberate deviations
 
 - SwiftUI/AppKit instead of React/Tauri; same labels, chips and shortcuts.
@@ -103,3 +126,7 @@ Do not run these checks locally.
 The user verifies the UI: choose a root, analyze, cull chips and counts,
 mosaic and grid, rating/flag keys, inspector, Cull Settings, Pick Best, Delete
 to Trash and Undo.
+
+On Linux the shared app's gates are `cargo check` and `cargo test` for
+`negs-library`, `negs-app` and `negs-gpui` on the workstation; CI still owns
+clippy and the packaged app.

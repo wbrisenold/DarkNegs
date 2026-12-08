@@ -163,11 +163,27 @@ pub struct LibraryPreferences {
     /// theirs. As `negs_library::browse::Known` writes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub known: Option<Value>,
+    /// OpenPhotoCull's four thresholds (`CullSettings`): the Mac's
+    /// `negs.cull.settings`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cull_settings: Option<Value>,
 }
 
 impl LibraryPreferences {
     pub fn sidecars(&self) -> bool {
         self.sidecars.unwrap_or(true)
+    }
+
+    /// Upstream's thresholds until one is saved.
+    pub fn cull_settings(&self) -> negs_library::cull::Settings {
+        self.cull_settings
+            .as_ref()
+            .map(|value| negs_library::cull::Settings::from_json(&to_json(value)))
+            .unwrap_or_default()
+    }
+
+    pub fn set_cull_settings(&mut self, settings: &negs_library::cull::Settings) {
+        self.cull_settings = Some(to_value(&settings.to_json()));
     }
 
     pub fn filter(&self) -> Filter {

@@ -36,6 +36,7 @@ use crate::inspector_view::output::PROPHOTO_FALLBACK;
 // The library: sidecars, ratings, flags and per-photograph edits.
 mod batch;
 mod browse;
+mod cull;
 mod library;
 pub mod lightroom;
 pub mod library_map;
@@ -677,6 +678,8 @@ pub struct Model {
     pub shelf: Shelf,
     /// The Library workspace's tree under one root (`MediaLibrary.swift`).
     pub browse: negs_library::browse::Browse,
+    /// OpenPhotoCull's analysis run, cache and progress (`MediaCull.swift`).
+    pub cull: cull::Cull,
     /// Every render request sent, in order (tests only).
     #[cfg(test)]
     pub render_log: Vec<RenderRequest>,
@@ -721,6 +724,7 @@ impl Model {
         // were hidden in the previous session. F6/F7 still toggle them in use.
         prefs.filmstrip_visible = true;
         let library_root = prefs.library.root.clone();
+        let cull_settings = prefs.library.cull_settings();
         let lightroom = lightroom::State::remembered(&prefs);
         Self {
             state: EditState::default(),
@@ -831,11 +835,13 @@ impl Model {
             shelf: Shelf::default(),
             browse: {
                 let mut browse = negs_library::browse::Browse::new();
+                browse.set_settings(cull_settings);
                 if let Some(root) = library_root {
                     browse.set_root(Some(root));
                 }
                 browse
             },
+            cull: cull::Cull::default(),
             #[cfg(test)]
             render_log: vec![],
             #[cfg(test)]
@@ -1060,6 +1066,7 @@ impl Model {
         }
         crate::picture::load_border_textures(&paths.data);
         self.engine = Some(engine);
+        self.cull.cache = negs_library::cull::Cache::load(&negs_library::cull::Cache::path(&paths.data));
         self.paths = Some(paths);
         // The Library's tree, as last read. The root is read once per launch.
         if self.shelf.enabled && self.browse.root().is_some() {

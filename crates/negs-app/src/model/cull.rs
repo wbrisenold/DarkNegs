@@ -1,0 +1,344 @@
+//! The Library's cull driver (`MediaCull.swift`): which frames still need
+//! measuring, the worker threads, results into the browse tree and the
+//! cache, regrouping from stored values, and the marks Pick Best writes.
+//!
+//! The measuring is `crate::cull`; the records, thresholds, verdicts and
+//! cache are `negs_library::cull`'s. This decides when they run.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use negs_library::Item;
+use negs_library::cull::{Analysis, Cache, Filter, Settings};
+use negs_library::Flag;
+
+use super::{Model, dirty};
+use crate::cull as analyzer;
+use crate::host;
+
+/// The app version written into a sidecar a Pick Best makes.
+const APP: &str = env!("CARGO_PKG_VERSION");
+
+/// How many frames are measured at once; the Mac's task group runs the same
+/// eight.
+const WORKERS: usize = 8;
+
+/// The analysis run: its progress, its cache and the way to stop it.
+#[derive(Default)]
+pub struct Cull {
+    /// `MediaCull.json`, as read at launch and written after every run.
+    pub cache: Cache,
+    pub running: bool,
+    pub done: usize,
+    pub total: usize,
+    /// Why the last run left frames unmeasured, or failed outright.
+    pub failure: Option<String>,
+    /// Set to stop the workers between frames.
+    cancel: Arc<AtomicBool>,
+    /// Counts runs, so a finished worker's late news is dropped.
+    generation: u64,
+    /// Frames this run couldn't measure: retried next time.
+    failed: usize,
+}
+
+impl Model {
+    // MARK: The stored results
+
+    /// Applies the cache to the tree just read: a photograph whose path,
+    /// size and modification date match an entry shows its old verdicts.
+    pub fn cull_apply_cache(&mut self) {
+        let photos: Vec<(PathBuf, Option<u64>, Option<std::time::SystemTime>)> =
+            self.browse.photos().iter().map(|photo| (photo.file.path.clone(), photo.file.size, photo.file.modified)).collect();
+        for (path, size, modified) in photos {
+            let key = Cache::key(&path, size, modified);
+            match self.cull.cache.entries.get(&key) {
+                Some(analysis) => self.browse.set_analysis(&path, analysis.clone()),
+                None => self.browse.clear_analysis(&path),
+            }
+        }
+    }
+
+    /// Writes every applied result back under its current key.
+    fn cull_save_cache(&mut self) {
+        for photo in self.browse.photos() {
+            if photo.missing {
+                continue;
+            }
+            let Some(analysis) = self.browse.analysis(&photo.file.path) else { continue };
+            let key = Cache::key(&photo.file.path, photo.file.size, photo.file.modified);
+            self.cull.cache.entries.insert(key, analysis.clone());
+        }
+        let Some(data) = self.paths.as_ref().map(|paths| paths.data.clone()) else { return };
+        if let Err(reason) = self.cull.cache.save(&Cache::path(&data)) {
+            self.error = Some(format!("Cull results couldn’t be saved: {reason}"));
+            self.mark(dirty::ERROR);
+        }
+    }
+
+    /// At quit: the last run's results are on disk before the window closes.
+    pub fn cull_save_now(&mut self) {
+        if !self.cull.cache.entries.is_empty() {
+            self.cull_save_cache();
+        }
+    }
+
+    // MARK: Running
+
+    /// Analyze New: measures every photograph under the root without a
+    /// stored result, then regroups. With nothing to measure it only
+    /// regroups, since a threshold may have changed.
+    pub fn cull_analyze(&mut self, force: bool) {
+        self.cull_analyze_only(None, force);
+    }
+
+    /// The inspector's Analyze: the chosen photographs only.
+    pub fn cull_analyze_selection(&mut self) {
+        let paths: Vec<PathBuf> = self.browse.targets().iter().map(|item| item.photo.clone()).collect();
+        if paths.is_empty() {
+            return;
+        }
+        self.cull_analyze_only(Some(paths), false);
+    }
+
+    fn cull_analyze_only(&mut self, only: Option<Vec<PathBuf>>, force: bool) {
+        if self.cull.running {
+            return;
+        }
+        if self.browse.root().is_none() {
+            self.error = Some("Choose a Library folder first.".into());
+            self.mark(dirty::ERROR);
+            return;
+        }
+        let jobs: Vec<(PathBuf, String)> = self
+            .browse
+            .photos()
+            .iter()
+            .filter(|photo| !photo.missing && only.as_ref().is_none_or(|paths| paths.contains(&photo.file.path)))
+            .filter(|photo| force || self.browse.analysis(&photo.file.path).is_none())
+            .map(|photo| (photo.file.path.clone(), Cache::key(&photo.file.path, photo.file.size, photo.file.modified)))
+            .collect();
+        if jobs.is_empty() {
+            self.cull_regroup();
+            return;
+        }
+        self.cull.generation += 1;
+        self.cull.running = true;
+        self.cull.done = 0;
+        self.cull.failed = 0;
+        self.cull.total = jobs.len();
+        self.cull.failure = None;
+        self.cull.cancel = Arc::new(AtomicBool::new(false));
+        let generation = self.cull.generation;
+        let cancel = self.cull.cancel.clone();
+        let jobs = Arc::new(jobs);
+        let cursor = Arc::new(AtomicUsize::new(0));
+        let left = Arc::new(AtomicUsize::new(WORKERS));
+        let mut spawned_any = false;
+        for worker in 0..WORKERS {
+            let jobs = jobs.clone();
+            let cursor = cursor.clone();
+            let cancel = cancel.clone();
+            let worker_left = left.clone();
+            let spawned = std::thread::Builder::new().name(format!("cull-{worker}")).spawn(move || {
+                // WIC on Windows, nothing elsewhere.
+                crate::thumbnail::com_thread();
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let index = cursor.fetch_add(1, Ordering::SeqCst);
+                    let Some((path, key)) = jobs.get(index).cloned() else { break };
+                    let result = analyzer::analyze_frame(&path);
+                    host::post(move |model: &mut Model| model.cull_frame(generation, key, path, result));
+                }
+                if worker_left.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    host::post(move |model: &mut Model| model.cull_finished(generation));
+                }
+            });
+            if spawned.is_err() {
+                left.fetch_sub(1, Ordering::SeqCst);
+            } else {
+                spawned_any = true;
+            }
+        }
+        if !spawned_any {
+            self.cull.running = false;
+            self.cull.failure = Some("The cull workers couldn’t start.".into());
+            self.mark(dirty::ERROR);
+        }
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    /// One frame's result from a worker, on the UI thread.
+    fn cull_frame(&mut self, generation: u64, key: String, path: PathBuf, result: Result<Analysis, String>) {
+        if generation != self.cull.generation {
+            return;
+        }
+        self.cull.done += 1;
+        match result {
+            Ok(analysis) => {
+                self.cull.cache.entries.insert(key, analysis.clone());
+                self.browse.set_analysis(&path, analysis);
+            }
+            Err(reason) => {
+                self.cull.failed += 1;
+                if self.cull.failure.is_none() {
+                    self.cull.failure = Some(reason);
+                }
+            }
+        }
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    fn cull_finished(&mut self, generation: u64) {
+        if generation != self.cull.generation || !self.cull.running {
+            return;
+        }
+        self.cull.running = false;
+        let failed = self.cull.failed;
+        if failed > 0 {
+            let reason = self.cull.failure.take().unwrap_or_default();
+            let photographs = if failed == 1 { "photograph".to_string() } else { format!("{failed} photographs") };
+            self.cull.failure =
+                Some(if reason.is_empty() { format!("{photographs} couldn’t be analyzed; they’ll be retried next time.") } else { format!("{photographs} couldn’t be analyzed: {reason}") });
+            self.mark(dirty::ERROR);
+        }
+        self.cull_regroup();
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    /// Stops the run; the frames already measured stay.
+    pub fn cull_cancel(&mut self) {
+        if !self.cull.running {
+            return;
+        }
+        self.cull.cancel.store(true, Ordering::SeqCst);
+        self.cull.generation += 1;
+        self.cull.running = false;
+        self.cull.done = 0;
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    // MARK: Grouping
+
+    /// Duplicate and scene labels from the stored timestamp and dHash only:
+    /// changing a threshold never decodes a frame again.
+    pub fn cull_regroup(&mut self) {
+        let entries: Vec<(PathBuf, i64, Option<String>)> = self
+            .browse
+            .photos()
+            .iter()
+            .filter_map(|photo| {
+                if photo.missing {
+                    return None;
+                }
+                let analysis = self.browse.analysis(&photo.file.path)?;
+                let timestamp = analysis.capture_timestamp.unwrap_or_else(|| photo.file.modified.map(negs_library::cull::seconds_of).unwrap_or(0));
+                Some((photo.file.path.clone(), timestamp, analysis.phash.clone()))
+            })
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        let settings = self.browse.settings().clone();
+        let (duplicates, scenes) = analyzer::regroup(&entries, &settings);
+        for (path, duplicate) in &duplicates {
+            let scene = scenes.get(path).cloned().flatten();
+            self.browse.set_grouping(path, duplicate.clone(), scene);
+        }
+        self.cull_save_cache();
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    // MARK: Thresholds and chips
+
+    pub fn cull_set_settings(&mut self, settings: Settings) {
+        self.prefs.library.set_cull_settings(&settings);
+        self.prefs.save();
+        self.browse.set_settings(settings);
+        self.cull_regroup();
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    /// A review chip: clicks on, clicks off. Independent of the rail's set.
+    pub fn cull_toggle(&mut self, filter: Filter) {
+        self.browse.toggle_review(filter);
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    pub fn cull_clear_filters(&mut self) {
+        self.browse.clear_review();
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
+    }
+
+    // MARK: Marks
+
+    /// Pick Best: the sharpest duplicate is picked, the rest rejected.
+    /// Returns whether anything changed.
+    pub fn cull_pick_best(&mut self, photo: &Item) -> bool {
+        let members: Vec<Item> = self.browse.duplicate_members(&photo.photo).iter().map(|browsed| browsed.item()).collect();
+        if members.len() < 2 {
+            return false;
+        }
+        let Some(best) = self.browse.best_duplicate(&photo.photo).map(|browsed| browsed.item()) else { return false };
+        let rejects: Vec<Item> = members.into_iter().filter(|member| *member != best).collect();
+        let (picked, first_failure) = self.browse.set_flag(std::slice::from_ref(&best), Some(Flag::Pick), APP);
+        let (rejected, second_failure) = self.browse.set_flag(&rejects, Some(Flag::Reject), APP);
+        if let Some(reason) = first_failure.or(second_failure) {
+            self.error = Some(reason);
+            self.mark(dirty::ERROR);
+        }
+        let changed = picked + rejected;
+        if changed > 0 {
+            self.library_remember_known();
+            self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
+        }
+        changed > 0
+    }
+
+    /// Reject Blurry Frames: every frame the rules read as blurry is marked
+    /// rejected, as the port's Auto-Suggest does. One undo-free mark pass,
+    /// like the Mac's.
+    pub fn cull_reject_blurry(&mut self) {
+        let settings = self.browse.settings().clone();
+        let items: Vec<Item> = self
+            .browse
+            .photos()
+            .iter()
+            .filter(|photo| !photo.missing)
+            .filter(|photo| self.browse.analysis(&photo.file.path).is_some_and(|analysis| negs_library::cull::is_blurry(analysis, &settings)))
+            .map(|photo| photo.item())
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let (changed, failure) = self.browse.set_flag(&items, Some(Flag::Reject), APP);
+        if let Some(reason) = failure {
+            self.error = Some(reason);
+            self.mark(dirty::ERROR);
+        }
+        if changed > 0 {
+            self.library_remember_known();
+            self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
+        }
+    }
+
+    /// The Library's counts for the side rail's foot.
+    pub fn cull_analyzed_count(&self) -> usize {
+        self.browse.analyzed_count()
+    }
+
+    /// Per-group story: who is in each duplicate group, for the sheet's
+    /// badges. Group label to member paths.
+    pub fn cull_duplicate_groups(&self) -> BTreeMap<String, Vec<PathBuf>> {
+        let mut groups: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        for photo in self.browse.photos() {
+            if let Some(group) = self.browse.analysis(&photo.file.path).and_then(|analysis| analysis.duplicate_group_id.clone()) {
+                groups.entry(group).or_default().push(photo.file.path.clone());
+            }
+        }
+        groups
+    }
+}

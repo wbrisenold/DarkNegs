@@ -946,6 +946,7 @@ impl NegsApp {
         if let Err(error) = self.model.library_save_now() {
             eprintln!("{error}");
         }
+        self.model.cull_save_now();
         if let Some(session) = self.model.session() {
             let _ = SessionStore::default().save(&session);
         }

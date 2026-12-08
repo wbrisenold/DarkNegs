@@ -20,6 +20,27 @@ See [gpui-app-plan.md](gpui-app-plan.md) and [gpui-app-coordinator.md](gpui-app-
 
 ---
 
+## 2026-12-08 — Culling after OpenPhotoCull (slice 3, branch `library-workspace-shell`)
+
+### What landed
+- `crates/negs-library/src/cull.rs` holds the OpenPhotoCull records, verdicts, thresholds, duplicate palette and cache with **no dependencies** (hand-written `Json` read/write, own SHA-256 already in the crate). `Browse` keeps the per-path analysis map, the review filters and the settings, filters `shown()` by the chips, and re-anchors duplicate groups like `groupDuplicates`.
+- `crates/negs-app/src/cull.rs` measures a frame in-process with `negs-cull`: decode at 1024 px (RAW through its embedded preview), Laplacian variance, exposure tails, dHash, EXIF date for grouping. `Facts::read` keeps the camera/lens/ISO/aperture/shutter/focal the inspector shows; `shutter_text` matches the Mac's words. Grouping is pure `negs_cull::grouping` on stored timestamp + dHash, so settings changes regroup without decoding.
+- `crates/negs-app/src/model/cull.rs` drives eight worker threads with a generation counter for Cancel, applies and saves `MediaCull.json` keyed by path, size and modification seconds, and owns Analyze, Analyze All Again, Reject Blurry Frames, Pick Best, chip toggles and settings. Settings persist in `LibraryPreferences.cull_settings`; quit writes the cache.
+- `app/src/library_shell.rs`: Analyze / progress / Cancel and Cull… in the toolbar, the cull chips in the filter row with counts and a warn tint, a CULL rail section with counts, `N/M analyzed`, Analyze All Again, Reject Blurry Frames and Clear Cull Filters, the inspector (and Review rail) CULL block with the blur intent, Focus, Exposure, Eyes, Sharpness, Duplicate with Pick Best and Scene, and a Cull Settings card with steppers instead of the Mac's sliders. A single cull chip titles the page as it does on macOS.
+
+### Deviations, deliberate
+- No Vision on Linux: no face landmarks, no closed-eye count, no saliency. Closed Eyes and Back Focus stay empty; the rest of the pipeline is the same maths.
+- Steppers, not sliders, in Cull Settings: the Ink slider needs a drag context the card does not have.
+- The Mac's statistics page, People clusters and average-linkage face clustering are not ported here; they wait with slice 2's deferred items.
+
+### Verification
+- `cargo check --manifest-path app/Cargo.toml -p negs-gpui`: clean.
+- `cargo test --manifest-path app/Cargo.toml -p negs-library --lib`: 49 passed.
+- `cargo test --manifest-path app/Cargo.toml -p negs-app cull`: 3 passed (sharp, flat and shutter words).
+- `cargo test -p negs-library -p negs-app -p negs-gpui --lib`: 279 passed, 3 failed in untouched files (`help::tests::the_texts_are_the_macs`, `inspector_view::tests::trackbars_drag_in_one_step`, `inspector_view::tests::prep_follows_the_file_and_the_brightness_match`); all three assert against drift that predates this slice.
+- `modified_text` now writes `1 Jan 1970, 00:00` as `LibraryDetails` does; the stray comma had a red test at HEAD.
+- Clippy unavailable on this toolchain (`cargo-clippy` not installed), so CI owns that gate. The window was not captured or driven: chips, counts, settings and Pick Best are the owner's to try.
+
 ## 2026-12-08 — Library page geometry after `LibraryBrowser` (branch `library-workspace-shell`)
 
 ### What landed
