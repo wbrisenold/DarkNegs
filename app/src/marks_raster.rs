@@ -280,16 +280,12 @@ struct Layer {
 }
 
 /// The x-runs a mask may be nonzero in, row by row: sorted, disjoint, `[x0, x1)`.
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct Runs {
     rows: Vec<Vec<(u32, u32)>>,
 }
 
 impl Runs {
-    fn new(rows: usize) -> Self {
-        Self { rows: vec![Vec::new(); rows] }
-    }
-
     /// Empty, with room for `rows` rows, keeping what each row's list holds.
     fn reset(&mut self, rows: usize) {
         if self.rows.len() != rows {
@@ -316,34 +312,14 @@ impl Runs {
         }
         runs.push((x0, x1));
     }
-
-    /// Both masks', row by row: what either may reach.
-    fn union(&self, other: &Runs) -> Runs {
-        let mut out = Runs::new(self.rows.len());
-        for (row, runs) in self.rows.iter().enumerate() {
-            let mut all: Vec<(u32, u32)> = runs.iter().chain(other.rows[row].iter()).copied().collect();
-            all.sort_unstable();
-            for (x0, x1) in all {
-                out.push(row, x0, x1);
-            }
-        }
-        out
-    }
-
 }
 
-/// Sorted spans, touching ones merged, pushed into `runs`' `y`.
-fn push_merged(runs: &mut Runs, y: usize, spans: &[(u32, u32)]) {
-    let mut i = 0;
-    while i < spans.len() {
-        let (x0, mut x1) = spans[i];
-        i += 1;
-        while i < spans.len() && spans[i].0 <= x1 {
-            x1 = x1.max(spans[i].1);
-            i += 1;
-        }
-        if x0 < x1 {
-            runs.push(y, x0, x1);
+/// Sorted `spans`, those that touch merged, into `out`.
+fn merge_into(out: &mut Vec<(u32, u32)>, spans: &[(u32, u32)]) {
+    for &(x0, x1) in spans {
+        match out.last_mut() {
+            Some(last) if x0 <= last.1 => last.1 = last.1.max(x1),
+            _ => out.push((x0, x1)),
         }
     }
 }
@@ -381,7 +357,8 @@ impl Field {
         self.data.clear();
     }
 
-    /// Adds `[a, b)` to row `y`, zeroed, and returns its first index.
+    /// Adds `[a, b)` to row `y`, zeroed, and returns its first index. `a < b`,
+    /// and no run already in `y` may touch it, or `offs` and `runs` part ways.
     fn push_run(&mut self, y: usize, a: u32, b: u32) -> usize {
         let base = self.data.len();
         self.runs.push(y, a, b);
@@ -400,10 +377,6 @@ impl Field {
             }
         }
         0.0
-    }
-
-    fn empty(&self) -> bool {
-        self.runs.rows.iter().all(|r| r.is_empty())
     }
 
     fn bytes(&self) -> usize {
@@ -434,9 +407,9 @@ const SCRATCH_HELD: usize = 96 << 20;
 static SCRATCH: Mutex<Vec<Scratch>> = Mutex::new(Vec::new());
 
 /// Rasterises `layers` over the DIP rect at `origin` of `extent` at `scale`.
-/// The halos of every layer that has one are one blur, under all fills. Every
-/// pass works the runs a layer may ink, not the whole frame: a cross or a box
-/// inks a few percent of its box, so the rest stays untouched.
+/// A mark's halos are one blur, under all its fills. Every pass works the runs
+/// a layer may ink, not the whole frame: a cross or a box inks a few percent of
+/// its box, so the rest stays untouched.
 fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) -> Option<Sprite> {
     let mut scratch = SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
     let sprite = render_in(layers, origin, extent, scale, &mut scratch);
@@ -484,88 +457,54 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
         }
         return any.then(|| image(bgra));
     }
-    // A row at a time: the ink every layer reaches, and the coverage the halo
-    // blurs. Both are runs, so each later pass knows where to look.
-    let mut ink = Runs::new(h);
+    // A row at a time: every layer's ink, summed once for the halo's blur. The
+    // sum's runs are then the pixels a stroke covers and the blur's are those
+    // grown by the halo's reach, so each later pass knows where to look.
+    debug_assert!(layers.iter().all(|l| l.halo), "a haloed mark's layers all halo");
+    let sum = &mut scratch.sum;
+    sum.open(w, h);
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(8);
-    let mut haloed: Vec<(u32, u32)> = Vec::with_capacity(8);
-    {
-        let sum = &mut scratch.sum;
-        sum.open(w, h);
-        for y in 0..h {
-            spans.clear();
-            haloed.clear();
-            for (i, layer) in layers.iter().enumerate() {
-                let row = &scratch.cov[i].runs.rows[y];
-                if row.is_empty() {
-                    continue;
-                }
-                spans.extend_from_slice(row);
-                if !layer.halo {
-                    continue;
-                }
-                haloed.extend_from_slice(row);
-            }
-            if spans.is_empty() {
-                continue;
-            }
-            spans.sort_unstable();
-            push_merged(&mut ink, y, &spans);
-            haloed.sort_unstable();
-            let mut at = 0;
-            while at < haloed.len() {
-                let (a, mut b) = haloed[at];
-                at += 1;
-                while at < haloed.len() && haloed[at].0 <= b {
-                    b = b.max(haloed[at].1);
-                    at += 1;
-                }
-                if a >= b {
-                    continue;
-                }
-                let base = sum.push_run(y, a, b);
-                for (i, layer) in layers.iter().enumerate() {
-                    if !layer.halo {
+    let mut bands: Vec<(u32, u32)> = Vec::with_capacity(8);
+    for y in 0..h {
+        spans.clear();
+        for cell in &scratch.cov[..layers.len()] {
+            spans.extend_from_slice(&cell.runs.rows[y]);
+        }
+        if spans.is_empty() {
+            continue;
+        }
+        spans.sort_unstable();
+        bands.clear();
+        merge_into(&mut bands, &spans);
+        for &(a, b) in &bands {
+            let base = sum.push_run(y, a, b);
+            let band = &mut sum.data[base..base + (b - a) as usize];
+            for cell in &scratch.cov[..layers.len()] {
+                for (k, &(x0, x1)) in cell.runs.rows[y].iter().enumerate() {
+                    let (lo, hi) = (x0.max(a) as usize, x1.min(b) as usize);
+                    if lo >= hi {
                         continue;
                     }
-                    let cell = &scratch.cov[i];
-                    for (k, &(x0, x1)) in cell.runs.rows[y].iter().enumerate() {
-                        let lo = (x0.max(a)) as usize;
-                        let hi = (x1.min(b)) as usize;
-                        if lo >= hi {
-                            continue;
-                        }
-                        let from = cell.offs[y][k] as usize;
-                        for x in lo..hi {
-                            let s = &mut sum.data[base + x - a as usize];
-                            *s = (*s + cell.data[from + x - x0 as usize]).min(1.0);
-                        }
+                    let from = cell.offs[y][k] as usize;
+                    for x in lo..hi {
+                        let s = &mut band[x - a as usize];
+                        *s = (*s + cell.data[from + x - x0 as usize]).min(1.0);
                     }
                 }
             }
         }
     }
-    let strength = layers.iter().filter(|l| l.halo).map(|l| l.color[3]).fold(0.0f32, f32::max).max(0.4);
-    let haloed_any = !scratch.sum.empty();
-    if haloed_any {
-        let (a, b) = scratch.blur.split_at_mut(1);
-        blur(&scratch.sum, (1.6 * scale).max(1.0), &mut a[0], &mut b[0]);
-    }
-    // Every pixel a stroke or its halo reaches, and separately the pixels a
-    // stroke's coverage can touch: most of a halo is over nothing but paper,
-    // where the blend is the halo's black at its own strength.
-    let wet = match haloed_any {
-        true => ink.union(&scratch.blur[1].runs),
-        false => ink.clone(),
-    };
-    let halo: Option<&Field> = haloed_any.then(|| &scratch.blur[1]);
+    let strength = layers.iter().map(|l| l.color[3]).fold(0.0f32, f32::max).max(0.4);
+    let [mid, out] = &mut scratch.blur;
+    blur(&scratch.sum, (1.6 * scale).max(1.0), mid, out);
+    let halo = &scratch.blur[1];
     let alpha = 0.62 * strength;
     let mut bgra = vec![0u8; w * h * 4];
     let mut any = false;
     let mut rows: Vec<Vec<f32>> = vec![Vec::new(); layers.len()];
     let mut hrow: Vec<f32> = Vec::new();
     for y in 0..h {
-        let (wruns, iruns) = (&wet.rows[y], &ink.rows[y]);
+        let (iruns, wruns) = (&scratch.sum.runs.rows[y], &halo.runs.rows[y]);
         if wruns.is_empty() {
             continue;
         }
@@ -577,20 +516,16 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
             row.fill(0.0);
             for (k, &(x0, x1)) in cell.runs.rows[y].iter().enumerate() {
                 let at = cell.offs[y][k] as usize;
-                let (s, e) = (x0 as usize, x1 as usize);
-                row[s..e].copy_from_slice(&cell.data[at..at + (e - s)]);
+                row[x0 as usize..x1 as usize].copy_from_slice(&cell.data[at..at + (x1 - x0) as usize]);
             }
         }
-        if let Some(f) = halo {
-            if hrow.len() != w {
-                hrow.resize(w, 0.0);
-            }
-            hrow.fill(0.0);
-            for (k, &(x0, x1)) in f.runs.rows[y].iter().enumerate() {
-                let at = f.offs[y][k] as usize;
-                let (s, e) = (x0 as usize, x1 as usize);
-                hrow[s..e].copy_from_slice(&f.data[at..at + (e - s)]);
-            }
+        if hrow.len() != w {
+            hrow.resize(w, 0.0);
+        }
+        hrow.fill(0.0);
+        for (k, &(x0, x1)) in wruns.iter().enumerate() {
+            let at = halo.offs[y][k] as usize;
+            hrow[x0 as usize..x1 as usize].copy_from_slice(&halo.data[at..at + (x1 - x0) as usize]);
         }
         let mut k = 0;
         for &(a, b) in wruns {
@@ -600,22 +535,18 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                 while k < iruns.len() && (iruns[k].1 as usize) <= x {
                     k += 1;
                 }
+                // Up to the next stroke's edge, or the halo's, whichever is first.
                 let (next, inked) = match iruns.get(k) {
                     Some(&(x0, x1)) if (x0 as usize) <= x => ((x1 as usize).min(end), true),
                     Some(&(x0, _)) => ((x0 as usize).min(end), false),
                     None => (end, false),
                 };
-                let next = next.max(x + 1).min(end);
                 if inked {
                     for i in x..next {
                         let mut c = [0f32; 4];
-                        let mut touched = false;
-                        if let Some(_) = halo {
-                            let a = hrow[i] * alpha;
-                            if a > 0.0 {
-                                c[3] = a;
-                                touched = true;
-                            }
+                        let h = hrow[i] * alpha;
+                        if h > 0.0 {
+                            c[3] = h;
                         }
                         for (i2, layer) in layers.iter().enumerate() {
                             let v = rows[i2][i];
@@ -628,10 +559,6 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                             c[1] = layer.color[1] * a + c[1] * keep;
                             c[2] = layer.color[2] * a + c[2] * keep;
                             c[3] = a + c[3] * keep;
-                            touched = true;
-                        }
-                        if !touched {
-                            continue;
                         }
                         let a = c[3].clamp(0.0, 1.0);
                         if a <= 1.0 / 512.0 {
@@ -645,7 +572,7 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                         p[2] = (c[0] * inv).clamp(0.0, 255.0).round() as u8;
                         p[3] = (a * 255.0).round() as u8;
                     }
-                } else if halo.is_some() {
+                } else {
                     // The halo alone: black, at its strength.
                     for i in x..next {
                         let a = (hrow[i] * alpha).clamp(0.0, 1.0);
@@ -706,17 +633,17 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, field: &mut Field) {
     }
     let mut active: Vec<u32> = Vec::with_capacity(16);
     let mut crossings: Vec<(f32, i32)> = Vec::with_capacity(16);
-    // The row being filled: its merged runs, and the spans to add into them.
-    let mut runs: Vec<(u32, u32)> = Vec::with_capacity(4);
+    // The row being filled: the spans covering it, and (in `fill`, once the row
+    // is done) the pixel runs they add up to.
     let mut spans: Vec<(f32, f32)> = Vec::with_capacity(16);
+    let mut runs: Vec<(u32, u32)> = Vec::with_capacity(4);
     let mut row = usize::MAX;
     for sub in first..last {
         let y = sub / SUB;
         if y != row {
             if row != usize::MAX {
-                fill(field, row, &runs, &spans, weight);
+                fill(field, row, &mut runs, &spans, weight);
             }
-            runs.clear();
             spans.clear();
             row = y;
         }
@@ -739,111 +666,100 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, field: &mut Field) {
             winding += pair[0].1;
             if winding != 0 {
                 spans.push((pair[0].0, pair[1].0));
-                let (a, b) = (pair[0].0.max(0.0), pair[1].0.min(w as f32));
-                if b > a {
-                    insert_run(&mut runs, a as u32, (b.ceil() as u32).min(w as u32));
-                }
             }
         }
     }
     if row != usize::MAX {
-        fill(field, row, &runs, &spans, weight);
+        fill(field, row, &mut runs, &spans, weight);
     }
 }
 
-/// Adds `[x0, x1)` to sorted `runs`, merged into every run it touches.
-fn insert_run(runs: &mut Vec<(u32, u32)>, x0: u32, x1: u32) {
-    if x0 >= x1 {
-        return;
+/// Writes row `y`'s `spans` into `field`, over the pixel runs they cover. The
+/// spans keep the order coverage made them, so the sums land as they always
+/// have; the runs are their pixel extent, sorted and merged.
+fn fill(field: &mut Field, y: usize, runs: &mut Vec<(u32, u32)>, spans: &[(f32, f32)], weight: f32) {
+    runs.clear();
+    let w = field.w as f32;
+    for &(a, b) in spans {
+        let (a, b) = (a.max(0.0), b.min(w));
+        if b > a {
+            runs.push((a as u32, b.ceil() as u32));
+        }
     }
-    let mut at = runs.partition_point(|r| r.0 < x0);
-    if at > 0 && runs[at - 1].1 >= x0 {
-        at -= 1;
-    }
-    let (mut lo, mut hi) = (x0, x1);
-    while at < runs.len() && runs[at].0 <= hi {
-        lo = lo.min(runs[at].0);
-        hi = hi.max(runs[at].1);
-        runs.remove(at);
-    }
-    runs.insert(at, (lo, hi));
-}
-
-/// Writes row `y`'s spans into `field` over the runs that hold them, in the
-/// order coverage made them.
-fn fill(field: &mut Field, y: usize, runs: &[(u32, u32)], spans: &[(f32, f32)], weight: f32) {
     if runs.is_empty() {
         return;
     }
-    let first = field.data.len();
-    for &(a, b) in runs {
+    runs.sort_unstable();
+    let mut n = 0;
+    for i in 1..runs.len() {
+        if runs[i].0 <= runs[n].1 {
+            runs[n].1 = runs[n].1.max(runs[i].1);
+        } else {
+            n += 1;
+            runs[n] = runs[i];
+        }
+    }
+    runs.truncate(n + 1);
+    for &(a, b) in runs.iter() {
         field.push_run(y, a, b);
     }
-    let w = field.w;
-    let data = &mut field.data[first..];
     for &(a, b) in spans {
         let x = a.max(0.0) as u32;
         let Some(k) = runs.iter().position(|&(lo, hi)| x >= lo && x < hi) else { continue };
-        let base: usize = runs[..k].iter().map(|&(lo, hi)| (hi - lo) as usize).sum();
-        let len = (runs[k].1 - runs[k].0) as usize;
-        add_span(&mut data[base..base + len], runs[k].0 as usize, a, b, w, weight);
+        let (lo, hi) = runs[k];
+        let at = field.offs[y][k] as usize;
+        add_span(&mut field.data[at..at + (hi - lo) as usize], lo as usize, a, b, weight);
     }
 }
 
-/// Adds one coverage span of `[a, b)` to `row`, whose first pixel is `x0`:
-/// fractions at its ends, whole pixels between.
-fn add_span(row: &mut [f32], x0: usize, a: f32, b: f32, w: usize, weight: f32) {
-    let (a, b) = (a.clamp(0.0, w as f32), b.clamp(0.0, w as f32));
-    if b <= a {
+/// Adds one coverage span of `[a, b)` to `row`, whose first pixel is `x0` and
+/// last `x0 + row.len()`: a fraction at each end, whole pixels between. The
+/// span's own pixels are inside the run, so only its ends can fall short.
+fn add_span(row: &mut [f32], x0: usize, a: f32, b: f32, weight: f32) {
+    let end = x0 + row.len();
+    let (a, b) = (a.clamp(x0 as f32, end as f32), b.clamp(x0 as f32, end as f32));
+    if !(b > a) {
         return;
     }
     let (ia, ib) = (a.floor() as usize, b.floor() as usize);
-    let end = x0 + row.len();
     if ia == ib {
-        if ia >= x0 && ia < end {
-            row[ia - x0] += (b - a) * weight;
-        }
+        row[ia - x0] += (b - a) * weight;
         return;
     }
-    if ia >= x0 && ia < end {
-        row[ia - x0] += (ia as f32 + 1.0 - a) * weight;
-    }
-    for x in (ia + 1).max(x0)..ib.min(end) {
+    row[ia - x0] += (ia as f32 + 1.0 - a) * weight;
+    for x in (ia + 1)..ib {
         row[x - x0] += weight;
     }
-    if ib < w && ib >= x0 && ib < end {
+    if ib < end {
         row[ib - x0] += (b - ib as f32) * weight;
     }
 }
 
 /// Three box passes of `radius` px (close to a Gaussian) over `src`'s runs,
-/// the halo left in `b`: each pass filters across, then down, and the
+/// the halo left in `out`: each pass filters across, then down, and the
 /// transposed copy between them keeps both a contiguous walk.
-fn blur(src: &Field, radius: f32, a: &mut Field, b: &mut Field) {
+fn blur(src: &Field, radius: f32, mid: &mut Field, out: &mut Field) {
     let r = radius.round().max(1.0) as usize;
     let mut buf: Vec<f32> = Vec::new();
-    across(src, r, a, &mut buf);
-    transpose(a, b);
-    across(b, r, a, &mut buf);
-    transpose(a, b);
-    across(b, r, a, &mut buf);
-    transpose(a, b);
-    across(b, r, a, &mut buf);
-    transpose(a, b);
-    across(b, r, a, &mut buf);
-    transpose(a, b);
-    across(b, r, a, &mut buf);
-    transpose(a, b);
+    across(src, r, mid, &mut buf);
+    // Five more sweeps, down and across by turns; the last transpose puts the
+    // halo back into rows.
+    for _ in 0..5 {
+        transpose(mid, out);
+        across(out, r, mid, &mut buf);
+    }
+    transpose(mid, out);
 }
 
 /// `src` with rows and columns swapped: its rows are its columns' runs, each
-/// column's values contiguous from where its first count says.
+/// column's values contiguous from where its count said it starts.
 fn transpose(src: &Field, dst: &mut Field) {
     dst.open(src.h, src.w);
-    // Each column's count, then where it starts.
+    // Each column's length, then where its values start: one cursor a column,
+    // which the scatter below also advances.
     let mut at = vec![0u32; dst.h];
-    for y in 0..src.h {
-        for &(x0, x1) in &src.runs.rows[y] {
+    for runs in &src.runs.rows {
+        for &(x0, x1) in runs {
             for x in x0..x1 {
                 at[x as usize] += 1;
             }
@@ -856,20 +772,21 @@ fn transpose(src: &Field, dst: &mut Field) {
         total += n;
     }
     dst.data.resize(total as usize, 0.0);
-    let mut pos = at.clone();
-    let mut last = vec![u32::MAX; dst.h];
-    for y in 0..src.h {
-        for (k, &(x0, x1)) in src.runs.rows[y].iter().enumerate() {
+    let mut filled = vec![u32::MAX; dst.h];
+    for (y, runs) in src.runs.rows.iter().enumerate() {
+        for (k, &(x0, x1)) in runs.iter().enumerate() {
             let from = src.offs[y][k] as usize;
             for x in x0..x1 {
                 let col = x as usize;
-                if last[col] != y as u32 {
-                    dst.offs[col].push(pos[col]);
+                // `filled` holds the row after the one last written, so a run
+                // starts where it no longer matches: one offset a run.
+                if filled[col] != y as u32 {
+                    dst.offs[col].push(at[col]);
                 }
-                last[col] = y as u32 + 1;
+                filled[col] = y as u32 + 1;
                 dst.runs.push(col, y as u32, y as u32 + 1);
-                dst.data[pos[col] as usize] = src.data[from + (x - x0) as usize];
-                pos[col] += 1;
+                dst.data[at[col] as usize] = src.data[from + (x - x0) as usize];
+                at[col] += 1;
             }
         }
     }
@@ -912,15 +829,12 @@ fn across(src: &Field, r: usize, dst: &mut Field, buf: &mut Vec<f32>) {
 }
 
 /// The box sums of `s`'s `[a, b)` for `r` either side, into `out`. Three
-/// stretches: before the window fits at the left, where it moves whole with no
-/// branch, and after it reaches the right edge.
+/// stretches: the left edge, where the window is still filling; the body, where
+/// it slides whole; and the right edge, where it runs out.
 fn box_sums(s: &[f32], a: usize, b: usize, r: usize, norm: f32, out: &mut [f32]) {
     let len = s.len();
     let last = len.saturating_sub(r + 1);
-    let mut sum = 0f32;
-    for k in a.saturating_sub(r)..=(a + r).min(len - 1) {
-        sum += s[k];
-    }
+    let mut sum: f32 = s[a.saturating_sub(r)..=(a + r).min(len - 1)].iter().sum();
     for x in a..b.min(r) {
         out[x - a] = sum * norm;
         if let Some(&v) = s.get(x + r + 1) {
