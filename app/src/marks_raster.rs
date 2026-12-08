@@ -317,27 +317,6 @@ impl Runs {
         runs.push((x0, x1));
     }
 
-    /// Adds `[x0, x1)` to `row` wherever it belongs, merged into every run it
-    /// touches. Coverage emits sub-scanlines of one row out of x order, so it
-    /// cannot use `push`.
-    fn insert(&mut self, row: usize, x0: u32, x1: u32) {
-        if x0 >= x1 {
-            return;
-        }
-        let runs = &mut self.rows[row];
-        let mut at = runs.partition_point(|r| r.0 < x0);
-        if at > 0 && runs[at - 1].1 >= x0 {
-            at -= 1;
-        }
-        let (mut lo, mut hi) = (x0, x1);
-        while at < runs.len() && runs[at].0 <= hi {
-            lo = lo.min(runs[at].0);
-            hi = hi.max(runs[at].1);
-            runs.remove(at);
-        }
-        runs.insert(at, (lo, hi));
-    }
-
     /// Both masks', row by row: what either may reach.
     fn union(&self, other: &Runs) -> Runs {
         let mut out = Runs::new(self.rows.len());
@@ -351,18 +330,6 @@ impl Runs {
         out
     }
 
-    /// The same mask's runs down each column, as `Runs` indexed by column.
-    fn transposed(&self, columns: usize) -> Runs {
-        let mut out = Runs::new(columns);
-        for (row, runs) in self.rows.iter().enumerate() {
-            for &(x0, x1) in runs {
-                for x in x0..x1 {
-                    out.push(x as usize, row as u32, row as u32 + 1);
-                }
-            }
-        }
-        out
-    }
 }
 
 /// Sorted spans, touching ones merged, pushed into `runs`' `y`.
@@ -381,57 +348,88 @@ fn push_merged(runs: &mut Runs, y: usize, spans: &[(u32, u32)]) {
     }
 }
 
-/// One frame's worth of coverage or halo, with the runs it last wrote: a fresh
-/// buffer is 3.3 MB of zeros a mark at 2x, which is most of a page's time.
+/// One frame's coverage, sum or halo: the values a mark can reach, packed row
+/// by row into the runs that can be nonzero. A cross inks a few percent of its
+/// box, so a dense grid spends a pass on cache lines and page tables for pixels
+/// nothing reads; here a run's values are contiguous and a pass walks them in
+/// order.
 #[derive(Default)]
-struct Cell {
-    px: Vec<f32>,
+struct Field {
+    w: usize,
+    h: usize,
+    /// Per row, the x-runs it holds: sorted, disjoint, `[x0, x1)`.
     runs: Runs,
+    /// Per row, each run's first index in `data`.
+    offs: Vec<Vec<u32>>,
+    /// The values, run after run, row after row.
+    data: Vec<f32>,
 }
 
-impl Cell {
-    /// The buffer, zeroed exactly where this cell last wrote: `w` × `h`.
-    fn open(&mut self, w: usize, h: usize) -> &mut [f32] {
-        if self.px.len() != w * h {
-            self.px = vec![0f32; w * h];
+impl Field {
+    /// Empty `w` × `h`, keeping the buffers' capacity.
+    fn open(&mut self, w: usize, h: usize) {
+        self.runs.reset(h);
+        if self.offs.len() != h {
+            self.offs = vec![Vec::new(); h];
         } else {
-            for (y, spans) in self.runs.rows.iter().enumerate() {
-                for &(x0, x1) in spans {
-                    self.px[y * w + x0 as usize..y * w + x1 as usize].fill(0.0);
-                }
+            for offs in &mut self.offs {
+                offs.clear();
             }
         }
-        self.runs.reset(h);
-        &mut self.px
+        self.w = w;
+        self.h = h;
+        self.data.clear();
     }
 
-    /// What the cell holds now, so `open` can clear it next time.
-    fn keep(&mut self, runs: Runs) {
-        self.runs = runs;
+    /// Adds `[a, b)` to row `y`, zeroed, and returns its first index.
+    fn push_run(&mut self, y: usize, a: u32, b: u32) -> usize {
+        let base = self.data.len();
+        self.runs.push(y, a, b);
+        self.offs[y].push(base as u32);
+        self.data.resize(base + (b - a) as usize, 0.0);
+        base
+    }
+
+    /// The value at `(x, y)`: zero outside the runs.
+    #[cfg(test)]
+    fn at(&self, y: usize, x: usize) -> f32 {
+        let (runs, offs) = (&self.runs.rows[y], &self.offs[y]);
+        for (i, &(a, b)) in runs.iter().enumerate() {
+            if (x as u32) >= a && (x as u32) < b {
+                return self.data[offs[i] as usize + x - a as usize];
+            }
+        }
+        0.0
+    }
+
+    fn empty(&self) -> bool {
+        self.runs.rows.iter().all(|r| r.is_empty())
     }
 
     fn bytes(&self) -> usize {
-        self.px.len() * 4
+        self.data.capacity() * 4 + self.offs.iter().map(|o| o.capacity() * 4).sum::<usize>()
     }
 }
 
 /// The buffers one rasteriser run needs, kept for the next mark.
 #[derive(Default)]
 struct Scratch {
-    cov: Vec<Cell>,
-    sum: Cell,
-    blur: [Cell; 2],
+    cov: Vec<Field>,
+    sum: Field,
+    blur: [Field; 2],
 }
 
 impl Scratch {
     fn bytes(&self) -> usize {
-        self.cov.iter().map(Cell::bytes).sum::<usize>() + self.sum.bytes() + self.blur[0].bytes() + self.blur[1].bytes()
+        self.cov.iter().map(Field::bytes).sum::<usize>() + self.sum.bytes() + self.blur[0].bytes() + self.blur[1].bytes()
     }
 }
 
 /// As many scratches as a page's marks may rasterise at once; `bake` never
-/// runs more.
-const SCRATCH_KEPT: usize = 4;
+/// runs more, and the pool holds at most `SCRATCH_HELD` bytes of them.
+const SCRATCH_KEPT: usize = 12;
+/// The pool's ceiling: a mark's buffers are only as big as its runs.
+const SCRATCH_HELD: usize = 96 << 20;
 
 static SCRATCH: Mutex<Vec<Scratch>> = Mutex::new(Vec::new());
 
@@ -443,7 +441,8 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
     let mut scratch = SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
     let sprite = render_in(layers, origin, extent, scale, &mut scratch);
     let mut pool = SCRATCH.lock().unwrap_or_else(|e| e.into_inner());
-    if pool.len() < SCRATCH_KEPT && scratch.bytes() <= 48 << 20 {
+    let held: usize = pool.iter().map(Scratch::bytes).sum();
+    if pool.len() < SCRATCH_KEPT && held + scratch.bytes() <= SCRATCH_HELD {
         pool.push(scratch);
     }
     sprite
@@ -456,10 +455,10 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
     }
     let to_px = |p: &Vec<(f32, f32)>| -> Vec<(f32, f32)> { p.iter().map(|&(x, y)| ((x - origin.0) * scale, (y - origin.1) * scale)).collect() };
     while scratch.cov.len() < layers.len() {
-        scratch.cov.push(Cell::default());
+        scratch.cov.push(Field::default());
     }
-    for (i, layer) in layers.iter().enumerate() {
-        let polys: Vec<Vec<(f32, f32)>> = layer.polys.iter().map(to_px).collect();
+    for i in 0..layers.len() {
+        let polys: Vec<Vec<(f32, f32)>> = layers[i].polys.iter().map(to_px).collect();
         coverage(&polys, w, h, &mut scratch.cov[i]);
     }
     let image = |bgra: Vec<u8>| Sprite { image: Some(bgra_to_render_image(bgra, w as u32, h as u32)), offset: origin, size: (w as f32 / scale, h as f32 / scale) };
@@ -469,15 +468,16 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
         let (r, g, b) = ((c[0].clamp(0.0, 1.0) * 255.0).round() as u8, (c[1].clamp(0.0, 1.0) * 255.0).round() as u8, (c[2].clamp(0.0, 1.0) * 255.0).round() as u8);
         let mut bgra = vec![0u8; w * h * 4];
         let mut any = false;
-        let cell = &scratch.cov[0];
-        for (y, spans) in cell.runs.rows.iter().enumerate() {
-            for &(x0, x1) in spans {
-                for x in x0 as usize..x1 as usize {
-                    let v = cell.px[y * w + x];
+        let field = &scratch.cov[0];
+        for y in 0..h {
+            for (k, &(x0, x1)) in field.runs.rows[y].iter().enumerate() {
+                let base = field.offs[y][k] as usize;
+                for x in x0..x1 {
+                    let v = field.data[base + (x - x0) as usize];
                     if v > 0.0 {
                         any = true;
-                        bgra[(y * w + x) * 4..(y * w + x) * 4 + 4]
-                            .copy_from_slice(&[b, g, r, ((v.min(1.0) * c[3]) * 255.0).round() as u8]);
+                        let i = y * w + x as usize;
+                        bgra[i * 4..i * 4 + 4].copy_from_slice(&[b, g, r, ((v.min(1.0) * c[3]) * 255.0).round() as u8]);
                     }
                 }
             }
@@ -487,11 +487,11 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
     // A row at a time: the ink every layer reaches, and the coverage the halo
     // blurs. Both are runs, so each later pass knows where to look.
     let mut ink = Runs::new(h);
-    let mut haloing = Runs::new(h);
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(8);
     let mut haloed: Vec<(u32, u32)> = Vec::with_capacity(8);
     {
-        let sum = scratch.sum.open(w, h);
+        let sum = &mut scratch.sum;
+        sum.open(w, h);
         for y in 0..h {
             spans.clear();
             haloed.clear();
@@ -505,12 +505,6 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                     continue;
                 }
                 haloed.extend_from_slice(row);
-                for &(x0, x1) in row {
-                    for x in x0 as usize..x1 as usize {
-                        let s = &mut sum[y * w + x];
-                        *s = (*s + scratch.cov[i].px[y * w + x]).min(1.0);
-                    }
-                }
             }
             if spans.is_empty() {
                 continue;
@@ -518,32 +512,85 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
             spans.sort_unstable();
             push_merged(&mut ink, y, &spans);
             haloed.sort_unstable();
-            push_merged(&mut haloing, y, &haloed);
+            let mut at = 0;
+            while at < haloed.len() {
+                let (a, mut b) = haloed[at];
+                at += 1;
+                while at < haloed.len() && haloed[at].0 <= b {
+                    b = b.max(haloed[at].1);
+                    at += 1;
+                }
+                if a >= b {
+                    continue;
+                }
+                let base = sum.push_run(y, a, b);
+                for (i, layer) in layers.iter().enumerate() {
+                    if !layer.halo {
+                        continue;
+                    }
+                    let cell = &scratch.cov[i];
+                    for (k, &(x0, x1)) in cell.runs.rows[y].iter().enumerate() {
+                        let lo = (x0.max(a)) as usize;
+                        let hi = (x1.min(b)) as usize;
+                        if lo >= hi {
+                            continue;
+                        }
+                        let from = cell.offs[y][k] as usize;
+                        for x in lo..hi {
+                            let s = &mut sum.data[base + x - a as usize];
+                            *s = (*s + cell.data[from + x - x0 as usize]).min(1.0);
+                        }
+                    }
+                }
+            }
         }
     }
-    scratch.sum.keep(haloing.clone());
     let strength = layers.iter().filter(|l| l.halo).map(|l| l.color[3]).fold(0.0f32, f32::max).max(0.4);
-    let halo = if haloing.rows.iter().all(|r| r.is_empty()) {
-        None
-    } else {
+    let haloed_any = !scratch.sum.empty();
+    if haloed_any {
         let (a, b) = scratch.blur.split_at_mut(1);
-        Some(blur(&scratch.sum.px, w, h, (1.6 * scale).max(1.0), &haloing, &mut a[0], &mut b[0]))
-    };
+        blur(&scratch.sum, (1.6 * scale).max(1.0), &mut a[0], &mut b[0]);
+    }
     // Every pixel a stroke or its halo reaches, and separately the pixels a
     // stroke's coverage can touch: most of a halo is over nothing but paper,
     // where the blend is the halo's black at its own strength.
-    let wet = match &halo {
-        Some(halo_runs) => ink.union(halo_runs),
-        None => ink.clone(),
+    let wet = match haloed_any {
+        true => ink.union(&scratch.blur[1].runs),
+        false => ink.clone(),
     };
+    let halo: Option<&Field> = haloed_any.then(|| &scratch.blur[1]);
     let alpha = 0.62 * strength;
-    let halo_px: Option<&[f32]> = halo.as_ref().map(|_| scratch.blur[0].px.as_slice());
     let mut bgra = vec![0u8; w * h * 4];
     let mut any = false;
+    let mut rows: Vec<Vec<f32>> = vec![Vec::new(); layers.len()];
+    let mut hrow: Vec<f32> = Vec::new();
     for y in 0..h {
         let (wruns, iruns) = (&wet.rows[y], &ink.rows[y]);
         if wruns.is_empty() {
             continue;
+        }
+        for (i, cell) in scratch.cov[..layers.len()].iter().enumerate() {
+            let row = &mut rows[i];
+            if row.len() != w {
+                row.resize(w, 0.0);
+            }
+            row.fill(0.0);
+            for (k, &(x0, x1)) in cell.runs.rows[y].iter().enumerate() {
+                let at = cell.offs[y][k] as usize;
+                let (s, e) = (x0 as usize, x1 as usize);
+                row[s..e].copy_from_slice(&cell.data[at..at + (e - s)]);
+            }
+        }
+        if let Some(f) = halo {
+            if hrow.len() != w {
+                hrow.resize(w, 0.0);
+            }
+            hrow.fill(0.0);
+            for (k, &(x0, x1)) in f.runs.rows[y].iter().enumerate() {
+                let at = f.offs[y][k] as usize;
+                let (s, e) = (x0 as usize, x1 as usize);
+                hrow[s..e].copy_from_slice(&f.data[at..at + (e - s)]);
+            }
         }
         let mut k = 0;
         for &(a, b) in wruns {
@@ -563,15 +610,15 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                     for i in x..next {
                         let mut c = [0f32; 4];
                         let mut touched = false;
-                        if let Some(halo_px) = halo_px {
-                            let a = halo_px[y * w + i] * alpha;
+                        if let Some(_) = halo {
+                            let a = hrow[i] * alpha;
                             if a > 0.0 {
                                 c[3] = a;
                                 touched = true;
                             }
                         }
                         for (i2, layer) in layers.iter().enumerate() {
-                            let v = scratch.cov[i2].px[y * w + i];
+                            let v = rows[i2][i];
                             if v <= 0.0 {
                                 continue;
                             }
@@ -598,10 +645,10 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                         p[2] = (c[0] * inv).clamp(0.0, 255.0).round() as u8;
                         p[3] = (a * 255.0).round() as u8;
                     }
-                } else if let Some(halo_px) = halo_px {
+                } else if halo.is_some() {
                     // The halo alone: black, at its strength.
                     for i in x..next {
-                        let a = (halo_px[y * w + i] * alpha).clamp(0.0, 1.0);
+                        let a = (hrow[i] * alpha).clamp(0.0, 1.0);
                         if a <= 1.0 / 512.0 {
                             continue;
                         }
@@ -620,11 +667,10 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
     any.then(|| image(bgra))
 }
 
-/// Coverage of `polys` (pixel coordinates) on a `w` × `h` grid into `cell`,
-/// nonzero, and the x-runs of each row that may be nonzero.
-fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, cell: &mut Cell) {
-    let mut runs = Runs::new(h);
-    let cov = cell.open(w, h);
+/// Coverage of `polys` (pixel coordinates) on a `w` × `h` grid into `field`,
+/// nonzero, packed to the x-runs each row can be nonzero in.
+fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, field: &mut Field) {
+    field.open(w, h);
     // Edges as (x0, y0, x1, y1, direction), top to bottom.
     let mut edges: Vec<(f32, f32, f32, f32, i32)> = vec![];
     for poly in polys {
@@ -637,7 +683,6 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, cell: &mut Cell) {
         }
     }
     if edges.is_empty() {
-        cell.keep(runs);
         return;
     }
     let top = edges.iter().map(|e| e.1).fold(f32::INFINITY, f32::min).max(0.0);
@@ -646,7 +691,6 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, cell: &mut Cell) {
     let first = (top * SUB as f32).floor() as usize;
     let last = ((bottom * SUB as f32).ceil() as usize).min(h * SUB);
     if last <= first {
-        cell.keep(runs);
         return;
     }
     // An edge enters and leaves a sub-scanline: only the ones crossing the
@@ -662,111 +706,215 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, cell: &mut Cell) {
     }
     let mut active: Vec<u32> = Vec::with_capacity(16);
     let mut crossings: Vec<(f32, i32)> = Vec::with_capacity(16);
+    // The row being filled: its merged runs, and the spans to add into them.
+    let mut runs: Vec<(u32, u32)> = Vec::with_capacity(4);
+    let mut spans: Vec<(f32, f32)> = Vec::with_capacity(16);
+    let mut row = usize::MAX;
     for sub in first..last {
-        let y = (sub as f32 + 0.5) / SUB as f32;
+        let y = sub / SUB;
+        if y != row {
+            if row != usize::MAX {
+                fill(field, row, &runs, &spans, weight);
+            }
+            runs.clear();
+            spans.clear();
+            row = y;
+        }
+        let yc = (sub as f32 + 0.5) / SUB as f32;
         active.retain(|&i| leaving[i as usize] > sub);
         active.extend_from_slice(&entering[sub - first]);
         crossings.clear();
         for &i in &active {
             let (x0, y0, x1, y1, dir) = edges[i as usize];
-            if y >= y0 && y < y1 {
-                crossings.push((x0 + (y - y0) * (x1 - x0) / (y1 - y0), dir));
+            if yc >= y0 && yc < y1 {
+                crossings.push((x0 + (yc - y0) * (x1 - x0) / (y1 - y0), dir));
             }
         }
         if crossings.len() < 2 {
             continue;
         }
         crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let row = &mut cov[(sub / SUB) * w..(sub / SUB + 1) * w];
         let mut winding = 0;
         for pair in crossings.windows(2) {
             winding += pair[0].1;
             if winding != 0 {
-                span(row, pair[0].0, pair[1].0, weight);
+                spans.push((pair[0].0, pair[1].0));
                 let (a, b) = (pair[0].0.max(0.0), pair[1].0.min(w as f32));
                 if b > a {
-                    runs.insert(sub / SUB, a as u32, (b.ceil() as u32).min(w as u32));
+                    insert_run(&mut runs, a as u32, (b.ceil() as u32).min(w as u32));
                 }
             }
         }
     }
-    cell.keep(runs);
+    if row != usize::MAX {
+        fill(field, row, &runs, &spans, weight);
+    }
 }
 
-fn span(row: &mut [f32], a: f32, b: f32, weight: f32) {
-    let w = row.len() as f32;
-    let (a, b) = (a.clamp(0.0, w), b.clamp(0.0, w));
+/// Adds `[x0, x1)` to sorted `runs`, merged into every run it touches.
+fn insert_run(runs: &mut Vec<(u32, u32)>, x0: u32, x1: u32) {
+    if x0 >= x1 {
+        return;
+    }
+    let mut at = runs.partition_point(|r| r.0 < x0);
+    if at > 0 && runs[at - 1].1 >= x0 {
+        at -= 1;
+    }
+    let (mut lo, mut hi) = (x0, x1);
+    while at < runs.len() && runs[at].0 <= hi {
+        lo = lo.min(runs[at].0);
+        hi = hi.max(runs[at].1);
+        runs.remove(at);
+    }
+    runs.insert(at, (lo, hi));
+}
+
+/// Writes row `y`'s spans into `field` over the runs that hold them, in the
+/// order coverage made them.
+fn fill(field: &mut Field, y: usize, runs: &[(u32, u32)], spans: &[(f32, f32)], weight: f32) {
+    if runs.is_empty() {
+        return;
+    }
+    let first = field.data.len();
+    for &(a, b) in runs {
+        field.push_run(y, a, b);
+    }
+    let w = field.w;
+    let data = &mut field.data[first..];
+    for &(a, b) in spans {
+        let x = a.max(0.0) as u32;
+        let Some(k) = runs.iter().position(|&(lo, hi)| x >= lo && x < hi) else { continue };
+        let base: usize = runs[..k].iter().map(|&(lo, hi)| (hi - lo) as usize).sum();
+        let len = (runs[k].1 - runs[k].0) as usize;
+        add_span(&mut data[base..base + len], runs[k].0 as usize, a, b, w, weight);
+    }
+}
+
+/// Adds one coverage span of `[a, b)` to `row`, whose first pixel is `x0`:
+/// fractions at its ends, whole pixels between.
+fn add_span(row: &mut [f32], x0: usize, a: f32, b: f32, w: usize, weight: f32) {
+    let (a, b) = (a.clamp(0.0, w as f32), b.clamp(0.0, w as f32));
     if b <= a {
         return;
     }
     let (ia, ib) = (a.floor() as usize, b.floor() as usize);
+    let end = x0 + row.len();
     if ia == ib {
-        let last = row.len() - 1;
-        row[ia.min(last)] += (b - a) * weight;
+        if ia >= x0 && ia < end {
+            row[ia - x0] += (b - a) * weight;
+        }
         return;
     }
-    row[ia] += (ia as f32 + 1.0 - a) * weight;
-    let end = ib.min(row.len());
-    for v in &mut row[ia + 1..end] {
-        *v += weight;
+    if ia >= x0 && ia < end {
+        row[ia - x0] += (ia as f32 + 1.0 - a) * weight;
     }
-    if ib < row.len() {
-        row[ib] += (b - ib as f32) * weight;
+    for x in (ia + 1).max(x0)..ib.min(end) {
+        row[x - x0] += weight;
+    }
+    if ib < w && ib >= x0 && ib < end {
+        row[ib - x0] += (b - ib as f32) * weight;
     }
 }
 
-/// Three box passes of `radius` px (close to a Gaussian) over `src`, worked
-/// only where `runs` say it can be nonzero: the halo, left in `a`, and its own
-/// runs.
-fn blur(src: &[f32], w: usize, h: usize, radius: f32, runs: &Runs, a: &mut Cell, b: &mut Cell) -> Runs {
+/// Three box passes of `radius` px (close to a Gaussian) over `src`'s runs,
+/// the halo left in `b`: each pass filters across, then down, and the
+/// transposed copy between them keeps both a contiguous walk.
+fn blur(src: &Field, radius: f32, a: &mut Field, b: &mut Field) {
     let r = radius.round().max(1.0) as usize;
-    {
-        let px = a.open(w, h);
-        for (y, spans) in runs.rows.iter().enumerate() {
-            for &(x0, x1) in spans {
-                px[y * w + x0 as usize..y * w + x1 as usize].copy_from_slice(&src[y * w + x0 as usize..y * w + x1 as usize]);
+    let mut buf: Vec<f32> = Vec::new();
+    across(src, r, a, &mut buf);
+    transpose(a, b);
+    across(b, r, a, &mut buf);
+    transpose(a, b);
+    across(b, r, a, &mut buf);
+    transpose(a, b);
+    across(b, r, a, &mut buf);
+    transpose(a, b);
+    across(b, r, a, &mut buf);
+    transpose(a, b);
+    across(b, r, a, &mut buf);
+    transpose(a, b);
+}
+
+/// `src` with rows and columns swapped: its rows are its columns' runs, each
+/// column's values contiguous from where its first count says.
+fn transpose(src: &Field, dst: &mut Field) {
+    dst.open(src.h, src.w);
+    // Each column's count, then where it starts.
+    let mut at = vec![0u32; dst.h];
+    for y in 0..src.h {
+        for &(x0, x1) in &src.runs.rows[y] {
+            for x in x0..x1 {
+                at[x as usize] += 1;
             }
         }
     }
-    let mut rows = runs.clone();
-    a.keep(rows.clone());
-    for _ in 0..3 {
-        let out = across(&a.px, b.open(w, h), w, h, r, &rows);
-        b.keep(out.clone());
-        let cols = out.transposed(w);
-        let out = down(&b.px, a.open(w, h), w, h, r, &cols);
-        rows = out.transposed(h);
-        a.keep(rows.clone());
+    let mut total = 0;
+    for start in at.iter_mut() {
+        let n = *start;
+        *start = total;
+        total += n;
     }
-    rows
+    dst.data.resize(total as usize, 0.0);
+    let mut pos = at.clone();
+    let mut last = vec![u32::MAX; dst.h];
+    for y in 0..src.h {
+        for (k, &(x0, x1)) in src.runs.rows[y].iter().enumerate() {
+            let from = src.offs[y][k] as usize;
+            for x in x0..x1 {
+                let col = x as usize;
+                if last[col] != y as u32 {
+                    dst.offs[col].push(pos[col]);
+                }
+                last[col] = y as u32 + 1;
+                dst.runs.push(col, y as u32, y as u32 + 1);
+                dst.data[pos[col] as usize] = src.data[from + (x - x0) as usize];
+                pos[col] += 1;
+            }
+        }
+    }
 }
 
-/// A box pass across `src`'s rows, `r` either side, over the runs `rows`
-/// gives; where the halo runs to.
-fn across(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, rows: &Runs) -> Runs {
+/// A box pass across `src`'s rows, `r` either side, over its runs grown by
+/// `r`, which become `dst`'s runs; outside `src`'s runs counts as zero. Each
+/// band's window is copied into `buf` first, so the sums walk one contiguous
+/// stretch of f32 with no gap to test.
+fn across(src: &Field, r: usize, dst: &mut Field, buf: &mut Vec<f32>) {
+    let (w, h) = (src.w, src.h);
+    dst.open(w, h);
     let norm = 1.0 / (2 * r + 1) as f32;
-    let mut out = Runs::new(h);
     let mut bands: Vec<(usize, usize)> = Vec::with_capacity(4);
     for y in 0..h {
         bands.clear();
-        bands_of(&mut bands, &rows.rows[y], r, w);
+        bands_of(&mut bands, &src.runs.rows[y], r, w);
         if bands.is_empty() {
             continue;
         }
-        let s = &src[y * w..(y + 1) * w];
-        let d = &mut dst[y * w..(y + 1) * w];
         for &(a, b) in &bands {
-            slide(s, d, r, a, b, norm);
-            out.push(y, a as u32, b as u32);
+            let base = dst.push_run(y, a as u32, b as u32);
+            let lo = a.saturating_sub(r);
+            let hi = (b + r).min(w);
+            buf.resize(hi - lo, 0.0);
+            buf.fill(0.0);
+            for (k, &(x0, x1)) in src.runs.rows[y].iter().enumerate() {
+                let from = x0 as usize;
+                let to = (x1 as usize).min(hi);
+                if from >= hi || to <= lo {
+                    continue;
+                }
+                let at = src.offs[y][k] as usize;
+                let (f0, t0) = (from.max(lo), to);
+                buf[f0 - lo..t0 - lo].copy_from_slice(&src.data[at + (f0 - from)..at + (t0 - from)]);
+            }
+            box_sums(buf, a - lo, b - lo, r, norm, &mut dst.data[base..base + (b - a)]);
         }
     }
-    out
 }
 
-/// The box sums of `s` for x in `[a, b)`, `r` either side, into `d`. Three
+/// The box sums of `s`'s `[a, b)` for `r` either side, into `out`. Three
 /// stretches: before the window fits at the left, where it moves whole with no
 /// branch, and after it reaches the right edge.
-fn slide(s: &[f32], d: &mut [f32], r: usize, a: usize, b: usize, norm: f32) {
+fn box_sums(s: &[f32], a: usize, b: usize, r: usize, norm: f32, out: &mut [f32]) {
     let len = s.len();
     let last = len.saturating_sub(r + 1);
     let mut sum = 0f32;
@@ -774,56 +922,19 @@ fn slide(s: &[f32], d: &mut [f32], r: usize, a: usize, b: usize, norm: f32) {
         sum += s[k];
     }
     for x in a..b.min(r) {
-        d[x] = sum * norm;
-        if x + r + 1 < len {
-            sum += s[x + r + 1];
+        out[x - a] = sum * norm;
+        if let Some(&v) = s.get(x + r + 1) {
+            sum += v;
         }
     }
     for x in a.max(r)..b.min(last) {
-        d[x] = sum * norm;
+        out[x - a] = sum * norm;
         sum += s[x + r + 1] - s[x - r];
     }
     for x in a.max(r).max(last)..b {
-        d[x] = sum * norm;
+        out[x - a] = sum * norm;
         sum -= s[x - r];
     }
-}
-
-/// A box pass down `src`'s columns, `r` either side, over the runs `cols`
-/// gives (indexed by column); where the halo runs to, by column. Each band on
-/// its own: a column of a cross holds two, far apart, and one span across both
-/// would sweep the empty middle for no pixels.
-fn down(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, cols: &Runs) -> Runs {
-    let norm = 1.0 / (2 * r + 1) as f32;
-    let last = h.saturating_sub(r + 1);
-    let mut out = Runs::new(w);
-    let mut bands: Vec<(usize, usize)> = Vec::with_capacity(4);
-    for x in 0..w {
-        bands.clear();
-        bands_of(&mut bands, &cols.rows[x], r, h);
-        for &(a, b) in &bands {
-            let mut sum = 0f32;
-            for k in a.saturating_sub(r)..=(a + r).min(h - 1) {
-                sum += src[k * w + x];
-            }
-            for y in a..b.min(r) {
-                dst[y * w + x] = sum * norm;
-                if y + r + 1 < h {
-                    sum += src[(y + r + 1) * w + x];
-                }
-            }
-            for y in a.max(r)..b.min(last) {
-                dst[y * w + x] = sum * norm;
-                sum += src[(y + r + 1) * w + x] - src[(y - r) * w + x];
-            }
-            for y in a.max(r).max(last)..b {
-                dst[y * w + x] = sum * norm;
-                sum -= src[(y - r) * w + x];
-            }
-            out.push(x, a as u32, b as u32);
-        }
-    }
-    out
 }
 
 /// The runs of `runs` grown by `r` either way within `0..len`, touching ones
@@ -841,8 +952,6 @@ fn bands_of(out: &mut Vec<(usize, usize)>, runs: &[(u32, u32)], r: usize, len: u
         }
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -932,16 +1041,15 @@ mod tests {
     #[test]
     fn coverage_of_a_square_is_exact_inside_and_fractional_at_its_edges() {
         let square = vec![vec![(1.5, 1.0), (4.5, 1.0), (4.5, 3.0), (1.5, 3.0)]];
-        let mut cell = Cell::default();
+        let mut cell = Field::default();
         coverage(&square, 6, 4, &mut cell);
-        let cov = &cell.px;
-        let at = |x: usize, y: usize| cov[y * 6 + x];
+        let at = |x: usize, y: usize| cell.at(y, x);
         assert!((at(2, 1) - 1.0).abs() < 1e-5 && (at(3, 2) - 1.0).abs() < 1e-5);
         assert!((at(1, 1) - 0.5).abs() < 1e-5, "half the pixel: {}", at(1, 1));
         assert!((at(4, 2) - 0.5).abs() < 1e-5);
         assert_eq!(at(0, 0), 0.0);
         assert_eq!(at(5, 3), 0.0);
-        let total: f32 = cov.iter().sum();
+        let total: f32 = (0..4).flat_map(|y| (0..6).map(move |x| (x, y))).map(|(x, y)| cell.at(y, x)).sum();
         assert!((total - 6.0).abs() < 1e-4, "area 3 × 2: {total}");
     }
 
@@ -956,11 +1064,10 @@ mod tests {
                 (cx + r * a.cos(), cy + r * a.sin())
             })
             .collect();
-        let mut cell = Cell::default();
+        let mut cell = Field::default();
         coverage(&[pts], 40, 40, &mut cell);
-        let cov = &cell.px;
-        assert!(cov[20 * 40 + 20] > 0.99, "the pentagon in the middle is filled");
-        assert_eq!(cov[2 * 40 + 2], 0.0);
+        assert!(cell.at(20, 20) > 0.99, "the pentagon in the middle is filled");
+        assert_eq!(cell.at(2, 2), 0.0);
     }
 
     #[test]
