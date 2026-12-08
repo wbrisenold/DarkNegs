@@ -18,7 +18,7 @@
 //! Sprites live in a bounded `Lru`; one let go is released from the atlas
 //! through the same queue as thumbnails (`thumbs::release`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui::{Bounds, Hsla, Pixels, Point, RenderImage, Rgba, Window, point, px, size};
 use negs_app::sheet_rules::Lru;
@@ -26,6 +26,12 @@ use negs_marks::Pt;
 
 use crate::color_display::bgra_to_render_image;
 use crate::marks_gpui::BoxInk;
+
+/// `d6d3dd76`'s rasteriser, kept as the fidelity reference the suite compares
+/// against: every mark the app draws must come out the same.
+#[cfg(test)]
+#[path = "marks_raster_ref.rs"]
+mod reference;
 
 /// Sub-scanlines per pixel row.
 const SUB: usize = 4;
@@ -92,6 +98,41 @@ impl Default for MarkSprites {
     }
 }
 
+/// A mark the page will ask for, named as it will look it up.
+#[derive(Clone, Copy)]
+pub enum Mark<'a> {
+    Stars { name: &'a str, rating: u8, scale: f32, color: Hsla },
+    Cross { name: &'a str, w: f32, h: f32, scale: f32, color: Hsla },
+    Box { kind: BoxInk, name: &'a str, w: f32, h: f32, scale: f32, color: Hsla },
+}
+
+impl Mark<'_> {
+    fn key(&self) -> Key {
+        match *self {
+            Mark::Stars { name, rating, scale, color } => Key::Stars { name: name.to_string(), rating, scale: q(scale), color: color_key(color) },
+            Mark::Cross { name, w, h, scale, color } => Key::Cross { name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) },
+            Mark::Box { kind, name, w, h, scale, color } => Key::Box { kind: kind as u8, name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) },
+        }
+    }
+
+    fn make(&self) -> Option<Sprite> {
+        match *self {
+            Mark::Stars { name, rating, scale, color } => {
+                let (layers, origin, extent) = star_plan(name, rating, color);
+                render(&layers, origin, extent, scale)
+            }
+            Mark::Cross { name, w, h, scale, color } => {
+                let (layers, origin, extent) = cross_plan(name, w, h, color);
+                render(&layers, origin, extent, scale)
+            }
+            Mark::Box { kind, name, w, h, scale, color } => {
+                let (layers, origin, extent) = box_plan(kind, name, w, h, color);
+                render(&layers, origin, extent, scale)
+            }
+        }
+    }
+}
+
 impl MarkSprites {
     /// Everything goes (the theme or the window's scale changed).
     pub fn clear(&mut self) {
@@ -106,39 +147,66 @@ impl MarkSprites {
             return Some(s.clone());
         }
         let sprite = Arc::new(make()?);
+        self.store(key, sprite.clone());
+        Some(sprite)
+    }
+
+    fn store(&mut self, key: Key, sprite: Arc<Sprite>) {
         self.made += 1;
         let bytes = (sprite.size.0 * sprite.size.1 * 4.0 * 4.0) as usize;
-        self.lru.insert(key, sprite.clone(), bytes.max(64));
-        Some(sprite)
+        self.lru.insert(key, sprite, bytes.max(64));
+    }
+
+    /// Makes every mark of a page the cache lacks, one per core: sixteen big
+    /// rejects cost one sprite's time, not sixteen. A mark this misses is
+    /// still made on request, so baking only ever saves time.
+    pub fn bake(&mut self, marks: &[Mark<'_>]) {
+        let mut missing: Vec<(Key, Mark<'_>)> = Vec::with_capacity(marks.len());
+        for &mark in marks {
+            let key = mark.key();
+            if self.lru.get(&key).is_none() && !missing.iter().any(|(k, _)| *k == key) {
+                missing.push((key, mark));
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        // A sprite is its own buffer work, so the page's marks split by count
+        // across the cores and meet again in the order they were asked for.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(missing.len()).min(SCRATCH_KEPT).max(1);
+        let chunk = missing.len().div_ceil(cores);
+        let made: Vec<(Key, Option<Sprite>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = missing
+                .chunks(chunk)
+                .map(|part| scope.spawn(move || part.iter().map(|(key, mark)| (key.clone(), mark.make())).collect::<Vec<_>>()))
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        for (key, sprite) in made {
+            if let Some(sprite) = sprite {
+                self.store(key, Arc::new(sprite));
+            }
+        }
     }
 
     /// The `rating` stars of `name`'s row at a frame's foot: anchored at the
     /// first star's centre.
     pub fn stars(&mut self, name: &str, rating: u8, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
-        let key = Key::Stars { name: name.to_string(), rating, scale: q(scale), color: color_key(color) };
-        self.get_or_make(key, || {
-            let (layers, origin, extent) = star_plan(name, rating, color);
-            render(&layers, origin, extent, scale)
-        })
+        let mark = Mark::Stars { name, rating, scale, color };
+        self.get_or_make(mark.key(), || mark.make())
     }
 
     /// A reject's cross over a `w` × `h` picture, anchored at its top left.
     pub fn cross(&mut self, name: &str, w: f32, h: f32, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
-        let key = Key::Cross { name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) };
-        self.get_or_make(key, || {
-            let (layers, origin, extent) = cross_plan(name, w, h, color);
-            render(&layers, origin, extent, scale)
-        })
+        let mark = Mark::Cross { name, w, h, scale, color };
+        self.get_or_make(mark.key(), || mark.make())
     }
 
     /// A pick's or the selection's box round a `w` × `h` picture, anchored
     /// at its top left.
     pub fn pick_box(&mut self, kind: BoxInk, name: &str, w: f32, h: f32, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
-        let key = Key::Box { kind: kind as u8, name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) };
-        self.get_or_make(key, || {
-            let (layers, origin, extent) = box_plan(kind, name, w, h, color);
-            render(&layers, origin, extent, scale)
-        })
+        let mark = Mark::Box { kind, name, w, h, scale, color };
+        self.get_or_make(mark.key(), || mark.make())
     }
 }
 
@@ -222,6 +290,17 @@ impl Runs {
         Self { rows: vec![Vec::new(); rows] }
     }
 
+    /// Empty, with room for `rows` rows, keeping what each row's list holds.
+    fn reset(&mut self, rows: usize) {
+        if self.rows.len() != rows {
+            self.rows = vec![Vec::new(); rows];
+        } else {
+            for runs in &mut self.rows {
+                runs.clear();
+            }
+        }
+    }
+
     /// Adds `[x0, x1)` to `row`, left to right and merged into the run it
     /// touches: what the passes emit and the transpose fills.
     fn push(&mut self, row: usize, x0: u32, x1: u32) {
@@ -302,18 +381,87 @@ fn push_merged(runs: &mut Runs, y: usize, spans: &[(u32, u32)]) {
     }
 }
 
+/// One frame's worth of coverage or halo, with the runs it last wrote: a fresh
+/// buffer is 3.3 MB of zeros a mark at 2x, which is most of a page's time.
+#[derive(Default)]
+struct Cell {
+    px: Vec<f32>,
+    runs: Runs,
+}
+
+impl Cell {
+    /// The buffer, zeroed exactly where this cell last wrote: `w` × `h`.
+    fn open(&mut self, w: usize, h: usize) -> &mut [f32] {
+        if self.px.len() != w * h {
+            self.px = vec![0f32; w * h];
+        } else {
+            for (y, spans) in self.runs.rows.iter().enumerate() {
+                for &(x0, x1) in spans {
+                    self.px[y * w + x0 as usize..y * w + x1 as usize].fill(0.0);
+                }
+            }
+        }
+        self.runs.reset(h);
+        &mut self.px
+    }
+
+    /// What the cell holds now, so `open` can clear it next time.
+    fn keep(&mut self, runs: Runs) {
+        self.runs = runs;
+    }
+
+    fn bytes(&self) -> usize {
+        self.px.len() * 4
+    }
+}
+
+/// The buffers one rasteriser run needs, kept for the next mark.
+#[derive(Default)]
+struct Scratch {
+    cov: Vec<Cell>,
+    sum: Cell,
+    blur: [Cell; 2],
+}
+
+impl Scratch {
+    fn bytes(&self) -> usize {
+        self.cov.iter().map(Cell::bytes).sum::<usize>() + self.sum.bytes() + self.blur[0].bytes() + self.blur[1].bytes()
+    }
+}
+
+/// As many scratches as a page's marks may rasterise at once; `bake` never
+/// runs more.
+const SCRATCH_KEPT: usize = 4;
+
+static SCRATCH: Mutex<Vec<Scratch>> = Mutex::new(Vec::new());
+
 /// Rasterises `layers` over the DIP rect at `origin` of `extent` at `scale`.
 /// The halos of every layer that has one are one blur, under all fills. Every
 /// pass works the runs a layer may ink, not the whole frame: a cross or a box
 /// inks a few percent of its box, so the rest stays untouched.
 fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) -> Option<Sprite> {
+    let mut scratch = SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
+    let sprite = render_in(layers, origin, extent, scale, &mut scratch);
+    let mut pool = SCRATCH.lock().unwrap_or_else(|e| e.into_inner());
+    if pool.len() < SCRATCH_KEPT && scratch.bytes() <= 48 << 20 {
+        pool.push(scratch);
+    }
+    sprite
+}
+
+fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32, scratch: &mut Scratch) -> Option<Sprite> {
     let (w, h) = ((extent.0 * scale).ceil().max(1.0) as usize, (extent.1 * scale).ceil().max(1.0) as usize);
     if w * h > 4096 * 4096 {
         return None;
     }
     let to_px = |p: &Vec<(f32, f32)>| -> Vec<(f32, f32)> { p.iter().map(|&(x, y)| ((x - origin.0) * scale, (y - origin.1) * scale)).collect() };
-    let (covers, runs): (Vec<Vec<f32>>, Vec<Runs>) =
-        layers.iter().map(|l| coverage(&l.polys.iter().map(to_px).collect::<Vec<_>>(), w, h)).unzip();
+    while scratch.cov.len() < layers.len() {
+        scratch.cov.push(Cell::default());
+    }
+    for (i, layer) in layers.iter().enumerate() {
+        let polys: Vec<Vec<(f32, f32)>> = layer.polys.iter().map(to_px).collect();
+        coverage(&polys, w, h, &mut scratch.cov[i]);
+    }
     let image = |bgra: Vec<u8>| Sprite { image: Some(bgra_to_render_image(bgra, w as u32, h as u32)), offset: origin, size: (w as f32 / scale, h as f32 / scale) };
     // One colour and no halo (the boxes): the colour at the coverage's strength.
     if layers.len() == 1 && !layers[0].halo {
@@ -321,10 +469,11 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
         let (r, g, b) = ((c[0].clamp(0.0, 1.0) * 255.0).round() as u8, (c[1].clamp(0.0, 1.0) * 255.0).round() as u8, (c[2].clamp(0.0, 1.0) * 255.0).round() as u8);
         let mut bgra = vec![0u8; w * h * 4];
         let mut any = false;
-        for (y, spans) in runs[0].rows.iter().enumerate() {
+        let cell = &scratch.cov[0];
+        for (y, spans) in cell.runs.rows.iter().enumerate() {
             for &(x0, x1) in spans {
                 for x in x0 as usize..x1 as usize {
-                    let v = covers[0][y * w + x];
+                    let v = cell.px[y * w + x];
                     if v > 0.0 {
                         any = true;
                         bgra[(y * w + x) * 4..(y * w + x) * 4 + 4]
@@ -337,17 +486,17 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
     }
     // A row at a time: the ink every layer reaches, and the coverage the halo
     // blurs. Both are runs, so each later pass knows where to look.
-    let mut sum = vec![0f32; w * h];
     let mut ink = Runs::new(h);
     let mut haloing = Runs::new(h);
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(8);
     let mut haloed: Vec<(u32, u32)> = Vec::with_capacity(8);
     {
+        let sum = scratch.sum.open(w, h);
         for y in 0..h {
             spans.clear();
             haloed.clear();
             for (i, layer) in layers.iter().enumerate() {
-                let row = &runs[i].rows[y];
+                let row = &scratch.cov[i].runs.rows[y];
                 if row.is_empty() {
                     continue;
                 }
@@ -359,7 +508,7 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
                 for &(x0, x1) in row {
                     for x in x0 as usize..x1 as usize {
                         let s = &mut sum[y * w + x];
-                        *s = (*s + covers[i][y * w + x]).min(1.0);
+                        *s = (*s + scratch.cov[i].px[y * w + x]).min(1.0);
                     }
                 }
             }
@@ -372,109 +521,110 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
             push_merged(&mut haloing, y, &haloed);
         }
     }
+    scratch.sum.keep(haloing.clone());
+    let strength = layers.iter().filter(|l| l.halo).map(|l| l.color[3]).fold(0.0f32, f32::max).max(0.4);
     let halo = if haloing.rows.iter().all(|r| r.is_empty()) {
         None
     } else {
-        let strength = layers.iter().filter(|l| l.halo).map(|l| l.color[3]).fold(0.0f32, f32::max).max(0.4);
-        let (halo, halo_runs) = blur(&sum, w, h, (1.6 * scale).max(1.0), &haloing);
-        Some((halo, halo_runs, 0.62 * strength))
+        let (a, b) = scratch.blur.split_at_mut(1);
+        Some(blur(&scratch.sum.px, w, h, (1.6 * scale).max(1.0), &haloing, &mut a[0], &mut b[0]))
     };
     // Every pixel a stroke or its halo reaches, and separately the pixels a
     // stroke's coverage can touch: most of a halo is over nothing but paper,
     // where the blend is the halo's black at its own strength.
     let wet = match &halo {
-        Some((_, halo_runs, _)) => ink.union(halo_runs),
+        Some(halo_runs) => ink.union(halo_runs),
         None => ink.clone(),
     };
+    let alpha = 0.62 * strength;
+    let halo_px: Option<&[f32]> = halo.as_ref().map(|_| scratch.blur[0].px.as_slice());
     let mut bgra = vec![0u8; w * h * 4];
     let mut any = false;
-    {
-        for y in 0..h {
-            let (wruns, iruns) = (&wet.rows[y], &ink.rows[y]);
-            if wruns.is_empty() {
-                continue;
-            }
-            let mut k = 0;
-            for &(a, b) in wruns {
-                let end = b as usize;
-                let mut x = a as usize;
-                while x < end {
-                    while k < iruns.len() && (iruns[k].1 as usize) <= x {
-                        k += 1;
-                    }
-                    let (next, inked) = match iruns.get(k) {
-                        Some(&(x0, x1)) if (x0 as usize) <= x => ((x1 as usize).min(end), true),
-                        Some(&(x0, _)) => ((x0 as usize).min(end), false),
-                        None => (end, false),
-                    };
-                    let next = next.max(x + 1).min(end);
-                    if inked {
-                        for i in x..next {
-                            let mut c = [0f32; 4];
-                            let mut touched = false;
-                            if let Some((hpx, _, alpha)) = &halo {
-                                let a = hpx[y * w + i] * alpha;
-                                if a > 0.0 {
-                                    c[3] = a;
-                                    touched = true;
-                                }
-                            }
-                            for (layer, cov) in layers.iter().zip(&covers) {
-                                let v = cov[y * w + i];
-                                if v <= 0.0 {
-                                    continue;
-                                }
-                                let a = v.min(1.0) * layer.color[3];
-                                let keep = 1.0 - a;
-                                c[0] = layer.color[0] * a + c[0] * keep;
-                                c[1] = layer.color[1] * a + c[1] * keep;
-                                c[2] = layer.color[2] * a + c[2] * keep;
-                                c[3] = a + c[3] * keep;
+    for y in 0..h {
+        let (wruns, iruns) = (&wet.rows[y], &ink.rows[y]);
+        if wruns.is_empty() {
+            continue;
+        }
+        let mut k = 0;
+        for &(a, b) in wruns {
+            let end = b as usize;
+            let mut x = a as usize;
+            while x < end {
+                while k < iruns.len() && (iruns[k].1 as usize) <= x {
+                    k += 1;
+                }
+                let (next, inked) = match iruns.get(k) {
+                    Some(&(x0, x1)) if (x0 as usize) <= x => ((x1 as usize).min(end), true),
+                    Some(&(x0, _)) => ((x0 as usize).min(end), false),
+                    None => (end, false),
+                };
+                let next = next.max(x + 1).min(end);
+                if inked {
+                    for i in x..next {
+                        let mut c = [0f32; 4];
+                        let mut touched = false;
+                        if let Some(halo_px) = halo_px {
+                            let a = halo_px[y * w + i] * alpha;
+                            if a > 0.0 {
+                                c[3] = a;
                                 touched = true;
                             }
-                            if !touched {
-                                continue;
-                            }
-                            let alpha = c[3].clamp(0.0, 1.0);
-                            if alpha <= 1.0 / 512.0 {
-                                continue;
-                            }
-                            any = true;
-                            let inv = 255.0 / alpha;
-                            let p = &mut bgra[(y * w + i) * 4..(y * w + i) * 4 + 4];
-                            p[0] = (c[2] * inv).clamp(0.0, 255.0).round() as u8;
-                            p[1] = (c[1] * inv).clamp(0.0, 255.0).round() as u8;
-                            p[2] = (c[0] * inv).clamp(0.0, 255.0).round() as u8;
-                            p[3] = (alpha * 255.0).round() as u8;
                         }
-                    } else if let Some((hpx, _, alpha)) = &halo {
-                        // The halo alone: black, at its strength.
-                        for i in x..next {
-                            let a = (hpx[y * w + i] * alpha).clamp(0.0, 1.0);
-                            if a <= 1.0 / 512.0 {
+                        for (i2, layer) in layers.iter().enumerate() {
+                            let v = scratch.cov[i2].px[y * w + i];
+                            if v <= 0.0 {
                                 continue;
                             }
-                            any = true;
-                            let p = &mut bgra[(y * w + i) * 4..(y * w + i) * 4 + 4];
-                            p[0] = 0;
-                            p[1] = 0;
-                            p[2] = 0;
-                            p[3] = (a * 255.0).round() as u8;
+                            let a = v.min(1.0) * layer.color[3];
+                            let keep = 1.0 - a;
+                            c[0] = layer.color[0] * a + c[0] * keep;
+                            c[1] = layer.color[1] * a + c[1] * keep;
+                            c[2] = layer.color[2] * a + c[2] * keep;
+                            c[3] = a + c[3] * keep;
+                            touched = true;
                         }
+                        if !touched {
+                            continue;
+                        }
+                        let a = c[3].clamp(0.0, 1.0);
+                        if a <= 1.0 / 512.0 {
+                            continue;
+                        }
+                        any = true;
+                        let inv = 255.0 / a;
+                        let p = &mut bgra[(y * w + i) * 4..(y * w + i) * 4 + 4];
+                        p[0] = (c[2] * inv).clamp(0.0, 255.0).round() as u8;
+                        p[1] = (c[1] * inv).clamp(0.0, 255.0).round() as u8;
+                        p[2] = (c[0] * inv).clamp(0.0, 255.0).round() as u8;
+                        p[3] = (a * 255.0).round() as u8;
                     }
-                    x = next;
+                } else if let Some(halo_px) = halo_px {
+                    // The halo alone: black, at its strength.
+                    for i in x..next {
+                        let a = (halo_px[y * w + i] * alpha).clamp(0.0, 1.0);
+                        if a <= 1.0 / 512.0 {
+                            continue;
+                        }
+                        any = true;
+                        let p = &mut bgra[(y * w + i) * 4..(y * w + i) * 4 + 4];
+                        p[0] = 0;
+                        p[1] = 0;
+                        p[2] = 0;
+                        p[3] = (a * 255.0).round() as u8;
+                    }
                 }
+                x = next;
             }
         }
     }
     any.then(|| image(bgra))
 }
 
-/// Coverage of `polys` (pixel coordinates) on a `w` × `h` grid, nonzero, and
-/// the x-runs of each row that may be nonzero.
-fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize) -> (Vec<f32>, Runs) {
-    let mut cov = vec![0f32; w * h];
+/// Coverage of `polys` (pixel coordinates) on a `w` × `h` grid into `cell`,
+/// nonzero, and the x-runs of each row that may be nonzero.
+fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, cell: &mut Cell) {
     let mut runs = Runs::new(h);
+    let cov = cell.open(w, h);
     // Edges as (x0, y0, x1, y1, direction), top to bottom.
     let mut edges: Vec<(f32, f32, f32, f32, i32)> = vec![];
     for poly in polys {
@@ -487,7 +637,8 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize) -> (Vec<f32>, Runs) {
         }
     }
     if edges.is_empty() {
-        return (cov, runs);
+        cell.keep(runs);
+        return;
     }
     let top = edges.iter().map(|e| e.1).fold(f32::INFINITY, f32::min).max(0.0);
     let bottom = edges.iter().map(|e| e.3).fold(f32::NEG_INFINITY, f32::max).min(h as f32);
@@ -495,7 +646,8 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize) -> (Vec<f32>, Runs) {
     let first = (top * SUB as f32).floor() as usize;
     let last = ((bottom * SUB as f32).ceil() as usize).min(h * SUB);
     if last <= first {
-        return (cov, runs);
+        cell.keep(runs);
+        return;
     }
     // An edge enters and leaves a sub-scanline: only the ones crossing the
     // sub-scanline are tested, not the whole outline for every sub-row.
@@ -538,7 +690,7 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize) -> (Vec<f32>, Runs) {
             }
         }
     }
-    (cov, runs)
+    cell.keep(runs);
 }
 
 fn span(row: &mut [f32], a: f32, b: f32, weight: f32) {
@@ -564,24 +716,29 @@ fn span(row: &mut [f32], a: f32, b: f32, weight: f32) {
 }
 
 /// Three box passes of `radius` px (close to a Gaussian) over `src`, worked
-/// only where `runs` say it can be nonzero: the halo and its own runs.
-fn blur(src: &[f32], w: usize, h: usize, radius: f32, runs: &Runs) -> (Vec<f32>, Runs) {
+/// only where `runs` say it can be nonzero: the halo, left in `a`, and its own
+/// runs.
+fn blur(src: &[f32], w: usize, h: usize, radius: f32, runs: &Runs, a: &mut Cell, b: &mut Cell) -> Runs {
     let r = radius.round().max(1.0) as usize;
-    let mut a = vec![0f32; w * h];
-    for (y, spans) in runs.rows.iter().enumerate() {
-        for &(x0, x1) in spans {
-            a[y * w + x0 as usize..y * w + x1 as usize].copy_from_slice(&src[y * w + x0 as usize..y * w + x1 as usize]);
+    {
+        let px = a.open(w, h);
+        for (y, spans) in runs.rows.iter().enumerate() {
+            for &(x0, x1) in spans {
+                px[y * w + x0 as usize..y * w + x1 as usize].copy_from_slice(&src[y * w + x0 as usize..y * w + x1 as usize]);
+            }
         }
     }
-    let mut b = vec![0f32; w * h];
     let mut rows = runs.clone();
+    a.keep(rows.clone());
     for _ in 0..3 {
-        rows = across(&a, &mut b, w, h, r, &rows);
-        let cols = rows.transposed(w);
-        let out = down(&b, &mut a, w, h, r, &cols);
+        let out = across(&a.px, b.open(w, h), w, h, r, &rows);
+        b.keep(out.clone());
+        let cols = out.transposed(w);
+        let out = down(&b.px, a.open(w, h), w, h, r, &cols);
         rows = out.transposed(h);
+        a.keep(rows.clone());
     }
-    (a, rows)
+    rows
 }
 
 /// A box pass across `src`'s rows, `r` either side, over the runs `rows`
@@ -692,10 +849,92 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    fn ref_layers(layers: &[Layer]) -> Vec<reference::Layer> {
+        layers.iter().map(|l| reference::Layer { polys: l.polys.clone(), color: l.color, halo: l.halo }).collect()
+    }
+
+    /// Every mark the app draws, rasterised by this code and by `d6d3dd76`'s
+    /// copy of it: the same BGRA, two units a channel at worst, boxes exact.
+    #[test]
+    fn every_mark_still_matches_d6d3dd76() {
+        let paper = gpui::white();
+        let selection = gpui::hsla(0.13, 0.95, 0.55, 1.0);
+        let (mut marks, mut worst) = (0usize, (0i32, String::new()));
+        let mut check = |label: String, layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32| {
+            let got = render(layers, origin, extent, scale).expect(&label);
+            let want = reference::render(&ref_layers(layers), origin, extent, scale).expect(&label);
+            let image = got.image.as_ref().expect("sprite");
+            let size = image.size(0);
+            let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+            let got = image.as_bytes(0).expect("frame");
+            assert_eq!((w, h, got.len()), (want.1, want.2, want.0.len()), "{label}: box");
+            let (mut d, mut at) = (0i32, 0usize);
+            for (i, (a, b)) in got.iter().zip(&want.0).enumerate() {
+                let e = (*a as i32 - *b as i32).abs();
+                if e > d {
+                    (d, at) = (e, i);
+                }
+            }
+            let at = format!("({},{}) {}", (at / 4) % w, (at / 4) / w, ["B", "G", "R", "A"][at % 4]);
+            if d > worst.0 {
+                worst = (d, format!("{label}: {at}"));
+            }
+            if label.starts_with("box") {
+                assert_eq!(d, 0, "{label}: a box must be exact, worst {d} at {at}");
+            }
+            assert!(d <= 2, "{label}: max delta {d} at {at}");
+            marks += 1;
+        };
+        for scale in [1.0f32, 1.5, 2.0] {
+            for name in ["IMG_0001.CR3", "DSC_0001.NEF"] {
+                for rating in 1..=5u8 {
+                    let (layers, origin, extent) = star_plan(name, rating, paper);
+                    check(format!("stars {rating} {name} @{scale}"), &layers, origin, extent, scale);
+                }
+                for (w, h) in [(264.0f32, 176.0), (240.0, 360.0), (540.0, 360.0)] {
+                    let (layers, origin, extent) = cross_plan(name, w, h, paper);
+                    check(format!("cross {w}x{h} {name} @{scale}"), &layers, origin, extent, scale);
+                }
+                for (kind, color) in [(BoxInk::Strip, paper), (BoxInk::Grid, paper), (BoxInk::Selection, selection)] {
+                    for (w, h) in [(264.0f32, 176.0), (540.0, 360.0)] {
+                        let (layers, origin, extent) = box_plan(kind, name, w, h, color);
+                        check(format!("box {kind:?} {w}x{h} {name} @{scale}"), &layers, origin, extent, scale);
+                    }
+                }
+            }
+        }
+        println!("{marks} marks compared; worst {worst:?}");
+    }
+
+    /// A page's marks are made together, and the page then finds them cached.
+    #[test]
+    fn bake_makes_a_page_of_marks_once() {
+        let mut sprites = MarkSprites::default();
+        let paper = gpui::white();
+        let names: Vec<String> = (0..16).map(|i| format!("IMG_{i:04}.CR3")).collect();
+        let marks: Vec<Mark<'_>> = names
+            .iter()
+            .flat_map(|name| {
+                [
+                    Mark::Stars { name: name.as_str(), rating: 5, scale: 2.0, color: paper },
+                    Mark::Cross { name: name.as_str(), w: 540.0, h: 360.0, scale: 2.0, color: paper },
+                ]
+            })
+            .collect();
+        sprites.bake(&marks);
+        assert_eq!(sprites.made, 32, "sixteen frames' stars and crosses");
+        assert!(sprites.stars(&names[0], 5, 2.0, paper).is_some(), "a baked mark is a hit");
+        sprites.bake(&marks);
+        assert_eq!(sprites.made, 32, "a warm page bakes nothing");
+    }
+
+
     #[test]
     fn coverage_of_a_square_is_exact_inside_and_fractional_at_its_edges() {
         let square = vec![vec![(1.5, 1.0), (4.5, 1.0), (4.5, 3.0), (1.5, 3.0)]];
-        let (cov, _) = coverage(&square, 6, 4);
+        let mut cell = Cell::default();
+        coverage(&square, 6, 4, &mut cell);
+        let cov = &cell.px;
         let at = |x: usize, y: usize| cov[y * 6 + x];
         assert!((at(2, 1) - 1.0).abs() < 1e-5 && (at(3, 2) - 1.0).abs() < 1e-5);
         assert!((at(1, 1) - 0.5).abs() < 1e-5, "half the pixel: {}", at(1, 1));
@@ -717,7 +956,9 @@ mod tests {
                 (cx + r * a.cos(), cy + r * a.sin())
             })
             .collect();
-        let (cov, _) = coverage(&[pts], 40, 40);
+        let mut cell = Cell::default();
+        coverage(&[pts], 40, 40, &mut cell);
+        let cov = &cell.px;
         assert!(cov[20 * 40 + 20] > 0.99, "the pentagon in the middle is filled");
         assert_eq!(cov[2 * 40 + 2], 0.0);
     }

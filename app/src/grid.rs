@@ -39,6 +39,7 @@ use negs_library::{Filter, Flag, Item, Selection};
 
 use crate::NegsApp;
 use crate::marks_gpui::{BoxInk, paint_highlighter, paint_pencil};
+use crate::marks_raster::Mark;
 use crate::strip::{self, Cell, FramePaint, Inks};
 use crate::thumbs::{Thumb, Want};
 use crate::tile_cache::cover_bounds;
@@ -990,6 +991,15 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
     } else {
         0..0
     };
+    // The page's marks, made together on every core before the frame paints.
+    let marks: Vec<Mark<'_>> = range
+        .clone()
+        .flat_map(|i| {
+            let f = grid.layout.frames[i];
+            strip::cell_marks(&grid.cells[i], f.w as f32, f.h as f32, scale as f32, &inks, true)
+        })
+        .collect();
+    sprites.bake(&marks);
     let cells: Vec<CellPaint> = range
         .map(|i| {
             let f = grid.layout.frames[i];

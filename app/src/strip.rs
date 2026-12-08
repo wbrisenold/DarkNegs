@@ -31,7 +31,7 @@ use negs_library::{Flag, Item, Selection, Summary};
 
 use crate::NegsApp;
 use crate::marks_gpui::{BoxInk, paint_box, paint_cross, paint_dot, paint_highlighter, paint_pencil, paint_star};
-use crate::marks_raster::{MarkSprites, Sprite};
+use crate::marks_raster::{Mark, MarkSprites, Sprite};
 use crate::theme_gpui::{GpuiTheme, hex};
 use crate::thumbs::{self, Thumb, Thumbs, Want};
 use crate::tile_cache::cover_bounds;
@@ -528,6 +528,25 @@ impl FramePaint {
     }
 }
 
+/// The marks one cell at `w` × `h` asks for: exactly what `with_sprites` looks
+/// up, so a page can have them all made before it paints. `grid`: the grid's
+/// boxes, else the strip's.
+pub fn cell_marks<'a>(cell: &'a Cell, w: f32, h: f32, scale: f32, inks: &Inks, grid: bool) -> Vec<Mark<'a>> {
+    let mut marks = Vec::with_capacity(2);
+    if cell.summary.rating > 0 {
+        marks.push(Mark::Stars { name: cell.name.as_str(), rating: cell.summary.rating.min(5), scale, color: inks.paper });
+    }
+    match cell.summary.flag {
+        Some(Flag::Reject) => marks.push(Mark::Cross { name: cell.name.as_str(), w, h, scale, color: inks.paper }),
+        Some(Flag::Pick) => marks.push(Mark::Box { kind: if grid { BoxInk::Grid } else { BoxInk::Strip }, name: cell.name.as_str(), w, h, scale, color: inks.paper }),
+        None => {}
+    }
+    if grid && cell.selected {
+        marks.push(Mark::Box { kind: BoxInk::Selection, name: cell.name.as_str(), w, h, scale, color: inks.selection });
+    }
+    marks
+}
+
 /// A thumbnail filling `r` (cropped to fill, as the views do), faded to
 /// `opacity` over `under` (the ground it lies on), else bare film.
 pub fn paint_picture(window: &mut Window, thumb: Option<&Arc<Thumb>>, r: Bounds<Pixels>, opacity: f32, under: Hsla, blank: Hsla) -> bool {
@@ -753,6 +772,12 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
     let inks = Inks::of(&app.theme);
     let NegsApp { strip, thumbs, sprites, .. } = app;
     let range = strip.layout.indices(strip.scroll - rules::STRIP_MARGIN, strip.scroll + width + rules::STRIP_MARGIN);
+    // The page's marks, made together on every core before the frame paints.
+    let marks: Vec<Mark<'_>> = range
+        .clone()
+        .flat_map(|i| cell_marks(&strip.cells[i], strip.layout.widths[i] as f32, rules::PICTURE as f32, scale, &inks, false))
+        .collect();
+    sprites.bake(&marks);
     let frames: Vec<(f32, f32, FramePaint, f32)> = range
         .map(|i| {
             let cell = &strip.cells[i];
