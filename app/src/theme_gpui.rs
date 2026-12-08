@@ -29,6 +29,13 @@ const NEWSREADER_400_SMALL13: &[u8] = include_bytes!("../fonts/Newsreader-Negs-4
 const NEWSREADER_ITALIC_400_SMALL13: &[u8] = include_bytes!("../fonts/Newsreader-Negs-Italic-400-Small13.ttf");
 const NEWSREADER_400_SMALL14: &[u8] = include_bytes!("../fonts/Newsreader-Negs-400-Small14.ttf");
 const NEWSREADER_ITALIC_400_SMALL14: &[u8] = include_bytes!("../fonts/Newsreader-Negs-Italic-400-Small14.ttf");
+// The Mac's `Theme.text` family: technical words in JetBrains Mono, the
+// caption, status line, title name and stock names.
+const JETBRAINS_MONO: &[u8] = include_bytes!("../fonts/JetBrainsMono-Negs.ttf");
+const JETBRAINS_MONO_ITALIC: &[u8] = include_bytes!("../fonts/JetBrainsMono-Negs-Italic.ttf");
+
+/// The mono family `Theme.textFont` uses on the Mac.
+pub const MONO_FAMILY: &str = "JetBrains Mono Negs";
 
 /// Distinct family names per static Newsreader weight so CoreText / DirectWrite
 /// never collide PostScript names across weights.
@@ -149,6 +156,8 @@ pub fn register_fonts(cx: &App) -> anyhow::Result<()> {
         Cow::Borrowed(NEWSREADER_ITALIC_400_SMALL13),
         Cow::Borrowed(NEWSREADER_400_SMALL14),
         Cow::Borrowed(NEWSREADER_ITALIC_400_SMALL14),
+        Cow::Borrowed(JETBRAINS_MONO),
+        Cow::Borrowed(JETBRAINS_MONO_ITALIC),
     ]);
     #[cfg(target_os = "windows")]
     {
@@ -388,6 +397,29 @@ impl GpuiTheme {
             fallbacks: None,
             weight,
             style: FontStyle::Normal,
+        }
+    }
+
+    /// JetBrains Mono, the Mac's `Theme.text` family: title name, caption,
+    /// status line and stock names.
+    pub fn mono_font(&self, weight: FontWeight) -> Font {
+        Font {
+            family: SharedString::from(MONO_FAMILY),
+            features: self.tabular_features.clone(),
+            fallbacks: None,
+            weight,
+            style: FontStyle::Normal,
+        }
+    }
+
+    /// JetBrains Mono Italic: the caption's facts and the label's `printed on`.
+    pub fn mono_italic_font(&self, weight: FontWeight) -> Font {
+        Font {
+            family: SharedString::from(MONO_FAMILY),
+            features: self.tabular_features.clone(),
+            fallbacks: None,
+            weight,
+            style: FontStyle::Italic,
         }
     }
 }

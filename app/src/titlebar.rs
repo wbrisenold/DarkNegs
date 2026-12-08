@@ -5,7 +5,7 @@
 //! vector window caption buttons off the Mac.
 
 use gpui::{
-    AnyElement, Bounds, Context, Font, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, App, Bounds, Context, Font, FontWeight, InteractiveElement, IntoElement, MouseButton,
     PathBuilder, Pixels, SharedString, Styled, TextRun, Window, WindowControlArea, canvas, div,
     fill, point, prelude::*, px, size,
 };
@@ -18,7 +18,7 @@ use crate::theme_gpui::{GpuiTheme, hex, scale};
 
 /// Height of the title band (`L7`, matching SwiftUI `Theme.Size.titleBar` and
 /// Win32 `titlebar::HEIGHT`).
-pub const TITLEBAR_HEIGHT: f32 = 38.0;
+pub const TITLEBAR_HEIGHT: f32 = 44.0;
 
 /// Width of each Windows/Linux caption button (`46 × 38 DIP`, Win32 `titlebar.rs:43`).
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.0;
@@ -146,14 +146,16 @@ pub fn title_room(
         MENU_INSET + menu_bar_width + NAME_GAP
     };
     let left_used = left_used + (if switcher_w > 0.0 { switcher_w + 2.0 * NAME_GAP } else { 0.0 });
-    let view_switch_w = if has_photo { 196.0 + 18.0 } else { 0.0 };
+    // The Mac's current band has no Grid · Photo · Compare switch; only
+    // Export (and Adjustments while the column is shut) take the right.
     let captions_w = if !is_mac && !fullscreen {
         3.0 * CAPTION_BUTTON_WIDTH
     } else {
         0.0
     };
-    let right_gap = 16.0;
-    (viewport_w - left_used - view_switch_w - captions_w - right_gap).max(0.0)
+    // The Mac's Export and Adjustments keep their room on the right.
+    let right_gap = if has_photo { 214.0 } else { 16.0 };
+    (viewport_w - left_used - captions_w - right_gap).max(0.0)
 }
 
 /// One segment of the workspace switcher (`TitleBar.swift`
@@ -166,7 +168,7 @@ fn workspace_word(
     theme: &GpuiTheme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let font = theme.ui_font(FontWeight::SEMIBOLD);
+    let font = theme.mono_font(FontWeight::SEMIBOLD);
     // The Mac's NSSegmentedControl selects with a neutral raised fill, not
     // the theme's accent (`TitleBar.swift`'s `workspaceSwitcher`).
     let (fill, on_fill) = (theme.subtle_active, theme.paper);
@@ -235,6 +237,7 @@ fn workspace_switcher(
         .into_any_element()
 }
 
+#[allow(dead_code)]
 fn view_switch_word(
     id: &'static str,
     label: &'static str,
@@ -326,15 +329,6 @@ pub fn render_titlebar(
     let is_mac = cfg!(target_os = "macos");
     let fullscreen = window.is_fullscreen();
     let has_photo = app.model.source.is_some();
-    let library = app.model.workspace == Workspace::Library;
-    // Develop's Grid · Photo · Compare has no meaning over the Library.
-    let view_switch = has_photo && !library;
-
-    let in_grid = app.model.shelf.in_grid;
-    let can_grid = app.model.shelf.library.is_some() && has_photo && !app.model.cropping();
-    let comparing = app.model.comparison().is_some();
-    let can_compare = comparing || app.model.compare_word().0;
-    let in_grid = in_grid && !comparing;
 
     let left_pad = if is_mac {
         if fullscreen {
@@ -346,7 +340,9 @@ pub fn render_titlebar(
         MENU_INSET
     };
 
-    let (title_font, title_size) = theme.serif_spec(scale::TITLE_NAME, 600.0, false);
+    // The Mac's title name is `Theme.textFont(13, weight: 600)`: JetBrains
+    // Mono, not the editorial serif.
+    let (title_font, title_size) = (theme.mono_font(FontWeight::SEMIBOLD), 13.0);
     let raw_title = title_text(app);
     // Approximate menu bar width off-Mac: 5 words (`File Edit Photo View Help`).
     let menu_bar_approx = if is_mac { 0.0 } else { 232.0 };
@@ -354,7 +350,7 @@ pub fn render_titlebar(
         f32::from(window.viewport_size().width),
         is_mac,
         fullscreen,
-        view_switch,
+        has_photo,
         menu_bar_approx,
         WORKSPACE_SWITCHER_WIDTH,
     );
@@ -407,7 +403,7 @@ pub fn render_titlebar(
                         .child(shown_title),
                 ),
         )
-        // Flexible drag region between title and ViewSwitch.
+        // Flexible drag region between title and the studio controls.
         .child(
             div()
                 .flex_1()
@@ -415,84 +411,87 @@ pub fn render_titlebar(
                 .h_full()
                 .window_control_area(WindowControlArea::Drag),
         )
-        // Right: bare italic Newsreader `Grid · Photo · Compare` (only when a photo is open, `L10`).
-        .when(view_switch, |d| {
-            let grid_tip = if comparing {
-                "Stop comparing and show all photographs (G)".to_string()
-            } else {
-                "All Photographs (G)".to_string()
-            };
-            let photo_tip = if comparing {
-                "Stop comparing and edit the photograph".to_string()
-            } else {
-                "Edit Photograph (E)".to_string()
-            };
-            let compare_tip = if comparing {
-                "Comparing two photographs (C to leave)".to_string()
-            } else {
-                app.model.compare_word().1
-            };
-            d.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.0))
-                    .pr(px(if is_mac { 22.0 } else { 18.0 }))
-                    .h_full()
-                    .child(view_switch_word(
-                        "tb-grid",
-                        "Grid",
-                        in_grid,
-                        !can_grid,
-                        grid_tip,
-                        theme,
-                        cx.listener(|this, _, window, cx| {
-                            if this.model.comparison().is_some() {
-                                this.model.leave_compare();
-                                crate::grid::open(this);
-                                this.after_model_update(cx);
-                                cx.notify();
-                            } else if !this.model.shelf.in_grid {
-                                this.toggle_grid(window, cx);
-                            }
-                        }),
-                    ))
-                    .child(view_switch_word(
-                        "tb-photo",
-                        "Photo",
-                        !in_grid && !comparing,
-                        false,
-                        photo_tip,
-                        theme,
-                        cx.listener(|this, _, window, cx| {
-                            if this.model.comparison().is_some() {
-                                this.model.leave_compare();
-                                this.after_model_update(cx);
-                                cx.notify();
-                            } else if this.grid.shown && this.model.shelf.in_grid {
-                                this.toggle_grid(window, cx);
-                            }
-                        }),
-                    ))
-                    .child(view_switch_word(
-                        "tb-compare",
-                        "Compare",
-                        comparing,
-                        !can_compare,
-                        compare_tip,
-                        theme,
-                        cx.listener(|this, _, _window, cx| {
-                            if this.model.comparison().is_none() {
-                                crate::compare_view::toggle(this);
-                                this.after_model_update(cx);
-                                cx.notify();
-                            }
-                        }),
-                    )),
-            )
-        })
+        // Right: the Mac's Export, and Adjustments while the column is shut.
+        .when(has_photo, |d| d.child(studio_controls(app, theme, is_mac, cx)))
         .children(caption_buttons(theme, window, false))
+}
+
+/// The Mac title band's `Export` and `Adjustments` buttons
+/// (`TitleBar.swift`'s `configureToolbarButton`): small mono words in a
+/// bordered panel pill.
+fn studio_controls(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    is_mac: bool,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let can_export = app.model.can_export();
+    let reopen = !app.model.inspector_visible && !app.model.cropping();
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .pr(px(if is_mac { 22.0 } else { 10.0 }))
+        .h_full()
+        .when(reopen, |d| {
+            d.child(studio_button(
+                "tb-adjustments",
+                "Adjustments",
+                "≡",
+                true,
+                theme,
+                cx.listener(|this, _, _window, cx| {
+                    this.model.inspector_visible = true;
+                    this.model.show_pane(negs_app::model::Pane::Adjustments);
+                    this.after_model_update(cx);
+                    cx.notify();
+                }),
+            ))
+        })
+        .child(studio_button(
+            "tb-export",
+            "Export",
+            "↑",
+            can_export,
+            theme,
+            cx.listener(|this, _, _window, cx| crate::export_card::open(this, true, cx)),
+        ))
+        .into_any_element()
+}
+
+fn studio_button(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    enabled: bool,
+    theme: &GpuiTheme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (panel, line, paper, dim) = (theme.panel, theme.line, theme.paper, theme.dim);
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(24.0))
+        .px(px(9.0))
+        .rounded(px(6.0))
+        .bg(panel)
+        .border_1()
+        .border_color(line)
+        .font(theme.mono_font(FontWeight::SEMIBOLD))
+        .text_size(px(12.0))
+        .text_color(if enabled { paper } else { dim })
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.bg(panel.opacity(0.7)).border_color(dim))
+                .on_click(on_click)
+        })
+        .when(!enabled, |d| d.opacity(0.45))
+        .child(div().text_size(px(11.0)).child(glyph))
+        .child(label)
+        .into_any_element()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

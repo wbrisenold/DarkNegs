@@ -21,8 +21,12 @@ use crate::theme_gpui::{hex, hex_alpha};
 /// Space round the print (§2.3): the side margins, the caption's band above
 /// and the label's two rows below.
 pub const MARGIN: f64 = 48.0;
-pub const CAPTION_BAND: f64 = 54.0;
-pub const LABEL_BAND: f64 = 68.0;
+pub const CAPTION_BAND: f64 = 82.0;
+/// The print label lives in the develop rail now; the print runs to the
+/// status line (`NegsApp.swift`'s `labelBand = 0`).
+pub const LABEL_BAND: f64 = 0.0;
+/// Cropping keeps its dial under the frame, so its place reserves the band.
+const CROP_LABEL_BAND: f64 = 68.0;
 
 /// Between the film and the paper on one row, and inside a name.
 const GAP: f64 = 9.0;
@@ -100,7 +104,7 @@ pub fn mark_target(mark: Rect) -> Rect {
 /// the caption's and the label's bands and the side margins
 /// (`CropEditor.place`). Returns the frame and DIPs per photo pixel.
 pub fn crop_place(canvas: Rect, photo: Size) -> (Rect, f64) {
-    let room = Size::new((canvas.width - 2.0 * MARGIN).max(1.0), (canvas.height - CAPTION_BAND - LABEL_BAND).max(1.0));
+    let room = Size::new((canvas.width - 2.0 * MARGIN).max(1.0), (canvas.height - CAPTION_BAND - CROP_LABEL_BAND).max(1.0));
     let scale = if photo.width > 0.0 && photo.height > 0.0 { (room.width / photo.width).min(room.height / photo.height) } else { 1.0 };
     let fitted = Size::new(photo.width * scale, photo.height * scale);
     let frame = Rect::new(
@@ -204,22 +208,27 @@ pub struct TextStyle {
     pub italic: bool,
     /// Inter-character tracking in DIPs (e.g. `-0.24` = `-0.01 em` on `24 pt` film name, `L28`).
     pub tracking: f32,
+    /// `Theme.text`: the caption's technical words are JetBrains Mono.
+    pub mono: bool,
 }
 
 impl TextStyle {
     pub const fn serif(size: f32, weight: f32) -> Self {
-        Self { size, weight, italic: false, tracking: 0.0 }
+        Self { size, weight, italic: false, tracking: 0.0, mono: false }
     }
     pub const fn italic(self) -> Self {
         Self { italic: true, ..self }
+    }
+    pub const fn mono(self) -> Self {
+        Self { mono: true, ..self }
     }
     pub const fn tracked(self, tracking: f32) -> Self {
         Self { tracking, ..self }
     }
 }
 
-pub const CAPTION: TextStyle = TextStyle::serif(15.0, 400.0).italic();
-pub const CAPTION_UPRIGHT: TextStyle = TextStyle::serif(15.0, 400.0);
+pub const CAPTION: TextStyle = TextStyle::serif(15.0, 400.0).italic().mono();
+pub const CAPTION_UPRIGHT: TextStyle = TextStyle::serif(15.0, 400.0).mono();
 pub const FILM: TextStyle = TextStyle::serif(24.0, 600.0).tracked(-0.24);
 pub const KIND: TextStyle = TextStyle::serif(14.0, 400.0).italic();
 pub const PAPER: TextStyle = TextStyle::serif(17.5, 400.0);
@@ -244,13 +253,24 @@ pub struct Painter<'a> {
 
 impl Painter<'_> {
     fn shape(&mut self, text: &str, style: &TextStyle, color: Hsla) -> gpui::ShapedLine {
-        let (f, effective_size) = crate::theme_gpui::serif_font_spec(
-            self.plain,
-            &self.serif,
-            style.size,
-            style.weight,
-            style.italic,
-        );
+        let (f, effective_size) = if style.mono {
+            let font = gpui::Font {
+                family: SharedString::from(crate::theme_gpui::MONO_FAMILY),
+                features: crate::theme_gpui::tabular_features(),
+                fallbacks: None,
+                weight: gpui::FontWeight(style.weight),
+                style: if style.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal },
+            };
+            (font, style.size)
+        } else {
+            crate::theme_gpui::serif_font_spec(
+                self.plain,
+                &self.serif,
+                style.size,
+                style.weight,
+                style.italic,
+            )
+        };
         let run = TextRun { len: text.len(), font: f, color, background_color: None, underline: None, strikethrough: None };
         self.window.text_system().shape_line(SharedString::from(text.to_string()), px(effective_size), &[run], None)
     }
@@ -419,7 +439,9 @@ pub fn paint_caption(p: &mut Painter, canvas: Rect, print: Rect, portrait: bool,
     if m.height <= 0.0 {
         return;
     }
-    let baseline = print.y - 10.0 - (m.height - m.baseline);
+    // The Mac pins the caption in its 24 pt frame at y = 50, above the
+    // print's 82 pt band, rather than to the print's own top.
+    let baseline = canvas.y + 50.0 + (24.0 - m.height).max(0.0) / 2.0 + m.baseline;
     let line_w = line(n);
     let mut x = if portrait {
         (print.mid_x() - line_w / 2.0).clamp(left, (right - line_w).max(left))

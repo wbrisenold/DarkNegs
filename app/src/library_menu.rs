@@ -71,6 +71,8 @@ pub enum Command {
     LibraryAnalyzeSelection,
     LibrarySort(usize),
     LibraryRate(i64),
+    /// The develop rail's output look (`io.render_look`).
+    RenderLook(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -376,6 +378,20 @@ impl NegsApp {
         cx.notify();
     }
 
+    /// The develop rail's OUTPUT row: Original Tone, AgX · Blender Base,
+    /// AgX · Referent Hue.
+    pub fn open_render_look_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let current = negs_app::json::string(&self.model.value("io.render_look")).to_string();
+        let titles = ["Original Tone", "AgX · Blender Base", "AgX · Referent Hue"];
+        let entries = titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| entry(*title, None, true, negs_app::state::RENDER_LOOKS[i] == current, Command::RenderLook(i)))
+            .collect();
+        self.menu = Some(MenuState::new(at, entries));
+        cx.notify();
+    }
+
     pub fn open_filter_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.menu = Some(MenuState::new(at, filter_entries(self)));
         cx.notify();
@@ -529,6 +545,11 @@ impl NegsApp {
                 }
             }
             Command::LibraryRate(stars) => model.browse_key(LibraryKey::Rate(stars)),
+            Command::RenderLook(i) => {
+                if let Some(look) = negs_app::state::RENDER_LOOKS.get(i) {
+                    model.set("io.render_look", serde_json::Value::String((*look).to_string()));
+                }
+            }
         }
         self.after_model_update(cx);
         cx.notify();

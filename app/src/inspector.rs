@@ -42,9 +42,12 @@ use crate::widgets::text_input::{
 };
 use crate::widgets::tone_graph::{ToneGraphState, render_tone_graph};
 
-pub const INSPECTOR_MIN_WIDTH: f32 = 340.0;
+pub const INSPECTOR_MIN_WIDTH: f32 = 380.0;
 pub const INSPECTOR_MAX_WIDTH: f32 = 440.0;
 pub const CANVAS_MIN_WIDTH: f32 = 640.0;
+/// The Mac's first inspector frame (`EditorWindowController`): 400, held
+/// between 380 and 440.
+pub const INSPECTOR_DEFAULT_WIDTH: f32 = 404.0;
 pub const PANE_HEADER_HEIGHT: f32 = 42.0;
 pub const TAB_ROW_HEIGHT: f32 = 50.0;
 
@@ -830,20 +833,21 @@ fn render_pane_header(
         .w_full()
         .h(px(PANE_HEADER_HEIGHT))
         .pt(px(13.0))
-        .px(px(GUTTER))
+        // `Theme.Size.paneInset`, not the rows' 22 pt gutter.
+        .px(px(14.0))
         // Left: Adjustments · Presets
         .child(
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(16.0))
+                .gap(px(10.0))
                 .child(
                     div()
                         .id("pane-tab-adjustments")
                         .tooltip(crate::tooltip::tip("Show the adjustments (F7)", theme))
                         .cursor_pointer()
                         .font(word_font.clone())
-                        .text_size(px(scale::PANE_HEADER))
+                        .text_size(px(11.0))
                         .text_color(if !is_presets { theme.paper } else { theme.dim })
                         .hover(move |s| s.text_color(hover_paper))
                         .active(|s| s.opacity(0.62))
@@ -853,7 +857,7 @@ fn render_pane_header(
                             this.after_model_update(cx);
                             cx.notify();
                         }))
-                        .child("Adjustments"),
+                        .child("Adjust"),
                 )
                 .child(
                     div()
@@ -861,7 +865,7 @@ fn render_pane_header(
                         .tooltip(crate::tooltip::tip("Show the presets (F8)", theme))
                         .cursor_pointer()
                         .font(word_font)
-                        .text_size(px(scale::PANE_HEADER))
+                        .text_size(px(11.0))
                         .text_color(if is_presets { theme.paper } else { theme.dim })
                         .hover(move |s| s.text_color(hover_paper))
                         .active(|s| s.opacity(0.62))
@@ -913,7 +917,7 @@ fn render_pane_header(
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(14.0))
+                .gap(px(10.0))
                 .when(view.total > 0, |el| {
                     el.child(
                         div()
@@ -2033,10 +2037,10 @@ mod tests {
     #[test]
     fn inspector_width_clamps_to_range_and_leaves_canvas_room() {
         assert_eq!(clamp_inspector_width(300.0, 1320.0), INSPECTOR_MIN_WIDTH);
-        assert_eq!(clamp_inspector_width(380.0, 1320.0), 380.0);
+        assert_eq!(clamp_inspector_width(400.0, 1320.0), 400.0);
         assert_eq!(clamp_inspector_width(500.0, 1320.0), INSPECTOR_MAX_WIDTH);
         // Window of 1000 px: max inspector leaving 640 px canvas is 360 px.
-        assert_eq!(clamp_inspector_width(420.0, 1000.0), 360.0);
+        assert_eq!(clamp_inspector_width(420.0, 1000.0), INSPECTOR_MIN_WIDTH);
         // Narrow window: never goes below minimum 340 px.
         assert_eq!(clamp_inspector_width(420.0, 900.0), INSPECTOR_MIN_WIDTH);
     }

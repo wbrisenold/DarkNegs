@@ -16,6 +16,7 @@ mod batch_view;
 mod compare_view;
 mod export_card;
 mod crop_view;
+mod develop_rail;
 mod facts;
 mod grid;
 mod host_gpui;
@@ -231,6 +232,7 @@ pub struct NegsApp {
     /// The strip's and grid's thumbnails, their frames, and the marks' sprites.
     pub thumbs: Thumbs,
     pub strip: StripState,
+    pub rail: develop_rail::RailState,
     pub grid: GridState,
     /// The Library's search, sheet size and place, and what it last reported.
     pub library: library_shell::LibraryState,
@@ -293,8 +295,14 @@ impl NegsApp {
     ) -> Self {
         let prefs = Preferences::load();
         let initial_scope_height = prefs.scope_height;
-        let initial_inspector_width = (prefs.inspector_width as f32)
-            .clamp(inspector::INSPECTOR_MIN_WIDTH, inspector::INSPECTOR_MAX_WIDTH);
+        // Mac opens at 404 when no width was saved; an old 340 is below the
+        // Mac's 380 minimum and widens to the opening width, not the minimum.
+        let saved_inspector_width = prefs.inspector_width as f32;
+        let initial_inspector_width = if saved_inspector_width < inspector::INSPECTOR_MIN_WIDTH {
+            inspector::INSPECTOR_DEFAULT_WIDTH
+        } else {
+            saved_inspector_width.clamp(inspector::INSPECTOR_MIN_WIDTH, inspector::INSPECTOR_MAX_WIDTH)
+        };
         let theme_name =
             initial_theme((!prefs.app_theme.is_empty()).then_some(prefs.app_theme.as_str()));
         let theme = GpuiTheme::from_name(theme_name);
@@ -432,6 +440,7 @@ impl NegsApp {
             tray,
             thumbs,
             strip: StripState::default(),
+            rail: develop_rail::RailState::default(),
             grid: GridState::default(),
             library,
             sprites: MarkSprites::default(),
@@ -1211,7 +1220,7 @@ impl gpui::Render for NegsApp {
             render_canvas(self, window, cx).into_any_element()
         };
         let tray_el = if library { None } else { render_tray(self, window, cx) };
-        let strip_el = if library { None } else { strip::render_strip(self, window, cx) };
+        let rail_el = if library { None } else { develop_rail::render(self, window, cx) };
         let image_only = self.canvas.image_only && !covered;
         let inspector_el = if library {
             None
@@ -1224,7 +1233,6 @@ impl gpui::Render for NegsApp {
         } else {
             render_inspector_column(self, window, cx)
         };
-        let strip_el = if image_only { None } else { strip_el };
         let menu_el = library_menu::render_menu(self, window, cx);
         let card_el = export_card::render(self, window, cx);
         let alert_el = alert::render(self, window, cx);
@@ -1233,7 +1241,6 @@ impl gpui::Render for NegsApp {
         self.stamp_startup("inspector_shown");
         let show_status = !library && self.model.tray_shown().is_none() && !image_only;
         let status_el = if show_status { render_status_bar(self, cx) } else { None };
-        let strip_leader_el = if library { None } else { strip::render_strip_leader(self, cx) };
         let original_menu_el = if show_status { status::render_original_menu(self, cx) } else { None };
         if let Some(bench) = self.bench.as_mut() {
             bench.frame_end();
@@ -1651,6 +1658,7 @@ impl gpui::Render for NegsApp {
                     .min_h_0()
                     .flex()
                     .flex_row()
+                    .when_some(rail_el, |el, rail| el.child(rail))
                     .child(
                         div()
                             .relative()
@@ -1667,10 +1675,8 @@ impl gpui::Render for NegsApp {
                                     .min_h_0()
                                     .flex()
                                     .flex_col()
-                                    .child(canvas_el)
-                                    .when_some(strip_leader_el, |el, leader| el.child(leader)),
+                                    .child(canvas_el),
                             )
-                            .when_some(strip_el, |el, strip| el.child(strip))
                             .when_some(tray_el, |el, tray| el.child(tray))
                             .when_some(status_el, |el, status| el.child(status))
                             .when_some(original_menu_el, |el, menu| el.child(menu)),
@@ -2073,12 +2079,13 @@ fn main() {
             .unwrap_or_else(|| WindowBounds::centered(size(px(1320.0), px(860.0)), cx));
         let options = WindowOptions {
             window_bounds: Some(bounds),
-            window_min_size: Some(size(px(inspector::CANVAS_MIN_WIDTH), px(560.0))),
+            // The Mac's canvas 640 + inspector 380 + the 1 pt divider.
+            window_min_size: Some(size(px(inspector::CANVAS_MIN_WIDTH + inspector::INSPECTOR_MIN_WIDTH + 1.0), px(560.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::from("Negs")),
                 appears_transparent: true,
-                // Matches SwiftUI traffic lights (x=12, y=13 in the 38 pt band, `L6`).
-                traffic_light_position: Some(Point::new(px(12.0), px(13.0))),
+                // Matches SwiftUI traffic lights in the Mac's 44 pt band.
+                traffic_light_position: Some(Point::new(px(12.0), px(16.0))),
             }),
             app_id: Some("negs".to_string()),
             ..Default::default()

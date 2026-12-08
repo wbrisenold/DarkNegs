@@ -990,7 +990,6 @@ pub fn render_canvas(
                     let portrait = !zoomed && print.height > print.width;
                     let mut p = print::Painter { window, cx, serif: scene.serif.clone(), plain: scene.plain };
                     print::paint_caption(&mut p, canvas_rect, print, portrait, &scene.words, &scene.ink);
-                    targets.extend(print::paint_label(&mut p, canvas_rect, print, &scene.words, &scene.ink, scene.hot));
                     if !zoomed && !scene.image_only && scene.croppable && !scene.failed && scene.words.prompt.is_none() {
                         targets.extend(print::paint_trim_marks(window, print, &scene.ink, scene.hot, scene.over_print));
                     }

@@ -4,13 +4,13 @@
 //! - Left: active state (Compare, Export/Batch/Lightroom, Cropping, render
 //!   failure) or `dims · developed in X.XX s` — no film/paper prefix and never
 //!   `theme.accent` text color.
-//! - Right: interactive `Original ⌄` (Hold / Split / Side-by-side + RAW/JPEG
-//!   upward menu, `PencilStroke` / highlighter while active) | `1 × 10` `track`
-//!   rule | `Fit` | `100%` (or `CompareTools` while comparing).
+//! - Right: interactive `Original` (Hold / Split / Side-by-side,
+//!   `PencilStroke` / highlighter while active) | `1 × 10` `track` rule |
+//!   `Fit` | `100%` (or `CompareTools` while comparing).
 
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, IntoElement, MouseButton, PathBuilder, Pixels,
-    SharedString, Styled, canvas, div, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, FontWeight, IntoElement, MouseButton, Pixels, SharedString,
+    Styled, canvas, div, point, prelude::*, px, size,
 };
 use negs_app::compare::{OriginalMode, OriginalReference};
 
@@ -30,8 +30,9 @@ pub fn render_status_bar(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<Any
     }
 
     let theme = &app.theme;
-    let ui_font = theme.ui_font(FontWeight::NORMAL);
-    let ui_semi = theme.ui_font(FontWeight::SEMIBOLD);
+    // The Mac's `Theme.metadata(10.5)`: technical words in JetBrains Mono.
+    let ui_font = theme.mono_font(FontWeight::NORMAL);
+    let ui_semi = theme.mono_font(FontWeight::SEMIBOLD);
 
     let comparing = app.model.comparison().cloned();
     let export_words = crate::batch_view::words(&app.model);
@@ -205,7 +206,7 @@ pub fn render_status_bar(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<Any
                         .px(px(18.0))
                         .bg(theme.canvas)
                         .font(ui_font)
-                        .text_size(px(scale::STATUS))
+                        .text_size(px(10.5))
                         .text_color(theme.dim)
                         .child(div().flex_1().min_w_0().child(left_el))
                         .when_some(right_el, |row, tools| row.child(tools)),
@@ -241,23 +242,6 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
     let highlighter = theme.tokens.highlighter;
     let accent = theme.accent;
     let highlighter_ink = theme.highlighter_ink;
-
-    let caret_canvas = canvas(
-        |_b, _w, _cx| {},
-        move |bounds: Bounds<Pixels>, (), window, _cx| {
-            let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-            let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-            let mut b = PathBuilder::stroke(px(1.15));
-            b.move_to(point(px(cx_p - 3.0), px(cy_p - 1.5)));
-            b.line_to(point(px(cx_p), px(cy_p + 1.5)));
-            b.line_to(point(px(cx_p + 3.0), px(cy_p - 1.5)));
-            if let Ok(path) = b.build() {
-                window.paint_path(path, dim);
-            }
-        },
-    )
-    .w(px(10.0))
-    .h(px(12.0));
 
     div()
         .flex()
@@ -354,27 +338,6 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
                                 })
                                 .child(original_word),
                         ),
-                )
-                .child(
-                    div()
-                        .id("status-original-menu-btn")
-                        .tooltip(crate::tooltip::tip("Choose what Original does", theme))
-                        .w(px(12.0))
-                        .h(px(18.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(!failed, |el| {
-                            el.cursor_pointer().on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _event, _window, cx| {
-                                    cx.stop_propagation();
-                                    this.original_menu_open = !this.original_menu_open;
-                                    cx.notify();
-                                }),
-                            )
-                        })
-                        .child(caret_canvas),
                 ),
         )
         // 1 × 10 vertical track rule
