@@ -13,7 +13,8 @@
 //! - **cross**, **pick box**, **selection box**: at the frame's size.
 //!
 //! A sprite is made the first frame it is needed and comes from the cache
-//! after; the caller paints vector paths for any mark it could not make.
+//! after. A frame makes at most `FRAME_PIXELS` of them; past that the caller
+//! paints vector paths, as the Mac does, and the rest warm in later frames.
 //! Sprites live in a bounded `Lru`; one let go is released from the atlas
 //! through the same queue as thumbnails (`thumbs::release`).
 
@@ -30,6 +31,11 @@ use crate::marks_gpui::BoxInk;
 const SUB: usize = 4;
 /// How far a halo reaches past its mark, in DIPs.
 const HALO_REACH: f32 = 4.0;
+/// Pixels one frame may rasterise into new sprites. Past it the marks are
+/// drawn as vector paths this frame, as the Mac draws them, and their sprites
+/// are made on later frames. Deterministic: a frame of ordinary tiles fits;
+/// a page of large marks warms over frames instead of stalling one.
+const FRAME_PIXELS: usize = 600_000;
 
 /// A mark group's sprite: its image and where it sits relative to the
 /// anchor it was made for (DIPs).
@@ -82,26 +88,37 @@ fn rgba(c: Hsla) -> [f32; 4] {
 
 pub struct MarkSprites {
     lru: Lru<Key, Arc<Sprite>>,
+    spent_px: usize,
     pub made: u64,
 }
 
 impl Default for MarkSprites {
     fn default() -> Self {
-        Self { lru: Lru::new(96 << 20, 1500), made: 0 }
+        Self { lru: Lru::new(96 << 20, 1500), spent_px: 0, made: 0 }
     }
 }
 
 impl MarkSprites {
+    /// A new frame: a fresh pixel allowance.
+    pub fn begin_frame(&mut self) {
+        self.spent_px = 0;
+    }
+
     /// Everything goes (the theme or the window's scale changed).
     pub fn clear(&mut self) {
         self.lru.clear();
     }
 
-    fn get_or_make(&mut self, key: Key, make: impl FnOnce() -> Option<Sprite>) -> Option<Arc<Sprite>> {
+    fn get_or_make(&mut self, key: Key, px: usize, make: impl FnOnce() -> Option<Sprite>) -> Option<Arc<Sprite>> {
         if let Some(s) = self.lru.get(&key) {
             return Some(s.clone());
         }
+        // First sprite always goes: one mark must never depend on the clock.
+        if self.spent_px > 0 && self.spent_px + px > FRAME_PIXELS {
+            return None;
+        }
         let sprite = Arc::new(make()?);
+        self.spent_px += px;
         self.made += 1;
         let bytes = (sprite.size.0 * sprite.size.1 * 4.0 * 4.0) as usize;
         self.lru.insert(key, sprite.clone(), bytes.max(64));
@@ -112,16 +129,16 @@ impl MarkSprites {
     /// first star's centre.
     pub fn stars(&mut self, name: &str, rating: u8, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
         let key = Key::Stars { name: name.to_string(), rating, scale: q(scale), color: color_key(color) };
-        self.get_or_make(key, || {
-            let step = (negs_marks::STAR_SIZE + negs_marks::STAR_GAP) as f32;
+        let step = (negs_marks::STAR_SIZE + negs_marks::STAR_GAP) as f32;
+        let half = negs_marks::STAR_SIZE as f32 / 2.0 + 1.5;
+        let width = (rating.min(5) as f32 - 1.0).max(0.0) * step + 2.0 * half;
+        self.get_or_make(key, sprite_px(width, 2.0 * half, scale), || {
             let mut polys = vec![];
             for i in 0..rating.min(5) as usize {
                 for stroke in negs_marks::star_strokes(name, i) {
                     polys.push(stroke.iter().map(|p| (p.x as f32 + i as f32 * step, p.y as f32)).collect::<Vec<_>>());
                 }
             }
-            let half = negs_marks::STAR_SIZE as f32 / 2.0 + 1.5;
-            let width = (rating.min(5) as f32 - 1.0).max(0.0) * step + 2.0 * half;
             render(&[Layer { polys, color: rgba(color), halo: true }], (-half, -half), (width, 2.0 * half), scale)
         })
     }
@@ -129,7 +146,8 @@ impl MarkSprites {
     /// A reject's cross over a `w` × `h` picture, anchored at its top left.
     pub fn cross(&mut self, name: &str, w: f32, h: f32, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
         let key = Key::Cross { name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) };
-        self.get_or_make(key, || {
+        let px = sprite_px(w + HALO_REACH * 4.0, h + HALO_REACH * 4.0, scale);
+        self.get_or_make(key, px, || {
             let strokes = negs_marks::cross_strokes(w as f64, h as f64, name);
             // Each stroke at its own strength: one layer each.
             let layers: Vec<Layer> = strokes
@@ -148,7 +166,8 @@ impl MarkSprites {
     /// at its top left.
     pub fn pick_box(&mut self, kind: BoxInk, name: &str, w: f32, h: f32, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
         let key = Key::Box { kind: kind as u8, name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) };
-        self.get_or_make(key, || {
+        let px = sprite_px(w + 2.0 * negs_marks::REACH as f32, h + 2.0 * negs_marks::REACH as f32, scale);
+        self.get_or_make(key, px, || {
             let (wd, hd) = (w as f64, h as f64);
             let pick = match kind {
                 BoxInk::Strip => negs_marks::pick_box_strip(wd, hd, name),
@@ -174,6 +193,12 @@ impl MarkSprites {
             render(&[Layer { polys, color: rgba(color), halo: false }], (-reach, -reach), (w + 2.0 * reach, h + 2.0 * reach), scale)
         })
     }
+}
+
+/// Pixels `render` will allocate for a DIP extent at `scale`, before its cap.
+fn sprite_px(w: f32, h: f32, scale: f32) -> usize {
+    let side = |v: f32| (v * scale).ceil().max(1.0) as usize;
+    side(w) * side(h)
 }
 
 fn to_f32(points: &[Pt]) -> Vec<(f32, f32)> {
@@ -515,6 +540,7 @@ mod tests {
         let mut sprites = MarkSprites::default();
         let started = Instant::now();
         for i in 0..20 {
+            sprites.begin_frame();
             let name = format!("IMG_{i:04}.CR3");
             let _ = sprites.stars(&name, 5, 2.0, gpui::white());
             let _ = sprites.pick_box(BoxInk::Grid, &name, 264.0, 176.0, 2.0, gpui::white());

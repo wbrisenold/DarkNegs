@@ -1194,6 +1194,7 @@ impl gpui::Render for NegsApp {
         if viewport_w > 0.0 {
             self.inspector_width = inspector::clamp_inspector_width(self.inspector_width, viewport_w);
         }
+        self.sprites.begin_frame();
         let library = self.model.workspace == Workspace::Library;
         let titlebar_el = render_titlebar(self, window, cx).into_any_element();
         // The grid first: a flight that ends shows the photograph view again.
