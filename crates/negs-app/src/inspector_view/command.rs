@@ -145,6 +145,8 @@ fn set_slider(kind: Kind, value: f64) -> Vec<Effect> {
         Kind::Slider(Adjustment::Slider { path, low, high, step, .. }) => vec![Effect::Set(path, json::num(state::snap(value, low, high, step)))],
         Kind::BorderSlider(_, field) => vec![Effect::SetBorderPercent(field, value)],
         Kind::ExposureOffset => vec![Effect::SetExposureOffset(value)],
+        // 0–80 on the slider, 0–1 in the document.
+        Kind::SilverRetention => vec![Effect::Set(state::SILVER_RETENTION, json::num(state::snap(value, 0.0, 80.0, 1.0) / 80.0))],
         _ => vec![],
     }
 }
@@ -161,6 +163,7 @@ fn reset_row(kind: Kind, double_click: bool) -> Vec<Effect> {
             vec![Effect::Border(BorderChange::Width(field, initial), CHANGE_BORDER)]
         }
         Kind::ExposureOffset => vec![Effect::ResetExposureOffset],
+        Kind::SilverRetention => vec![Effect::ResetValue(state::SILVER_RETENTION)],
         _ => vec![],
     }
 }
@@ -172,13 +175,17 @@ pub fn resettable(facts: &InspectorFacts, id: RowId) -> bool {
         Kind::Toggle(_, path) | Kind::Choice(_, path, _) => facts.is_modified(path),
         Kind::BorderSlider(_, field) => (field.get(&facts.state().border) - field.get(&BorderSettings::default())).abs() > 1e-9,
         Kind::ExposureOffset => facts.exposure_offset_modified(),
+        Kind::SilverRetention => facts.is_modified(state::SILVER_RETENTION),
         _ => false,
     }
 }
 
 /// Whether a row offers Reset to Default (its context menu).
 pub fn has_reset(id: RowId) -> bool {
-    matches!(rows()[id].kind, Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::Toggle(..) | Kind::Choice(..))
+    matches!(
+        rows()[id].kind,
+        Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention | Kind::Toggle(..) | Kind::Choice(..)
+    )
 }
 
 /// What `action` on row `id` does.

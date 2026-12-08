@@ -123,6 +123,9 @@ impl PartialEq for BrightnessMatch {
 }
 
 pub const PREP_EXPOSURE: &str = "prep.exposure_ev";
+/// Silver retention after the scan (`Inspector.swift`'s Silver Retention):
+/// 0–1 in the document, 0–80 on its slider.
+pub const SILVER_RETENTION: &str = "film_render.silver_retention";
 
 /// What a brightness match depends on: everything that changes how bright
 /// the developed photograph is, except the brightness edits that are the

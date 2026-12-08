@@ -523,7 +523,7 @@ fn render_row(
         )
         .into_any_element(),
 
-        Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset => {
+        Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention => {
             let Some(slider) = row.slider else {
                 return div().into_any_element();
             };
@@ -2221,6 +2221,7 @@ mod tests {
             Kind::Toggle(..) => "Toggle",
             Kind::MatchBrightness => "MatchBrightness",
             Kind::ExposureOffset => "ExposureOffset",
+            Kind::SilverRetention => "SilverRetention",
             Kind::FilmFormat => "FilmFormat",
             Kind::More(_) => "More",
             Kind::PreviewSpace => "PreviewSpace",

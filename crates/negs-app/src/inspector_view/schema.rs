@@ -89,6 +89,8 @@ pub enum Kind {
     MatchBrightness,
     /// Prep › Exposure: the user's exposure above the brightness match.
     ExposureOffset,
+    /// Prep › Silver Retention: the film's silver, 0–80 (`Inspector.swift`).
+    SilverRetention,
     /// Lab › Camera › Film format: stills formats, or Custom….
     FilmFormat,
     /// "N more controls…", "Hide …", or "Showing all controls. Show fewer".
@@ -275,6 +277,10 @@ fn build_rows() -> Vec<Row> {
     for row in &mut rows[scene..] {
         row.scene = true;
     }
+    // The film's own silver, after the film renders (Inspector.swift's
+    // `silverRetentionSection`): not a scene edit, so a negative keeps it.
+    add(&mut rows, Kind::Section("Silver Retention"), prep, None, When::Always);
+    add(&mut rows, Kind::SilverRetention, prep, None, When::Always);
     // The AgX look runs after the scan, so a negative keeps it.
     if let Some(row) = agx_look {
         rows[row].scene = false;
@@ -399,6 +405,7 @@ impl Kind {
         match *self {
             Kind::Slider(Adjustment::Slider { title, .. }) | Kind::BorderSlider(title, _) => title,
             Kind::ExposureOffset => "Exposure (EV)",
+            Kind::SilverRetention => "Silver retention",
             Kind::Toggle(title, _) | Kind::BorderToggle(title, _) | Kind::Choice(title, _, _) | Kind::BalancePrint(title, _) => title,
             Kind::MatchBrightness => "Match camera brightness",
             Kind::FilmFormat => "Film format",
@@ -436,6 +443,8 @@ impl Kind {
             Kind::Slider(Adjustment::Slider { low, high, step, .. }) => Some((low, high, step)),
             Kind::BorderSlider(_, field) => Some(field.range()),
             Kind::ExposureOffset => Some((state::PREP_EXPOSURE_RANGE.0, state::PREP_EXPOSURE_RANGE.1, state::PREP_EXPOSURE_STEP)),
+            // The Mac's 0 ... 80 scale, stepped by 1.
+            Kind::SilverRetention => Some((0.0, 80.0, 1.0)),
             _ => None,
         }
     }
@@ -459,6 +468,7 @@ impl Kind {
     pub fn help(&self) -> Option<&'static str> {
         match *self {
             Kind::Slider(Adjustment::Slider { path, .. }) => crate::help::text(path),
+            Kind::SilverRetention => crate::help::text(state::SILVER_RETENTION),
             Kind::Group { title, .. } => crate::help::group(title),
             Kind::More(_) => Some(MORE_HELP),
             Kind::Toggle("Scan film directly", _) => Some("Skip printing and scan the developed film, as for slides."),

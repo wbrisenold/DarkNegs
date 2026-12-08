@@ -378,6 +378,8 @@ pub fn slider_value(facts: &InspectorFacts, kind: &Kind) -> Option<(f64, f64, f6
             let (low, high) = facts.exposure_offset_range();
             Some((facts.exposure_offset(), 0.0, low, high, state::PREP_EXPOSURE_STEP))
         }
+        // The document holds 0–1; the Mac's slider shows 0–80 (`/80`).
+        Kind::SilverRetention => Some((json::number(facts.value(state::SILVER_RETENTION)) * 80.0, 0.0, 0.0, 80.0, 1.0)),
         Kind::Slider(Adjustment::Slider { path, low, high, step, .. }) => Some((json::number(facts.value(path)), json::number(facts.default_value(path)), low, high, step)),
         Kind::BorderSlider(_, field) => {
             let (low, high, step) = field.range();
@@ -455,7 +457,7 @@ fn row_view(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, row: &Row, open
                 v.switch_enabled = catalog && !v.skipped;
             }
         }
-        Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset => {
+        Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention => {
             if let Some((value, default, low, high, step)) = slider_value(facts, &row.kind) {
                 if let Kind::Slider(Adjustment::Slider { title, path, .. }) = row.kind
                     && let Some(bw) = state::bw_title(path)
@@ -469,8 +471,14 @@ fn row_view(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, row: &Row, open
                 v.changed = match row.kind {
                     Kind::Slider(Adjustment::Slider { path, .. }) => facts.is_modified(path),
                     Kind::ExposureOffset => facts.exposure_offset_modified(),
+                    Kind::SilverRetention => facts.is_modified(state::SILVER_RETENTION),
                     _ => (value - default).abs() > 1e-7,
                 };
+                // A B&W film has no silver to keep, and a scanned film has
+                // no print to retain it in (Inspector.swift's `.disabled`).
+                if matches!(row.kind, Kind::SilverRetention) {
+                    v.enabled = on && !facts.film_is_bw() && !scanning;
+                }
                 v.help = Some(Cow::Owned(format!("Reset to {}", format(default, step, decimal))));
             }
         }

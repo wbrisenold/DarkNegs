@@ -723,7 +723,7 @@ fn create_row(ins: &mut Inspector, fonts: &super::Fonts, index: usize) {
                 controls.push(on);
             }
         }
-        Kind::Slider(Adjustment::Slider { .. }) | Kind::BorderSlider(..) | Kind::ExposureOffset => {
+        Kind::Slider(Adjustment::Slider { .. }) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention => {
             // The Exposure's range moves with the match; the number of steps doesn't.
             let title = kind.label();
             let Some((low, high, step)) = kind.range() else { unreachable!() };
@@ -1007,7 +1007,7 @@ fn place_rows_at(ins: &mut Inspector, fit: bool) -> i32 {
                 }
                 top + line
             }
-            Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset => {
+            Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention => {
                 // One line: the label, the track, the value and its ↺.
                 positions.push((c[0], gutter, y, column - gutter, row_h));
                 let reset_x = right - ins.px(10.0);
@@ -1412,7 +1412,7 @@ fn update_values(ins: &mut Inspector, view: &InspectorView, model: &Model) {
                     ink::set_look(c[1], ink::Look { skipped: v.skipped, ..Default::default() });
                 }
             }
-            Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset => {
+            Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention => {
                 let Some(slider) = v.slider else { continue };
                 if let Kind::Slider(Adjustment::Slider { path, .. }) = row.kind
                     && state::bw_title(path).is_some()
@@ -1712,7 +1712,7 @@ fn command(app: &mut App, id: u16, code: u32, hwnd: HWND) {
         (Kind::FlatField, RESET) if clicked => RowAction::Press(1),
         (Kind::Actions(_) | Kind::ToneGraph | Kind::BorderStyles, p) if clicked => RowAction::Press(p as usize),
         (Kind::Group { enable: Some(_), .. } | Kind::Toggle(..) | Kind::MatchBrightness | Kind::BorderToggle(..), CHECK) if clicked => RowAction::Check(checked()),
-        (Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset, RESET) if clicked => RowAction::Reset { double_click: DOUBLE_CLICK_RESET.get() },
+        (Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention, RESET) if clicked => RowAction::Reset { double_click: DOUBLE_CLICK_RESET.get() },
         (_, LABEL) if code == STN_DBLCLK && !draw::is_dimmed(hwnd) => RowAction::Reset { double_click: DOUBLE_CLICK_RESET.get() },
         (Kind::FilmFormat | Kind::PreviewSpace | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) | Kind::DevTime(_), COMBO) if code == CBN_SELCHANGE => RowAction::Select(selection()),
         _ => return,

@@ -50,6 +50,7 @@ fn full() -> Fixture {
             Kind::Slider(Adjustment::Slider { path, low, high, .. }) => (path, js::num(0.0f64.clamp(low, high))),
             Kind::Toggle(_, path) => (path, Value::Bool(false)),
             Kind::Choice(_, path, options) => (path, Value::String(options[0].into())),
+            Kind::SilverRetention => (state::SILVER_RETENTION, js::num(0.0)),
             _ => continue,
         };
         if state::grain_lane(path).is_none() && js::get(&f.defaults, path).is_null() {
@@ -630,4 +631,49 @@ fn rows_are_fixed_and_say_their_help() {
     let mut g = full();
     g.stocks = vec![stock("other", "Other", false, false)];
     assert!(g.facts().stock_times(false).is_empty() && !g.facts().has_catalog() == g.stocks.is_empty());
+}
+
+/// Silver Retention is the Mac's Prep slider (`Inspector.swift:1463-1475`):
+/// 0–80 shown, the document's 0–1 divided by 80 into it, off for B&W and
+/// scan film.
+#[test]
+fn silver_retention_shows_the_macs_slider_and_writes_the_document() {
+    let mut f = full();
+    f.tab = Tab::Prep;
+    let row = row_of(&f.view(), |k| *k == Kind::SilverRetention);
+    assert_eq!(row.title, "Silver retention");
+    let s = row.slider.unwrap();
+    assert_eq!((s.value, s.low, s.high, s.step, s.default), (0.0, 0.0, 80.0, 1.0, 0.0));
+    assert_eq!(Kind::SilverRetention.help(), crate::help::text(state::SILVER_RETENTION));
+    assert!(Kind::SilverRetention.help().is_some_and(|help| help.contains("silver")));
+
+    // The ends of the slider are the ends of the parameter.
+    let id = id_of(|k| *k == Kind::SilverRetention);
+    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Set(0.0)), [Effect::Set(state::SILVER_RETENTION, js::num(0.0))]);
+    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Set(80.0)), [Effect::Set(state::SILVER_RETENTION, js::num(1.0))]);
+    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Set(40.0)), [Effect::Set(state::SILVER_RETENTION, js::num(0.5))]);
+    // A track position is the slider's own step.
+    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Track(80, Track::Step)), [Effect::Set(state::SILVER_RETENTION, js::num(1.0))]);
+
+    let effects = dispatch(&f.facts(), &f.ui(), id, RowAction::Set(80.0));
+    apply(&mut f, effects);
+    assert_eq!(f.facts().value(state::SILVER_RETENTION), &js::num(1.0));
+    let shown = row_of(&f.view(), |k| *k == Kind::SilverRetention);
+    assert_eq!((shown.value.as_str(), shown.changed), ("80", true));
+    assert!(command::resettable(&f.facts(), id));
+    // The edit is the document's, as the sidecar writes it.
+    let document = serde_json::to_string(&f.state).unwrap();
+    let restored: state::EditState = serde_json::from_str(&document).unwrap();
+    assert_eq!(js::get(&restored.params, state::SILVER_RETENTION), &js::num(1.0));
+    let effects = dispatch(&f.facts(), &f.ui(), id, RowAction::Reset { double_click: false });
+    apply(&mut f, effects);
+    assert_eq!(f.facts().value(state::SILVER_RETENTION), &js::num(0.0));
+
+    // B&W film has no silver to keep; a scanned film has no print to keep it in.
+    f.state.film = "trix".into();
+    assert!(!row_of(&f.view(), |k| *k == Kind::SilverRetention).enabled);
+    f.state.film = "portra".into();
+    assert!(row_of(&f.view(), |k| *k == Kind::SilverRetention).enabled);
+    f.set("io.scan_film", json!(true));
+    assert!(!row_of(&f.view(), |k| *k == Kind::SilverRetention).enabled);
 }
