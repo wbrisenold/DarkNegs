@@ -5,7 +5,7 @@
 //! (the Mac's menu bar) can't carry these; ours can.
 
 use gpui::{Action, App, Window};
-use negs_app::model::Pane;
+use negs_app::model::{Pane, Workspace};
 use negs_library::Flag;
 
 use crate::*;
@@ -35,9 +35,13 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
     let cropping = model.cropping();
     let library = model.shelf.library.as_ref();
     let can = model.can_change_library();
+    // The Library's marks are the browse selection's, not the open folder's.
+    let browsing = model.workspace == Workspace::Library;
+    let browse_current = browsing.then(|| model.browse.current().map(|photo| (photo.rating, photo.flag))).flatten();
+    let marks_can = if browsing { !model.browse.targets().is_empty() } else { can };
     let summary = library.zip(model.rating_targets().first().cloned()).map(|(l, i)| l.summary(&i));
-    let rating = summary.as_ref().map(|s| s.rating as i64);
-    let flag = summary.as_ref().and_then(|s| s.flag);
+    let rating = if browsing { browse_current.map(|(stars, _)| stars as i64) } else { summary.as_ref().map(|s| s.rating as i64) };
+    let flag = if browsing { browse_current.and_then(|(_, flag)| flag) } else { summary.as_ref().and_then(|s| s.flag) };
     let windows = cfg!(target_os = "windows");
     macro_rules! is {
         ($t:ty) => {
@@ -85,17 +89,18 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
     }
     for (stars, hit) in [is!(Rate0), is!(Rate1), is!(Rate2), is!(Rate3), is!(Rate4), is!(Rate5)].into_iter().enumerate() {
         if hit {
-            return tick(can, rating == Some(stars as i64));
+            return tick(marks_can, rating == Some(stars as i64));
         }
     }
     if is!(FlagPick) {
-        return tick(can, flag == Some(Flag::Pick));
+        return tick(marks_can, flag == Some(Flag::Pick));
     }
     if is!(FlagReject) {
-        return tick(can, flag == Some(Flag::Reject));
+        return tick(marks_can, flag == Some(Flag::Reject));
     }
     if is!(FlagUnflag) {
-        return tick(can, summary.is_some() && flag.is_none());
+        let known = browse_current.is_some() || summary.is_some();
+        return tick(marks_can, known && flag.is_none());
     }
     if is!(RaiseRating) || is!(LowerRating) || is!(CopyEdits) || is!(DuplicatePhoto) {
         return on(can);
@@ -110,10 +115,11 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return on(model.can_paste_from_previous());
     }
     if is!(TrashPhoto) {
-        let count = model.delete_targets().len();
+        let count = if browsing { model.browse.targets().len() } else { model.delete_targets().len() };
         let bin = if windows { "Recycle Bin" } else { "Trash" };
         let title = if count > 1 { format!("Move {count} Photographs to {bin}…") } else { format!("&Move to {bin}…") };
-        return Some(State { enabled: can && count > 0, checked: false, title: Some(title) });
+        let enabled = if browsing { count > 0 } else { can && count > 0 };
+        return Some(State { enabled, checked: false, title: Some(title) });
     }
     if is!(TrashRejected) {
         return on(can && !model.rejected().is_empty());

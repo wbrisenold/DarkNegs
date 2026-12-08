@@ -22,6 +22,7 @@ pub mod host;
 pub mod icc;
 pub mod inspector_view;
 pub mod json;
+pub mod library_layout;
 pub mod lightroom;
 pub mod match_cache;
 pub mod model;

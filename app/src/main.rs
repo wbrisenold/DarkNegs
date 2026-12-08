@@ -232,6 +232,8 @@ pub struct NegsApp {
     pub thumbs: Thumbs,
     pub strip: StripState,
     pub grid: GridState,
+    /// The Library's search, sheet size and place, and what it last reported.
+    pub library: library_shell::LibraryState,
     pub sprites: MarkSprites,
     /// The camera's facts, for the caption.
     pub facts: facts::Facts,
@@ -415,6 +417,7 @@ impl NegsApp {
         let inspector = InspectorState::new(initial_scope_height, cx);
         let presets = PresetsState::new(cx);
         let tray = TrayState::new(cx);
+        let library = library_shell::LibraryState::new(cx);
         let appearance_dark = theme.tokens.dark;
         let mut app = Self {
             model,
@@ -430,6 +433,7 @@ impl NegsApp {
             thumbs,
             strip: StripState::default(),
             grid: GridState::default(),
+            library,
             sprites: MarkSprites::default(),
             facts: facts::Facts::default(),
             crop_panel: crop_view::CropPanel::new(cx),
@@ -1072,6 +1076,11 @@ impl NegsApp {
         if typing {
             return false;
         }
+        // The Library's own keys: Return opens the current photograph, ← and →
+        // walk the sheet, Esc clears the chips.
+        if self.model.workspace == Workspace::Library && library_shell::key(self, event, window, cx) {
+            return true;
+        }
         // The export card is modal: Esc and Return are its, the rest wait.
         if export_card::key(self, event.keystroke.key.as_str(), window, cx) {
             return true;
@@ -1512,6 +1521,16 @@ impl gpui::Render for NegsApp {
                 this.show_workspace(Workspace::Develop, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleGrid, window, cx| {
+                // In the Library, G leaves Review for the gallery, as on the
+                // Mac; the Develop grid belongs to Develop.
+                if this.model.workspace == Workspace::Library {
+                    if this.library.page == library_shell::Page::Review {
+                        this.library.page = library_shell::Page::Photos;
+                        this.after_model_update(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
                 this.toggle_grid(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleFilmstrip, _window, cx| {
@@ -1533,6 +1552,10 @@ impl gpui::Render for NegsApp {
                 this.run_command(library_menu::Command::ResetEdits, None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &TrashPhoto, window, cx| {
+                if this.model.workspace == Workspace::Library {
+                    this.request_library_delete(None, window, cx);
+                    return;
+                }
                 this.run_command(library_menu::Command::Trash, None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &TrashRejected, window, cx| {

@@ -35,6 +35,7 @@ use crate::inspector_view::output::PROPHOTO_FALLBACK;
 
 // The library: sidecars, ratings, flags and per-photograph edits.
 mod batch;
+mod browse;
 mod library;
 pub mod lightroom;
 pub mod library_map;
@@ -674,6 +675,8 @@ pub struct Model {
     pub shown_frame: Option<FrameTag>,
     /// The open photograph's folder as a library (`library.rs`).
     pub shelf: Shelf,
+    /// The Library workspace's tree under one root (`MediaLibrary.swift`).
+    pub browse: negs_library::browse::Browse,
     /// Every render request sent, in order (tests only).
     #[cfg(test)]
     pub render_log: Vec<RenderRequest>,
@@ -717,6 +720,7 @@ impl Model {
         // Each launch starts with both editing panels available, even if they
         // were hidden in the previous session. F6/F7 still toggle them in use.
         prefs.filmstrip_visible = true;
+        let library_root = prefs.library.root.clone();
         let lightroom = lightroom::State::remembered(&prefs);
         Self {
             state: EditState::default(),
@@ -825,6 +829,13 @@ impl Model {
             helper_output: None,
             shown_frame: None,
             shelf: Shelf::default(),
+            browse: {
+                let mut browse = negs_library::browse::Browse::new();
+                if let Some(root) = library_root {
+                    browse.set_root(Some(root));
+                }
+                browse
+            },
             #[cfg(test)]
             render_log: vec![],
             #[cfg(test)]
@@ -1050,6 +1061,11 @@ impl Model {
         crate::picture::load_border_textures(&paths.data);
         self.engine = Some(engine);
         self.paths = Some(paths);
+        // The Library's tree, as last read. The root is read once per launch.
+        if self.shelf.enabled && self.browse.root().is_some() {
+            self.library_restore();
+            let _ = self.library_read();
+        }
     }
 
     /// The session file loads concurrently with the catalog; apply it
@@ -1588,6 +1604,7 @@ impl Model {
         let previous = match step {
             Step::Edit(previous) => previous,
             Step::Library { before, after } => return self.library_undo(before, after, action, true),
+            Step::BrowseTrash { moved } => return self.browse_undo(moved, action, true),
         };
         let previous = self.with_preferences(previous);
         if previous != self.state {
@@ -1607,6 +1624,7 @@ impl Model {
         let next = match step {
             Step::Edit(next) => next,
             Step::Library { before, after } => return self.library_undo(before, after, action, false),
+            Step::BrowseTrash { moved } => return self.browse_undo(moved, action, false),
         };
         let next = self.with_preferences(next);
         if next != self.state {

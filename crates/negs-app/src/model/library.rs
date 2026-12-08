@@ -109,6 +109,12 @@ impl Model {
         if let Some(targets) = &self.shelf.acting_on {
             return targets.clone();
         }
+        if self.workspace == super::Workspace::Library {
+            let targets = self.browse.targets();
+            if !targets.is_empty() {
+                return targets;
+            }
+        }
         if self.shelf.in_grid {
             let targets = self.shelf.selection.ordered(&self.shown_items());
             if !targets.is_empty() {
@@ -184,6 +190,10 @@ impl Model {
     /// `open(_:)` with a folder); true if it opened it. Says so when the
     /// folder has none Negs can open.
     pub fn open_folder(&mut self, folder: &Path) -> bool {
+        // A folder opened before a Library root was chosen becomes it.
+        if self.shelf.enabled && self.browse.root().is_none() {
+            let _ = self.library_choose_root(folder);
+        }
         let pairing = !self.prefs.library.separate_camera_jpegs;
         let first = negs_library::folder::listing(folder, pairing).ok().and_then(|l| l.photos.into_iter().next()).map(|f| f.path);
         let Some(first) = first else {
@@ -214,6 +224,11 @@ impl Model {
         self.shelf.pending = false;
         self.shelf.legacy = None;
         let Some(folder) = path.parent().map(Path::to_path_buf) else { return (path.to_path_buf(), session) };
+        // The photograph's folder becomes the Library's first root
+        // (`adoptRootIfNeeded`).
+        if self.shelf.enabled && self.browse.root().is_none() {
+            let _ = self.library_choose_root(&folder);
+        }
         if !self.library_for(&folder) {
             return (path.to_path_buf(), session);
         }
@@ -664,6 +679,12 @@ impl Model {
 
     /// A rating or flag key, or its menu item.
     pub fn library_key(&mut self, key: LibraryKey) {
+        // In the Library the marks are the browse selection's, and their
+        // sidecars may be in any folder of the tree.
+        if self.workspace == super::Workspace::Library {
+            self.browse_key(key);
+            return;
+        }
         let targets = self.rating_targets();
         if targets.is_empty() || !self.can_change_library() {
             return;

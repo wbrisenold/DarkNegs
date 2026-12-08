@@ -156,6 +156,13 @@ pub struct LibraryPreferences {
     /// turned off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidecars: Option<bool>,
+    /// The Library's one root folder (the Mac's security-scoped bookmark).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<std::path::PathBuf>,
+    /// Known paths and the marks they had, per root: files gone offline keep
+    /// theirs. As `negs_library::browse::Known` writes them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub known: Option<Value>,
 }
 
 impl LibraryPreferences {
@@ -219,11 +226,17 @@ pub enum Step {
     /// The open photograph before the action and after it (after advancing,
     /// say): undone at once, the view goes back too.
     Library { before: Option<negs_library::Item>, after: Option<negs_library::Item> },
+    /// Files the Library moved to the bin, each with where it went.
+    BrowseTrash { moved: Vec<(std::path::PathBuf, std::path::PathBuf)> },
 }
 
 impl Step {
     pub fn is_library(&self) -> bool {
         matches!(self, Step::Library { .. })
+    }
+
+    pub fn is_browse(&self) -> bool {
+        matches!(self, Step::BrowseTrash { .. })
     }
 }
 
@@ -257,5 +270,5 @@ pub fn note_duration(note: &negs_library::Note) -> std::time::Duration {
 /// replaced or another opens; the library's steps stay (`removeAllActions(
 /// withTarget: self)`).
 pub fn drop_editor_steps<T>(steps: &mut Vec<(Step, T)>) {
-    steps.retain(|(step, _)| step.is_library());
+    steps.retain(|(step, _)| step.is_library() || step.is_browse());
 }

@@ -20,6 +20,25 @@ See [gpui-app-plan.md](gpui-app-plan.md) and [gpui-app-coordinator.md](gpui-app-
 
 ---
 
+## 2026-12-07 — Slice 2: Library browse (branch `library-workspace-shell`, PR #104)
+
+### What landed
+- `negs-library::browse`: the Library as one root folder read recursively (`MediaLibrary.swift`): every folder with its photograph count, the rail's sets, search, folder scope, sort, click/Ctrl/Shift selection, the `.negs` sidecar marks, the remembered paths of files gone offline (one table per root), import with sidecars, new folder, and Delete through a `negs_library::delete::Bin` with an undo record per moved file.
+- `negs-app` model: the browse tree on `Model` (`browse.rs`), prefs-backed root and known tables, marks queued as the editor's `SidecarPatch`, `library_key` routed to the browse selection, and Library deletes on the shared undo stack (`Step::BrowseTrash`). Falls back to the open photograph's folder as the first root.
+- `app/src/library_shell.rs`: the three-pane workspace in the darkroom language — rail with sets, Review and folders; search; removable chips; justified mosaic or grid with the Size steps; inspector with the photograph's preview, rating stars, flag buttons, Properties (folder, modified, size) and Open in Develop / Show in Folder / Move to Trash…; selection bar; and the full-stage Review page with its details rail and filmstrip. Keys: Return/Space develop, ← → ↑ ↓ move (Shift extends), R review, Esc back or clear, Delete trashes after asking.
+- `negs_app::library_layout`: the sheet's geometry, and `browse::modified_text` for the Modified row.
+
+### Decisions
+- **Delete is the freedesktop Trash** through the existing `RecycleBin`, one undo step per delete with the files' landing paths in `Step::BrowseTrash`; the editor's history pruning keeps browse steps.
+- **Review is a page in the Library's own state**, not a second window, as macOS has it. The details rail hides under 820 px.
+- **Culling-dependent surfaces are not faked**: Statistics, the cull chips, verdicts and the People clusters land with the cull slice. The inspector shows what a scan knows (folder, modified, size).
+
+### Verification
+- No local Cargo: this workstation has no Rust toolchain, and the project builds only on GitHub Actions. Nothing in this slice has been compiled or run yet; PR #104's `GPUI Linux` and `GPUI Arch` runs are the compile gate.
+- Behaviour and appearance are the owner's to check on a real desktop. A green CI run would prove compilation and the unit contracts only.
+
+---
+
 ## 2026-11-30 — Phase 6L: Look parity, Areas 5–10 (branch `gpui-look-states`, merged into local `main`)
 
 ### What landed

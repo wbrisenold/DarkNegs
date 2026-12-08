@@ -1,15 +1,36 @@
-//! The Library workspace's shell (`LibraryWorkspaceView.swift`): the three
-//! panes the browse slice fills in, drawn in the editor's darkroom language.
-//! Until the folder tree lands it says where the photographs will live and
-//! leads back to the open photograph, which is the one real action it has.
+//! The Library workspace (`LibraryWorkspaceView.swift`): one root folder
+//! read as a tree, the rail's sets, Review and folders with their counts, the
+//! search and its chips, a justified mosaic or a grid, the inspector, the
+//! selection bar, and the full-stage Review page.
+//!
+//! Marks live in each photograph's `.negs` sidecar; nothing is catalogued, and
+//! the sheet only ever shows the embedded previews, never developing a RAW to
+//! browse. The tree, the sets, the search and the marks are
+//! `negs_library::browse`'s; this file is presentation, hit testing and input
+//! translation.
 
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
-use negs_app::model::Workspace;
+use gpui::{
+    AnyElement, Bounds, ContentMask, Context, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Styled, Window, canvas,
+    div, point, prelude::*, px, size,
+};
+use negs_app::library_layout::{LibraryLayout, TILE_DEFAULT, TILE_STEP, clamp_tile};
+use negs_app::model::{LibraryKey, Workspace};
+use negs_app::sheet_rules::ThumbSize;
+use negs_library::browse::{Chip, Set, Sort, modified_text};
+use negs_library::{Flag, Item};
 
 use crate::NegsApp;
+use crate::alert::{Alert, Button};
+use crate::settings_window::byte_count;
 use crate::theme_gpui::{GpuiTheme, one_line, scale};
+use crate::thumbs::{Thumb, Want};
+use crate::tile_cache::cover_bounds;
+use crate::titlebar::TITLEBAR_HEIGHT;
+use crate::widgets::text_input::{InlineTextState, TextInputOutcome, TextInputStyle, render_text_input};
 
 /// The catalog rail's width (`LibraryWorkspaceView`'s `220`).
 pub const SIDEBAR_WIDTH: f32 = 220.0;
@@ -17,30 +38,473 @@ pub const SIDEBAR_WIDTH: f32 = 220.0;
 /// The inspector rail's width (the Mac's `300`).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
 
-pub fn render(app: &NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
-    let theme = &app.theme;
-    let source = app.model.source.clone();
-    let folder = source.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-    let name = source.as_deref().map(negs_app::model::file_name).unwrap_or_default();
+/// The search bar over the sheet, the chip row under it and the foot under
+/// that.
+const TOOLBAR: f32 = 46.0;
+const CHIPS: f32 = 30.0;
+const FOOT: f32 = 28.0;
+/// The bar naming the selection, above the foot.
+const SELECTION: f32 = 34.0;
+/// One rail row, and the rail's head and foot.
+const ROW: f32 = 24.0;
+const RAIL_HEAD: f32 = 74.0;
+const RAIL_FOOT: f32 = 36.0;
+/// Review: its header, and the filmstrip under the stage.
+const REVIEW_HEADER: f32 = 46.0;
+const REVIEW_STRIP: f32 = 64.0;
+/// How much narrower than this the Review stage keeps its details rail off
+/// (`LibraryReviewPage`'s `compact`).
+const REVIEW_NARROW: f32 = 820.0;
 
-    div()
+/// The three-pane gallery, or the full-stage Review.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Photos,
+    Review,
+}
+
+/// The Library's own view state: the search field, the sheet's size and
+/// place, the page, and an inline New Folder name. The photographs, sets and
+/// marks are the model's.
+pub struct LibraryState {
+    pub search: InlineTextState,
+    pub new_folder: Option<InlineTextState>,
+    pub page: Page,
+    /// The justified mosaic, or the uniform grid.
+    pub mosaic: bool,
+    pub tile: f64,
+    pub scroll: f64,
+    pub sidebar_scroll: f64,
+    /// The sheet's height and the tree's, as last laid out.
+    pub viewport: f64,
+    pub sidebar_viewport: f64,
+    pub layout: LibraryLayout,
+    /// What the last import or folder creation said, over the sheet.
+    pub report: Option<String>,
+    /// The inspector rail, as macOS keeps it.
+    pub inspector: bool,
+    /// The Review page's details rail.
+    pub details: bool,
+    /// The Review filmstrip's first frame.
+    pub review_from: usize,
+}
+
+impl LibraryState {
+    pub fn new(cx: &mut Context<NegsApp>) -> LibraryState {
+        LibraryState {
+            search: InlineTextState::new(cx.focus_handle(), ""),
+            new_folder: None,
+            page: Page::Photos,
+            mosaic: true,
+            tile: TILE_DEFAULT,
+            scroll: 0.0,
+            sidebar_scroll: 0.0,
+            viewport: 0.0,
+            sidebar_viewport: 0.0,
+            layout: LibraryLayout::default(),
+            report: None,
+            inspector: true,
+            details: true,
+            review_from: 0,
+        }
+    }
+}
+
+/// One photograph as the sheet needs it, apart from the model so the paints
+/// borrow nothing of it.
+struct Card {
+    path: PathBuf,
+    name: String,
+    folder: String,
+    rating: u8,
+    flag: Option<Flag>,
+    missing: bool,
+    problem: bool,
+    problem_text: Option<String>,
+    modified: Option<std::time::SystemTime>,
+    size: Option<u64>,
+}
+
+impl Card {
+    fn item(&self) -> Item {
+        Item::photo(&self.path)
+    }
+}
+
+fn cards(app: &NegsApp) -> Vec<Card> {
+    app.model
+        .browse
+        .shown()
+        .into_iter()
+        .map(|photo| Card {
+            path: photo.file.path.clone(),
+            name: photo.file.name.clone(),
+            folder: photo.folder.clone(),
+            rating: photo.rating,
+            flag: photo.flag,
+            missing: photo.missing,
+            problem: photo.problem.is_some(),
+            problem_text: photo.problem.clone(),
+            modified: photo.file.modified,
+            size: photo.file.size,
+        })
+        .collect()
+}
+
+pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
+    let theme = app.theme.clone();
+    let height = (f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT).max(120.0);
+    let width = f32::from(window.viewport_size().width);
+    if app.library.page == Page::Review {
+        return review(app, &theme, width, height, window, cx);
+    }
+
+    let cards = cards(app);
+    let rail = if app.library.inspector { INSPECTOR_WIDTH + 1.0 } else { 0.0 };
+    let sheet_w = (width - SIDEBAR_WIDTH - 1.0 - rail - 1.0).max(240.0) as f64;
+    let chips = app.model.browse.chips();
+    let selected = app.model.browse.selection().selected().len();
+    let total = app.model.browse.scanned();
+    let chips_h = if chips.is_empty() { 0.0 } else { CHIPS };
+    let selection_h = if selected > 0 { SELECTION } else { 0.0 };
+    let folder_h = if app.library.new_folder.is_some() { SELECTION } else { 0.0 };
+    let sheet_h = (height - TOOLBAR - folder_h - chips_h - selection_h - FOOT).max(80.0) as f64;
+
+    // The sheet's cells, and the previews of the ones in view.
+    let wants: Vec<Want> = cards.iter().map(|card| Want { item: card.item(), key: None, loose: None }).collect();
+    let ratios: Vec<f64> = wants.iter().map(|want| app.thumbs.ratio(want).unwrap_or(1.5)).collect();
+    let layout = if app.library.mosaic {
+        LibraryLayout::mosaic(&ratios, sheet_w, app.library.tile)
+    } else {
+        LibraryLayout::grid(cards.len(), sheet_w, app.library.tile)
+    };
+    let max_scroll = (layout.height - sheet_h).max(0.0);
+    app.library.scroll = app.library.scroll.clamp(0.0, max_scroll);
+    let asked: Vec<Want> = wants.get(layout.range(app.library.scroll, app.library.scroll + sheet_h)).unwrap_or(&[]).to_vec();
+    if !asked.is_empty() {
+        app.thumbs.read_headers(&asked, asked.len() / 2);
+        let borrows: Vec<&Want> = asked.iter().collect();
+        app.thumbs.read(&borrows, ThumbSize::Medium);
+    }
+    // The inspector's preview.
+    let preview_want = if app.library.inspector {
+        app.model.browse.selection().current().map(|item| Want { item: item.clone(), key: None, loose: None })
+    } else {
+        None
+    };
+    if let Some(want) = &preview_want {
+        let borrows = [want];
+        app.thumbs.read(&borrows, ThumbSize::Large);
+    }
+    let preview = preview_want.as_ref().and_then(|want| app.thumbs.shown(want, ThumbSize::Large));
+    app.library.viewport = sheet_h;
+    app.library.sidebar_viewport = (height - RAIL_HEAD - RAIL_FOOT).max(60.0) as f64;
+    app.library.layout = layout.clone();
+
+    let sidebar_el = sidebar(app, &theme, cx);
+    let centre_el = centre(app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, chips_h, total, selected, window, cx);
+    let inspector_el = if app.library.inspector {
+        inspector(app, &theme, preview, height, cx)
+    } else {
+        div().into_any_element()
+    };
+
+    let width_el = div()
         .id("library-workspace")
         .flex_1()
         .w_full()
-        .h_full()
+        .h(px(height))
         .min_h_0()
         .flex()
         .flex_row()
         .bg(theme.canvas)
-        .child(sidebar(theme, folder.as_deref()))
+        .child(sidebar_el)
         .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line))
-        .child(centre(theme, source.as_deref(), cx))
-        .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line))
-        .child(inspector(theme, folder.as_deref(), &name))
+        .child(centre_el)
+        .children(app.library.inspector.then(|| div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line)))
+        .child(inspector_el);
+    width_el.into_any_element()
+}
+
+// MARK: The rail
+
+fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (title_font, title_size) = theme.serif_spec(scale::TITLE_NAME, 600.0, false);
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let browse = &app.model.browse;
+    let root_name = browse
+        .root()
+        .and_then(|root| root.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "No source".into());
+
+    let mut rows = div().w_full().flex().flex_col().gap(px(1.0));
+    for set in Set::ALL {
+        let count = browse.count(set);
+        // Missing only shows once something is.
+        if set == Set::Missing && count == 0 {
+            continue;
+        }
+        rows = rows.child(set_row(theme, set, count, browse.set() == set && browse.folder_filter().is_none(), cx));
+        if set == Set::All {
+            rows = rows.child(review_row(theme, browse.visible_count(), app.library.page == Page::Review, cx));
+        }
+    }
+
+    let mut folders = div().w_full().flex().flex_col().gap(px(1.0)).pt(px(10.0)).child(section_head(theme, "FOLDERS"));
+    if browse.folders().is_empty() {
+        folders = folders.child(
+            div()
+                .px(px(8.0))
+                .py(px(4.0))
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child(if browse.root().is_some() { "No folders inside it." } else { "Choose a folder to begin." }),
+        );
+    } else {
+        for folder in browse.folders() {
+            let path = folder.path.clone();
+            let selected = browse.folder_filter() == Some(folder.path.as_str());
+            let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+            let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+            folders = folders.child(
+                div()
+                    .id(SharedString::from(format!("library-folder-{}", folder.path)))
+                    .h(px(ROW))
+                    .w_full()
+                    .rounded(px(4.0))
+                    .pl(px(8.0 + folder.depth as f32 * 10.0))
+                    .pr(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .when(selected, |el| el.bg(theme.subtle_active))
+                    .child(
+                        one_line(
+                            div()
+                                .font(row_font)
+                                .text_size(px(row_size))
+                                .text_color(if selected { theme.paper } else { theme.label })
+                                .child(folder.name.clone()),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .font(count_font)
+                            .text_size(px(count_size))
+                            .text_color(theme.dim)
+                            .child(folder.count.to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        let next = if this.model.browse.folder_filter() == Some(path.as_str()) { None } else { Some(path.clone()) };
+                        this.library.page = Page::Photos;
+                        this.model.library_folder(next);
+                        this.after_model_update(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+    }
+
+    let tree = div()
+        .id("library-tree")
+        .relative()
+        .flex_1()
+        .w_full()
+        .min_h_0()
+        .overflow_hidden()
+        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+            let (dy, notch) = match event.delta {
+                ScrollDelta::Pixels(p) => (f32::from(p.y) as f64, false),
+                ScrollDelta::Lines(l) => (l.y as f64, true),
+            };
+            let step = if notch { dy * 40.0 } else { dy };
+            let content = this.model.browse.folders().len() as f64 * (ROW + 1.0) as f64 + 40.0;
+            let max = (content - this.library.sidebar_viewport).max(0.0);
+            this.library.sidebar_scroll = (this.library.sidebar_scroll - step).clamp(0.0, max);
+            cx.notify();
+        }))
+        .child(
+            div()
+                .absolute()
+                .left(px(0.0))
+                .top(px(-(app.library.sidebar_scroll as f32)))
+                .w_full()
+                .px(px(10.0))
+                .flex()
+                .flex_col()
+                .child(rows)
+                .child(folders),
+        );
+
+    let footer = div()
+        .h(px(RAIL_FOOT))
+        .flex_shrink_0()
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .border_t_1()
+        .border_color(theme.line)
+        .child(word_button(theme, "library-import", "Import…", false, cx, |this, window, cx| {
+            this.import_into_library(window, cx)
+        }))
+        .child(word_button(theme, "library-new-folder", "New Folder…", false, cx, |this, _window, cx| {
+            this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
+            cx.notify()
+        }))
+        .child(word_button(theme, "library-rescan", "Rescan", false, cx, |this, _window, cx| {
+            if let Err(reason) = this.model.library_read() {
+                this.library.report = Some(reason);
+            }
+            this.after_model_update(cx);
+            cx.notify()
+        }));
+
+    div()
+        .id("library-sidebar")
+        .w(px(SIDEBAR_WIDTH))
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .bg(theme.panel)
+        .child(
+            div()
+                .h(px(RAIL_HEAD))
+                .flex_shrink_0()
+                .px(px(16.0))
+                .pt(px(14.0))
+                .child(section_head(theme, "LIBRARY"))
+                .child(
+                    div()
+                        .pt(px(6.0))
+                        .font(title_font)
+                        .text_size(px(title_size))
+                        .text_color(theme.paper)
+                        .child(one_line(div().child(root_name))),
+                )
+                .child(
+                    div()
+                        .pt(px(2.0))
+                        .font(note_font)
+                        .text_size(px(note_size))
+                        .text_color(theme.dim)
+                        .child(negs_library::filter::photographs(app.model.browse.scanned())),
+                ),
+        )
+        .child(tree)
+        .child(footer)
         .into_any_element()
 }
 
-/// A tracked uppercase section head, as the inspector's (`L19`).
+fn set_row(theme: &GpuiTheme, set: Set, count: usize, selected: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+    let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .id(SharedString::from(format!("library-set-{}", set.key())))
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(4.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .cursor_pointer()
+        .when(selected, |el| el.bg(theme.subtle_active))
+        .child(
+            div()
+                .font(font)
+                .text_size(px(size))
+                .text_color(if selected { theme.paper } else { theme.label })
+                .child(set.title()),
+        )
+        .child(
+            div()
+                .font(count_font)
+                .text_size(px(count_size))
+                .text_color(theme.dim)
+                .child(count.to_string()),
+        )
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            this.library.page = Page::Photos;
+            this.model.library_set(set);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+fn review_row(theme: &GpuiTheme, count: usize, selected: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+    let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .id("library-set-review")
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(4.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .cursor_pointer()
+        .when(selected, |el| el.bg(theme.subtle_active))
+        .child(
+            div()
+                .font(font)
+                .text_size(px(size))
+                .text_color(if selected { theme.paper } else { theme.label })
+                .child("Review"),
+        )
+        .child(
+            div()
+                .font(count_font)
+                .text_size(px(count_size))
+                .text_color(theme.dim)
+                .child(count.to_string()),
+        )
+        .on_click(cx.listener(|this, _, window, cx| begin_review(this, window, cx)))
+        .into_any_element()
+}
+
+fn word_button(
+    theme: &GpuiTheme,
+    id: &'static str,
+    word: &'static str,
+    active: bool,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let (track, dim, paper, active_bg) = (theme.track, theme.dim, theme.paper, theme.subtle_active);
+    div()
+        .id(id)
+        .relative()
+        .cursor_pointer()
+        .px(px(4.0))
+        .font(font)
+        .text_size(px(size))
+        .text_color(if active { paper } else { dim })
+        .when(active, |el| el.bg(active_bg))
+        .group(id)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(-1.0))
+                .h(px(1.0))
+                .bg(track)
+                .group_hover(id, move |style| style.bg(dim)),
+        )
+        .child(word)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .into_any_element()
+}
+
 fn section_head(theme: &GpuiTheme, word: &'static str) -> AnyElement {
     let (head_font, head_size) = theme.serif_spec(scale::SECTION_HEAD, 700.0, false);
     div()
@@ -54,95 +518,305 @@ fn section_head(theme: &GpuiTheme, word: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-fn sidebar(theme: &GpuiTheme, folder: Option<&Path>) -> AnyElement {
-    let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 600.0, false);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let folder_name = folder
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+// MARK: The sheet
 
-    let mut column = div()
-        .id("library-sidebar")
-        .w(px(SIDEBAR_WIDTH))
-        .h_full()
+#[allow(clippy::too_many_arguments)]
+fn centre(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cards: &[Card],
+    chips: &[Chip],
+    layout: &LibraryLayout,
+    sheet_w: f64,
+    sheet_h: f64,
+    chips_h: f32,
+    total: usize,
+    selected: usize,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let (title_font, title_size) = theme.serif_spec(scale::MODULE_TITLE, 600.0, false);
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (word_font, word_size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
+    let browse = &app.model.browse;
+
+    let title = if let Some(folder) = browse.folder_filter() {
+        if folder.is_empty() { "Library root".to_string() } else { folder.rsplit('/').next().unwrap_or(folder).to_string() }
+    } else if !browse.search().trim().is_empty() {
+        "Search".to_string()
+    } else {
+        browse.set().title().to_string()
+    };
+
+    let search = render_text_input(
+        "library-search",
+        &app.library.search,
+        TextInputStyle {
+            width: 170.0,
+            height: 22.0,
+            font_size: scale::HINT,
+            placeholder: SharedString::from("Search"),
+            ruled: true,
+            serif: true,
+            ..Default::default()
+        },
+        theme,
+        window,
+        cx,
+        |this, event, window, cx| {
+            match this.library.search.handle_key_event(event, cx) {
+                TextInputOutcome::Changed => {
+                    let text = this.library.search.text().to_string();
+                    this.model.library_search(&text);
+                    this.after_model_update(cx);
+                }
+                TextInputOutcome::Commit(_) => {
+                    let root = cx.focus_handle();
+                    window.focus(&root);
+                }
+                TextInputOutcome::Cancel => {
+                    this.library.search.sync_external("");
+                    this.model.library_search("");
+                    this.after_model_update(cx);
+                }
+                _ => {}
+            }
+            cx.notify();
+        },
+        |this, window, _cx| {
+            this.library.search.focus_handle.focus(window);
+        },
+    );
+
+    let sort_word = browse.sort().title();
+    let toolbar = div()
+        .h(px(TOOLBAR))
         .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .bg(theme.panel)
         .px(px(18.0))
-        .pt(px(18.0))
-        .child(section_head(theme, "LIBRARY"))
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .border_b_1()
+        .border_color(theme.line)
         .child(
             div()
-                .h(px(26.0))
-                .rounded(px(4.0))
-                .bg(theme.subtle_active)
-                .px(px(8.0))
                 .flex()
                 .items_center()
-                .font(row_font.clone())
-                .text_size(px(row_size))
-                .text_color(theme.paper)
-                .child("Photographs"),
+                .gap(px(7.0))
+                .child(
+                    div()
+                        .font(title_font)
+                        .text_size(px(title_size))
+                        .text_color(theme.paper)
+                        .child(one_line(div().child(title))),
+                )
+                .child(
+                    div()
+                        .font(word_font.clone())
+                        .text_size(px(word_size))
+                        .text_color(theme.dim)
+                        .child(format!("· {}", cards.len())),
+                ),
         )
-        .child(div().h(px(10.0)))
-        .child(section_head(theme, "FOLDERS"));
+        .child(div().flex_1())
+        .child(sort_button(theme, sort_word, cx))
+        .child(search)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(mode_word(theme, "Mosaic", true, app.library.mosaic, cx))
+                .child(mode_word(theme, "Grid", false, app.library.mosaic, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(size_word(theme, "library-smaller", "−", cx, -1.0))
+                .child(size_word(theme, "library-larger", "+", cx, 1.0)),
+        )
+        .child(word_button(theme, "library-review", "Review", app.library.page == Page::Review, cx, |this, window, cx| {
+            begin_review(this, window, cx)
+        }))
+        .child(word_button(theme, "library-inspector-toggle", "Inspector", app.library.inspector, cx, |this, _window, cx| {
+            this.library.inspector = !this.library.inspector;
+            cx.notify();
+        }));
 
-    column = match folder {
-        Some(path) => column
+    // The New Folder field, the folder the rail shows its parent.
+    let folder_bar = app.library.new_folder.as_ref().map(|state| {
+        let destination = app
+            .model
+            .browse
+            .folder_filter()
+            .map(|folder| if folder.is_empty() { "the Library root".to_string() } else { folder.to_string() })
+            .unwrap_or_else(|| "the Library root".to_string());
+        let field = render_text_input(
+            "library-new-folder-input",
+            state,
+            TextInputStyle {
+                width: 190.0,
+                height: 22.0,
+                font_size: scale::HINT,
+                placeholder: SharedString::from("Folder name"),
+                ruled: true,
+                serif: true,
+                ..Default::default()
+            },
+            theme,
+            window,
+            cx,
+            |this, event, _window, cx| {
+                match this.library.new_folder.as_mut().map(|state| state.handle_key_event(event, cx)) {
+                    Some(TextInputOutcome::Commit(text)) => {
+                        match this.model.library_new_folder(&text) {
+                            Ok(_) => {
+                                this.library.new_folder = None;
+                                this.library.report = None;
+                                this.library.page = Page::Photos;
+                            }
+                            Err(reason) => this.library.report = Some(reason),
+                        }
+                        this.after_model_update(cx);
+                    }
+                    Some(TextInputOutcome::Cancel) => this.library.new_folder = None,
+                    _ => {}
+                }
+                cx.notify();
+            },
+            |this, window, _cx| {
+                if let Some(state) = &this.library.new_folder {
+                    state.focus_handle.focus(window);
+                }
+            },
+        );
+        div()
+            .h(px(SELECTION))
+            .flex_shrink_0()
+            .px(px(18.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .bg(theme.panel)
+            .border_b_1()
+            .border_color(theme.line)
             .child(
                 div()
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .font(row_font)
-                    .text_size(px(row_size))
-                    .text_color(theme.label)
-                    .child(one_line(div().child(if folder_name.is_empty() {
-                        path.display().to_string()
-                    } else {
-                        folder_name.clone()
-                    }))),
-            )
-            .child(
-                one_line(div()
-                    .px(px(8.0))
-                    .font(note_font)
+                    .font(note_font.clone())
                     .text_size(px(note_size))
                     .text_color(theme.dim)
-                    .child(path.display().to_string())),
-            ),
-        None => column.child(
-            div()
-                .px(px(8.0))
-                .font(note_font)
-                .text_size(px(note_size))
-                .text_color(theme.dim)
-                .child("No folder yet."),
-        ),
-    };
+                    .child(format!("New folder in {destination}")),
+            )
+            .child(field)
+            .child(word_button(theme, "library-new-folder-cancel", "Cancel", false, cx, |this, _window, cx| {
+                this.library.new_folder = None;
+                cx.notify()
+            }))
+            .into_any_element()
+    });
 
-    column
-        .into_any_element()
-}
-
-fn centre(theme: &GpuiTheme, source: Option<&Path>, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (title_font, title_size) = theme.serif_spec(scale::MODULE_TITLE, 600.0, false);
-    let (head_font, head_size) = theme.serif_spec(26.0, 600.0, false);
-    let (tag_font, tag_size) = theme.serif_spec(16.0, 400.0, true);
-    let (note_font, note_size) = theme.serif_spec(14.0, 400.0, true);
-    let (action_font, action_size) = theme.serif_spec(16.0, 600.0, false);
-    let (track, dim) = (theme.track, theme.dim);
-    let develop_help = "Develop the open photograph (E)";
-    let open_help = if cfg!(target_os = "macos") {
-        "Open a photograph or a folder (\u{2318}O)"
+    let chip_row = if chips.is_empty() {
+        None
     } else {
-        "Open a photograph or a folder (Ctrl+O)"
+        let mut row = div()
+            .h(px(chips_h))
+            .flex_shrink_0()
+            .px(px(18.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .border_b_1()
+            .border_color(theme.line)
+            .font(note_font.clone())
+            .text_size(px(note_size));
+        for chip in chips {
+            let label = chip.label(app.model.browse.search());
+            let chip = chip.clone();
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("library-chip-{label}")))
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(9.0))
+                    .bg(theme.subtle_active)
+                    .text_color(theme.paper)
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.model.browse_mut().clear_chip(&chip);
+                        this.library.search.sync_external("");
+                        this.after_model_update(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        row = row.child(word_button(theme, "library-clear-chips", "Clear", false, cx, |this, _window, cx| {
+            this.model.browse_mut().clear_filters();
+            this.library.search.sync_external("");
+            this.after_model_update(cx);
+            cx.notify()
+        }));
+        Some(row)
     };
-    let open_photo = source.is_some();
+
+    let body = if app.model.browse.root().is_none() {
+        empty_state(
+            theme,
+            "Your photographs, where you keep them.",
+            "Choose the folder you keep your photographs in; Negs reads it and every folder inside it.",
+            "Choose Folder…",
+            cx,
+            |this, window, cx| this.choose_library_folder(window, cx),
+        )
+    } else if cards.is_empty() {
+        let narrowed = !chips.is_empty();
+        empty_state(
+            theme,
+            if narrowed { "Nothing matches." } else { "This folder has no photographs." },
+            if narrowed {
+                "The search and the chips narrow what the sheet shows. They never change a mark."
+            } else {
+                "Import photographs, or make a folder to file them in."
+            },
+            if narrowed { "Clear" } else { "Import Photos…" },
+            cx,
+            move |this, window, cx| {
+                if narrowed {
+                    this.model.browse_mut().clear_filters();
+                    this.library.search.sync_external("");
+                    this.after_model_update(cx);
+                    cx.notify();
+                } else {
+                    this.import_into_library(window, cx);
+                }
+            },
+        )
+    } else {
+        sheet(app, theme, cards, layout, sheet_w, sheet_h, cx)
+    };
+
+    let filtered = !chips.is_empty();
+    let words = negs_library::filter::count_words(cards.len(), total, selected, filtered);
+    let foot = div()
+        .h(px(FOOT))
+        .flex_shrink_0()
+        .px(px(18.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t_1()
+        .border_color(theme.line)
+        .font(note_font.clone())
+        .text_size(px(note_size))
+        .text_color(theme.dim)
+        .child(words)
+        .child(
+            div()
+                .text_color(if app.model.browse.failure().is_some() { theme.warn } else { theme.dim })
+                .child(one_line(div().child(app.model.browse.failure().map(str::to_string).or_else(|| app.library.report.clone()).unwrap_or_default()))),
+        );
 
     div()
         .id("library-centre")
@@ -151,181 +825,1238 @@ fn centre(theme: &GpuiTheme, source: Option<&Path>, cx: &mut Context<NegsApp>) -
         .h_full()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .h(px(46.0))
-                .flex_shrink_0()
-                .px(px(22.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .border_b_1()
-                .border_color(theme.line)
-                .child(
-                    div()
-                        .font(title_font)
-                        .text_size(px(title_size))
-                        .text_color(theme.paper)
-                        .child("Library"),
-                )
-                .child(
-                    div()
-                        .font(note_font.clone())
-                        .text_size(px(note_size))
-                        .text_color(theme.dim)
-                        .child("One folder, read as it is."),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .px(px(24.0))
-                .text_center()
-                .child(
-                    div()
-                        .font(head_font)
-                        .text_size(px(head_size))
-                        .text_color(theme.paper)
-                        .child("Your photographs, where you keep them."),
-                )
-                .child(
-                    div()
-                        .pt(px(10.0))
-                        .font(tag_font)
-                        .text_size(px(tag_size))
-                        .text_color(theme.label)
-                        .child("Every mark lives in the photograph’s own sidecar."),
-                )
-                .child(
-                    div()
-                        .pt(px(14.0))
-                        .font(note_font.clone())
-                        .text_size(px(note_size))
-                        .text_color(dim)
-                        .child("The folder tree, facets and search arrive with the browse slice."),
-                )
-                .child(
-                    div()
-                        .pt(px(26.0))
-                        .flex()
-                        .items_baseline()
-                        .justify_center()
-                        .whitespace_nowrap()
-                        .font(action_font)
-                        .text_size(px(action_size))
-                        .text_color(theme.paper)
-                        .child(if open_photo {
-                            div()
-                                .id("library-develop")
-                                .relative()
-                                .cursor_pointer()
-                                .tooltip(crate::tooltip::tip(develop_help, theme))
-                                .group("library-develop")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.show_workspace(Workspace::Develop, window, cx)
-                                }))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom(px(-1.0))
-                                        .h(px(1.5))
-                                        .bg(track)
-                                        .group_hover("library-develop", move |s| s.bg(dim)),
-                                )
-                                .child("Develop")
-                        } else {
-                            div()
-                                .id("library-open")
-                                .relative()
-                                .cursor_pointer()
-                                .tooltip(crate::tooltip::tip(open_help, theme))
-                                .group("library-open")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.prompt_open_photo(window, cx)
-                                }))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom(px(-1.0))
-                                        .h(px(1.5))
-                                        .bg(track)
-                                        .group_hover("library-open", move |s| s.bg(dim)),
-                                )
-                                .child("Open")
-                        })
-                        .child(div().child(if open_photo {
-                            "\u{a0}the open photograph"
-                        } else {
-                            "\u{a0}a photograph or a folder"
-                        })),
-                ),
-        )
+        .child(toolbar)
+        .children(folder_bar)
+        .children(chip_row)
+        .child(body)
+        .children(if selected > 0 { Some(selection_bar(app, theme, selected, cx)) } else { None })
+        .child(foot)
         .into_any_element()
 }
 
-fn inspector(theme: &GpuiTheme, folder: Option<&Path>, name: &str) -> AnyElement {
-    let (name_font, name_size) = theme.serif_spec(13.5, 600.0, false);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let path = folder.map(|p| p.display().to_string()).unwrap_or_default();
+fn sort_button(theme: &GpuiTheme, title: &str, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .id("library-sort")
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(4.0))
+        .cursor_pointer()
+        .font(font)
+        .text_size(px(size))
+        .text_color(theme.dim)
+        .child(title.to_string())
+        .child("▾")
+        .on_click(cx.listener(|this, _, _window, cx| {
+            let next = match this.model.browse.sort() {
+                Sort::Newest => Sort::Oldest,
+                Sort::Oldest => Sort::Name,
+                Sort::Name => Sort::Rating,
+                Sort::Rating => Sort::Newest,
+            };
+            this.model.library_sort(next);
+            this.library.scroll = 0.0;
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
 
-    let mut column = div()
-        .id("library-inspector")
-        .w(px(INSPECTOR_WIDTH))
-        .h_full()
-        .flex_shrink_0()
+fn mode_word(theme: &GpuiTheme, word: &'static str, mosaic: bool, current: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
+    let selected = current == mosaic;
+    div()
+        .id(SharedString::from(format!("library-mode-{word}")))
+        .cursor_pointer()
+        .px(px(4.0))
+        .font(font)
+        .text_size(px(size))
+        .text_color(if selected { theme.paper } else { theme.dim })
+        .child(word)
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            this.library.mosaic = mosaic;
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+fn size_word(theme: &GpuiTheme, id: &'static str, word: &'static str, cx: &mut Context<NegsApp>, step: f64) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px(px(3.0))
+        .font(font)
+        .text_size(px(size))
+        .text_color(theme.dim)
+        .child(word)
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            this.library.tile = clamp_tile(this.library.tile + step * TILE_STEP);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+fn empty_state(
+    theme: &GpuiTheme,
+    head: &'static str,
+    note: &'static str,
+    action: &'static str,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let (head_font, head_size) = theme.serif_spec(26.0, 600.0, false);
+    let (tag_font, tag_size) = theme.serif_spec(16.0, 400.0, true);
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (action_font, action_size) = theme.serif_spec(16.0, 600.0, false);
+    let (track, dim) = (theme.track, theme.dim);
+    div()
+        .id("library-empty")
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
-        .bg(theme.panel)
-        .px(px(18.0))
-        .pt(px(18.0))
-        .child(section_head(theme, "INSPECTOR"));
-
-    column = if name.is_empty() {
-        column.child(
+        .items_center()
+        .justify_center()
+        .px(px(24.0))
+        .text_center()
+        .child(
             div()
-                .pt(px(8.0))
-                .font(note_font.clone())
-                .text_size(px(note_size))
-                .text_color(theme.dim)
-                .child("Select a photograph to inspect it."),
+                .font(head_font)
+                .text_size(px(head_size))
+                .text_color(theme.paper)
+                .child(head),
         )
-    } else {
-        column
-            .child(
-                div()
-                    .pt(px(8.0))
-                    .font(name_font)
-                    .text_size(px(name_size))
-                    .text_color(theme.paper)
-                    .child(one_line(div().child(name.to_string()))),
-            )
-            .child(
-                div()
-                    .pt(px(4.0))
-                    .font(note_font.clone())
-                    .text_size(px(note_size))
-                    .text_color(theme.dim)
-                    .child(one_line(div().child(path))),
-            )
-    };
-
-    column
+        .child(
+            div()
+                .pt(px(10.0))
+                .font(tag_font)
+                .text_size(px(tag_size))
+                .text_color(theme.label)
+                .child(note),
+        )
         .child(
             div()
                 .pt(px(14.0))
                 .font(note_font)
                 .text_size(px(note_size))
-                .text_color(theme.dim)
-                .child("Marks, facets and culling join it with the browse slice."),
+                .text_color(dim)
+                .child("Every mark lives in the photograph’s own sidecar."),
+        )
+        .child(
+            div()
+                .pt(px(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .font(action_font)
+                .text_size(px(action_size))
+                .text_color(theme.paper)
+                .child(
+                    div()
+                        .id("library-empty-action")
+                        .relative()
+                        .cursor_pointer()
+                        .group("library-empty-action")
+                        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom(px(-2.0))
+                                .h(px(1.5))
+                                .bg(track)
+                                .group_hover("library-empty-action", move |style| style.bg(dim)),
+                        )
+                        .child(action),
+                ),
         )
         .into_any_element()
+}
+
+fn sheet(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cards: &[Card],
+    layout: &LibraryLayout,
+    sheet_w: f64,
+    sheet_h: f64,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let (star_font, star_size) = theme.serif_spec(11.5, 400.0, false);
+    let (note_font, note_size) = theme.serif_spec(11.0, 400.0, true);
+    let scroll = app.library.scroll;
+    let selection = app.model.browse.selection();
+
+    let mut tiles = div().absolute().left(px(0.0)).top(px(0.0)).w(px(sheet_w as f32)).h(px(sheet_h as f32));
+    for index in layout.range(scroll, scroll + sheet_h) {
+        let card = &cards[index];
+        let frame = layout.frames[index];
+        let item = card.item();
+        let selected = selection.contains(&item);
+        let current = selection.current() == Some(&item);
+        let want = Want { item: item.clone(), key: None, loose: None };
+        let thumb = app.thumbs.shown(&want, ThumbSize::Medium);
+        let name = card.name.clone();
+        let missing = card.missing;
+        let problem = card.problem;
+        let rating = card.rating;
+        let flag = card.flag;
+        let (paper, accent, warn, dim, blank, badge) = (theme.paper, theme.accent, theme.warn, theme.dim, theme.blank, theme.badge_bg);
+
+        let picture: AnyElement = match thumb {
+            Some(thumb) => painted(thumb, false),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(6.0))
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(dim)
+                .child(one_line(div().child(name.clone())))
+                .into_any_element(),
+        };
+
+        let marks = if missing {
+            div()
+                .font(star_font.clone())
+                .text_size(px(star_size))
+                .text_color(warn)
+                .child("MISSING")
+        } else if flag == Some(Flag::Pick) || flag == Some(Flag::Reject) || rating > 0 {
+            div()
+                .font(star_font.clone())
+                .text_size(px(star_size))
+                .text_color(if flag == Some(Flag::Reject) { warn } else { paper })
+                .child(format!(
+                    "{}{}",
+                    if flag == Some(Flag::Reject) { "✕ " } else if flag == Some(Flag::Pick) { "✓ " } else { "" },
+                    if rating > 0 { "★".repeat(rating as usize) } else { String::new() }
+                ))
+        } else {
+            div()
+        };
+
+        tiles = tiles.child(
+            div()
+                .id(SharedString::from(format!("library-cell-{index}")))
+                .absolute()
+                .left(px(frame.x as f32))
+                .top(px((frame.y - scroll) as f32))
+                .w(px(frame.w as f32))
+                .h(px(frame.h as f32))
+                .overflow_hidden()
+                .rounded(px(2.0))
+                .bg(blank)
+                .cursor_pointer()
+                .when(selected, |el| el.border_1().border_color(if current { paper } else { accent }))
+                .child(picture)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(5.0))
+                        .bottom(px(3.0))
+                        .px(px(4.0))
+                        .rounded(px(2.0))
+                        .bg(badge)
+                        .when(problem, |el| el.text_color(warn))
+                        .child(marks),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.model.library_click(&item, event.modifiers.secondary(), event.modifiers.shift);
+                        if event.click_count >= 2 {
+                            let item = this.model.browse.selection().current().cloned();
+                            if let Some(item) = item {
+                                open_in_develop(this, item, window, cx);
+                                return;
+                            }
+                        }
+                        this.after_model_update(cx);
+                        cx.notify();
+                    }),
+                ),
+        );
+    }
+
+    div()
+        .id("library-sheet")
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .w_full()
+        .overflow_hidden()
+        .bg(theme.canvas)
+        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+            let (dy, notch) = match event.delta {
+                ScrollDelta::Pixels(p) => (f32::from(p.y) as f64, false),
+                ScrollDelta::Lines(l) => (l.y as f64, true),
+            };
+            let step = if notch { dy * 48.0 } else { dy };
+            let max = (this.library.layout.height - this.library.viewport).max(0.0);
+            this.library.scroll = (this.library.scroll - step).clamp(0.0, max);
+            cx.notify();
+        }))
+        .child(tiles)
+        .into_any_element()
+}
+
+fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 600.0, false);
+    let (word_font, word_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let rating = app.model.browse.current().map(|photo| photo.rating);
+    let flag = app.model.browse.current().and_then(|photo| photo.flag);
+
+    let mut stars = div().flex().items_center().gap(px(3.0));
+    for stars_n in 1..=5u8 {
+        let filled = rating.is_some_and(|r| stars_n <= r);
+        stars = stars.child(
+            div()
+                .id(SharedString::from(format!("library-selection-star-{stars_n}")))
+                .cursor_pointer()
+                .font(word_font.clone())
+                .text_size(px(word_size))
+                .text_color(if filled { theme.accent } else { theme.track })
+                .child("★")
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.model.browse_key(LibraryKey::Rate(stars_n as i64));
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    stars = stars.child(
+        div()
+            .id("library-selection-unrate")
+            .cursor_pointer()
+            .font(word_font)
+            .text_size(px(word_size))
+            .text_color(theme.dim)
+            .child("✕")
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.model.browse_key(LibraryKey::Rate(0));
+                this.after_model_update(cx);
+                cx.notify();
+            })),
+    );
+
+    div()
+        .h(px(SELECTION))
+        .flex_shrink_0()
+        .px(px(18.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .bg(theme.panel)
+        .border_t_1()
+        .border_color(theme.line)
+        .child(
+            div()
+                .font(font)
+                .text_size(px(size))
+                .text_color(theme.label)
+                .child(format!("{count} selected")),
+        )
+        .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
+        .child(flag_button(theme, "library-selection-pick", "Pick", flag == Some(Flag::Pick), LibraryKey::Pick, cx))
+        .child(flag_button(theme, "library-selection-reject", "Reject", flag == Some(Flag::Reject), LibraryKey::Reject, cx))
+        .child(flag_button(theme, "library-selection-unflag", "Unflag", flag.is_none(), LibraryKey::Unflag, cx))
+        .child(stars)
+        .child(div().flex_1())
+        .child(word_button(theme, "library-selection-trash", "Move to Trash…", false, cx, |this, window, cx| {
+            this.request_library_delete(None, window, cx)
+        }))
+        .child(word_button(theme, "library-selection-clear", "Clear", false, cx, |this, _window, cx| {
+            this.model.browse.selection_mut().deselect_all();
+            cx.notify()
+        }))
+        .into_any_element()
+}
+
+fn flag_button(
+    theme: &GpuiTheme,
+    id: &'static str,
+    word: &'static str,
+    active: bool,
+    key: LibraryKey,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .font(font)
+        .text_size(px(size))
+        .text_color(if active { theme.paper } else { theme.dim })
+        .bg(if active { theme.subtle_active } else { theme.panel })
+        .child(word)
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            this.model.browse_key(key);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+// MARK: The inspector
+
+fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, height: f32, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let current = app.model.browse.current();
+    let mut column = div()
+        .id("library-inspector")
+        .w(px(INSPECTOR_WIDTH))
+        .h(px(height))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .bg(theme.panel)
+        .px(px(18.0))
+        .pt(px(16.0))
+        .gap(px(10.0))
+        .child(section_head(theme, "INSPECTOR"));
+
+    column = match current {
+        None => column.child(
+            div()
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child("Select a photograph to inspect it."),
+        ),
+        Some(photo) => {
+            let card = Card {
+                path: photo.file.path.clone(),
+                name: photo.file.name.clone(),
+                folder: photo.folder.clone(),
+                rating: photo.rating,
+                flag: photo.flag,
+                missing: photo.missing,
+                problem: photo.problem.is_some(),
+                problem_text: photo.problem.clone(),
+                modified: photo.file.modified,
+                size: photo.file.size,
+            };
+            column
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(184.0))
+                        .rounded(px(6.0))
+                        .bg(theme.film)
+                        .border_1()
+                        .border_color(theme.line)
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(match (preview.as_ref(), card.missing) {
+                            (_, true) => div()
+                                .font(note_font.clone())
+                                .text_size(px(note_size))
+                                .text_color(theme.warn)
+                                .child("File not found")
+                                .into_any_element(),
+                            (Some(thumb), false) => painted(thumb.clone(), true),
+                            (None, false) => div().into_any_element(),
+                        }),
+                )
+                .child(details(theme, &card, false, cx))
+        }
+    };
+
+    column
+        .child(div().flex_1())
+        .child(
+            div()
+                .pb(px(14.0))
+                .font(note_font)
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child("Every mark is the photograph’s own: the same folder looks the same in Develop."),
+        )
+        .into_any_element()
+}
+
+/// Rating, flag, properties and the actions for one photograph. The Review
+/// rail and the inspector draw the same block (`LibraryDetails`).
+fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (name_font, name_size) = theme.serif_spec(13.5, 600.0, false);
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+    let (star_font, star_size) = theme.serif_spec(14.0, 400.0, false);
+    let item = card.item();
+
+    let mut rating_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(section_head(theme, "RATING"));
+    let mut stars = div().flex().items_center().gap(px(3.0));
+    for stars_n in 1..=5u8 {
+        let filled = stars_n <= card.rating;
+        let chosen = item.clone();
+        stars = stars.child(
+            div()
+                .id(SharedString::from(format!("library-rate-{stars_n}")))
+                .cursor_pointer()
+                .font(star_font.clone())
+                .text_size(px(star_size))
+                .text_color(if filled { theme.accent } else { theme.track })
+                .child("★")
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.model.browse_mark(std::slice::from_ref(&chosen), LibraryKey::Rate(stars_n as i64));
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    let none = item.clone();
+    stars = stars.child(
+        div()
+            .id("library-rate-none")
+            .cursor_pointer()
+            .font(star_font)
+            .text_size(px(star_size))
+            .text_color(theme.dim)
+            .child("✕")
+            .on_click(cx.listener(move |this, _, _window, cx| {
+                this.model.browse_mark(std::slice::from_ref(&none), LibraryKey::Rate(0));
+                this.after_model_update(cx);
+                cx.notify();
+            })),
+    );
+    rating_row = rating_row.child(stars);
+
+    let mut flag_row = div().flex().items_center().justify_between().child(section_head(theme, "FLAG"));
+    let mut flags = div().flex().items_center().gap(px(4.0));
+    for (word, key, active) in [
+        ("Pick", LibraryKey::Pick, card.flag == Some(Flag::Pick)),
+        ("Reject", LibraryKey::Reject, card.flag == Some(Flag::Reject)),
+        ("Unflag", LibraryKey::Unflag, card.flag.is_none()),
+    ] {
+        let chosen = item.clone();
+        flags = flags.child(
+            div()
+                .id(SharedString::from(format!("library-flag-{word}")))
+                .cursor_pointer()
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .font(row_font.clone())
+                .text_size(px(row_size))
+                .text_color(if active { theme.paper } else { theme.dim })
+                .bg(if active { theme.subtle_active } else { theme.panel })
+                .child(word)
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.model.browse_mark(std::slice::from_ref(&chosen), key);
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    flag_row = flag_row.child(flags);
+
+    let mut block = div()
+        .id("library-details")
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .font(name_font)
+                .text_size(px(name_size))
+                .text_color(theme.paper)
+                .child(one_line(div().child(card.name.clone()))),
+        )
+        .child(
+            div()
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child(one_line(div().child(if card.folder.is_empty() { "Library root".to_string() } else { card.folder.clone() }))),
+        );
+    if card.missing {
+        block = block.child(
+            div()
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.warn)
+                .child("File not found"),
+        );
+    }
+    if let Some(problem) = &card.problem_text {
+        block = block.child(
+            div()
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.warn)
+                .child(one_line(div().child(problem.clone()))),
+        );
+    }
+
+    block
+        .child(div().h(px(1.0)).w_full().bg(theme.line))
+        .child(rating_row)
+        .child(flag_row)
+        .child(div().h(px(1.0)).w_full().bg(theme.line))
+        .child(section_head(theme, "PROPERTIES"))
+        .child(detail_row(theme, "Folder", if card.folder.is_empty() { "Library root".into() } else { card.folder.clone() }))
+        .children(card.modified.map(|time| detail_row(theme, "Modified", modified_text(time))))
+        .children(card.size.map(|bytes| detail_row(theme, "Size", byte_count(bytes))))
+        .child(div().h(px(1.0)).w_full().bg(theme.line))
+        .child(open_button(theme, card, cx))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .child(reveal_button(theme, card, cx))
+                .child(trash_button(theme, card, cx)),
+        )
+        .children(review_hint.then(|| {
+            div()
+                .font(note_font)
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child("P pick · X reject · U unflag · 0–5 rate · ← → move · Return develop")
+        }))
+        .into_any_element()
+}
+
+fn detail_row(theme: &GpuiTheme, label: &'static str, value: String) -> AnyElement {
+    let (label_font, label_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (value_font, value_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    div()
+        .w_full()
+        .flex()
+        .items_baseline()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w(px(62.0))
+                .flex_shrink_0()
+                .font(label_font)
+                .text_size(px(label_size))
+                .text_color(theme.dim)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .font(value_font)
+                .text_size(px(value_size))
+                .text_color(theme.label)
+                .child(one_line(div().child(value))),
+        )
+        .into_any_element()
+}
+
+fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 600.0, false);
+    let item = card.item();
+    let missing = card.missing;
+    let mut button = div()
+        .id("library-open-develop")
+        .w_full()
+        .h(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .bg(if missing { theme.track } else { theme.fill })
+        .text_color(if missing { theme.dim } else { theme.on_fill })
+        .font(font)
+        .text_size(px(size))
+        .child("Open in Develop");
+    if !missing {
+        button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+            open_in_develop(this, item.clone(), window, cx)
+        }));
+    }
+    button.into_any_element()
+}
+
+fn reveal_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let path = card.path.clone();
+    let missing = card.missing;
+    let mut button = div()
+        .id("library-reveal")
+        .h(px(26.0))
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(theme.track)
+        .font(font)
+        .text_size(px(size))
+        .text_color(if missing { theme.track } else { theme.label })
+        .child("Show in Folder");
+    if !missing {
+        button = button.cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
+            cx.reveal_path(&path);
+        }));
+    }
+    button.into_any_element()
+}
+
+fn trash_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
+    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let item = card.item();
+    let missing = card.missing;
+    let mut button = div()
+        .id("library-trash")
+        .h(px(26.0))
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .font(font)
+        .text_size(px(size))
+        .text_color(if missing { theme.track } else { theme.warn })
+        .child("Move to Trash…");
+    if !missing {
+        button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+            this.request_library_delete(Some(vec![item.clone()]), window, cx);
+        }));
+    }
+    button.into_any_element()
+}
+
+// MARK: Review
+
+fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
+    let cards = cards(app);
+    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let (word_font, word_size) = theme.serif_spec(scale::HINT, 600.0, false);
+    let (name_font, name_size) = theme.serif_spec(11.5, 600.0, false);
+    let (caption_font, caption_size) = theme.serif_spec(10.5, 400.0, false);
+
+    if cards.is_empty() {
+        return div()
+            .id("library-review-empty")
+            .flex_1()
+            .w_full()
+            .h(px(height))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .bg(theme.canvas)
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(note_size))
+                    .text_color(theme.dim)
+                    .child("Nothing to review here."),
+            )
+            .child(word_button(theme, "library-review-back-empty", "Library", false, cx, |this, window, cx| {
+                this.library.page = Page::Photos;
+                window.focus(&cx.focus_handle());
+                this.after_model_update(cx);
+                cx.notify();
+            }))
+            .into_any_element();
+    }
+
+    let current = app.model.browse.selection().current().cloned();
+    let index = current
+        .as_ref()
+        .and_then(|item| cards.iter().position(|card| card.item() == *item))
+        .unwrap_or(0);
+    let card = &cards[index];
+    let item = card.item();
+
+    // The stage's picture, and the filmstrip's frames.
+    let want = Want { item: item.clone(), key: None, loose: None };
+    {
+        let borrows = [&want];
+        app.thumbs.read(&borrows, ThumbSize::Large);
+    }
+    let preview = app.thumbs.shown(&want, ThumbSize::Large);
+
+    let span = 24usize;
+    let mut from = app.library.review_from;
+    if index < from {
+        from = index;
+    } else if index >= from + span {
+        from = index + 1 - span;
+    }
+    app.library.review_from = from;
+    let end = (from + span).min(cards.len());
+    let strip_wants: Vec<Want> = cards[from..end].iter().map(|card| Want { item: card.item(), key: None, loose: None }).collect();
+    {
+        let borrows: Vec<&Want> = strip_wants.iter().collect();
+        app.thumbs.read(&borrows, ThumbSize::Strip);
+    }
+
+    let header = {
+        div()
+            .h(px(REVIEW_HEADER))
+            .flex_shrink_0()
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .bg(theme.panel)
+            .border_b_1()
+            .border_color(theme.line)
+            .child(word_button(theme, "library-review-back", "‹ Library", false, cx, |this, _window, cx| {
+                this.library.page = Page::Photos;
+                this.after_model_update(cx);
+                cx.notify()
+            }))
+            .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
+            .child(
+                div()
+                    .font(word_font.clone())
+                    .text_size(px(word_size))
+                    .text_color(theme.accent)
+                    .child("REVIEW"),
+            )
+            .child(
+                div()
+                    .font(name_font)
+                    .text_size(px(name_size))
+                    .text_color(theme.paper)
+                    .child(one_line(div().child(card.name.clone()))),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(note_size))
+                    .text_color(theme.dim)
+                    .child(format!("{} / {}", index + 1, cards.len())),
+            )
+            .child(word_button(theme, "library-review-prev", "‹", false, cx, |this, window, cx| step_review(this, -1, window, cx)))
+            .child(word_button(theme, "library-review-next", "›", false, cx, |this, window, cx| step_review(this, 1, window, cx)))
+            .child(word_button(theme, "library-review-details", "Details", app.library.details, cx, |this, _window, cx| {
+                this.library.details = !this.library.details;
+                cx.notify()
+            }))
+            .child(word_button(theme, "library-review-develop", "Develop", false, cx, move |this, window, cx| {
+                let item = this.model.browse.selection().current().cloned();
+                if let Some(item) = item {
+                    open_in_develop(this, item, window, cx);
+                }
+            }))
+    };
+
+    let stage_picture: AnyElement = if card.missing {
+        div()
+            .font(note_font.clone())
+            .text_size(px(note_size))
+            .text_color(theme.warn)
+            .child("File not found")
+            .into_any_element()
+    } else {
+        match preview {
+            Some(thumb) => painted(thumb, true),
+            None => div()
+                .font(note_font.clone())
+                .text_size(px(note_size))
+                .text_color(theme.dim)
+                .child(card.name.clone())
+                .into_any_element(),
+        }
+    };
+    let flag_badge = card.flag.map(|flag| match flag {
+        Flag::Pick => ("✓ Pick", theme.accent),
+        Flag::Reject => ("✕ Reject", theme.warn),
+    });
+    let stage = div()
+        .id("library-review-stage")
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .w_full()
+        .bg(gpui::black())
+        .child(div().absolute().left(px(54.0)).right(px(54.0)).top(px(20.0)).bottom(px(52.0)).child(stage_picture))
+        .child(
+            div()
+                .absolute()
+                .left(px(18.0))
+                .right(px(18.0))
+                .bottom(px(10.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .font(caption_font)
+                                .text_size(px(caption_size))
+                                .text_color(theme.paper)
+                                .child(one_line(div().child(card.name.clone()))),
+                        )
+                        .child(
+                            div()
+                                .font(note_font.clone())
+                                .text_size(px(note_size))
+                                .text_color(theme.dim)
+                                .child(one_line(div().child(if card.folder.is_empty() { "Library root".to_string() } else { card.folder.clone() }))),
+                        ),
+                )
+                .children(flag_badge.map(|(word, ink)| {
+                    div()
+                        .px(px(7.0))
+                        .py(px(3.0))
+                        .rounded(px(9.0))
+                        .bg(theme.badge_bg)
+                        .font(note_font.clone())
+                        .text_size(px(note_size))
+                        .text_color(ink)
+                        .child(word)
+                })),
+        );
+
+    let rail = if app.library.details && width >= REVIEW_NARROW {
+        Some(
+            div()
+                .w(px(INSPECTOR_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .bg(theme.panel)
+                .border_l_1()
+                .border_color(theme.line)
+                .px(px(16.0))
+                .pt(px(14.0))
+                .overflow_hidden()
+                .child(details(theme, card, true, cx)),
+        )
+    } else {
+        None
+    };
+
+    let mut strip = div().h(px(REVIEW_STRIP)).flex_shrink_0().w_full().flex().items_center().gap(px(4.0)).px(px(10.0)).bg(theme.panel).border_t_1().border_color(theme.line);
+    for (offset, candidate) in cards[from..end].iter().enumerate() {
+        let candidate_index = from + offset;
+        let thumb = app.thumbs.shown(&strip_wants[offset], ThumbSize::Strip);
+        let chosen = candidate.item();
+        let is_current = candidate_index == index;
+        strip = strip.child(
+            div()
+                .id(SharedString::from(format!("library-review-frame-{candidate_index}")))
+                .w(px(66.0))
+                .h(px(46.0))
+                .flex_shrink_0()
+                .rounded(px(3.0))
+                .overflow_hidden()
+                .cursor_pointer()
+                .when(is_current, |el| el.border_1().border_color(theme.paper))
+                .when(candidate.flag == Some(Flag::Reject), |el| el.opacity(0.48))
+                .child(match thumb {
+                    Some(thumb) => painted(thumb, false),
+                    None => div().into_any_element(),
+                })
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.model.browse_mut().selection_mut().select(&chosen);
+                    this.after_model_update(cx);
+                    cx.notify();
+                })),
+        );
+    }
+
+    div()
+        .id("library-review")
+        .flex_1()
+        .w_full()
+        .h(px(height))
+        .flex()
+        .flex_col()
+        .bg(theme.canvas)
+        .child(header)
+        .child(div().flex_1().min_h_0().flex().flex_row().child(stage).children(rail))
+        .child(strip)
+        .into_any_element()
+}
+
+// MARK: Actions
+
+impl NegsApp {
+    /// File › Choose Folder… in the Library: the whole tree's root.
+    pub fn choose_library_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from("Choose Library Folder")),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |app, cx| {
+                        app.library.report = match app.model.library_choose_root(&path) {
+                            Ok(_) => None,
+                            Err(reason) => Some(reason),
+                        };
+                        app.after_model_update(cx);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    /// Imports photographs and their sidecars into the folder the rail shows.
+    pub fn import_into_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.library_root().is_none() {
+            self.library.report = Some("Choose a Library folder first.".into());
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some(SharedString::from("Import Photos")),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.library.report = app.model.library_import(&paths).map(|report| report.summary());
+                    app.after_model_update(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    /// Photo › Move to Trash… in the Library: asks first, then moves every
+    /// chosen photograph and its sidecar to the bin as one undo step.
+    pub fn request_library_delete(&mut self, items: Option<Vec<Item>>, window: &mut Window, cx: &mut Context<Self>) {
+        let items = items.unwrap_or_else(|| self.model.browse.targets());
+        let Some((plan, question, permanent)) = self.model.browse_delete_question(&items) else { return };
+        let alert = Alert::new(
+            question.message.clone(),
+            Some(&question.information),
+            vec![Button::destructive(&question.button), Button::cancel("Cancel")],
+        );
+        let answer = self.ask(alert, cx);
+        cx.spawn(async move |this, cx| {
+            if answer.recv().await.is_ok_and(|answer| answer.button == 0) {
+                let _ = this.update(cx, |app, cx| {
+                    app.library.report = app.model.browse_delete(plan, permanent).err();
+                    app.after_model_update(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+}
+
+/// Opens the photograph in Develop, leaving the Library (`openPhoto`).
+pub fn open_in_develop(app: &mut NegsApp, item: Item, window: &mut Window, cx: &mut Context<NegsApp>) {
+    if !app.model.library_open(item) {
+        return;
+    }
+    app.show_workspace(Workspace::Develop, window, cx);
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+/// Review (R, the rail, the toolbar): the current photograph first in the
+/// filtered set, with its details rail.
+fn begin_review(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+    if app.model.browse.visible_count() == 0 {
+        return;
+    }
+    app.library.page = Page::Review;
+    app.library.details = true;
+    if let Some(first) = app.model.browse.shown().first().map(|photo| photo.item()) {
+        if app.model.browse.selection().current().is_none() {
+            app.model.browse_mut().selection_mut().select(&first);
+        }
+    }
+    window.focus(&cx.focus_handle());
+    cx.notify();
+}
+
+/// ← and → in Review, wrapping at the ends (`stepReview`).
+fn step_review(app: &mut NegsApp, offset: isize, _window: &mut Window, cx: &mut Context<NegsApp>) {
+    let order: Vec<Item> = app.model.browse.shown().iter().map(|photo| photo.item()).collect();
+    if order.is_empty() {
+        return;
+    }
+    let index = app
+        .model
+        .browse
+        .selection()
+        .current()
+        .and_then(|current| order.iter().position(|item| item == current))
+        .unwrap_or(0);
+    let next = (index as isize + offset).rem_euclid(order.len() as isize) as usize;
+    let item = order[next].clone();
+    app.model.browse_mut().selection_mut().select(&item);
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+/// ← → ↑ ↓ on the sheet, `extend` keeping the selection a range.
+fn step_selection(app: &mut NegsApp, offset: isize, extend: bool, cx: &mut Context<NegsApp>) {
+    let order: Vec<Item> = app.model.browse.shown().iter().map(|photo| photo.item()).collect();
+    if order.is_empty() {
+        return;
+    }
+    let index = app
+        .model
+        .browse
+        .selection()
+        .current()
+        .and_then(|current| order.iter().position(|item| item == current))
+        .unwrap_or(0);
+    let next = (index as isize + offset).clamp(0, order.len() as isize - 1) as usize;
+    let item = order[next].clone();
+    if extend {
+        app.model.browse_mut().selection_mut().extend_to(&item, &order);
+    } else {
+        app.model.browse_mut().selection_mut().select(&item);
+    }
+    // Keep it in view.
+    if let Some(frame) = app.library.layout.frames.get(next) {
+        let viewport = app.library.viewport;
+        if frame.y < app.library.scroll {
+            app.library.scroll = frame.y;
+        } else if frame.y + frame.h > app.library.scroll + viewport {
+            app.library.scroll = frame.y + frame.h - viewport;
+        }
+    }
+    app.library.review_from = next.saturating_sub(4);
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+/// The Library's own keys, by page. Anything with a modifier beyond Shift
+/// belongs to the menus.
+pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
+    let modifiers = &event.keystroke.modifiers;
+    if modifiers.platform || modifiers.control || modifiers.alt {
+        return false;
+    }
+    let key = event.keystroke.key.as_str();
+    match app.library.page {
+        Page::Review => match key {
+            "escape" | "g" => {
+                app.library.page = Page::Photos;
+                window.focus(&cx.focus_handle());
+                cx.notify();
+                true
+            }
+            "left" | "right" => {
+                let step: isize = if key == "left" { -1 } else { 1 };
+                step_review(app, step, window, cx);
+                true
+            }
+            "return" | "enter" | "space" => {
+                let Some(item) = app.model.browse.selection().current().cloned() else { return false };
+                open_in_develop(app, item, window, cx);
+                true
+            }
+            "delete" | "backspace" => {
+                if app.model.browse.selection().current().and_then(|item| app.model.browse.photos().iter().find(|photo| photo.file.path == item.photo)).is_some_and(|photo| photo.missing) {
+                    return false;
+                }
+                app.request_library_delete(None, window, cx);
+                true
+            }
+            _ => false,
+        },
+        Page::Photos => match key {
+            "r" if !modifiers.shift => {
+                begin_review(app, window, cx);
+                true
+            }
+            "escape" => {
+                if app.model.browse.chips().is_empty() {
+                    return false;
+                }
+                app.model.browse_mut().clear_filters();
+                app.library.search.sync_external("");
+                app.after_model_update(cx);
+                cx.notify();
+                true
+            }
+            "left" | "right" => {
+                let step: isize = if key == "left" { -1 } else { 1 };
+                step_selection(app, step, modifiers.shift, cx);
+                true
+            }
+            "up" | "down" => {
+                let columns = app.library.layout.columns.max(1) as isize;
+                let step = if key == "up" { -columns } else { columns };
+                step_selection(app, step, modifiers.shift, cx);
+                true
+            }
+            "return" | "enter" | "space" => {
+                let Some(item) = app.model.browse.selection().current().cloned() else { return false };
+                open_in_develop(app, item, window, cx);
+                true
+            }
+            "delete" | "backspace" => {
+                app.request_library_delete(None, window, cx);
+                true
+            }
+            _ => false,
+        },
+    }
+}
+
+// MARK: Painting
+
+/// A thumbnail filling its frame (cover) or fitted inside it (contain).
+fn painted(thumb: Arc<Thumb>, contain: bool) -> AnyElement {
+    let (width, height) = (thumb.width, thumb.height);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let area = if contain { contain_bounds(bounds, width, height) } else { cover_bounds(bounds, width, height) };
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                let _ = window.paint_image(area, Default::default(), thumb.image().clone(), 0, false);
+            });
+        },
+    )
+    .size_full()
+    .into_any_element()
+}
+
+/// The image's box inside `frame`, its shape kept (`scaledToFit`).
+fn contain_bounds(frame: Bounds<Pixels>, img_w: u32, img_h: u32) -> Bounds<Pixels> {
+    let fw = f32::from(frame.size.width);
+    let fh = f32::from(frame.size.height);
+    if fw <= 0.0 || fh <= 0.0 || img_w == 0 || img_h == 0 {
+        return frame;
+    }
+    let scale = (fw / img_w as f32).min(fh / img_h as f32);
+    let draw_w = img_w as f32 * scale;
+    let draw_h = img_h as f32 * scale;
+    Bounds {
+        origin: point(
+            px(f32::from(frame.origin.x) + (fw - draw_w) * 0.5),
+            px(f32::from(frame.origin.y) + (fh - draw_h) * 0.5),
+        ),
+        size: size(px(draw_w), px(draw_h)),
+    }
 }
