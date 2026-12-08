@@ -287,6 +287,9 @@ pub struct GpuiTheme {
     pub canvas: Hsla,
     /// Panel/inspector/Settings surface (`tokens.hex.panel`).
     pub panel: Hsla,
+    /// A raised card on the panel (`Theme.card`): stocks and the open rail
+    /// frame.
+    pub card: Hsla,
     /// Film strip / dark tray surface (`tokens.hex.film`).
     pub film: Hsla,
     /// Contact sheet grid ground (`tokens.hex.grid`).
@@ -341,6 +344,7 @@ impl GpuiTheme {
         let tokens = *name.tokens();
         let h = tokens.hex;
         let f = tokens.film;
+        let card = hex(mix(h.panel, h.paper, if tokens.dark { 0.03 } else { 0.02 }));
         let subtle_hover = hex(mix(h.panel, h.paper, if tokens.dark { 0.08 } else { 0.06 }));
         let subtle_active = hex(mix(h.panel, h.paper, if tokens.dark { 0.14 } else { 0.11 }));
         let ui_family = SharedString::from(system_ui_font());
@@ -354,6 +358,7 @@ impl GpuiTheme {
             tokens,
             canvas: hex(h.bg),
             panel: hex(h.panel),
+            card,
             film: hex(h.film),
             grid: hex(h.grid),
             line: hex(h.line),

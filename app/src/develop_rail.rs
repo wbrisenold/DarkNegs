@@ -87,7 +87,10 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
     let words = crate::canvas::print_words(app);
     let scanning = words.scanning;
     let original = words.original;
-    let look = look_title(negs_app::json::string(&app.model.value("io.render_look")));
+    let look_raw = negs_app::json::string(&app.model.value("io.render_look"));
+    let look = look_title(look_raw);
+    // Mac tints a changed output look with the accent, like a tab's dot.
+    let look_color = if matches!(look_raw, "" | "off") { theme.paper } else { theme.accent };
     let label_font = theme.ui_font(FontWeight::BOLD);
     let film_font = theme.mono_font(FontWeight::SEMIBOLD);
     let paper_font = theme.mono_font(FontWeight::MEDIUM);
@@ -113,7 +116,7 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
         .child(div().flex_1())
         .child(
             div()
-                .font(label_font)
+                .font(theme.ui_font(FontWeight::SEMIBOLD))
                 .text_size(px(9.0))
                 .text_color(theme.dim)
                 .child(if scanning { "SCAN" } else { "PRINT" }),
@@ -158,7 +161,7 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
         .when(original_note.is_some(), |el| {
             el.child(
                 div()
-                    .font(theme.mono_italic_font(FontWeight::NORMAL))
+                    .font(theme.serif_spec(11.0, 400.0, true).0)
                     .text_size(px(11.0))
                     .text_color(theme.dim)
                     .child(original_note.unwrap_or_default()),
@@ -178,12 +181,12 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
                     .items_center()
                     .justify_between()
                     .rounded(px(6.0))
-                    .bg(theme.subtle_hover)
+                    .bg(theme.card)
                     .border_1()
                     .border_color(theme.line)
-                    .font(theme.mono_font(FontWeight::MEDIUM))
+                    .font(theme.mono_font(FontWeight::SEMIBOLD))
                     .text_size(px(11.5))
-                    .text_color(theme.paper)
+                    .text_color(look_color)
                     .cursor_pointer()
                     .child(one_line(div().min_w_0().child(name)))
                     .child(div().text_size(px(11.0)).text_color(theme.dim).child("⌄"))
@@ -232,7 +235,7 @@ fn stock_button(
         .items_center()
         .justify_between()
         .rounded(px(6.0))
-        .bg(theme.subtle_hover)
+        .bg(theme.card)
         .border_1()
         .border_color(border)
         .cursor_pointer()
@@ -330,7 +333,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
     let count = cells.len();
     let bounds_cell = app.rail.bounds.clone();
     let list_film = theme.film;
-    let panel = theme.panel;
+    let list_card = theme.card;
     let film_line = theme.film_line;
 
     let count_word = div()
@@ -385,7 +388,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                     size: size(px(CARD_W - 2.0 * border), px(CARD_H - 2.0 * border)),
                 };
                 // The Mac lifts the open frame's card off the film (`Theme.card`).
-                let card_bg = if cell.open { panel } else { list_film };
+                let card_bg = if cell.open { list_card } else { list_film };
                 window.paint_quad(fill(inner, card_bg).corner_radii(px((7.0 - border).max(0.0))));
                 let image = Bounds {
                     origin: point(px(x + 6.0 + border), px(y + 6.0 + border)),
