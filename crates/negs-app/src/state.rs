@@ -899,15 +899,23 @@ pub const ADJUSTMENT_GROUPS: &[AdjustmentGroup] = &[
         ],
     },
     AdjustmentGroup {
+        title: "Sharpening",
+        section: Section::Scan,
+        enable: None,
+        basic: 3,
+        controls: &[
+            slider("Amount", "scanner.unsharp_mask.1", 0.0, 2.0, 0.01),
+            slider("Radius (px)", "scanner.unsharp_mask.0", 0.0, 3.0, 0.01),
+            slider("Noise threshold", "scanner.unsharp_threshold", 0.0, 0.08, 0.001),
+        ],
+    },
+    AdjustmentGroup {
         title: "Scanner",
         section: Section::Scan,
         enable: None,
         basic: 0,
         controls: &[
             slider("Lens blur (px)", "scanner.lens_blur", 0.0, 5.0, 0.01),
-            slider("Color noise reduction", "scanner.chroma_noise_reduction", 0.0, 100.0, 1.0),
-            slider("Unsharp radius (px)", "scanner.unsharp_mask.0", 0.0, 3.0, 0.01),
-            slider("Unsharp amount", "scanner.unsharp_mask.1", 0.0, 2.0, 0.01),
             toggle("White correction", "scanner.white_correction"),
             slider("White level", "scanner.white_level", 0.5, 1.0, 0.01),
             toggle("Black correction", "scanner.black_correction"),
@@ -915,15 +923,15 @@ pub const ADJUSTMENT_GROUPS: &[AdjustmentGroup] = &[
         ],
     },
     AdjustmentGroup {
-        title: "Color Management",
+        title: "Colour Management",
         section: Section::Scan,
         enable: None,
         basic: 0,
         controls: &[
             choice("Output gamut", "io.output_gamut_compress.algorithm", &["off", "oklch", "oklrab", "cam16ucs", "aces_rgc"]),
             choice("Input gamut", "io.input_gamut_compress.algorithm", &["off", "xy"]),
-            toggle("CAT16 adaptation", "settings.use_cat16"),
-            choice("Spectral upsampling", "settings.rgb_to_raw_method", &["hanatos2025", "arctic2026beta04", "mallett2019", "athanor2026beta2"]),
+            toggle("CAT16 spectral conversion", "settings.use_cat16"),
+            choice("Spectral upsampling", "settings.rgb_to_raw_method", &["hanatos2025", "arctic2026beta04", "mallett2019"]),
         ],
     },
 ];

@@ -182,8 +182,10 @@ fn prep_follows_the_file_and_the_brightness_match() {
     assert_eq!(row_of(&view, |k| *k == Kind::Note(Note::Brightness)).hint, "Starts at +0.50 EV to match the camera.");
     let exposure = row_of(&view, |k| *k == Kind::ExposureOffset);
     let s = exposure.slider.unwrap();
-    assert_eq!((s.value, s.low, s.high, exposure.value.as_str()), (0.25, -3.5, 2.5, "0.25"));
-    assert_eq!((s.position, s.default_position), (75, 70));
+    // The range is the engine's ±6 EV less the match, as `exposureOffsetRange`
+    // in EditorModel.swift:7079-7081.
+    assert_eq!((s.value, s.low, s.high, exposure.value.as_str()), (0.25, -6.5, 5.5, "0.25"));
+    assert_eq!((s.position, s.default_position), (135, 130));
     assert!(exposure.changed);
     assert_eq!(exposure.help.as_deref(), Some("Reset to 0"));
     // A failure for this photograph says why.
@@ -289,13 +291,13 @@ fn the_lab_folds_modules_and_sections() {
     let more = module_more(&f).unwrap();
     assert!(more.ends_with("more control…") || more.ends_with("more controls…"), "{more}");
     let scan = row_of(&view, |k| *k == Kind::More(More::Section(Section::Scan)));
-    assert_eq!(scan.title, "3 more: Scanner, Color Management, Output…");
+    assert_eq!(scan.title, "3 more: Scanner, Colour Management, Output…");
     assert!(!shows(&f, group("Scanner")) && !shows(&f, group("Output")));
     let id = id_of(|k| *k == Kind::More(More::Section(Section::Scan)));
     assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Press(0)), [Effect::More(MoreAction::Reveal("section:Scan & Color".into()))]);
     f.reveal("section:Scan & Color", true);
     assert!(shows(&f, group("Scanner")) && shows(&f, group("Output")));
-    assert_eq!(row_of(&f.view(), |k| *k == Kind::More(More::Section(Section::Scan))).title, "Hide Scanner, Color Management, Output");
+    assert_eq!(row_of(&f.view(), |k| *k == Kind::More(More::Section(Section::Scan))).title, "Hide Scanner, Colour Management, Output");
     // A change shows its control, and the module's dot and the section's.
     f.reveal("section:Scan & Color", false);
     f.set("scanner.lens_blur", json!(1.0));
@@ -490,23 +492,23 @@ fn colour_filters_and_bw_films() {
     let mut f = full();
     f.tab = Tab::Lab;
     f.filters = vec![state::ColorFilter { key: "red".into(), name: "Red".into(), glass: "25".into(), colour: 0xff0000 }];
-    assert!(!shows(&f, group("Color Filter")), "colour film without a filter");
+    assert!(!shows(&f, group("Colour Filter")), "colour film without a filter");
     f.state.film = "trix".into();
     f.catalog = json!({"profiles": [{"id": "trix", "color_filter_stops": {"red": 3.0}}]});
     f.all_open = true;
     let view = f.view();
-    let header = row_of(&view, group("Color Filter"));
+    let header = row_of(&view, group("Colour Filter"));
     assert!(header.off && header.summary == "Off" && !header.checked);
     // B&W: one grain lane, and the sliders' B&W words.
     assert!(!shows(&f, slider("film_render.grain.rms_granularity.1")));
     f.set(state::ColorFilter::PATH, json!("red"));
     let view = f.view();
-    let header = row_of(&view, group("Color Filter"));
+    let header = row_of(&view, group("Colour Filter"));
     assert!(!header.off && header.summary == "Red" && header.changed && header.checked);
     let picker = row_of(&view, |k| *k == Kind::ColorFilter);
     assert!(picker.hint.contains("Takes 3 stops on Tri-X 400"), "{}", picker.hint);
     assert_eq!(picker.warning, "");
-    let id = id_of(group("Color Filter"));
+    let id = id_of(group("Colour Filter"));
     assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Check(false)), [Effect::SwitchColorFilter(false)]);
     // On colour film the filter warns.
     f.state.film = "portra".into();
@@ -595,7 +597,8 @@ fn trackbars_drag_in_one_step() {
     // The Exposure's track starts at the match's low end.
     f.state.brightness_match = Some(state::BrightnessMatch { ev: Some(1.0), inputs: Some(state::match_inputs(&f.state)), ..Default::default() });
     let exposure = id_of(|k| *k == Kind::ExposureOffset);
-    assert_eq!(dispatch(&f.facts(), &f.ui(), exposure, RowAction::Track(0, Track::Step)), [Effect::SetExposureOffset(-4.0)]);
+    // At +1 EV the range's low end is -6 - 1 (EditorModel.swift:7079-7081).
+    assert_eq!(dispatch(&f.facts(), &f.ui(), exposure, RowAction::Track(0, Track::Step)), [Effect::SetExposureOffset(-7.0)]);
     // Rows without a slider ignore a track.
     assert_eq!(dispatch(&f.facts(), &f.ui(), id_of(|k| *k == Kind::SizeMode), RowAction::Track(1, Track::Step)), []);
 }

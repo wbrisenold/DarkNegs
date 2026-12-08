@@ -63,7 +63,7 @@ pub enum When {
     FilmStyle,
     /// Hidden for B&W films (one emulsion): per-channel grain lanes.
     ColorFilm,
-    /// Lab › Camera › Color Filter: B&W films, or while a filter is set.
+    /// Lab › Camera › Colour Filter: B&W films, or while a filter is set.
     ColorFilter,
     /// The photograph is read as a negative (Prep's Film base and Balance).
     Negative,
@@ -116,7 +116,7 @@ pub enum Kind {
     FilterLink(&'static str),
     /// The tone graph atop Print Curves, with its label and channel buttons.
     ToneGraph,
-    /// Color Filter's glass discs, the hint and the colour film warning.
+    /// Colour Filter's glass discs, the hint and the colour film warning.
     ColorFilter,
     /// Prep's buttons on a negative, at the row's end: title, tooltip.
     Actions(&'static [(&'static str, &'static str)]),
@@ -330,7 +330,7 @@ fn build_rows() -> Vec<Row> {
     add(&mut rows, Kind::Slider(state::FILM_FORMAT), lab, None, When::CustomFormat);
     add(&mut rows, Kind::Slider(state::LENS_BLUR), lab, None, When::Shows(Section::Camera, state::LENS_BLUR.path()));
     // Its switch takes the glass off and puts the last one back.
-    let filter = add(&mut rows, Kind::Group { title: "Color Filter", enable: Some(state::ColorFilter::PATH) }, lab, None, When::ColorFilter);
+    let filter = add(&mut rows, Kind::Group { title: "Colour Filter", enable: Some(state::ColorFilter::PATH) }, lab, None, When::ColorFilter);
     add(&mut rows, Kind::ColorFilter, lab, Some(filter), When::ColorFilter);
     groups(&mut rows, Section::Camera);
     section_more(&mut rows, Section::Camera);

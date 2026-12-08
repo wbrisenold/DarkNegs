@@ -3435,7 +3435,7 @@ mod tests {
         model.prefs.lab_all_controls = true;
         let rows = shown(&model);
         assert!(rows.iter().any(|k| *k == Kind::More(More::All)), "Showing all controls. Show fewer");
-        assert!(rows.iter().any(slider("camera.lens_blur_um")) && rows.iter().any(title("Color Management")));
+        assert!(rows.iter().any(slider("camera.lens_blur_um")) && rows.iter().any(title("Colour Management")));
         assert!(rows.iter().any(|k| matches!(k, Kind::Toggle("Scan film directly", _))) && rows.iter().any(title("Output")));
         assert!(rows.iter().all(|k| !matches!(k, Kind::ExposureOffset)), "Prep's rows stay on Prep");
     }

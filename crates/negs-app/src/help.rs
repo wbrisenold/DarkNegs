@@ -68,6 +68,7 @@ const PATHS: &[(&str, &str)] = &[
     ("film_render.density_curves_morph.gamma_factor_blue", "Contrast of the film’s blue-sensitive (yellow) layer alone."),
     ("film_render.density_curves_morph.developer_exhaustion", "Developer running out in dense, brightly exposed areas: the highlights roll off more gently, mid-grey stays put. 0 is off."),
     // Grain
+    ("film_render.silver_retention", "Keystone-style silver retention after the scan. Drag right to keep more silver character; the 0–80 scale matches Keystone’s control. Available for colour negative film."),
     ("film_render.grain.rms_granularity", "How coarse the grain is, from the film’s datasheet (RMS granularity). Fine films measure about 4, coarse ones 40."),
     ("film_render.grain.uniformity", "How evenly the crystals are spread. Higher makes the grain peak in the mid-tones and ease off in the densest areas; lower lets it keep growing into them."),
     ("film_render.grain.particle_scale_sublayers", "The crystal size of one of the emulsion’s three sub-layers, relative to the film’s own. Larger crystals make coarser, stronger grain."),
@@ -122,9 +123,9 @@ const PATHS: &[(&str, &str)] = &[
     ("print_render.glare.blur", "Softens the veil’s unevenness, in pixels."),
     // Scanner
     ("scanner.lens_blur", "Softness of the scanner’s lens, in pixels. 0 is off."),
-    ("scanner.chroma_noise_reduction", "Takes the colour out of the grain, as a lab scanner’s software does: the grain keeps its texture, but its red, green and blue specks turn neutral. Colour edges stay put. 0 is off."),
-    ("scanner.unsharp_mask.0", "The radius of the scanner’s sharpening, in pixels."),
-    ("scanner.unsharp_mask.1", "The strength of the scanner’s sharpening. 0 is off, for sharpening later in another app."),
+    ("scanner.unsharp_mask.0", "Sets the size of the edges to sharpen, in pixels. Smaller values sharpen fine detail; larger values affect broader edges."),
+    ("scanner.unsharp_mask.1", "Adds a controlled high-pass signal back to the scan. 0 is off. Compare at 100% to avoid crunchy edges."),
+    ("scanner.unsharp_threshold", "Ignores small differences between the scan and its blur, so sharpening adds less grain and sensor noise. Raise it if fine noise gets emphasized."),
     ("scanner.white_correction", "Sets the scan’s lightest tone to White level. Off, the highlights stay where the paper puts them. Mostly for slides."),
     ("scanner.white_level", "The lightest tone with White correction on. 1 is full white."),
     ("scanner.black_correction", "Sets the scan’s darkest tone to Black level. Off, the shadows stay where the paper puts them. Mostly for slides."),
@@ -132,18 +133,16 @@ const PATHS: &[(&str, &str)] = &[
     // Color Management
     ("io.output_gamut_compress.algorithm", "Rolls colours the output colour space can’t hold back inside it, leaving colours within it untouched. ACES RGC is the industry standard; OKLCh, OKLrab and CAM16-UCS keep hue more evenly. Off clips them."),
     ("io.input_gamut_compress.algorithm", "Pulls the photograph’s colours that lie outside what eyes can see (possible in wide-gamut RAWs) inside, before they become spectra. Off passes them as they are."),
-    ("settings.use_cat16", "Adapts the photograph’s white to the light the film was characterised in, with CAT16. Off uses CAT02."),
-    ("settings.rgb_to_raw_method", "How each colour is turned into the spectrum of light the film is exposed to. Hanatos 2025 covers every visible colour; Mallett 2019 only sRGB, clipping the rest; Arctic 2026 is a newer method in testing; Athanor 2026, also in testing, is built from measured colour charts and skin."),
-    // Prep: which developer reads the RAW.
+    ("settings.use_cat16", "Controls CAT16 versus CAT02 for spectral RGB-to-spectrum conversion. RAW white balance has its own CAT16 chromatic adaptation control in the WB tab."),
+    ("settings.rgb_to_raw_method", "How each colour is turned into the spectrum of light the film is exposed to. Arctic 2026 (Beta 04) is the default; Hanatos 2025 and Mallett 2019 remain available for comparison."),
     ("io.raw_decoder", "Which RAW developer reads the photograph. Automatic uses Apple RAW where it reads the file and falls back to rawler; FlashRaw and rawler are portable developers with their own demosaic and colour. Previews and exports use the same one, and the choice is saved with the edit."),
-    // Tone and the output transform.
     ("io.blender_agx_look", "Blender 4.5’s AgX contrast look, applied between the log allocation and the formation LUT. It applies with the AgX · Blender Base output look; the other looks ignore it."),
     ("io.render_look", "The transform applied after the film scan. Original Tone Mapper keeps Negs’ normal output path; AgX · Blender Base applies Blender 4.5’s reference AgX view and formation LUT; AgX · Referent Hue keeps AgX’s tone and takes hue from Cullen Kelly’s Referent viewing LUT."),
 ];
 
 const GROUPS: &[(&str, &str)] = &[
     ("Lens Diffusion", "A diffusion filter on the camera lens: highlights bloom into a soft halo."),
-    ("Color Filter", "A coloured glass in front of the lens for black-and-white film. It changes which colours turn light or dark grey, from the film’s own spectral sensitivity, not as a tint."),
+    ("Colour Filter", "A coloured glass in front of the lens for black-and-white film. It changes which colours turn light or dark grey, from the film’s own spectral sensitivity, not as a tint."),
     ("Film Curves", "Shapes how the film develops: its contrast, per layer and per colour."),
     ("Grain", "The film’s silver grain, drawn from the stock’s measured granularity."),
     ("Halation", "Light scattering inside the film and bouncing back off its base: a red glow around bright highlights."),
@@ -153,8 +152,9 @@ const GROUPS: &[(&str, &str)] = &[
     ("Print Curves", "Shapes how the paper develops: its contrast, per layer and per colour."),
     ("Print Base", "The colour and density of the paper itself, its whitest white."),
     ("Glare", "Room light reflecting off the print’s surface."),
-    ("Scanner", "Scans the finished print: sharpness, colour noise, and black and white points."),
-    ("Color Management", "How colours enter and leave the spectral simulation."),
+    ("Sharpening", "Sharpens the scanned print with adjustable edge size, strength and a noise threshold. Set amount to 0 to disable it."),
+    ("Scanner", "Controls scanner lens softness and the scan's black and white points."),
+    ("Colour Management", "How colours enter and leave the spectral simulation."),
     ("Input Colour", "How the file’s values are read: its colour space and curve."),
     ("Output", "The colour space the preview develops in."),
 ];

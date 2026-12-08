@@ -430,13 +430,13 @@ fn row_view(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, row: &Row, open
                 (Some(index), _) => edits::group_count(index, facts) > 0,
                 (None, "Output") => output_changed(facts),
                 (None, "Input Colour") => edits::INPUT_PATHS.iter().any(|p| facts.is_modified(p)),
-                (None, "Color Filter") => facts.is_modified(state::ColorFilter::PATH),
+                (None, "Colour Filter") => facts.is_modified(state::ColorFilter::PATH),
                 _ => false,
             };
             v.off = switch.is_some_and(|path| !switch_on(facts, path));
             v.skipped = (row.print && scanning) || negative_skips(facts, title);
             v.summary = match title {
-                "Color Filter" => facts.chosen_color_filter().map_or_else(|| "Off".into(), |f| f.name.clone()),
+                "Colour Filter" => facts.chosen_color_filter().map_or_else(|| "Off".into(), |f| f.name.clone()),
                 _ => index.and_then(|index| group_summary(facts, index, decimal)).unwrap_or_default(),
             };
             v.open = open;

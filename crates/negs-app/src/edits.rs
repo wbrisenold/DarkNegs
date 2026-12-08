@@ -335,8 +335,8 @@ pub fn module_more(facts: &InspectorFacts, index: usize) -> Option<(String, More
     (fewer > 0).then(|| (format!("Hide {fewer} control{}", plural(fewer)), MoreAction::Conceal(group.title.into())))
 }
 
-/// A section's "2 more: Scanner, Color Management…" for the modules and
-/// rows it keeps back; once clicked, "Hide Scanner, Color Management".
+/// A section's "2 more: Scanner, Colour Management…" for the modules and
+/// rows it keeps back; once clicked, "Hide Scanner, Colour Management".
 pub fn section_more(facts: &InspectorFacts, section: Section) -> Option<(String, MoreAction)> {
     let scanning = json::boolean(facts.value("io.scan_film"));
     let loose: &[&str] = match section {
