@@ -17,6 +17,7 @@ above `platform/` lands on Linux the same day it lands on the Mac.
 | Gate | Runner | What it proves |
 |---|---|---|
 | `GPUI Linux` | Ubuntu 24.04, Xvfb | `cargo check` + the `app/` unit tests |
+| `GPUI Linux` (manual run) | Ubuntu 24.04 | The release app, three engine executables and `data/` as the runnable `negs-gpui-linux` artifact |
 | `GPUI Arch` | `archlinux:base-devel` container | The same on Arch's own glibc, clang and library versions |
 
 Both run `--locked`, so a change that needs a new crate also has to come with an
@@ -54,5 +55,7 @@ layer.
 5. Retire `linux/` (the GTK4 app) once `app/` has been seen running on both X11 and
    Wayland on real hardware.
 
-Nothing in this list has been checked on real hardware yet. The gates prove compile
-and unit tests only; no GPUI window has been opened on Linux.
+The first GPUI window was opened on 2026-12-07, from the CI artifact, on Arch
+(Omarchy) under Wayland: it starts, maps its `negs` window and logs no errors.
+Nothing else in this list has been checked on real hardware yet. The gates prove
+compile and unit tests only.
