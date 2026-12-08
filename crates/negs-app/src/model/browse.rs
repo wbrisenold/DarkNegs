@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use negs_library::browse::{Browse, ImportReport, Known, Set, Sort};
-use negs_library::delete::{DeletePlan, Question};
+use negs_library::delete::{Bin, DeletePlan, Question};
 use negs_library::{Flag, Item};
 use serde_json::{Map, Value};
 
