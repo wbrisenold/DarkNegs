@@ -16,6 +16,7 @@ mod batch_view;
 mod compare_view;
 mod export_card;
 mod crop_view;
+mod develop_capsule;
 mod develop_rail;
 mod facts;
 mod grid;
@@ -269,6 +270,10 @@ pub struct NegsApp {
     pub main_window: gpui::AnyWindowHandle,
     /// Status-bar `Original ⌄` upward mode/reference menu (`L27`).
     pub original_menu_open: bool,
+    /// Canvas capsule: preview compare, the viewer-only frame, its open popover.
+    pub preview_compare: develop_capsule::PreviewCompare,
+    pub frame_border: bool,
+    pub capsule_menu: Option<develop_capsule::CapsuleMenu>,
     /// `NEGS_FRAME_BENCH`: the app driving itself and timing its frames.
     bench: Option<bench::Bench>,
     pub startup: StartupReport,
@@ -463,6 +468,9 @@ impl NegsApp {
             alerts: alert::Alerts::default(),
             main_window: window.window_handle(),
             original_menu_open: false,
+            preview_compare: develop_capsule::PreviewCompare::Off,
+            frame_border: false,
+            capsule_menu: None,
             bench: bench::Bench::from_env(),
             startup,
             focus_handle,
@@ -556,8 +564,12 @@ impl NegsApp {
         }
         if self.model.source != self.last_source {
             self.last_source = self.model.source.clone();
+            self.model.hold_original(false);
             self.canvas.before_after = false;
             self.canvas.split_mode = false;
+            self.canvas.mac_wipe = false;
+            self.preview_compare = develop_capsule::PreviewCompare::Off;
+            self.capsule_menu = None;
             self.canvas.reset_fit();
             self.canvas.invalidate_images();
             self.inspector.close_popovers();
@@ -567,6 +579,7 @@ impl NegsApp {
         if self.model.cropping() || self.model.source.is_none() {
             self.canvas.image_only = false;
             self.canvas.upside_down = false;
+            self.capsule_menu = None;
         }
         if !self.model.cropping() {
             self.canvas.crop_drag = None;
@@ -1111,6 +1124,11 @@ impl NegsApp {
             cx.notify();
             return true;
         }
+        if self.capsule_menu.is_some() && key == "escape" {
+            self.capsule_menu = None;
+            cx.notify();
+            return true;
+        }
         let plain = !m.platform && !m.control && !m.alt && !m.shift;
         // Comparing: Esc, ← →, S.
         if plain && compare_view::key(self, key) {
@@ -1242,6 +1260,11 @@ impl gpui::Render for NegsApp {
         let show_status = !library && self.model.tray_shown().is_none() && !image_only;
         let status_el = if show_status { render_status_bar(self, cx) } else { None };
         let original_menu_el = if show_status { status::render_original_menu(self, cx) } else { None };
+        let capsule_el = if !library && !covered && self.model.source.is_some() && !self.model.cropping() {
+            Some(develop_capsule::render(self, cx))
+        } else {
+            None
+        };
         if let Some(bench) = self.bench.as_mut() {
             bench.frame_end();
         }
@@ -1675,7 +1698,8 @@ impl gpui::Render for NegsApp {
                                     .min_h_0()
                                     .flex()
                                     .flex_col()
-                                    .child(canvas_el),
+                                    .child(canvas_el)
+                                    .when_some(capsule_el, |el, capsule| el.child(capsule)),
                             )
                             .when_some(tray_el, |el, tray| el.child(tray))
                             .when_some(status_el, |el, status| el.child(status))

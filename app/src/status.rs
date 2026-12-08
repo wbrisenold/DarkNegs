@@ -224,7 +224,8 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
     let failed = app.model.render_failed;
     let can_original = app.model.can_show_original() && !failed;
     let mode = app.model.original_mode();
-    let original_on = app.canvas.before_after || app.canvas.split_mode;
+    // Compare wipe paints the original, but the word stays quiet, as on the Mac.
+    let original_on = (app.canvas.before_after || app.canvas.split_mode) && !app.canvas.mac_wipe;
     let original_word = app.model.original_word();
     let original_phrase = if app.model.shows_camera_jpeg() {
         "camera JPEG"

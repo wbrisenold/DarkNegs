@@ -124,6 +124,9 @@ pub struct CanvasState {
     pub before_after: bool,
     /// `Shift+\` toggle: show split-screen Original | Developed with draggable bar.
     pub split_mode: bool,
+    /// Split is the canvas capsule's Compare wipe: the Mac's black capsule
+    /// and white line rather than the accent split.
+    pub mac_wipe: bool,
     /// Fraction across the drawn photo where the split divider sits (`0.05..=0.95`).
     pub split_fraction: f32,
     /// Active drag state for panning when zoomed.
@@ -183,6 +186,7 @@ impl Default for CanvasState {
             pan: (0.0, 0.0),
             before_after: false,
             split_mode: false,
+            mac_wipe: false,
             split_fraction: 0.5,
             dragging_pan: None,
             dragging_split: false,
@@ -303,7 +307,9 @@ impl CanvasState {
         let w = f32::from(pb.size.width);
         if w > 1.0 {
             let frac = (f32::from(x) - f32::from(pb.origin.x)) / w;
-            self.split_fraction = frac.clamp(0.05, 0.95);
+            // Mac wipe stops at 2% from each edge; Shift+\'s split at 5%.
+            let (low, high) = if self.mac_wipe { (0.02, 0.98) } else { (0.05, 0.95) };
+            self.split_fraction = frac.clamp(low, high);
         }
     }
 }
@@ -495,7 +501,9 @@ pub fn print_words(app: &NegsApp) -> PrintWords {
         film: model.film_name(),
         paper: model.paper_name(),
         scanning: negs_app::json::boolean(model.value("io.scan_film")),
-        original: model.holding_original && model.original.is_some(),
+        // Compare wipe holds the original for painting, but the rail keeps
+        // the edit's own words, as the Mac's separate comparison image does.
+        original: model.holding_original && model.original.is_some() && app.preview_compare == crate::develop_capsule::PreviewCompare::Off,
         keep_paper: model.prefs.keep_paper,
         tray: model.tray_shown().filter(|_| !model.tray().is_some_and(|t| t.read_as)),
         negative: model.is_negative(),
@@ -649,6 +657,7 @@ pub fn render_canvas(
                     pan,
                     before_after,
                     split_mode,
+                    mac_wipe,
                     split_fraction,
                     profile,
                 ) = entity.update(cx, |this, cx| {
@@ -661,7 +670,18 @@ pub fn render_canvas(
                         orientation = Orientation::new(orientation.turns + 2, orientation.flip);
                     }
                     let crop = scene.shown_crop;
-                    let border = if whole { None } else { Some(this.model.state.border) };
+                    // Frame is monitor-only: `enabled` and `export` change on
+                    // this copy, never on the photograph's edit.
+                    let border = if whole {
+                        None
+                    } else {
+                        let mut border = this.model.state.border;
+                        if this.frame_border {
+                            border.enabled = true;
+                            border.export = false;
+                        }
+                        Some(border)
+                    };
                     let film = this.model.state.film.clone();
 
                     let (primary, is_dev, is_trial, photo_dims) =
@@ -705,6 +725,7 @@ pub fn render_canvas(
                         this.canvas.pan,
                         this.canvas.before_after,
                         this.canvas.split_mode,
+                        this.canvas.mac_wipe,
                         this.canvas.split_fraction,
                         this.canvas.display_profile.clone(),
                     )
@@ -945,29 +966,54 @@ pub fn render_canvas(
                                 },
                             );
                         }
-                        // Crisp vertical divider line + center grip handle.
-                        let line_bounds = Bounds {
-                            origin: point(div_x - px(1.0), photo_bounds.origin.y),
-                            size: size(px(2.0), photo_bounds.size.height),
-                        };
-                        window.paint_quad(fill(line_bounds, accent));
+                        if mac_wipe {
+                            // Mac wipe (`NegsApp.swift:552`): 28 pt black
+                            // capsule through the band, 2 pt white line inside.
+                            let capsule = Bounds {
+                                origin: point(div_x - px(14.0), px(band.y as f32)),
+                                size: size(px(28.0), px(band.height as f32)),
+                            };
+                            window.paint_quad(gpui::quad(
+                                capsule,
+                                Corners::all(px(14.0)),
+                                hex_alpha(0x000000, 0.38),
+                                gpui::Edges::all(px(0.0)),
+                                hex_alpha(0x000000, 0.0),
+                                gpui::BorderStyle::Solid,
+                            ));
+                            let line = Bounds {
+                                origin: point(div_x - px(1.0), px(band.y as f32) + px(6.0)),
+                                size: size(
+                                    px(2.0),
+                                    (px(band.height as f32) - px(12.0)).max(px(1.0)),
+                                ),
+                            };
+                            window.paint_quad(fill(line, hex_alpha(0xffffff, 0.95)));
+                        } else {
+                            // Crisp vertical divider line + center grip handle.
+                            let line_bounds = Bounds {
+                                origin: point(div_x - px(1.0), photo_bounds.origin.y),
+                                size: size(px(2.0), photo_bounds.size.height),
+                            };
+                            window.paint_quad(fill(line_bounds, accent));
 
-                        let grip_h = px(34.0);
-                        let grip_w = px(12.0);
-                        let grip_y =
-                            photo_bounds.origin.y + (photo_bounds.size.height - grip_h) * 0.5;
-                        let grip_bounds = Bounds {
-                            origin: point(div_x - grip_w * 0.5, grip_y),
-                            size: size(grip_w, grip_h),
-                        };
-                        window.paint_quad(gpui::quad(
-                            grip_bounds,
-                            Corners::all(px(6.0)),
-                            badge_bg,
-                            gpui::Edges::all(px(1.5)),
-                            accent,
-                            gpui::BorderStyle::Solid,
-                        ));
+                            let grip_h = px(34.0);
+                            let grip_w = px(12.0);
+                            let grip_y =
+                                photo_bounds.origin.y + (photo_bounds.size.height - grip_h) * 0.5;
+                            let grip_bounds = Bounds {
+                                origin: point(div_x - grip_w * 0.5, grip_y),
+                                size: size(grip_w, grip_h),
+                            };
+                            window.paint_quad(gpui::quad(
+                                grip_bounds,
+                                Corners::all(px(6.0)),
+                                badge_bg,
+                                gpui::Edges::all(px(1.5)),
+                                accent,
+                                gpui::BorderStyle::Solid,
+                            ));
+                        }
                     } else if before_after {
                         if let Some(orig) = &prepared_original {
                             paint_prepared(window, orig);

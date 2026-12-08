@@ -28,13 +28,14 @@ use crate::theme_gpui::{GpuiTheme, one_line};
 /// The Mac's `Theme.Size.photoRail`.
 pub const RAIL_WIDTH: f32 = 196.0;
 const PAD: f32 = 10.0;
-const CARD_W: f32 = RAIL_WIDTH - 2.0 * PAD;
-const IMAGE_W: f32 = CARD_W - 12.0;
+/// Mac's `Theme.Size.photoRailThumbnail`; card is image + 6 pt padding a side.
+const IMAGE_W: f32 = 168.0;
+const CARD_W: f32 = IMAGE_W + 12.0;
 const IMAGE_H: f32 = 88.0;
 const CARD_H: f32 = 6.0 + IMAGE_H + 4.0 + 12.0 + 6.0;
 const GAP: f32 = 7.0;
 const STEP: f32 = CARD_H + GAP;
-const HEADER_H: f32 = 34.0;
+const HEADER_H: f32 = 37.0;
 
 #[derive(Default)]
 pub struct RailState {
@@ -391,8 +392,8 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                 let card_bg = if cell.open { list_card } else { list_film };
                 window.paint_quad(fill(inner, card_bg).corner_radii(px((7.0 - border).max(0.0))));
                 let image = Bounds {
-                    origin: point(px(x + 6.0 + border), px(y + 6.0 + border)),
-                    size: size(px(IMAGE_W - 2.0 * border), px(IMAGE_H)),
+                    origin: point(px(x + 6.0), px(y + 6.0)),
+                    size: size(px(IMAGE_W), px(IMAGE_H)),
                 };
                 let rejected = frame.flag == Some(Flag::Reject);
                 let opacity = if rejected {
@@ -420,7 +421,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                 let line = window.text_system().shape_line(name.clone(), px(9.5), &[run], None);
                 let text_bounds = Bounds {
                     origin: point(px(x + 6.0), px(y + 6.0 + IMAGE_H + 4.0)),
-                    size: size(px(IMAGE_W - 12.0), px(12.0)),
+                    size: size(px(IMAGE_W), px(12.0)),
                 };
                 window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
                     let _ = line.paint(text_bounds.origin, px(12.0), window, cx);
@@ -455,15 +456,16 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                         .flex()
                         .items_center()
                         .gap(px(5.0))
-                        .px(px(7.0))
-                        .py(px(3.0))
-                        .rounded(px(6.0))
+                        .h(px(23.0))
+                        .px(px(12.0))
+                        .rounded(px(12.0))
                         .border_1()
                         .border_color(theme.track)
-                        .font(theme.ui_font(FontWeight::MEDIUM))
-                        .text_size(px(10.5))
-                        .text_color(theme.label)
+                        .font(theme.mono_font(FontWeight::MEDIUM))
+                        .text_size(px(13.5))
+                        .text_color(theme.paper)
                         .cursor_pointer()
+                        .hover(|s| s.border_color(theme.dim))
                         .child("▦")
                         .child("All Photographs")
                         .on_click(cx.listener(|this, _, window, cx| {
