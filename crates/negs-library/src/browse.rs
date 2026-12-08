@@ -1101,7 +1101,7 @@ mod tests {
     fn a_modified_date_reads_as_the_details_rail_says_it() {
         assert_eq!(modified_text(UNIX_EPOCH), "1 Jan 1970, 00:00");
         assert_eq!(modified_text(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)), "14 Nov 2023, 22:13");
-        assert_eq!(modified_text(UNIX_EPOCH + std::time::Duration::from_secs(1_702_944_780)), "26 Dec 2023, 00:13");
+        assert_eq!(modified_text(UNIX_EPOCH + std::time::Duration::from_secs(1_702_944_780)), "19 Dec 2023, 00:13");
     }
 
     #[test]
