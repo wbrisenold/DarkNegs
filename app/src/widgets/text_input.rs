@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use gpui::{
-    App, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    AnyElement, App, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
     SharedString, Window, div, prelude::*, px,
 };
 
@@ -433,9 +433,8 @@ pub fn render_text_input<V: 'static>(
     cx: &mut Context<V>,
     on_key: impl Fn(&mut V, &KeyDownEvent, &mut Window, &mut Context<V>) + 'static,
     on_focus_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-) -> impl IntoElement + use<V> {
-    // Element owns every string and token it shows: callers may use `cx`
-    // again after building one.
+) -> AnyElement {
+    // Owns every string and token it shows, so callers may use `cx` after.
     let focused = state.is_focused(window);
     let border_color = if style.error {
         theme.warn
@@ -553,6 +552,7 @@ pub fn render_text_input<V: 'static>(
             on_key(this, event, window, cx);
         }))
         .child(content)
+        .into_any_element()
 }
 
 /// Parses a typed decimal number, accepting both `.` and `,` decimal separators
