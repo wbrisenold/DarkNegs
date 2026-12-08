@@ -13,6 +13,7 @@ use gpui::{
 };
 use negs_app::model::LibraryKey;
 use negs_library::{EditsFilter, Filter, Flag, FlagFilter, Item, RatingFilter};
+use negs_library::browse::Sort;
 
 use crate::NegsApp;
 
@@ -55,6 +56,21 @@ pub enum Command {
     Reveal,
     /// The preset's menu (`PresetInspector`).
     Preset(PresetAct, negs_app::presets::PresetFile),
+    /// The Library toolbar's Add menu.
+    LibraryImport,
+    LibraryNewFolder,
+    LibraryChooseRoot,
+    LibraryRescan,
+    /// The Library toolbar's Analyze menu.
+    LibraryAnalyzeNew,
+    LibraryAnalyzeAll,
+    LibraryRegroup,
+    LibraryRejectBlurry,
+    LibraryCullSettings,
+    /// The selected photograph's analysis, from the selection bar.
+    LibraryAnalyzeSelection,
+    LibrarySort(usize),
+    LibraryRate(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -419,6 +435,24 @@ impl NegsApp {
                 cx.notify();
                 return;
             }
+            Command::LibraryImport => {
+                self.import_into_library(window, cx);
+                return;
+            }
+            Command::LibraryNewFolder => {
+                self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
+                cx.notify();
+                return;
+            }
+            Command::LibraryChooseRoot => {
+                self.choose_library_folder(window, cx);
+                return;
+            }
+            Command::LibraryCullSettings => {
+                self.library.cull_settings = Some(self.model.browse.settings().clone());
+                cx.notify();
+                return;
+            }
             _ => {}
         }
         if command == Command::CompareOffer {
@@ -429,7 +463,9 @@ impl NegsApp {
         }
         let model = &mut self.model;
         match command {
-            Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..) => {}
+            Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..)
+            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryChooseRoot
+            | Command::LibraryCullSettings => {}
             Command::Export => return crate::export_card::open(self, true, cx),
             Command::Lightroom(kind) => model.open_in_lightroom(kind),
             Command::Negative => model.choose_negative(),
@@ -477,6 +513,22 @@ impl NegsApp {
                 filter.toggle_edits(if command == Command::FilterEdited { EditsFilter::Edited } else { EditsFilter::Unedited });
                 model.set_library_filter(filter);
             }
+            Command::LibraryRescan => {
+                if let Err(reason) = model.library_read() {
+                    self.library.report = Some(reason);
+                }
+            }
+            Command::LibraryAnalyzeNew => model.cull_analyze(false),
+            Command::LibraryAnalyzeAll => model.cull_analyze(true),
+            Command::LibraryRegroup => model.cull_regroup(),
+            Command::LibraryRejectBlurry => model.cull_reject_blurry(),
+            Command::LibraryAnalyzeSelection => model.cull_analyze_selection(),
+            Command::LibrarySort(index) => {
+                if let Some(sort) = Sort::ALL.get(index) {
+                    model.library_sort(*sort);
+                }
+            }
+            Command::LibraryRate(stars) => model.browse_key(LibraryKey::Rate(stars)),
         }
         self.after_model_update(cx);
         cx.notify();

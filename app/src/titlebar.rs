@@ -167,7 +167,9 @@ fn workspace_word(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let font = theme.ui_font(FontWeight::SEMIBOLD);
-    let (fill, on_fill) = (theme.fill, theme.on_fill);
+    // The Mac's NSSegmentedControl selects with a neutral raised fill, not
+    // the theme's accent (`TitleBar.swift`'s `workspaceSwitcher`).
+    let (fill, on_fill) = (theme.subtle_active, theme.paper);
     let (dim, label) = (theme.dim, theme.label);
 
     div()

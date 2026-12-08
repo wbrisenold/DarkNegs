@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, Bounds, ContentMask, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Styled, Window, canvas,
     div, point, prelude::*, px, size,
 };
@@ -26,8 +26,9 @@ use negs_library::{Flag, Item};
 
 use crate::NegsApp;
 use crate::alert::{Alert, Button};
+use crate::library_menu::{Command, Entry, Kind, MenuState};
 use crate::settings_window::byte_count;
-use crate::theme_gpui::{GpuiTheme, one_line, scale};
+use crate::theme_gpui::{GpuiTheme, one_line};
 use crate::thumbs::{Thumb, Want};
 use crate::tile_cache::cover_bounds;
 use crate::titlebar::TITLEBAR_HEIGHT;
@@ -87,6 +88,8 @@ pub struct LibraryState {
     pub report: Option<String>,
     /// The inspector rail, as macOS keeps it.
     pub inspector: bool,
+    /// The chip row under the toolbar, open from the filter control.
+    pub showing_filters: bool,
     /// The Review page's details rail.
     pub details: bool,
     /// The Review filmstrip's first frame.
@@ -110,6 +113,7 @@ impl LibraryState {
             layout: LibraryLayout::default(),
             report: None,
             inspector: true,
+            showing_filters: false,
             details: true,
             review_from: 0,
             cull_settings: None,
@@ -126,7 +130,6 @@ struct Card {
     rating: u8,
     flag: Option<Flag>,
     missing: bool,
-    problem: bool,
     problem_text: Option<String>,
     modified: Option<std::time::SystemTime>,
     size: Option<u64>,
@@ -152,7 +155,6 @@ fn cards(app: &NegsApp) -> Vec<Card> {
             rating: photo.rating,
             flag: photo.flag,
             missing: photo.missing,
-            problem: photo.problem.is_some(),
             problem_text: photo.problem.clone(),
             modified: photo.file.modified,
             size: photo.file.size,
@@ -174,8 +176,12 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     let sheet_w = (width - SIDEBAR_WIDTH - 1.0 - rail - 1.0).max(240.0) as f64;
     let chips = app.model.browse.chips();
     let selected = app.model.browse.selection().selected().len();
-    // The cull chips sit in the same row and need it even with no browse chip.
-    let chips_h = if chips.is_empty() && app.model.browse.root().is_none() { 0.0 } else { CHIPS };
+    // The Mac shows its chip row only while the filter control is open, or
+    // while a filter is on so it can be read and cleared.
+    let filtering = app.library.showing_filters
+        || !chips.is_empty()
+        || !app.model.browse.review_filters().is_empty();
+    let chips_h = if filtering { CHIPS } else { 0.0 };
     let selection_h = if selected > 0 { SELECTION } else { 0.0 };
     let folder_h = if app.library.new_folder.is_some() { SELECTION } else { 0.0 };
     let settings_h = if app.library.cull_settings.is_some() { CULL_SETTINGS } else { 0.0 };
@@ -242,8 +248,9 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
 // MARK: The rail
 
 fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (title_font, title_size) = theme.serif_spec(scale::TITLE_NAME, 600.0, false);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let ui = theme.ui_font(FontWeight::NORMAL);
+    let note_font = ui.clone();
+    let note_size = 9.5;
     let browse = &app.model.browse;
     let root_name = browse
         .root()
@@ -254,8 +261,9 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
     let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
     for set in Set::ALL {
         let count = browse.count(set);
-        // Missing only shows once something is.
-        if set == Set::Missing && count == 0 {
+        // Five Stars lives in the filter menu, not the rail; Missing only
+        // shows once something is.
+        if set == Set::FiveStars || (set == Set::Missing && count == 0) {
             continue;
         }
         rows = rows.child(set_row(theme, set, count, browse.set() == set && browse.folder_filter().is_none(), cx));
@@ -273,14 +281,15 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .font(note_font.clone())
                 .text_size(px(note_size))
                 .text_color(theme.dim)
-                .child(if browse.root().is_some() { "No folders inside it." } else { "Choose a folder to begin." }),
+                .child(if browse.root().is_some() { "No folders yet" } else { "Choose a folder to begin." }),
         );
     } else {
         for folder in browse.folders() {
             let path = folder.path.clone();
             let selected = browse.folder_filter() == Some(folder.path.as_str());
-            let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
-            let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+            let row_font = theme.ui_font(FontWeight::NORMAL);
+            let count_font = row_font.clone();
+            let (row_size, count_size) = (12.0, 9.0);
             folders = folders.child(
                 div()
                     .id(SharedString::from(format!("library-folder-{}", folder.path)))
@@ -327,8 +336,9 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
     for filter in CullFilter::ALL {
         let count = browse.count_cull(filter);
         let active = browse.review_filters().contains(&filter);
-        let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
-        let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+        let row_font = theme.ui_font(FontWeight::NORMAL);
+        let count_font = row_font.clone();
+        let (row_size, count_size) = (12.0, 9.0);
         cull_section = cull_section.child(
             div()
                 .id(SharedString::from(format!("library-cull-row-{}", filter.key())))
@@ -359,26 +369,6 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 })),
         );
     }
-    cull_section = cull_section
-        .child(
-            div()
-                .px(px(7.0))
-                .py(px(4.0))
-                .font(note_font.clone())
-                .text_size(px(note_size))
-                .text_color(theme.dim)
-                .child(format!("{}/{} analyzed", browse.analyzed_count(), browse.photos().len())),
-        )
-        .child(word_button(theme, "library-analyze-all", "Analyze All Again", false, cx, |this, _window, cx| {
-            this.model.cull_analyze(true);
-            this.after_model_update(cx);
-            cx.notify();
-        }))
-        .child(word_button(theme, "library-reject-blurry", "Reject Blurry Frames", false, cx, |this, _window, cx| {
-            this.model.cull_reject_blurry();
-            this.after_model_update(cx);
-            cx.notify();
-        }));
     if browse.has_review_filters() {
         cull_section = cull_section.child(word_button(theme, "library-clear-cull", "Clear Cull Filters", false, cx, |this, _window, cx| {
             this.model.cull_clear_filters();
@@ -419,23 +409,49 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .child(cull_section),
         );
 
+    let analyzed = div()
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .child(
+            div()
+                .w(px(5.0))
+                .h(px(5.0))
+                .rounded(px(2.5))
+                .bg(if app.model.cull.running {
+                    theme.accent
+                } else if browse.analyzed_count() > 0 {
+                    theme.accent.opacity(0.55)
+                } else {
+                    theme.track
+                }),
+        )
+        .child(
+            div()
+                .font(note_font.clone())
+                .text_size(px(9.0))
+                .text_color(theme.dim)
+                .child(format!("{}/{} analyzed", browse.analyzed_count(), browse.photos().len())),
+        );
     let footer = div()
         .h(px(RAIL_FOOT))
         .flex_shrink_0()
-        .px(px(10.0))
+        .px(px(14.0))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(4.0))
         .border_t_1()
         .border_color(theme.line)
-        .child(word_button(theme, "library-import", "Import…", false, cx, |this, window, cx| {
+        .child(analyzed)
+        .child(div().flex_1())
+        .child(square_button(theme, "library-import", "↓", "Import Photos…", false, cx, |this, window, cx| {
             this.import_into_library(window, cx)
         }))
-        .child(word_button(theme, "library-new-folder", "New Folder…", false, cx, |this, _window, cx| {
+        .child(square_button(theme, "library-new-folder", "+", "New Folder…", false, cx, |this, _window, cx| {
             this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
             cx.notify()
         }))
-        .child(word_button(theme, "library-rescan", "Rescan", false, cx, |this, _window, cx| {
+        .child(square_button(theme, "library-rescan", "↻", "Rescan", false, cx, |this, _window, cx| {
             if let Err(reason) = this.model.library_read() {
                 this.library.report = Some(reason);
             }
@@ -453,23 +469,37 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .bg(theme.panel)
         .child(
             div()
-                .h(px(RAIL_HEAD))
                 .flex_shrink_0()
                 .px(px(14.0))
                 .pt(px(18.0))
-                .child(section_head(theme, "LIBRARY"))
+                .pb(px(14.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
                 .child(
                     div()
-                        .pt(px(6.0))
-                        .font(title_font)
-                        .text_size(px(title_size))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(div().w(px(5.0)).h(px(5.0)).rounded(px(2.5)).bg(theme.accent))
+                        .child(
+                            div()
+                                .font(theme.ui_font(FontWeight::BOLD))
+                                .text_size(px(10.0))
+                                .text_color(theme.accent)
+                                .child("NEGS"),
+                        ),
+                )
+                .child(
+                    div()
+                        .font(theme.ui_font(FontWeight::SEMIBOLD))
+                        .text_size(px(13.0))
                         .text_color(theme.paper)
                         .child(one_line(div().child(root_name))),
                 )
                 .child(
                     div()
-                        .pt(px(2.0))
-                        .font(note_font)
+                        .font(note_font.clone())
                         .text_size(px(note_size))
                         .text_color(theme.dim)
                         .child(negs_library::filter::photographs(app.model.browse.scanned())),
@@ -481,8 +511,9 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
 }
 
 fn set_row(theme: &GpuiTheme, set: Set, count: usize, selected: bool, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
-    let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::NORMAL);
+    let count_font = font.clone();
+    let (size, count_size) = (12.0, 9.0);
     div()
         .id(SharedString::from(format!("library-set-{}", set.key())))
         .h(px(ROW))
@@ -518,8 +549,9 @@ fn set_row(theme: &GpuiTheme, set: Set, count: usize, selected: bool, cx: &mut C
 }
 
 fn review_row(theme: &GpuiTheme, count: usize, selected: bool, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
-    let (count_font, count_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::NORMAL);
+    let count_font = font.clone();
+    let (size, count_size) = (12.0, 9.0);
     div()
         .id("library-set-review")
         .h(px(ROW))
@@ -557,42 +589,101 @@ fn word_button(
     cx: &mut Context<NegsApp>,
     on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
 ) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
-    let (track, dim, paper, active_bg) = (theme.track, theme.dim, theme.paper, theme.subtle_active);
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let (label, paper, active_bg) = (theme.label, theme.paper, theme.subtle_active);
     div()
         .id(id)
-        .relative()
         .cursor_pointer()
         .px(px(4.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
         .font(font)
-        .text_size(px(size))
-        .text_color(if active { paper } else { dim })
+        .text_size(px(10.0))
+        .text_color(if active { paper } else { label })
         .when(active, |el| el.bg(active_bg))
-        .group(id)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(-1.0))
-                .h(px(1.0))
-                .bg(track)
-                .group_hover(id, move |style| style.bg(dim)),
-        )
+        .hover(move |style| style.text_color(paper))
         .child(word)
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .into_any_element()
 }
 
+/// A 28 pt toolbar control (`LibraryToolbar`'s card buttons).
+fn toolbar_button(
+    theme: &GpuiTheme,
+    id: &'static str,
+    glyph: &'static str,
+    tip: &'static str,
+    active: bool,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let (dim, paper, accent) = (theme.dim, theme.paper, theme.accent);
+    div()
+        .id(id)
+        .w(px(28.0))
+        .h(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(if active { accent.opacity(0.5) } else { theme.line })
+        .font(font)
+        .text_size(px(12.0))
+        .text_color(if active { accent } else { dim })
+        .cursor_pointer()
+        .hover(move |style| style.text_color(paper))
+        .tooltip(crate::tooltip::tip(tip, theme))
+        .child(glyph)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .into_any_element()
+}
+
+/// A 20 pt quiet square control in the rail's foot, Mac's SF-symbol size
+/// (`LibrarySidebarView`'s import, folder and rescan buttons).
+fn square_button(
+    theme: &GpuiTheme,
+    id: &'static str,
+    glyph: &'static str,
+    tip: &'static str,
+    active: bool,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let (dim, paper, active_bg) = (theme.dim, theme.paper, theme.subtle_active);
+    div()
+        .id(id)
+        .w(px(20.0))
+        .h(px(20.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .when(active, |el| el.bg(active_bg))
+        .font(font)
+        .text_size(px(12.0))
+        .text_color(if active { paper } else { dim })
+        .cursor_pointer()
+        .hover(move |style| style.text_color(paper))
+        .tooltip(crate::tooltip::tip(tip, theme))
+        .child(glyph)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .into_any_element()
+}
+
+/// A section head: the Mac's tracked 8.5 pt bold label (`Theme.text`).
 fn section_head(theme: &GpuiTheme, word: &'static str) -> AnyElement {
-    let (head_font, head_size) = theme.serif_spec(scale::SECTION_HEAD, 700.0, false);
+    let head_font = theme.ui_font(FontWeight::BOLD);
     div()
         .h(px(18.0))
         .flex()
         .items_center()
         .font(head_font)
-        .text_size(px(head_size))
-        .text_color(theme.label)
+        .text_size(px(8.5))
+        .text_color(theme.dim.opacity(0.8))
         .child(word)
         .into_any_element()
 }
@@ -613,9 +704,10 @@ fn centre(
     window: &mut Window,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
-    let (title_font, title_size) = theme.serif_spec(scale::MODULE_TITLE, 600.0, false);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (word_font, word_size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
+    let title_font = theme.ui_font(FontWeight::SEMIBOLD);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let word_font = note_font.clone();
+    let (title_size, note_size, word_size) = (13.0, 9.5, 11.0);
     let browse = &app.model.browse;
 
     let review = browse.review_filters();
@@ -633,12 +725,12 @@ fn centre(
         "library-search",
         &app.library.search,
         TextInputStyle {
-            width: 168.0,
-            height: 28.0,
-            font_size: scale::HINT,
+            width: 140.0,
+            height: 26.0,
+            font_size: 10.5,
             placeholder: SharedString::from("Search"),
             ruled: true,
-            serif: true,
+            serif: false,
             ..Default::default()
         },
         theme,
@@ -670,6 +762,7 @@ fn centre(
     );
 
     let sort_word = browse.sort().title();
+    let filtering = app.library.showing_filters || !chips.is_empty() || !review.is_empty();
     let toolbar = div()
         .h(px(TOOLBAR))
         .flex_shrink_0()
@@ -700,32 +793,53 @@ fn centre(
                 ),
         )
         .child(div().flex_1())
-        .child(analyze_control(app, theme, cx))
+        .child(toolbar_button(theme, "library-add", "+", "Add to Library", false, cx, |this, window, cx| {
+            open_add_menu(this, window, cx)
+        }))
         .child(sort_button(theme, sort_word, cx))
-        .child(search)
         .child(
             div()
+                .h(px(28.0))
+                .w(px(168.0))
+                .px(px(8.0))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .child(mode_word(theme, "Mosaic", true, app.library.mosaic, cx))
-                .child(mode_word(theme, "Grid", false, app.library.mosaic, cx)),
+                .gap(px(6.0))
+                .rounded(px(6.0))
+                .bg(theme.canvas)
+                .border_1()
+                .border_color(theme.line)
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(10.0))
+                        .text_color(theme.dim)
+                        .child("⌕"),
+                )
+                .child(search),
         )
-        .child(
+        .child(toolbar_button(theme, "library-filter", "≡", "Filters", filtering, cx, |this, _window, cx| {
+            this.library.showing_filters = !this.library.showing_filters;
+            cx.notify();
+        }))
+        .child(toolbar_button(theme, "library-review", "▤", "Review photographs (R)", app.library.page == Page::Review, cx, |this, window, cx| {
+            begin_review(this, window, cx)
+        }))
+        .child(mode_group(theme, app.library.mosaic, cx))
+        .children((!app.library.mosaic).then(|| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.0))
                 .child(size_word(theme, "library-smaller", "−", cx, -1.0))
-                .child(size_word(theme, "library-larger", "+", cx, 1.0)),
-        )
-        .child(word_button(theme, "library-review", "Review", app.library.page == Page::Review, cx, |this, window, cx| {
-            begin_review(this, window, cx)
+                .child(size_word(theme, "library-larger", "+", cx, 1.0))
+                .into_any_element()
         }))
-        .child(word_button(theme, "library-inspector-toggle", "Inspector", app.library.inspector, cx, |this, _window, cx| {
+        .child(toolbar_button(theme, "library-inspector-toggle", "▥", if app.library.inspector { "Hide Inspector" } else { "Show Inspector" }, app.library.inspector, cx, |this, _window, cx| {
             this.library.inspector = !this.library.inspector;
             cx.notify();
-        }));
+        }))
+        .child(analyze_control(app, theme, cx));
 
     // The New Folder field, the folder the rail shows its parent.
     let folder_bar = app.library.new_folder.as_ref().map(|state| {
@@ -741,10 +855,10 @@ fn centre(
             TextInputStyle {
                 width: 190.0,
                 height: 22.0,
-                font_size: scale::HINT,
+                font_size: 11.0,
                 placeholder: SharedString::from("Folder name"),
                 ruled: true,
-                serif: true,
+                serif: false,
                 ..Default::default()
             },
             theme,
@@ -799,9 +913,7 @@ fn centre(
             .into_any_element()
     });
 
-    let chip_row = if chips.is_empty() && browse.root().is_none() {
-        None
-    } else {
+        let chip_row = filtering.then(|| {
         let mut row = div()
             .h(px(chips_h))
             .flex_shrink_0()
@@ -811,83 +923,56 @@ fn centre(
             .items_center()
             .gap(px(5.0))
             .border_b_1()
-            .border_color(theme.line)
-            .font(note_font.clone())
-            .text_size(px(note_size));
-        for chip in chips {
-            let label = chip.label(app.model.browse.search());
-            let count = match chip {
-                Chip::Set(set) => app.model.browse.count(*set),
-                Chip::Folder(path) => app
-                    .model
-                    .browse
-                    .folders()
-                    .iter()
-                    .find(|folder| folder.path == *path)
-                    .map(|folder| folder.count)
-                    .unwrap_or_else(|| app.model.browse.visible_count()),
-                Chip::Search => app.model.browse.visible_count(),
+            .border_color(theme.line);
+
+        let has_any = !chips.is_empty() || !review.is_empty();
+        row = row.child(chip_button(theme, "library-chip-all", "All", browse.visible_count(), !has_any && browse.set() == Set::All, false, cx, |this, _window, cx| {
+            this.model.browse_mut().clear_filters();
+            this.model.cull_clear_filters();
+            this.library.search.sync_external("");
+            this.after_model_update(cx);
+            cx.notify();
+        }));
+        if let Some(folder) = browse.folder_filter() {
+            let word = if folder.is_empty() {
+                "Library root".to_string()
+            } else {
+                folder.rsplit('/').next().unwrap_or(folder).to_string()
             };
-            let chip = chip.clone();
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("library-chip-{label}")))
-                    .px(px(8.0))
-                    .py(px(3.5))
-                    .rounded(px(11.0))
-                    .border_1()
-                    .border_color(theme.line)
-                    .bg(theme.subtle_active)
-                    .text_color(theme.label)
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(label)
-                    .child(
-                        div()
-                            .text_color(theme.dim)
-                            .child(count.to_string()),
-                    )
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.model.browse_mut().clear_chip(&chip);
-                        this.library.search.sync_external("");
-                        this.after_model_update(cx);
-                        cx.notify();
-                    })),
-            );
+            row = row.child(chip_button(theme, "library-chip-folder", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.model.library_folder(None);
+                this.after_model_update(cx);
+                cx.notify();
+            }));
         }
-        if !chips.is_empty() {
-            row = row.child(div().w(px(1.0)).h(px(16.0)).flex_shrink_0().bg(theme.line));
+        if !browse.search().trim().is_empty() {
+            row = row.child(chip_button(theme, "library-chip-search", format!("“{}”", browse.search().trim()), browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.library.search.sync_external("");
+                this.model.library_search("");
+                this.after_model_update(cx);
+                cx.notify();
+            }));
         }
+        for set in [Set::Unflagged, Set::Picks, Set::Rejected, Set::Unrated] {
+            let active = browse.set() == set;
+            row = row.child(chip_button(theme, SharedString::from(format!("library-chip-set-{}", set.key())), set.title(), browse.count(set), active, false, cx, move |this, _window, cx| {
+                this.model.library_set(set);
+                this.after_model_update(cx);
+                cx.notify();
+            }));
+        }
+        row = row.child(div().w(px(1.0)).h(px(16.0)).flex_shrink_0().bg(theme.line));
         // OpenPhotoCull's review chips, independent of the rail's set.
         for filter in CullFilter::ALL {
             let active = review.contains(&filter);
             let count = browse.count_cull(filter);
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("library-cull-chip-{}", filter.key())))
-                    .px(px(8.0))
-                    .py(px(3.5))
-                    .rounded(px(11.0))
-                    .border_1()
-                    .border_color(if active { theme.warn } else { theme.line })
-                    .bg(if active { theme.subtle_active } else { theme.panel })
-                    .text_color(if active { theme.warn } else { theme.label })
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(filter.title())
-                    .child(div().text_color(theme.dim).child(count.to_string()))
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.model.cull_toggle(filter);
-                        this.after_model_update(cx);
-                        cx.notify();
-                    })),
-            );
+            row = row.child(chip_button(theme, SharedString::from(format!("library-cull-chip-{}", filter.key())), filter.title(), count, active, true, cx, move |this, _window, cx| {
+                this.model.cull_toggle(filter);
+                this.after_model_update(cx);
+                cx.notify();
+            }));
         }
-        if !chips.is_empty() || !review.is_empty() {
+        if has_any {
             row = row.child(word_button(theme, "library-clear-chips", "Clear", false, cx, |this, _window, cx| {
                 this.model.browse_mut().clear_filters();
                 this.model.cull_clear_filters();
@@ -896,29 +981,33 @@ fn centre(
                 cx.notify()
             }));
         }
-        Some(row)
-    };
+        row.child(div().flex_1())
+            .child(square_button(theme, "library-hide-filters", "✕", "Hide filters", false, cx, |this, _window, cx| {
+                this.library.showing_filters = false;
+                cx.notify();
+            }))
+    });
 
     let body = if app.model.browse.root().is_none() {
         empty_state(
             theme,
-            "Your photographs, where you keep them.",
-            "Choose the folder you keep your photographs in; Negs reads it and every folder inside it.",
+            "Choose a folder",
+            "Negs reads it and every folder inside it. Import copies photographs into it; originals stay put.",
             "Choose Folder…",
             cx,
             |this, window, cx| this.choose_library_folder(window, cx),
         )
     } else if cards.is_empty() {
-        let narrowed = !chips.is_empty();
+        let narrowed = !chips.is_empty() || !app.model.browse.review_filters().is_empty();
         empty_state(
             theme,
-            if narrowed { "Nothing matches." } else { "This folder has no photographs." },
+            if narrowed { "Nothing matches" } else { "No photographs here" },
             if narrowed {
-                "The search and the chips narrow what the sheet shows. They never change a mark."
+                "Clear filters to see the rest of the Library."
             } else {
-                "Import photographs, or make a folder to file them in."
+                "This folder has no supported photographs."
             },
-            if narrowed { "Clear" } else { "Import Photos…" },
+            if narrowed { "Clear Filters" } else { "Import Photos…" },
             cx,
             move |this, window, cx| {
                 if narrowed {
@@ -980,7 +1069,7 @@ fn banner(theme: &GpuiTheme, font: &gpui::Font, size: f32, text: String, failed:
 /// Analyze: the menu's primary action, or the run's progress and Cancel
 /// (`LibraryToolbar`'s `analyzeControl`).
 fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::NORMAL);
     if app.model.cull.running {
         return div()
             .flex()
@@ -989,11 +1078,11 @@ fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
             .child(
                 div()
                     .font(font)
-                    .text_size(px(size))
+                    .text_size(px(10.0))
                     .text_color(theme.accent)
                     .child(format!("Analyzing {}/{}", app.model.cull.done, app.model.cull.total)),
             )
-            .child(word_button(theme, "library-cull-cancel", "Cancel", false, cx, |this, _window, cx| {
+            .child(toolbar_button(theme, "library-cull-cancel", "✕", "Cancel", false, cx, |this, _window, cx| {
                 this.model.cull_cancel();
                 this.after_model_update(cx);
                 cx.notify();
@@ -1001,26 +1090,103 @@ fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
             .into_any_element();
     }
     div()
+        .id("library-analyze")
+        .h(px(28.0))
+        .px(px(9.0))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .child(word_button(theme, "library-analyze", "Analyze", false, cx, |this, _window, cx| {
-            this.model.cull_analyze(false);
-            this.after_model_update(cx);
-            cx.notify();
-        }))
-        .child(word_button(theme, "library-cull-settings", "Cull…", false, cx, |this, _window, cx| {
-            this.library.cull_settings = Some(this.model.browse.settings().clone());
-            cx.notify();
-        }))
+        .gap(px(5.0))
+        .rounded(px(6.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.line)
+        .font(font)
+        .text_size(px(10.0))
+        .text_color(theme.accent)
+        .cursor_pointer()
+        .tooltip(crate::tooltip::tip("Analyze this Library", theme))
+        .child("Analyze")
+        .child("▾")
+        .on_click(cx.listener(|this, _, window, cx| open_analyze_menu(this, window, cx)))
         .into_any_element()
+}
+
+fn menu_entry(label: impl Into<SharedString>, command: Command, enabled: bool, checked: bool) -> Entry {
+    Entry {
+        label: label.into(),
+        hint: None,
+        enabled,
+        checked,
+        kind: Kind::Do(command),
+    }
+}
+
+fn menu_rule() -> Entry {
+    Entry { label: SharedString::default(), hint: None, enabled: false, checked: false, kind: Kind::Rule }
+}
+
+fn open_menu(app: &mut NegsApp, window: &Window, entries: Vec<Entry>, cx: &mut Context<NegsApp>) {
+    app.menu = Some(MenuState::new(window.mouse_position(), entries));
+    cx.notify();
+}
+
+fn open_add_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+    let has_root = app.model.browse.root().is_some();
+    let entries = vec![
+        menu_entry("Import Photos…", Command::LibraryImport, has_root, false),
+        menu_entry("New Folder…", Command::LibraryNewFolder, has_root, false),
+        menu_rule(),
+        menu_entry("Choose Library Folder…", Command::LibraryChooseRoot, true, false),
+        menu_entry("Rescan", Command::LibraryRescan, has_root, false),
+    ];
+    open_menu(app, window, entries, cx);
+}
+
+fn open_sort_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+    let current = app.model.browse.sort();
+    let entries = Sort::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, sort)| menu_entry(sort.title(), Command::LibrarySort(index), true, sort == current))
+        .collect();
+    open_menu(app, window, entries, cx);
+}
+
+fn open_analyze_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+    let has_root = app.model.browse.root().is_some();
+    let entries = vec![
+        menu_entry("Analyze New", Command::LibraryAnalyzeNew, has_root, false),
+        menu_entry("Analyze All Again", Command::LibraryAnalyzeAll, has_root, false),
+        menu_rule(),
+        menu_entry("Regroup Duplicates & Scenes", Command::LibraryRegroup, has_root, false),
+        menu_entry("Reject Blurry Frames", Command::LibraryRejectBlurry, has_root, false),
+        menu_rule(),
+        menu_entry("Cull Settings…", Command::LibraryCullSettings, true, false),
+    ];
+    open_menu(app, window, entries, cx);
+}
+
+fn rating_menu(app: &mut NegsApp, window: &Window, cx: &mut Context<NegsApp>) {
+    let current = app.model.browse.current().map(|photo| photo.rating as i64).unwrap_or(0);
+    let entries = (0..=5i64)
+        .map(|stars| {
+            menu_entry(
+                if stars == 0 { "No Rating".to_string() } else { "★".repeat(stars as usize) },
+                Command::LibraryRate(stars),
+                true,
+                current == stars,
+            )
+        })
+        .collect();
+    open_menu(app, window, entries, cx);
 }
 
 /// Cull Settings over the sheet (`CullSettingsSheet`): four thresholds,
 /// stepped rather than slid, and Save regroups from stored results.
 fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let Some(settings) = app.library.cull_settings.clone() else { return div().into_any_element() };
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::NORMAL);
+    let size = 9.5;
     let rows = [
         ("blur", "Blur threshold", format!("{:.0}", settings.blur_threshold), "Laplacian variance below this reads as blurry."),
         ("exposure", "Exposure threshold", format!("{:.0}%", settings.exposure_threshold * 100.0), "Percentage of pixels in either luma tail."),
@@ -1109,7 +1275,8 @@ fn step_word(
     delta: f64,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let size = 9.5;
     div()
         .id(SharedString::from(format!("{id}-{key}")))
         .cursor_pointer()
@@ -1133,43 +1300,60 @@ fn step_word(
 }
 
 fn sort_button(theme: &GpuiTheme, title: &str, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::MEDIUM);
     div()
         .id("library-sort")
+        .h(px(28.0))
+        .px(px(9.0))
         .flex()
         .items_center()
-        .gap(px(4.0))
-        .px(px(4.0))
+        .gap(px(5.0))
+        .rounded(px(6.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.line)
         .cursor_pointer()
         .font(font)
-        .text_size(px(size))
-        .text_color(theme.dim)
+        .text_size(px(10.0))
+        .text_color(theme.label)
+        .tooltip(crate::tooltip::tip("Sort", theme))
+        .child("↕")
         .child(title.to_string())
         .child("▾")
-        .on_click(cx.listener(|this, _, _window, cx| {
-            let next = match this.model.browse.sort() {
-                Sort::Newest => Sort::Oldest,
-                Sort::Oldest => Sort::Name,
-                Sort::Name => Sort::Rating,
-                Sort::Rating => Sort::Newest,
-            };
-            this.model.library_sort(next);
-            this.library.scroll = 0.0;
-            this.after_model_update(cx);
-            cx.notify();
-        }))
+        .on_click(cx.listener(|this, _, window, cx| open_sort_menu(this, window, cx)))
+        .into_any_element()
+}
+
+fn mode_group(theme: &GpuiTheme, mosaic: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+    div()
+        .h(px(28.0))
+        .p(px(2.0))
+        .flex()
+        .items_center()
+        .gap(px(1.0))
+        .rounded(px(6.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.line)
+        .child(mode_word(theme, "Mosaic", true, mosaic, cx))
+        .child(mode_word(theme, "Grid", false, mosaic, cx))
         .into_any_element()
 }
 
 fn mode_word(theme: &GpuiTheme, word: &'static str, mosaic: bool, current: bool, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
+    let font = theme.ui_font(FontWeight::MEDIUM);
     let selected = current == mosaic;
     div()
         .id(SharedString::from(format!("library-mode-{word}")))
         .cursor_pointer()
-        .px(px(4.0))
+        .h(px(24.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .rounded(px(4.5))
+        .when(selected, |el| el.bg(theme.panel))
         .font(font)
-        .text_size(px(size))
+        .text_size(px(10.0))
         .text_color(if selected { theme.paper } else { theme.dim })
         .child(word)
         .on_click(cx.listener(move |this, _, _window, cx| {
@@ -1180,19 +1364,54 @@ fn mode_word(theme: &GpuiTheme, word: &'static str, mosaic: bool, current: bool,
 }
 
 fn size_word(theme: &GpuiTheme, id: &'static str, word: &'static str, cx: &mut Context<NegsApp>, step: f64) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::WORD_BUTTON, 400.0, false);
+    let font = theme.ui_font(FontWeight::MEDIUM);
     div()
         .id(id)
         .cursor_pointer()
         .px(px(3.0))
         .font(font)
-        .text_size(px(size))
+        .text_size(px(11.0))
         .text_color(theme.dim)
         .child(word)
         .on_click(cx.listener(move |this, _, _window, cx| {
             this.library.tile = clamp_tile(this.library.tile + step * TILE_STEP);
             cx.notify();
         }))
+        .into_any_element()
+}
+
+/// One filter chip (`LibraryFilterBar`'s capsule): the scope, a set or a cull
+/// reason, with its count, tinted while on.
+fn chip_button(
+    theme: &GpuiTheme,
+    id: impl Into<SharedString>,
+    word: impl Into<SharedString>,
+    count: usize,
+    active: bool,
+    warn: bool,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let tint = if warn { theme.warn } else { theme.accent };
+    div()
+        .id(id.into())
+        .h(px(21.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .rounded(px(11.0))
+        .border_1()
+        .border_color(if active { tint.opacity(0.5) } else { theme.line })
+        .bg(if active { tint.opacity(0.11) } else { theme.panel })
+        .font(font)
+        .text_size(px(9.5))
+        .text_color(if active { tint } else { theme.label })
+        .cursor_pointer()
+        .child(word.into())
+        .child(div().text_size(px(8.5)).text_color(theme.dim).child(count.to_string()))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .into_any_element()
 }
 
@@ -1204,11 +1423,9 @@ fn empty_state(
     cx: &mut Context<NegsApp>,
     on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
 ) -> AnyElement {
-    let (head_font, head_size) = theme.serif_spec(26.0, 600.0, false);
-    let (tag_font, tag_size) = theme.serif_spec(16.0, 400.0, true);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (action_font, action_size) = theme.serif_spec(16.0, 600.0, false);
-    let (track, dim) = (theme.track, theme.dim);
+    let head_font = theme.ui_font(FontWeight::SEMIBOLD);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let action_font = theme.ui_font(FontWeight::MEDIUM);
     div()
         .id("library-empty")
         .flex_1()
@@ -1222,34 +1439,26 @@ fn empty_state(
         .child(
             div()
                 .font(head_font)
-                .text_size(px(head_size))
+                .text_size(px(17.0))
                 .text_color(theme.paper)
                 .child(head),
         )
         .child(
             div()
-                .pt(px(10.0))
-                .font(tag_font)
-                .text_size(px(tag_size))
-                .text_color(theme.label)
+                .pt(px(9.0))
+                .font(note_font)
+                .text_size(px(11.0))
+                .text_color(theme.dim)
                 .child(note),
         )
         .child(
             div()
-                .pt(px(14.0))
-                .font(note_font)
-                .text_size(px(note_size))
-                .text_color(dim)
-                .child("Every mark lives in the photograph’s own sidecar."),
-        )
-        .child(
-            div()
-                .pt(px(26.0))
+                .pt(px(20.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .font(action_font)
-                .text_size(px(action_size))
+                .text_size(px(11.0))
                 .text_color(theme.paper)
                 .child(
                     div()
@@ -1264,9 +1473,9 @@ fn empty_state(
                                 .left_0()
                                 .right_0()
                                 .bottom(px(-2.0))
-                                .h(px(1.5))
-                                .bg(track)
-                                .group_hover("library-empty-action", move |style| style.bg(dim)),
+                                .h(px(1.0))
+                                .bg(theme.track)
+                                .group_hover("library-empty-action", move |style| style.bg(theme.dim)),
                         )
                         .child(action),
                 ),
@@ -1283,8 +1492,8 @@ fn sheet(
     sheet_h: f64,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
-    let (star_font, star_size) = theme.serif_spec(11.5, 400.0, false);
-    let (note_font, note_size) = theme.serif_spec(11.0, 400.0, true);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let note_size = 11.0;
     let scroll = app.library.scroll;
     let selection = app.model.browse.selection();
 
@@ -1300,15 +1509,15 @@ fn sheet(
         let thumb = app.thumbs.shown(&want, ThumbSize::Medium);
         let name = card.name.clone();
         let missing = card.missing;
-        let problem = card.problem;
         let rating = card.rating;
         let flag = card.flag;
         let (paper, accent, warn, dim, blank, badge, label) =
             (theme.paper, theme.accent, theme.warn, theme.dim, theme.blank, theme.badge_bg, theme.label);
         let technical = technical_line(card);
-        let (name_font, name_size) = theme.serif_spec(10.5, if selected { 600.0 } else { 400.0 }, false);
-        let (tech_font, tech_size) = theme.serif_spec(8.5, 400.0, false);
-        let (tag_font, tag_size) = theme.serif_spec(7.5, 600.0, false);
+        let name_font = theme.ui_font(if selected { FontWeight::MEDIUM } else { FontWeight::NORMAL });
+        let tech_font = theme.ui_font(FontWeight::NORMAL);
+        let tag_font = theme.ui_font(FontWeight::SEMIBOLD);
+        let (name_size, tech_size, tag_size) = (10.5, 8.5, 7.5);
         // OpenPhotoCull's tile badges (`cullBadges`): duplicate group, blur and
         // exposure, at the frame's top trailing corner.
         let cull_badges: Option<AnyElement> = card.analysis.as_ref().map(|analysis| {
@@ -1355,29 +1564,51 @@ fn sheet(
                 .px(px(6.0))
                 .font(note_font.clone())
                 .text_size(px(note_size))
-                .text_color(dim)
-                .child(one_line(div().child(name.clone())))
+                .text_color(if missing { warn } else { dim })
+                .child(one_line(div().child(if missing { "Missing".to_string() } else { name.clone() })))
                 .into_any_element(),
         };
 
-        let marks = if missing {
-            div()
-                .font(star_font.clone())
-                .text_size(px(star_size))
-                .text_color(warn)
-                .child("MISSING")
-        } else if flag == Some(Flag::Pick) || flag == Some(Flag::Reject) || rating > 0 {
-            div()
-                .font(star_font.clone())
-                .text_size(px(star_size))
-                .text_color(if flag == Some(Flag::Reject) { warn } else { paper })
-                .child(format!(
-                    "{}{}",
-                    if flag == Some(Flag::Reject) { "✕ " } else if flag == Some(Flag::Pick) { "✓ " } else { "" },
-                    if rating > 0 { "★".repeat(rating as usize) } else { String::new() }
-                ))
-        } else {
-            div()
+        // The Mac's tile badge: a pick's flag or a reject's cross, top left,
+        // never the strip's star plate over the picture (`LibraryThumbnail`).
+        let flag_badge: Option<AnyElement> = match (missing, flag) {
+            (false, Some(Flag::Pick)) => Some(
+                div()
+                    .absolute()
+                    .left(px(5.0))
+                    .top(px(5.0))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded(px(8.0))
+                    .bg(badge)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font(tag_font.clone())
+                    .text_size(px(9.0))
+                    .text_color(accent)
+                    .child("✓")
+                    .into_any_element(),
+            ),
+            (false, Some(Flag::Reject)) => Some(
+                div()
+                    .absolute()
+                    .left(px(5.0))
+                    .top(px(5.0))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded(px(8.0))
+                    .bg(warn.opacity(0.9))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font(tag_font.clone())
+                    .text_size(px(9.0))
+                    .text_color(paper)
+                    .child("✕")
+                    .into_any_element(),
+            ),
+            _ => None,
         };
 
         tiles = tiles.child(
@@ -1399,19 +1630,13 @@ fn sheet(
                         .overflow_hidden()
                         .rounded(px(6.0))
                         .bg(blank)
-                        .when(selected, |el| el.border_1().border_color(if current { paper } else { accent }))
+                        .when(selected || current, |el| el.border(px(1.6)).border_color(paper))
+                        .when(!selected && !current, |el| el.hover(move |style| style.border_1().border_color(paper.opacity(0.24))))
                         .child(picture)
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(5.0))
-                                .bottom(px(3.0))
-                                .px(px(4.0))
-                                .rounded(px(2.0))
-                                .bg(badge)
-                                .when(problem, |el| el.text_color(warn))
-                                .child(marks),
-                        )
+                        .when(flag == Some(Flag::Reject), |el| {
+                            el.child(div().absolute().inset_0().bg(theme.canvas.opacity(0.42)))
+                        })
+                        .children(flag_badge)
                         .children(cull_badges),
                 )
                 .child(
@@ -1502,68 +1727,53 @@ fn sheet(
 }
 
 fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 600.0, false);
-    let (word_font, word_size) = theme.serif_spec(scale::HINT, 400.0, false);
-    let rating = app.model.browse.current().map(|photo| photo.rating);
-    let flag = app.model.browse.current().and_then(|photo| photo.flag);
-
-    let mut stars = div().flex().items_center().gap(px(3.0));
-    for stars_n in 1..=5u8 {
-        let filled = rating.is_some_and(|r| stars_n <= r);
-        stars = stars.child(
-            div()
-                .id(SharedString::from(format!("library-selection-star-{stars_n}")))
-                .cursor_pointer()
-                .font(word_font.clone())
-                .text_size(px(word_size))
-                .text_color(if filled { theme.accent } else { theme.track })
-                .child("★")
-                .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.model.browse_key(LibraryKey::Rate(stars_n as i64));
-                    this.after_model_update(cx);
-                    cx.notify();
-                })),
-        );
-    }
-    stars = stars.child(
-        div()
-            .id("library-selection-unrate")
-            .cursor_pointer()
-            .font(word_font)
-            .text_size(px(word_size))
-            .text_color(theme.dim)
-            .child("✕")
-            .on_click(cx.listener(|this, _, _window, cx| {
-                this.model.browse_key(LibraryKey::Rate(0));
-                this.after_model_update(cx);
-                cx.notify();
-            })),
-    );
-
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let rating = app.model.browse.current().map(|photo| photo.rating).unwrap_or(0);
+    let can_analyze = !app.model.cull.running;
     div()
         .h(px(SELECTION))
         .flex_shrink_0()
         .px(px(12.0))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(7.0))
         .bg(theme.panel)
         .border_t_1()
         .border_color(theme.line)
         .child(
             div()
                 .font(font)
-                .text_size(px(size))
+                .text_size(px(10.0))
                 .text_color(theme.label)
                 .child(format!("{count} selected")),
         )
         .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
-        .child(flag_button(theme, "library-selection-pick", "Pick", flag == Some(Flag::Pick), LibraryKey::Pick, cx))
-        .child(flag_button(theme, "library-selection-reject", "Reject", flag == Some(Flag::Reject), LibraryKey::Reject, cx))
-        .child(flag_button(theme, "library-selection-unflag", "Unflag", flag.is_none(), LibraryKey::Unflag, cx))
-        .child(stars)
+        .child(bar_button(theme, "library-selection-pick", "Pick", false, cx, |this, _window, cx| {
+            this.model.browse_key(LibraryKey::Pick);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .child(bar_button(theme, "library-selection-reject", "Reject", false, cx, |this, _window, cx| {
+            this.model.browse_key(LibraryKey::Reject);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .child(bar_button(theme, "library-selection-unflag", "Unflag", false, cx, |this, _window, cx| {
+            this.model.browse_key(LibraryKey::Unflag);
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .child(rating_button(theme, rating, cx))
+        .child(bar_button(theme, "library-selection-analyze", "Analyze", false, cx, move |this, _window, cx| {
+            if !can_analyze {
+                return;
+            }
+            this.model.cull_analyze_selection();
+            this.after_model_update(cx);
+            cx.notify();
+        }))
         .child(div().flex_1())
-        .child(word_button(theme, "library-selection-trash", "Move to Trash…", false, cx, |this, window, cx| {
+        .child(bar_button(theme, "library-selection-trash", "Move to Trash…", true, cx, |this, window, cx| {
             this.request_library_delete(None, window, cx)
         }))
         .child(word_button(theme, "library-selection-clear", "Clear", false, cx, |this, _window, cx| {
@@ -1573,38 +1783,66 @@ fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Contex
         .into_any_element()
 }
 
-fn flag_button(
+/// A 24 pt action in the selection bar (`LibraryActionButton(kind:.secondary)`).
+fn bar_button(
     theme: &GpuiTheme,
     id: &'static str,
     word: &'static str,
-    active: bool,
-    key: LibraryKey,
+    danger: bool,
     cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
 ) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let ink = if danger { theme.warn } else { theme.label };
+    let bg = if danger { theme.warn.opacity(0.10) } else { theme.panel };
+    let border = if danger { theme.warn.opacity(0.35) } else { theme.line };
     div()
         .id(id)
+        .h(px(24.0))
+        .px(px(9.0))
+        .flex()
+        .items_center()
+        .rounded(px(5.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
         .cursor_pointer()
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded(px(4.0))
         .font(font)
-        .text_size(px(size))
-        .text_color(if active { theme.paper } else { theme.dim })
-        .bg(if active { theme.subtle_active } else { theme.panel })
+        .text_size(px(10.0))
+        .text_color(ink)
         .child(word)
-        .on_click(cx.listener(move |this, _, _window, cx| {
-            this.model.browse_key(key);
-            this.after_model_update(cx);
-            cx.notify();
-        }))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .into_any_element()
+}
+
+/// The Mac's Rating pull-down in the selection bar.
+fn rating_button(theme: &GpuiTheme, rating: u8, cx: &mut Context<NegsApp>) -> AnyElement {
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    div()
+        .id("library-selection-rating")
+        .h(px(24.0))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .font(font)
+        .text_size(px(10.0))
+        .text_color(theme.label)
+        .hover(move |style| style.text_color(theme.accent))
+        .child("★")
+        .child(if rating == 0 { "Rating".to_string() } else { "★".repeat(rating as usize) })
+        .child("▾")
+        .on_click(cx.listener(|this, _, window, cx| rating_menu(this, window, cx)))
         .into_any_element()
 }
 
 // MARK: The inspector
 
 fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, height: f32, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let note_size = 9.5;
     let current = app.model.browse.current();
     let mut column = div()
         .id("library-inspector")
@@ -1614,10 +1852,9 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
         .flex()
         .flex_col()
         .bg(theme.panel)
-        .px(px(18.0))
-        .pt(px(16.0))
-        .gap(px(10.0))
-        .child(section_head(theme, "INSPECTOR"));
+        .px(px(14.0))
+        .pt(px(14.0))
+        .gap(px(15.0));
 
     column = match current {
         None => column.child(
@@ -1635,7 +1872,6 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
                 rating: photo.rating,
                 flag: photo.flag,
                 missing: photo.missing,
-                problem: photo.problem.is_some(),
                 problem_text: photo.problem.clone(),
                 modified: photo.file.modified,
                 size: photo.file.size,
@@ -1644,6 +1880,7 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
             column
                 .child(
                     div()
+                        .relative()
                         .w_full()
                         .h(px(184.0))
                         .rounded(px(6.0))
@@ -1651,44 +1888,50 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
                         .border_1()
                         .border_color(theme.line)
                         .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(match (preview.as_ref(), card.missing) {
-                            (_, true) => div()
-                                .font(note_font.clone())
-                                .text_size(px(note_size))
-                                .text_color(theme.warn)
-                                .child("File not found")
-                                .into_any_element(),
-                            (Some(thumb), false) => painted(thumb.clone(), true),
-                            (None, false) => div().into_any_element(),
-                        }),
+                        .child(
+                            div()
+                                .absolute()
+                                .inset(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(match (preview.as_ref(), card.missing) {
+                                    (_, true) => div()
+                                        .font(note_font.clone())
+                                        .text_size(px(note_size))
+                                        .text_color(theme.warn)
+                                        .child("File not found")
+                                        .into_any_element(),
+                                    (Some(thumb), false) => painted(thumb.clone(), true),
+                                    (None, false) => div().into_any_element(),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(6.0))
+                                .top(px(6.0))
+                                .child(square_button(theme, "library-inspector-hide", "✕", "Hide Inspector", false, cx, |this, _window, cx| {
+                                    this.library.inspector = false;
+                                    cx.notify();
+                                })),
+                        ),
                 )
                 .child(details(theme, &card, false, app.model.browse.settings(), cx))
         }
     };
 
-    column
-        .child(div().flex_1())
-        .child(
-            div()
-                .pb(px(14.0))
-                .font(note_font)
-                .text_size(px(note_size))
-                .text_color(theme.dim)
-                .child("Every mark is the photograph’s own: the same folder looks the same in Develop."),
-        )
-        .into_any_element()
+    column.into_any_element()
 }
 
 /// Rating, flag, properties and the actions for one photograph. The Review
 /// rail and the inspector draw the same block (`LibraryDetails`).
 fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Settings, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (name_font, name_size) = theme.serif_spec(13.5, 600.0, false);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
-    let (star_font, star_size) = theme.serif_spec(14.0, 400.0, false);
+    let name_font = theme.ui_font(FontWeight::SEMIBOLD);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let row_font = theme.ui_font(FontWeight::NORMAL);
+    let star_font = theme.ui_font(FontWeight::MEDIUM);
+    let (name_size, note_size, row_size, star_size) = (12.5, 9.5, 9.5, 11.0);
     let item = card.item();
 
     let mut rating_row = div()
@@ -1734,23 +1977,27 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
 
     let mut flag_row = div().flex().items_center().justify_between().child(section_head(theme, "FLAG"));
     let mut flags = div().flex().items_center().gap(px(4.0));
-    for (word, key, active) in [
-        ("Pick", LibraryKey::Pick, card.flag == Some(Flag::Pick)),
-        ("Reject", LibraryKey::Reject, card.flag == Some(Flag::Reject)),
-        ("Unflag", LibraryKey::Unflag, card.flag.is_none()),
+    for (word, glyph, key, active) in [
+        ("Pick", "✓", LibraryKey::Pick, card.flag == Some(Flag::Pick)),
+        ("Reject", "✕", LibraryKey::Reject, card.flag == Some(Flag::Reject)),
+        ("Unflag", "○", LibraryKey::Unflag, card.flag.is_none()),
     ] {
         let chosen = item.clone();
         flags = flags.child(
             div()
                 .id(SharedString::from(format!("library-flag-{word}")))
                 .cursor_pointer()
-                .px(px(6.0))
-                .py(px(2.0))
+                .px(px(7.0))
+                .py(px(4.0))
                 .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .gap(px(4.0))
                 .font(row_font.clone())
                 .text_size(px(row_size))
                 .text_color(if active { theme.paper } else { theme.dim })
-                .bg(if active { theme.subtle_active } else { theme.panel })
+                .bg(if active { theme.accent.opacity(0.18) } else { theme.canvas })
+                .child(glyph)
                 .child(word)
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.model.browse_mark(std::slice::from_ref(&chosen), key);
@@ -1822,16 +2069,16 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
         .child(
             div()
                 .flex()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .child(analyze_button(theme, card, cx))
-                .child(reveal_button(theme, card, cx))
-                .child(trash_button(theme, card, cx)),
+                .child(reveal_button(theme, card, cx)),
         )
+        .child(trash_button(theme, card, cx))
         .children(review_hint.then(|| {
             div()
-                .font(note_font)
-                .text_size(px(note_size))
-                .text_color(theme.dim)
+                .font(theme.ui_font(FontWeight::NORMAL))
+                .text_size(px(8.5))
+                .text_color(theme.dim.opacity(0.8))
                 .child("P pick · X reject · U unflag · 0–5 rate · ← → move · Return develop")
         }))
         .into_any_element()
@@ -1856,8 +2103,9 @@ fn exposure_text(analysis: &Analysis) -> Option<String> {
 /// `cullResults`): the blur intent, focus and exposure, the duplicate group
 /// with Pick Best, and the scene.
 fn cull_block(theme: &GpuiTheme, card: &Card, settings: &Settings, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (row_font, row_size) = theme.serif_spec(scale::ROW_LABEL, 400.0, false);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let row_font = note_font.clone();
+    let (note_size, row_size) = (9.0, 9.5);
     let mut block = div()
         .id("library-cull-details")
         .w_full()
@@ -1919,8 +2167,9 @@ fn cull_block(theme: &GpuiTheme, card: &Card, settings: &Settings, cx: &mut Cont
 }
 
 fn verdict_row(theme: &GpuiTheme, label: &'static str, value: String, bad: bool) -> AnyElement {
-    let (label_font, label_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (value_font, value_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let label_font = theme.ui_font(FontWeight::NORMAL);
+    let value_font = theme.ui_font(FontWeight::MEDIUM);
+    let (label_size, value_size) = (9.5, 9.5);
     div()
         .w_full()
         .flex()
@@ -1940,8 +2189,9 @@ fn verdict_row(theme: &GpuiTheme, label: &'static str, value: String, bad: bool)
 }
 
 fn detail_row(theme: &GpuiTheme, label: &'static str, value: String) -> AnyElement {
-    let (label_font, label_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (value_font, value_size) = theme.serif_spec(scale::HINT, 400.0, false);
+    let label_font = theme.ui_font(FontWeight::NORMAL);
+    let value_font = label_font.clone();
+    let (label_size, value_size) = (9.5, 9.5);
     div()
         .w_full()
         .flex()
@@ -1969,18 +2219,19 @@ fn detail_row(theme: &GpuiTheme, label: &'static str, value: String) -> AnyEleme
 
 fn analyze_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
     let missing = card.missing;
-    word_button(theme, "library-analyze-photo", "Analyze", false, cx, move |this, _window, cx| {
-        if missing {
-            return;
-        }
-        this.model.cull_analyze_selection();
-        this.after_model_update(cx);
-        cx.notify();
-    })
+    let mut button = detail_action(theme, "library-analyze-photo", "Analyze", false);
+    if !missing {
+        button = button.cursor_pointer().on_click(cx.listener(move |this, _, _window, cx| {
+            this.model.cull_analyze_selection();
+            this.after_model_update(cx);
+            cx.notify();
+        }));
+    }
+    button.into_any_element()
 }
 
 fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 600.0, false);
+    let font = theme.ui_font(FontWeight::SEMIBOLD);
     let item = card.item();
     let missing = card.missing;
     let mut button = div()
@@ -1990,11 +2241,11 @@ fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> Any
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(5.0))
         .bg(if missing { theme.track } else { theme.fill })
         .text_color(if missing { theme.dim } else { theme.on_fill })
         .font(font)
-        .text_size(px(size))
+        .text_size(px(10.0))
         .child("Open in Develop");
     if !missing {
         button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
@@ -2004,24 +2255,30 @@ fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> Any
     button.into_any_element()
 }
 
-fn reveal_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
-    let path = card.path.clone();
-    let missing = card.missing;
-    let mut button = div()
-        .id("library-reveal")
+/// A 26 pt secondary/danger action in the inspector (`LibraryActionButton`).
+fn detail_action(theme: &GpuiTheme, id: &'static str, word: &'static str, danger: bool) -> gpui::Stateful<gpui::Div> {
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    div()
+        .id(id)
+        .w_full()
         .h(px(26.0))
-        .flex_1()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(5.0))
+        .bg(if danger { theme.warn.opacity(0.10) } else { theme.panel })
         .border_1()
-        .border_color(theme.track)
+        .border_color(if danger { theme.warn.opacity(0.35) } else { theme.line })
         .font(font)
-        .text_size(px(size))
-        .text_color(if missing { theme.track } else { theme.label })
-        .child("Show in Folder");
+        .text_size(px(9.5))
+        .text_color(if danger { theme.warn } else { theme.label })
+        .child(word)
+}
+
+fn reveal_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
+    let path = card.path.clone();
+    let missing = card.missing;
+    let mut button = detail_action(theme, "library-reveal", "Show in Folder", false);
     if !missing {
         button = button.cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
             cx.reveal_path(&path);
@@ -2031,21 +2288,9 @@ fn reveal_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> A
 }
 
 fn trash_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(scale::HINT, 400.0, false);
     let item = card.item();
     let missing = card.missing;
-    let mut button = div()
-        .id("library-trash")
-        .h(px(26.0))
-        .flex_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.0))
-        .font(font)
-        .text_size(px(size))
-        .text_color(if missing { theme.track } else { theme.warn })
-        .child("Move to Trash…");
+    let mut button = detail_action(theme, "library-trash", "Move to Trash…", true);
     if !missing {
         button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
             this.request_library_delete(Some(vec![item.clone()]), window, cx);
@@ -2058,12 +2303,13 @@ fn trash_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> An
 
 fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let cards = cards(app);
-    let (note_font, note_size) = theme.serif_spec(scale::HINT, 400.0, true);
-    let (review_font, review_size) = theme.serif_spec(9.0, 700.0, false);
-    let (name_font, name_size) = theme.serif_spec(11.0, 500.0, false);
-    let (caption_font, caption_size) = theme.serif_spec(10.5, 500.0, false);
-    let (tech_font, tech_size) = theme.serif_spec(9.0, 400.0, false);
-    let (tag_font, tag_size) = theme.serif_spec(9.0, 500.0, false);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let review_font = theme.ui_font(FontWeight::BOLD);
+    let name_font = theme.ui_font(FontWeight::MEDIUM);
+    let caption_font = theme.ui_font(FontWeight::MEDIUM);
+    let tech_font = theme.ui_font(FontWeight::NORMAL);
+    let tag_font = theme.ui_font(FontWeight::MEDIUM);
+    let (note_size, review_size, name_size, caption_size, tech_size, tag_size) = (9.5, 9.0, 11.0, 10.5, 9.0, 9.0);
 
     if cards.is_empty() {
         return div()
@@ -2337,7 +2583,7 @@ fn review_button(
     cx: &mut Context<NegsApp>,
     on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
 ) -> AnyElement {
-    let (font, size) = theme.serif_spec(10.0, 500.0, false);
+    let font = theme.ui_font(FontWeight::MEDIUM);
     div()
         .id(id)
         .h(px(28.0))
@@ -2349,7 +2595,7 @@ fn review_button(
         .border_color(if filled { theme.fill } else if active { theme.accent.opacity(0.4) } else { theme.line })
         .bg(if filled { theme.fill } else if active { theme.subtle_active } else { theme.panel })
         .font(font)
-        .text_size(px(size))
+        .text_size(px(10.0))
         .text_color(if filled { theme.on_fill } else if active { theme.accent } else { theme.label })
         .cursor_pointer()
         .child(word)
@@ -2359,7 +2605,8 @@ fn review_button(
 
 /// A 34 pt round chevron over the Review stage.
 fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: isize, cx: &mut Context<NegsApp>) -> AnyElement {
-    let (font, size) = theme.serif_spec(12.0, 600.0, false);
+    let font = theme.ui_font(FontWeight::SEMIBOLD);
+    let size = 12.0;
     div()
         .id(id)
         .w(px(34.0))
