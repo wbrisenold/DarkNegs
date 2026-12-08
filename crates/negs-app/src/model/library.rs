@@ -273,6 +273,7 @@ impl Model {
             inspector_visible: session.as_ref().map_or(self.inspector_visible, |s| s.inspector_visible),
             fit_image: session.as_ref().map_or(true, |s| s.fit_image),
             library: true,
+            workspace: session.as_ref().map_or(self.workspace, |s| s.workspace),
         };
         (photo, Some(restored))
     }

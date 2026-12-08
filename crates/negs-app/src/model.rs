@@ -4616,7 +4616,7 @@ mod tests {
         json::set(&mut state.params, "prep.shadows", json!(15));
         state.limit_preview = true;
         state.brightness_match = Some(state::BrightnessMatch { ev: Some(0.3), inputs: Some(json!({"a": 1})), highlight_limited: true });
-        let session = EditorSession { schema: EditorSession::SCHEMA, source: file.clone(), state, inspector_visible: true, fit_image: true, library: false };
+        let session = EditorSession { schema: EditorSession::SCHEMA, source: file.clone(), state, inspector_visible: true, fit_image: true, library: false, workspace: Workspace::Develop };
         model.open_restoring(&file, Some(session.clone()));
         assert_eq!(json::number(model.state.value("post.contrast")), 0.0);
         assert_eq!(json::number(model.state.value("prep.shadows")), 15.0);
@@ -5101,7 +5101,7 @@ mod preset_tests {
         let photo = live.folder.join("photo.png");
         std::fs::create_dir_all(&live.folder).unwrap();
         std::fs::write(&photo, b"x").unwrap();
-        let session = EditorSession { schema: EditorSession::SCHEMA, source: photo, state: live.model.state.clone(), inspector_visible: true, fit_image: true, library: false };
+        let session = EditorSession { schema: EditorSession::SCHEMA, source: photo, state: live.model.state.clone(), inspector_visible: true, fit_image: true, library: false, workspace: Workspace::Develop };
         let store = crate::session::SessionStore { file: live.folder.join("session.json") };
         store.save(&session).unwrap();
         let loaded = store.load().unwrap().unwrap();
