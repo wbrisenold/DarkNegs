@@ -30,25 +30,27 @@ layer.
 | Area | macOS | Linux today | Replacement |
 |---|---|---|---|
 | Window, canvas, marks, inspector | GPUI on Metal | Same GPUI on Vulkan (mesa) | Nothing to port — same code |
-| Display colour management | `CGDisplayCopyColorSpace` + `CGColorSpaceCopyICCData` per display | `monitor_icc_profile_bytes` returns `None` (comment in the source: "Linux placeholder"), so the preview goes out untagged | X11: the `_ICC_PROFILE` ICM blob on the root window (link `libX11`, no new crate). Wayland: no core-protocol equivalent — colord over D-Bus, which means a real dependency decision |
+| Display colour management | `CGDisplayCopyColorSpace` + `CGColorSpaceCopyICCData` per display | X11: the root window's `_ICC_PROFILE` blob, loaded through `libX11` with `dlopen` (no build dependency, no new crate). Wayland: still untagged | Wayland needs colord over D-Bus, which means a real dependency decision |
 | Culling / on-device analysis | Vision + Core ML in the Swift app | — | Already replaced in-tree: `crates/negs-cull` (OpenPhotoCull analysis) is described in its manifest as "the only cull model the app uses". Pure Rust, so Linux inherits it |
 | Film simulation, printing, borders, exports | Engine | Engine | Pure Rust, linked in — byte-identical output |
 | Typography | Newsreader embedded | Same embedded TTFs | Nothing to port |
 | File deletion | `NSFileManager` trash | Unverified: no unix trash helper is in `platform/unix.rs` | freedesktop.org Trash spec (`$XDG_DATA_HOME/Trash`), via gio or by hand |
 | Hiding a sidecar | `UF_HIDDEN` flag | `hide_file` is a no-op on Linux; only the dot-prefix convention applies | Dot files, or `user.xdg.tags`-style xattrs (the vendored `xattr` already builds here) |
-| Low-memory callback | `dispatch_source` | `watch_memory_pressure` is a no-op | Poll `MemAvailable` in `/proc/meminfo` |
-| Display-config change | CoreGraphics callback | `display_reset_since` always returns `false` | XRandR events, or a low-frequency `xrandr` poll |
+| Low-memory callback | `dispatch_source` | Polls `MemAvailable` in `/proc/meminfo` every 5 s; low under 10%, re-arms above 15% | Nothing to port |
+| Display-config change | CoreGraphics callback | `display_reset_since` returns `false`: Linux logs no driver-reset record, and a lost Vulkan device surfaces as a render error | Nothing to port until a GPU-reset source exists |
 | Updates | Sparkle | — | Deliberately not ported: the package manager owns updates for a distro install. Windows uses WinSparkle |
 | Menus | System menu bar | In-window menu bar (already used off the Mac) | Nothing to port |
 | Packaging | `.app` + DMG | `packaging/arch/PKGBUILD` (this commit) | RPackage now; Flatpak/AppImage later |
 
 ## Order of work
 
-1. **Display ICC on X11.** The one item that changes what a photograph looks like.
+1. ~~**Display ICC on X11.**~~ Done: `platform/unix.rs` reads the root window's
+   `_ICC_PROFILE` through a run-time `libX11` load.
 2. **Trash.** Find the deletion path first, then follow the freedesktop spec.
 3. **Wayland colour management.** Decide on colord and a D-Bus client as one change,
    together with the lockfile update the gates demand.
-4. Low-severity: memory pressure, display reset, hidden sidecars.
+4. Low-severity: hidden sidecars. Memory pressure is done (`/proc/meminfo` poll);
+   display reset stays `false`, since Linux logs no driver-reset record.
 5. Retire `linux/` (the GTK4 app) once `app/` has been seen running on both X11 and
    Wayland on real hardware.
 

@@ -250,13 +250,64 @@ pub fn open_exclusive_lock(path: &Path, create_new: bool) -> std::io::Result<std
     Ok(file)
 }
 
+/// Whether the OS logged a display driver reset at or after `since`.
+/// Linux keeps no such record: a lost Vulkan device surfaces as a render
+/// error instead, so this stays false.
 pub fn display_reset_since(_since: SystemTime) -> bool {
     false
 }
 
-pub fn watch_memory_pressure(_on_low: impl Fn() + Send + 'static) {}
+/// Calls `on_low` once per low-memory spell.
+/// Linux polls `MemAvailable` in `/proc/meminfo` every 5 s, under 10% of
+/// `MemTotal` counts as low, and it re-arms above 15%.
+pub fn watch_memory_pressure(on_low: impl Fn() + Send + 'static) {
+    #[cfg(not(target_os = "macos"))]
+    std::thread::Builder::new().name("memory-pressure".into()).spawn(move || {
+        let mut low = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let Some((available, total)) = mem_available() else { return };
+            if total == 0 {
+                continue;
+            }
+            let ratio = available as f64 / total as f64;
+            if !low && ratio < 0.10 {
+                low = true;
+                on_low();
+            } else if low && ratio > 0.15 {
+                low = false;
+            }
+        }
+    }).ok();
+    // No macOS poll yet: the shared app has no low-memory source there.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = on_low;
+    }
+}
 
-/// Active monitor's ICC profile bytes (macOS CoreGraphics main display; Linux placeholder).
+/// `MemAvailable` and `MemTotal` in bytes from `/proc/meminfo`.
+#[cfg(not(target_os = "macos"))]
+fn mem_available() -> Option<(u64, u64)> {
+    parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// `MemAvailable` and `MemTotal` in bytes; `MemAvailable` is absent before
+/// kernel 3.14, and both are listed in kB.
+fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
+    let field = |name: &str| -> Option<u64> {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name))
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|kb| kb.parse::<u64>().ok())
+            .map(|kb| kb.saturating_mul(1024))
+    };
+    Some((field("MemAvailable:")?, field("MemTotal:")?))
+}
+
+/// Active display's ICC profile bytes and label: CoreGraphics on macOS, the X11
+/// root window's `_ICC_PROFILE` elsewhere. Wayland has no equivalent core
+/// property, so an untagged display stays plain sRGB.
 pub fn monitor_icc_profile_bytes() -> Option<(Vec<u8>, PathBuf)> {
     #[cfg(target_os = "macos")]
     {
@@ -264,11 +315,12 @@ pub fn monitor_icc_profile_bytes() -> Option<(Vec<u8>, PathBuf)> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        None
+        x11_icc_profile()
     }
 }
 
-/// Monitor ICC profile bytes for a specific platform display ID (macOS `CGDirectDisplayID`).
+/// Monitor ICC bytes for a platform display id: macOS `CGDirectDisplayID`, else
+/// the X11 root window, which is per screen rather than per output.
 pub fn monitor_icc_profile_bytes_for_display(display_id: u32) -> Option<(Vec<u8>, PathBuf)> {
     #[cfg(target_os = "macos")]
     {
@@ -277,7 +329,102 @@ pub fn monitor_icc_profile_bytes_for_display(display_id: u32) -> Option<(Vec<u8>
     #[cfg(not(target_os = "macos"))]
     {
         let _ = display_id;
-        None
+        x11_icc_profile()
+    }
+}
+
+/// X11 root window `_ICC_PROFILE` (ICM blob).
+/// Loaded through `libX11` at run time, so a Wayland install needs no X11 build
+/// dependency and an absent X server just means plain sRGB.
+#[cfg(not(target_os = "macos"))]
+fn x11_icc_profile() -> Option<(Vec<u8>, PathBuf)> {
+    use std::ffi::{CStr, c_char, c_int, c_long, c_ulong, c_void};
+    use std::ptr;
+
+    /// Opaque `Display`.
+    type XDisplay = c_void;
+    /// `XID`, `Window` and `Atom` are all `unsigned long`.
+    type XId = c_ulong;
+    type XOpenDisplay = unsafe extern "C" fn(*const c_char) -> *mut XDisplay;
+    type XCloseDisplay = unsafe extern "C" fn(*mut XDisplay) -> c_int;
+    type XDefaultRootWindow = unsafe extern "C" fn(*mut XDisplay) -> XId;
+    type XInternAtom = unsafe extern "C" fn(*mut XDisplay, *const c_char, c_int) -> XId;
+    type XGetWindowProperty = unsafe extern "C" fn(
+        *mut XDisplay,
+        XId,
+        XId,
+        c_long,
+        c_long,
+        c_int,
+        XId,
+        *mut XId,
+        *mut c_int,
+        *mut c_ulong,
+        *mut c_ulong,
+        *mut *mut u8,
+    ) -> c_int;
+    type XFree = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+    /// Bytes wanted, in Xlib's 32-bit units: 2 MB covers any display profile.
+    const LENGTH: c_long = 512 * 1024;
+    /// `Success`.
+    const SUCCESS: c_int = 0;
+    /// `XA_CARDINAL`, a predefined atom.
+    const CARDINAL: XId = 6;
+
+    // SAFETY: libX11's documented C signatures. The handle is never closed, so
+    // every symbol stays mapped for the process lifetime.
+    let lib = unsafe { libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+    if lib.is_null() {
+        return None;
+    }
+    unsafe {
+        let symbol = |name: &CStr| -> Option<*mut c_void> {
+            let address = libc::dlsym(lib, name.as_ptr());
+            (!address.is_null()).then_some(address)
+        };
+        let open_display: XOpenDisplay = std::mem::transmute(symbol(c"XOpenDisplay")?);
+        let close_display: XCloseDisplay = std::mem::transmute(symbol(c"XCloseDisplay")?);
+        let root_window: XDefaultRootWindow = std::mem::transmute(symbol(c"XDefaultRootWindow")?);
+        let intern_atom: XInternAtom = std::mem::transmute(symbol(c"XInternAtom")?);
+        let get_property: XGetWindowProperty = std::mem::transmute(symbol(c"XGetWindowProperty")?);
+        let free: XFree = std::mem::transmute(symbol(c"XFree")?);
+
+        let display = open_display(ptr::null());
+        if display.is_null() {
+            return None;
+        }
+        let profile = {
+            let root = root_window(display);
+            // `True`: don't create the atom. `0` means no colour daemon set a
+            // profile, and Xlib fatal-errors on `XGetWindowProperty` for atom 0.
+            let atom = intern_atom(display, c"_ICC_PROFILE".as_ptr(), 1);
+            let mut kind: XId = 0;
+            let mut format = 0;
+            let mut count = 0;
+            let mut after = 0;
+            let mut data: *mut u8 = ptr::null_mut();
+            let status = if atom == 0 {
+                -1
+            } else {
+                get_property(display, root, atom, 0, LENGTH, 0, CARDINAL, &mut kind, &mut format, &mut count, &mut after, &mut data)
+            };
+            let read = (status == SUCCESS && format == 8 && !data.is_null())
+                .then(|| std::slice::from_raw_parts(data, count as usize).to_vec());
+            if !data.is_null() {
+                free(data.cast());
+            }
+            read
+        };
+        close_display(display);
+
+        let profile = profile?;
+        // `acsp` at byte 36 is the ICC header signature.
+        if profile.len() < 40 || &profile[36..40] != b"acsp" {
+            return None;
+        }
+        let label = crate::icc::profile_name(&profile).unwrap_or_else(|| "display.icc".to_string());
+        Some((profile, PathBuf::from(label)))
     }
 }
 
@@ -380,5 +527,18 @@ impl Drop for FolderWatch {
         let mut stopped = self.0.stopped.lock().unwrap();
         *stopped = true;
         self.0.condvar.notify_all();
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    /// `/proc/meminfo` in bytes; no answer without `MemAvailable`.
+    #[test]
+    fn meminfo_reads_available_against_total() {
+        let text = "MemTotal:       16000000 kB\nMemFree:  1000 kB\nMemAvailable:    4000000 kB\n";
+        assert_eq!(parse_meminfo(text), Some((4_000_000 * 1024, 16_000_000 * 1024)));
+        assert_eq!(parse_meminfo("MemTotal: 1 kB\n"), None);
     }
 }
