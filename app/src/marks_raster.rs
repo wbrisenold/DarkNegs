@@ -929,6 +929,80 @@ mod tests {
         println!("{marks} marks compared; worst {worst:?}");
     }
 
+    /// The storage's promise: every run inside the ink's reach, sorted and
+    /// apart from its neighbour, one offset a run, no value outside one.
+    #[test]
+    fn a_fields_runs_hold_exactly_the_ink() {
+        let square = vec![vec![(1.5, 1.0), (4.5, 1.0), (4.5, 3.0), (1.5, 3.0)]];
+        let mut cell = Field::default();
+        coverage(&square, 6, 4, &mut cell);
+        let mut values = 0usize;
+        let mut total = 0.0f32;
+        for (y, runs) in cell.runs.rows.iter().enumerate() {
+            assert_eq!(cell.offs[y].len(), runs.len(), "one offset a run, row {y}");
+            for (k, &(a, b)) in runs.iter().enumerate() {
+                assert!(a < b, "row {y} run {k} holds nothing");
+                if k > 0 {
+                    assert!(runs[k - 1].1 < a, "row {y} run {k} touches the run before it");
+                }
+                assert!(a >= 1 && b <= 5, "row {y} run {k} reaches outside the square's x: {a}..{b}");
+                let at = cell.offs[y][k] as usize;
+                assert_eq!(at, values, "offsets run with the data, row {y} run {k}");
+                let run = &cell.data[at..at + (b - a) as usize];
+                assert!(run.iter().all(|v| *v > 0.0), "row {y} run {k} holds a pixel the square misses");
+                total += run.iter().sum::<f32>();
+                values += run.len();
+            }
+        }
+        assert_eq!(cell.data.len(), values, "no value outside a run");
+        assert!((total - 6.0).abs() < 1e-4, "the square's area: {total}");
+    }
+
+    /// The ink a mark lights, not just each pixel: the same pixels, over the
+    /// same box, in the same strength. A run that moved, doubled or vanished
+    /// shifts one of the three.
+    #[test]
+    fn a_mark_lights_the_same_ink_as_d6d3dd76() {
+        let paper = gpui::white();
+        let selection = gpui::hsla(0.13, 0.95, 0.55, 1.0);
+        let check = |label: &str, layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32| {
+            let got = render(layers, origin, extent, scale).expect(label);
+            let want = reference::render(&ref_layers(layers), origin, extent, scale).expect(label);
+            let got = got.image.as_ref().expect("sprite").as_bytes(0).expect("frame");
+            let w = want.1;
+            let ink = |bgra: &[u8]| {
+                let (mut n, mut mass) = (0usize, 0u64);
+                let mut box_ = (usize::MAX, usize::MAX, 0usize, 0usize);
+                for (i, p) in bgra.chunks_exact(4).enumerate() {
+                    if p[3] == 0 {
+                        continue;
+                    }
+                    n += 1;
+                    mass += p[3] as u64;
+                    let (x, y) = (i % w, i / w);
+                    box_ = (box_.0.min(x), box_.1.min(y), box_.2.max(x + 1), box_.3.max(y + 1));
+                }
+                (n, mass, box_)
+            };
+            let (gn, gm, gbox) = ink(got);
+            let (wn, wm, wbox) = ink(&want.0);
+            assert_eq!(gbox, wbox, "{label}: the ink's box");
+            assert!(gn.abs_diff(wn) <= 8, "{label}: {gn} lit pixels against {wn}");
+            let drift = (gm as f64 - wm as f64).abs() / (wm as f64).max(1.0);
+            assert!(drift < 0.005, "{label}: ink strength {gm} against {wm}");
+        };
+        let (cross, origin, extent) = cross_plan("IMG_0001.CR3", 540.0, 360.0, paper);
+        check("cross 540x360 @2", &cross, origin, extent, 2.0);
+        let (cross, origin, extent) = cross_plan("DSC_0001.NEF", 264.0, 176.0, paper);
+        check("cross 264x176 @1", &cross, origin, extent, 1.0);
+        let (stars, origin, extent) = star_plan("IMG_0001.CR3", 5, paper);
+        check("stars 5 @2", &stars, origin, extent, 2.0);
+        let (stars, origin, extent) = star_plan("DSC_0001.NEF", 2, paper);
+        check("stars 2 @1", &stars, origin, extent, 1.0);
+        let (box_, origin, extent) = box_plan(BoxInk::Selection, "IMG_0001.CR3", 540.0, 360.0, selection);
+        check("box selection 540x360 @2", &box_, origin, extent, 2.0);
+    }
+
     /// A page's marks are made together, and the page then finds them cached.
     #[test]
     fn bake_makes_a_page_of_marks_once() {
