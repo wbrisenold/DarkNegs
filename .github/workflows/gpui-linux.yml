@@ -57,3 +57,51 @@ jobs:
         run: cargo check --manifest-path app/Cargo.toml --locked
       - name: Test the shared app headless
         run: xvfb-run -a cargo test --manifest-path app/Cargo.toml --locked
+
+  package:
+    name: Run the shared app on Linux x86_64
+    # Manual runs only, so the per-push cost stays the two gates above.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.1
+      - name: Install windowing and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            gfortran libopenblas-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev mesa-vulkan-drivers \
+            libssl-dev
+      - name: Build the app
+        run: cargo build --release --locked --manifest-path app/Cargo.toml
+      # Separate invocations keep precision-f64 out of the Fast/helper build.
+      - name: Build the engine executables
+        run: |
+          cargo build --release --locked -p spektrafilm-native
+          cargo build --release --locked -p spektrafilm-cli --bin spektrafilm
+          cargo build --release --locked -p spektrafilm-cli --features precision-f64 --bin spektrafilm-f64
+      # EnginePaths finds the tools and `data` beside the executable.
+      - name: Stage a runnable bundle
+        run: |
+          bundle=target/gpui-linux
+          mkdir -p "$bundle"
+          cp app/target/release/Negs "$bundle/"
+          cp target/release/spektrafilm-native target/release/spektrafilm "$bundle/"
+          cp target/release/spektrafilm-f64 "$bundle/"
+          cp -r data "$bundle/data"
+          ls -lh "$bundle"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: negs-gpui-linux
+          path: target/gpui-linux/
+          if-no-files-found: error
+          retention-days: 7
