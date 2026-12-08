@@ -200,9 +200,20 @@ mod unix {
 
         fn trash(&mut self, file: &Path) -> io::Result<PathBuf> {
             let trash = trash_dir();
+            let info_dir = trash.parent().unwrap_or(&trash).join("info");
             std::fs::create_dir_all(&trash)?;
+            std::fs::create_dir_all(&info_dir)?;
             let dest = unique_dest(&trash, file);
             move_file(file, &dest)?;
+            // Freedesktop Trash spec: a `.trashinfo` sidecar records the
+            // original path and the deletion time, so the file can be restored
+            // and the trash listed by other tools.
+            let info = info_dir.join(format!("{}.trashinfo", dest.file_name().unwrap_or_default().to_string_lossy()));
+            let deletion_date = crate::platform::iso_utc(std::time::SystemTime::now());
+            let deletion_date = deletion_date.split('.').next().unwrap_or(&deletion_date).to_owned();
+            let original = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+            let body = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", original.display(), deletion_date);
+            let _ = std::fs::write(info, body);
             Ok(dest)
         }
 
@@ -210,7 +221,15 @@ mod unix {
             if original.exists() {
                 return Err(other(format!("“{}” is already there.", original.file_name().unwrap_or_default().to_string_lossy())));
             }
-            move_file(trashed, original)
+            move_file(trashed, original)?;
+            // Remove the freedesktop `.trashinfo` sidecar if one was written.
+            if let Some(parent) = trashed.parent() {
+                if let Some(info_dir) = parent.parent().map(|p| p.join("info")) {
+                    let info = info_dir.join(format!("{}.trashinfo", trashed.file_name().unwrap_or_default().to_string_lossy()));
+                    let _ = std::fs::remove_file(info);
+                }
+            }
+            Ok(())
         }
     }
 }

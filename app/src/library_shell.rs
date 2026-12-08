@@ -293,7 +293,7 @@ fn inspector(theme: &GpuiTheme, folder: Option<&Path>, name: &str) -> AnyElement
         column.child(
             div()
                 .pt(px(8.0))
-                .font(note_font)
+                .font(note_font.clone())
                 .text_size(px(note_size))
                 .text_color(theme.dim)
                 .child("Select a photograph to inspect it."),

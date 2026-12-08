@@ -81,7 +81,15 @@ pub fn hide_file(path: &Path) {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = path;
+        // Linux hides a file by giving it a leading dot. Rename in place so
+        // `is_hidden` (and every file listing) sees it as hidden.
+        let Some(name) = path.file_name() else { return };
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            return;
+        }
+        let hidden = path.with_file_name(format!(".{name}"));
+        let _ = std::fs::rename(path, hidden);
     }
 }
 
