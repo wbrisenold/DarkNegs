@@ -303,6 +303,13 @@ pub struct Browse {
     review: BTreeSet<CullFilter>,
     /// The thresholds the verdicts and counts read (`CullSettings`).
     settings: Settings,
+    /// What `shown()` gave last, with its stamp, as indices into `photos`.
+    /// Rendering, selection, thumbnails and culling ask repeatedly; warm list
+    /// costs copy of indices.
+    shown_cache: std::cell::RefCell<Option<(u64, Vec<usize>)>>,
+    /// Bumped by every mutator `shown()` reads: tree, marks, analysis,
+    /// narrowings, sort.
+    generation: u64,
 }
 
 impl Browse {
@@ -322,6 +329,7 @@ impl Browse {
         if self.root == root {
             return;
         }
+        self.touch();
         self.root = root;
         self.photos.clear();
         self.folders.clear();
@@ -340,6 +348,30 @@ impl Browse {
         self.known = known;
     }
 
+    /// Something the shown list reads changed: its cached list is stale.
+    fn touch(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Cache key: generation, plus digest of marks a sidecar write changes in
+    /// place and of the tree's length. Cheap, no alloc, catches a mutator that
+    /// forgot `touch()`.
+    fn stamp(&self) -> u64 {
+        let mut digest = 0xcbf2_9ce4_8422_2325u64 ^ self.generation;
+        digest = (digest ^ self.photos.len() as u64).wrapping_mul(0x0100_0000_01b3);
+        digest = (digest ^ self.analysis.len() as u64).wrapping_mul(0x0100_0000_01b3);
+        for photo in &self.photos {
+            let flag = match photo.flag {
+                Some(Flag::Pick) => 1,
+                Some(Flag::Reject) => 2,
+                None => 0,
+            };
+            let marks = photo.rating as u64 | (flag << 3) | ((photo.missing as u64) << 5);
+            digest = (digest ^ marks).wrapping_mul(0x0100_0000_01b3);
+        }
+        digest
+    }
+
     /// Why the root couldn't be listed, if it couldn't.
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
@@ -352,6 +384,9 @@ impl Browse {
     /// remembered paths no longer there. Returns how many photographs were
     /// found. The selection is pruned to what is still shown.
     pub fn scan(&mut self, pairing: bool, sidecars: bool) -> Result<usize, String> {
+        // Before the tree goes: the cache's indices point at it, and both
+        // early returns below leave it empty.
+        self.touch();
         self.failure = None;
         self.photos.clear();
         self.folders.clear();
@@ -472,6 +507,7 @@ impl Browse {
         if self.set != set || !self.review.is_empty() {
             self.set = set;
             self.review.clear();
+            self.touch();
             self.prune_selection();
         }
     }
@@ -480,6 +516,7 @@ impl Browse {
         let search = search.into();
         if self.search != search {
             self.search = search;
+            self.touch();
             self.prune_selection();
         }
     }
@@ -488,22 +525,42 @@ impl Browse {
     pub fn set_folder(&mut self, folder: Option<String>) {
         if self.folder != folder {
             self.folder = folder;
+            self.touch();
             self.prune_selection();
         }
     }
 
     pub fn set_sort(&mut self, sort: Sort) {
-        self.sort = sort;
+        if self.sort != sort {
+            self.sort = sort;
+            self.touch();
+        }
     }
 
     /// Every photograph the rail, the folder scope and the search let
-    /// through, in the chosen order.
+    /// through, in the chosen order. Kept until anything it reads changes:
+    /// rendering, selection, thumbnails and culling ask for it repeatedly.
     pub fn shown(&self) -> Vec<&Browsed> {
+        let stamp = self.stamp();
+        if let Some((cached, indices)) = self.shown_cache.borrow().as_ref()
+            && *cached == stamp
+        {
+            return indices.iter().map(|&index| &self.photos[index]).collect();
+        }
+        let indices = self.shown_indices();
+        *self.shown_cache.borrow_mut() = Some((stamp, indices.clone()));
+        indices.into_iter().map(|index| &self.photos[index]).collect()
+    }
+
+    /// `shown()`'s indices, in its order.
+    fn shown_indices(&self) -> Vec<usize> {
         let tokens: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_string).collect();
-        let mut list: Vec<&Browsed> = self
-            .photos
-            .iter()
-            .filter(|photo| {
+        // Each path's key made once: a sort comparison reads it, not a new
+        // String per comparison.
+        let keys: Vec<String> = self.photos.iter().map(|photo| key_of(&photo.file.path)).collect();
+        let mut list: Vec<usize> = (0..self.photos.len())
+            .filter(|&index| {
+                let photo = &self.photos[index];
                 if !photo.matches(self.set) {
                     return false;
                 }
@@ -514,12 +571,12 @@ impl Browse {
                 }
                 if !tokens.is_empty() {
                     let haystack = format!("{} {}", photo.file.name, photo.folder).to_lowercase();
-                    if !tokens.iter().all(|t| haystack.contains(t)) {
+                    if !tokens.iter().all(|token| haystack.contains(token)) {
                         return false;
                     }
                 }
                 if !self.review.is_empty() {
-                    let Some(analysis) = self.analysis.get(&key_of(&photo.file.path)) else { return false };
+                    let Some(analysis) = self.analysis.get(&keys[index]) else { return false };
                     if !self.review.iter().all(|filter| filter.matches(analysis, &self.settings)) {
                         return false;
                     }
@@ -527,10 +584,12 @@ impl Browse {
                 true
             })
             .collect();
-        list.sort_by(|a, b| self.compare(a, b));
+        list.sort_by(|&a, &b| self.compare_at(a, b, &keys));
         // Duplicate members hang on their group's first shown frame.
-        let groups: Vec<Option<String>> =
-            list.iter().map(|photo| self.analysis.get(&key_of(&photo.file.path)).and_then(|analysis| analysis.duplicate_group_id.clone())).collect();
+        let groups: Vec<Option<String>> = list
+            .iter()
+            .map(|&index| self.analysis.get(&keys[index]).and_then(|analysis| analysis.duplicate_group_id.clone()))
+            .collect();
         if groups.iter().any(Option::is_some) {
             let order = cull::duplicate_order(&groups);
             return order.into_iter().map(|index| list[index]).collect();
@@ -538,28 +597,30 @@ impl Browse {
         list
     }
 
-    fn compare(&self, a: &Browsed, b: &Browsed) -> std::cmp::Ordering {
+    /// `photos[a]` against `photos[b]`, their path keys at hand.
+    fn compare_at(&self, a: usize, b: usize, keys: &[String]) -> std::cmp::Ordering {
+        let (photo_a, photo_b) = (&self.photos[a], &self.photos[b]);
         match self.sort {
             Sort::Newest | Sort::Oldest => {
-                let (av, bv) = (a.file.modified, b.file.modified);
+                let (av, bv) = (photo_a.file.modified, photo_b.file.modified);
                 if av != bv {
                     let order = av.cmp(&bv);
                     return if self.sort == Sort::Newest { order.reverse() } else { order };
                 }
             }
             Sort::Name => {
-                let order = folder::standard_compare(&a.file.name, &b.file.name);
+                let order = folder::standard_compare(&photo_a.file.name, &photo_b.file.name);
                 if order != std::cmp::Ordering::Equal {
                     return order;
                 }
             }
             Sort::Rating => {
-                if a.rating != b.rating {
-                    return b.rating.cmp(&a.rating);
+                if photo_a.rating != photo_b.rating {
+                    return photo_b.rating.cmp(&photo_a.rating);
                 }
             }
         }
-        folder::standard_compare(&key_of(&a.file.path), &key_of(&b.file.path))
+        folder::standard_compare(&keys[a], &keys[b])
     }
 
     /// How many photographs the set holds, whatever the folder scope and the
@@ -602,6 +663,7 @@ impl Browse {
         self.review.clear();
         self.folder = None;
         self.search.clear();
+        self.touch();
         self.prune_selection();
     }
 
@@ -614,6 +676,7 @@ impl Browse {
     pub fn set_settings(&mut self, settings: Settings) {
         if self.settings != settings {
             self.settings = settings;
+            self.touch();
             self.prune_selection();
         }
     }
@@ -633,12 +696,14 @@ impl Browse {
         if !self.review.remove(&filter) {
             self.review.insert(filter);
         }
+        self.touch();
         self.prune_selection();
     }
 
     pub fn clear_review(&mut self) {
         if !self.review.is_empty() {
             self.review.clear();
+            self.touch();
             self.prune_selection();
         }
     }
@@ -649,10 +714,23 @@ impl Browse {
 
     pub fn set_analysis(&mut self, photo: &Path, analysis: Analysis) {
         self.analysis.insert(key_of(photo), analysis);
+        self.touch();
+    }
+
+    /// Many analyses at once: one invalidation for the batch.
+    pub fn set_analyses(&mut self, entries: Vec<(PathBuf, Analysis)>) {
+        if entries.is_empty() {
+            return;
+        }
+        for (photo, analysis) in entries {
+            self.analysis.insert(key_of(&photo), analysis);
+        }
+        self.touch();
     }
 
     pub fn clear_analysis(&mut self, photo: &Path) {
         self.analysis.remove(&key_of(photo));
+        self.touch();
     }
 
     /// Duplicate and scene labels after a regroup, without decoding again.
@@ -660,6 +738,7 @@ impl Browse {
         if let Some(analysis) = self.analysis.get_mut(&key_of(photo)) {
             analysis.duplicate_group_id = duplicate;
             analysis.scene_group_id = scene;
+            self.touch();
         }
     }
 
@@ -801,6 +880,9 @@ impl Browse {
                     failure.get_or_insert(reason);
                 }
             }
+        }
+        if changed > 0 {
+            self.touch();
         }
         (changed, failure)
     }
@@ -1198,6 +1280,73 @@ mod tests {
         assert_eq!(missing.name(), "two.jpg");
         assert_eq!(missing.rating, 5, "the mark it had when it went offline");
         assert_eq!(browse.count(Set::FiveStars), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A scan that fails after the tree went shows nothing: the cache's
+    /// indices are gone with it.
+    #[test]
+    fn a_failed_scan_shows_nothing() {
+        let (mut browse, root) = browsed("failed-scan");
+        assert_eq!(browse.shown().len(), 4, "warm");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(browse.scan(true, true).is_err());
+        assert!(browse.shown().is_empty());
+    }
+
+    /// Warm list follows every narrowing: none is served stale.
+    #[test]
+    fn a_warm_list_never_outlives_a_narrowing() {
+        let (mut browse, root) = browsed("warm-narrow");
+        assert_eq!(browse.shown().len(), 4, "warm");
+        browse.set_search("three");
+        assert_eq!(browse.shown().len(), 1, "search");
+        browse.clear_filters();
+        assert_eq!(browse.shown().len(), 4, "cleared search");
+        browse.set_set(Set::Unrated);
+        assert_eq!(browse.shown().len(), 1, "set");
+        browse.set_set(Set::All);
+        browse.set_folder(Some("shoot-a".into()));
+        assert_eq!(browse.shown().len(), 2, "folder");
+        browse.clear_filters();
+        browse.set_sort(Sort::Rating);
+        assert_eq!(browse.shown()[0].rating, 5, "sort");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Warm list follows a sidecar mark and new cull analysis.
+    #[test]
+    fn a_warm_list_never_outlives_a_mark_or_analysis() {
+        let (mut browse, root) = browsed("warm-marks");
+        let two = Item::photo(root.join("shoot-a/two.jpg"));
+        browse.set_set(Set::FiveStars);
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.set_rating(std::slice::from_ref(&two), 2, "test"), (1, None));
+        assert!(browse.shown().is_empty(), "two left Five Stars");
+        browse.set_set(Set::All);
+        let one = root.join("one.jpg");
+        assert_eq!(browse.shown().len(), 4);
+        browse.set_analysis(&one, Analysis { blur: Some(crate::cull::Blur { laplacian_variance: 0.0, mean_tile_variance: 0.0, ..Default::default() }), ..Default::default() });
+        browse.toggle_review(CullFilter::Blurry);
+        assert_eq!(browse.shown().len(), 1, "analysis reached the warm list");
+        browse.clear_review();
+        assert_eq!(browse.shown().len(), 4);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A mark changed in place, under the cache, still reaches the list: the
+    /// digest, not a bump, makes it fresh.
+    #[test]
+    fn a_mark_changed_under_the_cache_still_shows() {
+        let (mut browse, root) = browsed("stamp");
+        browse.set_sort(Sort::Rating);
+        assert_eq!(browse.shown()[0].rating, 5, "warm");
+        let one = browse.photos.iter().position(|photo| photo.name() == "one.jpg").expect("one.jpg");
+        browse.photos[one].rating = 0;
+        let ratings: Vec<u8> = browse.shown().iter().map(|photo| photo.rating).collect();
+        assert_eq!(ratings, [5, 1, 0, 0], "digest saw the mark");
+        browse.photos.pop();
+        assert_eq!(browse.shown().len(), 3, "digest saw the shorter tree");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

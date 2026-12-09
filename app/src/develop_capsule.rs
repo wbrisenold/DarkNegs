@@ -172,9 +172,13 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
                 .child(version_bar(app, theme, cx));
         }
         PreviewCompare::ThreeUp => {
-            overlay = overlay.child(three_up_labels(app, theme));
+            overlay = overlay.child(three_up_labels(app, theme, cx));
         }
-        PreviewCompare::Off => {}
+        // Showing a saved version outside Compare: its slot on the print
+        // (`NegsApp.swift`'s `VERSION n` capsule).
+        PreviewCompare::Off => {
+            overlay = overlay.child(version_badge(app, theme));
+        }
     }
     // Menus and the capsule paint above the compare furniture, as native
     // menus do.
@@ -609,7 +613,7 @@ fn version_choice(app: &NegsApp, slot: u8, theme: &GpuiTheme, cx: &mut Context<N
     let saved = app.model.saved_versions.iter().any(|v| v.slot == slot);
     let selected = app.model.editing_version_slot == Some(slot);
     let note = if selected { "EDITING" } else if saved { "Click to edit" } else { "Not saved" };
-    let mut card = div()
+    let card = div()
         .id(SharedString::from(format!("capsule-version-{slot}")))
         .flex()
         .flex_col()
@@ -652,7 +656,74 @@ fn version_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
     wipe_bar_with(theme, cx, label)
 }
 
-fn three_up_labels(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
+/// `VERSION n` over the print while a saved version shows outside Compare
+/// (`NegsApp.swift:723`).
+fn version_badge(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
+    let Some(slot) = app.model.preview_version_slot else { return div().into_any_element() };
+    let origin = app.canvas.last_canvas_bounds;
+    let Some(print) = app.canvas.print_rect else { return div().into_any_element() };
+    let (x, y) = (print.x as f32 - f32::from(origin.origin.x), print.y as f32 - f32::from(origin.origin.y));
+    div()
+        .absolute()
+        .left(px(x + 12.0))
+        .top(px(y + 10.0))
+        .px(px(8.0))
+        .py(px(5.0))
+        .rounded_full()
+        .bg(hex_alpha(0x000000, 0.68))
+        .font(theme.ui_font(gpui::FontWeight::SEMIBOLD))
+        .text_size(px(10.0))
+        .text_color(gpui::white())
+        .child(format!("VERSION {slot}"))
+        .into_any_element()
+}
+
+/// One panel's word: `Before`, or its saved version, which click loads into
+/// the controls (`comparePanel`).
+fn three_up_panel(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cx: &mut Context<NegsApp>,
+    left: f32,
+    width: f32,
+    third: f32,
+    slot: Option<u8>,
+) -> AnyElement {
+    let saved = slot.is_some_and(|slot| app.model.saved_versions.iter().any(|v| v.slot == slot));
+    let chosen = slot.is_some() && slot == app.model.editing_version_slot;
+    let text = match slot {
+        Some(slot) if saved => format!("VERSION {slot}  {}", if chosen { "EDITING" } else { "EDIT" }),
+        Some(slot) => format!("VERSION {slot}"),
+        None => "Before".to_string(),
+    };
+    let base = div()
+        .absolute()
+        .top(px(0.0))
+        .left(px(left + width * (2.0 * third + 1.0) / 6.0 - 80.0))
+        .w(px(160.0))
+        .flex()
+        .justify_center()
+        .text_color(if chosen { theme.accent } else { theme.paper })
+        .when(!saved && slot.is_some(), |d| d.opacity(0.45))
+        .child(text);
+    match slot.filter(|_| saved) {
+        Some(slot) => base
+            .id(SharedString::from(format!("three-up-version-{slot}")))
+            .cursor_pointer()
+            .hover(move |s| s.text_color(theme.accent))
+            .on_click(cx.listener(move |this, _, _w, cx| {
+                this.model.select_version_for_editing(slot);
+                this.after_model_update(cx);
+                cx.notify();
+            }))
+            .into_any_element(),
+        None => base.into_any_element(),
+    }
+}
+
+/// The three panels' header (`VIEWS LINKED`, `Fit & Sync`) and their words,
+/// over the print.
+fn three_up_labels(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let origin = app.canvas.last_canvas_bounds;
     let print = app.canvas.print_rect;
     let (left, top, width) = match print {
@@ -663,18 +734,47 @@ fn three_up_labels(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
         ),
         None => (0.0, 96.0, 0.0),
     };
-    let label = |text: &'static str, third: f32| {
-        div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(width * (2.0 * third + 1.0) / 6.0 - 60.0))
-            .w(px(120.0))
-            .flex()
-            .justify_center()
-            .child(text)
-            .into_any_element()
-    };
-    div()
+    let header = div()
+        .absolute()
+        .top(px(top - 34.0))
+        .left(px(left))
+        .w(px(width))
+        .h(px(22.0))
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(8.0))
+        .child(
+            div()
+                .px(px(9.0))
+                .py(px(3.0))
+                .rounded_full()
+                .bg(theme.accent.opacity(0.12))
+                .font(theme.mono_font(gpui::FontWeight::BOLD))
+                .text_size(px(9.0))
+                .text_color(theme.accent)
+                .child("VIEWS LINKED"),
+        )
+        .child(
+            div()
+                .id("three-up-fit-sync")
+                .px(px(11.0))
+                .py(px(3.0))
+                .rounded_full()
+                .bg(theme.accent)
+                .font(theme.ui_font(gpui::FontWeight::BOLD))
+                .text_size(px(10.0))
+                .text_color(theme.canvas)
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .on_click(cx.listener(|this, _, _w, cx| {
+                    this.model.zoom(true);
+                    this.after_model_update(cx);
+                    cx.notify();
+                }))
+                .child("Fit & Sync"),
+        );
+    let row = div()
         .absolute()
         .top(px(top))
         .left(px(left))
@@ -682,11 +782,10 @@ fn three_up_labels(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
         .h(px(14.0))
         .font(theme.ui_font(gpui::FontWeight::SEMIBOLD))
         .text_size(px(11.0))
-        .text_color(gpui::white())
-        .child(label("Before", 0.0))
-        .child(label("Version 1", 1.0))
-        .child(label("Version 2", 2.0))
-        .into_any_element()
+        .child(three_up_panel(app, theme, cx, left, width, 0.0, None))
+        .child(three_up_panel(app, theme, cx, left, width, 1.0, Some(1)))
+        .child(three_up_panel(app, theme, cx, left, width, 2.0, Some(2)));
+    div().absolute().inset_0().child(header).child(row).into_any_element()
 }
 
 fn wipe_bar(theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {

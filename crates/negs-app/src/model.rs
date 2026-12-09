@@ -1198,6 +1198,7 @@ impl Model {
         self.stocks = catalog["profiles"].as_array().map(|a| a.iter().map(Stock::new).collect()).unwrap_or_default();
         self.color_filters = catalog["color_filters"].as_array().map(|a| a.iter().map(state::ColorFilter::new).collect()).unwrap_or_default();
         self.defaults = catalog["defaults"].clone();
+        self.apply_new_photo_defaults();
         // The engine leaves lens corrections off for params from before them,
         // so their crops keep their place; the app corrects every new edit.
         json::set(&mut self.defaults, state::LENS_CORRECTION, Value::Bool(true));
@@ -1648,6 +1649,64 @@ impl Model {
         self.prefs.limit_preview = Some(enabled);
         self.prefs.save();
         self.replace_state(self.state.clone());
+    }
+
+    /// Settings › Defaults › Film format: the long edge of a new photograph's
+    /// film, in mm.
+    pub fn set_new_photo_film_format(&mut self, mm: f64) {
+        if !(4.0..=120.0).contains(&mm) || self.prefs.new_photo_film_format == mm {
+            return;
+        }
+        self.prefs.new_photo_film_format = mm;
+        self.prefs.save();
+        self.apply_new_photo_defaults();
+        self.mark(dirty::INSPECTOR);
+    }
+
+    /// Settings › Defaults › Spectral upsampling: how a new photograph's RGB
+    /// becomes film exposure.
+    pub fn set_new_photo_spectral(&mut self, method: &str) {
+        if self.prefs.new_photo_spectral == method {
+            return;
+        }
+        self.prefs.new_photo_spectral = method.to_string();
+        self.prefs.save();
+        self.apply_new_photo_defaults();
+        self.mark(dirty::INSPECTOR);
+    }
+
+    /// Settings › Defaults: the film format and spectral upsampling a
+    /// photograph without edits starts with. The catalog supplies the rest.
+    fn apply_new_photo_defaults(&mut self) {
+        let mm = self.prefs.new_photo_film_format;
+        let method = self.prefs.new_photo_spectral.clone();
+        json::set(&mut self.defaults, "camera.film_format_mm", json::num(mm));
+        json::set(&mut self.defaults, "settings.rgb_to_raw_method", Value::String(method));
+    }
+
+    /// Settings › Preview quality: the editor's RAW frame at `fraction` of
+    /// the Mac's clamp, or None for the clamp itself. Lower draws quicker
+    /// and looks softer; exports keep every pixel.
+    pub fn set_preview_quality(&mut self, fraction: Option<f64>) {
+        let fraction = fraction.filter(|f| f.is_finite() && *f > 0.0 && *f < 1.0);
+        if self.prefs.preview_quality == fraction {
+            return;
+        }
+        self.prefs.preview_quality = fraction;
+        self.prefs.save();
+        if self.source.is_some() {
+            // Drops the cached frame: it was drawn at the old scale.
+            self.changed();
+        }
+    }
+
+    /// The RAW editor frame's scale: the Mac's clamp times Settings ›
+    /// Preview quality. Never above the clamp.
+    fn raw_frame_scale(&self, requested: Option<f64>, photo_size: Option<(u32, u32)>) -> f64 {
+        let cap = raw_preview_scale(None, photo_size);
+        let request = requested.map_or(cap, |r| r.min(cap));
+        let fraction = self.prefs.preview_quality.filter(|f| f.is_finite() && *f > 0.0 && *f < 1.0).unwrap_or(1.0);
+        raw_preview_scale(Some(request * fraction), photo_size)
     }
 
     /// Settings › Use less memory for export: only exports read it.
@@ -3273,7 +3332,7 @@ impl Model {
         // Every RAW preview decodes at the clamp whatever it renders, so a
         // drag and the frame it settles to share one decode.
         if self.is_raw {
-            command["decode_scale"] = json!(raw_preview_scale(None, preview_size));
+            command["decode_scale"] = json!(self.raw_frame_scale(None, preview_size));
         }
         // While a slider moves, render only as many pixels as the canvas
         // shows; the frame on release is the settled one. A discrete edit
@@ -3286,7 +3345,7 @@ impl Model {
         let first_frame_scale: Option<f64> = if self.image.is_some() {
             None
         } else if self.is_raw {
-            Some(raw_preview_scale(None, preview_size))
+            Some(self.raw_frame_scale(None, preview_size))
         } else if self.showing_cached_preview {
             None
         } else {
@@ -3295,7 +3354,7 @@ impl Model {
         };
         let requested_scale = host::canvas_scale().or(first_frame_scale);
         let screen_scale = if self.is_raw {
-            Some(raw_preview_scale(requested_scale, preview_size))
+            Some(self.raw_frame_scale(requested_scale, preview_size))
         } else {
             requested_scale
         };
@@ -3313,7 +3372,7 @@ impl Model {
         let kind = step.kind();
         let interactive_scale = step
             .interactive_scale()
-            .or_else(|| self.is_raw.then(|| raw_preview_scale(None, preview_size)));
+            .or_else(|| self.is_raw.then(|| self.raw_frame_scale(None, preview_size)));
         if let Some(scale) = interactive_scale {
             command["interactive_scale"] = json!(scale);
         }
@@ -4919,6 +4978,19 @@ mod tests {
         }
         close(raw_preview_scale(None, Some((0, 0))), 0.27);
         close(raw_preview_scale(Some(0.1), Some((6000, 4000))), 0.1);
+    }
+
+    /// Settings › Preview quality lowers the RAW frame under the clamp.
+    #[test]
+    fn preview_quality_lowers_the_raw_frame() {
+        let close = |value: f64, expected: f64| assert!((value - expected).abs() < 1e-4, "{value} != {expected}");
+        let half = Model::new(Preferences { preview_quality: Some(0.5), ..Preferences::default() });
+        close(half.raw_frame_scale(None, Some((6000, 4000))), 0.135);
+        close(half.raw_frame_scale(Some(0.2), Some((6000, 4000))), 0.1);
+        let full = Model::new(Preferences::default());
+        close(full.raw_frame_scale(None, Some((6000, 4000))), 0.27);
+        let odd = Model::new(Preferences { preview_quality: Some(f64::NAN), ..Preferences::default() });
+        close(odd.raw_frame_scale(None, Some((6000, 4000))), 0.27);
     }
 
     /// The Image Size notice describes the settled preview, so reduced drag

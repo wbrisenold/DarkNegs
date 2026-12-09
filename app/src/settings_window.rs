@@ -17,16 +17,18 @@ use crate::sheet::ViewerSheet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Photographs,
+    Defaults,
     Speed,
     Upkeep,
     Look,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Photographs, Tab::Speed, Tab::Upkeep, Tab::Look];
+    pub const ALL: [Tab; 5] = [Tab::Photographs, Tab::Defaults, Tab::Speed, Tab::Upkeep, Tab::Look];
     pub fn title(self) -> &'static str {
         match self {
             Tab::Photographs => "Photographs",
+            Tab::Defaults => "Defaults",
             Tab::Speed => "Speed",
             Tab::Upkeep => "Upkeep",
             Tab::Look => "Look",
@@ -41,6 +43,7 @@ impl Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     MatchNew,
+    KeepPaper,
     NegsBuilt,
     SeparateJpegs,
     Sidecars,
@@ -55,8 +58,11 @@ pub enum Tick {
 pub enum List {
     NewFilm,
     NewPaper,
+    FilmFormat,
+    Spectral,
     Fotufilm,
     Sheet,
+    Quality,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,23 +98,50 @@ const SIDECARS_ON: &str = "Each photo remembers its own edits in a small file be
 const SIDECARS_OFF: &str = "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.";
 const LIGHTROOM_CLOUD: &str = "Open in Lightroom sends full-size 16-bit TIFFs. Each is deleted once Lightroom has copied it into its library, or after a week.";
 const LIGHTROOM_CLASSIC: &str = "Lightroom Classic adds the TIFFs in “Negs for Lightroom” in Pictures where they are, so Negs never deletes them. Delete them only once Classic no longer needs them.";
+const PREVIEW_QUALITY: &str = "The editor draws a RAW at this much of the Mac’s preview size: Standard is up to 38% of the photograph, 1080 px on its short edge. Lower is quicker and softer on screen. Exports always develop every pixel.";
+
+/// Settings › Preview quality: ids and titles; `quality_fraction` holds
+/// each one's part of the Mac's clamp.
+const QUALITIES: [(&str, &str); 3] = [("low", "Low"), ("medium", "Medium"), ("standard", "Standard")];
+
+/// Settings › Defaults › Spectral upsampling, as the engine names them.
+const SPECTRAL: [(&str, &str); 3] = [
+    ("arctic2026beta04", "Arctic 2026 (Beta 04)"),
+    ("hanatos2025", "Hanatos 2025"),
+    ("mallett2019", "Mallett 2019"),
+];
+const KEEP_PAPER: &str = "Leave the paper as it is when you choose another film, instead of switching to the paper made for that film.";
+
+fn quality_fraction(key: &str) -> Option<f64> {
+    match key {
+        "low" => Some(0.5),
+        "medium" => Some(0.75),
+        _ => None,
+    }
+}
+
+/// The id of the saved fraction, for the list's check mark.
+fn quality_key(fraction: Option<f64>) -> &'static str {
+    match fraction {
+        Some(f) if f <= 0.6 => "low",
+        Some(_) => "medium",
+        _ => "standard",
+    }
+}
 
 /// Each page's rows, as the Windows app's (`settings::items`). Updates
 /// show only where WinSparkle is configured (`updates.rs`).
 pub fn rows(tab: Tab) -> Vec<Row> {
     match tab {
         Tab::Photographs => vec![
-            Row::Section("New photographs"),
-            Row::List("Film", List::NewFilm),
-            Row::List("Paper", List::NewPaper),
-            Row::Hint(Hint::NewPhotos),
-            Row::Tick("Match to camera brightness", Tick::MatchNew),
-            Row::Hint(Hint::Text("New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself.")),
             Row::Section("Films"),
             Row::List("Fotufilm films", List::Fotufilm),
             Row::Hint(Hint::Text("Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it.")),
             Row::Tick("Show Negs-built films", Tick::NegsBuilt),
             Row::Hint(Hint::Text(negs_app::state::NEGS_BUILT_HINT)),
+            Row::Section("Changing film"),
+            Row::Tick("Keep paper when changing film", Tick::KeepPaper),
+            Row::Hint(Hint::Text(KEEP_PAPER)),
             Row::Section("RAW + JPEG"),
             Row::Tick("Show camera JPEGs separately", Tick::SeparateJpegs),
             Row::Hint(Hint::Pairing),
@@ -116,8 +149,22 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::Tick("Save ratings and edits next to photos", Tick::Sidecars),
             Row::Hint(Hint::Sidecars),
         ],
+        Tab::Defaults => vec![
+            Row::Section("New photographs"),
+            Row::List("Film", List::NewFilm),
+            Row::List("Paper", List::NewPaper),
+            Row::Hint(Hint::NewPhotos),
+            Row::List("Film format", List::FilmFormat),
+            Row::Hint(Hint::Text("The film frame’s long edge, in millimetres. It sets the scale of grain and halation: 35 mm is the engine’s default, 56 mm covers 6×4.5 and 6×6, 120 mm is 4×5. Existing edited photos keep their own.")),
+            Row::List("Spectral upsampling", List::Spectral),
+            Row::Hint(Hint::Text("Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method.")),
+            Row::Tick("Match to camera brightness", Tick::MatchNew),
+            Row::Hint(Hint::Text("New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself.")),
+        ],
         Tab::Speed => vec![
             Row::Section("Previews"),
+            Row::List("Preview quality", List::Quality),
+            Row::Hint(Hint::Text(PREVIEW_QUALITY)),
             Row::Tick("Film, paper and preset previews", Tick::Previews),
             Row::Hint(Hint::Text("Show each film, paper and preset on your photograph. Turn off to use simple menus and lists on slower computers.")),
             Row::Tick("Limit preview to 12 MP", Tick::LimitPreview),
@@ -170,6 +217,7 @@ pub fn ticked(model: &negs_app::model::Model, tick: Tick) -> bool {
     let prefs = &model.prefs;
     match tick {
         Tick::MatchNew => prefs.match_new_photos,
+        Tick::KeepPaper => prefs.keep_paper,
         Tick::NegsBuilt => prefs.show_negs_built_films,
         Tick::SeparateJpegs => prefs.library.separate_camera_jpegs,
         Tick::Sidecars => prefs.library.sidecars(),
@@ -183,6 +231,7 @@ pub fn ticked(model: &negs_app::model::Model, tick: Tick) -> bool {
 pub fn set_tick(model: &mut negs_app::model::Model, tick: Tick, on: bool) {
     match tick {
         Tick::MatchNew => model.set_match_new_photos(on),
+        Tick::KeepPaper => model.set_keep_paper(on),
         Tick::NegsBuilt => model.set_show_negs_built_films(on),
         Tick::SeparateJpegs => model.set_separate_camera_jpegs(on),
         Tick::Sidecars => model.set_sidecars(on),
@@ -622,6 +671,17 @@ impl Render for SettingsView {
                             true,
                         ),
                         List::Sheet => (ViewerSheet::ALL.iter().map(|s| (s.key().to_string(), s.title().to_string())).collect(), crate::sheet::from_prefs(&model.prefs).key().to_string(), true),
+                        List::Quality => (QUALITIES.iter().map(|(key, title)| (key.to_string(), title.to_string())).collect(), quality_key(model.prefs.preview_quality).to_string(), true),
+                        List::FilmFormat => (
+                            negs_app::state::FILM_FORMATS.iter().map(|(name, mm)| (mm.to_string(), (*name).to_string())).collect(),
+                            model.prefs.new_photo_film_format.to_string(),
+                            true,
+                        ),
+                        List::Spectral => (
+                            SPECTRAL.iter().map(|(key, title)| (key.to_string(), title.to_string())).collect(),
+                            model.prefs.new_photo_spectral.clone(),
+                            true,
+                        ),
                     };
                     let shown_name = choices.iter().find(|(id, _)| *id == chosen).map(|(_, n)| n.clone()).unwrap_or_else(|| "—".into());
                     let open = self.open == Some(list);
@@ -697,6 +757,13 @@ impl Render for SettingsView {
                                                     app.choose_sheet(sheet, cx);
                                                 }
                                             }
+                                            List::Quality => app.model.set_preview_quality(quality_fraction(&id)),
+                                            List::FilmFormat => {
+                                                if let Ok(mm) = id.parse::<f64>() {
+                                                    app.model.set_new_photo_film_format(mm);
+                                                }
+                                            }
+                                            List::Spectral => app.model.set_new_photo_spectral(&id),
                                         });
                                     })),
                             );
@@ -872,7 +939,8 @@ mod tests {
     #[test]
     fn the_pages_hold_the_windows_apps_sections() {
         let sections = |tab| rows(tab).into_iter().filter_map(|r| if let Row::Section(s) = r { Some(s) } else { None }).collect::<Vec<_>>();
-        assert_eq!(sections(Tab::Photographs), ["New photographs", "Films", "RAW + JPEG", "Edits"]);
+        assert_eq!(sections(Tab::Photographs), ["Films", "Changing film", "RAW + JPEG", "Edits"]);
+        assert_eq!(sections(Tab::Defaults), ["New photographs"]);
         assert_eq!(sections(Tab::Speed), ["Previews", "Export"]);
         assert_eq!(sections(Tab::Upkeep), ["Updates", "Thumbnails", "Lightroom", "App data"]);
         assert_eq!(sections(Tab::Look), ["Theme", "Viewer"]);

@@ -426,6 +426,9 @@ fn studio_controls(
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let can_export = app.model.can_export();
+    // A batch run turns the button into `Progress` (`TitleBar.swift`, the
+    // Mac's `exportTitle`).
+    let export_title = if app.model.batch_running() { "Progress" } else { "Export" };
     let reopen = !app.model.inspector_visible && !app.model.cropping();
     div()
         .flex_none()
@@ -451,7 +454,7 @@ fn studio_controls(
         })
         .child(studio_button(
             "tb-export",
-            "Export",
+            export_title,
             "↑",
             can_export,
             theme,

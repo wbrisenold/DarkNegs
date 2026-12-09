@@ -29,7 +29,7 @@
 //!   closed, the display changed) the image is queued and released from
 //!   GPUI's sprite atlas with `window.drop_image` before the next paint.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
@@ -358,7 +358,9 @@ struct Job {
 
 #[derive(Default)]
 struct Queue {
-    jobs: Mutex<Vec<Job>>,
+    /// First in, first out: `pop_front` takes the oldest job without moving
+    /// the rest, so a long queue never costs a pass per job.
+    jobs: Mutex<VecDeque<Job>>,
     ready: Condvar,
 }
 
@@ -625,7 +627,7 @@ impl Thumbs {
     pub fn read(&mut self, wants: &[&Want], size: ThumbSize) {
         let queue = self.queue.get_or_insert_with(start_readers).clone();
         let mut queued = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        let mut kept = Vec::with_capacity(queued.len());
+        let mut kept = VecDeque::with_capacity(queued.len());
         for job in queued.drain(..) {
             if job.size == size {
                 // Not taken yet: asked for again below, in today's order.
@@ -634,7 +636,7 @@ impl Thumbs {
                 }
                 self.reading.remove(&(job.path, job.size));
             } else {
-                kept.push(job);
+                kept.push_back(job);
             }
         }
         *queued = kept;
@@ -660,7 +662,7 @@ impl Thumbs {
             if let Some(key) = &want.key {
                 self.looked_up.insert(key.clone());
             }
-            queued.push(Job { path: path.clone(), size, edited_only, key: want.key.clone(), loose: want.loose.clone() });
+            queued.push_back(Job { path: path.clone(), size, edited_only, key: want.key.clone(), loose: want.loose.clone() });
         }
         queue.ready.notify_all();
     }
@@ -868,7 +870,7 @@ fn start_readers() -> Arc<Queue> {
                     while jobs.is_empty() {
                         jobs = queue.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
                     }
-                    jobs.remove(0)
+                    jobs.pop_front().expect("not empty")
                 };
                 deliver(read_one(job));
             }
