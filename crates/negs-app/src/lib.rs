@@ -11,6 +11,9 @@ pub mod brightness;
 pub mod compare;
 pub mod crop;
 pub mod cull;
+/// Timing harness for the cull analyser: tests only, absent from the app.
+#[cfg(test)]
+pub mod cull_timing;
 pub mod edited_store;
 pub mod edits;
 pub mod engine;
@@ -23,6 +26,8 @@ pub mod icc;
 pub mod inspector_view;
 pub mod json;
 pub mod library_layout;
+/// The Library's Statistics page numbers (`LibraryStats.swift`).
+pub mod library_stats;
 pub mod lightroom;
 pub mod masks;
 pub mod match_cache;

@@ -13,11 +13,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, Bounds, ContentMask, Context, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Styled, Window, canvas,
-    div, point, prelude::*, px, size,
+    div, point, prelude::*, px, relative, size,
 };
 use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT, TILE_STEP, clamp_tile};
+use negs_app::library_stats::{self, Bucket, Gear, Metric, Range, Stats};
 use negs_app::model::{LibraryKey, Workspace};
 use negs_app::sheet_rules::ThumbSize;
 use negs_library::browse::{Chip, Set, Sort, modified_text};
@@ -60,12 +61,13 @@ const REVIEW_STRIP: f32 = 64.0;
 /// (`LibraryReviewPage`'s `compact`).
 const REVIEW_NARROW: f32 = 820.0;
 
-/// The three-pane gallery, or the full-stage Review.
+/// The three-pane gallery, the full-stage Review, or the Statistics page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Photos,
     Review,
+    Statistics,
 }
 
 /// The Library's own view state: the search field, the sheet's size and
@@ -96,6 +98,12 @@ pub struct LibraryState {
     pub review_from: usize,
     /// Cull Settings, open over the page with the values being edited.
     pub cull_settings: Option<Settings>,
+    /// Statistics: the range it counts, and the cards showing every row.
+    pub stats_range: Range,
+    pub stats_all_cameras: bool,
+    pub stats_all_lenses: bool,
+    pub stats_all_folders: bool,
+    pub stats_all_months: bool,
 }
 
 impl LibraryState {
@@ -117,6 +125,11 @@ impl LibraryState {
             details: true,
             review_from: 0,
             cull_settings: None,
+            stats_range: Range::All,
+            stats_all_cameras: false,
+            stats_all_lenses: false,
+            stats_all_folders: false,
+            stats_all_months: false,
         }
     }
 }
@@ -169,6 +182,9 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     let width = f32::from(window.viewport_size().width);
     if app.library.page == Page::Review {
         return review(app, &theme, width, height, window, cx);
+    }
+    if app.library.page == Page::Statistics {
+        return statistics(app, &theme, width, height, cx);
     }
 
     let cards = cards(app);
@@ -377,6 +393,44 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         }));
     }
 
+    // Insights: the Statistics page, once there is a folder to count.
+    let insights_font = theme.ui_font(FontWeight::NORMAL);
+    let insights_selected = app.library.page == Page::Statistics;
+    let insights = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .pt(px(15.0))
+        .child(section_head(theme, "INSIGHTS"))
+        .child(
+            div()
+                .id("library-set-statistics")
+                .h(px(ROW))
+                .w_full()
+                .rounded(px(5.0))
+                .px(px(7.0))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .when(insights_selected, |el| el.bg(theme.subtle_active))
+                .when(browse.root().is_none(), |el| el.opacity(0.4))
+                .child(
+                    div()
+                        .font(insights_font)
+                        .text_size(px(12.0))
+                        .text_color(if insights_selected { theme.paper } else { theme.label })
+                        .child("Statistics"),
+                )
+                .on_click(cx.listener(|this, _, _window, cx| {
+                    if this.model.browse.root().is_none() {
+                        return;
+                    }
+                    this.library.page = Page::Statistics;
+                    cx.notify();
+                })),
+        );
+
     let tree = div()
         .id("library-tree")
         .relative()
@@ -406,7 +460,8 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .flex_col()
                 .child(rows)
                 .child(folders)
-                .child(cull_section),
+                .child(cull_section)
+                .child(insights),
         );
 
     let analyzed = div()
@@ -2301,6 +2356,599 @@ fn trash_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> An
 
 // MARK: Review
 
+// MARK: Statistics
+
+/// The tree as the page reads it: the marks, the folder and the analysis.
+fn stats_photos(app: &NegsApp) -> Vec<library_stats::Photo<'_>> {
+    app.model
+        .browse
+        .photos()
+        .iter()
+        .map(|photo| library_stats::Photo {
+            folder: &photo.folder,
+            size: photo.file.size,
+            modified_day: photo.file.modified.map(|time| library_stats::local_day(negs_library::cull::seconds_of(time))),
+            rating: photo.rating,
+            flag: photo.flag,
+            missing: photo.missing,
+            analysis: app.model.browse.analysis(&photo.file.path),
+        })
+        .collect()
+}
+
+/// The Statistics page (`LibraryStatsView`): totals, the shooting calendar,
+/// cameras, lenses, culling, the library's own facts, the four histograms and
+/// folders, in the Mac's order. Rows don't scope the sheet: the Linux Library
+/// has no camera, lens, date or histogram filter to hand them to.
+fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx: &mut Context<NegsApp>) -> AnyElement {
+    let stats = {
+        let photos = stats_photos(app);
+        Stats::of(&photos, app.library.stats_range, app.model.browse.settings(), library_stats::today())
+    };
+    let analyzing = app.model.cull.running;
+    let (done, total) = (app.model.cull.done, app.model.cull.total);
+
+    let head_font = theme.ui_font(FontWeight::BOLD);
+    let title_font = theme.ui_font(FontWeight::BOLD);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let ui = theme.ui_font(FontWeight::NORMAL);
+
+    let mut range_picker = div()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(theme.line)
+        .bg(theme.panel);
+    for range in Range::ALL {
+        let selected = app.library.stats_range == range;
+        range_picker = range_picker.child(
+            div()
+                .id(SharedString::from(format!("stats-range-{}", range.title())))
+                .px(px(9.0))
+                .py(px(5.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .when(selected, |el| el.bg(theme.accent.opacity(0.18)))
+                .child(div().font(ui.clone()).text_size(px(9.5)).text_color(if selected { theme.paper } else { theme.dim }).child(range.title()))
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.library.stats_range = range;
+                    cx.notify();
+                })),
+        );
+    }
+
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(div().font(head_font.clone()).text_size(px(9.0)).text_color(theme.accent).child("LIBRARY STATISTICS"))
+                .child(div().font(title_font.clone()).text_size(px(24.0)).text_color(theme.paper).child("What you shoot"))
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(10.0))
+                        .text_color(theme.dim)
+                        .child(format!("{} photographs · {}", library_stats::count_text(stats.total), stats.span)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .when(analyzing, |el| {
+                    el.child(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.dim).child(format!("{done}/{total}")))
+                })
+                .child(range_picker),
+        );
+
+    let kpi = |title: &'static str, value: usize, detail: String, tint: Hsla| -> AnyElement {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .p(px(12.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.panel)
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .child(div().font(head_font.clone()).text_size(px(8.0)).text_color(theme.dim).child(title))
+            .child(div().font(title_font.clone()).text_size(px(25.0)).text_color(tint).child(library_stats::count_text(value)))
+            .child(one_line(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(detail)))
+            .into_any_element()
+    };
+    let rejected_detail = if stats.total == 0 {
+        "—".to_string()
+    } else {
+        format!("{} of library", library_stats::percent(stats.rejects as f64 / stats.total as f64))
+    };
+    let kpis = div()
+        .flex()
+        .gap(px(8.0))
+        .child(kpi("PHOTOGRAPHS", stats.total, format!("{} analyzed", library_stats::count_text(stats.analyzed)), theme.paper))
+        .child(kpi(
+            "PICKS",
+            stats.picks,
+            stats.keep_rate().map(|rate| format!("{} keep rate", library_stats::percent(rate))).unwrap_or_else(|| "No decisions".into()),
+            theme.accent,
+        ))
+        .child(kpi("REJECTED", stats.rejects, rejected_detail, theme.warn))
+        .child(kpi("UNRATED", stats.unrated, format!("{} at five stars", library_stats::count_text(stats.five_star)), theme.paper));
+
+    // The calendar: latest 24 months until asked for all, as the Mac caps it.
+    let months: Vec<&library_stats::Month> = if app.library.stats_all_months || stats.calendar_months.len() <= 24 {
+        stats.calendar_months.iter().collect()
+    } else {
+        stats.calendar_months.iter().skip(stats.calendar_months.len() - 24).collect()
+    };
+    let calendar_note = if stats.calendar_months.len() > 24 && !app.library.stats_all_months {
+        format!("Latest 24 of {} months", stats.calendar_months.len())
+    } else {
+        stats.calendar_title.to_string()
+    };
+    let mut grid = div().flex().flex_col().gap(px(2.0));
+    let mut weekday_row = div().flex().items_center().gap(px(2.0)).child(div().w(px(46.0)));
+    for letter in ["S", "M", "T", "W", "T", "F", "S"] {
+        weekday_row = weekday_row.child(
+            div()
+                .w(px(9.0))
+                .flex()
+                .justify_center()
+                .child(div().font(note_font.clone()).text_size(px(7.5)).text_color(theme.dim).child(letter)),
+        );
+    }
+    grid = grid.child(weekday_row);
+    for month in &months {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(div().w(px(46.0)).child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(month.label.clone())));
+        for cell in &month.days {
+            let square = match cell {
+                Some(day) if day.count > 0 => {
+                    let ratio = ((1.0 + day.count as f64).ln() / (1.0 + stats.calendar_max.max(1) as f64).ln()) as f32;
+                    div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.accent.opacity(0.25 + 0.75 * ratio))
+                }
+                Some(_) => div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.track.opacity(0.25)),
+                None => div().w(px(9.0)).h(px(9.0)),
+            };
+            row = row.child(square);
+        }
+        grid = grid.child(row);
+    }
+    let mut legend = div().flex().items_center().gap(px(4.0)).child(div().font(note_font.clone()).text_size(px(8.0)).text_color(theme.dim).child("Less"));
+    for opacity in [0.15f32, 0.35, 0.55, 0.8, 1.0] {
+        legend = legend.child(div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.accent.opacity(opacity)));
+    }
+    legend = legend.child(div().font(note_font.clone()).text_size(px(8.0)).text_color(theme.dim).child("More"));
+    let calendar_body = div()
+        .flex()
+        .items_start()
+        .gap(px(18.0))
+        .child(grid)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(div().font(title_font.clone()).text_size(px(22.0)).text_color(theme.paper).child(library_stats::count_text(stats.calendar_frames)))
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(theme.dim)
+                        .child(format!("photographs on {} shooting days", stats.calendar_days)),
+                )
+                .child(legend)
+                .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child("Each row is a month; each square a day.")),
+        );
+    let mut calendar_card = stats_card(theme, "SHOOTING CALENDAR", Some(calendar_note), calendar_body.into_any_element());
+    if stats.calendar_months.len() > 24 {
+        let expanded = app.library.stats_all_months;
+        calendar_card = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(calendar_card)
+            .child(more_button(theme, expanded, stats.calendar_months.len(), cx, |this| {
+                this.library.stats_all_months = !this.library.stats_all_months;
+            }))
+            .into_any_element();
+    }
+
+    // Cameras and lenses: seven rows each until asked for all.
+    let gear_rows = |gears: &[Gear], expanded: bool, limit: usize| -> Vec<AnyElement> {
+        let max = gears.iter().map(|gear| gear.count).max().unwrap_or(1);
+        let shown = if expanded { gears } else { &gears[..gears.len().min(limit)] };
+        shown.iter().map(|gear| gear_row(theme, gear, max)).collect()
+    };
+    let mut cameras_body = div().flex().flex_col().gap(px(7.0));
+    if stats.cameras.is_empty() {
+        cameras_body = cameras_body.child(empty_note(theme, "Analyze frames to read camera names."));
+    } else {
+        for row in gear_rows(&stats.cameras, app.library.stats_all_cameras, 7) {
+            cameras_body = cameras_body.child(row);
+        }
+    }
+    let cameras_note = (!stats.cameras.is_empty()).then(|| format!("{} bodies", stats.cameras.len()));
+    let mut cameras_card = stats_card(theme, "CAMERAS", cameras_note, cameras_body.into_any_element());
+    if stats.cameras.len() > 7 {
+        let expanded = app.library.stats_all_cameras;
+        cameras_card = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(cameras_card)
+            .child(more_button(theme, expanded, stats.cameras.len(), cx, |this| {
+                this.library.stats_all_cameras = !this.library.stats_all_cameras;
+            }))
+            .into_any_element();
+    }
+
+    let mut lenses_body = div().flex().flex_col().gap(px(7.0));
+    if stats.lenses.is_empty() {
+        lenses_body = lenses_body.child(empty_note(theme, "Analyze frames to read lens names."));
+    } else {
+        for row in gear_rows(&stats.lenses, app.library.stats_all_lenses, 7) {
+            lenses_body = lenses_body.child(row);
+        }
+    }
+    if stats.lens_missing > 0 {
+        lenses_body = lenses_body.child(empty_note(
+            theme,
+            &format!("Cached frames predate lens reading. Analyze All Again to fill {}.", stats.lens_missing),
+        ));
+    }
+    let lenses_note = (!stats.lenses.is_empty()).then(|| format!("{} lenses", stats.lenses.len()));
+    let mut lenses_card = stats_card(theme, "LENSES", lenses_note, lenses_body.into_any_element());
+    if stats.lenses.len() > 7 {
+        let expanded = app.library.stats_all_lenses;
+        lenses_card = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(lenses_card)
+            .child(more_button(theme, expanded, stats.lenses.len(), cx, |this| {
+                this.library.stats_all_lenses = !this.library.stats_all_lenses;
+            }))
+            .into_any_element();
+    }
+
+    // Culling: the keep rate, the flags, how much is analyzed, and the chips.
+    let mut culling_body = div()
+        .flex()
+        .flex_col()
+        .gap(px(7.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .font(title_font.clone())
+                        .text_size(px(26.0))
+                        .text_color(theme.accent)
+                        .child(stats.keep_rate().map(library_stats::percent).unwrap_or_else(|| "—".into())),
+                )
+                .child(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.dim).child("keep rate"))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(theme.dim)
+                        .child(format!("{} picks · {} rejects", stats.picks, stats.rejects)),
+                ),
+        );
+    let total = stats.total.max(1) as f32;
+    culling_body = culling_body.child(
+        div()
+            .h(px(6.0))
+            .w_full()
+            .rounded(px(3.0))
+            .overflow_hidden()
+            .flex()
+            .when(stats.picks > 0, |el| el.child(div().h_full().bg(theme.accent).w(relative(stats.picks as f32 / total))))
+            .when(stats.rejects > 0, |el| el.child(div().h_full().bg(theme.warn).w(relative(stats.rejects as f32 / total))))
+            .when(stats.unflagged > 0, |el| el.child(div().h_full().bg(theme.track.opacity(0.45)).w(relative(stats.unflagged as f32 / total)))),
+    );
+    culling_body = culling_body.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child("Analyzed"))
+                    .child(
+                        div()
+                            .font(note_font.clone())
+                            .text_size(px(9.0))
+                            .text_color(theme.label)
+                            .child(format!("{}/{}", stats.analyzed, stats.total)),
+                    ),
+            )
+            .child(stats_bar(theme, stats.analyzed as f64, stats.total.max(1) as f64, theme.accent.opacity(0.55))),
+    );
+    let metric = |title: &'static str, value: usize, warn: bool| -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .child(div().w(px(4.0)).h(px(4.0)).rounded(px(2.0)).bg(if warn && value > 0 { theme.warn } else { theme.track }))
+            .child(one_line(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(title)))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(9.0))
+                    .text_color(if warn && value > 0 { theme.warn } else { theme.label })
+                    .child(value.to_string()),
+            )
+            .into_any_element()
+    };
+    let metrics = [
+        ("Blurry", stats.blurry, true),
+        ("Exposure", stats.exposure_issues, true),
+        ("Back focus", stats.back_focus, true),
+        ("Closed eyes", stats.closed_eyes, true),
+        ("In duplicate groups", stats.duplicates, false),
+        ("Five stars", stats.five_star, false),
+    ];
+    for pair in metrics.chunks(2) {
+        let mut row = div().flex().gap(px(7.0));
+        for (title, value, warn) in pair {
+            row = row.child(div().flex_1().min_w(px(0.0)).child(metric(*title, *value, *warn)));
+        }
+        culling_body = culling_body.child(row);
+    }
+    if stats.analyzed == 0 {
+        culling_body = culling_body.child(empty_note(theme, "Analyze frames to fill culling progress."));
+    }
+    let culling_card = stats_card(theme, "CULLING", Some(format!("{} of {} analyzed", stats.analyzed, stats.total)), culling_body.into_any_element());
+
+    // The library's own facts.
+    let fact = |title: &'static str, value: String| -> AnyElement {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.0))
+            .child(div().w(px(88.0)).font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(title))
+            .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(value)))
+            .into_any_element()
+    };
+    let library_body = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(fact("Photographs", library_stats::count_text(stats.total)))
+        .child(fact("On disk", byte_count(stats.total_bytes)))
+        .child(fact("Missing", stats.missing.to_string()))
+        .child(fact("Capture span", stats.span.clone()))
+        .child(fact("Culling", if stats.analyzed == 0 { "Not analyzed".into() } else { format!("{} analyzed", stats.analyzed) }))
+        .child(empty_note(theme, "Disk size is the files’ current size."));
+    let library_card = stats_card(theme, "LIBRARY", Some(format!("{} folders", stats.folder_count)), library_body.into_any_element());
+
+    let focal_card = histogram_card(theme, "FOCAL LENGTH", Metric::Focal, &stats.focal_lengths, stats.analyzed);
+    let aperture_card = histogram_card(theme, "APERTURE", Metric::Aperture, &stats.apertures, stats.analyzed);
+    let shutter_card = histogram_card(theme, "SHUTTER", Metric::Shutter, &stats.shutters, stats.analyzed);
+    let iso_card = histogram_card(theme, "ISO", Metric::Iso, &stats.isos, stats.analyzed);
+
+    let mut folders_body = div().flex().flex_col().gap(px(4.0));
+    if stats.folders.is_empty() {
+        folders_body = folders_body.child(empty_note(theme, "No photographs in this range."));
+    } else {
+        let shown = if app.library.stats_all_folders { stats.folders.len() } else { stats.folders.len().min(8) };
+        for folder in &stats.folders[..shown] {
+            folders_body = folders_body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .py(px(2.0))
+                    .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(folder.name.clone())))
+                    .child(div().flex_1())
+                    .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(byte_count(folder.bytes)))
+                    .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.paper).child(folder.count.to_string())),
+            );
+        }
+    }
+    let mut folders_card = stats_card(theme, "FOLDERS", Some(format!("{} folders", stats.folder_count)), folders_body.into_any_element());
+    if stats.folders.len() > 8 {
+        let expanded = app.library.stats_all_folders;
+        folders_card = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(folders_card)
+            .child(more_button(theme, expanded, stats.folders.len(), cx, |this| {
+                this.library.stats_all_folders = !this.library.stats_all_folders;
+            }))
+            .into_any_element();
+    }
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .p(px(18.0))
+        .max_w(px(1180.0))
+        .child(header)
+        .child(kpis)
+        .child(calendar_card)
+        .child(div().flex().gap(px(12.0)).child(cameras_card).child(lenses_card))
+        .child(div().flex().gap(px(12.0)).child(culling_card).child(library_card))
+        .child(div().flex().gap(px(12.0)).child(focal_card).child(aperture_card))
+        .child(div().flex().gap(px(12.0)).child(shutter_card).child(iso_card))
+        .child(folders_card);
+
+    let page = div()
+        .id("library-statistics")
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(height))
+        .min_h_0()
+        .overflow_y_scroll()
+        .bg(theme.canvas)
+        .child(body);
+    let sidebar_el = sidebar(app, theme, cx);
+    div()
+        .flex_1()
+        .w_full()
+        .h(px(height))
+        .min_h_0()
+        .flex()
+        .flex_row()
+        .bg(theme.canvas)
+        .child(sidebar_el)
+        .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line))
+        .child(page)
+        .into_any_element()
+}
+
+/// One Statistics card: its title, an optional note, and its body.
+fn stats_card(theme: &GpuiTheme, title: &'static str, note: Option<String>, body: AnyElement) -> AnyElement {
+    let head_font = theme.ui_font(FontWeight::BOLD);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .p(px(14.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(theme.line)
+        .bg(theme.panel)
+        .flex()
+        .flex_col()
+        .gap(px(9.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(div().font(head_font).text_size(px(8.5)).text_color(theme.dim).child(title))
+                .child(one_line(div().font(note_font).text_size(px(8.5)).text_color(theme.dim).child(note.unwrap_or_default()))),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+/// A five-pixel bar: `value` of `max`, tinted.
+fn stats_bar(theme: &GpuiTheme, value: f64, max: f64, tint: Hsla) -> AnyElement {
+    let ratio = if max > 0.0 { (value / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    div()
+        .h(px(5.0))
+        .w_full()
+        .rounded(px(2.5))
+        .bg(theme.track.opacity(0.25))
+        .child(div().h_full().rounded(px(2.5)).bg(tint).w(relative(ratio)))
+        .into_any_element()
+}
+
+/// A camera or lens row: its name, count, keep rate and bar.
+fn gear_row(theme: &GpuiTheme, gear: &Gear, max: usize) -> AnyElement {
+    let name_font = theme.ui_font(FontWeight::MEDIUM);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(one_line(div().font(name_font).text_size(px(9.5)).text_color(theme.label).child(gear.name.clone())))
+                .child(div().flex_1())
+                .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.paper).child(gear.count.to_string()))
+                .when(gear.keep_rate().is_some(), |el| {
+                    el.child(
+                        div()
+                            .font(note_font.clone())
+                            .text_size(px(8.5))
+                            .text_color(theme.dim)
+                            .child(format!("{} keep", library_stats::percent(gear.keep_rate().unwrap_or(0.0)))),
+                    )
+                }),
+        )
+        .child(stats_bar(theme, gear.count as f64, max as f64, theme.accent))
+        .into_any_element()
+}
+
+/// One histogram: its bars, and how many frames were analyzed.
+fn histogram_card(theme: &GpuiTheme, title: &'static str, _metric: Metric, buckets: &[Bucket], analyzed: usize) -> AnyElement {
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let max = buckets.iter().map(|bucket| bucket.count).max().unwrap_or(0);
+    let mut body = div().flex().flex_col().gap(px(6.0));
+    if max == 0 {
+        body = body.child(empty_note(theme, "No metadata in this range."));
+    } else {
+        for bucket in buckets {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(one_line(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.label).child(bucket.label)))
+                            .child(div().flex_1())
+                            .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(bucket.count.to_string())),
+                    )
+                    .child(stats_bar(theme, bucket.count as f64, max as f64, theme.accent.opacity(0.8))),
+            );
+        }
+    }
+    stats_card(theme, title, Some(format!("{analyzed} analyzed frames")), body.into_any_element())
+}
+
+/// A card's quiet line: what to do, or what the numbers leave out.
+fn empty_note(theme: &GpuiTheme, text: &str) -> AnyElement {
+    div()
+        .font(theme.ui_font(FontWeight::NORMAL))
+        .text_size(px(9.5))
+        .text_color(theme.dim)
+        .child(text.to_string())
+        .into_any_element()
+}
+
+/// "Show all N" / "Show less", as the Mac's cards carry it.
+fn more_button(theme: &GpuiTheme, expanded: bool, total: usize, cx: &mut Context<NegsApp>, toggle: impl Fn(&mut NegsApp) + 'static) -> AnyElement {
+    let font = theme.ui_font(FontWeight::NORMAL);
+    div()
+        .id(SharedString::from(format!("stats-more-{total}-{expanded}")))
+        .cursor_pointer()
+        .font(font)
+        .text_size(px(9.0))
+        .text_color(theme.accent)
+        .child(if expanded { "Show less".to_string() } else { format!("Show all {total}") })
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            toggle(this);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
 fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let cards = cards(app);
     let note_font = theme.ui_font(FontWeight::NORMAL);
@@ -2819,6 +3467,16 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
                     return false;
                 }
                 app.request_library_delete(None, window, cx);
+                true
+            }
+            _ => false,
+        },
+        // Statistics reads only: Escape returns to the sheet.
+        Page::Statistics => match key {
+            "escape" => {
+                app.library.page = Page::Photos;
+                window.focus(&cx.focus_handle());
+                cx.notify();
                 true
             }
             _ => false,

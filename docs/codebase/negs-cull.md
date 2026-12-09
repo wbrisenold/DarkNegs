@@ -86,8 +86,15 @@ The shared GPUI app ports the same surface through `negs-library` and
 
 Linux deviations beyond the list below: no Vision, so no face landmarks,
 closed-eye count or saliency and the Closed Eyes and Back Focus chips stay
-empty; Cull Settings steps its four thresholds instead of sliding them; the
-statistics page and People clusters are not ported.
+empty; Cull Settings steps its four thresholds instead of sliding them;
+People clusters are not ported. The statistics page is ported
+(`crates/negs-app/src/library_stats.rs`, `app/src/library_shell.rs`), but its
+rows do not scope the sheet: the Linux Library has no camera, lens or date
+filter yet.
+
+FlashRaw has no reduced read, so a RAW frame here is the embedded preview at
+1024 px, never a half-size develop. A full develop then resize would cost
+more than the preview it replaces.
 
 ## Deliberate deviations
 
