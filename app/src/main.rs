@@ -1871,6 +1871,8 @@ fn bind_shortcuts(cx: &mut App) {
         // View › Edit Photograph's key on the Mac, plain as it is there.
         KeyBinding::new("e", ShowDevelop, non_text),
         KeyBinding::new("f6", ToggleFilmstrip, None),
+        // ⌥⌘F on the Mac hides the strip; F6 stays as the plain key.
+        KeyBinding::new(&format!("{modifier}-alt-f"), ToggleFilmstrip, None),
         KeyBinding::new("f7", ShowAdjustments, None),
         KeyBinding::new("f8", ShowPresets, None),
         KeyBinding::new(&format!("{modifier}-q"), QuitApp, None),

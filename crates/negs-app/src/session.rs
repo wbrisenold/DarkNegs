@@ -175,6 +175,12 @@ pub struct Preferences {
     pub inspector_tab_chosen: bool,
     /// What the adjustments column shows: "Adjustments" or "Presets".
     pub inspector_pane: String,
+    /// The inspector's tab order, comma-separated titles; empty is the
+    /// schema's own (`inspectorTabOrder` on the Mac).
+    pub inspector_tab_order: String,
+    /// Each tab's section order, `tab:title,title|…`; empty is the schema's
+    /// own (`inspectorBlockOrder`).
+    pub inspector_block_order: String,
     pub export_engine: String,
     pub output_format: String,
     pub export_edge: String,
@@ -353,6 +359,8 @@ impl Default for Preferences {
             inspector_tab: "Light".into(),
             inspector_tab_chosen: false,
             inspector_pane: "Adjustments".into(),
+            inspector_tab_order: String::new(),
+            inspector_block_order: String::new(),
             export_engine: "fast".into(),
             output_format: "png".into(),
             export_edge: "full".into(),

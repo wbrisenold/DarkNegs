@@ -16,6 +16,7 @@
 
 pub mod command;
 pub mod facts;
+pub mod order;
 pub mod output;
 pub mod schema;
 pub mod view;
@@ -30,6 +31,8 @@ mod tests;
 pub use command::{BorderChange, EditChoice, Effect, NegativeAction, RowAction, Track, dispatch, edit_list, edits_head, has_reset, resettable};
 #[allow(unused_imports)]
 pub use facts::{Brightness, ColorFilters, InspectorFacts, NegativeFacts, Params, Prefs};
+#[allow(unused_imports)]
+pub use order::{arrange, blocks, sections, storing, tabs as tab_order};
 #[allow(unused_imports)]
 pub use output::{BorderWidth, COLOR_SPACES, OutputFormat, PROPHOTO, PROPHOTO_FALLBACK, QUALITY_RANGE, percent};
 #[allow(unused_imports)]
