@@ -513,7 +513,10 @@ impl Kind {
         match *self {
             Kind::Choice(_, _, options) => options.iter().map(|o| state::option_title(o)).collect(),
             Kind::FilmFormat => state::FILM_FORMATS.iter().map(|(name, _)| name.to_string()).chain(["Custom…".to_string()]).collect(),
-            Kind::PreviewSpace => super::output::COLOR_SPACES.iter().map(|s| s.to_string()).collect(),
+            Kind::PreviewSpace => super::output::COLOR_SPACES[..super::output::DISPLAY_SPACES]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             Kind::SizeMode => SIZE_MODES.iter().map(|s| s.to_string()).collect(),
             Kind::FilterLink(_) => state::FilterLink::ALL.iter().map(|l| l.title().to_string()).collect(),
             Kind::HueFamily => state::HUE_FAMILIES.iter().map(|(_, name)| (*name).to_string()).collect(),

@@ -52,8 +52,20 @@ impl OutputFormat {
     }
 }
 
-/// The colour spaces a save offers, as colour names them.
-pub const COLOR_SPACES: [&str; 4] = ["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB"];
+/// The colour spaces a save offers, as colour names them. DaVinci Wide Gamut
+/// is the DaVinci Intermediate log handoff to Resolve, not a display space.
+pub const COLOR_SPACES: [&str; 5] = [
+    "sRGB",
+    "Display P3",
+    "Adobe RGB (1998)",
+    "ProPhoto RGB",
+    "DaVinci Wide Gamut",
+];
+/// How many of `COLOR_SPACES` are display spaces: the preview and its picker
+/// offer these only, so a log export never becomes the monitor's view.
+pub const DISPLAY_SPACES: usize = 4;
+/// Index of DaVinci Wide Gamut in `COLOR_SPACES`.
+pub const DAVINCI: usize = 4;
 /// ProPhoto RGB bands at 8 bits, so it needs 16; Adobe RGB stands in.
 pub const PROPHOTO: usize = 3;
 pub const PROPHOTO_FALLBACK: usize = 2;

@@ -30,7 +30,9 @@ use crate::tone_graph::{self, Controls, Curve, FilmHistogram};
 use spektrafilm_io::image_size::PHOTO_LONG_SIDE_RANGE;
 use crate::host;
 // The export's choices the inspector shows; pure, so they live with it.
-pub use crate::inspector_view::output::{BorderWidth, COLOR_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE, percent};
+pub use crate::inspector_view::output::{
+    BorderWidth, COLOR_SPACES, DAVINCI, DISPLAY_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE, percent,
+};
 #[cfg(test)]
 use crate::inspector_view::output::PROPHOTO_FALLBACK;
 
@@ -129,6 +131,10 @@ impl SaveSettings {
         let follows = if space == preview_space { String::new() } else { format!("; the preview then shows {space}") };
         if export {
             return (!self.is_srgb() || !follows.is_empty()).then(|| format!("Develops in {space} and embeds its profile{follows}"));
+        }
+        // A log space is not the preview's: it keeps the display space's view.
+        if space == COLOR_SPACES[DAVINCI] {
+            return Some("Renders the preview in DaVinci Wide Gamut, DaVinci Intermediate encoded".into());
         }
         if space == preview_space {
             return (!self.is_srgb()).then(|| format!("Keeps the preview's {space} colours and embeds its profile"));
@@ -3247,7 +3253,7 @@ impl Model {
     /// Develops the preview in `space` from now on, and remembers it for
     /// the next save.
     pub fn choose_preview_space(&mut self, space: &str) {
-        if space == self.preview_space() || !COLOR_SPACES.contains(&space) {
+        if space == self.preview_space() || !COLOR_SPACES[..DISPLAY_SPACES].contains(&space) {
             return;
         }
         self.prefs.color_space = space.into();
@@ -4723,6 +4729,26 @@ mod tests {
         assert_eq!(SaveSettings::effective_space(PROPHOTO, 8), PROPHOTO_FALLBACK);
         assert_eq!(SaveSettings::effective_space(1, 8), 1);
         assert_eq!(SaveSettings::effective_space(99, 16), PROPHOTO);
+    }
+
+    /// DaVinci Wide Gamut is the generated space with the DaVinci Intermediate
+    /// curve, a save space only: the preview keeps a display space.
+    #[test]
+    fn davinci_wide_gamut_saves_but_does_not_preview() {
+        let save = SaveSettings { bit_depth: 16, color_space: DAVINCI, jpeg_quality: 80 };
+        assert_eq!(save.space_name(), "DaVinci Wide Gamut");
+        assert_eq!(save.arguments()[4..], ["--color-space", "DaVinci Wide Gamut"]);
+        let space = spektrafilm_math::colorspace::RgbColourspace::find(save.space_name()).unwrap();
+        assert_eq!(space.cctf, spektrafilm_math::colorspace::Cctf::DaVinciIntermediate);
+        assert_eq!(inspector_view::facts::preview_space(save.space_name()), "sRGB");
+        assert_eq!(
+            save.summary(false, "sRGB").as_deref(),
+            Some("Renders the preview in DaVinci Wide Gamut, DaVinci Intermediate encoded")
+        );
+        assert_eq!(
+            save.summary(true, "sRGB").as_deref(),
+            Some("Develops in DaVinci Wide Gamut and embeds its profile; the preview then shows sRGB")
+        );
     }
 
     #[test]

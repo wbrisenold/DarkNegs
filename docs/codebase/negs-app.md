@@ -26,6 +26,16 @@ pure maths over day numbers. The histogram ladders and the civil-day helpers
 set of rules. A row hands `negs_library::browse::Scope` to the sheet; this
 crate computes nothing about which frames a scope shows.
 
+## Export colour spaces
+
+`inspector_view/output.rs` lists `COLOR_SPACES`: sRGB, Display P3, Adobe RGB
+(1998), ProPhoto RGB and DaVinci Wide Gamut. DaVinci Wide Gamut is the
+Resolve handoff: its matrices and the DaVinci Intermediate curve come from the
+generated `COLOURSPACES` table, never typed by hand. Its `DAVINCI` index is a
+save space only. `DISPLAY_SPACES` keeps it out of the preview picker, and
+`facts::preview_space` previews it as sRGB, because a log encode is not a
+display.
+
 ## Scopes and overlays
 
 `overlay.rs` paints the Develop panel's diagnostic overlays over the shown

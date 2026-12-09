@@ -54,6 +54,22 @@ A V2 file's own header states its contract:
 # Neutral tone response preserved; boundary colors use smooth display-volume reconstruction.
 ```
 
+## The DWG variant's input transfer
+
+`Referent_DWG_to_Rec709_v1.0.cube` (144³) is the pack's only DWG file; the 13
+camera files beside it are 33³ and named by camera log. It has no header
+comments, so the input was measured on its neutral axis. At code 0.336 the
+cube gives 0.3827, the display value the 33³ LogC3 cube gives at
+`logc3(0.18)` = 0.391, and 0.336 is the DaVinci Intermediate encoding of 0.18.
+The two cubes agree on neutral tone across 0.02–16 scene-linear, so the input
+is DaVinci Wide Gamut primaries with the DaVinci Intermediate transfer over
+[0, 1]; the output is Rec.709 / BT.1886, as the camera LUTs' output.
+
+That space is generated: `COLOURSPACES` carries "DaVinci Wide Gamut" with
+`Cctf::DaVinciIntermediate`, and the save dialog offers it as an export space,
+so a 16-bit TIFF exported in it is the file Resolve wants for this LUT.
+`referent.rs` still resolves only the LogC3 file.
+
 ## Which version to use
 
 The mode resolves **`Referent_LogC3_to_Rec709.cube`**: the original Referent
@@ -72,10 +88,10 @@ The comparison below is what led to this choice; it also records why the V2
    removed in `1ffc2fda` — so the number of new, untested transforms is zero.
 2. 65³ is 8× the samples of the 33³ camera LUTs, at 9.4 MB, and it is the
    newest (V2) neutral response.
-3. The DWG variant samples best (144³) but needs DaVinci Wide Gamut primaries
-   and the DaVinci Intermediate curve, neither of which exists in the codebase;
-   it is also 111 MB on disk / 36 MB as an f32 table, for a gain this pipeline
-   cannot use while the LUT is sampled once per pixel.
+3. The DWG variant samples best (144³) but is 111 MB on disk / 36 MB as an f32
+   table, for a gain this pipeline cannot use while the LUT is sampled once per
+   pixel. Its space now exists (generated `COLOURSPACES`, DaVinci Intermediate
+   curve), so only `referent.rs`'s variant table stands in the way.
 4. LogC4 is the newest ARRI encoding but ships only at 33³.
 
 DWG and LogC4 stay easy to add later: the mode needs one `encode` function and
