@@ -55,3 +55,8 @@ jobs:
         run: cargo check --manifest-path app/Cargo.toml --locked
       - name: Test the shared app headless
         run: xvfb-run -a cargo test --manifest-path app/Cargo.toml --locked
+      - name: Test the shared crates
+        run: |
+          cargo test --locked -p negs-library
+          cargo test --locked -p negs-cull
+          cargo test --manifest-path crates/negs-app/Cargo.toml --locked
