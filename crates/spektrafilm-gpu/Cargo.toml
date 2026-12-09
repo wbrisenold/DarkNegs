@@ -16,7 +16,7 @@ rayon.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 wgpu = { workspace = true, optional = true, features = ["wgsl", "metal"] }
-cudarc = { version = "0.19.7", optional = true, default-features = false, features = ["std", "driver", "nvrtc", "dynamic-loading", "cuda-12000"] }
+cudarc = { version = "0.19.10", optional = true, default-features = false, features = ["std", "driver", "nvrtc", "dynamic-loading", "cuda-12000"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "0.4"
 crc32fast = { version = "1", optional = true }
