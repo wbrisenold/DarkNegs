@@ -4575,6 +4575,10 @@ impl Model {
     /// meanwhile), the exporter runs. An export in another colour space than
     /// the preview's always develops again in it.
     pub fn export(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
+        // The card and status line count from the click, even while a
+        // brightness match delays the engine.
+        self.export_folder = destination.parent().map(Path::to_path_buf);
+        self.export_started = Instant::now();
         self.after_brightness(Output::Export, move |model| {
             model.export_now(destination, engine_choice, size, save);
             model.follow_preview_space();
@@ -4687,9 +4691,24 @@ impl Model {
         });
     }
 
+    /// An Export waits for a pending brightness match or preview.
+    pub fn export_pending(&self) -> bool {
+        self.waiting_output.as_ref().is_some_and(|(_, output, _)| *output == Output::Export)
+    }
+
+    /// An export runs, saves its retained frame, or waits for the preview.
+    pub fn export_busy(&self) -> bool {
+        self.exporting || self.saving || self.export_pending()
+    }
+
     pub fn cancel_export(&mut self) {
         if let Some(handle) = &self.export {
             handle.cancel();
+        }
+        if self.export_pending() {
+            self.waiting_output = None;
+            self.status = "Export cancelled".into();
+            self.mark(dirty::STATUS | dirty::CHROME);
         }
     }
 

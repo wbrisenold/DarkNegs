@@ -430,7 +430,7 @@ fn running_card(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Co
     let (italic_font, italic_size) = theme.serif_spec(13.5, 400.0, true);
     // No true fraction: a segment cycles so the card visibly moves.
     let start = (elapsed % 4) as f32 / 4.0 * 0.7;
-    let cancel = app.model.exporting.then(|| {
+    let cancel = (app.model.exporting || app.model.export_pending()).then(|| {
         render_outlined_button("export-cancel-running", "Cancel Export", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
             this.model.cancel_export();
             this.after_model_update(cx);
@@ -503,7 +503,7 @@ fn running_card(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Co
 /// The card over a dimmed window.
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     let running = app.export_card.as_ref().is_some_and(|card| card.phase == Phase::Running);
-    if running && !app.model.exporting && !app.model.saving {
+    if running && !app.model.export_busy() {
         app.export_card = None;
         return None;
     }

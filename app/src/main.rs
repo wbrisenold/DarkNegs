@@ -882,7 +882,7 @@ impl NegsApp {
     /// (`applicationShouldTerminate`); a Save Preview being written holds
     /// the quit until it's done.
     pub fn quit_needs_asking(&self) -> bool {
-        self.model.exporting || self.model.batch_running() || self.model.saving
+        self.model.export_busy() || self.model.batch_running()
     }
 
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

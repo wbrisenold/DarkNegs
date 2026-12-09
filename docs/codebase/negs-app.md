@@ -60,9 +60,10 @@ driver reset can leave the exporter waiting forever. The status line names
 the folder the export writes to ("Exporting 0K8A8866.CR3 to 4T · 12 s"). A
 destination folder that is gone or not writable when the export starts (an
 unmounted or read-only external drive) is reported before the child runs,
-with a small write probe. The export card stays open while the export runs:
-the destination file, a moving bar, the elapsed seconds and Cancel; it closes
-when the export finishes, fails or is cancelled.
+with a small write probe. The export card stays open while the export runs,
+including while it waits for a pending brightness match: the destination
+file, a moving bar, the elapsed seconds and Cancel; it closes when the export
+finishes, fails or is cancelled.
 
 ## Scopes and overlays
 
