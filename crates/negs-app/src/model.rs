@@ -1197,8 +1197,9 @@ impl Model {
         self.library_sync();
         self.stocks = catalog["profiles"].as_array().map(|a| a.iter().map(Stock::new).collect()).unwrap_or_default();
         self.color_filters = catalog["color_filters"].as_array().map(|a| a.iter().map(state::ColorFilter::new).collect()).unwrap_or_default();
+        // The engine's own defaults: Reset Adjustments returns to these, never
+        // to Settings › Defaults.
         self.defaults = catalog["defaults"].clone();
-        self.apply_new_photo_defaults();
         // The engine leaves lens corrections off for params from before them,
         // so their crops keep their place; the app corrects every new edit.
         json::set(&mut self.defaults, state::LENS_CORRECTION, Value::Bool(true));
@@ -1659,7 +1660,6 @@ impl Model {
         }
         self.prefs.new_photo_film_format = mm;
         self.prefs.save();
-        self.apply_new_photo_defaults();
         self.mark(dirty::INSPECTOR);
     }
 
@@ -1671,17 +1671,17 @@ impl Model {
         }
         self.prefs.new_photo_spectral = method.to_string();
         self.prefs.save();
-        self.apply_new_photo_defaults();
         self.mark(dirty::INSPECTOR);
     }
 
-    /// Settings › Defaults: the film format and spectral upsampling a
-    /// photograph without edits starts with. The catalog supplies the rest.
-    fn apply_new_photo_defaults(&mut self) {
-        let mm = self.prefs.new_photo_film_format;
-        let method = self.prefs.new_photo_spectral.clone();
-        json::set(&mut self.defaults, "camera.film_format_mm", json::num(mm));
-        json::set(&mut self.defaults, "settings.rgb_to_raw_method", Value::String(method));
+    /// The parameters a photograph without saved edits opens with: the
+    /// engine's defaults, plus Settings › Defaults' film format and spectral
+    /// upsampling. Reset Adjustments never reads this.
+    fn new_photo_params(&self) -> Value {
+        let mut params = self.defaults.clone();
+        json::set(&mut params, "camera.film_format_mm", json::num(self.prefs.new_photo_film_format));
+        json::set(&mut params, "settings.rgb_to_raw_method", Value::String(self.prefs.new_photo_spectral.clone()));
+        params
     }
 
     /// Settings › Preview quality: the editor's RAW frame at `fraction` of
@@ -2731,7 +2731,7 @@ impl Model {
                     .into_iter()
                     .map(|path| (path, self.state.value(path).clone()))
                     .collect();
-                self.state.params = self.defaults.clone();
+                self.state.params = self.new_photo_params();
                 for (path, value) in retained {
                     if !value.is_null() {
                         json::set(&mut self.state.params, path, value);
