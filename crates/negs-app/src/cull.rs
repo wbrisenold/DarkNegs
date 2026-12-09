@@ -21,9 +21,22 @@ use crate::thumbnail;
 /// The size every frame is measured at, as upstream detects at.
 pub const ANALYSIS_PIXEL_SIZE: u32 = 1024;
 
+/// A buffer a worker keeps between photographs: the frame compacted from
+/// RGBA to RGB. It stays allocated, so a run over a folder decodes each frame
+/// but allocates no second one.
+#[derive(Default)]
+pub struct Scratch {
+    rgb: Vec<u8>,
+}
+
 /// Decodes and measures one photograph. Off the UI thread: a RAW preview and
 /// a 1024 px Laplacian are tens of milliseconds.
 pub fn analyze_frame(path: &Path) -> Result<Analysis, String> {
+    analyze_frame_with(path, &mut Scratch::default())
+}
+
+/// [`analyze_frame`] with a worker's buffers kept across calls.
+pub fn analyze_frame_with(path: &Path, scratch: &mut Scratch) -> Result<Analysis, String> {
     let decoded = if is_raw(path) {
         thumbnail::raw_preview(path, ANALYSIS_PIXEL_SIZE)
     } else {
@@ -33,12 +46,15 @@ pub fn analyze_frame(path: &Path) -> Result<Analysis, String> {
     if decoded.width == 0 || decoded.height == 0 {
         return Err(format!("{}: empty frame", path.display()));
     }
-    let mut rgb = Vec::with_capacity(decoded.rgba.len() / 4 * 3);
-    for pixel in decoded.rgba.chunks_exact(4) {
-        rgb.extend_from_slice(&pixel[..3]);
+    let thumbnail::Decoded { mut rgba, width, height, .. } = decoded;
+    if compact_rgb(&mut rgba, width, height).is_none() {
+        return Err(format!("{}: frame size", path.display()));
     }
-    let frame = image::RgbImage::from_raw(decoded.width, decoded.height, rgb).ok_or_else(|| format!("{}: frame size", path.display()))?;
+    scratch.rgb = rgba;
+    let frame = image::RgbImage::from_raw(width, height, std::mem::take(&mut scratch.rgb)).ok_or_else(|| format!("{}: frame size", path.display()))?;
     let dynamic = image::DynamicImage::ImageRgb8(frame);
+    // `to_luma8` runs image's color-space transform and cannot write into a
+    // buffer we own, so the grey frame is still one byte per pixel a frame.
     let gray = dynamic.to_luma8();
     let facts = Facts::read(path);
 
@@ -50,6 +66,8 @@ pub fn analyze_frame(path: &Path) -> Result<Analysis, String> {
     let measured_blur = blur::compute_blur(&gray, Some(&intent));
     let measured_exposure = exposure::compute_exposure(&gray);
     let phash = hash::to_hex(&hash::dhash(&dynamic));
+    // Give the buffer back to the worker for the next frame.
+    scratch.rgb = dynamic.into_rgb8().into_raw();
 
     Ok(Analysis {
         blur: Some(Blur {
@@ -70,8 +88,8 @@ pub fn analyze_frame(path: &Path) -> Result<Analysis, String> {
             verdict: measured_exposure.verdict,
         }),
         phash: Some(phash),
-        pixel_width: Some(decoded.width),
-        pixel_height: Some(decoded.height),
+        pixel_width: Some(width),
+        pixel_height: Some(height),
         capture_timestamp: facts.timestamp,
         capture_day: facts.capture_day,
         camera: facts.camera,
@@ -82,6 +100,24 @@ pub fn analyze_frame(path: &Path) -> Result<Analysis, String> {
         focal_length_mm: facts.focal_length_mm,
         ..Default::default()
     })
+}
+
+/// RGBA to RGB in place: the write index always trails the read index, so a
+/// frame is compacted without a second buffer. `None` when the buffer is not
+/// `width * height` whole RGBA pixels.
+fn compact_rgb(rgba: &mut Vec<u8>, width: u32, height: u32) -> Option<usize> {
+    let pixels = rgba.len() / 4;
+    if !rgba.len().is_multiple_of(4) || pixels != width as usize * height as usize {
+        return None;
+    }
+    for index in 0..pixels {
+        let (read, write) = (index * 4, index * 3);
+        rgba[write] = rgba[read];
+        rgba[write + 1] = rgba[read + 1];
+        rgba[write + 2] = rgba[read + 2];
+    }
+    rgba.truncate(pixels * 3);
+    Some(pixels)
 }
 
 /// Duplicate and scene labels from the stored timestamp and dHash alone, so
@@ -203,6 +239,43 @@ mod tests {
         assert!(cull::is_blurry(&analysis, &cull::Settings::default()));
         assert_eq!(cull::blur_intent(&analysis), cull::BlurIntent::OutOfFocus);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_frame_compacts_to_rgb_in_place() {
+        let (width, height) = (16u32, 16u32);
+        let mut rgba: Vec<u8> = (0..width * height * 4).map(|index| (index % 251) as u8).collect();
+        let mut expected = Vec::new();
+        for pixel in rgba.chunks_exact(4) {
+            expected.extend_from_slice(&pixel[..3]);
+        }
+        assert_eq!(compact_rgb(&mut rgba, width, height), Some((width * height) as usize));
+        assert_eq!(rgba, expected);
+        // A buffer that is not the frame's whole pixels is refused, not read past.
+        let mut short = vec![0u8; 12];
+        assert_eq!(compact_rgb(&mut short, width, height), None);
+    }
+
+    #[test]
+    fn a_worker_gives_the_same_measurements_back_to_back() {
+        let sharp = write_photo("reuse-sharp", 640, 480);
+        let flat = std::env::temp_dir().join(format!("negs-cull-reuse-flat-{}.jpg", std::process::id()));
+        image::RgbImage::from_pixel(320, 240, image::Rgb([120, 120, 120])).save(&flat).unwrap();
+        let mut scratch = Scratch::default();
+        let first = analyze_frame_with(&sharp, &mut scratch).expect("frame");
+        let _other = analyze_frame_with(&flat, &mut scratch).expect("frame");
+        let again = analyze_frame_with(&sharp, &mut scratch).expect("frame");
+        assert_eq!(first.phash, again.phash);
+        assert_eq!(first.pixel_width, again.pixel_width);
+        assert_eq!(first.pixel_height, again.pixel_height);
+        let (one, two) = (first.blur.as_ref().unwrap(), again.blur.as_ref().unwrap());
+        assert_eq!(one.laplacian_variance, two.laplacian_variance);
+        assert_eq!(one.p95_tile_variance, two.p95_tile_variance);
+        let (one, two) = (first.exposure.as_ref().unwrap(), again.exposure.as_ref().unwrap());
+        assert_eq!(one.mean_luminance, two.mean_luminance);
+        assert_eq!(one.pct_overexposed, two.pct_overexposed);
+        std::fs::remove_file(&sharp).unwrap();
+        std::fs::remove_file(&flat).unwrap();
     }
 
     #[test]

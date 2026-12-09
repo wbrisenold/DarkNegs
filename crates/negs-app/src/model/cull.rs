@@ -161,13 +161,16 @@ impl Model {
             let spawned = std::thread::Builder::new().name(format!("cull-{worker}")).spawn(move || {
                 // WIC on Windows, nothing elsewhere.
                 crate::thumbnail::com_thread();
+                // The worker's two frame buffers, kept for every photograph
+                // it measures.
+                let mut scratch = analyzer::Scratch::default();
                 loop {
                     if cancel.load(Ordering::Relaxed) {
                         break;
                     }
                     let index = cursor.fetch_add(1, Ordering::SeqCst);
                     let Some((path, key)) = jobs.get(index).cloned() else { break };
-                    let result = analyzer::analyze_frame(&path);
+                    let result = analyzer::analyze_frame_with(&path, &mut scratch);
                     // Wake the UI thread only when the first frame lands: one
                     // post applies the whole batch and syncs the sheet once.
                     let mut waiting = inbox.lock().unwrap_or_else(|e| e.into_inner());
