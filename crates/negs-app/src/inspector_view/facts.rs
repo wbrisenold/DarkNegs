@@ -15,7 +15,7 @@ use crate::json;
 use crate::negative::{self as neg, BaseStatus, FlatField};
 use crate::state::{self, ColorFilter, EditState, FilterLink, SizeMode, Stock};
 
-use super::output::{COLOR_SPACES, DISPLAY_SPACES};
+use super::output::{COLOR_SPACES, PREVIEW_SPACES};
 
 /// The edit and the catalog it's read against: values and their defaults.
 #[derive(Clone, Copy)]
@@ -216,9 +216,10 @@ impl Brightness<'_> {
 
 /// The colour space the preview develops in: the one Save and Export last
 /// used (`Preferences::color_space`), so editing shows the export's gamut.
-/// A log space is not a display: DaVinci Wide Gamut previews as sRGB.
+/// DaVinci Wide Gamut develops in its log encoding, which the display proxy
+/// converts, so the screen still shows a normal image.
 pub fn preview_space(chosen: &str) -> &'static str {
-    COLOR_SPACES[..DISPLAY_SPACES]
+    COLOR_SPACES[..PREVIEW_SPACES]
         .iter()
         .find(|s| **s == chosen)
         .copied()

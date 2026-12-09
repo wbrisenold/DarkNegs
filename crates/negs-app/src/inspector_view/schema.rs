@@ -513,7 +513,7 @@ impl Kind {
         match *self {
             Kind::Choice(_, _, options) => options.iter().map(|o| state::option_title(o)).collect(),
             Kind::FilmFormat => state::FILM_FORMATS.iter().map(|(name, _)| name.to_string()).chain(["Custom…".to_string()]).collect(),
-            Kind::PreviewSpace => super::output::COLOR_SPACES[..super::output::DISPLAY_SPACES]
+            Kind::PreviewSpace => super::output::COLOR_SPACES[..super::output::PREVIEW_SPACES]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -544,7 +544,7 @@ impl Kind {
             Kind::FilmFormat => Some(crate::help::text(state::FILM_FORMAT.path()).unwrap_or_default()),
             Kind::FlatField => Some(crate::negative::FlatField::HELP),
             Kind::BalancePrint(_, help) | Kind::FilterLink(help) => Some(help),
-            Kind::PreviewSpace => Some("The preview develops in this colour space, so it shows the colours an export in it can hold. Save and Export use it next, and switch it when you pick another."),
+            Kind::PreviewSpace => Some("The preview develops in this colour space, so it shows the colours an export in it can hold. Save and Export use it next, and switch it when you pick another. DaVinci Wide Gamut develops the film in its log encoding, and the screen shows it through Rec. 2020."),
             Kind::HueFamily => Some("The hue anchor being shaped. Sliders below shape this family without touching its neighbours."),
             Kind::SizeMode => Some("Original develops the photograph’s own pixels. Longest side enlarges or reduces it first, so the cropped photograph has that many pixels on its longest side."),
             Kind::LongestSide => Some("The cropped photograph’s longest side, before any border. Press Enter to apply. Exports can still be reduced in the save dialog."),

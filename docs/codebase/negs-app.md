@@ -41,10 +41,11 @@ its folder as an album called "Library". The known-marks table has one key,
 `inspector_view/output.rs` lists `COLOR_SPACES`: sRGB, Display P3, Adobe RGB
 (1998), ProPhoto RGB and DaVinci Wide Gamut. DaVinci Wide Gamut is the
 Resolve handoff: its matrices and the DaVinci Intermediate curve come from the
-generated `COLOURSPACES` table, never typed by hand. Its `DAVINCI` index is a
-save space only. `DISPLAY_SPACES` keeps it out of the preview picker, and
-`facts::preview_space` previews it as sRGB, because a log encode is not a
-display.
+generated `COLOURSPACES` table, never typed by hand. `PREVIEW_SPACES` offers
+all five in the preview picker: `facts::preview_space` lets DaVinci Wide Gamut
+develop the preview in its DaVinci Intermediate encoding, and the helper's
+display proxy (`DisplaySpace::Rec2020SrgbTransfer`) converts it for the screen
+so the photograph still looks normal. `SaveSettings::summary` says so.
 
 ## Scopes and overlays
 

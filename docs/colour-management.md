@@ -147,6 +147,12 @@ sRGB) are converted to the output space. sRGB keeps its exact arithmetic.
   choice; Linux: the same preference), selectable in Scan & Color → Output.
   The preview therefore shows the export's gamut and its gamut compression,
   not an sRGB stand-in. After a save in another space the preview follows it.
+- **DaVinci Wide Gamut develops the preview too.** It is the widest working
+  space the engine offers, DaVinci Intermediate encoded; its output gamut
+  compression barely acts, so the film scan keeps the chroma it made. The
+  screen still shows a normal image: the display proxy decodes the log curve,
+  converts its primaries to BT.2020 and dithers, as it does for any other
+  render space.
 - **Export** develops the full image in the chosen space (CLI/f64 or GPU).
   **Fast** export reuses the preview's float render when it is at export size
   *and in the same space* (previously sRGB only); otherwise it develops again.
@@ -166,7 +172,7 @@ names its space in the render response (`display_color_space`):
 | Render space | Proxy | Bytes |
 |---|---|---|
 | sRGB | sRGB | Unchanged from 0.8. |
-| any other | `Rec. 2020 (sRGB transfer)` | Clipped in the render space (as the export is), converted to BT.2020 primaries, sRGB curve, deterministic triangular dither (±1 code, hash of x, y, channel; black and white stay exact). |
+| any other, DaVinci Wide Gamut included | `Rec. 2020 (sRGB transfer)` | Clipped in the render space (as the export is), decoded with its curve, converted to BT.2020 primaries, sRGB curve, deterministic triangular dither (±1 code, hash of x, y, channel; black and white stay exact). |
 
 BT.2020 holds Display P3, Adobe RGB and DCI-P3 whole; ProPhoto colours beyond
 it are clipped, as no display shows them. The dither is there because 8-bit

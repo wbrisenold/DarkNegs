@@ -31,7 +31,7 @@ use spektrafilm_io::image_size::PHOTO_LONG_SIDE_RANGE;
 use crate::host;
 // The export's choices the inspector shows; pure, so they live with it.
 pub use crate::inspector_view::output::{
-    BorderWidth, COLOR_SPACES, DAVINCI, DISPLAY_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE, percent,
+    BorderWidth, COLOR_SPACES, DAVINCI, OutputFormat, PREVIEW_SPACES, PROPHOTO, QUALITY_RANGE, percent,
 };
 #[cfg(test)]
 use crate::inspector_view::output::PROPHOTO_FALLBACK;
@@ -128,16 +128,21 @@ impl SaveSettings {
     /// preview develops in `preview_space`; afterwards it follows this save.
     pub fn summary(self, export: bool, preview_space: &str) -> Option<String> {
         let space = self.space_name();
-        // A log space is not a display: the preview keeps its display view.
-        let log_space = space == COLOR_SPACES[DAVINCI];
-        let follows = if space == preview_space || log_space { String::new() } else { format!("; the preview then shows {space}") };
+        let shown = space == preview_space;
+        let follows = if shown { String::new() } else { format!("; the preview then shows {space}") };
         if export {
             return (!self.is_srgb() || !follows.is_empty()).then(|| format!("Develops in {space} and embeds its profile{follows}"));
         }
-        if log_space {
-            return Some("Renders the preview in DaVinci Wide Gamut, DaVinci Intermediate encoded".into());
+        // A log working space is not a view: the display proxy converts it, so
+        // the preview still looks like a photograph.
+        if space == COLOR_SPACES[DAVINCI] {
+            return Some(if shown {
+                "Develops in DaVinci Wide Gamut, DaVinci Intermediate encoded, shown through Rec. 2020".into()
+            } else {
+                "Develops in DaVinci Wide Gamut, DaVinci Intermediate encoded; the preview then develops in it, shown through Rec. 2020".into()
+            });
         }
-        if space == preview_space {
+        if shown {
             return (!self.is_srgb()).then(|| format!("Keeps the preview's {space} colours and embeds its profile"));
         }
         Some(format!("Converts the {preview_space} preview to {space}, clipping colours outside the smaller space{follows}"))
@@ -3257,7 +3262,7 @@ impl Model {
     /// Develops the preview in `space` from now on, and remembers it for
     /// the next save.
     pub fn choose_preview_space(&mut self, space: &str) {
-        if space == self.preview_space() || !COLOR_SPACES[..DISPLAY_SPACES].contains(&space) {
+        if space == self.preview_space() || !COLOR_SPACES[..PREVIEW_SPACES].contains(&space) {
             return;
         }
         self.prefs.color_space = space.into();
@@ -4735,23 +4740,27 @@ mod tests {
         assert_eq!(SaveSettings::effective_space(99, 16), PROPHOTO);
     }
 
-    /// DaVinci Wide Gamut is the generated space with the DaVinci Intermediate
-    /// curve, a save space only: the preview keeps a display space.
+    /// DaVinci Wide Gamut develops the preview in its log encoding, and the
+    /// display proxy shows it through Rec. 2020.
     #[test]
-    fn davinci_wide_gamut_saves_but_does_not_preview() {
+    fn davinci_wide_gamut_previews_and_saves_in_its_log_encoding() {
         let save = SaveSettings { bit_depth: 16, color_space: DAVINCI, jpeg_quality: 80 };
         assert_eq!(save.space_name(), "DaVinci Wide Gamut");
         assert_eq!(save.arguments()[4..], ["--color-space", "DaVinci Wide Gamut"]);
         let space = spektrafilm_math::colorspace::RgbColourspace::find(save.space_name()).unwrap();
         assert_eq!(space.cctf, spektrafilm_math::colorspace::Cctf::DaVinciIntermediate);
-        assert_eq!(inspector_view::facts::preview_space(save.space_name()), "sRGB");
+        assert_eq!(inspector_view::facts::preview_space(save.space_name()), "DaVinci Wide Gamut");
         assert_eq!(
-            save.summary(false, "sRGB").as_deref(),
-            Some("Renders the preview in DaVinci Wide Gamut, DaVinci Intermediate encoded")
+            save.summary(false, "DaVinci Wide Gamut").as_deref(),
+            Some("Develops in DaVinci Wide Gamut, DaVinci Intermediate encoded, shown through Rec. 2020")
         );
         assert_eq!(
-            save.summary(true, "sRGB").as_deref(),
+            save.summary(true, "DaVinci Wide Gamut").as_deref(),
             Some("Develops in DaVinci Wide Gamut and embeds its profile")
+        );
+        assert_eq!(
+            save.summary(false, "sRGB").as_deref(),
+            Some("Develops in DaVinci Wide Gamut, DaVinci Intermediate encoded; the preview then develops in it, shown through Rec. 2020")
         );
     }
 

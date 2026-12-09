@@ -61,9 +61,10 @@ pub const COLOR_SPACES: [&str; 5] = [
     "ProPhoto RGB",
     "DaVinci Wide Gamut",
 ];
-/// How many of `COLOR_SPACES` are display spaces: the preview and its picker
-/// offer these only, so a log export never becomes the monitor's view.
-pub const DISPLAY_SPACES: usize = 4;
+/// How many of `COLOR_SPACES` the preview and its picker offer: all of them.
+/// DaVinci Wide Gamut is a log working space, not a display space: the preview
+/// develops in it and the display proxy shows it through Rec. 2020.
+pub const PREVIEW_SPACES: usize = COLOR_SPACES.len();
 /// Index of DaVinci Wide Gamut in `COLOR_SPACES`.
 pub const DAVINCI: usize = 4;
 /// ProPhoto RGB bands at 8 bits, so it needs 16; Adobe RGB stands in.

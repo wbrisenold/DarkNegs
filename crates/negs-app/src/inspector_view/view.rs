@@ -11,7 +11,7 @@ use crate::json;
 use crate::state::{self, ADJUSTMENT_GROUPS, Adjustment, Section};
 
 use super::facts::InspectorFacts;
-use super::output::{COLOR_SPACES, DISPLAY_SPACES, OutputFormat, QUALITY_RANGE, effective_space, percent};
+use super::output::{COLOR_SPACES, PREVIEW_SPACES, OutputFormat, QUALITY_RANGE, effective_space, percent};
 use super::schema::{Kind, More, NEGATIVE_SKIPS, Note, Row, RowId, When, rows, tone_channel};
 
 /// Which module headers are open.
@@ -532,7 +532,7 @@ fn row_view(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, row: &Row, open
             v.enabled = on && facts.can_balance_print;
         }
         Kind::PreviewSpace => {
-            let selected = COLOR_SPACES[..DISPLAY_SPACES].iter().position(|s| *s == facts.preview_space()).unwrap_or(0);
+            let selected = COLOR_SPACES[..PREVIEW_SPACES].iter().position(|s| *s == facts.preview_space()).unwrap_or(0);
             v.changed = selected != 0;
             v.selected = Some(selected);
             v.enabled = catalog;
