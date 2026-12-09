@@ -39,7 +39,8 @@ shows it, on a bounded grid. `Model::update_histogram` reads it once for the
 `negs-scopes` rasters (`Model::scopes`, five 256×256 planes) and the overlay
 (`Model::overlay`), beside the existing histogram and waveform. The overlay
 mode is `Preferences::overlay_mode`, keyed by `Overlay::key` and defaulting to
-`off`.
+`off`. `Model::refresh_scopes` counts again for the shown frame; a scope mode
+change calls it, so the new mode's raster is never an older one.
 
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.

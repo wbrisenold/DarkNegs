@@ -1216,6 +1216,13 @@ pub fn render_canvas(
                     None
                 };
 
+                // The overlay raster covers the whole shown crop; it fits only
+                // when the whole photograph is on screen, even when the preview
+                // is small enough to draw as a full-frame tile.
+                let whole_photo = visible_region
+                    .as_ref()
+                    .is_none_or(|r| r.x == 0 && r.y == 0 && r.width >= oriented_w && r.height >= oriented_h);
+
                 let (prepared_primary, prepared_original) = entity.update(cx, |this, _cx| {
                     this.canvas.zoom = effective_zoom;
                     this.canvas.zoomed = zoomed;
@@ -1405,7 +1412,7 @@ pub fn render_canvas(
                         // only while the whole photograph is on screen.
                         if !hide_photo
                             && !scene.upside_down
-                            && prim.region.is_none()
+                            && whole_photo
                             && let Some(overlay) = &scene.overlay
                         {
                             let _ = window.paint_image(

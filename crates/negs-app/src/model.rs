@@ -3761,6 +3761,12 @@ impl Model {
         });
     }
 
+    /// Counts again for the shown frame, so a scope or overlay change reads
+    /// the picture on screen, not an older one.
+    pub fn refresh_scopes(&mut self) {
+        self.update_histogram();
+    }
+
     /// Turns a diagnostic overlay on, or another one, or off.
     pub fn set_overlay(&mut self, mode: Overlay) {
         if self.prefs.overlay_mode != mode.key() {

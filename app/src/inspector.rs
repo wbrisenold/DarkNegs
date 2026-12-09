@@ -1952,6 +1952,9 @@ pub fn render_inspector_column(
                 if this.model.prefs.scope_mode != pref {
                     this.model.prefs.scope_mode = pref.into();
                     this.model.prefs.save();
+                    // Counts again, so the new mode's raster exists even when
+                    // an older frame's planes were dropped.
+                    this.model.refresh_scopes();
                     this.model.dirty |= dirty::HISTOGRAM | dirty::INSPECTOR;
                     cx.notify();
                 }
