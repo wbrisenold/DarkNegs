@@ -99,6 +99,25 @@ impl Model {
         library.shown(if self.shelf.in_grid { self.shelf.selection.current() } else { library.open_item() })
     }
 
+    /// The open photograph is in the catalog: the Library's albums own it.
+    pub fn catalog_shows_source(&self) -> bool {
+        self.source.as_ref().is_some_and(|source| self.browse.photos().iter().any(|photo| &photo.file.path == source))
+    }
+
+    /// The strip's photographs: the catalog's when the open one is in it, else
+    /// the folder library's.
+    pub fn develop_items(&self) -> Vec<Item> {
+        if self.catalog_shows_source() {
+            return self.browse.shown().iter().map(|photo| photo.item()).collect();
+        }
+        self.shown_items()
+    }
+
+    /// The catalog folder that holds the open photograph, as "Album/Folder".
+    pub fn library_scope_of_source(&self) -> Option<String> {
+        self.source.as_deref().and_then(|source| self.library_scope_of(source))
+    }
+
     pub fn library_filter(&self) -> Filter {
         self.shelf.library.as_ref().map(|l| l.filter().clone()).unwrap_or_else(|| self.prefs.library.filter())
     }

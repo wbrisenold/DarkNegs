@@ -2675,6 +2675,8 @@ impl Model {
             self.mark(dirty::ERROR | dirty::CHROME);
             return;
         }
+        // Its folder joins catalog; Library shows it from then on.
+        self.library_ensure(path);
         // Its thumbnail is filed from the develop on screen, which is kept
         // for it too.
         let thumbnail = self.open_thumbnail();

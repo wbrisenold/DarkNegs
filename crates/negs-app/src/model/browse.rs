@@ -82,24 +82,56 @@ impl Model {
         Ok(made)
     }
 
-    /// A photograph opened before any album existed becomes a folder of its
-    /// own, in an album called "Library": the files stay where they are.
+    /// A photograph's folder joins the catalog: the album the rail shows, else
+    /// the first, else a new "Library" album. Files stay put.
     pub fn library_adopt_folder(&mut self, folder: &Path) -> Result<usize, String> {
         let name = folder
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Library".into());
-        if self.browse.catalog().album("Library").is_none() {
-            self.browse.new_album("Library")?;
+        let album = self
+            .browse
+            .folder_filter()
+            .and_then(|scope| scope.split('/').next())
+            .map(str::to_string)
+            .or_else(|| self.browse.catalog().albums.first().map(|album| album.name.clone()))
+            .unwrap_or_else(|| "Library".into());
+        if self.browse.catalog().album(&album).is_none() {
+            self.browse.new_album(&album)?;
         }
-        let scope = match self.browse.catalog().album("Library").and_then(|album| album.folders.iter().find(|f| f.name == name)) {
-            Some(_) => format!("Library/{name}"),
-            None => self.browse.new_folder("Library", &name)?,
+        let scope = match self.browse.catalog().album(&album).and_then(|album| album.folders.iter().find(|f| f.name == name)) {
+            Some(_) => format!("{album}/{name}"),
+            None => self.browse.new_folder(&album, &name)?,
         };
         self.browse.import(&scope, &[folder.to_path_buf()]);
         self.library_save_catalog();
-        self.library_read()
+        let read = self.library_read();
+        self.library_folder(Some(scope));
+        read
+    }
+
+    /// The catalog folder that holds `path`, as "Album/Folder".
+    pub fn library_scope_of(&self, path: &Path) -> Option<String> {
+        self.browse
+            .photos()
+            .iter()
+            .find(|photo| photo.file.path.as_path() == path)
+            .map(|photo| photo.folder.clone())
+    }
+
+    /// Puts an opened photograph in the catalog, in its folder, and selects
+    /// it; a new folder joins the current album first.
+    pub fn library_ensure(&mut self, path: &Path) {
+        let Some(folder) = path.parent().map(Path::to_path_buf) else { return };
+        if self.library_scope_of(path).is_none() {
+            let _ = self.library_adopt_folder(&folder);
+        }
+        if let Some(scope) = self.library_scope_of(path) {
+            self.browse.set_folder(Some(scope));
+            self.browse.selection_mut().select(&Item::photo(path));
+            self.mark(dirty::CHROME | dirty::STRIP);
+        }
     }
 
     /// Reads the catalog again, as Rescan does: what is on disk now, with the
@@ -123,11 +155,15 @@ impl Model {
     }
 
     /// The photograph opens in Develop, saving the one before: double click,
-    /// Return or Develop in the Library.
+    /// Return or Develop in the Library. Its folder goes with it.
     pub fn library_open(&mut self, item: Item) -> bool {
         if !self.browse.photos().iter().any(|photo| photo.file.path == item.photo) {
             return false;
         }
+        if let Some(scope) = self.library_scope_of(&item.photo) {
+            self.browse.set_folder(Some(scope));
+        }
+        self.browse.selection_mut().select(&item);
         self.open_item(item);
         self.workspace == Workspace::Develop && self.source.is_some()
     }
@@ -371,6 +407,32 @@ mod tests {
                 let album = model.browse.catalog().album("Trip").unwrap();
                 assert!(album.folders.iter().any(|folder| folder.name == PHOTOS));
                 assert!(model.browse.shown().iter().any(|shown| shown.file.path == photo));
+
+                let _ = std::fs::remove_dir_all(&dir);
+            },
+        );
+    }
+
+    /// Opening a file puts it in the catalog, in a folder, and selects it.
+    #[test]
+    fn opening_a_file_puts_it_in_the_catalog_and_selects_it() {
+        crate::model::harness::isolated(
+            concat!(module_path!(), "::opening_a_file_puts_it_in_the_catalog_and_selects_it"),
+            || {
+                let dir = std::env::temp_dir().join(format!("negs-open-catalog-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let photo = dir.join("frame.jpg");
+                std::fs::write(&photo, b"jpeg").unwrap();
+
+                let mut model = Model::new(crate::session::Preferences::default());
+                model.source = Some(photo.clone());
+                model.library_ensure(&photo);
+                let scope = model.library_scope_of(&photo).expect("in the catalog");
+                assert_eq!(model.browse.folder_filter(), Some(scope.as_str()));
+                assert!(model.browse.selection().contains(&Item::photo(&photo)));
+                assert!(model.develop_items().iter().any(|item| item.photo == photo));
+                assert_eq!(model.library_scope_of_source().as_deref(), Some(scope.as_str()));
 
                 let _ = std::fs::remove_dir_all(&dir);
             },

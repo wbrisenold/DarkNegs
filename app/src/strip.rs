@@ -236,8 +236,30 @@ fn scan(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The cells the model shows: the library's, else the folder's files.
+/// The cells the model shows: the catalog's, then the library's, else the
+/// folder's files.
 pub fn cells(model: &Model, files: &[PathBuf]) -> Vec<Cell> {
+    if model.catalog_shows_source() {
+        let unedited = thumbs::unedited_look(model);
+        let open = model.source.clone();
+        let selected = model.browse.selection().selected();
+        return model
+            .browse
+            .shown()
+            .into_iter()
+            .map(|photo| {
+                let item = photo.item();
+                Cell {
+                    want: thumbs::want(model, &item, unedited.as_deref()),
+                    name: negs_app::model::file_name(&photo.file.path),
+                    summary: Summary { rating: photo.rating, flag: photo.flag, edited: photo.edited, problem: photo.problem.clone() },
+                    open: open.as_ref() == Some(&photo.file.path),
+                    selected: selected.contains(&item),
+                    pair: false,
+                }
+            })
+            .collect();
+    }
     match &model.shelf.library {
         Some(library) => {
             let open = library.open_item().cloned();
@@ -422,8 +444,13 @@ pub fn open_neighbour(app: &mut NegsApp, step: isize) {
 /// selection, Shift selects up to it, and a plain click selects it and, in
 /// the strip, opens it.
 pub fn click(model: &mut Model, item: &Item, modifiers: &Modifiers, open: bool) {
-    let order = model.shown_items();
-    if click_selection(&mut model.shelf.selection, item, modifiers, &order) && open {
+    let order = model.develop_items();
+    let changed = if model.catalog_shows_source() {
+        click_selection(model.browse.selection_mut(), item, modifiers, &order)
+    } else {
+        click_selection(&mut model.shelf.selection, item, modifiers, &order)
+    };
+    if changed && open {
         model.open_item(item.clone());
     }
     model.dirty |= dirty::STRIP | dirty::CHROME;

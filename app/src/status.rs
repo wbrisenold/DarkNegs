@@ -123,14 +123,15 @@ pub fn render_status_bar(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<Any
         .then(|| app.model.photo_size())
         .filter(|s| s.width > 0.0 && s.height > 0.0)
     {
+        let dims = format!("{} × {}", sz.width.round() as u64, sz.height.round() as u64);
+        let words = match app.model.library_scope_of_source() {
+            Some(scope) => format!("{} · {dims}", scope.replace('/', " / ")),
+            None => dims,
+        };
         div()
             .text_color(theme.dim)
             .truncate()
-            .child(format!(
-                "{} × {}",
-                sz.width.round() as u64,
-                sz.height.round() as u64
-            ))
+            .child(words)
             .into_any_element()
     } else {
         div().into_any_element()

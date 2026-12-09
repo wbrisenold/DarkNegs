@@ -33,8 +33,10 @@ crate computes nothing about which frames a scope shows.
 `library_new_album` and `library_new_folder` make virtual albums and folders;
 `library_import` lists the chosen photographs in the folder the rail shows,
 where they stay on disk. An album with no folder gets a `Photos` folder on
-first import, and a new album is selected at once. A photograph opened before
-any album exists adopts its folder as an album called "Library". The known-marks table has one key,
+first import, and a new album is selected at once. Opening a photograph puts
+its folder in the album the rail shows (else the first, else a new "Library"
+album), selects it, and the Develop strip lists that catalog folder with the
+status line naming it. The known-marks table has one key,
 `catalog`, because the library has no root.
 
 ## Export colour spaces
