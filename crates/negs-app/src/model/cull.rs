@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use negs_library::Item;
@@ -25,6 +25,14 @@ const APP: &str = env!("CARGO_PKG_VERSION");
 /// eight.
 const WORKERS: usize = 8;
 
+/// One measured frame, queued for the UI thread.
+struct CullFrame {
+    generation: u64,
+    key: String,
+    path: PathBuf,
+    result: Result<Analysis, String>,
+}
+
 /// The analysis run: its progress, its cache and the way to stop it.
 #[derive(Default)]
 pub struct Cull {
@@ -41,6 +49,9 @@ pub struct Cull {
     generation: u64,
     /// Frames this run couldn't measure: retried next time.
     failed: usize,
+    /// Measured frames waiting for the UI thread: workers post once per
+    /// batch, not once per frame.
+    inbox: Arc<Mutex<Vec<CullFrame>>>,
 }
 
 impl Model {
@@ -134,6 +145,9 @@ impl Model {
         self.cull.cancel = Arc::new(AtomicBool::new(false));
         let generation = self.cull.generation;
         let cancel = self.cull.cancel.clone();
+        // Last run's waiting frames are stale; this run fills its own inbox.
+        let inbox = self.cull.inbox.clone();
+        inbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let jobs = Arc::new(jobs);
         let cursor = Arc::new(AtomicUsize::new(0));
         let left = Arc::new(AtomicUsize::new(WORKERS));
@@ -142,6 +156,7 @@ impl Model {
             let jobs = jobs.clone();
             let cursor = cursor.clone();
             let cancel = cancel.clone();
+            let inbox = inbox.clone();
             let worker_left = left.clone();
             let spawned = std::thread::Builder::new().name(format!("cull-{worker}")).spawn(move || {
                 // WIC on Windows, nothing elsewhere.
@@ -153,7 +168,15 @@ impl Model {
                     let index = cursor.fetch_add(1, Ordering::SeqCst);
                     let Some((path, key)) = jobs.get(index).cloned() else { break };
                     let result = analyzer::analyze_frame(&path);
-                    host::post(move |model: &mut Model| model.cull_frame(generation, key, path, result));
+                    // Wake the UI thread only when the first frame lands: one
+                    // post applies the whole batch and syncs the sheet once.
+                    let mut waiting = inbox.lock().unwrap_or_else(|e| e.into_inner());
+                    let wake = waiting.is_empty();
+                    waiting.push(CullFrame { generation, key, path, result });
+                    drop(waiting);
+                    if wake {
+                        host::post(|model: &mut Model| model.cull_drain());
+                    }
                 }
                 if worker_left.fetch_sub(1, Ordering::SeqCst) == 1 {
                     host::post(move |model: &mut Model| model.cull_finished(generation));
@@ -173,24 +196,33 @@ impl Model {
         self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
     }
 
-    /// One frame's result from a worker, on the UI thread.
-    fn cull_frame(&mut self, generation: u64, key: String, path: PathBuf, result: Result<Analysis, String>) {
-        if generation != self.cull.generation {
-            return;
-        }
-        self.cull.done += 1;
-        match result {
-            Ok(analysis) => {
-                self.cull.cache.entries.insert(key, analysis.clone());
-                self.browse.set_analysis(&path, analysis);
+    /// Applies every frame waiting for the UI thread. One list invalidation
+    /// and one dirty mark for the batch, not one per frame.
+    fn cull_drain(&mut self) {
+        let frames: Vec<CullFrame> = std::mem::take(&mut *self.cull.inbox.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut analyses: Vec<(PathBuf, Analysis)> = Vec::new();
+        let mut failed = false;
+        for frame in frames {
+            if frame.generation != self.cull.generation {
+                continue;
             }
-            Err(reason) => {
-                self.cull.failed += 1;
-                if self.cull.failure.is_none() {
-                    self.cull.failure = Some(reason);
+            self.cull.done += 1;
+            match frame.result {
+                Ok(analysis) => {
+                    self.cull.cache.entries.insert(frame.key, analysis.clone());
+                    analyses.push((frame.path, analysis));
+                }
+                Err(reason) => {
+                    self.cull.failed += 1;
+                    failed = true;
+                    self.cull.failure.get_or_insert(reason);
                 }
             }
         }
+        if analyses.is_empty() && !failed {
+            return;
+        }
+        self.browse.set_analyses(analyses);
         self.mark(dirty::CHROME | dirty::STRIP | dirty::INSPECTOR);
     }
 
@@ -198,6 +230,8 @@ impl Model {
         if generation != self.cull.generation || !self.cull.running {
             return;
         }
+        // Whatever still waits applied before regroup reads it.
+        self.cull_drain();
         self.cull.running = false;
         let failed = self.cull.failed;
         if failed > 0 {
