@@ -179,6 +179,10 @@ const PATHS: &[(&str, &str)] = &[
         "film_render.density_curves_morph.developer_exhaustion",
         "Developer running out in dense, brightly exposed areas: the highlights roll off more gently, mid-grey stays put. 0 is off.",
     ),
+    (
+        "film_render.silver_retention",
+        "Keystone-style silver retention after the scan. Drag right to keep more silver character; the 0–80 scale matches Keystone’s control. Available for colour negative film.",
+    ),
     // Grain
     (
         "film_render.grain.rms_granularity",
@@ -373,16 +377,16 @@ const PATHS: &[(&str, &str)] = &[
         "Softness of the scanner’s lens, in pixels. 0 is off.",
     ),
     (
-        "scanner.chroma_noise_reduction",
-        "Takes the colour out of the grain, as a lab scanner’s software does: the grain keeps its texture, but its red, green and blue specks turn neutral. Colour edges stay put. 0 is off.",
-    ),
-    (
         "scanner.unsharp_mask.0",
-        "The radius of the scanner’s sharpening, in pixels.",
+        "Sets the size of the edges to sharpen, in pixels. Smaller values sharpen fine detail; larger values affect broader edges.",
     ),
     (
         "scanner.unsharp_mask.1",
-        "The strength of the scanner’s sharpening. 0 is off, for sharpening later in another app.",
+        "Adds a controlled high-pass signal back to the scan. 0 is off. Compare at 100% to avoid crunchy edges.",
+    ),
+    (
+        "scanner.unsharp_threshold",
+        "Ignores small differences between the scan and its blur, so sharpening adds less grain and sensor noise. Raise it if fine noise gets emphasized.",
     ),
     (
         "scanner.white_correction",
@@ -411,11 +415,23 @@ const PATHS: &[(&str, &str)] = &[
     ),
     (
         "settings.use_cat16",
-        "Adapts the photograph’s white to the light the film was characterised in, with CAT16. Off uses CAT02.",
+        "Controls CAT16 versus CAT02 for spectral RGB-to-spectrum conversion. RAW white balance has its own CAT16 chromatic adaptation control in the WB tab.",
     ),
     (
         "settings.rgb_to_raw_method",
-        "How each colour is turned into the spectrum of light the film is exposed to. Hanatos 2025 covers every visible colour; Mallett 2019 only sRGB, clipping the rest; Arctic 2026 is a newer method in testing; Athanor 2026, also in testing, is built from measured colour charts and skin.",
+        "How each colour is turned into the spectrum of light the film is exposed to. Arctic 2026 (Beta 04) is the default; Hanatos 2025 and Mallett 2019 remain available for comparison.",
+    ),
+    (
+        "io.raw_decoder",
+        "Legacy name for the RAW developer, saved with older edits. Every RAW photograph is developed by FlashRaw, with its own demosaic and colour; previews and exports use the same one.",
+    ),
+    (
+        "io.blender_agx_look",
+        "Blender 4.5’s AgX contrast look, applied between the log allocation and the formation LUT. It applies with the AgX · Blender Base output look; the other looks ignore it.",
+    ),
+    (
+        "io.render_look",
+        "The transform applied after the film scan. Original Tone Mapper keeps Negs’ normal output path; AgX · Blender Base applies Blender 4.5’s reference AgX view and formation LUT; AgX · Referent Hue keeps AgX’s tone and takes hue from Cullen Kelly’s Referent viewing LUT.",
     ),
 ];
 
@@ -571,6 +587,10 @@ const EXTRA: &[(&str, &str)] = &[
     (
         "print_render.glare.active",
         "Adds the paper’s reflected room-light glare to the scan.",
+    ),
+    (
+        "scanner.chroma_noise_reduction",
+        "Takes the colour out of the grain, as a lab scanner’s software does: the grain keeps its texture, but its red, green and blue specks turn neutral. Colour edges stay put. 0 is off.",
     ),
 ];
 const EXTRA_GROUPS: &[(&str, &str)] = &[
