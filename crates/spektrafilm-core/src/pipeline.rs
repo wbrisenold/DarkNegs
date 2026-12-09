@@ -1105,13 +1105,16 @@ impl Pipeline {
             tracing::info!("pipeline: printing complete");
             dump_if_env("SPEKTRAFILM_DUMP_PRINT_DENSITY", &printed);
             let t = Instant::now();
-            let result = stages::scanning::process(
+            // Tile-aware scan: glare's noise must be global, or each tile
+            // draws its own field and tile seams/whole-frame parity break.
+            let result = stages::scanning::scan_tiled(
                 printed,
                 &self.print,
                 &render_params,
                 backend,
                 &color_ref,
                 &output_gamut,
+                self.tile,
             );
             print_stage_timing(stage_timings, "scanning", t);
             tracing::info!("pipeline: scanning complete");

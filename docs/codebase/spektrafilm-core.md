@@ -19,6 +19,10 @@ file I/O beyond reading the data files it ships.
   dimensions, and expensive full-frame exposure metering stays on the
   reduced-area meter path. Both are regression-gated in
   `.github/workflows/release.yml`; see the gate commands in `AGENTS.md`.
+- **Tiled scan keeps the tile origin:** `try_process_with_backend` passes
+  `self.tile` to `scanning::scan_tiled` on the print path. Glare's noise field
+  then uses global coordinates (`spektrafilm-model/src/glare.rs`), so a tile
+  never draws its own field and whole-frame/tiled scans agree.
 - **Colour shaping:** `color_shaping.rs` holds the display-stage looks —
   Elastic Colour (a compressed Oklab target), the Hue Shaper (six hue
   windows) and Split Tone (shadow/midtone/highlight intents with guards).

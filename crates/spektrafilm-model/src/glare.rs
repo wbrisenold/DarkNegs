@@ -10,7 +10,9 @@ use spektrafilm_math::precision::{Scalar, from_f32, from_f64};
 
 /// Per-pixel glare_amount field: lognormal sample, blur, divide by 100.
 ///
-/// Port of Python `compute_random_glare_amount` (model/glare.py:19). Lognormal
+/// Uses the same per-pixel PCG stream as [`compute_random_glare_amount_tiled`]
+/// and `glare_gen.wgsl`, so whole-frame, tiled and GPU renders draw the same
+/// field at the same global coordinates. Lognormal
 /// parameters invert from linear-space mean and std:
 ///   σ = sqrt( ln(1 + (s²/m²)) )
 ///   μ = ln(m) - σ²/2
@@ -22,36 +24,17 @@ pub fn compute_random_glare_amount(
     percent: f32,
     roughness: f32,
     blur: f32,
-    seed: u64,
+    base_seed: u32,
 ) -> Vec<Scalar> {
-    let n_pixels = (width as usize) * (height as usize);
-    if percent <= 0.0 {
-        return vec![Scalar::default(); n_pixels];
-    }
-    let m = percent as f64;
-    let s = (roughness * percent) as f64;
-    let sigma2 = (1.0 + (s * s) / (m * m)).ln();
-    let sigma = sigma2.sqrt();
-    let mu = m.ln() - sigma2 / 2.0;
-    let dist = LogNormal::new(mu, sigma).unwrap_or_else(|_| LogNormal::new(0.0, 1.0).unwrap());
-    let mut rng = StdRng::seed_from_u64(seed);
-
-    let mut glare: Vec<Scalar> = (0..n_pixels)
-        .map(|_| from_f64(dist.sample(&mut rng)))
-        .collect();
-
-    if blur > 0.0 {
-        // Glare is a scalar field: run the separable filter directly instead of
-        // allocating and blurring three identical RGB channels.
-        glare = gaussian::gaussian_blur_channel(&glare, width, height, blur);
-    }
-
-    // Divide by 100 (CC-style fraction).
-    let inv100 = from_f64(1.0 / 100.0);
-    for v in &mut glare {
-        *v *= inv100;
-    }
-    glare
+    compute_random_glare_amount_tiled(
+        width,
+        height,
+        percent,
+        roughness,
+        blur,
+        base_seed,
+        (0, 0, width),
+    )
 }
 
 /// Tiled CPU counterpart of [`compute_random_glare_amount`] using per-pixel
