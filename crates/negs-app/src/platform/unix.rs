@@ -485,12 +485,28 @@ struct WatchStop {
     condvar: Condvar,
 }
 
-/// Lightweight folder watcher for POSIX platforms (notifies immediately on start,
-/// then whenever directory contents or mtimes change).
+/// One folder read, sides kept apart: photographs and other files in `tree`,
+/// `.negs` sidecars in `sidecars`. A save then reads as a sidecar write.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Snapshot {
+    tree: Vec<Entry>,
+    sidecars: Vec<Entry>,
+}
+
+/// Name, size, modification time.
+type Entry = (String, u64, Option<SystemTime>);
+
+/// Time between folder reads, and time a change must hold still before it's
+/// reported. A burst (Import Photos, a copy in progress) lands as one call.
+const POLL: Duration = Duration::from_millis(500);
+
+/// Lightweight folder watcher for POSIX platforms: notifies immediately on
+/// start, then once a change settles. A settled change that moved only `.negs`
+/// sidecars calls `sidecars`, so a save never lists the folder again.
 pub struct FolderWatch(Arc<WatchStop>);
 
 impl FolderWatch {
-    pub fn start(folder: &Path, mut changed: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(folder: &Path, mut changed: impl FnMut() + Send + 'static, mut sidecars: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
         let stop = Arc::new(WatchStop { stopped: Mutex::new(false), condvar: Condvar::new() });
         let worker_stop = stop.clone();
         let folder = folder.to_path_buf();
@@ -499,35 +515,74 @@ impl FolderWatch {
             changed();
             let mut guard = worker_stop.stopped.lock().unwrap();
             while !*guard {
-                let (g, _) = worker_stop.condvar.wait_timeout(guard, Duration::from_millis(500)).unwrap();
+                let (g, _) = worker_stop.condvar.wait_timeout(guard, POLL).unwrap();
                 guard = g;
                 if *guard {
                     break;
                 }
-                let next = snapshot(&folder);
-                if next != last {
-                    last = next;
-                    drop(guard);
-                    changed();
-                    guard = worker_stop.stopped.lock().unwrap();
+                let mut settled = snapshot(&folder);
+                // A copy still writing keeps changing: hold until one read
+                // matches the one before it.
+                while settled != last {
+                    let (g, _) = worker_stop.condvar.wait_timeout(guard, POLL).unwrap();
+                    guard = g;
+                    if *guard {
+                        return;
+                    }
+                    let next = snapshot(&folder);
+                    if next == settled {
+                        break;
+                    }
+                    settled = next;
                 }
+                if settled == last {
+                    continue;
+                }
+                let tree = settled.tree != last.tree;
+                last = settled;
+                drop(guard);
+                if tree {
+                    changed();
+                } else {
+                    sidecars();
+                }
+                guard = worker_stop.stopped.lock().unwrap();
             }
         })?;
         Ok(Self(stop))
     }
 }
 
-fn snapshot(folder: &Path) -> Vec<(String, u64, Option<SystemTime>)> {
-    let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
-    let mut list: Vec<_> = entries
-        .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            Some((e.file_name().to_string_lossy().into_owned(), meta.len(), meta.modified().ok()))
-        })
-        .collect();
-    list.sort_by(|a, b| a.0.cmp(&b.0));
-    list
+fn snapshot(folder: &Path) -> Snapshot {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Snapshot::default() };
+    let mut snapshot = Snapshot::default();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // A sidecar's hidden staging file: gone before its rename lands.
+        if is_staging(&name) {
+            continue;
+        }
+        let Some(meta) = entry.metadata().ok() else { continue };
+        let entry = (name.clone(), meta.len(), meta.modified().ok());
+        if is_sidecar(&name) {
+            snapshot.sidecars.push(entry);
+        } else {
+            snapshot.tree.push(entry);
+        }
+    }
+    snapshot.tree.sort_by(|a, b| a.0.cmp(&b.0));
+    snapshot.sidecars.sort_by(|a, b| a.0.cmp(&b.0));
+    snapshot
+}
+
+/// A `.negs` file beside a photograph (`sidecar::sidecar_path`).
+fn is_sidecar(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(negs_library::sidecar::EXTENSION))
+}
+
+/// A hidden `.<name>.<pid>-<n>.tmp` a sidecar write goes through.
+fn is_staging(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(".tmp")
 }
 
 impl Drop for FolderWatch {
@@ -541,6 +596,32 @@ impl Drop for FolderWatch {
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
+
+    /// A sidecar write moves no photograph, so the tree stays still.
+    #[test]
+    fn a_sidecar_write_leaves_the_tree_alone() {
+        let folder = std::env::temp_dir().join(format!("negs-folder-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.raf"), b"raw").unwrap();
+        let first = snapshot(&folder);
+        std::fs::write(folder.join("a.raf.negs"), b"{\"v\":1}").unwrap();
+        std::fs::write(folder.join(".a.raf.negs.7-0.tmp"), b"x").unwrap();
+        let second = snapshot(&folder);
+        assert_eq!(first.tree, second.tree, "sidecar wrote, tree did not");
+        assert_ne!(first.sidecars, second.sidecars);
+        std::fs::write(folder.join("b.raf"), b"raw").unwrap();
+        assert_ne!(second.tree, snapshot(&folder).tree, "new photograph moves the tree");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn sidecar_and_staging_names_read_apart() {
+        assert!(is_sidecar("IMG_0001.RAF.negs"));
+        assert!(is_sidecar("IMG_0001.negS"));
+        assert!(!is_sidecar("IMG_0001.RAF"));
+        assert!(is_staging(".IMG_0001.RAF.negs.4242-0.tmp"));
+        assert!(!is_staging("IMG_0001.RAF.negs"));
+    }
 
     /// `/proc/meminfo` in bytes; no answer without `MemAvailable`.
     #[test]

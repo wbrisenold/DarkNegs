@@ -328,14 +328,22 @@ impl Model {
         self.undo.undo.retain(|(s, _)| !s.is_library());
         self.undo.redo.retain(|(s, _)| !s.is_library());
         let generation = self.shelf.generation;
-        self.shelf.watch = crate::platform::FolderWatch::start(folder, move || {
+        let listed = move || {
             host::post(move |model: &mut Model| {
                 if model.shelf.generation == generation {
                     model.library_refresh();
                 }
             });
-        })
-        .ok();
+        };
+        // A `.negs` write moves no photograph: read sidecars, don't list.
+        let written = move || {
+            host::post(move |model: &mut Model| {
+                if model.shelf.generation == generation {
+                    model.library_sidecars_changed();
+                }
+            });
+        };
+        self.shelf.watch = crate::platform::FolderWatch::start(folder, listed, written).ok();
         self.mark(dirty::STRIP);
         true
     }
@@ -533,6 +541,20 @@ impl Model {
         let (_, outcome) = library.refresh(interacting);
         self.library_outcome(outcome, None);
         self.prune_selection();
+        self.mark(dirty::STRIP);
+    }
+
+    /// Folder watcher saw only `.negs` writes: sidecars read again, folder
+    /// not listed again.
+    pub fn library_sidecars_changed(&mut self) {
+        if self.shelf.library.is_none() || self.closing {
+            return;
+        }
+        self.library_sync();
+        let interacting = self.interacting() || self.cropping();
+        let library = self.shelf.library.as_mut().expect("library");
+        let (_, outcome) = library.sidecars_changed(interacting);
+        self.library_outcome(outcome, None);
         self.mark(dirty::STRIP);
     }
 

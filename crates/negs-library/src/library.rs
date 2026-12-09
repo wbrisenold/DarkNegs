@@ -245,6 +245,13 @@ impl Stamp {
     }
 }
 
+/// A sidecar's size and date now; `None` if it's gone.
+fn sidecar_stamp(photo: &Path) -> Option<Stamp> {
+    let path = sidecar::sidecar_path(photo);
+    let meta = std::fs::metadata(&path).ok()?;
+    Some(Stamp::of(&PhotoFile::new(path, Some(&meta))))
+}
+
 /// Whether sidecars can be written in `folder` (locked card, read-only share
 /// can't).
 pub fn can_write(folder: &Path) -> bool {
@@ -633,6 +640,33 @@ impl Library {
         (changed, outcome)
     }
 
+    /// Sidecars changed under a folder-watcher event that moved no photograph:
+    /// one stat per known sidecar, then the moved ones read again. Lists
+    /// nothing, so a save costs no folder walk. Returns photographs whose
+    /// sidecars another app changed; `open_changed` when the open one did.
+    pub fn sidecars_changed(&mut self, interacting: bool) -> (Vec<PathBuf>, Outcome) {
+        let mut outcome = Outcome::default();
+        if !self.sidecars {
+            return (Vec::new(), outcome);
+        }
+        let mut changed: Vec<PathBuf> = Vec::new();
+        for file in &self.files {
+            let found = sidecar_stamp(&file.path);
+            if self.sidecar_files.get(&file.path) != Some(&found) {
+                changed.push(file.path.clone());
+            }
+        }
+        for photo in &changed {
+            self.reload(photo);
+        }
+        if let Some(open) = &self.open
+            && changed.contains(&open.item.photo)
+        {
+            outcome = self.sidecar_changed_on_disk(interacting);
+        }
+        (changed, outcome)
+    }
+
     /// Reads `photo`'s sidecar again: its items' summaries, looks and
     /// duplicates.
     fn reload(&mut self, photo: &Path) {
@@ -641,7 +675,7 @@ impl Library {
         }
         // What this read saw, so the next listing tells another app's
         // changes from the library's own.
-        let stamp = std::fs::metadata(sidecar::sidecar_path(photo)).ok().map(|m| Stamp::of(&PhotoFile::new(sidecar::sidecar_path(photo), Some(&m))));
+        let stamp = sidecar_stamp(photo);
         self.sidecar_files.insert(photo.to_path_buf(), stamp);
         let read: Vec<(Item, Summary, Option<String>)> = match sidecar::read(photo) {
             Ok(found) => items_of(photo, found.as_ref()),

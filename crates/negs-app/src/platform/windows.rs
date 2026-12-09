@@ -375,7 +375,9 @@ impl Drop for ChangeNotification {
 pub struct FolderWatch(Arc<StopEvent>);
 
 impl FolderWatch {
-    pub fn start(folder: &Path, mut changed: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
+    /// `FindFirstChangeNotificationW` says a child changed, not which, so
+    /// every change reads as a tree change here and `sidecars` never runs.
+    pub fn start(folder: &Path, mut changed: impl FnMut() + Send + 'static, _sidecars: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
         let stop = Arc::new(StopEvent(unsafe { CreateEventW(None, true, false, PCWSTR::null())? }));
         let worker_stop = stop.clone();
         let folder = folder.to_path_buf();
