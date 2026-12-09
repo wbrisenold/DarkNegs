@@ -52,7 +52,7 @@ jobs:
             libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev mesa-vulkan-drivers \
-            libssl-dev xvfb
+            libssl-dev libopenblas-dev gfortran xvfb
       - name: Check the shared app
         run: cargo check --manifest-path app/Cargo.toml --locked
       - name: Test the shared app headless

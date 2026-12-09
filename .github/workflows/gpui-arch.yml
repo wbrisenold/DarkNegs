@@ -46,7 +46,7 @@ jobs:
             libxkbcommon libxkbcommon-x11 \
             libx11 libxcb \
             mesa vulkan-headers vulkan-icd-loader vulkan-swrast \
-            openssl xorg-server-xvfb
+            openssl xorg-server-xvfb openblas gcc-fortran
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -60,3 +60,4 @@ jobs:
           cargo test --locked -p negs-library
           cargo test --locked -p negs-cull
           cargo test --manifest-path crates/negs-app/Cargo.toml --locked
+          cargo test --locked -p spektrafilm-core --test tiled_export
