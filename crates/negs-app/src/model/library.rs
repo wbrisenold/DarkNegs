@@ -335,11 +335,12 @@ impl Model {
                 }
             });
         };
-        // A `.negs` write moves no photograph: read sidecars, don't list.
-        let written = move || {
+        // A `.negs` write moves no photograph: read the named sidecars, don't list.
+        let written = move |names: &[String]| {
+            let names: Vec<String> = names.to_vec();
             host::post(move |model: &mut Model| {
                 if model.shelf.generation == generation {
-                    model.library_sidecars_changed();
+                    model.library_sidecars_changed(&names);
                 }
             });
         };
@@ -544,16 +545,16 @@ impl Model {
         self.mark(dirty::STRIP);
     }
 
-    /// Folder watcher saw only `.negs` writes: sidecars read again, folder
-    /// not listed again.
-    pub fn library_sidecars_changed(&mut self) {
+    /// Folder watcher named the `.negs` files another app wrote: those read
+    /// again, folder not listed again.
+    pub fn library_sidecars_changed(&mut self, names: &[String]) {
         if self.shelf.library.is_none() || self.closing {
             return;
         }
         self.library_sync();
         let interacting = self.interacting() || self.cropping();
         let library = self.shelf.library.as_mut().expect("library");
-        let (_, outcome) = library.sidecars_changed(interacting);
+        let (_, outcome) = library.sidecars_changed(names, interacting);
         self.library_outcome(outcome, None);
         self.mark(dirty::STRIP);
     }

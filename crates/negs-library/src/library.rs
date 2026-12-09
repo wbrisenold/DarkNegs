@@ -641,16 +641,21 @@ impl Library {
     }
 
     /// Sidecars changed under a folder-watcher event that moved no photograph:
-    /// one stat per known sidecar, then the moved ones read again. Lists
+    /// only the named `.negs` files are read again, matched by file name. Lists
     /// nothing, so a save costs no folder walk. Returns photographs whose
-    /// sidecars another app changed; `open_changed` when the open one did.
-    pub fn sidecars_changed(&mut self, interacting: bool) -> (Vec<PathBuf>, Outcome) {
+    /// sidecars changed; `open_changed` when the open one did.
+    pub fn sidecars_changed(&mut self, names: &[String], interacting: bool) -> (Vec<PathBuf>, Outcome) {
         let mut outcome = Outcome::default();
-        if !self.sidecars {
+        if !self.sidecars || names.is_empty() {
             return (Vec::new(), outcome);
         }
         let mut changed: Vec<PathBuf> = Vec::new();
         for file in &self.files {
+            let sidecar = format!("{}.{}", file.name, sidecar::EXTENSION);
+            if !names.iter().any(|name| name.eq_ignore_ascii_case(&sidecar)) {
+                continue;
+            }
+            // The library stamps what it writes: only another app's shows here.
             let found = sidecar_stamp(&file.path);
             if self.sidecar_files.get(&file.path) != Some(&found) {
                 changed.push(file.path.clone());
@@ -1675,5 +1680,78 @@ impl Library {
             }
         }
         recorder.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delete::FolderBin;
+
+    /// A folder of photographs with a library over it, removed on drop.
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(tag: &str, names: &[&str]) -> Fixture {
+            let dir = std::env::temp_dir().join(format!("negs-sidecar-watch-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("photos")).unwrap();
+            for name in names {
+                std::fs::write(dir.join("photos").join(name), name.as_bytes()).unwrap();
+            }
+            Fixture(dir)
+        }
+
+        fn photos(&self) -> PathBuf {
+            self.0.join("photos")
+        }
+
+        fn photo(&self, name: &str) -> PathBuf {
+            self.photos().join(name)
+        }
+
+        fn library(&self) -> Library {
+            let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+            Library::new(
+                self.photos(),
+                Config {
+                    data,
+                    app: "test".into(),
+                    bin: Box::new(FolderBin::new(self.0.join("bin"))),
+                    pairing: true,
+                    sidecars: true,
+                    id_seed: Some(7),
+                },
+            )
+            .unwrap()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Only the named sidecar's photograph is read again.
+    #[test]
+    fn a_named_sidecar_rereads_only_that_photograph() {
+        let folder = Fixture::new("one", &["a.raf", "b.raf"]);
+        let mut library = folder.library();
+        let name = format!("a.raf.{}", sidecar::EXTENSION);
+        std::fs::write(sidecar::sidecar_path(&folder.photo("a.raf")), "{\"schema\":3}\n").unwrap();
+        let (changed, _) = library.sidecars_changed(std::slice::from_ref(&name), false);
+        assert_eq!(changed, [folder.photo("a.raf")]);
+        // The other photograph's sidecar was not even stamped.
+        assert_eq!(library.sidecar_files.get(&folder.photo("b.raf")), Some(&None));
+    }
+
+    /// A name that matches no photograph reads nothing.
+    #[test]
+    fn a_sidecar_for_an_unknown_photograph_reads_nothing() {
+        let folder = Fixture::new("unknown", &["a.raf"]);
+        let mut library = folder.library();
+        let (changed, _) = library.sidecars_changed(&["gone.raf.negs".to_string()], false);
+        assert!(changed.is_empty());
     }
 }

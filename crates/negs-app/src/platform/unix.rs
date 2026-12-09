@@ -496,9 +496,20 @@ struct Snapshot {
 /// Name, size, modification time.
 type Entry = (String, u64, Option<SystemTime>);
 
-/// Time between folder reads, and time a change must hold still before it's
-/// reported. A burst (Import Photos, a copy in progress) lands as one call.
+/// Time between folder reads without kernel events, and time a change must
+/// hold still before it's reported. A burst (Import Photos, a copy in
+/// progress) lands as one call.
 const POLL: Duration = Duration::from_millis(500);
+
+/// Idle wait for a kernel event.
+const IDLE: Duration = Duration::from_millis(500);
+
+/// What a settled change touched: the tree, or these `.negs` names.
+#[derive(Debug, PartialEq, Eq)]
+enum Change {
+    Tree,
+    Sidecars(Vec<String>),
+}
 
 /// Lightweight folder watcher for POSIX platforms: notifies immediately on
 /// start, then once a change settles. A settled change that moved only `.negs`
@@ -506,47 +517,52 @@ const POLL: Duration = Duration::from_millis(500);
 pub struct FolderWatch(Arc<WatchStop>);
 
 impl FolderWatch {
-    pub fn start(folder: &Path, mut changed: impl FnMut() + Send + 'static, mut sidecars: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(
+        folder: &Path,
+        mut changed: impl FnMut() + Send + 'static,
+        mut sidecars: impl FnMut(&[String]) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let stop = Arc::new(WatchStop { stopped: Mutex::new(false), condvar: Condvar::new() });
         let worker_stop = stop.clone();
         let folder = folder.to_path_buf();
         std::thread::Builder::new().name("filmstrip-folder".into()).spawn(move || {
+            // `None`: the filesystem reports no events, so the timer answers.
+            let events = Events::open(&folder);
             let mut last = snapshot(&folder);
             changed();
-            let mut guard = worker_stop.stopped.lock().unwrap();
-            while !*guard {
-                let (g, _) = worker_stop.condvar.wait_timeout(guard, POLL).unwrap();
-                guard = g;
-                if *guard {
-                    break;
+            loop {
+                if stopped(&worker_stop) {
+                    return;
                 }
-                let mut settled = snapshot(&folder);
-                // A copy still writing keeps changing: hold until one read
-                // matches the one before it.
-                while settled != last {
-                    let (g, _) = worker_stop.condvar.wait_timeout(guard, POLL).unwrap();
-                    guard = g;
-                    if *guard {
-                        return;
-                    }
-                    let next = snapshot(&folder);
-                    if next == settled {
-                        break;
-                    }
-                    settled = next;
-                }
-                if settled == last {
+                // Idle: one wait, no folder read. Kernel events or the timer.
+                let news = match &events {
+                    Some(events) => events.wait(IDLE),
+                    None => sleep_until(POLL, &worker_stop),
+                };
+                if !news || stopped(&worker_stop) {
                     continue;
                 }
-                let tree = settled.tree != last.tree;
+                // A copy still writing keeps changing: hold until one read
+                // matches the one before it.
+                let Some(settled) = settle(&folder, &last, || match &events {
+                    Some(events) => {
+                        events.wait(POLL);
+                        !stopped(&worker_stop)
+                    }
+                    None => sleep_until(POLL, &worker_stop),
+                }) else {
+                    if stopped(&worker_stop) {
+                        return;
+                    }
+                    continue;
+                };
+                let change = diff(&last, &settled);
                 last = settled;
-                drop(guard);
-                if tree {
-                    changed();
-                } else {
-                    sidecars();
+                match change {
+                    None => {}
+                    Some(Change::Tree) => changed(),
+                    Some(Change::Sidecars(names)) => sidecars(&names),
                 }
-                guard = worker_stop.stopped.lock().unwrap();
             }
         })?;
         Ok(Self(stop))
@@ -585,6 +601,141 @@ fn is_staging(name: &str) -> bool {
     name.starts_with('.') && name.ends_with(".tmp")
 }
 
+/// Reads until one read matches the one before it: a copy in progress keeps
+/// changing. `None` when nothing moved, or the watch ended first.
+fn settle(folder: &Path, last: &Snapshot, mut wait: impl FnMut() -> bool) -> Option<Snapshot> {
+    let mut settled = snapshot(folder);
+    while settled != *last {
+        if !wait() {
+            return None;
+        }
+        let next = snapshot(folder);
+        if next == settled {
+            return Some(settled);
+        }
+        settled = next;
+    }
+    None
+}
+
+/// What moved between two reads: the tree first, then sidecar names.
+fn diff(last: &Snapshot, settled: &Snapshot) -> Option<Change> {
+    if settled.tree != last.tree {
+        return Some(Change::Tree);
+    }
+    let names = moved_sidecars(&last.sidecars, &settled.sidecars);
+    (!names.is_empty()).then_some(Change::Sidecars(names))
+}
+
+/// Every `.negs` name added, removed or rewritten between two reads. Both
+/// lists are sorted by name.
+fn moved_sidecars(last: &[Entry], settled: &[Entry]) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in settled {
+        if entry_of(last, &entry.0) != Some(entry) {
+            names.push(entry.0.clone());
+        }
+    }
+    for entry in last {
+        if entry_of(settled, &entry.0).is_none() {
+            names.push(entry.0.clone());
+        }
+    }
+    names
+}
+
+fn entry_of<'a>(list: &'a [Entry], name: &str) -> Option<&'a Entry> {
+    list.binary_search_by(|entry| entry.0.as_str().cmp(name)).ok().map(|index| &list[index])
+}
+
+fn stopped(stop: &WatchStop) -> bool {
+    *stop.stopped.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Waits `wait`, or less when Drop asks. `false`: the watch is over.
+fn sleep_until(wait: Duration, stop: &WatchStop) -> bool {
+    let guard = stop.stopped.lock().unwrap_or_else(|e| e.into_inner());
+    let (guard, _) = stop.condvar.wait_timeout(guard, wait).unwrap_or_else(|e| e.into_inner());
+    !*guard
+}
+
+/// The kernel's news that `folder` moved, on Linux. `None` when it can't be
+/// had (network share, watch limit): the timer then reads the folder.
+#[cfg(target_os = "linux")]
+struct Events {
+    fd: libc::c_int,
+}
+
+#[cfg(target_os = "linux")]
+impl Events {
+    fn open(folder: &Path) -> Option<Events> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut path = folder.as_os_str().as_bytes().to_vec();
+        path.push(0);
+        let mask = libc::IN_CREATE
+            | libc::IN_DELETE
+            | libc::IN_MOVED_FROM
+            | libc::IN_MOVED_TO
+            | libc::IN_CLOSE_WRITE
+            | libc::IN_ATTRIB
+            | libc::IN_ONLYDIR;
+        unsafe {
+            let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+            if fd < 0 {
+                return None;
+            }
+            if libc::inotify_add_watch(fd, path.as_ptr().cast(), mask) < 0 {
+                libc::close(fd);
+                return None;
+            }
+            Some(Events { fd })
+        }
+    }
+
+    /// Waits for the folder to report something, or for `wait` to pass.
+    /// `false`: nothing happened within `wait`.
+    fn wait(&self, wait: Duration) -> bool {
+        let mut event = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+        let millis = wait.as_millis().min(i32::MAX as u128) as libc::c_int;
+        if unsafe { libc::poll(&mut event, 1, millis) } <= 0 {
+            return false;
+        }
+        // Drain, so the next wait starts on the next change.
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = unsafe { libc::read(self.fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+            if read < buffer.len() as isize {
+                break;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Events {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.fd);
+        }
+    }
+}
+
+/// Linux has the events; elsewhere the timer reads the folder.
+#[cfg(not(target_os = "linux"))]
+struct Events;
+
+#[cfg(not(target_os = "linux"))]
+impl Events {
+    fn open(_folder: &Path) -> Option<Events> {
+        None
+    }
+
+    fn wait(&self, _wait: Duration) -> bool {
+        false
+    }
+}
+
 impl Drop for FolderWatch {
     fn drop(&mut self) {
         let mut stopped = self.0.stopped.lock().unwrap();
@@ -621,6 +772,50 @@ mod tests {
         assert!(!is_sidecar("IMG_0001.RAF"));
         assert!(is_staging(".IMG_0001.RAF.negs.4242-0.tmp"));
         assert!(!is_staging("IMG_0001.RAF.negs"));
+    }
+
+    /// A sidecar-only change names the sidecars that moved; a photograph wins.
+    #[test]
+    fn a_sidecar_event_names_what_moved() {
+        let last = Snapshot {
+            tree: vec![("a.raf".into(), 3, None)],
+            sidecars: vec![("a.raf.negs".into(), 10, None)],
+        };
+        let settled = Snapshot {
+            tree: vec![("a.raf".into(), 3, None)],
+            sidecars: vec![("a.raf.negs".into(), 11, None), ("b.raf.negs".into(), 5, None)],
+        };
+        assert_eq!(diff(&last, &settled), Some(Change::Sidecars(vec!["a.raf.negs".into(), "b.raf.negs".into()])));
+        // Back the other way: a rewrite and a removal both count.
+        assert_eq!(diff(&settled, &last), Some(Change::Sidecars(vec!["a.raf.negs".into(), "b.raf.negs".into()])));
+        // A photograph moves with the sidecars: the caller lists then.
+        let with_photo = Snapshot { tree: vec![("a.raf".into(), 3, None), ("c.raf".into(), 4, None)], ..settled.clone() };
+        assert_eq!(diff(&last, &with_photo), Some(Change::Tree));
+    }
+
+    /// A burst holds until two reads agree, then reports once.
+    #[test]
+    fn settling_holds_a_burst_until_two_reads_agree() {
+        let folder = std::env::temp_dir().join(format!("negs-folder-settle-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.raf"), b"one").unwrap();
+        let last = snapshot(&folder);
+        std::fs::write(folder.join("b.raf"), b"two").unwrap();
+        let mut waits = 0;
+        let settled = settle(&folder, &last, || {
+            waits += 1;
+            if waits <= 2 {
+                std::fs::write(folder.join(format!("copy-{waits}.raf")), b"part").unwrap();
+            }
+            true
+        })
+        .expect("a settled change");
+        assert_eq!(waits, 3, "held through the burst, reported once stable");
+        assert_eq!(settled.tree.len(), 4, "a.raf, b.raf, copy-1.raf, copy-2.raf");
+        // A watch that ends mid-burst reports nothing.
+        std::fs::write(folder.join("late.raf"), b"later").unwrap();
+        assert!(settle(&folder, &last, || false).is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// `/proc/meminfo` in bytes; no answer without `MemAvailable`.
