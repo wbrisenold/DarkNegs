@@ -77,6 +77,8 @@ pub enum Page {
 pub struct LibraryState {
     pub search: InlineTextState,
     pub new_folder: Option<InlineTextState>,
+    /// The inline field makes an album, not a folder.
+    pub new_album: bool,
     pub page: Page,
     /// The justified mosaic, or the uniform grid.
     pub mosaic: bool,
@@ -112,6 +114,7 @@ impl LibraryState {
         LibraryState {
             search: InlineTextState::new(cx.focus_handle(), ""),
             new_folder: None,
+            new_album: false,
             page: Page::Photos,
             mosaic: true,
             tile: TILE_DEFAULT,
@@ -269,11 +272,11 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
     let note_font = ui.clone();
     let note_size = 9.5;
     let browse = &app.model.browse;
-    let root_name = browse
-        .root()
-        .and_then(|root| root.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "No source".into());
+    let root_name = match browse.catalog().albums.len() {
+        0 => "No album".to_string(),
+        1 => browse.catalog().albums[0].name.clone(),
+        count => format!("{count} albums"),
+    };
 
     let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
     for set in Set::ALL {
@@ -289,7 +292,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         }
     }
 
-    let mut folders = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(section_head(theme, "FOLDERS"));
+    let mut folders = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(section_head(theme, "ALBUMS"));
     if browse.folders().is_empty() {
         folders = folders.child(
             div()
@@ -298,7 +301,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .font(note_font.clone())
                 .text_size(px(note_size))
                 .text_color(theme.dim)
-                .child(if browse.root().is_some() { "No folders yet" } else { "Choose a folder to begin." }),
+                .child(if browse.has_catalog() { "No folders yet" } else { "Make an album to begin." }),
         );
     } else {
         for folder in browse.folders() {
@@ -415,7 +418,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .items_center()
                 .cursor_pointer()
                 .when(insights_selected, |el| el.bg(theme.subtle_active))
-                .when(browse.root().is_none(), |el| el.opacity(0.4))
+                .when(!browse.has_catalog(), |el| el.opacity(0.4))
                 .child(
                     div()
                         .font(insights_font)
@@ -424,7 +427,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                         .child("Statistics"),
                 )
                 .on_click(cx.listener(|this, _, _window, cx| {
-                    if this.model.browse.root().is_none() {
+                    if !this.model.browse.has_catalog() {
                         return;
                     }
                     this.library.page = Page::Statistics;
@@ -504,6 +507,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
             this.import_into_library(window, cx)
         }))
         .child(square_button(theme, "library-new-folder", "+", "New Folder…", false, cx, |this, _window, cx| {
+            this.library.new_album = false;
             this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
             cx.notify()
         }))
@@ -906,14 +910,18 @@ fn centre(
         }))
         .child(analyze_control(app, theme, cx));
 
-    // The New Folder field, the folder the rail shows its parent.
+    // The New Album or New Folder field.
+    let making_album = app.library.new_album;
     let folder_bar = app.library.new_folder.as_ref().map(|state| {
-        let destination = app
-            .model
-            .browse
-            .folder_filter()
-            .map(|folder| if folder.is_empty() { "the Library root".to_string() } else { folder.to_string() })
-            .unwrap_or_else(|| "the Library root".to_string());
+        let destination = if making_album {
+            "the Library".to_string()
+        } else {
+            app.model
+                .browse
+                .folder_filter()
+                .and_then(|scope| scope.split('/').next().map(str::to_string))
+                .unwrap_or_else(|| "the Library".to_string())
+        };
         let field = render_text_input(
             "library-new-folder-input",
             state,
@@ -921,7 +929,7 @@ fn centre(
                 width: 190.0,
                 height: 22.0,
                 font_size: 11.0,
-                placeholder: SharedString::from("Folder name"),
+                placeholder: SharedString::from(if making_album { "Album name" } else { "Folder name" }),
                 ruled: true,
                 serif: false,
                 ..Default::default()
@@ -932,9 +940,15 @@ fn centre(
             |this, event, _window, cx| {
                 match this.library.new_folder.as_mut().map(|state| state.handle_key_event(event, cx)) {
                     Some(TextInputOutcome::Commit(text)) => {
-                        match this.model.library_new_folder(&text) {
+                        let made = if this.library.new_album {
+                            this.model.library_new_album(&text)
+                        } else {
+                            this.model.library_new_folder(&text)
+                        };
+                        match made {
                             Ok(_) => {
                                 this.library.new_folder = None;
+                                this.library.new_album = false;
                                 this.library.report = None;
                                 this.library.page = Page::Photos;
                             }
@@ -942,7 +956,10 @@ fn centre(
                         }
                         this.after_model_update(cx);
                     }
-                    Some(TextInputOutcome::Cancel) => this.library.new_folder = None,
+                    Some(TextInputOutcome::Cancel) => {
+                        this.library.new_folder = None;
+                        this.library.new_album = false;
+                    }
                     _ => {}
                 }
                 cx.notify();
@@ -968,11 +985,12 @@ fn centre(
                     .font(note_font.clone())
                     .text_size(px(note_size))
                     .text_color(theme.dim)
-                    .child(format!("New folder in {destination}")),
+                    .child(if making_album { "New album".to_string() } else { format!("New folder in {destination}") }),
             )
             .child(field)
             .child(word_button(theme, "library-new-folder-cancel", "Cancel", false, cx, |this, _window, cx| {
                 this.library.new_folder = None;
+                this.library.new_album = false;
                 cx.notify()
             }))
             .into_any_element()
@@ -1085,14 +1103,18 @@ fn centre(
             }))
     });
 
-    let body = if app.model.browse.root().is_none() {
+    let body = if !app.model.browse.has_catalog() {
         empty_state(
             theme,
-            "Choose a folder",
-            "Negs reads it and every folder inside it. Import copies photographs into it; originals stay put.",
-            "Choose Folder…",
+            "Make an album",
+            "Albums hold folders and folders hold photographs. Import photographs into a folder; the files stay where they are.",
+            "New Album…",
             cx,
-            |this, window, cx| this.choose_library_folder(window, cx),
+            |this, _window, cx| {
+                this.library.new_album = true;
+                this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
+                cx.notify();
+            },
         )
     } else if cards.is_empty() {
         let narrowed = !chips.is_empty() || !app.model.browse.review_filters().is_empty();
@@ -1228,13 +1250,14 @@ fn open_menu(app: &mut NegsApp, window: &Window, entries: Vec<Entry>, cx: &mut C
 }
 
 fn open_add_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let has_root = app.model.browse.root().is_some();
+    let has_album = app.model.browse.has_catalog();
+    let has_folder = app.model.browse.folder_filter().is_some_and(|scope| scope.contains('/'));
     let entries = vec![
-        menu_entry("Import Photos…", Command::LibraryImport, has_root, false),
-        menu_entry("New Folder…", Command::LibraryNewFolder, has_root, false),
+        menu_entry("Import Photos…", Command::LibraryImport, has_folder, false),
+        menu_entry("New Folder…", Command::LibraryNewFolder, has_album, false),
+        menu_entry("New Album…", Command::LibraryNewAlbum, true, false),
         menu_rule(),
-        menu_entry("Choose Library Folder…", Command::LibraryChooseRoot, true, false),
-        menu_entry("Rescan", Command::LibraryRescan, has_root, false),
+        menu_entry("Rescan", Command::LibraryRescan, has_album, false),
     ];
     open_menu(app, window, entries, cx);
 }
@@ -1250,7 +1273,7 @@ fn open_sort_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsA
 }
 
 fn open_analyze_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let has_root = app.model.browse.root().is_some();
+    let has_root = app.model.browse.has_catalog();
     let entries = vec![
         menu_entry("Analyze New", Command::LibraryAnalyzeNew, has_root, false),
         menu_entry("Analyze All Again", Command::LibraryAnalyzeAll, has_root, false),
@@ -3465,36 +3488,11 @@ fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: 
 // MARK: Actions
 
 impl NegsApp {
-    /// File › Choose Folder… in the Library: the whole tree's root.
-    pub fn choose_library_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(SharedString::from("Choose Library Folder")),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |app, cx| {
-                        app.library.report = match app.model.library_choose_root(&path) {
-                            Ok(_) => None,
-                            Err(reason) => Some(reason),
-                        };
-                        app.after_model_update(cx);
-                        cx.notify();
-                    });
-                }
-            }
-        })
-        .detach();
-        let _ = window;
-    }
-
-    /// Imports photographs and their sidecars into the folder the rail shows.
+    /// Lists photographs in the folder the rail shows. The files stay where
+    /// they are; the catalog only names them.
     pub fn import_into_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.library_root().is_none() {
-            self.library.report = Some("Choose a Library folder first.".into());
+        if !self.model.browse.folder_filter().is_some_and(|scope| scope.contains('/')) {
+            self.library.report = Some("Choose a folder to import into.".into());
             cx.notify();
             return;
         }

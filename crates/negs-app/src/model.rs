@@ -784,7 +784,12 @@ impl Model {
         // Each launch starts with both editing panels available, even if they
         // were hidden in the previous session. F6/F7 still toggle them in use.
         prefs.filmstrip_visible = true;
-        let library_root = prefs.library.root.clone();
+        let library_catalog = prefs
+            .library
+            .catalog
+            .as_ref()
+            .map(|value| negs_library::catalog::Catalog::from_json(&library_map::to_json(value)))
+            .unwrap_or_default();
         let cull_settings = prefs.library.cull_settings();
         let lightroom = lightroom::State::remembered(&prefs);
         Self {
@@ -906,9 +911,7 @@ impl Model {
             browse: {
                 let mut browse = negs_library::browse::Browse::new();
                 browse.set_settings(cull_settings);
-                if let Some(root) = library_root {
-                    browse.set_root(Some(root));
-                }
+                browse.set_catalog(library_catalog);
                 browse
             },
             cull: cull::Cull::default(),
@@ -1140,8 +1143,8 @@ impl Model {
         // read-only, and the platform cache folder is theirs.
         self.cull.cache = negs_library::cull::Cache::load(&negs_library::cull::Cache::path(&crate::session::cache_dir()));
         self.paths = Some(paths);
-        // The Library's tree, as last read. The root is read once per launch.
-        if self.shelf.enabled && self.browse.root().is_some() {
+        // The Library's albums, as last read. Read once per launch.
+        if self.shelf.enabled && self.browse.has_catalog() {
             self.library_restore();
             let _ = self.library_read();
         }

@@ -59,7 +59,7 @@ pub enum Command {
     /// The Library toolbar's Add menu.
     LibraryImport,
     LibraryNewFolder,
-    LibraryChooseRoot,
+    LibraryNewAlbum,
     LibraryRescan,
     /// The Library toolbar's Analyze menu.
     LibraryAnalyzeNew,
@@ -456,12 +456,15 @@ impl NegsApp {
                 return;
             }
             Command::LibraryNewFolder => {
+                self.library.new_album = false;
                 self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
                 cx.notify();
                 return;
             }
-            Command::LibraryChooseRoot => {
-                self.choose_library_folder(window, cx);
+            Command::LibraryNewAlbum => {
+                self.library.new_album = true;
+                self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
+                cx.notify();
                 return;
             }
             Command::LibraryCullSettings => {
@@ -480,7 +483,7 @@ impl NegsApp {
         let model = &mut self.model;
         match command {
             Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..)
-            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryChooseRoot
+            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum
             | Command::LibraryCullSettings => {}
             Command::Export => return crate::export_card::open(self, true, cx),
             Command::Lightroom(kind) => model.open_in_lightroom(kind),

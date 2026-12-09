@@ -1,12 +1,14 @@
-//! The Library workspace's browse state on the model: one root folder, the
-//! tree read under it, the sidebar's sets, search, folder scope, selection
-//! and the marks written to each photograph's sidecar (`MediaLibrary.swift`).
-//! The files and the maths are `negs_library::browse`; this decides when they
-//! run and keeps the preferences in step.
+//! The Library workspace's browse state on the model: the virtual album
+//! catalog (albums hold folders, folders hold photograph paths), the
+//! sidebar's sets, search, folder scope, selection and the marks written to
+//! each photograph's sidecar. The files and the maths are
+//! `negs_library::browse`; this decides when they run and keeps the
+//! preferences in step.
 
 use std::path::{Path, PathBuf};
 
 use negs_library::browse::{Browse, ImportReport, Known, Set, Sort};
+use negs_library::catalog::Catalog;
 use negs_library::delete::{Bin, DeletePlan, Question};
 use negs_library::{Flag, Item};
 use serde_json::{Map, Value};
@@ -17,12 +19,11 @@ use super::{LibraryKey, Model, Workspace, dirty};
 /// The app version written into a sidecar a Library mark makes.
 const APP: &str = env!("CARGO_PKG_VERSION");
 
-impl Model {
-    // MARK: The root
+/// The known table's one key: the catalog is the library, not a root.
+const KNOWN: &str = "catalog";
 
-    pub fn library_root(&self) -> Option<&Path> {
-        self.browse.root()
-    }
+impl Model {
+    // MARK: The catalog
 
     pub fn library_browse(&self) -> &Browse {
         &self.browse
@@ -32,31 +33,72 @@ impl Model {
         &mut self.browse
     }
 
-    /// The Library's tree as it was last read, and the remembered paths of
-    /// files gone offline, from the preferences.
+    /// The Library's albums and the remembered paths of files gone offline,
+    /// from the preferences.
     pub fn library_restore(&mut self) {
-        if let Some(root) = self.prefs.library.root.clone() {
-            self.browse.set_root(Some(root.clone()));
-            let known = self.library_known_table(&root);
-            self.browse.set_known(known);
-        }
+        let catalog = self
+            .prefs
+            .library
+            .catalog
+            .as_ref()
+            .map(|value| Catalog::from_json(&to_json(value)))
+            .unwrap_or_default();
+        self.browse.set_catalog(catalog);
+        self.browse.set_known(self.library_known_table());
     }
 
-    /// Chooses the Library's one root: the whole tree, read at once. The
-    /// choice is remembered; the previous root's known paths stay its own.
-    pub fn library_choose_root(&mut self, root: &Path) -> Result<usize, String> {
-        self.browse.set_root(Some(root.to_path_buf()));
-        let known = self.library_known_table(root);
-        self.browse.set_known(known);
-        let read = self.library_read();
-        if read.is_ok() {
-            self.prefs.library.root = Some(root.to_path_buf());
-            self.prefs.save();
-        }
-        read
+    /// Remembers the hierarchy, so albums, folders and their photographs
+    /// survive a relaunch.
+    fn library_save_catalog(&mut self) {
+        self.prefs.library.catalog = Some(to_value(&self.browse.catalog().to_json()));
+        self.prefs.save();
     }
 
-    /// Reads the tree again, as Rescan does: what is on disk now, with the
+    /// Makes an album and reads the sheet again.
+    pub fn library_new_album(&mut self, name: &str) -> Result<String, String> {
+        let album = self.browse.new_album(name)?;
+        self.library_save_catalog();
+        self.library_read()?;
+        Ok(album)
+    }
+
+    /// Makes a virtual folder in the album the rail shows, else the first
+    /// album, and reads the sheet again so it appears.
+    pub fn library_new_folder(&mut self, name: &str) -> Result<String, String> {
+        let album = self
+            .browse
+            .folder_filter()
+            .map(|scope| scope.split('/').next().unwrap_or(scope).to_string())
+            .or_else(|| self.browse.catalog().albums.first().map(|album| album.name.clone()))
+            .ok_or("Make an album first.")?;
+        let made = self.browse.new_folder(&album, name)?;
+        self.library_save_catalog();
+        self.library_read()?;
+        self.library_folder(Some(made.clone()));
+        Ok(made)
+    }
+
+    /// A photograph opened before any album existed becomes a folder of its
+    /// own, in an album called "Library": the files stay where they are.
+    pub fn library_adopt_folder(&mut self, folder: &Path) -> Result<usize, String> {
+        let name = folder
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Library".into());
+        if self.browse.catalog().album("Library").is_none() {
+            self.browse.new_album("Library")?;
+        }
+        let scope = match self.browse.catalog().album("Library").and_then(|album| album.folders.iter().find(|f| f.name == name)) {
+            Some(_) => format!("Library/{name}"),
+            None => self.browse.new_folder("Library", &name)?,
+        };
+        self.browse.import(&scope, &[folder.to_path_buf()]);
+        self.library_save_catalog();
+        self.library_read()
+    }
+
+    /// Reads the catalog again, as Rescan does: what is on disk now, with the
     /// marks in the sidecars beside each photograph.
     pub fn library_read(&mut self) -> Result<usize, String> {
         let pairing = !self.prefs.library.separate_camera_jpegs;
@@ -171,7 +213,7 @@ impl Model {
     }
 
     /// Moves the plan's files to the bin as one undo step, then reads the
-    /// tree again. The photograph where the deleted one stood becomes
+    /// catalog again. The photograph where the deleted one stood becomes
     /// current (`deletePhotos`). Returns how many files went.
     pub fn browse_delete(&mut self, plan: DeletePlan, permanent: bool) -> Result<usize, String> {
         let order: Vec<Item> = self.browse.shown().iter().map(|photo| photo.item()).collect();
@@ -232,28 +274,15 @@ impl Model {
         self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
     }
 
-    // MARK: Folders and imports
+    // MARK: Imports
 
-    /// Makes a folder in the folder the rail shows, or at the root, and reads
-    /// the tree again so it appears.
-    pub fn library_new_folder(&mut self, name: &str) -> Result<String, String> {
-        let parent = self.browse.folder_filter().map(str::to_string);
-        let made = self.browse.new_folder(parent.as_deref(), name)?;
-        self.library_read()?;
-        self.library_folder(Some(made.clone()));
-        Ok(made)
-    }
-
-    /// Copies photographs and their sidecars into the folder the rail shows,
-    /// or the root. Originals stay where they are.
+    /// Lists `sources` in the folder the rail shows; the photographs stay
+    /// where they are. None until a folder is chosen.
     pub fn library_import(&mut self, sources: &[PathBuf]) -> Option<ImportReport> {
-        let root = self.browse.root().map(Path::to_path_buf)?;
-        let destination = match self.browse.folder_filter().map(str::to_string) {
-            Some(folder) if !folder.is_empty() => root.join(folder),
-            _ => root,
-        };
-        let report = self.browse.import(sources, &destination);
+        let scope = self.browse.folder_filter()?.to_string();
+        let report = self.browse.import(&scope, sources);
         if report.imported > 0 {
+            self.library_save_catalog();
             let _ = self.library_read();
         }
         Some(report)
@@ -261,21 +290,20 @@ impl Model {
 
     // MARK: Remembered paths
 
-    /// The known paths and marks of `root`, as the preferences keep them.
-    fn library_known_table(&self, root: &Path) -> Known {
+    /// The known paths and marks, as the preferences keep them: a removed
+    /// drive or card keeps the ratings and flags it had.
+    fn library_known_table(&self) -> Known {
         self.prefs
             .library
             .known
             .as_ref()
-            .and_then(|tables| tables.get(&root.display().to_string()))
+            .and_then(|tables| tables.get(KNOWN))
             .map(|table| Known::from_json(&to_json(table)))
             .unwrap_or_default()
     }
 
-    /// Writes the current root's known paths and marks back, so a drive that
-    /// goes offline keeps the ratings and flags it had.
+    /// Writes the known paths and marks back.
     pub(super) fn library_remember_known(&mut self) {
-        let Some(root) = self.browse.root().map(|root| root.display().to_string()) else { return };
         let mut tables: Map<String, Value> = self
             .prefs
             .library
@@ -284,7 +312,7 @@ impl Model {
             .and_then(Value::as_object)
             .map(|tables| tables.clone())
             .unwrap_or_default();
-        tables.insert(root, to_value(&self.browse.known().to_json()));
+        tables.insert(KNOWN.into(), to_value(&self.browse.known().to_json()));
         self.prefs.library.known = Some(Value::Object(tables));
         self.prefs.save();
     }

@@ -5,6 +5,23 @@ Responsibility: see `crates/negs-library/README.md` and `crates/negs-library/Car
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.
 
+## The catalog
+
+`catalog.rs` is the Library's hierarchy: a `Catalog` holds `Album`s, an album
+holds `Folder`s, and a folder holds the paths of the photographs imported into
+it. Nothing is copied, moved or written beside them: a photograph stays in its
+own directory and only its path is listed, so its sidecar stays with it. An
+import takes a directory's photographs or the files named; it skips anything
+already listed and anything that is not a photograph.
+
+`Browse` (`browse.rs`) scans that catalog (`set_catalog`, `scan`): every path
+becomes a `Browsed` with its `"Album/Folder"` scope, a missing file keeps the
+marks the known table had, and `folders()` lists each album row (depth 0, its
+folders' total) above its folder rows (depth 1). A folder scope selects one
+folder (`Reel/Day 1`) or a whole album (`Reel`); `in_scope` makes an album row
+show every folder it holds. `new_album`, `new_folder` and `import` change the
+hierarchy; the front end owns its JSON.
+
 ## Statistics scope
 
 A Statistics row scopes the sheet through `Browse::apply_scope(Scope)`

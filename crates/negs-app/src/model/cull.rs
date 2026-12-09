@@ -119,8 +119,8 @@ impl Model {
         if self.cull.running {
             return;
         }
-        if self.browse.root().is_none() {
-            self.error = Some("Choose a Library folder first.".into());
+        if !self.browse.has_catalog() {
+            self.error = Some("Make an album first.".into());
             self.mark(dirty::ERROR);
             return;
         }

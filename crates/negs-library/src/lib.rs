@@ -1,4 +1,5 @@
 pub mod browse;
+pub mod catalog;
 pub mod cull;
 pub mod delete;
 pub mod edits;

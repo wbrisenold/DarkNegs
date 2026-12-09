@@ -1,11 +1,13 @@
-//! The Library as one folder tree (`MediaLibrary.swift`): a recursive scan
-//! under one root, each folder's count, the sidebar's sets, search, folder
-//! scope, selection, and the marks that live in each photograph's sidecar.
+//! The Library as a virtual album tree: albums hold folders, folders hold
+//! the paths of photographed imported into them, and each photograph stays
+//! where it is on disk. The sidebar's sets, search, folder scope, selection,
+//! and the marks that live in each photograph's sidecar read that catalog.
 //!
-//! Pure: nothing is scanned or written until the front end asks, and the
-//! remembered paths of files gone offline are handed in and out (`Known`), so
-//! the front end owns where they are kept.
+//! Pure: nothing is scanned or written until the front end asks, the catalog
+//! is handed in and out (`Catalog`), and the remembered paths of files gone
+//! offline are too (`Known`), so the front end owns where they are kept.
 
+use crate::catalog::Catalog;
 use crate::cull::{self, Analysis, Filter as CullFilter, Settings};
 use crate::delete::{Bin, DeletePlan, Question};
 use crate::folder::{self, PhotoFile};
@@ -17,10 +19,6 @@ use crate::stats::{self, StatFilter};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// How deep the scan walks: deeper than any shoot, and bounded so a link
-/// loop cannot run forever.
-const MAX_DEPTH: usize = 64;
 
 /// A sidebar set: which photographs the rail shows (`LibraryFilter`). The
 /// folder tree and a search narrow within it.
@@ -99,7 +97,7 @@ impl Sort {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Browsed {
     pub file: PhotoFile,
-    /// The folder holding it, relative to the root; empty at the root.
+    /// The folder holding it, its `"Album/Folder"` scope.
     pub folder: String,
     /// 0 (unrated) to 5 stars.
     pub rating: u8,
@@ -124,7 +122,7 @@ impl Browsed {
         &self.file.name
     }
 
-    /// The folder's word for the inspector: "Library root" at the root.
+    /// The folder's word for the inspector: its `"Album/Folder"` scope.
     pub fn folder_label(&self) -> &str {
         if self.folder.is_empty() { "Library root" } else { &self.folder }
     }
@@ -350,10 +348,10 @@ impl ImportReport {
     }
 }
 
-/// The Library: one root, read as it is.
+/// The Library: a catalog of albums and folders over files left in place.
 #[derive(Clone, Debug, Default)]
 pub struct Browse {
-    root: Option<PathBuf>,
+    catalog: Catalog,
     photos: Vec<Browsed>,
     folders: Vec<Folder>,
     set: Set,
@@ -394,20 +392,24 @@ impl Browse {
         Browse::default()
     }
 
-    // MARK: The root
+    // MARK: The catalog
 
-    pub fn root(&self) -> Option<&Path> {
-        self.root.as_deref()
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
     }
 
-    /// Sets the root and forgets the tree read under the last one. The scan
+    pub fn has_catalog(&self) -> bool {
+        !self.catalog.albums.is_empty()
+    }
+
+    /// Replaces the hierarchy and forgets what was read under it. The scan
     /// is the front end's next call.
-    pub fn set_root(&mut self, root: Option<PathBuf>) {
-        if self.root == root {
+    pub fn set_catalog(&mut self, catalog: Catalog) {
+        if self.catalog == catalog {
             return;
         }
         self.touch();
-        self.root = root;
+        self.catalog = catalog;
         self.photos.clear();
         self.folders.clear();
         self.analysis.clear();
@@ -415,6 +417,38 @@ impl Browse {
         self.folder = None;
         self.failure = None;
         self.scanned = 0;
+    }
+
+    /// Makes an album; the front end saves the catalog and scans again.
+    pub fn new_album(&mut self, name: &str) -> Result<String, String> {
+        let album = self.catalog.add_album(name)?;
+        self.touch();
+        Ok(album)
+    }
+
+    /// Makes a folder in `album`; the front end saves the catalog and scans.
+    pub fn new_folder(&mut self, album: &str, name: &str) -> Result<String, String> {
+        let scope = self.catalog.add_folder(album, name)?;
+        self.touch();
+        Ok(scope)
+    }
+
+    /// Adds `sources` to the folder `scope`, where they are: a directory's
+    /// photographs, or the photographs named. Returns what it took and what
+    /// it could not. The front end saves the catalog and scans again.
+    pub fn import(&mut self, scope: &str, sources: &[PathBuf]) -> ImportReport {
+        let mut report = ImportReport::default();
+        match self.catalog.add_photos(scope, sources) {
+            Ok(added) => {
+                report.imported = added.added;
+                report.skipped = added.skipped;
+                if added.added > 0 {
+                    self.touch();
+                }
+            }
+            Err(reason) => report.failures.push(reason),
+        }
+        report
     }
 
     pub fn known(&self) -> &Known {
@@ -456,57 +490,54 @@ impl Browse {
 
     // MARK: Reading the tree
 
-    /// Reads the tree under the root again, with the sidecars beside each
-    /// photograph: its photographs, every folder with its count, and the
-    /// remembered paths no longer there. Returns how many photographs were
-    /// found. The selection is pruned to what is still shown.
+    /// Reads the catalog again, with the sidecars beside each photograph: its
+    /// photographs, every album and folder with its count, and the paths no
+    /// longer on disk. Returns how many photographs were found. The selection
+    /// is pruned to what is still shown.
     pub fn scan(&mut self, pairing: bool, sidecars: bool) -> Result<usize, String> {
-        // Before the tree goes: the cache's indices point at it, and both
-        // early returns below leave it empty.
+        // Before the list goes: the cache's indices point at it.
         self.touch();
         self.failure = None;
         self.photos.clear();
         self.folders.clear();
         self.scanned = 0;
-        let Some(root) = self.root.clone() else {
+        if !self.has_catalog() {
             self.selection = Selection::default();
             return Ok(0);
-        };
-        if !root.is_dir() {
-            let reason = format!("“{}” is not there.", root.display());
-            self.failure = Some(reason.clone());
-            return Err(reason);
         }
-        let walked = walk(&root, pairing);
-        let mut photos: Vec<Browsed> = Vec::with_capacity(walked.photos.len());
-        let mut found: HashSet<String> = HashSet::with_capacity(walked.photos.len());
-        for (file, folder) in walked.photos {
-            found.insert(key_of(&file.path));
-            let (variant, defaults_version, rating, flag, edited, problem) = read_marks(&file.path, sidecars);
-            photos.push(Browsed { file, folder, rating, flag, edited, problem, missing: false, variant, defaults_version });
-        }
-        // Remembered paths that are no longer here stay, under Missing, with
-        // the marks they had when they went offline.
-        for path in self.known.paths.iter() {
-            if found.contains(path) {
+        let mut seen: HashSet<String> = HashSet::new();
+        let listed: Vec<(String, PathBuf)> = self
+            .catalog
+            .photos()
+            .into_iter()
+            .filter(|(_, path)| seen.insert(key_of(path)))
+            .collect();
+        let raws: HashSet<PathBuf> = listed.iter().map(|(_, path)| path.clone()).filter(|path| folder::is_raw(path)).collect();
+        let mut photos: Vec<Browsed> = Vec::with_capacity(listed.len());
+        for (folder, path) in listed {
+            // A camera JPEG beside a RAW in the catalog goes with it.
+            if pairing && folder::is_camera_picture(&path) && folder::paired_raw(&path).is_some_and(|raw| raws.contains(&raw)) {
                 continue;
             }
-            let path = PathBuf::from(path);
-            if !path.starts_with(&root) {
-                continue;
-            }
-            let mark = self.known.mark(&path);
-            let folder = relative(path.parent().unwrap_or(&root), &root);
+            let (variant, defaults_version, rating, flag, edited, problem) = read_marks(&path, sidecars);
+            let missing = !path.is_file();
+            let (rating, flag) = if missing {
+                let mark = self.known.mark(&path);
+                (mark.rating, mark.flag)
+            } else {
+                self.known.set(&path, rating, flag);
+                (rating, flag)
+            };
             photos.push(Browsed {
                 file: PhotoFile::new(path, None),
                 folder,
-                rating: mark.rating,
-                flag: mark.flag,
-                edited: false,
-                problem: None,
-                missing: true,
-                variant: None,
-                defaults_version: LATEST_DEFAULTS,
+                rating,
+                flag,
+                edited,
+                problem,
+                missing,
+                variant,
+                defaults_version,
             });
         }
         photos.sort_by(|a, b| folder::standard_compare(&key_of(&a.file.path), &key_of(&b.file.path)));
@@ -514,21 +545,20 @@ impl Browse {
         for photo in &photos {
             if !photo.missing {
                 *counts.entry(photo.folder.clone()).or_default() += 1;
-                self.known.set(&photo.file.path, photo.rating, photo.flag);
             }
         }
-        self.folders = walked
-            .folders
-            .iter()
-            .filter(|path| !path.is_empty())
-            .map(|path| Folder {
-                name: path.rsplit('/').next().unwrap_or(path).to_string(),
-                depth: path.matches('/').count(),
-                count: counts.get(path).copied().unwrap_or(0),
-                path: path.clone(),
-            })
-            .collect();
-        self.folders.sort_by(|a, b| folder::standard_compare(&a.path, &b.path));
+        for album in &self.catalog.albums {
+            let mut total = 0;
+            let mut rows = Vec::with_capacity(album.folders.len());
+            for folder in &album.folders {
+                let path = format!("{}/{}", album.name, folder.name);
+                let count = counts.get(path.as_str()).copied().unwrap_or(0);
+                total += count;
+                rows.push(Folder { name: folder.name.clone(), depth: 1, count, path });
+            }
+            self.folders.push(Folder { name: album.name.clone(), depth: 0, count: total, path: album.name.clone() });
+            self.folders.extend(rows);
+        }
         self.scanned = photos.len();
         self.photos = photos;
         self.prune_selection();
@@ -642,7 +672,7 @@ impl Browse {
                     return false;
                 }
                 if let Some(folder) = &self.folder
-                    && &photo.folder != folder
+                    && !in_scope(&photo.folder, folder)
                 {
                     return false;
                 }
@@ -1153,96 +1183,12 @@ impl Browse {
         back
     }
 
-    // MARK: Folders and imports
-
-    /// Makes `name` under `parent` (the root when it's empty) and returns its
-    /// relative path.
-    pub fn new_folder(&self, parent: Option<&str>, name: &str) -> Result<String, String> {
-        let root = self.root.as_deref().ok_or("Choose a Library folder first.")?;
-        let name = name.trim();
-        if name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains(':') {
-            return Err("Use a name without slashes or a leading dot.".into());
-        }
-        let parent_folder = parent.unwrap_or("");
-        let destination = if parent_folder.is_empty() { root.to_path_buf() } else { root.join(parent_folder) };
-        if !destination.is_dir() {
-            return Err(format!("“{parent_folder}” is not there."));
-        }
-        let folder = destination.join(name);
-        if folder.exists() {
-            return Err(format!("“{name}” already exists."));
-        }
-        std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
-        Ok(if parent_folder.is_empty() { name.to_string() } else { format!("{parent_folder}/{name}") })
-    }
-
-    /// Copies photographs and their `.negs` sidecars, or whole folders of
-    /// them, into `destination`. Originals stay where they are.
-    pub fn import(&self, sources: &[PathBuf], destination: &Path) -> ImportReport {
-        let mut report = ImportReport::default();
-        for source in sources {
-            if source.is_dir() {
-                copy_folder(source, destination, &mut report);
-            } else if folder::is_photo(source) {
-                copy_photo(source, destination, &mut report);
-            } else {
-                report.skipped += 1;
-            }
-        }
-        report
-    }
 }
 
-/// The tree under `root`: every photograph with the folder holding it, and
-/// every folder's relative path. Hidden folders, links and packages are
-/// skipped (`MediaLibrary.walk`).
-fn walk(root: &Path, pairing: bool) -> Walked {
-    let mut walked = Walked::default();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
-    while let Some((directory, depth)) = stack.pop() {
-        if depth > MAX_DEPTH || !seen.insert(directory.clone()) {
-            continue;
-        }
-        if let Ok(listing) = folder::listing(&directory, pairing) {
-            let folder = relative(&directory, root);
-            walked.photos.extend(listing.photos.into_iter().map(|file| (file, folder.clone())));
-        }
-        let Ok(entries) = std::fs::read_dir(&directory) else { continue };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else { continue };
-            if !kind.is_dir() || kind.is_symlink() {
-                continue;
-            }
-            let child = directory.join(&name);
-            walked.folders.push(relative(&child, root));
-            stack.push((child, depth + 1));
-        }
-    }
-    finish_walk(&mut walked);
-    walked
-}
-
-#[derive(Default)]
-struct Walked {
-    photos: Vec<(PhotoFile, String)>,
-    folders: Vec<String>,
-}
-
-/// Every folder's path, the root's empty sentinel included, in one order.
-fn finish_walk(walked: &mut Walked) {
-    walked.folders.push(String::new());
-    walked.folders.sort();
-    walked.folders.dedup();
-}
-
-/// `path`'s relative path under `root`; the root itself is empty.
-fn relative(path: &Path, root: &Path) -> String {
-    path.strip_prefix(root).map(|tail| tail.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| path.to_string_lossy().into_owned())
+/// Whether `folder` (an `"Album/Folder"` scope) is `scope` or inside it: an
+/// album row shows every folder it holds.
+fn in_scope(folder: &str, scope: &str) -> bool {
+    folder == scope || folder.strip_prefix(scope).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// A sidecar's marks, and what a write needs to patch it.
@@ -1304,77 +1250,19 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { y + 1 } else { y }, month, day)
 }
 
-/// A free name beside `destination`: `IMG_0412 (2).CR3` (`LibraryImporter`).
-fn free_name(destination: &Path, name: &str) -> PathBuf {
-    let candidate = destination.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = Path::new(name);
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let extension = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    for number in 2..10_000usize {
-        let candidate = destination.join(format!("{stem} ({number}){extension}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    candidate
-}
-
-fn copy_photo(source: &Path, destination: &Path, report: &mut ImportReport) {
-    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let target = free_name(destination, &name);
-    match std::fs::copy(source, &target) {
-        Ok(_) => report.imported += 1,
-        Err(error) => {
-            report.failures.push(format!("{name}: {error}"));
-            return;
-        }
-    }
-    let sidecar = sidecar::sidecar_path(source);
-    if sidecar.exists() {
-        let beside = sidecar::sidecar_path(&target);
-        if let Err(error) = std::fs::copy(&sidecar, &beside) {
-            report.failures.push(format!("{}: {error}", sidecar.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-        }
-    }
-}
-
-/// A chosen folder is recreated with only its photographs and `.negs` files.
-fn copy_folder(source: &Path, destination: &Path, report: &mut ImportReport) {
-    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if name.is_empty() || destination.starts_with(source) {
-        report.failures.push("Choose a destination outside the folder being imported.".into());
-        return;
-    }
-    let target = free_name(destination, &name);
-    if let Err(error) = std::fs::create_dir_all(&target) {
-        report.failures.push(format!("{name}: {error}"));
-        return;
-    }
-    for entry in std::fs::read_dir(source).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() {
-            copy_folder(&path, &target, report);
-        } else if folder::is_photo(&path) {
-            copy_photo(&path, &target, report);
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Two disk folders in one album, `Reel`: `a` and `b`. The files stay in
+    /// those folders; the catalog only names them.
     fn tree(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("negs-browse-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("shoot-a")).unwrap();
         std::fs::create_dir_all(dir.join("shoot-b")).unwrap();
-        std::fs::create_dir_all(dir.join("shoot-b/empty")).unwrap();
-        for (path, rating) in [("one.jpg", 3u8), ("shoot-a/two.jpg", 5), ("shoot-a/three.cr3", 0), ("shoot-b/four.jpg", 1)] {
+        for (path, rating) in [("shoot-a/one.jpg", 3u8), ("shoot-a/two.jpg", 5), ("shoot-a/three.cr3", 0), ("shoot-b/four.jpg", 1)] {
             let file = dir.join(path);
             std::fs::write(&file, b"x").unwrap();
             if rating > 0 {
@@ -1388,8 +1276,16 @@ mod tests {
 
     fn browsed(tag: &str) -> (Browse, PathBuf) {
         let root = tree(tag);
+        let mut catalog = Catalog::default();
+        catalog.add_album("Reel").unwrap();
+        catalog.add_folder("Reel", "empty").unwrap();
+        for (folder, dir) in [("a", "shoot-a"), ("b", "shoot-b")] {
+            let scope = catalog.add_folder("Reel", folder).unwrap();
+            let sources: Vec<PathBuf> = std::fs::read_dir(root.join(dir)).unwrap().flatten().map(|entry| entry.path()).filter(|path| crate::folder::is_photo(path)).collect();
+            catalog.add_photos(&scope, &sources).unwrap();
+        }
         let mut browse = Browse::new();
-        browse.set_root(Some(root.clone()));
+        browse.set_catalog(catalog);
         browse.scan(true, true).unwrap();
         (browse, root)
     }
@@ -1399,15 +1295,15 @@ mod tests {
         let (browse, root) = browsed("tree");
         assert_eq!(browse.scanned(), 4);
         let folders: Vec<(&str, usize, usize)> = browse.folders().iter().map(|f| (f.name.as_str(), f.depth, f.count)).collect();
-        assert_eq!(folders, [("shoot-a", 0, 2), ("shoot-b", 0, 1), ("empty", 1, 0)]);
+        assert_eq!(folders, [("Reel", 0, 4), ("a", 1, 3), ("b", 1, 1), ("empty", 1, 0)]);
         assert_eq!(browse.count(Set::All), 4);
         assert_eq!(browse.count(Set::Unrated), 1, "three.cr3 has no sidecar");
         assert_eq!(browse.count(Set::Picks), 0);
         assert_eq!(browse.count(Set::FiveStars), 1);
         let rated: Vec<(u8, Option<Flag>)> = browse.photos().iter().filter(|p| !p.missing).map(|p| (p.rating, p.flag)).collect();
-        assert_eq!(rated, [(3, None), (0, None), (5, None), (1, None)], "Finder's order, root first");
-        assert_eq!(browse.photos()[1].folder_label(), "shoot-a");
-        assert_eq!(browse.photos()[0].folder_label(), "Library root");
+        assert_eq!(rated, [(3, None), (0, None), (5, None), (1, None)], "Finder's order");
+        assert_eq!(browse.photos()[1].folder_label(), "Reel/a");
+        assert_eq!(browse.photos()[0].folder_label(), "Reel/a");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1418,14 +1314,14 @@ mod tests {
         assert_eq!(browse.shown().len(), 1);
         assert_eq!(browse.chips(), [Chip::Set(Set::FiveStars)]);
         browse.set_set(Set::All);
-        browse.set_search("shoot-a");
-        assert_eq!(browse.shown().len(), 2, "the folder is part of what search reads");
+        browse.set_search("Reel/a");
+        assert_eq!(browse.shown().len(), 3, "the folder is part of what search reads");
         browse.set_search("three");
         assert_eq!(browse.shown().len(), 1);
         browse.set_search("");
-        browse.set_folder(Some("shoot-a".into()));
-        assert_eq!(browse.shown().len(), 2, "a folder shows its own photographs");
-        assert_eq!(browse.chips()[0].label(""), "shoot-a");
+        browse.set_folder(Some("Reel/a".into()));
+        assert_eq!(browse.shown().len(), 3, "a folder shows its own photographs");
+        assert_eq!(browse.chips()[0].label(""), "Reel/a");
         browse.clear_filters();
         assert!(browse.chips().is_empty());
         assert_eq!(browse.shown().len(), 4);
@@ -1573,15 +1469,15 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// A scan that fails after the tree went shows nothing: the cache's
-    /// indices are gone with it.
+    /// An empty catalog shows nothing: the cache's indices go with it.
     #[test]
-    fn a_failed_scan_shows_nothing() {
-        let (mut browse, root) = browsed("failed-scan");
+    fn an_empty_catalog_shows_nothing() {
+        let (mut browse, root) = browsed("empty-catalog");
         assert_eq!(browse.shown().len(), 4, "warm");
-        std::fs::remove_dir_all(&root).unwrap();
-        assert!(browse.scan(true, true).is_err());
+        browse.set_catalog(Catalog::default());
+        assert_eq!(browse.scan(true, true).unwrap(), 0);
         assert!(browse.shown().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Warm list follows every narrowing: none is served stale.
@@ -1596,8 +1492,8 @@ mod tests {
         browse.set_set(Set::Unrated);
         assert_eq!(browse.shown().len(), 1, "set");
         browse.set_set(Set::All);
-        browse.set_folder(Some("shoot-a".into()));
-        assert_eq!(browse.shown().len(), 2, "folder");
+        browse.set_folder(Some("Reel/a".into()));
+        assert_eq!(browse.shown().len(), 3, "folder");
         browse.clear_filters();
         browse.set_sort(Sort::Rating);
         assert_eq!(browse.shown()[0].rating, 5, "sort");
@@ -1658,14 +1554,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_folder_and_an_import_stay_inside_the_root() {
+    fn a_new_album_folder_and_an_import_keep_the_files_where_they_are() {
         let (mut browse, root) = browsed("import");
-        assert_eq!(browse.new_folder(None, "shoot-c").unwrap(), "shoot-c");
-        assert_eq!(browse.new_folder(Some("shoot-a"), "nested").unwrap(), "shoot-a/nested");
-        assert!(browse.new_folder(None, "shoot-c").unwrap_err().contains("already exists"));
-        assert!(browse.new_folder(None, "../out").is_err());
-        browse.scan(true, true).unwrap();
-        assert!(browse.folders().iter().any(|f| f.name == "nested"));
+        assert_eq!(browse.new_album("Trip").unwrap(), "Trip");
+        assert_eq!(browse.new_folder("Trip", "Day 1").unwrap(), "Trip/Day 1");
+        assert!(browse.new_folder("Trip", "Day 1").unwrap_err().contains("already"));
+        assert!(browse.new_album("a/b").is_err());
+        assert!(browse.new_folder("Nowhere", "x").is_err());
 
         let source = std::env::temp_dir().join(format!("negs-browse-source-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&source);
@@ -1673,14 +1568,16 @@ mod tests {
         std::fs::write(source.join("five.jpg"), b"x").unwrap();
         std::fs::write(source.join("five.jpg.negs"), b"{}").unwrap();
         std::fs::write(source.join("notes.txt"), b"x").unwrap();
-        let report = browse.import(&[source.join("five.jpg"), source.join("notes.txt")], &root.join("shoot-c"));
-        assert_eq!(report.imported, 1);
-        assert_eq!(report.skipped, 1);
-        assert!(root.join("shoot-c/five.jpg").is_file());
-        assert!(root.join("shoot-c/five.jpg.negs").is_file(), "the sidecar comes with it");
-        let again = browse.import(&[source.join("five.jpg")], &root.join("shoot-c"));
-        assert_eq!(again.imported, 1);
-        assert!(root.join("shoot-c/five (2).jpg").is_file(), "a name already there gets a number");
+        let report = browse.import("Trip/Day 1", &[source.join("five.jpg"), source.join("notes.txt")]);
+        assert_eq!((report.imported, report.skipped), (1, 1));
+        assert!(source.join("five.jpg").is_file(), "the file stays where it was");
+        assert!(!root.join("five.jpg").exists(), "nothing is copied into the library");
+        assert_eq!(browse.import("Trip/Day 1", &[source.join("five.jpg")]).imported, 0, "already listed");
+        browse.scan(true, true).unwrap();
+        assert_eq!(browse.scanned(), 5);
+        assert!(browse.folders().iter().any(|f| f.name == "Day 1" && f.depth == 1));
+        browse.set_folder(Some("Trip/Day 1".into()));
+        assert_eq!(browse.shown().len(), 1);
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&source).unwrap();
     }

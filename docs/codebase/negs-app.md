@@ -26,6 +26,16 @@ pure maths over day numbers. The histogram ladders and the civil-day helpers
 set of rules. A row hands `negs_library::browse::Scope` to the sheet; this
 crate computes nothing about which frames a scope shows.
 
+## Library catalog
+
+`model/browse.rs` keeps the Library's `negs_library::catalog::Catalog` in
+`LibraryPreferences::catalog` and hands it to `Browse` at launch.
+`library_new_album` and `library_new_folder` make virtual albums and folders;
+`library_import` lists the chosen photographs in the folder the rail shows,
+where they stay on disk. A photograph opened before any album exists adopts
+its folder as an album called "Library". The known-marks table has one key,
+`catalog`, because the library has no root.
+
 ## Export colour spaces
 
 `inspector_view/output.rs` lists `COLOR_SPACES`: sRGB, Display P3, Adobe RGB

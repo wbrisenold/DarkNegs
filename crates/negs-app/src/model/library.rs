@@ -190,9 +190,9 @@ impl Model {
     /// `open(_:)` with a folder); true if it opened it. Says so when the
     /// folder has none Negs can open.
     pub fn open_folder(&mut self, folder: &Path) -> bool {
-        // A folder opened before a Library root was chosen becomes it.
-        if self.shelf.enabled && self.browse.root().is_none() {
-            let _ = self.library_choose_root(folder);
+        // A folder opened before any album existed becomes one.
+        if self.shelf.enabled && !self.browse.has_catalog() {
+            let _ = self.library_adopt_folder(folder);
         }
         let pairing = !self.prefs.library.separate_camera_jpegs;
         let first = negs_library::folder::listing(folder, pairing).ok().and_then(|l| l.photos.into_iter().next()).map(|f| f.path);
@@ -224,10 +224,10 @@ impl Model {
         self.shelf.pending = false;
         self.shelf.legacy = None;
         let Some(folder) = path.parent().map(Path::to_path_buf) else { return (path.to_path_buf(), session) };
-        // The photograph's folder becomes the Library's first root
+        // The photograph's folder joins the Library when it has no album
         // (`adoptRootIfNeeded`).
-        if self.shelf.enabled && self.browse.root().is_none() {
-            let _ = self.library_choose_root(&folder);
+        if self.shelf.enabled && !self.browse.has_catalog() {
+            let _ = self.library_adopt_folder(&folder);
         }
         if !self.library_for(&folder) {
             return (path.to_path_buf(), session);

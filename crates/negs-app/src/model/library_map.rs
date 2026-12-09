@@ -156,11 +156,12 @@ pub struct LibraryPreferences {
     /// turned off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidecars: Option<bool>,
-    /// The Library's one root folder (the Mac's security-scoped bookmark).
+    /// The Library's albums and folders, as `negs_library::catalog::Catalog`
+    /// writes them: a virtual hierarchy; photographs stay where they are.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub root: Option<std::path::PathBuf>,
-    /// Known paths and the marks they had, per root: files gone offline keep
-    /// theirs. As `negs_library::browse::Known` writes them.
+    pub catalog: Option<Value>,
+    /// Known paths and the marks they had: files gone offline keep theirs.
+    /// As `negs_library::browse::Known` writes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub known: Option<Value>,
     /// OpenPhotoCull's four thresholds (`CullSettings`): the Mac's
