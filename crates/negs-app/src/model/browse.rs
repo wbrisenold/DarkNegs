@@ -22,6 +22,9 @@ const APP: &str = env!("CARGO_PKG_VERSION");
 /// The known table's one key: the catalog is the library, not a root.
 const KNOWN: &str = "catalog";
 
+/// Folder made in an album on its first import.
+const PHOTOS: &str = "Photos";
+
 impl Model {
     // MARK: The catalog
 
@@ -54,7 +57,7 @@ impl Model {
         self.prefs.save();
     }
 
-    /// Makes an album, shows it and reads the sheet again.
+    /// Makes album, shows it, reads sheet again.
     pub fn library_new_album(&mut self, name: &str) -> Result<String, String> {
         let album = self.browse.new_album(name)?;
         self.library_save_catalog();
@@ -277,10 +280,14 @@ impl Model {
 
     // MARK: Imports
 
-    /// Lists `sources` in the folder the rail shows; an album gets a `Photos`
-    /// folder on first import. Photographs stay put. None until a scope is chosen.
+    /// Lists `sources` in folder rail shows; album gets `Photos` folder on
+    /// first import. Photographs stay put. None until scope chosen.
     pub fn library_import(&mut self, sources: &[PathBuf]) -> Option<ImportReport> {
-        let scope = self.browse.folder_filter()?.to_string();
+        let scope = self
+            .browse
+            .folder_filter()
+            .map(str::to_string)
+            .or_else(|| self.browse.catalog().albums.first().map(|album| album.name.clone()))?;
         let scope = if scope.contains('/') {
             scope
         } else {
@@ -288,13 +295,14 @@ impl Model {
                 .browse
                 .catalog()
                 .album(&scope)
-                .is_some_and(|album| album.folders.iter().any(|folder| folder.name == "Photos"));
+                .is_some_and(|album| album.folders.iter().any(|folder| folder.name == PHOTOS));
             if has_photos {
-                format!("{scope}/Photos")
+                format!("{scope}/{PHOTOS}")
             } else {
-                let made = self.browse.new_folder(&scope, "Photos").ok()?;
-                self.library_save_catalog();
-                made
+                match self.browse.new_folder(&scope, PHOTOS) {
+                    Ok(made) => made,
+                    Err(reason) => return Some(ImportReport { failures: vec![reason], ..Default::default() }),
+                }
             }
         };
         let report = self.browse.import(&scope, sources);
@@ -333,5 +341,39 @@ impl Model {
         tables.insert(KNOWN.into(), to_value(&self.browse.known().to_json()));
         self.prefs.library.known = Some(Value::Object(tables));
         self.prefs.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// New album selected; first import makes and selects `Photos`.
+    #[test]
+    fn album_import_makes_and_selects_photos_folder() {
+        crate::model::harness::isolated(
+            concat!(module_path!(), "::album_import_makes_and_selects_photos_folder"),
+            || {
+                let dir = std::env::temp_dir().join(format!("negs-album-import-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let photo = dir.join("frame.jpg");
+                std::fs::write(&photo, b"jpeg").unwrap();
+
+                let mut model = Model::new(crate::session::Preferences::default());
+                model.library_new_album("Trip").unwrap();
+                assert_eq!(model.browse.folder_filter(), Some("Trip"));
+
+                let report = model.library_import(std::slice::from_ref(&photo)).unwrap();
+                assert_eq!(report.imported, 1);
+                // Folder made, selected, and the sheet lists the photograph.
+                assert_eq!(model.browse.folder_filter(), Some("Trip/Photos"));
+                let album = model.browse.catalog().album("Trip").unwrap();
+                assert!(album.folders.iter().any(|folder| folder.name == PHOTOS));
+                assert!(model.browse.shown().iter().any(|shown| shown.file.path == photo));
+
+                let _ = std::fs::remove_dir_all(&dir);
+            },
+        );
     }
 }

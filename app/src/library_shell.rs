@@ -1123,11 +1123,14 @@ fn centre(
         )
     } else if cards.is_empty() {
         let narrowed = !chips.is_empty() || !app.model.browse.review_filters().is_empty();
+        let album = app.model.browse.folder_filter().is_some_and(|scope| !scope.contains('/'));
         empty_state(
             theme,
             if narrowed { "Nothing matches" } else { "No photographs here" },
             if narrowed {
                 "Clear filters to see the rest of the Library."
+            } else if album {
+                "This album has no photographs. Import adds a Photos folder."
             } else {
                 "This folder has no supported photographs."
             },
@@ -3492,19 +3495,13 @@ fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: 
 // MARK: Actions
 
 impl NegsApp {
-    /// Lists photographs in the album or folder the rail shows. Files stay put;
-    /// catalog only names them.
+    /// Lists photographs in album or folder rail shows. Files stay put; catalog
+    /// only names them.
     pub fn import_into_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.model.browse.has_catalog() {
             self.library.report = Some("Make an album to import into.".into());
             cx.notify();
             return;
-        }
-        if self.model.browse.folder_filter().is_none() {
-            let album = self.model.browse.catalog().albums.first().map(|album| album.name.clone());
-            if let Some(album) = album {
-                self.model.library_folder(Some(album));
-            }
         }
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -3513,12 +3510,22 @@ impl NegsApp {
             prompt: Some(SharedString::from("Import Photos")),
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
-                let _ = this.update(cx, |app, cx| {
-                    app.library.report = app.model.library_import(&paths).map(|report| report.summary());
-                    app.after_model_update(cx);
-                    cx.notify();
-                });
+            let Ok(answer) = receiver.await else { return };
+            match answer {
+                Ok(Some(paths)) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.library.report = app.model.library_import(&paths).map(|report| report.summary());
+                        app.after_model_update(cx);
+                        cx.notify();
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.library.report = Some(format!("The photo picker failed: {error}"));
+                        cx.notify();
+                    });
+                }
             }
         })
         .detach();
