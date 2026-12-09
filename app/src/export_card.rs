@@ -322,7 +322,18 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     if let Job::Batch { targets, .. } = job {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(SharedString::from("Export")) });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else { return };
+            let paths = match receiver.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) => return,
+                _ => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.model.refuse("The folder chooser failed. Try again.");
+                        app.after_model_update(cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
             let Some(folder) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |app, cx| {
                 app.export_card = None;
@@ -341,7 +352,18 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     let name = app.model.default_name(choices.format);
     let receiver = cx.prompt_for_new_path(&folder, Some(&name));
     cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(chosen))) = receiver.await else { return };
+        let chosen = match receiver.await {
+            Ok(Ok(Some(chosen))) => chosen,
+            Ok(Ok(None)) => return,
+            _ => {
+                let _ = this.update(cx, |app, cx| {
+                    app.model.refuse("The save dialog failed. Try again.");
+                    app.after_model_update(cx);
+                    cx.notify();
+                });
+                return;
+            }
+        };
         let _ = this.update(cx, |app, cx| {
             let (path, format) = destination(chosen, choices.format);
             let mut choices = choices.clone();
@@ -394,7 +416,18 @@ pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let name = lut_name(&app.model.state);
     let receiver = cx.prompt_for_new_path(&folder, Some(&name));
     cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(chosen))) = receiver.await else { return };
+        let chosen = match receiver.await {
+            Ok(Ok(Some(chosen))) => chosen,
+            Ok(Ok(None)) => return,
+            _ => {
+                let _ = this.update(cx, |app, cx| {
+                    app.model.refuse("The save dialog failed. Try again.");
+                    app.after_model_update(cx);
+                    cx.notify();
+                });
+                return;
+            }
+        };
         let _ = this.update(cx, |app, cx| {
             let path = if chosen.extension().is_some_and(|e| e.eq_ignore_ascii_case("cube")) { chosen } else { chosen.with_extension("cube") };
             app.model.prefs.last_save_folder = path.parent().map(Path::to_path_buf);

@@ -1075,10 +1075,10 @@ impl Model {
         self.crop_session.is_some()
     }
     pub fn can_save(&self) -> bool {
-        self.preview_current && self.image.is_some() && !self.rendering && !self.saving && !self.cropping()
+        self.save_refusal().is_none()
     }
     pub fn can_export(&self) -> bool {
-        self.source.is_some() && self.ready && !self.exporting && !self.saving && !self.cropping()
+        self.export_refusal().is_none()
     }
 
     /// Why a Save Preview cannot start now, or None.
@@ -1087,8 +1087,8 @@ impl Model {
             Some("Open a photograph first.")
         } else if self.cropping() {
             Some("Finish the crop first.")
-        } else if self.saving || self.exporting {
-            Some("Wait for the current save or export to finish.")
+        } else if self.saving {
+            Some("Wait for the current save to finish.")
         } else if self.image.is_none() {
             Some("The photograph is still loading.")
         } else if self.rendering || !self.preview_current {
@@ -1145,7 +1145,7 @@ impl Model {
         }
     }
     pub fn can_export_lut(&self) -> bool {
-        self.has_catalog() && self.engine.is_some() && !self.saving && !self.exporting && !self.cropping()
+        self.lut_refusal().is_none()
     }
     pub fn can_balance_print(&self) -> bool {
         self.has_catalog() && self.engine.is_some() && !self.balancing_print && !self.cropping() && !json::boolean(self.value("io.scan_film"))
@@ -4587,7 +4587,10 @@ impl Model {
         if !self.check_destination(&destination) {
             return;
         }
-        let Some(engine) = self.engine.clone() else { return };
+        let Some(engine) = self.engine.clone() else {
+            self.refuse("The image engine is not available. Restart Negs.");
+            return;
+        };
         let staging = engine::staging_path(&destination);
         let command = json!({"command": "export_lut", "film": self.state.film,
             "paper": self.state.paper, "params": self.state.params, "size": 33, "output": staging});
@@ -4625,7 +4628,10 @@ impl Model {
         if !self.check_destination(&destination) {
             return;
         }
-        let Some(engine) = self.engine.clone() else { return };
+        let Some(engine) = self.engine.clone() else {
+            self.refuse("The image engine is not available. Restart Negs.");
+            return;
+        };
         self.saving = true;
         self.mark(dirty::CHROME);
         let command = self.save_command(&destination, size, save);
@@ -4708,7 +4714,10 @@ impl Model {
     }
 
     fn run_export(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
-        let (Some(source), Some(engine), Some(paths)) = (self.source.clone(), self.engine.clone(), self.paths.clone()) else { return };
+        let (Some(source), Some(engine), Some(paths)) = (self.source.clone(), self.engine.clone(), self.paths.clone()) else {
+            self.refuse("The image engine is not available. Restart Negs.");
+            return;
+        };
         let executable = match engine_choice.executable(&paths) {
             Ok(executable) => executable,
             Err(error) => return self.report(&error),

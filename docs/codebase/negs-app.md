@@ -67,7 +67,9 @@ finishes, fails or is cancelled. An output that cannot start says why in the
 error banner ("Wait for the current save or export to finish.", "Finish the
 crop first.", "The preview is still developing. Try again in a moment.",
 "Select photographs in the Library to export."), and the card checks again
-after the save dialog and before the engine starts.
+after the save dialog and before the engine starts. A failed save or folder
+dialog says so as well. The `can_*` button states derive from the same
+refusal reasons, so the controls and the messages cannot drift apart.
 
 ## Scopes and overlays
 
