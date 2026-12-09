@@ -4586,6 +4586,7 @@ impl Model {
             return;
         }
         self.export_folder = destination.parent().map(Path::to_path_buf);
+        self.export_started = Instant::now();
         if engine_choice == ExportEngine::Fast && save.space_name() == self.rendered_space && self.can_save() && self.render_at_export_size {
             if let Some(engine) = self.engine.clone() {
                 self.saving = true;

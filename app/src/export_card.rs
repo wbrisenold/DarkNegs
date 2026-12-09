@@ -14,6 +14,7 @@ use negs_app::model::{Edge, ExportSize, Model, PIXEL_RANGE, SaveSettings};
 use negs_app::session::Preferences;
 
 use crate::NegsApp;
+use crate::theme_gpui::one_line;
 use crate::widgets::controls::render_outlined_button;
 use crate::widgets::text_input::{InlineTextState, TextInputOutcome, TextInputStyle, render_text_input};
 
@@ -200,10 +201,21 @@ pub fn destination(chosen: PathBuf, format: OutputFormat) -> (PathBuf, OutputFor
     }
 }
 
+/// Setup while the dialog is open; Running from the chosen path until the
+/// export ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Setup,
+    Running,
+}
+
 /// The open card.
 pub struct ExportCard {
     pub job: Job,
     pub choices: Choices,
+    pub phase: Phase,
+    /// The file a running export writes.
+    pub destination: Option<PathBuf>,
     extras: String,
     preview_space: String,
     pixels: InlineTextState,
@@ -247,14 +259,18 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
         extras,
         job,
         choices,
+        phase: Phase::Setup,
+        destination: None,
     });
     cx.notify();
 }
 
 /// Esc closes, Return goes on (fields take their own keys first).
 pub fn key(app: &mut NegsApp, key: &str, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
-    if app.export_card.is_none() {
-        return false;
+    let Some(card) = app.export_card.as_ref() else { return false };
+    // A running card keeps its keys: its Cancel button is the way out.
+    if card.phase == Phase::Running {
+        return true;
     }
     match key {
         "escape" => close(app, cx),
@@ -287,11 +303,16 @@ fn take_fields(card: &mut ExportCard) {
 /// The card's button: the save dialog with the name and extension chosen,
 /// or the folder chooser for a batch; then the model saves or exports.
 pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let Some(mut card) = app.export_card.take() else { return };
-    take_fields(&mut card);
+    let (job, choices) = {
+        let Some(card) = app.export_card.as_mut() else { return };
+        if card.phase == Phase::Running {
+            return;
+        }
+        take_fields(card);
+        (card.job.clone(), card.choices.clone())
+    };
     window.focus(&app.focus_handle.clone());
     let folder = app.model.prefs.save_folder().map(Path::to_path_buf).or_else(|| app.model.source.as_deref().and_then(Path::parent).map(Path::to_path_buf)).unwrap_or_else(negs_app::platform::pictures_dir);
-    let ExportCard { job, choices, .. } = card;
     cx.notify();
     if let Job::Batch { targets, .. } = job {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(SharedString::from("Export")) });
@@ -299,6 +320,7 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             let Ok(Ok(Some(paths))) = receiver.await else { return };
             let Some(folder) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |app, cx| {
+                app.export_card = None;
                 let job = Job::Batch { targets: targets.clone(), first: Default::default() };
                 choices.store(&mut app.model.prefs, &job, Some(folder.clone()));
                 app.model.prefs.save();
@@ -322,8 +344,15 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             choices.store(&mut app.model.prefs, &job, path.parent().map(Path::to_path_buf));
             app.model.prefs.save();
             if job == Job::Export {
+                // The card stays open until the export ends, so a slow
+                // export never looks like nothing happened.
+                if let Some(card) = app.export_card.as_mut() {
+                    card.phase = Phase::Running;
+                    card.destination = Some(path.clone());
+                }
                 app.model.export(path, choices.engine, choices.size(), choices.settings());
             } else {
+                app.export_card = None;
                 app.model.save_preview(path, choices.size(), choices.settings());
             }
             app.after_model_update(cx);
@@ -390,8 +419,98 @@ fn field_key(app: &mut NegsApp, event: &KeyDownEvent, which: u8, window: &mut Wi
     cx.notify();
 }
 
+/// The card while an export runs: where it writes, a moving bar and the
+/// elapsed seconds. The app's one-second tick redraws it.
+fn running_card(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let card = app.export_card.as_ref().expect("running export card");
+    let elapsed = app.model.export_started.elapsed().as_secs();
+    let name = app.model.source.as_deref().map(negs_app::model::file_name).unwrap_or_default();
+    let folder = card.destination.as_deref().and_then(Path::parent).map(|p| p.display().to_string()).unwrap_or_default();
+    let (title_font, title_size) = theme.serif_spec(20.0, 600.0, false);
+    let (italic_font, italic_size) = theme.serif_spec(13.5, 400.0, true);
+    // No true fraction: a segment cycles so the card visibly moves.
+    let start = (elapsed % 4) as f32 / 4.0 * 0.7;
+    let cancel = app.model.exporting.then(|| {
+        render_outlined_button("export-cancel-running", "Cancel Export", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
+            this.model.cancel_export();
+            this.after_model_update(cx);
+            cx.notify();
+        })
+    });
+    let bar = div()
+        .w_full()
+        .h(px(3.0))
+        .rounded(px(2.0))
+        .bg(theme.track)
+        .flex()
+        .overflow_hidden()
+        .child(div().w(gpui::relative(start)).h_full())
+        .child(div().w(gpui::relative(0.3)).h_full().rounded(px(2.0)).bg(theme.accent));
+    let card_el = div()
+        .id("export-running")
+        .w(px(520.0))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.line)
+        .rounded(px(10.0))
+        .shadow_lg()
+        .pl(px(26.0))
+        .pr(px(26.0))
+        .pt(px(22.0))
+        .pb(px(20.0))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).pb(px(12.0)).child("Exporting Photograph"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .min_w_0()
+                .text_size(px(13.0))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.paper).whitespace_nowrap().child(name))
+                .child(div().text_color(theme.dim).child("to"))
+                .child(div().min_w_0().text_color(theme.label).child(one_line(div().child(folder)))),
+        )
+        .child(div().pt(px(18.0)).child(bar))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .pt(px(12.0))
+                .child(div().font(italic_font).text_size(px(italic_size)).text_color(theme.label).child(format!("{elapsed} s · {}", card.choices.engine.title())))
+                .when_some(cancel, |el, cancel| el.child(cancel)),
+        );
+    let (dim_hex, dim_alpha) = theme.tokens.dimming();
+    div()
+        .id("export-scrim")
+        .absolute()
+        .top(px(crate::titlebar::TITLEBAR_HEIGHT))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(crate::theme_gpui::hex_alpha(dim_hex, dim_alpha))
+        .child(card_el)
+        .into_any_element()
+}
+
 /// The card over a dimmed window.
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+    let running = app.export_card.as_ref().is_some_and(|card| card.phase == Phase::Running);
+    if running && !app.model.exporting && !app.model.saving {
+        app.export_card = None;
+        return None;
+    }
+    if running {
+        let theme = app.theme.clone();
+        return Some(running_card(app, &theme, cx));
+    }
     let theme = app.theme.clone();
     let card = app.export_card.as_ref()?;
     let choices = card.choices.clone();
