@@ -190,9 +190,46 @@ pub fn preview_jpeg(path: &Path, max_long_side: u32) -> Option<PreviewJpeg> {
     })
 }
 
+/// Shape read from a file's header, keyed by path, size and modification
+/// time: a rewritten file misses.
+type ShapeKey = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
+
+type ShapeCache = std::sync::Mutex<std::collections::HashMap<ShapeKey, Option<(u16, f64)>>>;
+
+/// Shapes read so far. Strip and grid ask for one photograph more than once;
+/// each version of the file is opened once.
+fn shape_cache() -> &'static ShapeCache {
+    static SHAPES: std::sync::OnceLock<ShapeCache> = std::sync::OnceLock::new();
+    SHAPES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Above this the cache starts again: bounded memory on a huge tree.
+const SHAPE_CACHE_LIMIT: usize = 8192;
+
 /// The photograph's shape as shown upright, from the largest preview and the
-/// file's orientation: `(orientation, width ÷ height)`.
+/// file's orientation: `(orientation, width ÷ height)`. Cached by path, size
+/// and modification time.
 pub fn preview_shape(path: &Path) -> Option<(u16, f64)> {
+    let Some(key) = std::fs::metadata(path)
+        .ok()
+        .map(|meta| (path.to_path_buf(), meta.len(), meta.modified().ok()))
+    else {
+        return preview_shape_uncached(path);
+    };
+    if let Some(shape) = shape_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied() {
+        return shape;
+    }
+    let shape = preview_shape_uncached(path);
+    let mut cache = shape_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SHAPE_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, shape);
+    shape
+}
+
+/// `preview_shape` without the cache: one FlashRaw open for the header.
+fn preview_shape_uncached(path: &Path) -> Option<(u16, f64)> {
     let raw = FlashRaw::open_path(path).ok()?;
     let largest = raw
         .previews()
