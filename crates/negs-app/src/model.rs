@@ -128,12 +128,13 @@ impl SaveSettings {
     /// preview develops in `preview_space`; afterwards it follows this save.
     pub fn summary(self, export: bool, preview_space: &str) -> Option<String> {
         let space = self.space_name();
-        let follows = if space == preview_space { String::new() } else { format!("; the preview then shows {space}") };
+        // A log space is not a display: the preview keeps its display view.
+        let log_space = space == COLOR_SPACES[DAVINCI];
+        let follows = if space == preview_space || log_space { String::new() } else { format!("; the preview then shows {space}") };
         if export {
             return (!self.is_srgb() || !follows.is_empty()).then(|| format!("Develops in {space} and embeds its profile{follows}"));
         }
-        // A log space is not the preview's: it keeps the display space's view.
-        if space == COLOR_SPACES[DAVINCI] {
+        if log_space {
             return Some("Renders the preview in DaVinci Wide Gamut, DaVinci Intermediate encoded".into());
         }
         if space == preview_space {
@@ -4747,7 +4748,7 @@ mod tests {
         );
         assert_eq!(
             save.summary(true, "sRGB").as_deref(),
-            Some("Develops in DaVinci Wide Gamut and embeds its profile; the preview then shows sRGB")
+            Some("Develops in DaVinci Wide Gamut and embeds its profile")
         );
     }
 

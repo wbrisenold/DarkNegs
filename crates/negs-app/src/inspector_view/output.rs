@@ -74,7 +74,8 @@ pub const QUALITY_RANGE: (u32, u32) = (1, 100);
 /// The colour space a save with `bit_depth` uses when `chosen` was picked
 /// (`SaveSettings::effective_space`).
 pub fn effective_space(chosen: usize, bit_depth: u32) -> usize {
-    let chosen = chosen.min(COLOR_SPACES.len() - 1);
+    // An index outside the list is no space: ProPhoto, the last display one.
+    let chosen = if chosen < COLOR_SPACES.len() { chosen } else { PROPHOTO };
     if chosen == PROPHOTO && bit_depth == 8 { PROPHOTO_FALLBACK } else { chosen }
 }
 
