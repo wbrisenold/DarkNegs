@@ -44,3 +44,7 @@ change calls it, so the new mode's raster is never an older one.
 
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.
+
+`white_balance.rs` holds the RAW custom white-balance pad maths the Mac's
+`EditorModel` uses: Kelvin to pad travel and back, tint to its centred offset
+and back. The Develop pad reads and writes those positions.
