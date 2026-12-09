@@ -992,10 +992,11 @@ fn render_pane_header(
         .into_any_element()
 }
 
-/// Renders one editorial tab word (`Prep`, `Lab`, `Output`) at Newsreader
-/// `21 pt` (`700 paper` chosen / `500 dim` inactive) with `tab_tracking` so
-/// switching tabs never shifts neighbors, and `6 px` `PencilStroke` / Light
-/// Table highlighter painted behind/under the chosen word (`L17`).
+/// Renders one editorial tab word (Settings › Look's Arrange tabs) at
+/// Newsreader `21 pt` (`700 paper` chosen / `500 dim` inactive) with
+/// `tab_tracking` so switching tabs never shifts neighbors, and `6 px`
+/// `PencilStroke` / Light Table highlighter painted behind/under the chosen
+/// word (`L17`).
 pub(crate) fn render_tab_word(
     title: &'static str,
     chosen: bool,
@@ -1128,67 +1129,85 @@ pub(crate) fn render_tab_word(
     .into_any_element()
 }
 
-/// Editorial tab bar (`Prep` · `Lab` · `Output`, `L17`):
-/// `50 px` tall, top & bottom `1 px` `line` rules, left-aligned from `22 px`
-/// (`24 px` gap), Newsreader `21 pt` words with grease-pencil underline / Light
-/// Table highlighter, and bare `5 px` yellow dot + `10.5 pt` semibold `label`
-/// edit count.
+/// The Develop tabs (`InspectorTabs`): one equal share each, an icon over its
+/// word, the chosen tab filled and ringed in the accent, and a small dot for
+/// its edit count.
 fn render_tab_bar(
     app: &NegsApp,
     view: &InspectorView,
     theme: &GpuiTheme,
-    window: &Window,
+    _window: &Window,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let active_tab = view.tab;
-    let count_font = theme.ui_font(FontWeight::SEMIBOLD);
-
     div()
         .flex()
-        .items_start()
+        .items_center()
         .w_full()
         .h(px(TAB_ROW_HEIGHT))
-        .px(px(GUTTER))
-        .pt(px(12.0))
-        .gap(px(24.0))
+        .px(px(14.0))
+        .gap(px(2.0))
         .border_t_1()
         .border_b_1()
         .border_color(theme.line)
-        .children(drawn_tabs(&app.model).into_iter().enumerate().map(|(i, tab)| {
+        .children(drawn_tabs(&app.model).into_iter().enumerate().map(|(slot, tab)| {
             let active = tab == active_tab;
-            let count = view.counts[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(i)];
+            let count = view.counts[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(slot)];
+            let ink = if active { theme.accent } else { theme.label };
+            let weight = if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
             div()
-                .flex()
-                .items_start()
+                .id(SharedString::from(format!("insp-tab-{}", tab.title())))
+                .relative()
+                .flex_1()
+                .h(px(38.0))
+                .rounded(px(7.0))
+                .cursor_pointer()
+                .active(|s| s.opacity(0.62))
+                .when(active, |el| {
+                    el.bg(theme.accent.opacity(0.13))
+                        .border_1()
+                        .border_color(theme.accent.opacity(0.32))
+                })
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.inspector.close_popovers();
+                    if this.model.prefs.tab() != tab.title() || !this.model.prefs.inspector_tab_chosen {
+                        this.model.prefs.choose_tab(tab.title());
+                        this.model.prefs.save();
+                        this.inspector.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+                        this.model.dirty |= dirty::STRUCTURE;
+                    }
+                    this.after_model_update(cx);
+                    cx.notify();
+                }))
                 .child(
                     div()
-                        .id(SharedString::from(format!("insp-tab-{}", tab.title())))
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.62))
-                        .on_click(cx.listener(move |this, _, _window, cx| {
-                            this.inspector.close_popovers();
-                            if this.model.prefs.tab() != tab.title()
-                                || !this.model.prefs.inspector_tab_chosen
-                            {
-                                this.model.prefs.choose_tab(tab.title());
-                                this.model.prefs.save();
-                                this.inspector
-                                    .scroll_handle
-                                    .set_offset(point(px(0.0), px(0.0)));
-                                this.model.dirty |= dirty::STRUCTURE;
-                            }
-                            this.after_model_update(cx);
-                            cx.notify();
-                        }))
-                        .child(render_tab_word(tab.title(), active, theme, window)),
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(3.0))
+                        .size_full()
+                        .px(px(2.0))
+                        .py(px(5.0))
+                        .child(tab_icon(tab, ink))
+                        .child(
+                            div()
+                                .font(theme.ui_font(weight))
+                                .text_size(px(9.5))
+                                .text_color(ink)
+                                .child(tab.title()),
+                        ),
                 )
                 .when(count > 0, |el| {
                     el.child(
                         div()
-                            .id(SharedString::from(format!(
-                                "insp-tab-count-{}",
-                                tab.title()
-                            )))
+                            .id(SharedString::from(format!("insp-tab-count-{}", tab.title())))
+                            .absolute()
+                            .top(px(3.0))
+                            .right(px(4.0))
+                            .size(px(5.0))
+                            .rounded_full()
+                            .bg(theme.accent)
                             .tooltip(crate::tooltip::tip(
                                 format!(
                                     "Show the {} on {}",
@@ -1197,10 +1216,7 @@ fn render_tab_bar(
                                 ),
                                 theme,
                             ))
-                            .flex()
-                            .items_start()
                             .cursor_pointer()
-                            .active(|s| s.opacity(0.62))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, _window, cx| {
@@ -1214,26 +1230,89 @@ fn render_tab_bar(
                                     this.inspector.open_tab_edits = next;
                                     cx.notify();
                                 }),
-                            )
-                            .child(
-                                div()
-                                    .pl(px(5.0))
-                                    .pr(px(3.0))
-                                    .pt(px(6.0))
-                                    .child(render_edit_dot(theme)),
-                            )
-                            .child(
-                                div()
-                                    .pt(px(1.0))
-                                    .font(count_font.clone())
-                                    .text_size(px(scale::TAB_COUNT))
-                                    .text_color(theme.label)
-                                    .child(count.to_string()),
                             ),
                     )
                 })
         }))
         .into_any_element()
+}
+
+/// A tab's icon, drawn to match the Mac's SF Symbols at 12 pt.
+fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
+    let bar = |w: f32, h: f32| div().w(px(w)).h(px(h)).rounded_full().bg(ink);
+    match tab {
+        // sun.max: a disc under four rays.
+        Tab::Light => div()
+            .relative()
+            .size(px(12.0))
+            .child(div().absolute().top(px(3.0)).left(px(3.0)).size(px(6.0)).rounded_full().border_1().border_color(ink))
+            .child(div().absolute().top(px(0.4)).left(px(5.4)).child(bar(1.2, 1.6)))
+            .child(div().absolute().bottom(px(0.4)).left(px(5.4)).child(bar(1.2, 1.6)))
+            .child(div().absolute().top(px(5.4)).left(px(0.4)).child(bar(1.6, 1.2)))
+            .child(div().absolute().top(px(5.4)).right(px(0.4)).child(bar(1.6, 1.2)))
+            .into_any_element(),
+        // sliders: three tracks with their knobs apart.
+        Tab::Color => div()
+            .relative()
+            .size(px(12.0))
+            .child(div().absolute().top(px(1.6)).left(px(1.0)).child(bar(10.0, 1.2)))
+            .child(div().absolute().top(px(5.4)).left(px(1.0)).child(bar(10.0, 1.2)))
+            .child(div().absolute().top(px(9.2)).left(px(1.0)).child(bar(10.0, 1.2)))
+            .child(div().absolute().top(px(0.2)).left(px(7.2)).size(px(4.0)).rounded_full().bg(ink))
+            .child(div().absolute().top(px(4.0)).left(px(3.0)).size(px(4.0)).rounded_full().bg(ink))
+            .child(div().absolute().top(px(7.8)).left(px(6.0)).size(px(4.0)).rounded_full().bg(ink))
+            .into_any_element(),
+        // camera.macro: a lens in its barrel.
+        Tab::Film => div()
+            .relative()
+            .top(px(1.0))
+            .left(px(1.0))
+            .size(px(10.0))
+            .rounded(px(2.0))
+            .border_1()
+            .border_color(ink)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().size(px(3.4)).rounded_full().border_1().border_color(ink))
+            .into_any_element(),
+        // person.crop.rectangle: a head in a frame.
+        Tab::Masks => div()
+            .relative()
+            .size(px(12.0))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(1.5))
+                    .left(px(0.5))
+                    .w(px(11.0))
+                    .h(px(9.0))
+                    .rounded(px(1.5))
+                    .border_1()
+                    .border_color(ink),
+            )
+            .child(div().absolute().top(px(3.4)).left(px(4.6)).size(px(2.8)).rounded_full().border_1().border_color(ink))
+            .child(div().absolute().top(px(7.2)).left(px(3.4)).w(px(5.2)).h(px(1.4)).rounded_full().bg(ink))
+            .into_any_element(),
+        // square.and.arrow.up: a frame with the arrow above it.
+        Tab::Export => div()
+            .relative()
+            .size(px(12.0))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.6))
+                    .left(px(1.0))
+                    .w(px(10.0))
+                    .h(px(7.0))
+                    .rounded(px(1.5))
+                    .border_1()
+                    .border_color(ink),
+            )
+            .child(div().absolute().top(px(0.2)).left(px(5.4)).child(bar(1.2, 5.4)))
+            .child(div().absolute().top(px(0.2)).left(px(3.6)).child(bar(4.8, 1.2)))
+            .into_any_element(),
+    }
 }
 
 /// Output tab footer (`ExportFoot`, `L24`): top `1 px` `line` rule, centered

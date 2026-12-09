@@ -212,13 +212,14 @@ pub fn render_tick_box<V: 'static>(
 fn tracked_section_title(
     title: String,
     skipped: bool,
+    changed: bool,
     theme: &GpuiTheme,
     window: &Window,
 ) -> AnyElement {
     let upper = title.to_uppercase();
     let (font, sz) = theme.serif_spec(scale::SECTION_HEAD, 700.0, false);
     let tracking = sz * scale::SECTION_TRACKING_EM;
-    let color = if skipped { theme.dim } else { theme.label };
+    let color = if skipped || !changed { theme.dim } else { theme.label };
     let plain = theme.tokens.plain;
     let strike_color = theme.accent;
 
@@ -285,8 +286,9 @@ fn tracked_section_title(
 
 /// Renders a section header (`Kind::Section`, `L19`): full-width bottom rule
 /// closing the prior section (when `!is_first`), then `34 px` tracked
-/// uppercase Newsreader `11 pt` `700` header (`+ "— skipped"` and `5 px` edit
-/// dot). Untitled sections emit an `8 px` top gap after closing the prior rule.
+/// uppercase Newsreader `11 pt` `700` header with its `4 px` state dot (accent
+/// when changed, `track` when not, as `InkSection` has it), `+ "— skipped"`.
+/// Untitled sections emit an `8 px` top gap after closing the prior rule.
 pub fn render_section_header(
     row: &RowView,
     is_first: bool,
@@ -325,25 +327,35 @@ pub fn render_section_header(
                 .px(px(GUTTER))
                 .flex()
                 .items_center()
-                .child(tracked_section_title(
-                    row.title.to_string(),
-                    row.skipped,
-                    theme,
-                    window,
-                ))
-                .when(row.skipped, |el| {
-                    el.child(
-                        div()
-                            .pl(px(10.0))
-                            .font(skip_font)
-                            .text_size(px(skip_size))
-                            .text_color(theme.dim)
-                            .child("— skipped"),
-                    )
-                })
-                .when(row.changed, |el| {
-                    el.child(div().pl(px(8.0)).pt(px(1.0)).child(render_edit_dot(theme)))
-                }),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(
+                            div()
+                                .size(px(4.0))
+                                .rounded_full()
+                                .bg(if row.changed { theme.accent } else { theme.track.opacity(0.7) }),
+                        )
+                        .child(tracked_section_title(
+                            row.title.to_string(),
+                            row.skipped,
+                            row.changed,
+                            theme,
+                            window,
+                        ))
+                        .when(row.skipped, |el| {
+                            el.child(
+                                div()
+                                    .pl(px(10.0))
+                                    .font(skip_font)
+                                    .text_size(px(skip_size))
+                                    .text_color(theme.dim)
+                                    .child("— skipped"),
+                            )
+                        }),
+                ),
         )
         .into_any_element()
 }
