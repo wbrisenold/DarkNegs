@@ -1147,7 +1147,6 @@ fn render_tab_bar(
         .h(px(TAB_ROW_HEIGHT))
         .px(px(14.0))
         .gap(px(2.0))
-        .border_t_1()
         .border_b_1()
         .border_color(theme.line)
         .children(drawn_tabs(&app.model).into_iter().enumerate().map(|(slot, tab)| {

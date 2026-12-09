@@ -47,7 +47,8 @@ Live inventory of every visible difference between **Win32** (`windows/src/ui/`)
 ### L4 — Editorial Newsreader type scale
 - **Area / State:** Area 1 (Type Scale) · Main window chrome & inspector, all non-Plain themes (and `0.95×` sans in Plain if L2=A).
 - **Win32 & SwiftUI:** Agree 1:1 (`Theme.swift`, `ink.rs:49-72`):
-  - Inspector Tabs (`Prep · Lab · Output`): Newsreader **`21 pt`** (`700` active / `500` inactive, width-matched tracking)
+  - Inspector Tabs (`Light · Colour · Film · Masks · Export`): compact icon tabs, not 21 pt words. A `12 pt` symbol over a `9.5 pt` Newsreader word (`600` chosen / `500`), in a `38 pt` tile on a `50 pt` row (`macos/Sources/NegsApp/Inspector.swift`, `TabWord`). The chosen tile carries accent at `13%` with a `32%` hairline; the row has a bottom rule only.
+  - 21 pt Newsreader words: Settings' tabs and the export card's title only. `PresetInspector`'s "No presets yet" heading is `21 pt` too.
   - Export / Done button: Newsreader **`18 pt`** `700`
   - View Switch (`Grid · Photo · Compare`): Newsreader **`17 pt`** italic `400`
   - Module title (Lab groups): Newsreader **`16 pt`** (`600` on / `400` off)
@@ -186,8 +187,8 @@ Live inventory of every visible difference between **Win32** (`windows/src/ui/`)
 - **Decision:** **A** (Noah, 2026-11-26).
 
 ### L17 — `Prep · Lab · Output` tab bar & Tab Edits popover
-- **SwiftUI & Win32:** `50 pt` tall, left-aligned `21 pt` Newsreader (`700`/`500`, matched tracking), `PencilStroke` / Light Table highlighter, bare `5 pt` yellow dot + `10.5 pt` count; SwiftUI anchored `300 pt` popover.
-- **GPUI:** `34 px`, centered `12 px` sans, flat `2 px` bar, pill count badge, hardcoded `top: 120` popover overlapping tall scopes.
+- **SwiftUI & Win32:** `50 pt` row, words `2 pt` apart, centered `38 pt` tiles: `12 pt` SF Symbol over a `9.5 pt` Newsreader word (`600`/`500`), accent `13%` fill and `32%` hairline on the chosen tile, bottom rule only, `5 pt` dot marker top-right.
+- **GPUI:** `50 px` row, `2 px` gap, `38 px` tiles, `12 px` icons, `9.5 px` word (`600`/`500`), accent `0.13` fill and `0.32` hairline, bottom rule only, `5 px` dot marker (`app/src/inspector.rs`, `render_tab_bar`). No 21 pt words.
 - **Options:** A (Recommended: Match SwiftUI + fix popover anchor) / B (Keep GPUI).
 - **Decision:** **A** (Noah, 2026-11-26).
 
@@ -333,7 +334,7 @@ SwiftUI captures; Windows is best effort, for the PC pass.
 ### L41 — Large serif words (optical size)
 - **SwiftUI & Win32:** Newsreader's `opsz` follows the size, so the 21 pt tab words are set in a tighter cut.
 - **GPUI:** one static 16 pt cut for every size (L5). At 21 pt the tabs came out ~7% wider than SwiftUI's (Settings' "Photographs" 122 pt against 113).
-- **Decision:** three more static cuts at `opsz` 21 (`Newsreader-Negs-{500,600,700}-Display.ttf`, fontTools' instancer from `macos/Fonts/Newsreader-Negs.ttf`, families "Newsreader Negs N Display"), taken by upright 500–700 words from 19 pt up: the inspector's and Settings' tabs, the export card's title. Measured after: within 1–2 px of SwiftUI. Small words: see L45.
+- **Decision:** three more static cuts at `opsz` 21 (`Newsreader-Negs-{500,600,700}-Display.ttf`, fontTools' instancer from `macos/Fonts/Newsreader-Negs.ttf`, families "Newsreader Negs N Display"), taken by upright 500–700 words from 19 pt up: Settings' tabs and the export card's title. The inspector's tab words are 9.5 pt and take the body cut. Measured after: within 1–2 px of SwiftUI. Small words: see L45.
 
 ### L42 — Settings, checked against SwiftUI
 - Section rules came out short (a percentage width inside the scroll view): the page is now 440 wide, and the rules run full width as in SwiftUI.
