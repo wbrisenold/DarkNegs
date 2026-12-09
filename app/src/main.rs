@@ -27,6 +27,8 @@ mod library_shell;
 mod marks_gpui;
 mod marks_raster;
 mod masks_ai;
+#[cfg(feature = "onnx")]
+mod masks_onnx;
 mod motion;
 mod place;
 mod presets;

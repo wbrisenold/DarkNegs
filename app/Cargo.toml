@@ -15,7 +15,18 @@ publish = false
 name = "Negs"
 path = "src/main.rs"
 
+[features]
+default = []
+# In-process ONNX Runtime for Masks › Subject and Depth. Off, the app falls
+# back to `python3` with its `onnxruntime` package. Not default: pyke ships no
+# ONNX Runtime for x86_64-apple-darwin (upstream dropped Intel macOS), and that
+# is the release target.
+onnx = ["dep:ort"]
+
 [dependencies]
+# ONNX Runtime 1.31, statically linked from pyke's prebuilt archive at build
+# time. Optional: `--no-default-features` keeps the python3 path.
+ort = { version = "=2.0.0-rc.15", optional = true }
 # GPUI's own Windows manifest (windows-manifest) lacks longPathAware and the
 # supported-OS entry: app/build.rs embeds negs.manifest instead.
 gpui = { version = "0.2.2", default-features = false, features = ["runtime_shaders", "font-kit", "wayland", "x11"] }

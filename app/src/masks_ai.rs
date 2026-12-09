@@ -1,21 +1,29 @@
 //! AI selection and depth masks through ONNX Runtime.
 //!
-//! Models stay out of the repository: the app looks for `u2net.onnx` and
-//! `depth_anything.onnx` under `NEGS_ONNX_MODELS`, `./models`, the app's
-//! `models` folder, or `~/.local/share/negs/models`. Inference runs in
-//! `python3` (its `onnxruntime` package) off the UI thread; the result comes
+//! Models stay out of the repository: the app looks for
+//! `mobile_sam_vit_t.onnx` or `u2net.onnx` (subject) and `depth_anything.onnx`
+//! under `NEGS_ONNX_MODELS`, `./models`, the app's `models` folder, or
+//! `~/.local/share/negs/models`. Inference runs in-process through `ort` off
+//! the UI thread (feature `onnx`, on by default); built without it, `python3`
+//! and its `onnxruntime` package do the same job. Either way the result comes
 //! back as the same gray mask the brush paints.
 
+#[cfg(not(feature = "onnx"))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "onnx"))]
 use std::process::{Command, Stdio};
 
-use image::{GrayImage, RgbImage};
+use image::GrayImage;
+#[cfg(not(feature = "onnx"))]
+use image::RgbImage;
 use negs_app::masks::{MaskSource, Provider};
 
 use crate::NegsApp;
 
+#[cfg(not(feature = "onnx"))]
 pub const INPUT_SIDE: u32 = 320;
+#[cfg(not(feature = "onnx"))]
 const SCRIPT: &str = include_str!("../tools/masks_infer.py");
 
 #[derive(Default)]
@@ -34,8 +42,8 @@ pub fn status_line(app: &NegsApp) -> String {
     match (model_path(Provider::Segmentation), model_path(Provider::Depth)) {
         (Some(_), Some(_)) => "ONNX models ready.".into(),
         (Some(_), None) => "Subject ready; add depth_anything.onnx for depth.".into(),
-        (None, Some(_)) => "Depth ready; add u2net.onnx for subject.".into(),
-        (None, None) => "ONNX models not found. Add u2net.onnx or depth_anything.onnx to ~/.local/share/negs/models.".into(),
+        (None, Some(_)) => "Depth ready; add mobile_sam_vit_t.onnx or u2net.onnx for subject.".into(),
+        (None, None) => "ONNX models not found. Add mobile_sam_vit_t.onnx (subject) or depth_anything.onnx (depth) to ~/.local/share/negs/models.".into(),
     }
 }
 
@@ -104,15 +112,29 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
     .detach();
 }
 
-fn model_name(provider: Provider) -> &'static str {
+/// File names a provider accepts, best first: MobileSAM ViT-T, then u2net.
+fn model_names(provider: Provider) -> &'static [&'static str] {
     match provider {
-        Provider::Segmentation => "u2net.onnx",
-        Provider::Depth => "depth_anything.onnx",
+        Provider::Segmentation => &["mobile_sam_vit_t.onnx", "u2net.onnx"],
+        Provider::Depth => &["depth_anything.onnx"],
     }
 }
 
+fn model_name(provider: Provider) -> &'static str {
+    model_names(provider)[0]
+}
+
 fn model_path(provider: Provider) -> Option<PathBuf> {
-    let name = model_name(provider);
+    let folders = model_folders();
+    for name in model_names(provider) {
+        if let Some(path) = folders.iter().map(|dir| dir.join(name)).find(|path| path.is_file()) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn model_folders() -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Ok(dir) = std::env::var("NEGS_ONNX_MODELS") {
         folders.push(PathBuf::from(dir));
@@ -127,10 +149,34 @@ fn model_path(provider: Provider) -> Option<PathBuf> {
     {
         folders.push(dir.join("models"));
     }
-    folders.into_iter().map(|dir| dir.join(name)).find(|path| path.is_file())
+    folders
 }
 
+#[cfg(feature = "onnx")]
 fn infer(
+    model: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    source: MaskSource,
+) -> Result<GrayImage, String> {
+    crate::masks_onnx::infer(model, rgba, width, height, source)
+}
+
+/// Built without `onnx`: `python3` and its `onnxruntime` package do the pass.
+#[cfg(not(feature = "onnx"))]
+fn infer(
+    model: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    source: MaskSource,
+) -> Result<GrayImage, String> {
+    infer_in_python(model, rgba, width, height, source)
+}
+
+#[cfg(not(feature = "onnx"))]
+fn infer_in_python(
     model: &Path,
     rgba: &[u8],
     width: u32,
@@ -214,18 +260,21 @@ fn infer(
     ))
 }
 
+#[cfg(not(feature = "onnx"))]
 fn threshold(mask: &mut GrayImage, at: u8) {
     for pixel in mask.pixels_mut() {
         pixel.0[0] = if pixel.0[0] >= at { 255 } else { 0 };
     }
 }
 
+#[cfg(not(feature = "onnx"))]
 fn threshold_inverted(mask: &mut GrayImage, at: u8) {
     for pixel in mask.pixels_mut() {
         pixel.0[0] = if pixel.0[0] <= at { 255 } else { 0 };
     }
 }
 
+#[cfg(not(feature = "onnx"))]
 fn band(mask: &mut GrayImage, low: u8, high: u8) {
     for pixel in mask.pixels_mut() {
         pixel.0[0] = if (low..=high).contains(&pixel.0[0]) { 255 } else { 0 };
