@@ -630,7 +630,26 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
         let mut child = command.spawn().with_context(|| format!("Could not start {}", request.executable.display()))?;
         Job::get().assign(&child);
         *handle.child.lock().unwrap() = Some(child.id());
-        let status = child.wait()?;
+        // A GPU reset can leave the exporter waiting forever; bound it.
+        let deadline = started + std::time::Duration::from_secs(900);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if handle.cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                *handle.child.lock().unwrap() = None;
+                return Err(Cancelled.into());
+            }
+            if SystemTime::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                *handle.child.lock().unwrap() = None;
+                bail!("The export stopped responding after 15 minutes. If it used Fast (GPU), the graphics driver may have reset; export with Reference (CPU, 64-bit).");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        };
         *handle.child.lock().unwrap() = None;
         if handle.cancelled() {
             return Err(Cancelled.into());

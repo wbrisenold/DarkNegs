@@ -47,6 +47,14 @@ develop the preview in its DaVinci Intermediate encoding, and the helper's
 display proxy (`DisplaySpace::Rec2020SrgbTransfer`) converts it for the screen
 so the photograph still looks normal. `SaveSettings::summary` says so.
 
+## Exports
+
+`engine::run_export` runs `spektrafilm-f64` (Reference) or `spektrafilm`
+(Fast) as a child process and renames its hidden staging file into place.
+Reference takes minutes for a large photograph on the CPU; Fast uses the GPU.
+A watchdog kills the child after 15 minutes and reports it, because a GPU
+driver reset can leave the exporter waiting forever.
+
 ## Scopes and overlays
 
 `overlay.rs` paints the Develop panel's diagnostic overlays over the shown

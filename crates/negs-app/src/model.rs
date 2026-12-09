@@ -3929,7 +3929,7 @@ impl Model {
     /// then what the save adds.
     pub fn save_lead(engine: Option<ExportEngine>) -> &'static str {
         match engine {
-            Some(ExportEngine::Reference) => "The most precise result. Can take about half a minute for large photos.",
+            Some(ExportEngine::Reference) => "The most precise result. Can take a few minutes for large photos.",
             Some(ExportEngine::Fast) => "Looks the same as Reference, in a fraction of the time.",
             None => "Saves the preview as shown.",
         }
