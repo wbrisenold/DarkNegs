@@ -102,34 +102,19 @@ impl ExportSource {
         Self::Full(image)
     }
 
-    /// Open a native file path compactly (no extra full-file byte buffer copy,
-    /// LibRaw fallback supported). Returns `(source, input_colour, lens_supported)`.
+    /// Open a native file path. A RAW is a whole FlashRaw develop. Returns
+    /// `(source, input_colour, lens_supported)`.
     pub fn open_path(
         path: &Path,
         wb: RawWhiteBalance,
         lens: LensCorrection,
         interpretation: &InputInterpretation,
-        compact_min_pixels: usize,
+        _compact_min_pixels: usize,
         decoder: spektrafilm_io::RawDecoderPreference,
     ) -> Result<(Self, InputColour, bool)> {
         if spektrafilm_io::is_raw(path) {
             wb.validate()?;
-            // The compact sensor is banded rawler; Apple RAW has no streaming
-            // path, so asking for it reads the whole frame instead.
-            let banded = !matches!(
-                decoder,
-                spektrafilm_io::RawDecoderPreference::Apple
-                    | spektrafilm_io::RawDecoderPreference::Apple9
-                    | spektrafilm_io::RawDecoderPreference::Apple8
-                    | spektrafilm_io::RawDecoderPreference::FlashRaw
-            );
-            if banded
-                && let Some(sensor) = CompactRawSensor::try_open_path(path, wb, lens, compact_min_pixels)?
-            {
-                let colour = InputColour::raw(sensor.decoder_name());
-                let lens_supported = sensor.lens_correction_supported();
-                return Ok((Self::CompactRaw(sensor), colour, lens_supported));
-            }
+            // FlashRaw develops the whole frame; there is no banded read.
             let loaded = spektrafilm_io::load_image_colour(path, Formats::Any, wb, lens, interpretation, decoder)?;
             return Ok((Self::Full(loaded.image), loaded.colour, loaded.lens_correction_supported));
         }
@@ -147,7 +132,7 @@ impl ExportSource {
         bytes: &[u8],
         wb: RawWhiteBalance,
         xtrans_bilinear_above: usize,
-        compact_min_pixels: usize,
+        _compact_min_pixels: usize,
     ) -> Result<(Self, InputColour)> {
         if !spektrafilm_io::raw::is_dng(bytes)
             && let Ok(result) = decode_raster_bytes_compact(bytes, &InputInterpretation::default())
@@ -155,7 +140,11 @@ impl ExportSource {
             return Ok(result);
         }
         wb.validate()?;
-        if let Some(sensor) = CompactRawSensor::try_open_bytes(bytes, wb, compact_min_pixels)? {
+        // The banded sensor is the browser's: it keeps rawler's memory down
+        // there. Native builds have FlashRaw only, which develops the whole
+        // frame, so they take the full decode below.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(sensor) = CompactRawSensor::try_open_bytes(bytes, wb, _compact_min_pixels)? {
             let colour = InputColour::raw(sensor.decoder_name());
             return Ok((Self::CompactRaw(sensor), colour));
         }
@@ -167,7 +156,8 @@ impl ExportSource {
             }
         };
         let (image, exif) = spektrafilm_io::load_raw_bytes_unoriented_with(bytes, wb, xtrans)?;
-        Ok((Self::Full(image.oriented(exif)), InputColour::raw("rawler")))
+        let decoder = if cfg!(target_arch = "wasm32") { "rawler" } else { "flashraw" };
+        Ok((Self::Full(image.oriented(exif)), InputColour::raw(decoder)))
     }
 
     pub fn full_size(&self) -> (u32, u32) {

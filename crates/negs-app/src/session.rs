@@ -207,6 +207,23 @@ pub struct Preferences {
     pub keep_paper: bool,
     /// The tone graph's channel: "rgb", "r", "g" or "b".
     pub tone_graph_channel: String,
+    /// Hue Shaper's family picker: "red", "yellow", ..., as the Mac stores it.
+    pub hue_family: String,
+    /// The mask layer the Masks tab edits. A preference, not an edit.
+    #[serde(default)]
+    pub mask_selected: String,
+    /// Show the painted mask over the photograph.
+    #[serde(default = "mask_overlay_default")]
+    pub mask_overlay: bool,
+    /// Mask overlay opacity, 0–100.
+    #[serde(default = "mask_opacity_default")]
+    pub mask_opacity: f64,
+    /// Brush diameter in mask pixels.
+    #[serde(default = "mask_brush_default")]
+    pub mask_brush_radius: f64,
+    /// Paint removes coverage instead of adding it.
+    #[serde(default)]
+    pub mask_brush_erase: bool,
     /// Start fresh (true, the default) or keep the previous photograph's
     /// edits (false, as earlier versions did), for a photograph opened
     /// without a library. No longer in Settings: in a library the Mac's New
@@ -288,6 +305,16 @@ fn darkroom() -> String {
     "darkroom".into()
 }
 
+fn mask_overlay_default() -> bool {
+    true
+}
+fn mask_opacity_default() -> f64 {
+    60.0
+}
+fn mask_brush_default() -> f64 {
+    80.0
+}
+
 /// Starred for new users, as on the web and the Mac; once they change the
 /// list, theirs is kept, even when empty.
 pub const DEFAULT_FAVORITE_FILMS: [&str; 4] = ["kodak_gold_200", "kodak_portra_400", "kodak_ektar_100", "fujifilm_c200"];
@@ -303,7 +330,7 @@ impl Default for Preferences {
             filmstrip_visible: true,
             grid_size: crate::sheet_rules::GRID_DEFAULT,
             expanded_adjustments: "Enlarger".into(),
-            inspector_tab: "Prep".into(),
+            inspector_tab: "Light".into(),
             inspector_tab_chosen: false,
             inspector_pane: "Adjustments".into(),
             export_engine: "fast".into(),
@@ -324,6 +351,12 @@ impl Default for Preferences {
             previews: true,
             keep_paper: false,
             tone_graph_channel: "rgb".into(),
+            hue_family: "red".into(),
+            mask_selected: String::new(),
+            mask_overlay: true,
+            mask_opacity: 60.0,
+            mask_brush_radius: 80.0,
+            mask_brush_erase: false,
             fresh_edits: true,
             match_new_photos: true,
             limit_preview: None,
@@ -399,13 +432,15 @@ impl Preferences {
         self.more_adjustments = keys.join(",");
     }
 
-    /// The tab the inspector shows. Post became Output; settings files from
-    /// before Prep that never chose a tab open on Prep.
+    /// The tab the inspector shows. Old names map to the Mac's: Prep became
+    /// Light, Lab became Film, Post/Output became Export.
     pub fn tab(&self) -> &str {
         match self.inspector_tab.as_str() {
-            "Post" | "Output" => "Output",
-            "Lab" if self.inspector_tab_chosen => "Lab",
-            _ => "Prep",
+            "Post" | "Output" | "Export" => "Export",
+            "Lab" | "Film" if self.inspector_tab_chosen => "Film",
+            "Colour" | "Color" => "Colour",
+            "Masks" | "Mask" => "Masks",
+            _ => "Light",
         }
     }
 
@@ -643,13 +678,13 @@ mod tests {
     fn settings_from_before_prep_take_the_new_defaults() {
         let old: Preferences = serde_json::from_str(r#"{"inspectorTab": "Post"}"#).unwrap();
         assert!(old.fresh_edits && old.match_new_photos && !old.low_memory_export && !old.lab_all_controls);
-        assert_eq!((old.tab(), old.limit_preview, old.scope_height), ("Output", None, 88.0));
+        assert_eq!((old.tab(), old.limit_preview, old.scope_height), ("Export", None, 88.0));
         let lab: Preferences = serde_json::from_str(r#"{"inspectorTab": "Lab"}"#).unwrap();
-        assert_eq!(lab.tab(), "Prep", "Every file saved Lab as the default");
+        assert_eq!(lab.tab(), "Light", "Every file saved Lab as the default");
         let mut chosen = lab.clone();
         chosen.choose_tab("Lab");
-        assert_eq!(chosen.tab(), "Lab");
-        assert_eq!(Preferences::default().tab(), "Prep");
+        assert_eq!(chosen.tab(), "Film");
+        assert_eq!(Preferences::default().tab(), "Light");
         let kept: Preferences = serde_json::from_str(r#"{"freshEditsForNewPhotos": false, "autoPlaceNewImages": false, "limitPreview": true}"#).unwrap();
         assert!(!kept.fresh_edits && !kept.match_new_photos && kept.limits_preview());
         let text = serde_json::to_string(&kept).unwrap();

@@ -4,8 +4,7 @@
 // Usage:
 //   golden_inputs [--long-edge N] <out_dir> [input.raw ...]
 //
-// RAWs are decoded with rawler on every platform (never Apple's decoder) and
-// shrunk by an integer box filter to at most N pixels on the long edge
+// RAWs are decoded with FlashRaw and shrunk by an integer box filter to at most N pixels on the long edge
 // (default 1024). The synthetic patterns use integer arithmetic and a fixed
 // order of IEEE `+ * /` (correctly rounded on every platform), so every
 // platform writes the same bytes. Float TIFFs
@@ -16,7 +15,7 @@ use std::io::BufWriter;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use spektrafilm_io::raw::{RawDecodeOptions, RawDecoder, RawlerDecoder};
+use spektrafilm_io::raw::{FlashRawDecoder, RawDecodeOptions, RawDecoder};
 use spektrafilm_math::precision::to_f32;
 use tiff::encoder::{TiffEncoder, colortype::RGB32Float};
 
@@ -49,7 +48,7 @@ fn main() -> Result<()> {
         if !stems.insert(stem.to_owned()) {
             bail!("two inputs are named {stem}; rename one");
         }
-        let img = RawlerDecoder
+        let img = FlashRawDecoder
             .decode(path, RawDecodeOptions::default())
             .with_context(|| format!("decoding {}", path.display()))?
             .image;

@@ -122,8 +122,8 @@ pub struct Swatches {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectorView {
     pub tab: Tab,
-    /// Each tab's edits, Prep · Lab · Output (`TabRow`).
-    pub counts: [usize; 3],
+    /// Each tab's edits, Light · Colour · Film · Masks · Export (`TabRow`).
+    pub counts: [usize; 5],
     /// The pane header's "N edits": all of them, none without a photograph.
     pub total: usize,
     /// Every row of `schema::rows()`, by id.
@@ -246,6 +246,7 @@ pub fn visible(row: &Row, facts: &InspectorFacts, group_shown: &dyn Fn(usize) ->
         When::OutputGroup => output_changed(facts) || edits::shows_section(facts, Section::Scan),
         When::More(more) => more_line(facts, more).is_some(),
         When::Group(index) => edits::group_shows(facts, index),
+        When::HueFamily(family) => facts.prefs.hue_family == family,
         When::Mat => matches!(border.style, BorderStyle::Solid | BorderStyle::Keyline),
         When::Keyline => border.style == BorderStyle::Keyline,
         When::FilmStyle => border.style == BorderStyle::Film,
@@ -568,6 +569,9 @@ fn row_view(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, row: &Row, open
         Kind::Choice(_, path, options) => {
             v.changed = facts.is_modified(path);
             v.selected = options.iter().position(|o| *o == json::string(facts.value(path)));
+        }
+        Kind::HueFamily => {
+            v.selected = state::HUE_FAMILIES.iter().position(|(key, _)| *key == facts.prefs.hue_family);
         }
         Kind::DevTime(paper) => {
             let times = facts.stock_times(paper);

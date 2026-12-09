@@ -94,40 +94,6 @@ pub(crate) fn read_from(src: &RawSource) -> Vec<GainMap> {
     .unwrap_or_default()
 }
 
-/// Returns `true` if `path` is a CFA DNG containing `OpcodeList2` `GainMap`
-/// opcodes. Used on macOS so `AppleRawDecoder` can defer to `rawler` instead
-/// of letting `CIRAWFilter` silently drop Android per-CFA GainMaps.
-///
-/// Performs a tiny header-only TIFF check first so non-DNG files are rejected
-/// without reading the file body.
-#[cfg(all(target_os = "macos", feature = "apple-raw"))]
-pub(crate) fn has_cfa_gain_maps(path: &std::path::Path) -> bool {
-    if !crate::raw::is_dng_file(path) {
-        return false;
-    }
-    let Ok(src) = RawSource::new(path) else {
-        return false;
-    };
-    let maps = read_from(&src);
-    if !maps.iter().any(|m| m.stage == OpcodeStage::List2 && m.plane == 0) {
-        return false;
-    }
-    let is_linear_raw = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let decoder = rawler::get_decoder(&src).ok()?;
-        let raw_ifd = decoder.ifd(WellKnownIFD::Raw).ok()??;
-        let photo = match &raw_ifd.get_entry(262)?.value {
-            Value::Short(v) => v.first().copied().map(u32::from),
-            Value::Long(v) => v.first().copied(),
-            _ => None,
-        }?;
-        Some(photo == 34892)
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or(false);
-    !is_linear_raw
-}
-
 fn u32_raw_at(b: &[u8], at: usize) -> Option<u32> {
     let end = at.checked_add(4)?;
     Some(u32::from_be_bytes(b.get(at..end)?.try_into().ok()?))
@@ -1080,44 +1046,31 @@ mod tests {
         let corner_with = img_with.get(1, 1)[1];
         assert!(corner_with > corner_without * 2.0, "corner_with={corner_with} vs corner_without={corner_without}");
 
-        // Bounded ForceBayer and CompactRawSensor must match load_raw_bytes bit-for-bit!
+        // The bounded decode must match load_raw_bytes bit-for-bit.
         let kept = crate::bounded::load_raw_bytes_kept(&dng_with, wb, 0, 1e9, crate::bounded::Mode::ForceBayer).unwrap();
         assert_eq!(kept.image.data, img_with.data, "bounded CFA DNG mismatch");
-        let compact = crate::bounded::CompactRawSensor::try_open_bytes(&dng_with, wb, 1).unwrap().unwrap();
-        let rect = compact.extract_upright_rect(0, 0, w, h).unwrap();
-        assert_eq!(rect.data, img_with.data, "CompactRawSensor CFA DNG mismatch");
+        // The banded compact sensor is the browser's rawler path; native
+        // builds develop every RAW with FlashRaw.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let compact = crate::bounded::CompactRawSensor::try_open_bytes(&dng_with, wb, 1).unwrap().unwrap();
+            let rect = compact.extract_upright_rect(0, 0, w, h).unwrap();
+            assert_eq!(rect.data, img_with.data, "CompactRawSensor CFA DNG mismatch");
+        }
 
         // LinearRaw DNG with 3-plane GainMap
-        let lin_pixels = vec![6400u16; (w * h * 3) as usize];
-        let lin_body = encode_gain_map_body(0, 0, h, w, 0, 3, 1, 1, 2, 2, 1.0, 1.0, 0.0, 0.0, 3,
-            &[2.0, 1.5, 2.5,  1.2, 1.1, 1.4,  1.3, 1.1, 1.5,  2.2, 1.6, 2.8]);
-        let lin_op2 = encode_opcode_list(&[(OPCODE_GAIN_MAP, &lin_body)]);
-        let lin_dng = build_synthetic_dng(w, h, true, &lin_pixels, Some(&lin_op2));
-        let lin_full = crate::load_raw_bytes(&lin_dng, wb).unwrap();
-        let lin_compact = crate::bounded::CompactRawSensor::try_open_bytes(&lin_dng, wb, 1).unwrap().unwrap();
-        let lin_rect = lin_compact.extract_upright_rect(0, 0, w, h).unwrap();
-        assert_eq!(lin_rect.data, lin_full.data, "CompactRawSensor LinearRaw DNG mismatch");
-
-        // On macOS, verify AppleRawDecoder declines the CFA GainMap DNG (routing Auto to rawler),
-        // while NOT falsely flagging the LinearRaw DNG as a CFA GainMap DNG.
-        #[cfg(all(target_os = "macos", feature = "apple-raw"))]
+        #[cfg(target_arch = "wasm32")]
         {
-            let tmp = std::env::temp_dir().join("sf_test_gain_map_cfa.dng");
-            let tmp_lin = std::env::temp_dir().join("sf_test_gain_map_lin.dng");
-            std::fs::write(&tmp, &dng_with).unwrap();
-            std::fs::write(&tmp_lin, &lin_dng).unwrap();
-            assert!(has_cfa_gain_maps(&tmp));
-            assert!(!has_cfa_gain_maps(&tmp_lin));
-            let decoded = crate::raw::decode_raw(
-                &tmp,
-                crate::raw::RawDecodeOptions::default(),
-                crate::raw::RawDecoderPreference::Auto,
-            )
-            .unwrap();
-            assert_eq!(decoded.decoder, "rawler");
-            assert_eq!(decoded.image.data, img_with.data);
-            let _ = std::fs::remove_file(&tmp);
-            let _ = std::fs::remove_file(&tmp_lin);
+            let lin_pixels = vec![6400u16; (w * h * 3) as usize];
+            let lin_body = encode_gain_map_body(0, 0, h, w, 0, 3, 1, 1, 2, 2, 1.0, 1.0, 0.0, 0.0, 3,
+                &[2.0, 1.5, 2.5,  1.2, 1.1, 1.4,  1.3, 1.1, 1.5,  2.2, 1.6, 2.8]);
+            let lin_op2 = encode_opcode_list(&[(OPCODE_GAIN_MAP, &lin_body)]);
+            let lin_dng = build_synthetic_dng(w, h, true, &lin_pixels, Some(&lin_op2));
+            let lin_full = crate::load_raw_bytes(&lin_dng, wb).unwrap();
+            let lin_compact = crate::bounded::CompactRawSensor::try_open_bytes(&lin_dng, wb, 1).unwrap().unwrap();
+            let lin_rect = lin_compact.extract_upright_rect(0, 0, w, h).unwrap();
+            assert_eq!(lin_rect.data, lin_full.data, "CompactRawSensor LinearRaw DNG mismatch");
         }
+
     }
 }

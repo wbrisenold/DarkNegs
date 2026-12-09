@@ -278,6 +278,28 @@ impl RenderStep {
 pub const QUICK_FRAME_MIN_PIXELS: f64 = 4.5e6;
 pub const QUICK_FRAME_MAX_PIXEL_FRACTION: f64 = 0.5;
 
+/// The Mac's `rawPreviewScale` (preview performance contract): an interactive
+/// RAW frame keeps a 1080 px short edge, at most 38% of the photo's. Before
+/// the decode's size is known, 27%. A requested scale may be lower, never
+/// higher.
+const INITIAL_RAW_PREVIEW_SCALE: f64 = 0.27;
+const RAW_PREVIEW_SHORT_EDGE: f64 = 1080.0;
+const MAX_RAW_PREVIEW_SCALE: f64 = 0.38;
+
+fn raw_preview_scale(requested: Option<f64>, photo_size: Option<(u32, u32)>) -> f64 {
+    let short_edge = photo_size
+        .filter(|(width, height)| *width > 0 && *height > 0)
+        .map_or(0.0, |(width, height)| f64::from(width.min(height)));
+    let cap = if short_edge > 0.0 {
+        MAX_RAW_PREVIEW_SCALE.min(RAW_PREVIEW_SHORT_EDGE / short_edge)
+    } else {
+        INITIAL_RAW_PREVIEW_SCALE
+    };
+    requested
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .map_or(cap, |requested| requested.min(cap))
+}
+
 /// The render step (the Mac's `renderStep`). `screen_scale` is the canvas's
 /// physical screen pixels per photo pixel (`screen_pixels_per_photo_pixel`),
 /// `frame_pixels` the photo frame (`image_size`), `has_frame` a developed
@@ -1218,6 +1240,149 @@ impl Model {
     pub fn params(&self) -> inspector_view::Params<'_> {
         inspector_view::Params { state: &self.state, defaults: &self.defaults, stocks: &self.stocks }
     }
+
+    /// Bumped by every render-affecting edit; the canvas uses it to refresh
+    /// a cached mask overlay.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    // MARK: Masks
+
+    /// Every mask layer in the sidecar, with PNGs still encoded.
+    pub fn mask_stack(&self) -> crate::masks::MaskStack {
+        crate::masks::MaskStack::load(&self.state.params)
+    }
+
+    pub fn mask_summaries(&self) -> Vec<crate::masks::MaskSummary> {
+        crate::masks::summaries(&self.state.params)
+    }
+
+    /// The selected mask, falling back to the last one when the preference
+    /// names a layer this photograph doesn't have.
+    pub fn selected_mask(&self) -> Option<crate::masks::MaskLayer> {
+        let stack = self.mask_stack();
+        stack.selected(&self.prefs.mask_selected).cloned()
+    }
+
+    pub fn choose_mask(&mut self, id: &str) {
+        if self.prefs.mask_selected == id {
+            return;
+        }
+        self.prefs.mask_selected = id.into();
+        self.prefs.save();
+        self.mark(dirty::INSPECTOR | dirty::CANVAS);
+    }
+
+    /// Adds a painted or model-generated mask as one undo step.
+    pub fn add_mask(&mut self, source: crate::masks::MaskSource, image: &image::GrayImage) -> Option<String> {
+        if image.width() == 0 || image.height() == 0 {
+            return None;
+        }
+        let mut stack = self.mask_stack();
+        let id = stack.add(source, image).ok()?;
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.prefs.mask_selected = id.clone();
+        self.prefs.save();
+        self.apply(next, "Add Mask");
+        Some(id)
+    }
+
+    /// Replaces one layer's pixels. A brush stroke calls this once on release,
+    /// so the whole stroke is one undo step.
+    pub fn set_mask_image(&mut self, id: &str, image: &image::GrayImage, action: &'static str) -> bool {
+        let mut stack = self.mask_stack();
+        let Some(layer) = stack.layer_mut(id) else {
+            return false;
+        };
+        if layer.set_image(image).is_err() {
+            return false;
+        }
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, action);
+        true
+    }
+
+    pub fn set_mask_field(&mut self, id: &str, field: crate::masks::MaskField, value: f64) -> bool {
+        let mut stack = self.mask_stack();
+        let Some(layer) = stack.layer_mut(id) else {
+            return false;
+        };
+        let (low, high, _) = field.range();
+        layer.set_field(field, value.clamp(low, high) as f32);
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, "Adjust Mask");
+        true
+    }
+
+    pub fn invert_mask(&mut self, id: &str) -> bool {
+        let mut stack = self.mask_stack();
+        let Some(layer) = stack.layer_mut(id) else {
+            return false;
+        };
+        if layer.invert().is_err() {
+            return false;
+        }
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, "Invert Mask");
+        true
+    }
+
+    pub fn remove_mask(&mut self, id: &str) -> bool {
+        let mut stack = self.mask_stack();
+        if !stack.remove(id) {
+            return false;
+        }
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.prefs.mask_selected = stack.layers.last().map(|layer| layer.id.clone()).unwrap_or_default();
+        self.prefs.save();
+        self.apply(next, "Remove Mask");
+        true
+    }
+
+    /// Stores a clone/heal patch and the normalized bounds it covers.
+    pub fn set_mask_patch(
+        &mut self,
+        id: &str,
+        png: &str,
+        bounds: [f32; 4],
+        color_space: &str,
+        action: &'static str,
+    ) -> bool {
+        let mut stack = self.mask_stack();
+        let Some(layer) = stack.layer_mut(id) else {
+            return false;
+        };
+        layer.inpaint_png = png.into();
+        layer.inpaint_bounds = bounds;
+        layer.inpaint_color_space = color_space.into();
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, action);
+        true
+    }
+
+    /// Finds a nearby clean source and stores the repaired patch. The preview
+    /// pixels are in the preview colour space, which the engine reads from
+    /// `inpaint_color_space`.
+    pub fn heal_mask(&mut self, id: &str, source: &image::RgbImage, heal: bool) -> bool {
+        let Some(layer) = self.mask_stack().layer(id).cloned() else {
+            return false;
+        };
+        let Some(mask) = layer.decode() else {
+            return false;
+        };
+        let Some((png, bounds, space)) = crate::masks::heal_patch(source, &mask, heal, self.preview_space()) else {
+            return false;
+        };
+        self.set_mask_patch(id, &png, bounds, &space, if heal { "Heal" } else { "Clone" })
+    }
+
     pub fn value(&self, path: &str) -> &Value {
         self.params().value(path)
     }
@@ -1272,6 +1437,26 @@ impl Model {
         }
         let mut next = self.state.clone();
         let mut space = false;
+        // A whole-tab reset names every layer; remove from the end so each
+        // original index still points at its own layer.
+        let mut mask_layers: Vec<usize> = targets
+            .iter()
+            .filter_map(|target| match target {
+                Target::MaskLayer(index) => Some(*index),
+                _ => None,
+            })
+            .collect();
+        mask_layers.sort_unstable();
+        mask_layers.dedup();
+        if !mask_layers.is_empty() {
+            let mut stack = crate::masks::MaskStack::load(&next.params);
+            for index in mask_layers.into_iter().rev() {
+                if index < stack.layers.len() {
+                    stack.layers.remove(index);
+                }
+            }
+            stack.write(&mut next.params);
+        }
         for target in targets {
             match *target {
                 Target::Param(path) => {
@@ -1302,6 +1487,23 @@ impl Model {
                 }
                 Target::PreviewSpace => space = true,
                 Target::Border => next.border.enabled = false,
+                Target::MaskLayer(_) => {}
+                Target::MaskParam(index, field) => {
+                    let mut stack = crate::masks::MaskStack::load(&next.params);
+                    if let Some(layer) = stack.layers.get_mut(index) {
+                        layer.set_field(field, 0.0);
+                        stack.write(&mut next.params);
+                    }
+                }
+                Target::MaskRepair(index) => {
+                    let mut stack = crate::masks::MaskStack::load(&next.params);
+                    if let Some(layer) = stack.layers.get_mut(index) {
+                        layer.inpaint_png.clear();
+                        layer.inpaint_bounds = [0.0; 4];
+                        layer.inpaint_color_space.clear();
+                        stack.write(&mut next.params);
+                    }
+                }
                 Target::FilmFormat => {
                     self.custom_film_format = false;
                     let path = state::FILM_FORMAT.path();
@@ -3063,23 +3265,53 @@ impl Model {
             let r = self.state.crop.rect;
             command["crop"] = json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "angle": self.state.crop.angle});
         }
+        // A RAW's editor frame is a screen preview, drag or settled alike
+        // (`rawPreviewScale`); exports keep full resolution.
+        let preview_size = (self.source_size != (0, 0)).then_some(self.source_size);
+        // Every RAW preview decodes at the clamp whatever it renders, so a
+        // drag and the frame it settles to share one decode.
+        if self.is_raw {
+            command["decode_scale"] = json!(raw_preview_scale(None, preview_size));
+        }
         // While a slider moves, render only as many pixels as the canvas
-        // shows; the frame on release is the export-size one. A discrete
-        // edit shows such a frame first, unless the helper can answer
-        // quickly anyway: a small photograph, or post adjustments alone.
+        // shows; the frame on release is the settled one. A discrete edit
+        // shows such a frame first, unless the helper can answer quickly
+        // anyway: a small photograph, or post adjustments alone.
         let key = reuse_key(&command);
         let epoch = engine.helper_epoch();
         let reuses_output = self.helper_output.as_ref().is_some_and(|(kept, output)| *kept == epoch && json::same(output, &key));
         let frame = (revision, generation);
+        let first_frame_scale: Option<f64> = if self.image.is_some() {
+            None
+        } else if self.is_raw {
+            Some(raw_preview_scale(None, preview_size))
+        } else if self.showing_cached_preview {
+            None
+        } else {
+            let long_edge = self.placeholder_size.width.max(self.placeholder_size.height);
+            Some(if long_edge > 0.0 { 0.35_f64.min(2048.0 / long_edge) } else { 0.25 })
+        };
+        let requested_scale = host::canvas_scale().or(first_frame_scale);
+        let screen_scale = if self.is_raw {
+            Some(raw_preview_scale(requested_scale, preview_size))
+        } else {
+            requested_scale
+        };
+        let frame_pixels = (self.image_size.width * self.image_size.height)
+            .max(self.placeholder_size.width * self.placeholder_size.height)
+            .max(if self.is_raw { QUICK_FRAME_MIN_PIXELS } else { 0.0 });
         let step = render_step(
             self.interacting(),
-            host::canvas_scale(),
-            self.image_size.width * self.image_size.height,
+            screen_scale,
+            frame_pixels,
             self.has_developed_frame(),
             self.quick_step == Some(frame),
             reuses_output,
         );
-        let (kind, interactive_scale) = (step.kind(), step.interactive_scale());
+        let kind = step.kind();
+        let interactive_scale = step
+            .interactive_scale()
+            .or_else(|| self.is_raw.then(|| raw_preview_scale(None, preview_size)));
         if let Some(scale) = interactive_scale {
             command["interactive_scale"] = json!(scale);
         }
@@ -3283,7 +3515,12 @@ impl Model {
         let result = &rendered.result;
         self.image_size = Size::new(json::number(&result["photo_width"]), json::number(&result["photo_height"]));
         self.working_size = Size::new(json::number(&result["working_width"]), json::number(&result["working_height"]));
-        if !rendered.interactive {
+        // A settled RAW frame is a clamped proxy, so it takes the Mac's
+        // interactive branch of the show closure: `previewScale`, then
+        // `renderID`, `previewCurrent`, `hideActivity`, `showingCachedPreview`
+        // and `renderAtExportSize` below. A drag frame keeps the settled value.
+        let current_frame = kind == FrameKind::Settled || !rendered.interactive;
+        if current_frame {
             self.preview_scale = if self.working_size.width > 0.0 { (json::number(&result["width"]) / self.working_size.width).min(1.0) } else { 1.0 };
         }
         self.showing_interactive_frame = rendered.interactive;
@@ -3306,25 +3543,28 @@ impl Model {
         if self.input_colour != result["input_colour"] {
             self.input_colour = result["input_colour"].clone();
         }
-        if self.revision == revision && !rendered.interactive {
+        if current_frame && self.revision == revision {
             self.render_id = rendered.id;
             self.preview_current = true;
             self.hide_activity();
-            self.survey_negative_if_needed();
-            self.render_at_export_size = json::boolean(&result["export_resolution"]);
-            self.render_on_gpu = ExportEngine::ran_on_gpu(json::string(&result["backend"]));
             self.showing_cached_preview = false;
-            if let Some((key, frame)) = rendered.cached {
-                self.kept = Some(KeptDevelop {
-                    pixels: Arc::new(frame.pixels.clone()),
-                    width: frame.width,
-                    height: frame.height,
-                    photo: (frame.photo_width, frame.photo_height),
-                    space: frame.display_space.clone(),
-                    revision,
-                    generation,
-                });
-                self.preview_cache.save(key, frame);
+            // Export develops from the RAW, so a proxy is never its frame.
+            self.render_at_export_size = !rendered.interactive && json::boolean(&result["export_resolution"]);
+            if !rendered.interactive {
+                self.survey_negative_if_needed();
+                self.render_on_gpu = ExportEngine::ran_on_gpu(json::string(&result["backend"]));
+                if let Some((key, frame)) = rendered.cached {
+                    self.kept = Some(KeptDevelop {
+                        pixels: Arc::new(frame.pixels.clone()),
+                        width: frame.width,
+                        height: frame.height,
+                        photo: (frame.photo_width, frame.photo_height),
+                        space: frame.display_space.clone(),
+                        revision,
+                        generation,
+                    });
+                    self.preview_cache.save(key, frame);
+                }
             }
             self.reconcile_brightness_match();
             // Compare's other photograph develops once this one has settled.
@@ -3734,6 +3974,7 @@ impl Model {
             tiff_bit_depth: p.tiff_bit_depth,
             filter_shift_link: &p.filter_shift_link,
             tone_graph_channel: &p.tone_graph_channel,
+            hue_family: &p.hue_family,
         }
     }
 
@@ -4659,6 +4900,25 @@ mod tests {
         assert!(model.is_raw && model.lens_supported);
     }
 
+    /// The RAW preview clamp is the Mac's `rawPreviewScale`
+    /// (`QuickFrameTests.testRawPreviewTargets1080ShortEdgeAndNeverUpscales`).
+    #[test]
+    fn raw_preview_scale_is_the_macs() {
+        let close = |value: f64, expected: f64| assert!((value - expected).abs() < 1e-4, "{value} != {expected}");
+        close(raw_preview_scale(None, None), 0.27);
+        close(raw_preview_scale(Some(0.8), None), 0.27);
+        close(raw_preview_scale(Some(0.25), None), 0.25);
+        close(raw_preview_scale(None, Some((6000, 4000))), 0.27);
+        close(raw_preview_scale(None, Some((8256, 5504))), 1080.0 / 5504.0);
+        close(raw_preview_scale(Some(0.9), Some((4000, 2200))), 0.38);
+        // Invalid requests and sizes keep the unknown-size default.
+        for requested in [f64::NAN, f64::INFINITY, 0.0, -0.2] {
+            close(raw_preview_scale(Some(requested), None), 0.27);
+        }
+        close(raw_preview_scale(None, Some((0, 0))), 0.27);
+        close(raw_preview_scale(Some(0.1), Some((6000, 4000))), 0.1);
+    }
+
     /// The Image Size notice describes the settled preview, so reduced drag
     /// frames don't insert or reword it and move the sliders below it.
     #[test]
@@ -4679,6 +4939,21 @@ mod tests {
             model.render_finished(Ok(rendered(&model, settled, false)), revision, generation, FrameKind::Settled);
             assert_eq!(model.preview_scale, scale);
         }
+    }
+
+    /// A settled RAW frame is a clamped proxy: still the current frame, badge
+    /// cleared, and the Image Size notice reads its percent (the Mac's
+    /// interactive branch of the show closure).
+    #[test]
+    fn a_settled_proxy_is_the_current_frame() {
+        let mut model = Model::new(Preferences::default());
+        model.render_at_export_size = true;
+        let (revision, generation) = (model.revision, model.source_generation);
+        model.render_finished(Ok(rendered(&model, 985, true)), revision, generation, FrameKind::Settled);
+        assert!(model.preview_current, "Save and Export read it");
+        assert!(model.showing_interactive_frame);
+        assert!(!model.render_at_export_size, "the shown proxy is not the export frame");
+        assert!((model.preview_scale - 985.0 / 2400.0).abs() < 1e-9, "{}", model.preview_scale);
     }
 
     /// The tone graph's histogram is the shown photograph's: each render

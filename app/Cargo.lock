@@ -1766,8 +1766,8 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "flashraw"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "flashraw-camera-db",
  "flashraw-codecs",
@@ -1780,8 +1780,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-camera-db"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "serde",
  "serde_json",
@@ -1789,8 +1789,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-codecs"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "flashraw-core",
  "rayon",
@@ -1801,8 +1801,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-core"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "libc",
  "rayon",
@@ -1811,8 +1811,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-formats"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "flashraw-camera-db",
  "flashraw-codecs",
@@ -3701,7 +3701,6 @@ dependencies = [
  "negs-cull",
  "negs-library",
  "negs-marks",
- "rawler",
  "serde",
  "serde_json",
  "spektrafilm-io",

@@ -145,14 +145,6 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
                 })),
         );
     }
-    overlay = overlay.child(
-        div()
-            .absolute()
-            .top(px(8.0))
-            .right(px(12.0))
-            .child(capsule)
-            .when_some(popover, |el, panel| el.child(panel)),
-    );
     match app.preview_compare {
         PreviewCompare::Wipe => {
             overlay = overlay
@@ -161,9 +153,22 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
                 .child(wipe_bar(theme, cx));
         }
         PreviewCompare::VersionWipe => {
+            let canvas_w = f32::from(app.canvas.last_canvas_bounds.size.width);
             overlay = overlay
-                .child(version_choice(app, 1, false, theme, cx))
-                .child(version_choice(app, 2, true, theme, cx))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(78.0))
+                        // Swift centres these on the canvas; this element's
+                        // measured bounds run 35pt under the rail.
+                        .left(px((canvas_w - 180.0) / 2.0 - 35.0))
+                        .w(px(180.0))
+                        .flex()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(version_choice(app, 1, theme, cx))
+                        .child(version_choice(app, 2, theme, cx)),
+                )
                 .child(version_bar(app, theme, cx));
         }
         PreviewCompare::ThreeUp => {
@@ -171,6 +176,16 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
         }
         PreviewCompare::Off => {}
     }
+    // Menus and the capsule paint above the compare furniture, as native
+    // menus do.
+    overlay = overlay.child(
+        div()
+            .absolute()
+            .top(px(8.0))
+            .right(px(12.0))
+            .child(capsule)
+            .when_some(popover, |el, panel| el.child(panel)),
+    );
     overlay.into_any_element()
 }
 
@@ -590,16 +605,12 @@ fn wipe_label(words: &'static str, right: bool, theme: &GpuiTheme) -> AnyElement
 
 /// The Mac's `versionChoice`: a small black card with the slot, its state,
 /// and the accent when that version is the one the controls edit.
-fn version_choice(app: &NegsApp, slot: u8, right: bool, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+fn version_choice(app: &NegsApp, slot: u8, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let saved = app.model.saved_versions.iter().any(|v| v.slot == slot);
     let selected = app.model.editing_version_slot == Some(slot);
     let note = if selected { "EDITING" } else if saved { "Click to edit" } else { "Not saved" };
     let mut card = div()
         .id(SharedString::from(format!("capsule-version-{slot}")))
-        .absolute()
-        .top(px(96.0))
-        .when(right, |el| el.right(px(12.0)))
-        .when(!right, |el| el.left(px(12.0)))
         .flex()
         .flex_col()
         .items_center()
@@ -633,9 +644,6 @@ fn version_choice(app: &NegsApp, slot: u8, right: bool, theme: &GpuiTheme, cx: &
                 .text_color(if selected { theme.accent } else { gpui::white() })
                 .child(note),
         );
-    if !right {
-        card = card.when(!right, |el| el);
-    }
     card.into_any_element()
 }
 
@@ -655,9 +663,12 @@ fn three_up_labels(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
         ),
         None => (0.0, 96.0, 0.0),
     };
-    let label = |text: &'static str| {
+    let label = |text: &'static str, third: f32| {
         div()
-            .flex_1()
+            .absolute()
+            .top(px(0.0))
+            .left(px(width * (2.0 * third + 1.0) / 6.0 - 60.0))
+            .w(px(120.0))
             .flex()
             .justify_center()
             .child(text)
@@ -668,13 +679,13 @@ fn three_up_labels(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
         .top(px(top))
         .left(px(left))
         .w(px(width))
-        .flex()
+        .h(px(14.0))
         .font(theme.ui_font(gpui::FontWeight::SEMIBOLD))
         .text_size(px(11.0))
         .text_color(gpui::white())
-        .child(label("Before"))
-        .child(label("Version 1"))
-        .child(label("Version 2"))
+        .child(label("Before", 0.0))
+        .child(label("Version 1", 1.0))
+        .child(label("Version 2", 2.0))
         .into_any_element()
 }
 
@@ -700,7 +711,7 @@ fn wipe_bar_with(
     let out = gpui::white();
     div()
         .absolute()
-        .bottom(px(11.0))
+        .top(px(98.0))
         .right(px(24.0))
         .flex()
         .items_center()

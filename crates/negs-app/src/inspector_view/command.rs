@@ -116,6 +116,7 @@ pub enum Effect {
     SwitchColorFilter(bool),
     ChooseFilmFormat(Option<usize>),
     ChoosePreviewSpace(&'static str),
+    ChooseHueFamily(&'static str),
     ChooseImageSize(SizeMode),
     SetFilterLink(FilterLink),
     BalancePrint,
@@ -230,6 +231,7 @@ pub fn dispatch(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, action: Row
         }
         (Kind::ToneGraph, RowAction::Press(n)) if n < TONE_CHANNELS.len() => vec![Effect::ToneGraphChannel(TONE_CHANNELS[n])],
         (Kind::PreviewSpace, RowAction::Select(index)) => usize::try_from(index).ok().and_then(|i| COLOR_SPACES.get(i)).map(|space| Effect::ChoosePreviewSpace(space)).into_iter().collect(),
+        (Kind::HueFamily, RowAction::Select(index)) => usize::try_from(index).ok().and_then(|i| state::HUE_FAMILIES.get(i)).map(|&(family, _)| Effect::ChooseHueFamily(family)).into_iter().collect(),
         (Kind::SizeMode, RowAction::Select(index)) => vec![Effect::ChooseImageSize(if index == 1 { SizeMode::LongestSide } else { SizeMode::Original })],
         (Kind::BorderToggle(_, which), RowAction::Check(on)) => {
             let change = match which {

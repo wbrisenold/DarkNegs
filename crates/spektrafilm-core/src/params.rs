@@ -823,8 +823,8 @@ pub struct IoParams {
     #[serde(default)]
     pub lens_correction: spektrafilm_io::LensCorrection,
     /// Which RAW developer reads the photograph: `auto` (Apple RAW where it
-    /// reads the file on macOS, rawler everywhere else and as the fallback),
-    /// `rawler`, or `apple`. It is part of the edit so a saved photograph opens
+    /// reads the file), kept so older edits open. Every value develops with
+    /// FlashRaw. It is part of the edit so a saved photograph opens
     /// with the decoder it was judged with, and previews and exports use the
     /// same one. Non-RAW inputs ignore it.
     #[serde(default)]

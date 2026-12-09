@@ -177,7 +177,7 @@ fn paint(p: &mut Painter, theme: ThemeName, t: &Tokens, width: f32) {
     row(p, &mut y, "Tabs · 21, 500 dim; chosen 700 paper, pencil under", &mut |p, y| {
         let mut at = x;
         let mut tall: f32 = 0.0;
-        for (name, chosen) in [("Prep", false), ("Lab", true), ("Output", false)] {
+        for (name, chosen) in [("Light", false), ("Colour", false), ("Film", true), ("Export", false)] {
             let style = TextStyle::serif(21.0, if chosen { 700 } else { 500 });
             let m = p.measure(name, &style, 0.0);
             if chosen {

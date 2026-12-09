@@ -1,21 +1,18 @@
-//! FlashRaw: a portable Rust RAW developer, selectable as a second opinion.
+//! FlashRaw: the RAW developer every native build decodes with.
 //!
-//! It is never part of `Auto`: the default stays Apple RAW then rawler, so
-//! changing the engine's input is an explicit choice. FlashRaw develops with
-//! its own validated demosaic (AHD on Bayer, edge-aware on X-Trans), keeps
-//! clipped highlights reconstructed, and applies no noise reduction, so the
-//! film model still sees sensor noise. Its lens handling is opcode-based
+//! It develops with its own validated demosaic (AHD on Bayer, edge-aware on
+//! X-Trans), reconstructs clipped highlights, and applies no noise reduction,
+//! so the film model still sees sensor noise. Its lens handling is opcode-based
 //! (shading), never geometric, so lens corrections are reported unsupported.
 //!
-//! FlashRaw has no reduced read: `decode_scale` and `max_long_side` are
-//! ignored and the whole frame is developed, then downsampled by the loader.
+//! FlashRaw has no reduced read: the whole frame is developed, then turned and
+//! shrunk to the requested long side here, so a preview costs a full develop.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use flashraw::{
-    ColorSpace, DecodeOptions, FlashRaw, Highlights, NoiseReduction, OutputFormat,
-    WhiteBalanceMode,
+    ColorSpace, DecodeOptions, FlashRaw, Highlights, NoiseReduction, OutputFormat, WhiteBalanceMode,
 };
 use spektrafilm_math::image::ImageBuf;
 
@@ -30,68 +27,115 @@ impl RawDecoder for FlashRawDecoder {
     }
 
     fn decode(&self, path: &Path, options: RawDecodeOptions) -> Result<RawImage> {
-        options.white_balance.validate()?;
         let raw = FlashRaw::open_path(path)
             .with_context(|| format!("opening {} with FlashRaw", path.display()))?;
-        let frame = raw
-            .decode(DecodeOptions {
-                output: OutputFormat::LinearRgbF32,
-                // Non-As Shot modes ask FlashRaw for the D65 neutral its
-                // colour matrix defines, then the same backend-independent
-                // adaptation the Apple path uses runs below.
-                white_balance: match options.white_balance.mode {
-                    RawWhiteBalanceMode::AsShot => WhiteBalanceMode::AsShot,
-                    _ => WhiteBalanceMode::Daylight,
-                },
-                color_space: ColorSpace::Srgb,
-                // Auto resolves to AHD on Bayer and edge-aware on X-Trans.
-                demosaic: flashraw::Demosaic::Auto,
-                noise_reduction: NoiseReduction::Off,
-                luma_noise_reduction: 0.0,
-                chroma_noise_reduction: 0.0,
-                highlights: Highlights::Reconstruct,
-                crop: true,
-                ..Default::default()
-            })
-            .with_context(|| format!("decoding {} with FlashRaw", path.display()))?;
-        let (width, height) = (frame.width(), frame.height());
-        let count = (width as usize)
-            .checked_mul(height as usize)
-            .filter(|&n| n > 0 && n <= 200_000_000)
-            .ok_or_else(|| anyhow::anyhow!("Invalid FlashRaw dimensions"))?;
-        let pixels = frame
-            .as_f32()
-            .context("FlashRaw returned no single-precision pixels")?;
-        ensure_size(pixels.len(), count)?;
-        if !pixels.iter().all(|v| v.is_finite()) {
-            bail!("FlashRaw returned non-finite RGB values");
+        let (image, _, _) = develop(raw, options, &path.display().to_string())?;
+        Ok(image)
+    }
+}
+
+/// The same develop from a file already in memory, and the file's EXIF
+/// orientation (1 to 8): the browser's and the CLI's byte routes.
+pub fn decode_bytes(bytes: &[u8], options: RawDecodeOptions) -> Result<(RawImage, u16)> {
+    let raw = FlashRaw::open(bytes.to_vec()).context("opening bytes with FlashRaw")?;
+    let (image, orientation, _) = develop(raw, options, "bytes")?;
+    Ok((image, orientation))
+}
+
+/// Develop `raw`; also the EXIF orientation and the whole upright size.
+fn develop(
+    raw: FlashRaw,
+    options: RawDecodeOptions,
+    what: &str,
+) -> Result<(RawImage, u16, (u32, u32))> {
+    options.white_balance.validate()?;
+    let mut decode = DecodeOptions::new(OutputFormat::LinearRgbF32);
+    decode.white_balance = match options.white_balance.mode {
+        // Camera presets read the camera's own balance: FlashRaw has no
+        // darktable preset tables.
+        RawWhiteBalanceMode::AsShot | RawWhiteBalanceMode::CameraPreset => {
+            WhiteBalanceMode::AsShot
         }
-        let mut rgb = pixels.to_vec();
-        crate::white_balance::finish_rgb(&mut rgb, options.white_balance, false)?;
-        #[cfg(not(feature = "precision-f64"))]
-        let data: Vec<spektrafilm_math::precision::Scalar> = rgb;
-        #[cfg(feature = "precision-f64")]
-        let data: Vec<spektrafilm_math::precision::Scalar> = {
-            use rayon::prelude::*;
-            use spektrafilm_math::precision::from_f32;
-            rgb.into_par_iter().map(from_f32).collect()
-        };
-        let image = ImageBuf::from_data(width, height, data);
-        // Linear output keeps the sensor orientation; apply the file's own
-        // EXIF orientation here, as every backend does.
-        let pending = if options.apply_orientation {
-            frame.orientation.exif() as u16
-        } else {
-            1
-        };
-        Ok(RawImage {
-            image: image.oriented(pending),
+        _ => WhiteBalanceMode::Daylight,
+    };
+    decode.color_space = ColorSpace::Srgb;
+    // Auto resolves to AHD on Bayer and edge-aware on X-Trans.
+    decode.demosaic = flashraw::Demosaic::Auto;
+    decode.noise_reduction = NoiseReduction::Off;
+    decode.luma_noise_reduction = 0.0;
+    decode.chroma_noise_reduction = 0.0;
+    decode.highlights = Highlights::Reconstruct;
+    decode.crop = true;
+    let frame = raw
+        .decode(decode)
+        .with_context(|| format!("decoding {what} with FlashRaw"))?;
+    let (width, height) = (frame.width(), frame.height());
+    let count = (width as usize)
+        .checked_mul(height as usize)
+        .filter(|&n| n > 0 && n <= 200_000_000)
+        .ok_or_else(|| anyhow::anyhow!("Invalid FlashRaw dimensions"))?;
+    let pixels = frame
+        .as_f32()
+        .context("FlashRaw returned no single-precision pixels")?;
+    ensure_size(pixels.len(), count)?;
+    if !pixels.iter().all(|v| v.is_finite()) {
+        bail!("FlashRaw returned non-finite RGB values");
+    }
+    let mut rgb = pixels.to_vec();
+    crate::white_balance::finish_rgb(&mut rgb, options.white_balance, false)?;
+    #[cfg(not(feature = "precision-f64"))]
+    let data: Vec<spektrafilm_math::precision::Scalar> = rgb;
+    #[cfg(feature = "precision-f64")]
+    let data: Vec<spektrafilm_math::precision::Scalar> = {
+        use rayon::prelude::*;
+        use spektrafilm_math::precision::from_f32;
+        rgb.into_par_iter().map(from_f32).collect()
+    };
+    // Linear output keeps the sensor orientation; apply the file's own EXIF
+    // orientation here, as the engine expects an upright frame.
+    let orientation = frame.orientation.exif() as u16;
+    let pending = if options.apply_orientation {
+        orientation
+    } else {
+        1
+    };
+    let image = ImageBuf::from_data(width, height, data).oriented(pending);
+    // `reduced_from` is the whole frame upright, as the engine reports it.
+    let full = (image.width, image.height);
+    // FlashRaw has no reduced read: shrink the whole develop here.
+    let long = full.0.max(full.1);
+    let requested = if options.max_long_side > 0 {
+        long.min(options.max_long_side)
+    } else {
+        long
+    };
+    let scaled = if options.decode_scale < 1.0 && options.decode_scale > 0.0 {
+        ((f64::from(long) * f64::from(options.decode_scale)).round() as u32).max(1)
+    } else {
+        long
+    };
+    let target = requested.min(scaled);
+    let (image, reduced_from) = if target < long {
+        let ratio = f64::from(target) / f64::from(long);
+        let size = (
+            ((full.0 as f64 * ratio).round() as u32).max(1),
+            ((full.1 as f64 * ratio).round() as u32).max(1),
+        );
+        (crate::resize::catmull_rom(&image, size), Some(full))
+    } else {
+        (image, None)
+    };
+    Ok((
+        RawImage {
+            image,
             as_shot_white_balance: None,
-            reduced_from: None,
+            reduced_from,
             lens_correction_supported: false,
             decoder_version: None,
-        })
-    }
+        },
+        orientation,
+        full,
+    ))
 }
 
 fn ensure_size(len: usize, count: usize) -> Result<()> {
@@ -99,4 +143,119 @@ fn ensure_size(len: usize, count: usize) -> Result<()> {
         bail!("FlashRaw returned {len} values for {count} RGB pixels");
     }
     Ok(())
+}
+
+/// One embedded preview found by FlashRaw from the file's header.
+pub struct PreviewJpeg {
+    pub bytes: Vec<u8>,
+    /// As stored, before orientation.
+    pub width: u32,
+    pub height: u32,
+    /// EXIF orientation (1 to 8) to apply to the stored pixels.
+    pub orientation: u16,
+}
+
+/// The smallest embedded JPEG at least `max_long_side` on its long side and of
+/// the largest preview's shape, else the largest. `None` when the file has no
+/// JPEG preview FlashRaw can find.
+pub fn preview_jpeg(path: &Path, max_long_side: u32) -> Option<PreviewJpeg> {
+    let raw = FlashRaw::open_path(path).ok()?;
+    let previews = raw.previews();
+    let largest = previews
+        .iter()
+        .max_by_key(|p| (u64::from(p.width) * u64::from(p.height), p.length))?;
+    let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h.max(1));
+    let shape = ratio(largest.width, largest.height);
+    let shaped = |p: &&flashraw::PreviewInfo| {
+        ((ratio(p.width, p.height) - shape) / shape).abs() <= 0.015
+    };
+    let chosen = previews
+        .iter()
+        .filter(shaped)
+        .filter(|p| p.width.max(p.height) >= max_long_side)
+        .min_by_key(|p| (p.width.max(p.height), p.length))
+        .or_else(|| {
+            previews
+                .iter()
+                .filter(shaped)
+                .max_by_key(|p| p.width.max(p.height))
+        })
+        .unwrap_or(largest);
+    let bytes = raw.preview_bytes(chosen).ok()?.to_vec();
+    Some(PreviewJpeg {
+        bytes,
+        width: chosen.width,
+        height: chosen.height,
+        orientation: chosen.orientation.exif() as u16,
+    })
+}
+
+/// The photograph's shape as shown upright, from the largest preview and the
+/// file's orientation: `(orientation, width ÷ height)`.
+pub fn preview_shape(path: &Path) -> Option<(u16, f64)> {
+    let raw = FlashRaw::open_path(path).ok()?;
+    let largest = raw
+        .previews()
+        .iter()
+        .max_by_key(|p| (u64::from(p.width) * u64::from(p.height), p.length))?;
+    let orientation = largest.orientation.exif() as u16;
+    let turned = orientation >= 5;
+    let ratio = if turned {
+        f64::from(largest.height) / f64::from(largest.width.max(1))
+    } else {
+        f64::from(largest.width) / f64::from(largest.height.max(1))
+    };
+    Some((orientation, ratio))
+}
+
+/// A full FlashRaw develop, display-ready sRGB RGBA8, oriented and no larger
+/// than `max_long_side`: the fallback when a RAW has no embedded JPEG.
+pub fn thumbnail_rgba(path: &Path, max_long_side: u32) -> Result<(Vec<u8>, u32, u32)> {
+    let raw = FlashRaw::open_path(path)
+        .with_context(|| format!("opening {} with FlashRaw", path.display()))?;
+    let mut decode = DecodeOptions::new(OutputFormat::Rgba8);
+    decode.noise_reduction = NoiseReduction::Off;
+    decode.highlights = Highlights::Reconstruct;
+    let frame = raw
+        .decode(decode)
+        .with_context(|| format!("decoding {} with FlashRaw", path.display()))?;
+    let (width, height) = (frame.width(), frame.height());
+    let rgba = frame
+        .as_u8()
+        .context("FlashRaw returned no 8-bit pixels")?
+        .to_vec();
+    let expected = width as usize * height as usize * 4;
+    if rgba.len() != expected {
+        bail!(
+            "FlashRaw returned {} values for {} RGBA pixels",
+            rgba.len(),
+            expected
+        );
+    }
+    shrink_rgba(rgba, width, height, max_long_side)
+}
+
+fn shrink_rgba(
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    max_long_side: u32,
+) -> Result<(Vec<u8>, u32, u32)> {
+    if max_long_side == 0 || width.max(height) <= max_long_side {
+        return Ok((rgba, width, height));
+    }
+    let image = image::RgbaImage::from_raw(width, height, rgba)
+        .ok_or_else(|| anyhow::anyhow!("FlashRaw preview buffer is short"))?;
+    let ratio = f64::from(max_long_side) / f64::from(width.max(height));
+    let size = (
+        ((width as f64 * ratio).round() as u32).max(1),
+        ((height as f64 * ratio).round() as u32).max(1),
+    );
+    let shrunk = image::imageops::resize(
+        &image,
+        size.0,
+        size.1,
+        image::imageops::FilterType::Triangle,
+    );
+    Ok((shrunk.into_raw(), size.0, size.1))
 }

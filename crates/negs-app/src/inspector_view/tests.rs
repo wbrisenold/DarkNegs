@@ -74,6 +74,15 @@ fn apply(f: &mut Fixture, effects: Vec<Effect>) {
                 f.set(path, value);
             }
             Effect::SetExposureOffset(value) => f.set(state::PREP_EXPOSURE, js::num(value)),
+            Effect::ChooseHueFamily(family) => f.hue_family = family.into(),
+            Effect::ResetEdits(targets, _) => {
+                for target in targets {
+                    if let Target::Param(path) = target {
+                        let value = f.facts().default_value(path).clone();
+                        f.set(path, value);
+                    }
+                }
+            }
             Effect::ResetExposureOffset => f.set(state::PREP_EXPOSURE, js::num(0.0)),
             Effect::SetBorderPercent(field, percent) => {
                 let (low, high, step) = field.range();
@@ -112,17 +121,17 @@ fn every_row_kind_shows() {
     }
     f.is_raw = true;
     f.lens_supported = true;
-    f.tab = Tab::Prep;
+    f.tab = Tab::Light;
     look(&f);
     f.set(state::SIZE_TARGET, json!(2000));
-    f.tab = Tab::Output;
+    f.tab = Tab::Export;
     f.state.border.enabled = true;
     for style in [BorderStyle::Keyline, BorderStyle::Film, BorderStyle::Film35] {
         f.state.border.style = style;
         look(&f);
     }
     f.set("io.scan_film", json!(true));
-    f.tab = Tab::Lab;
+    f.tab = Tab::Film;
     look(&f);
     f.set("io.scan_film", json!(false));
     f.custom_film_format = true;
@@ -134,7 +143,7 @@ fn every_row_kind_shows() {
     // A negative: Prep's film base, notes and buttons.
     f.set(crate::negative::ROUTE_PATH, json!(crate::negative::ROUTE));
     f.negative = Some(NegativeFacts { sentence: "Reading the negative as Portra 400.".into(), ..Default::default() });
-    f.tab = Tab::Prep;
+    f.tab = Tab::Light;
     look(&f);
     for row in rows() {
         assert!(seen.contains(&discriminant(&row.kind)), "{:?} never shows", row.kind);
@@ -199,28 +208,93 @@ fn prep_follows_the_file_and_the_brightness_match() {
 }
 
 #[test]
-fn raw_decoder_agx_look_and_output_look_match_the_mac() {
+fn agx_look_and_output_look_match_the_mac() {
     let mut f = full();
     f.is_raw = true;
-    f.tab = Tab::Prep;
-    // Prep offers the Mac's four developers, and FlashRaw is one of them.
-    assert!(shows(&f, |k| matches!(k, Kind::Choice("RAW decoder", ..))));
-    let decoder = id_of(|k| matches!(k, Kind::Choice("RAW decoder", ..)));
-    let effects = dispatch(&f.facts(), &f.ui(), decoder, RowAction::Select(2));
-    apply(&mut f, effects);
-    assert_eq!(f.facts().value("io.raw_decoder"), &json!("flashraw"));
+    f.tab = Tab::Light;
+    // FlashRaw is the only RAW developer: no decoder chooser.
+    assert!(!shows(&f, |k| matches!(k, Kind::Choice("RAW decoder", ..))));
     // The AgX contrast look sits with Prep's tone controls.
     let agx = id_of(|k| matches!(k, Kind::Choice("AgX Look", ..)));
     let effects = dispatch(&f.facts(), &f.ui(), agx, RowAction::Select(1));
     apply(&mut f, effects);
     assert_eq!(f.facts().value("io.blender_agx_look"), &json!("punchy"));
-    // Lab › Scan & Color ends with the output transform: AgX and Referent.
-    f.tab = Tab::Lab;
+    // Colour › Scan & Colour ends with the output transform: AgX and Referent.
+    f.tab = Tab::Color;
     assert!(shows(&f, |k| matches!(k, Kind::Choice("Output look", ..))));
     let render = id_of(|k| matches!(k, Kind::Choice("Output look", ..)));
     let effects = dispatch(&f.facts(), &f.ui(), render, RowAction::Select(2));
     apply(&mut f, effects);
     assert_eq!(f.facts().value("io.render_look"), &json!("referent_agx"));
+}
+
+/// The Mac's Light, Colour, Film and Export tabs, not one merged Prep tab.
+#[test]
+fn mac_tabs_split_colour_and_expand() {
+    let mut f = full();
+    f.tab = Tab::Light;
+    assert!(shows(&f, slider(state::EXPAND_BLACKS.path())));
+    assert!(shows(&f, slider(state::EXPAND_WHITES.path())));
+    assert!(!shows(&f, slider(state::PREP_COLOR[1].path())), "colour lives on Colour");
+    f.tab = Tab::Color;
+    assert!(shows(&f, slider(state::PREP_COLOR[1].path())));
+    assert!(!shows(&f, slider(state::EXPAND_BLACKS.path())));
+    f.set(state::PREP_COLOR[1].path(), json!(12.0));
+    f.set(state::EXPAND_BLACKS.path(), json!(4.0));
+    f.set("post.split_tone.master", json!(1.2));
+    let view = f.view();
+    assert_eq!((view.counts, view.total), ([2, 2, 0, 0, 0], 4));
+}
+
+/// Each Colour control is in the tab's edit list, and that list resets it.
+#[test]
+fn colour_edits_reset_every_shaping_control() {
+    for (family, _) in state::HUE_FAMILIES {
+        let mut f = full();
+        f.tab = Tab::Color;
+        f.hue_family = family.into();
+        let controls = state::PREP_COLOR
+            .iter()
+            .chain(state::SKIN_SHAPER)
+            .chain(state::ELASTIC_COLOR)
+            .chain(state::hue_family_controls(family))
+            .chain(state::HUE_SHAPER_GLOBAL)
+            .chain(state::SPLIT_TONE);
+        let mut paths = vec![];
+        for control in controls {
+            let path = control.path();
+            let value = match *control {
+                Adjustment::Toggle { .. } => Value::Bool(true),
+                Adjustment::Slider { low, high, .. } => js::num(low + (high - low) * 0.37),
+                _ => continue,
+            };
+            f.set(path, value);
+            paths.push(path);
+        }
+        let list = edits::edits(Tab::Color, &f.facts(), '.');
+        for &path in &paths {
+            assert!(list.iter().any(|e| e.target == Target::Param(path)), "{family}: {path} missing from edits");
+        }
+        for (i, edit) in list.iter().enumerate() {
+            let effect = edit_list(Tab::Color, &list, EditChoice::One(i)).unwrap();
+            apply(&mut f, vec![effect]);
+            if let Target::Param(path) = edit.target {
+                assert!(!f.facts().is_modified(path), "{family}: {path} did not reset");
+            }
+        }
+    }
+}
+
+#[test]
+fn hue_family_picker_switches_the_shaped_family() {
+    let mut f = full();
+    f.tab = Tab::Color;
+    assert!(shows(&f, slider("post.hue_shaper.shift_red")) && !shows(&f, slider("post.hue_shaper.shift_blue")));
+    let id = id_of(|k| *k == Kind::HueFamily);
+    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Select(4)), [Effect::ChooseHueFamily("blue")]);
+    apply(&mut f, vec![Effect::ChooseHueFamily("blue")]);
+    assert!(shows(&f, slider("post.hue_shaper.shift_blue")) && !shows(&f, slider("post.hue_shaper.shift_red")));
+    assert_eq!(f.view().rows[id].selected, Some(4));
 }
 
 impl Fixture {
@@ -256,7 +330,7 @@ fn negative_rows_and_notes() {
     f.negative.as_mut().unwrap().busy = true;
     assert!(row_of(&f.view(), |k| matches!(k, Kind::Actions(b) if b[0].0 == "Find again")).buttons.iter().all(|&on| !on));
     // The Lab: the camera and the negative's film modules are skipped.
-    f.tab = Tab::Lab;
+    f.tab = Tab::Film;
     f.all_open = true;
     let view = f.view();
     assert!(row_of(&view, |k| *k == Kind::Section("Camera")).skipped);
@@ -274,7 +348,7 @@ fn negative_rows_and_notes() {
 #[test]
 fn the_lab_folds_modules_and_sections() {
     let mut f = full();
-    f.tab = Tab::Lab;
+    f.tab = Tab::Film;
     let view = f.view();
     // Closed modules show their summary and no controls.
     let enlarger = row_of(&view, group("Enlarger"));
@@ -291,21 +365,23 @@ fn the_lab_folds_modules_and_sections() {
     let module_more = |f: &Fixture| f.view().rows.iter().find(|r| r.visible && matches!(r.kind, Some(Kind::More(More::Module(i))) if state::ADJUSTMENT_GROUPS[i].title == "Enlarger")).map(|r| r.title.to_string());
     let more = module_more(&f).unwrap();
     assert!(more.ends_with("more control…") || more.ends_with("more controls…"), "{more}");
+    f.tab = Tab::Color;
+    let view = f.view();
     let scan = row_of(&view, |k| *k == Kind::More(More::Section(Section::Scan)));
     assert_eq!(scan.title, "3 more: Scanner, Colour Management, Output…");
     assert!(!shows(&f, group("Scanner")) && !shows(&f, group("Output")));
     let id = id_of(|k| *k == Kind::More(More::Section(Section::Scan)));
-    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Press(0)), [Effect::More(MoreAction::Reveal("section:Scan & Color".into()))]);
-    f.reveal("section:Scan & Color", true);
+    assert_eq!(dispatch(&f.facts(), &f.ui(), id, RowAction::Press(0)), [Effect::More(MoreAction::Reveal("section:Scan & Colour".into()))]);
+    f.reveal("section:Scan & Colour", true);
     assert!(shows(&f, group("Scanner")) && shows(&f, group("Output")));
     assert_eq!(row_of(&f.view(), |k| *k == Kind::More(More::Section(Section::Scan))).title, "Hide Scanner, Colour Management, Output");
     // A change shows its control, and the module's dot and the section's.
-    f.reveal("section:Scan & Color", false);
+    f.reveal("section:Scan & Colour", false);
     f.set("scanner.lens_blur", json!(1.0));
     let view = f.view();
-    assert!(row_of(&view, group("Scanner")).changed && row_of(&view, |k| *k == Kind::Section("Scan & Color")).changed);
-    assert!(!row_of(&view, |k| *k == Kind::Section("Film")).changed);
+    assert!(row_of(&view, group("Scanner")).changed && row_of(&view, |k| *k == Kind::Section("Scan & Colour")).changed);
     // Show All Controls says so at the top.
+    f.tab = Tab::Film;
     f.lab_all_controls = true;
     let view = f.view();
     assert_eq!(row_of(&view, |k| *k == Kind::More(More::All)).title, "Showing all controls. Show fewer");
@@ -328,7 +404,7 @@ fn the_lab_folds_modules_and_sections() {
 #[test]
 fn summaries_follow_the_first_control_and_the_locale() {
     let mut f = full();
-    f.tab = Tab::Lab;
+    f.tab = Tab::Film;
     f.decimal = ',';
     f.set("enlarger.print_exposure", json!(1.25));
     f.expanded = String::new();
@@ -356,34 +432,34 @@ fn counts_and_the_pane_header() {
     let mut f = full();
     let view = f.view();
     // A fresh model differs from new photos' brightness match.
-    assert_eq!((view.counts, view.total), ([1, 0, 0], 1));
+    assert_eq!((view.counts, view.total), ([1, 0, 0, 0, 0], 1));
     f.set("prep.highlights", json!(12.0));
     f.set("enlarger.print_exposure", json!(1.5));
     f.state.border.enabled = true;
     let view = f.view();
-    assert_eq!((view.counts, view.total), ([2, 1, 1], 4));
+    assert_eq!((view.counts, view.total), ([2, 0, 1, 0, 1], 4));
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         assert_eq!(edits::edits(tab, &f.facts(), '.').len(), view.counts[i]);
     }
     f.has_source = false;
     assert_eq!(f.view().total, 0);
     // The edit list: each edit back alone, or the whole tab, one step each.
-    let list = edits::edits(Tab::Prep, &f.facts(), '.');
-    assert_eq!(command::edits_head(Tab::Prep, list.len()), "2 edits in Prep");
-    assert_eq!(command::edits_head(Tab::Output, 1), "1 edit in Output");
-    let all = edit_list(Tab::Prep, &list, EditChoice::All).unwrap();
-    assert_eq!(all, Effect::ResetEdits(list.iter().map(|e| e.target).collect(), "Reset Prep".into()));
+    let list = edits::edits(Tab::Light, &f.facts(), '.');
+    assert_eq!(command::edits_head(Tab::Light, list.len()), "2 edits in Light");
+    assert_eq!(command::edits_head(Tab::Export, 1), "1 edit in Export");
+    let all = edit_list(Tab::Light, &list, EditChoice::All).unwrap();
+    assert_eq!(all, Effect::ResetEdits(list.iter().map(|e| e.target).collect(), "Reset Light".into()));
     let i = list.iter().position(|e| e.target == Target::Param("prep.highlights")).unwrap();
     let title = list[i].title.clone();
-    assert_eq!(edit_list(Tab::Prep, &list, EditChoice::One(i)), Some(Effect::ResetEdits(vec![Target::Param("prep.highlights")], format!("Reset {title}"))));
-    assert_eq!(edit_list(Tab::Prep, &list, EditChoice::One(99)), None);
-    assert_eq!(edit_list(Tab::Prep, &[], EditChoice::All), None);
+    assert_eq!(edit_list(Tab::Light, &list, EditChoice::One(i)), Some(Effect::ResetEdits(vec![Target::Param("prep.highlights")], format!("Reset {title}"))));
+    assert_eq!(edit_list(Tab::Light, &list, EditChoice::One(99)), None);
+    assert_eq!(edit_list(Tab::Light, &[], EditChoice::All), None);
 }
 
 #[test]
 fn output_rows_follow_the_size_and_the_border() {
     let mut f = full();
-    f.tab = Tab::Output;
+    f.tab = Tab::Export;
     f.photo_size = Size::new(4000.0, 2000.0);
     f.source_size = (4000, 2000);
     let view = f.view();
@@ -433,7 +509,7 @@ fn output_rows_follow_the_size_and_the_border() {
 #[test]
 fn lists_select_their_value() {
     let mut f = full();
-    f.tab = Tab::Lab;
+    f.tab = Tab::Film;
     f.lab_all_controls = true;
     f.all_open = true;
     f.stocks[0].times = vec![6.0, 8.0];
@@ -464,12 +540,14 @@ fn lists_select_their_value() {
     assert_eq!(row_of(&f.view(), |k| *k == Kind::FilmFormat).selected, Some(state::FILM_FORMATS.len()));
     // The preview's space, Shifts move, the tone graph's channel.
     f.color_space = "Display P3".into();
+    f.tab = Tab::Color;
     let view = f.view();
     let space = row_of(&view, |k| *k == Kind::PreviewSpace);
     assert_eq!((space.selected, space.changed), (Some(1), true));
     assert!(row_of(&view, group("Output")).changed);
     assert_eq!(dispatch(&f.facts(), &f.ui(), id_of(|k| *k == Kind::PreviewSpace), RowAction::Select(3)), [Effect::ChoosePreviewSpace("ProPhoto RGB")]);
     assert_eq!(dispatch(&f.facts(), &f.ui(), id_of(|k| *k == Kind::PreviewSpace), RowAction::Select(-1)), []);
+    f.tab = Tab::Film;
     f.filter_shift_link = "together".into();
     let link = id_of(|k| matches!(k, Kind::FilterLink(_)));
     assert_eq!(row_of(&f.view(), |k| matches!(k, Kind::FilterLink(_))).selected, Some(1));
@@ -491,7 +569,7 @@ fn lists_select_their_value() {
 #[test]
 fn colour_filters_and_bw_films() {
     let mut f = full();
-    f.tab = Tab::Lab;
+    f.tab = Tab::Film;
     f.filters = vec![state::ColorFilter { key: "red".into(), name: "Red".into(), glass: "25".into(), colour: 0xff0000 }];
     assert!(!shows(&f, group("Colour Filter")), "colour film without a filter");
     f.state.film = "trix".into();
@@ -558,12 +636,12 @@ fn every_action_is_undone_by_its_reset() {
                 tried += 1;
             }
             assert_eq!(f.view(), before);
-            assert!(tried >= if tab == Tab::Output { 2 } else { 3 }, "{tab:?}: {tried}");
+            assert!(tried >= if tab == Tab::Export { 2 } else { 3 }, "{tab:?}: {tried}");
         }
     }
     // Border switches have no reset: switching back is the way.
     let mut f = full();
-    f.tab = Tab::Output;
+    f.tab = Tab::Export;
     for which in 0..3u8 {
         let id = id_of(|k| matches!(k, Kind::BorderToggle(_, w) if *w == which));
         assert!(!command::has_reset(id));
@@ -591,7 +669,7 @@ fn trackbars_drag_in_one_step() {
     assert_eq!(dispatch(&f.facts(), &ui, id, RowAction::Track(120, Track::Drag)), [Effect::BeginInteraction, Effect::Set("prep.highlights", js::num(state::snap(low + 120.0, -100.0, 100.0, 1.0)))]);
     assert_eq!(dispatch(&f.facts(), &ui, id, RowAction::Track(120, Track::End)), [Effect::EndInteraction(command::CHANGE_ADJUSTMENT)]);
     assert_eq!(dispatch(&f.facts(), &ui, id, RowAction::Track(10, Track::Step)).len(), 1);
-    f.tab = Tab::Output;
+    f.tab = Tab::Export;
     let width = id_of(|k| matches!(k, Kind::BorderSlider(_, BorderWidth::Line)));
     assert_eq!(dispatch(&f.facts(), &f.ui(), width, RowAction::Track(3, Track::End)), [Effect::EndInteraction(command::CHANGE_BORDER)]);
     assert_eq!(dispatch(&f.facts(), &f.ui(), width, RowAction::Track(3, Track::Step)), [Effect::SetBorderPercent(BorderWidth::Line, 0.05 + 3.0 * 0.05)]);
@@ -619,8 +697,8 @@ fn rows_are_fixed_and_say_their_help() {
     assert_eq!(Kind::Toggle("Scan film directly", "io.scan_film").help(), Some("Skip printing and scan the developed film, as for slides."));
     assert!(Kind::More(More::All).help().is_some() && Kind::Note(Note::Size).help().is_none());
     assert!(Kind::Footer("x").quiet() && Kind::ToneGraph.quiet() && !Kind::Section("x").quiet());
-    assert_eq!(Tab::from_title("Output"), Tab::Output);
-    assert_eq!(Tab::from_title("Anything"), Tab::Prep);
+    assert_eq!(Tab::from_title("Output"), Tab::Export);
+    assert_eq!(Tab::from_title("Anything"), Tab::Light);
     assert_eq!(schema::tone_channel("rgb"), None);
     assert_eq!(schema::tone_channel("b"), Some(2));
     // Rows not shown carry nothing but their kind.
@@ -639,7 +717,7 @@ fn rows_are_fixed_and_say_their_help() {
 #[test]
 fn silver_retention_shows_the_macs_slider_and_writes_the_document() {
     let mut f = full();
-    f.tab = Tab::Prep;
+    f.tab = Tab::Light;
     let row = row_of(&f.view(), |k| *k == Kind::SilverRetention);
     assert_eq!(row.title, "Silver retention");
     let s = row.slider.unwrap();

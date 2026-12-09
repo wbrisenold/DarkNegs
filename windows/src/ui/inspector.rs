@@ -44,18 +44,20 @@ const CHECK: u16 = 4;
 const COMBO: u16 = 5;
 const HEADER: u16 = 6;
 const ACTION: u16 = 7;
-const TAB_LAB: u16 = 900;
-const TAB_OUTPUT: u16 = 901;
-const TAB_PREP: u16 = 903;
+const TAB_FILM: u16 = 900;
+const TAB_EXPORT: u16 = 901;
+const TAB_COLOR: u16 = 902;
+const TAB_LIGHT: u16 = 903;
 /// Histogram · Waveform.
 const SCOPE_HISTOGRAM: u16 = 904;
+const TAB_MASKS: u16 = 905;
 const SCOPE_WAVEFORM: u16 = 906;
-/// Each tab's dot and count, which opens its edits: 907–909.
+/// Each tab's dot and count, which opens its edits: 907–911.
 const TAB_COUNT: u16 = 907;
 /// What an export makes, over Export (`ExportFoot`).
-const FOOT_SUMMARY: u16 = 910;
-const TABS: [(u16, &str); 3] = [(TAB_PREP, "Prep"), (TAB_LAB, "Lab"), (TAB_OUTPUT, "Output")];
-const EDIT_TABS: [crate::edits::Tab; 3] = crate::edits::Tab::ALL;
+const FOOT_SUMMARY: u16 = 912;
+const TABS: [(u16, &str); 5] = [(TAB_LIGHT, "Light"), (TAB_COLOR, "Colour"), (TAB_FILM, "Film"), (TAB_MASKS, "Masks"), (TAB_EXPORT, "Export")];
+const EDIT_TABS: [crate::edits::Tab; 5] = crate::edits::Tab::ALL;
 const CROP_FIRST: u16 = 950;
 
 /// A row of `inspector_view::rows()` (the same index) and its controls,
@@ -75,11 +77,11 @@ pub struct Inspector {
     grip: HWND,
     /// The scope's height in DIPs, as dragged.
     scope_height: f64,
-    tabs: [HWND; 3],
+    tabs: [HWND; 5],
     /// Each tab's dot and count; hidden while it has no edits.
-    counts: [HWND; 3],
+    counts: [HWND; 5],
     /// The edits each tab held at the last sync.
-    tab_counts: [usize; 3],
+    tab_counts: [usize; 5],
     rows_panel: HWND,
     /// The Output tab's foot: what an export makes, and Export.
     foot_summary: HWND,
@@ -186,9 +188,9 @@ impl Inspector {
             scope_label: HWND::default(),
             grip: HWND::default(),
             scope_height: SCOPE_HEIGHTS.0,
-            tabs: [HWND::default(); 3],
-            counts: [HWND::default(); 3],
-            tab_counts: [usize::MAX; 3],
+            tabs: [HWND::default(); 5],
+            counts: [HWND::default(); 5],
+            tab_counts: [usize::MAX; 5],
             rows_panel: HWND::default(),
             foot_summary: HWND::default(),
             export: HWND::default(),
@@ -372,7 +374,7 @@ pub fn build(app: &mut App) {
         draw::track_hover(ins.tabs[i]);
     }
     // Their counts after the switch, so the arrows keep to the tabs.
-    for i in 0..3 {
+    for i in 0..TABS.len() {
         let count = create(w!("BUTTON"), "", WS_CHILD | WS_TABSTOP | if i == 0 { WS_GROUP } else { WINDOW_STYLE(0) }, WINDOW_EX_STYLE(0), ins.panel, TAB_COUNT + i as u16, fonts.small);
         draw::set_role(count, Role::Count);
         draw::track_hover(count);
@@ -513,9 +515,9 @@ fn sync_column(app: &mut App, structure: bool, held: bool) {
     let cropping = app.model.cropping();
     let ins = &mut app.inspector;
     let current = Tab::from_title(app.model.prefs.tab());
-    let foot = current == Tab::Output;
+    let foot = current == Tab::Export;
     unsafe {
-        let frame = [ins.scope, ins.scope_words[0], ins.scope_words[1], ins.scope_label, ins.grip, ins.tabs[0], ins.tabs[1], ins.tabs[2], ins.rows_panel];
+        let frame = [ins.scope, ins.scope_words[0], ins.scope_words[1], ins.scope_label, ins.grip, ins.tabs[0], ins.tabs[1], ins.tabs[2], ins.tabs[3], ins.rows_panel];
         for c in frame {
             let _ = ShowWindow(c, if cropping { SW_HIDE } else { SW_SHOWNA });
         }
@@ -574,7 +576,7 @@ fn sync_column(app: &mut App, structure: bool, held: bool) {
     super::panes::sync_edits(app.panes, view.total, app.model.has_catalog() && !app.model.cropping(), app.model.can_change_presets());
     let ins = &mut app.inspector;
     unsafe {
-        for (i, tab) in [Tab::Prep, Tab::Lab, Tab::Output].into_iter().enumerate() {
+        for (i, tab) in Tab::ALL.into_iter().enumerate() {
             SendMessageW(ins.tabs[i], BM_SETCHECK, WPARAM((current == tab) as usize), LPARAM(0));
         }
         let waveform = app.model.prefs.scope_mode == "Waveform";
@@ -768,7 +770,7 @@ fn create_row(ins: &mut Inspector, fonts: &super::Fonts, index: usize) {
             controls.push(c);
         }
         Kind::MatchBrightness => controls.push(check(kind.label())),
-        Kind::FilmFormat | Kind::PreviewSpace | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) => {
+        Kind::FilmFormat | Kind::PreviewSpace | Kind::HueFamily | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) => {
             // The label, then the choices in a drop-down list with the row's tooltip.
             controls.push(label(kind.label(), fonts.ui));
             let c = combo(false);
@@ -1082,7 +1084,7 @@ fn place_rows_at(ins: &mut Inspector, fit: bool) -> i32 {
                 }
                 ins.px(39.0)
             }
-            Kind::Choice(..) | Kind::FilterLink(_) | Kind::DevTime(_) | Kind::SizeMode | Kind::PreviewSpace | Kind::FilmFormat => {
+            Kind::Choice(..) | Kind::FilterLink(_) | Kind::DevTime(_) | Kind::SizeMode | Kind::PreviewSpace | Kind::HueFamily | Kind::FilmFormat => {
                 // The label, and the value at the row's end; the box takes
                 // the rest of the line, so a click anywhere after the label opens it.
                 let label = (column - gutter).min(ins.px(ink::width(&window_text(c[0]), &ink::LABEL) as f64 + 12.0)).max(ins.px(60.0));
@@ -1452,7 +1454,7 @@ fn update_values(ins: &mut Inspector, view: &InspectorView, model: &Model) {
                 set_check(c[0], v.checked);
                 enable(c[0], v.enabled);
             }
-            Kind::FilmFormat | Kind::PreviewSpace | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) => {
+            Kind::FilmFormat | Kind::PreviewSpace | Kind::HueFamily | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) => {
                 if !matches!(row.kind, Kind::FilterLink(_)) {
                     ink::set_changed(c[1], v.changed);
                 }
@@ -1601,6 +1603,11 @@ fn apply_to_model(model: &mut Model, effect: Effect) -> Applied {
         Effect::SwitchColorFilter(on) => model.switch_color_filter(on),
         Effect::ChooseFilmFormat(format) => model.choose_film_format(format),
         Effect::ChoosePreviewSpace(space) => model.choose_preview_space(space),
+        Effect::ChooseHueFamily(family) => {
+            model.prefs.hue_family = family.into();
+            model.prefs.save();
+            model.dirty |= dirty::INSPECTOR;
+        }
         Effect::ChooseImageSize(mode) => model.choose_image_size(mode),
         Effect::SetFilterLink(link) => model.set_filter_link(link),
         Effect::BalancePrint => model.balance_print(),
@@ -1696,7 +1703,7 @@ fn command(app: &mut App, id: u16, code: u32, hwnd: HWND) {
         }
         return;
     }
-    if (TAB_COUNT..TAB_COUNT + 3).contains(&id) {
+    if (TAB_COUNT..TAB_COUNT + TABS.len() as u16).contains(&id) {
         tab_edits(app, EDIT_TABS[(id - TAB_COUNT) as usize], hwnd);
         return;
     }
@@ -1714,7 +1721,7 @@ fn command(app: &mut App, id: u16, code: u32, hwnd: HWND) {
         (Kind::Group { enable: Some(_), .. } | Kind::Toggle(..) | Kind::MatchBrightness | Kind::BorderToggle(..), CHECK) if clicked => RowAction::Check(checked()),
         (Kind::Slider(_) | Kind::BorderSlider(..) | Kind::ExposureOffset | Kind::SilverRetention, RESET) if clicked => RowAction::Reset { double_click: DOUBLE_CLICK_RESET.get() },
         (_, LABEL) if code == STN_DBLCLK && !draw::is_dimmed(hwnd) => RowAction::Reset { double_click: DOUBLE_CLICK_RESET.get() },
-        (Kind::FilmFormat | Kind::PreviewSpace | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) | Kind::DevTime(_), COMBO) if code == CBN_SELCHANGE => RowAction::Select(selection()),
+        (Kind::FilmFormat | Kind::PreviewSpace | Kind::HueFamily | Kind::SizeMode | Kind::FilterLink(_) | Kind::Choice(..) | Kind::DevTime(_), COMBO) if code == CBN_SELCHANGE => RowAction::Select(selection()),
         _ => return,
     };
     let effects = dispatch(app, index, action);
@@ -3408,7 +3415,7 @@ mod tests {
     #[test]
     fn the_lab_shows_basics_and_changes() {
         let mut model = model();
-        model.prefs.choose_tab("Lab");
+        model.prefs.choose_tab("Film");
         let slider = |path: &'static str| move |k: &Kind| matches!(k, Kind::Slider(a) if a.path() == path);
         let title = |name: &'static str| move |k: &Kind| matches!(k, Kind::Group { title, .. } if *title == name);
         let rows = shown(&model);
@@ -3447,7 +3454,7 @@ mod tests {
     fn prep_shows_the_meter_when_the_match_doesnt_set_it() {
         let mut model = model();
         let meter = |rows: &[Kind]| rows.iter().any(|k| matches!(k, Kind::Toggle("Auto exposure", _)));
-        assert_eq!(Tab::from_title(model.prefs.tab()), Tab::Prep, "The inspector opens on Prep");
+        assert_eq!(Tab::from_title(model.prefs.tab()), Tab::Light, "The inspector opens on Prep");
         assert!(meter(&shown(&model)));
         model.state.brightness_match = Some(state::BrightnessMatch::default());
         model.is_raw = true;
@@ -3455,9 +3462,9 @@ mod tests {
         assert!(!meter(&rows) && rows.iter().any(|k| *k == Kind::Note(Note::Brightness)));
         crate::json::set(&mut model.state.params, "camera.auto_exposure", serde_json::json!(false));
         assert!(meter(&shown(&model)));
-        for name in ["Prep", "Lab", "Output"] {
+        for name in ["Light", "Film", "Export"] {
             model.prefs.choose_tab(name);
-            assert!(shown(&model).iter().all(|k| !matches!(k, Kind::DevTime(_))) || name == "Lab", "{name}");
+            assert!(shown(&model).iter().all(|k| !matches!(k, Kind::DevTime(_))) || name == "Film", "{name}");
         }
     }
 
@@ -3488,7 +3495,7 @@ mod tests {
             assert_eq!(crate::edits::edits(tab, &model.inspector_facts(), '.').len(), view.counts[i], "{tab:?}");
         }
         assert_eq!(view.counts[0], before[0] + 1);
-        assert_eq!(view.counts[2], 1);
+        assert_eq!(view.counts[4], 1);
         assert_eq!(view.total, view.counts.iter().sum::<usize>());
         model.source = None;
         assert_eq!(build_view(&model, '.').total, 0);
@@ -3500,7 +3507,7 @@ mod tests {
     fn actions_and_resets_are_undo_steps() {
         let mut model = model();
         model.source = Some(std::path::PathBuf::from("photo.png"));
-        model.prefs.choose_tab("Lab");
+        model.prefs.choose_tab("Film");
         let start = model.state.clone();
         let print = row_id(|k| matches!(k, Kind::Slider(a) if a.path() == "enlarger.print_exposure"));
         act(&mut model, print, RowAction::Set(1.5));
@@ -3524,15 +3531,15 @@ mod tests {
         model.perform_undo();
         assert!(crate::json::same(&model.state.params, &start.params));
         // The border's switch and the edit list's reset name their steps.
-        model.prefs.choose_tab("Output");
+        model.prefs.choose_tab("Export");
         let border = row_id(|k| matches!(k, Kind::BorderToggle(_, 0)));
         act(&mut model, border, RowAction::Check(true));
         assert!(model.state.border.enabled);
         assert_eq!(model.undo_title(), Some(view::command::CHANGE_BORDER));
-        let list = crate::edits::edits(Tab::Output, &model.inspector_facts(), '.');
-        let all = view::edit_list(Tab::Output, &list, view::EditChoice::All).unwrap();
+        let list = crate::edits::edits(Tab::Export, &model.inspector_facts(), '.');
+        let all = view::edit_list(Tab::Export, &list, view::EditChoice::All).unwrap();
         assert_eq!(apply_to_model(&mut model, all), Applied::Done);
-        assert_eq!(model.undo_title(), Some("Reset Output"));
+        assert_eq!(model.undo_title(), Some("Reset Export"));
         assert!(!model.state.border.enabled);
         // Dialogs are left to the window.
         assert_eq!(apply_to_model(&mut model, Effect::ChooseLightFrame), Applied::Dialog(Effect::ChooseLightFrame));

@@ -16,14 +16,18 @@ use spektrafilm_core::{
     },
 };
 use spektrafilm_gpu::{ComputeBackend, cpu_backend::CpuBackend};
+#[cfg(target_arch = "wasm32")]
+use spektrafilm_io::{
+    bounded::CompactRawSensor,
+    raw::{RawDecodeOptions, RawDecoderPreference, decode_raw},
+};
 use spektrafilm_io::{
     InputColour, RawWhiteBalance,
     border::{BorderOptions, BorderStyle, add_border},
-    bounded::CompactRawSensor,
     crop::Crop,
     encoding::Encoding,
     metadata::{ImageMetadata, read_metadata},
-    raw::{LensCorrection, RawDecodeOptions, RawDecoderPreference, decode_raw},
+    raw::LensCorrection,
     save::{SaveOptions, save_image_with_options, save_rgb8_with_options, save_rgb16_with_options},
 };
 use spektrafilm_math::{
@@ -386,6 +390,9 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// The banded compact sensor is the browser's rawler path. Native builds
+/// develop every RAW with FlashRaw, which has no banded read to compare.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn compact_linear_raw_sensor_matches_full_decode_on_bundled_dng() {
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/sample/DSC_6377.dng");

@@ -2079,8 +2079,6 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
                         view_modes::release(app);
                     });
                     titlebar::deactivated(hwnd);
-                } else {
-                    alert::reclaim_focus();
                 }
                 titlebar::invalidate(hwnd);
                 DefWindowProcW(hwnd, msg, wparam, lparam)

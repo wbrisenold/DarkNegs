@@ -425,12 +425,7 @@ fn gain_map_linear_rgb_bit_exact_parity_across_full_banded_and_compact_paths() {
     let wb = RawWhiteBalance::default();
     let full = crate::develop_decoded_with(raw.clone(), wb, crate::XTransDemosaic::default(), &gain_maps).unwrap();
 
-    // 1. Banded LinearRaw preview matches full-frame + downsample bit for bit.
-    let target = (17, 13);
-    let banded = develop_bands_linear_rgb(raw.clone(), wb, target, 5, &gain_maps).unwrap();
-    assert_eq!(banded.data, downsample_reference(&full, target).data, "LinearRaw banded mismatch");
-
-    // 2. CompactRawSensor::LinearRgb tiled extract matches full-frame bit for bit across orientations 1..=8.
+    // CompactRawSensor::LinearRgb tiled extract matches full-frame bit for bit across orientations 1..=8.
     let mut prepared = raw.clone();
     white_balance::prepare(&mut prepared, wb).unwrap();
     let black = prepared.blacklevel.as_vec();

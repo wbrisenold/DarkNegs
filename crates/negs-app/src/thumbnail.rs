@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 
 use crate::crop::Size;
 use crate::model::is_raw;
@@ -250,67 +250,26 @@ pub fn wic_jpeg(bytes: &[u8], max_pixels: u32, orientation: Option<u16>) -> Resu
     decode_jpeg(bytes, max_pixels, orientation)
 }
 
-/// A RAW file's embedded preview, oriented: the smallest JPEG in it big
-/// enough, found from its header and decoded scaled; else (CR3, a
-/// file it can't read) the one rawler finds, decoded whole and shrunk.
+/// A RAW file's embedded preview, oriented: the smallest JPEG FlashRaw finds
+/// in it big enough, decoded scaled; else a FlashRaw develop, shrunk.
 pub fn raw_preview(path: &Path, max_pixels: u32) -> Result<Decoded> {
     let started = std::time::Instant::now();
-    if let Some(previews) = crate::embedded_preview::find(path) {
-        if let Some(jpeg) = previews.for_size(max_pixels) {
-            let found = started.elapsed();
-            let decoded = crate::embedded_preview::bytes(path, &jpeg)
-                .context("Short preview")
-                .and_then(|b| decode_jpeg(&b, max_pixels, previews.orientation));
-            crate::trace::event("raw_preview", || {
-                let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-                serde_json::json!({"fast": true, "find_ms": ms(found), "decode_ms": ms(started.elapsed() - found), "preview": [jpeg.width, jpeg.height], "ok": decoded.is_ok()})
-            });
-            if let Ok(decoded) = decoded {
-                return Ok(Decoded { full: Size::new(decoded.width as f64, decoded.height as f64), ..decoded });
-            }
+    if let Some(preview) = spektrafilm_io::raw::preview_jpeg(path, max_pixels) {
+        let found = started.elapsed();
+        let decoded = decode_jpeg(&preview.bytes, max_pixels, Some(preview.orientation));
+        crate::trace::event("raw_preview", || {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+            serde_json::json!({"fast": true, "find_ms": ms(found), "decode_ms": ms(started.elapsed() - found), "preview": [preview.width, preview.height], "ok": decoded.is_ok()})
+        });
+        if let Ok(decoded) = decoded {
+            return Ok(Decoded { full: Size::new(decoded.width as f64, decoded.height as f64), ..decoded });
         }
     }
-    rawler_preview(path, max_pixels)
-}
-
-/// rawler's preview, decoded whole and shrunk.
-fn rawler_preview(path: &Path, max_pixels: u32) -> Result<Decoded> {
-    let started = std::time::Instant::now();
-    let source = rawler::rawsource::RawSource::new(path)?;
-    let decoder = rawler::get_decoder(&source)?;
-    let params = rawler::decoders::RawDecodeParams::default();
-    let opened = started.elapsed();
-    let image = decoder
-        .preview_image(&source, &params)
-        .ok()
-        .flatten()
-        .or_else(|| decoder.thumbnail_image(&source, &params).ok().flatten())
-        .context("No embedded preview")?;
-    let decoded = started.elapsed();
-    let (pw, ph) = (image.width(), image.height());
-    let orientation = decoder.raw_metadata(&source, &params).ok().and_then(|m| m.exif.orientation).unwrap_or(1);
-    let read_metadata = started.elapsed();
-    let mut image = image.thumbnail(max_pixels, max_pixels);
-    crate::trace::event("raw_preview", || {
-        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-        serde_json::json!({"open_ms": ms(opened), "decode_ms": ms(decoded - opened), "metadata_ms": ms(read_metadata - decoded), "shrink_ms": ms(started.elapsed() - read_metadata), "preview": [pw, ph]})
-    });
-    image = match orientation {
-        2 => image.fliph(),
-        3 => image.rotate180(),
-        4 => image.flipv(),
-        5 => image.rotate90().fliph(),
-        6 => image.rotate90(),
-        7 => image.rotate270().fliph(),
-        8 => image.rotate270(),
-        _ => image,
-    };
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
+    let (rgba, width, height) = spektrafilm_io::raw::thumbnail_rgba(path, max_pixels)?;
     if width == 0 || height == 0 {
         bail!("Empty preview");
     }
-    Ok(Decoded { rgba: rgba.into_raw(), width, height, full: Size::new(width as f64, height as f64) })
+    Ok(Decoded { rgba, width, height, full: Size::new(width as f64, height as f64) })
 }
 
 /// The photograph at once, laid out at its full size so the canvas doesn't
@@ -340,9 +299,7 @@ pub fn original(path: &Path, max_pixels: u32) -> Result<(Vec<u8>, u32, u32)> {
 /// file's own size and orientation from its header.
 pub fn header_ratio(path: &Path) -> Option<f64> {
     if is_raw(path) {
-        let previews = crate::embedded_preview::find(path)?;
-        previews.orientation?;
-        return previews.ratio();
+        return spektrafilm_io::raw::preview_shape(path).map(|(_, ratio)| ratio);
     }
     backend::non_raw_header_ratio(path)
 }
@@ -363,46 +320,23 @@ pub fn read(path: &Path, pixels: u32) -> Option<(Vec<u8>, u32, u32)> {
 mod tests {
     use super::*;
 
-    /// `NEGS_PREVIEW_FOLDER=<folder>`: each RAW's preview from its header
-    /// against rawler's, as the strip reads them: the same shape and
-    /// orientation, and nearly the same picture.
+    /// The strip and grid read a RAW through FlashRaw's own preview.
     #[test]
-    #[ignore]
-    fn header_previews_match_rawlers() {
-        let Some(folder) = std::env::var_os("NEGS_PREVIEW_FOLDER") else { return };
-        com_thread();
-        let mut paths: Vec<_> = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()).filter(|p| is_raw(p)).collect();
-        paths.sort();
-        let mut failures = vec![];
-        for path in &paths {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let started = std::time::Instant::now();
-            let fast = crate::embedded_preview::find(path)
-                .and_then(|p| p.for_size(432).map(|j| (p.clone(), j)))
-                .and_then(|(p, j)| crate::embedded_preview::bytes(path, &j).map(|b| (p, b)))
-                .map(|(p, b)| decode_jpeg(&b, 432, p.orientation));
-            let fast_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let started = std::time::Instant::now();
-            let slow = rawler_preview(path, 432);
-            let slow_ms = started.elapsed().as_secs_f64() * 1000.0;
-            match (fast, slow) {
-                (Some(Ok(a)), Ok(b)) => {
-                    let ratio = |d: &Decoded| d.width as f64 / d.height as f64;
-                    let shape = (ratio(&a) - ratio(&b)).abs() / ratio(&b);
-                    let diff = if (a.width, a.height) == (b.width, b.height) {
-                        a.rgba.iter().zip(&b.rgba).map(|(x, y)| (*x as f64 - *y as f64).abs()).sum::<f64>() / a.rgba.len() as f64
-                    } else {
-                        f64::NAN
-                    };
-                    println!("{fast_ms:>6.1} ms vs {slow_ms:>6.1} ms {}x{} vs {}x{} shape {shape:.4} diff {diff:.2} {name}", a.width, a.height, b.width, b.height);
-                    if shape > 0.02 || diff > 12.0 {
-                        failures.push(name);
-                    }
-                }
-                (None, Ok(_)) => println!("  none   rawler {slow_ms:.0} ms {name}"),
-                (fast, slow) => println!("  fast {:?} slow {:?} {name}", fast.map(|f| f.err().map(|e| e.to_string())), slow.err().map(|e| e.to_string())),
-            }
+    fn a_raw_thumbnail_is_read_by_flashraw() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/sample/DSC_6426.dng");
+        if !path.exists() {
+            eprintln!("skipping: {} is missing", path.display());
+            return;
         }
-        assert!(failures.is_empty(), "{failures:?}");
+        let Decoded { rgba, width, height, .. } = raw_preview(&path, 432).expect("RAW preview");
+        assert_eq!(rgba.len(), width as usize * height as usize * 4);
+        assert!(width.max(height) <= 432, "{width}x{height}");
+        assert!(rx::ratio(width, height) > 0.5);
+    }
+
+    mod rx {
+        pub fn ratio(w: u32, h: u32) -> f64 {
+            f64::from(w) / f64::from(h)
+        }
     }
 }

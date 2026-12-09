@@ -47,7 +47,7 @@ fn main() -> Result<()> {
             }
             "--help" => {
                 println!(
-                    "raw_decoder_probe [--decoder auto|apple|apple9|apple8|rawler] [--scale 0..1] [--iterations N] [--no-orient] [--lens-correction] [--wb as_shot|daylight|tungsten|custom] [--temperature K] [--tint T] [--output DIR] INPUT"
+                    "raw_decoder_probe [--decoder auto|flashraw] [--scale 0..1] [--iterations N] [--no-orient] [--lens-correction] [--wb as_shot|daylight|tungsten|custom] [--temperature K] [--tint T] [--output DIR] INPUT"
                 );
                 return Ok(());
             }

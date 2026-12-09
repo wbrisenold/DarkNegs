@@ -16,12 +16,16 @@ use super::output::BorderWidth;
 pub type RowId = usize;
 
 impl Tab {
-    /// `Preferences::tab()`'s words: Prep, Lab or Output.
+    /// `Preferences::tab()`'s words: Light, Colour, Film, Masks or Export.
     pub fn from_title(title: &str) -> Tab {
         match title {
-            "Lab" => Tab::Lab,
-            "Output" => Tab::Output,
-            _ => Tab::Prep,
+            "Colour" | "Color" => Tab::Color,
+            "Film" => Tab::Film,
+            "Masks" | "Mask" => Tab::Masks,
+            "Export" | "Output" | "Post" => Tab::Export,
+            "Lab" => Tab::Film,
+            "Prep" => Tab::Light,
+            _ => Tab::Light,
         }
     }
 }
@@ -71,6 +75,8 @@ pub enum When {
     Backlight,
     /// A frame of a roll with a filtration of its own.
     OwnFiltration,
+    /// Hue Shaper rows: only the picked family shows.
+    HueFamily(&'static str),
 }
 
 /// What a row is, and so what it draws and does.
@@ -124,6 +130,8 @@ pub enum Kind {
     Actions(&'static [(&'static str, &'static str)]),
     /// Prep › Flat field: the light frame's name, Choose… and Off (`FlatFieldRow`).
     FlatField,
+    /// Hue Shaper's family picker (a preference, not an edit).
+    HueFamily,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -228,14 +236,12 @@ fn build_rows() -> Vec<Row> {
         rows.push(Row { kind, tab, group, when, print: false, border: false, scene: false, basic: None });
         rows.len() - 1
     };
-    let prep = Tab::Prep;
+    let prep = Tab::Light;
     // An untitled section: 8 DIPs, the white balance, a rule.
     add(&mut rows, Kind::Section(""), prep, None, When::Raw);
     add(&mut rows, Kind::Choice("White balance", "io.raw_white_balance.mode", state::WHITE_BALANCE), prep, None, When::Raw);
     add(&mut rows, Kind::Slider(state::WB_TEMPERATURE), prep, None, When::CustomWhiteBalance);
     add(&mut rows, Kind::Slider(state::WB_TINT), prep, None, When::CustomWhiteBalance);
-    // Which RAW developer reads the file, as on the Mac's Auto corrections.
-    add(&mut rows, Kind::Choice("RAW decoder", "io.raw_decoder", state::RAW_DECODERS), prep, None, When::Raw);
     // Your negative: the film base, the scan light and the balance.
     add(&mut rows, Kind::Section("Film base"), prep, None, When::Negative);
     add(&mut rows, Kind::Note(Note::NegativeBase), prep, None, When::Note);
@@ -264,7 +270,7 @@ fn build_rows() -> Vec<Row> {
     add(&mut rows, Kind::Toggle("Auto exposure", "camera.auto_exposure"), prep, None, When::Meter);
     add(&mut rows, Kind::Choice("Metering", "camera.auto_exposure_method", state::METERING), prep, None, When::MeterAuto);
     let mut agx_look = None;
-    for (title, sliders) in [("Tone", state::PREP_TONE), ("Color", state::PREP_COLOR), ("Detail", state::PREP_DETAIL)] {
+    for (title, sliders) in [("Tone", state::PREP_TONE), ("Detail", state::PREP_DETAIL)] {
         add(&mut rows, Kind::Section(title), prep, None, When::Always);
         for slider in sliders {
             add(&mut rows, Kind::Slider(*slider), prep, None, When::Always);
@@ -285,6 +291,12 @@ fn build_rows() -> Vec<Row> {
     if let Some(row) = agx_look {
         rows[row].scene = false;
     }
+    // Mac's Expand remaps the black and white points after the film look.
+    add(&mut rows, Kind::Section("Expand"), prep, None, When::Always);
+    add(&mut rows, Kind::Toggle("Enable Expand", "post.film_expand.enabled"), prep, None, When::Always);
+    add(&mut rows, Kind::Slider(state::EXPAND_BLACKS), prep, None, When::Always);
+    add(&mut rows, Kind::Slider(state::EXPAND_WHITES), prep, None, When::Always);
+    add(&mut rows, Kind::Choice("Color Mode", "post.film_expand.mode", state::EXPAND_MODES), prep, None, When::Always);
     // How the file is read; set once per photograph.
     add(&mut rows, Kind::Section("Lens"), prep, None, When::LensCorrection);
     add(&mut rows, Kind::Toggle("Lens corrections", state::LENS_CORRECTION), prep, None, When::LensCorrection);
@@ -296,13 +308,57 @@ fn build_rows() -> Vec<Row> {
     add(&mut rows, Kind::Choice("Colour space", "io.input_color_space", state::MANUAL_SPACES), prep, Some(input), When::ManualInput);
     add(&mut rows, Kind::Toggle("Decode the curve", "io.input_cctf_decoding"), prep, Some(input), When::ManualInput);
 
-    let lab = Tab::Lab;
-    let groups = |rows: &mut Vec<Row>, section: Section| {
+    add(&mut rows, Kind::Section("Colour"), Tab::Color, None, When::Always);
+    for slider in state::PREP_COLOR {
+        add(&mut rows, Kind::Slider(*slider), Tab::Color, None, When::Always);
+    }
+    for (title, controls) in [("Skin Shaper", state::SKIN_SHAPER), ("Elastic Colour", state::ELASTIC_COLOR)] {
+        add(&mut rows, Kind::Section(title), Tab::Color, None, When::Always);
+        for control in controls {
+            let kind = match *control {
+                Adjustment::Toggle { title, path } => Kind::Toggle(title, path),
+                slider => Kind::Slider(slider),
+            };
+            add(&mut rows, kind, Tab::Color, None, When::Always);
+        }
+    }
+    add(&mut rows, Kind::Section("Hue Shaper"), Tab::Color, None, When::Always);
+    add(&mut rows, Kind::HueFamily, Tab::Color, None, When::Always);
+    for (family, controls) in [
+        ("red", state::HUE_SHAPER_RED),
+        ("yellow", state::HUE_SHAPER_YELLOW),
+        ("green", state::HUE_SHAPER_GREEN),
+        ("cyan", state::HUE_SHAPER_CYAN),
+        ("blue", state::HUE_SHAPER_BLUE),
+        ("magenta", state::HUE_SHAPER_MAGENTA),
+    ] {
+        for control in controls {
+            add(&mut rows, Kind::Slider(*control), Tab::Color, None, When::HueFamily(family));
+        }
+    }
+    for control in state::HUE_SHAPER_GLOBAL {
+        let kind = match *control {
+            Adjustment::Toggle { title, path } => Kind::Toggle(title, path),
+            slider => Kind::Slider(slider),
+        };
+        add(&mut rows, kind, Tab::Color, None, When::Always);
+    }
+    add(&mut rows, Kind::Section("Split Tone"), Tab::Color, None, When::Always);
+    for control in state::SPLIT_TONE {
+        let kind = match *control {
+            Adjustment::Toggle { title, path } => Kind::Toggle(title, path),
+            slider => Kind::Slider(slider),
+        };
+        add(&mut rows, kind, Tab::Color, None, When::Always);
+    }
+
+    let lab = Tab::Film;
+    let groups = |rows: &mut Vec<Row>, tab: Tab, section: Section| {
         for (index, group) in ADJUSTMENT_GROUPS.iter().enumerate().filter(|(_, g)| g.section == section) {
-            let header = add(rows, Kind::Group { title: group.title, enable: group.enable }, lab, None, When::Group(index));
+            let header = add(rows, Kind::Group { title: group.title, enable: group.enable }, tab, None, When::Group(index));
             rows[header].print = section == Section::Print;
             if group.title == "Print Curves" {
-                let graph = add(rows, Kind::ToneGraph, lab, Some(header), When::Always);
+                let graph = add(rows, Kind::ToneGraph, tab, Some(header), When::Always);
                 rows[graph].print = true;
             }
             for (place, control) in group.controls.iter().enumerate() {
@@ -314,18 +370,18 @@ fn build_rows() -> Vec<Row> {
                     slider => Kind::Slider(slider),
                 };
                 let when = if state::color_only(control.path()) { When::ColorFilm } else { When::Always };
-                let row = add(rows, kind, lab, Some(header), when);
+                let row = add(rows, kind, tab, Some(header), when);
                 rows[row].print = section == Section::Print;
                 rows[row].basic = Some((index, place));
             }
             let more = More::Module(index);
-            let row = add(rows, Kind::More(more), lab, Some(header), When::More(more));
+            let row = add(rows, Kind::More(more), tab, Some(header), When::More(more));
             rows[row].print = section == Section::Print;
         }
     };
-    let section_more = |rows: &mut Vec<Row>, section: Section| {
+    let section_more = |rows: &mut Vec<Row>, tab: Tab, section: Section| {
         let more = More::Section(section);
-        add(rows, Kind::More(more), lab, None, When::More(more));
+        add(rows, Kind::More(more), tab, None, When::More(more));
     };
     // View › Show All Controls says so where it shows, with the way back.
     add(&mut rows, Kind::More(More::All), lab, None, When::More(More::All));
@@ -338,34 +394,35 @@ fn build_rows() -> Vec<Row> {
     // Its switch takes the glass off and puts the last one back.
     let filter = add(&mut rows, Kind::Group { title: "Colour Filter", enable: Some(state::ColorFilter::PATH) }, lab, None, When::ColorFilter);
     add(&mut rows, Kind::ColorFilter, lab, Some(filter), When::ColorFilter);
-    groups(&mut rows, Section::Camera);
-    section_more(&mut rows, Section::Camera);
+    groups(&mut rows, lab, Section::Camera);
+    section_more(&mut rows, lab, Section::Camera);
     add(&mut rows, Kind::Section("Film"), lab, None, When::Always);
     add(&mut rows, Kind::Footer("Your negative is read through the film's curves and base. Its grain, halation and couplers are skipped: the negative has them already."), lab, None, When::Negative);
     // The stock's development time, from the times it was measured at.
     add(&mut rows, Kind::DevTime(false), lab, None, When::FilmTimes);
-    groups(&mut rows, Section::Film);
-    section_more(&mut rows, Section::Film);
+    groups(&mut rows, lab, Section::Film);
+    section_more(&mut rows, lab, Section::Film);
     add(&mut rows, Kind::Section("Print"), lab, None, When::Always);
     add(&mut rows, Kind::DevTime(true), lab, None, When::PaperTimes);
     // Here rather than beside the stocks: few photographs want it.
     add(&mut rows, Kind::Toggle("Scan film directly", "io.scan_film"), lab, None, When::ScanToggle);
     add(&mut rows, Kind::Footer("Printing and the paper are skipped while scanning film directly."), lab, None, When::Scanning);
-    groups(&mut rows, Section::Print);
-    section_more(&mut rows, Section::Print);
-    add(&mut rows, Kind::Section("Scan & Color"), lab, None, When::Always);
-    groups(&mut rows, Section::Scan);
-    let output = add(&mut rows, Kind::Group { title: "Output", enable: None }, lab, None, When::OutputGroup);
-    add(&mut rows, Kind::PreviewSpace, lab, Some(output), When::OutputGroup);
-    add(&mut rows, Kind::Toggle("Encode with the colour space’s curve", "io.output_cctf_encoding"), lab, Some(output), When::OutputGroup);
+    groups(&mut rows, lab, Section::Print);
+    section_more(&mut rows, lab, Section::Print);
+    let color = Tab::Color;
+    add(&mut rows, Kind::Section("Scan & Colour"), color, None, When::Always);
+    groups(&mut rows, color, Section::Scan);
+    let output = add(&mut rows, Kind::Group { title: "Output", enable: None }, color, None, When::OutputGroup);
+    add(&mut rows, Kind::PreviewSpace, color, Some(output), When::OutputGroup);
+    add(&mut rows, Kind::Toggle("Encode with the colour space’s curve", "io.output_cctf_encoding"), color, Some(output), When::OutputGroup);
     // The final film-workflow step, after scan and colour management.
-    add(&mut rows, Kind::Section("Output Transform"), lab, None, When::Always);
-    add(&mut rows, Kind::Choice("Output look", "io.render_look", state::RENDER_LOOKS), lab, None, When::Always);
-    section_more(&mut rows, Section::Scan);
+    add(&mut rows, Kind::Section("Output Transform"), color, None, When::Always);
+    add(&mut rows, Kind::Choice("Output look", "io.render_look", state::RENDER_LOOKS), color, None, When::Always);
+    section_more(&mut rows, color, Section::Scan);
 
     // The size and frame of the finished photograph. Tone and colour edits
     // live in Prep, before the film, where nothing has clipped yet.
-    let post = Tab::Output;
+    let post = Tab::Export;
     add(&mut rows, Kind::Section("Image Size"), post, None, When::Always);
     add(&mut rows, Kind::SizeMode, post, None, When::Always);
     add(&mut rows, Kind::LongestSide, post, None, When::LongestSide);
@@ -409,6 +466,7 @@ impl Kind {
             Kind::Toggle(title, _) | Kind::BorderToggle(title, _) | Kind::Choice(title, _, _) | Kind::BalancePrint(title, _) => title,
             Kind::MatchBrightness => "Match camera brightness",
             Kind::FilmFormat => "Film format",
+            Kind::HueFamily => "Hue",
             Kind::FilterLink(_) => "Shifts move",
             Kind::PreviewSpace => "Colour space",
             Kind::SizeMode => "Size",
@@ -458,6 +516,7 @@ impl Kind {
             Kind::PreviewSpace => super::output::COLOR_SPACES.iter().map(|s| s.to_string()).collect(),
             Kind::SizeMode => SIZE_MODES.iter().map(|s| s.to_string()).collect(),
             Kind::FilterLink(_) => state::FilterLink::ALL.iter().map(|l| l.title().to_string()).collect(),
+            Kind::HueFamily => state::HUE_FAMILIES.iter().map(|(_, name)| (*name).to_string()).collect(),
             Kind::BorderStyles => border::STYLES.iter().map(|s| border::title(*s).to_string()).collect(),
             _ => vec![],
         }
@@ -483,6 +542,7 @@ impl Kind {
             Kind::FlatField => Some(crate::negative::FlatField::HELP),
             Kind::BalancePrint(_, help) | Kind::FilterLink(help) => Some(help),
             Kind::PreviewSpace => Some("The preview develops in this colour space, so it shows the colours an export in it can hold. Save and Export use it next, and switch it when you pick another."),
+            Kind::HueFamily => Some("The hue anchor being shaped. Sliders below shape this family without touching its neighbours."),
             Kind::SizeMode => Some("Original develops the photograph’s own pixels. Longest side enlarges or reduces it first, so the cropped photograph has that many pixels on its longest side."),
             Kind::LongestSide => Some("The cropped photograph’s longest side, before any border. Press Enter to apply. Exports can still be reduced in the save dialog."),
             Kind::Photograph => Some("The exported photograph, cropped, before rotation, the border, and any export size."),

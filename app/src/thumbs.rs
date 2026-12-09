@@ -17,10 +17,13 @@
 //!   atlas the first time they're painted).
 //! - **Developing** (the pump): once the engine's stamp is known and the edit
 //!   view's preview is idle, `rules::helpers` engine processes of their own
-//!   develop the missing ones (on screen first, then outward), each the
-//!   stored edits at 512 px, cropped, turned and bordered
-//!   (`thumb_compose`), saved as a JPEG under its key. The open photograph's
-//!   is filed from its preview as it's left (`Host::thumbnail_filed`).
+//!   develop the missing JPEGs and TIFFs (on screen first, then outward), each
+//!   the stored edits at 512 px, cropped, turned and bordered
+//!   (`thumb_compose`), saved as a JPEG under its key. A RAW is never
+//!   developed for the strip or the grid: its thumbnail is its embedded
+//!   preview, read in-process, so pointing the library at a folder of RAWs
+//!   costs no engine work. The open photograph's thumbnail is filed from its
+//!   preview as it's left (`Host::thumbnail_filed`).
 //! - **Memory**: bounded `rules::Lru` caches per size. A `Thumb` owns its
 //!   `RenderImage`; when the last reference goes (evicted, the folder
 //!   closed, the display changed) the image is queued and released from
@@ -707,6 +710,12 @@ impl Thumbs {
                 break;
             }
             let want = &wants[index];
+            // A RAW's thumbnail is its embedded preview, read in-process
+            // (`negs_app::thumbnail::read`): the helper develops only the
+            // photographs as they're opened (`Host::thumbnail_filed`).
+            if negs_app::model::is_raw(&want.item.photo) {
+                continue;
+            }
             let Some(key) = want.key.clone() else { continue };
             let Some(job) = develop_job(model, want, key.clone()) else {
                 self.failed.insert(key);

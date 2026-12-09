@@ -7,24 +7,29 @@
 use serde_json::Value;
 
 use crate::json;
+use crate::masks::{self, MaskField};
 use crate::inspector_view::{COLOR_SPACES, InspectorFacts};
 use crate::state::{self, ADJUSTMENT_GROUPS, Adjustment, Section};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tab {
-    Prep,
-    Lab,
-    Output,
+    Light,
+    Color,
+    Film,
+    Masks,
+    Export,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Prep, Tab::Lab, Tab::Output];
+    pub const ALL: [Tab; 5] = [Tab::Light, Tab::Color, Tab::Film, Tab::Masks, Tab::Export];
 
     pub fn title(self) -> &'static str {
         match self {
-            Tab::Prep => "Prep",
-            Tab::Lab => "Lab",
-            Tab::Output => "Output",
+            Tab::Light => "Light",
+            Tab::Color => "Colour",
+            Tab::Film => "Film",
+            Tab::Masks => "Masks",
+            Tab::Export => "Export",
         }
     }
 }
@@ -44,6 +49,12 @@ pub enum Target {
     Border,
     /// Camera › Film format: the value, and the Custom pick.
     FilmFormat,
+    /// A whole mask layer: going back removes it.
+    MaskLayer(usize),
+    /// One adjustment on a mask layer.
+    MaskParam(usize, MaskField),
+    /// A clone/heal patch on a mask layer: going back clears it.
+    MaskRepair(usize),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -99,7 +110,11 @@ pub fn brightness_count(facts: &InspectorFacts) -> usize {
 
 fn prep_count(facts: &InspectorFacts) -> usize {
     let mut count = brightness_count(facts);
-    count += state::PREP_TONE.iter().chain(state::PREP_COLOR).chain(state::PREP_DETAIL).filter(|c| control_modified(c, facts)).count();
+    count += state::PREP_TONE.iter().chain(state::PREP_DETAIL).filter(|c| control_modified(c, facts)).count();
+    count += ["post.film_expand.enabled", "post.film_expand.blacks", "post.film_expand.whites", "post.film_expand.mode"]
+        .iter()
+        .filter(|p| facts.is_modified(p))
+        .count();
     if facts.is_raw {
         count += WHITE_BALANCE_PATHS.iter().filter(|p| facts.is_modified(p)).count();
         if facts.lens_supported && facts.is_modified(state::LENS_CORRECTION) {
@@ -113,9 +128,20 @@ fn prep_count(facts: &InspectorFacts) -> usize {
 
 pub fn count(tab: Tab, facts: &InspectorFacts) -> usize {
     match tab {
-        Tab::Prep => prep_count(facts),
-        Tab::Lab => [Section::Camera, Section::Film, Section::Print, Section::Scan].into_iter().map(|s| section_count(s, facts)).sum(),
-        Tab::Output => facts.is_modified(state::SIZE_TARGET) as usize + facts.state().border.enabled as usize,
+        Tab::Light => prep_count(facts),
+        Tab::Color => state::PREP_COLOR.iter()
+            .chain(state::SKIN_SHAPER)
+            .chain(state::ELASTIC_COLOR)
+            .chain(state::hue_family_controls(facts.prefs.hue_family))
+            .chain(state::HUE_SHAPER_GLOBAL)
+            .chain(state::SPLIT_TONE)
+            .filter(|c| control_modified(c, facts))
+            .count()
+            + section_count(Section::Scan, facts)
+            + facts.is_modified("io.render_look") as usize,
+        Tab::Film => [Section::Camera, Section::Film, Section::Print].into_iter().map(|s| section_count(s, facts)).sum(),
+        Tab::Masks => masks::edit_count(&facts.state().params),
+        Tab::Export => facts.is_modified(state::SIZE_TARGET) as usize + facts.state().border.enabled as usize,
     }
 }
 
@@ -130,7 +156,7 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
         }
     };
     match tab {
-        Tab::Prep => {
+        Tab::Light => {
             if facts.is_raw {
                 path(&mut out, "White balance", WHITE_BALANCE_PATHS[0], "");
                 path(&mut out, "Temperature (K)", WHITE_BALANCE_PATHS[1], "");
@@ -144,9 +170,17 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
             }
             path(&mut out, "Auto exposure", "camera.auto_exposure", "");
             path(&mut out, "Metering", "camera.auto_exposure_method", "");
-            for control in state::PREP_TONE.iter().chain(state::PREP_COLOR).chain(state::PREP_DETAIL) {
+            for control in state::PREP_TONE.iter().chain(state::PREP_DETAIL) {
                 append(&mut out, control, None, facts, &f);
             }
+            for (title, p) in [
+                ("Black Point", "post.film_expand.blacks"),
+                ("White Point", "post.film_expand.whites"),
+            ] {
+                path(&mut out, title, p, "%");
+            }
+            path(&mut out, "Expand", "post.film_expand.enabled", "");
+            path(&mut out, "Expand colour mode", "post.film_expand.mode", "");
             if facts.is_raw {
                 if facts.lens_supported {
                     path(&mut out, "Lens corrections", state::LENS_CORRECTION, "");
@@ -157,8 +191,35 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                 }
             }
         }
-        Tab::Lab => {
-            for section in [Section::Camera, Section::Film, Section::Print, Section::Scan] {
+        Tab::Color => {
+            for control in state::PREP_COLOR
+                .iter()
+                .chain(state::SKIN_SHAPER)
+                .chain(state::ELASTIC_COLOR)
+                .chain(state::hue_family_controls(facts.prefs.hue_family))
+                .chain(state::HUE_SHAPER_GLOBAL)
+                .chain(state::SPLIT_TONE)
+            {
+                append(&mut out, control, None, facts, &f);
+            }
+            if facts.preview_space() != COLOR_SPACES[0] {
+                out.push(Edit { title: "Colour space".into(), value: facts.preview_space().into(), target: Target::PreviewSpace });
+            }
+            path(&mut out, "Encode with the colour space’s curve", "io.output_cctf_encoding", "");
+            for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == Section::Scan) {
+                if let Some(enable) = group.enable
+                    && facts.is_modified(enable)
+                {
+                    out.push(Edit { title: group.title.into(), value: on_off(json::boolean(facts.value(enable))), target: Target::Param(enable) });
+                }
+                for control in group.controls {
+                    append(&mut out, control, Some(group.title), facts, &f);
+                }
+            }
+            path(&mut out, "Output look", "io.render_look", "");
+        }
+        Tab::Film => {
+            for section in [Section::Camera, Section::Film, Section::Print] {
                 match section {
                     Section::Camera => {
                         path(&mut out, "Exposure compensation", "camera.exposure_compensation_ev", "");
@@ -181,12 +242,7 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                         }
                         path(&mut out, "Print development", PRINT_DEVELOPMENT, " min");
                     }
-                    Section::Scan => {
-                        if facts.preview_space() != COLOR_SPACES[0] {
-                            out.push(Edit { title: "Colour space".into(), value: facts.preview_space().into(), target: Target::PreviewSpace });
-                        }
-                        path(&mut out, "Encode with the colour space’s curve", "io.output_cctf_encoding", "");
-                    }
+                    Section::Scan => {}
                 }
                 for group in ADJUSTMENT_GROUPS.iter().filter(|g| g.section == section) {
                     if let Some(enable) = group.enable
@@ -200,7 +256,34 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                 }
             }
         }
-        Tab::Output => {
+        Tab::Masks => {
+            let stack = masks::MaskStack::load(&facts.state().params);
+            for (index, layer) in stack.layers.iter().enumerate() {
+                out.push(Edit {
+                    title: format!("{} mask", layer.name()),
+                    value: if layer.has_patch() { "Repaired".into() } else { "Painted".into() },
+                    target: Target::MaskLayer(index),
+                });
+                for field in MaskField::ALL {
+                    let value = layer.field(field);
+                    if value != 0.0 {
+                        out.push(Edit {
+                            title: format!("{} {}", layer.name(), field.title()),
+                            value: f.signed(value as f64),
+                            target: Target::MaskParam(index, field),
+                        });
+                    }
+                }
+                if layer.has_patch() {
+                    out.push(Edit {
+                        title: format!("{} repair", layer.name()),
+                        value: "Healed".into(),
+                        target: Target::MaskRepair(index),
+                    });
+                }
+            }
+        }
+        Tab::Export => {
             if facts.is_modified(state::SIZE_TARGET) {
                 out.push(Edit { title: "Image size".into(), value: format!("{} px", f.number(json::number(facts.value(state::SIZE_TARGET)))), target: Target::Param(state::SIZE_TARGET) });
             }
@@ -278,7 +361,7 @@ pub fn section_title(section: Section) -> &'static str {
         Section::Camera => "Camera",
         Section::Film => "Film",
         Section::Print => "Print",
-        Section::Scan => "Scan & Color",
+        Section::Scan => "Scan & Colour",
     }
 }
 
@@ -407,7 +490,7 @@ mod tests {
     fn counts_match_the_lists() {
         let mut model = Fixture::new();
         // A fresh model already differs from new photos' brightness match.
-        let before = count(Tab::Prep, &model.facts());
+        let before = count(Tab::Light, &model.facts());
         assert_eq!(before, 1);
         model.set("prep.highlights", json::num(12.0));
         model.set("film_render.grain.active", Value::Bool(false));
@@ -416,10 +499,10 @@ mod tests {
         for tab in Tab::ALL {
             assert_eq!(edits(tab, &facts, '.').len(), count(tab, &facts), "{tab:?}");
         }
-        assert_eq!(count(Tab::Prep, &facts), before + 1);
-        assert!(edits(Tab::Prep, &facts, '.').iter().any(|e| e.value == "+12"));
-        assert_eq!(count(Tab::Output, &facts), 1);
-        let lab: Vec<(String, String)> = edits(Tab::Lab, &facts, ',').into_iter().map(|e| (e.title, e.value)).collect();
+        assert_eq!(count(Tab::Light, &facts), before + 1);
+        assert!(edits(Tab::Light, &facts, '.').iter().any(|e| e.value == "+12"));
+        assert_eq!(count(Tab::Export, &facts), 1);
+        let lab: Vec<(String, String)> = edits(Tab::Film, &facts, ',').into_iter().map(|e| (e.title, e.value)).collect();
         assert_eq!(lab, [("Grain".to_string(), "Off".to_string())]);
     }
 }

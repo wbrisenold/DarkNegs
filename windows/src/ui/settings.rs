@@ -323,6 +323,7 @@ pub fn open(app: &mut App) {
         }
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
+        let _ = SetFocus(window);
     }
 }
 
@@ -768,6 +769,7 @@ fn hide(window: HWND) {
         // The editor comes back to the front, as after a dialog.
         if let Ok(owner) = GetWindow(window, GW_OWNER) {
             let _ = SetForegroundWindow(owner);
+            let _ = SetFocus(owner);
         }
     }
 }

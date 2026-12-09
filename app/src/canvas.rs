@@ -17,7 +17,7 @@ use gpui::{
     Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use negs_app::border::{BorderSettings, BorderStyle};
-use negs_app::crop::{CropSession, CropSettings, Orientation, Rect};
+use negs_app::crop::{CropSession, CropSettings, Orientation, Point as CropPoint, Rect, Size as CropSize};
 use negs_app::picture::Picture;
 
 use crate::NegsApp;
@@ -176,6 +176,36 @@ pub struct CanvasState {
     cached_original: Option<(DisplayCacheKey, PreparedImage)>,
     /// Old `RenderImage` handles queued for `window.drop_image(...)` to keep GPU VRAM clean.
     pending_drops: Vec<Arc<RenderImage>>,
+    /// A brush stroke in progress: its layer, pixels and last mask point.
+    pub mask_stroke: Option<MaskStroke>,
+    /// Cached mask overlay, keyed by the mask and the displayed photograph.
+    mask_overlay: Option<(MaskOverlayKey, PreparedImage)>,
+    /// Bumped by every local brush stamp so the overlay cache notices.
+    mask_revision: u64,
+}
+
+/// A brush stroke painted on a copy of the selected mask. The model sees one
+/// PNG when the stroke ends, so Undo restores the whole stroke.
+pub struct MaskStroke {
+    pub id: String,
+    pub image: image::GrayImage,
+    pub last: (f32, f32),
+    pub radius: f32,
+    pub erase: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MaskOverlayKey {
+    picture_id: u64,
+    revision: u64,
+    rect: [u64; 2],
+    target: (u32, u32),
+    opacity: u64,
+    crop: [u64; 5],
+    turns: i32,
+    flip: bool,
+    upside_down: bool,
+    selected: String,
 }
 
 impl Default for CanvasState {
@@ -213,6 +243,9 @@ impl Default for CanvasState {
             cached_primary: None,
             cached_original: None,
             pending_drops: Vec::new(),
+            mask_stroke: None,
+            mask_overlay: None,
+            mask_revision: 0,
         }
     }
 }
@@ -233,6 +266,10 @@ impl CanvasState {
         if let Some((_, old)) = self.cached_original.take() {
             self.pending_drops.push(old.render_image);
         }
+        if let Some((_, old)) = self.mask_overlay.take() {
+            self.pending_drops.push(old.render_image);
+        }
+        self.mask_stroke = None;
         self.crop_images.clear();
     }
 
@@ -311,6 +348,251 @@ impl CanvasState {
             let (low, high) = if self.mac_wipe { (0.02, 0.98) } else { (0.05, 0.95) };
             self.split_fraction = frac.clamp(low, high);
         }
+    }
+
+    /// Start painting the selected mask at a canvas point. The caller only
+    /// does this on the Masks tab; elsewhere the canvas keeps panning.
+    pub fn begin_mask_stroke(&mut self, model: &negs_app::model::Model, pos: Point<Pixels>) -> bool {
+        let Some(layer) = model.selected_mask() else {
+            return false;
+        };
+        let mut image = layer.decode().unwrap_or_else(|| {
+            let (w, h) = if model.source_size.0 > 0 {
+                model.source_size
+            } else {
+                (negs_app::masks::DEFAULT_MASK_SIDE, negs_app::masks::DEFAULT_MASK_SIDE)
+            };
+            negs_app::masks::blank_for(w, h)
+        });
+        let Some(point) = mask_point(model, self.last_image_rect, self.upside_down, image.width(), image.height(), pos) else {
+            return false;
+        };
+        // The preference is a screen size; the mask has its own resolution.
+        let on_screen = self.last_image_rect.width.max(1.0);
+        let radius = (model.prefs.mask_brush_radius * image.width() as f64 / on_screen)
+            .clamp(2.0, 2000.0) as f32;
+        let erase = model.prefs.mask_brush_erase;
+        negs_app::masks::brush(&mut image, point.0, point.1, radius, erase, 255);
+        self.mask_revision = self.mask_revision.wrapping_add(1);
+        self.mask_stroke = Some(MaskStroke { id: layer.id, image, last: point, radius, erase });
+        true
+    }
+
+    /// Continue the active brush stroke at a canvas point.
+    pub fn move_mask_stroke(&mut self, model: &negs_app::model::Model, pos: Point<Pixels>) -> bool {
+        let image_rect = self.last_image_rect;
+        let upside_down = self.upside_down;
+        let Some(stroke) = self.mask_stroke.as_mut() else {
+            return false;
+        };
+        let Some(point) = mask_point(model, image_rect, upside_down, stroke.image.width(), stroke.image.height(), pos) else {
+            return false;
+        };
+        negs_app::masks::stroke(&mut stroke.image, stroke.last, point, stroke.radius, stroke.erase, 255);
+        stroke.last = point;
+        self.mask_revision = self.mask_revision.wrapping_add(1);
+        true
+    }
+
+    /// Commit the stroke as one undoable mask edit.
+    pub fn finish_mask_stroke(&mut self, model: &mut negs_app::model::Model) -> bool {
+        let Some(stroke) = self.mask_stroke.take() else {
+            return false;
+        };
+        self.mask_overlay = None;
+        self.mask_revision = self.mask_revision.wrapping_add(1);
+        model.set_mask_image(&stroke.id, &stroke.image, "Paint Mask")
+    }
+
+    pub fn cancel_mask_stroke(&mut self) {
+        self.mask_stroke = None;
+        self.mask_overlay = None;
+        self.mask_revision = self.mask_revision.wrapping_add(1);
+    }
+
+    /// The mask overlay at the photograph's current on-screen rectangle.
+    /// Generated only when the mask or the view changed.
+    pub fn mask_overlay_image(
+        &mut self,
+        model: &negs_app::model::Model,
+        image_rect: Rect,
+        opacity: f64,
+        scale: f32,
+    ) -> Option<PreparedImage> {
+        if image_rect.width <= 1.0 || image_rect.height <= 1.0 {
+            return None;
+        }
+        // The preference is enough for the cache key; decoding waits for a miss.
+        let mask_id = self
+            .mask_stroke
+            .as_ref()
+            .map(|stroke| stroke.id.clone())
+            .unwrap_or_else(|| model.prefs.mask_selected.clone());
+        let target = (
+            ((image_rect.width * scale.max(1.0) as f64).round() as u32).clamp(2, 1200),
+            ((image_rect.height * scale.max(1.0) as f64).round() as u32).clamp(2, 1200),
+        );
+        let crop = model.shown_crop();
+        let orientation = {
+            let mut orientation = model.state.orientation();
+            if self.upside_down {
+                orientation = Orientation::new(orientation.turns + 2, orientation.flip);
+            }
+            orientation
+        };
+        let key = MaskOverlayKey {
+            picture_id: model.image.as_ref().map_or(0, |picture| picture.id),
+            revision: model.revision() ^ self.mask_revision,
+            rect: [image_rect.width.to_bits(), image_rect.height.to_bits()],
+            target,
+            opacity: opacity.to_bits(),
+            crop: [
+                crop.rect.x.to_bits(),
+                crop.rect.y.to_bits(),
+                crop.rect.width.to_bits(),
+                crop.rect.height.to_bits(),
+                crop.angle.to_bits(),
+            ],
+            turns: orientation.turns,
+            flip: orientation.flip,
+            upside_down: self.upside_down,
+            selected: mask_id,
+        };
+        if let Some((cached, overlay)) = &self.mask_overlay
+            && *cached == key
+        {
+            return Some(overlay.clone());
+        }
+        // Decode only when the cached overlay cannot answer: a still pointer
+        // over a stroke should not copy the whole mask every frame.
+        let mask = if let Some(stroke) = &self.mask_stroke {
+            stroke.image.clone()
+        } else {
+            model.selected_mask().and_then(|layer| layer.decode())?
+        };
+        let width = mask.width() as f64;
+        let height = mask.height() as f64;
+        let (source_w, source_h) = model.source_size;
+        if source_w == 0 || source_h == 0 {
+            return None;
+        }
+        let turned = if orientation.turns % 2 != 0 {
+            CropSize::new(source_h as f64, source_w as f64)
+        } else {
+            CropSize::new(source_w as f64, source_h as f64)
+        };
+        let mapper = MaskMapper::new(orientation, &crop, turned);
+        let (tw, th) = target;
+        let mut bgra = vec![0u8; tw as usize * th as usize * 4];
+        let alpha = opacity.clamp(0.0, 1.0) as f32;
+        for y in 0..th {
+            for x in 0..tw {
+                let u = (x as f64 + 0.5) / tw as f64;
+                let v = (y as f64 + 0.5) / th as f64;
+                let (u, v) = if self.upside_down { (1.0 - u, 1.0 - v) } else { (u, v) };
+                let Some(p) = mapper.map(u, v) else { continue };
+                let mx = (p[0].clamp(0.0, 0.999_999) as f64 * width) as u32;
+                let my = (p[1].clamp(0.0, 0.999_999) as f64 * height) as u32;
+                let coverage = mask.get_pixel(mx, my).0[0] as f32 / 255.0;
+                if coverage <= 0.0 {
+                    continue;
+                }
+                let index = (y as usize * tw as usize + x as usize) * 4;
+                let a = (coverage * alpha * 255.0).round() as u8;
+                // Amber, as the Mac draws its mask overlay; GPUI's buffer is BGRA.
+                bgra[index] = 55;
+                bgra[index + 1] = 170;
+                bgra[index + 2] = 245;
+                bgra[index + 3] = a;
+            }
+        }
+        let render_image = crate::color_display::bgra_to_render_image(bgra, tw, th);
+        let prepared = PreparedImage { render_image, region: None };
+        if let Some((_, old)) = self.mask_overlay.replace((key, prepared.clone())) {
+            self.pending_drops.push(old.render_image);
+        }
+        Some(prepared)
+    }
+}
+
+/// Maps a point inside the cropped, turned preview back to the mask's source
+/// pixels. The same map serves painting and the overlay.
+fn mask_point(
+    model: &negs_app::model::Model,
+    image_rect: Rect,
+    upside_down: bool,
+    width: u32,
+    height: u32,
+    pos: Point<Pixels>,
+) -> Option<(f32, f32)> {
+    let (source_w, source_h) = model.source_size;
+    if source_w == 0 || source_h == 0 {
+        return None;
+    }
+    let shown = shown_fraction(image_rect, (f32::from(pos.x) as f64, f32::from(pos.y) as f64), upside_down)?;
+    if !(0.0..=1.0).contains(&shown[0]) || !(0.0..=1.0).contains(&shown[1]) {
+        return None;
+    }
+    let mut orientation = model.state.orientation();
+    if upside_down {
+        orientation = Orientation::new(orientation.turns + 2, orientation.flip);
+    }
+    let turned = if orientation.turns % 2 != 0 {
+        CropSize::new(source_h as f64, source_w as f64)
+    } else {
+        CropSize::new(source_w as f64, source_h as f64)
+    };
+    let mapper = MaskMapper::new(orientation, &model.shown_crop(), turned);
+    let p = mapper.map(shown[0], shown[1])?;
+    Some((p[0] * width as f32, p[1] * height as f32))
+}
+
+/// The crop/turn inverse for a whole frame, with its trigonometry worked out
+/// once instead of once per overlay pixel.
+struct MaskMapper {
+    orientation: Orientation,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    cx: f64,
+    cy: f64,
+    turned: CropSize,
+    sin: f64,
+    cos: f64,
+}
+
+impl MaskMapper {
+    fn new(orientation: Orientation, crop: &CropSettings, turned: CropSize) -> Self {
+        let r = crop.rect;
+        let a = orientation.shown(CropPoint { x: r.x, y: r.y });
+        let b = orientation.shown(CropPoint { x: r.x + r.width, y: r.y + r.height });
+        let angle = if orientation.flip { -crop.angle } else { crop.angle };
+        let (sin, cos) = angle.to_radians().sin_cos();
+        Self {
+            orientation,
+            x0: a.x.min(b.x),
+            y0: a.y.min(b.y),
+            x1: a.x.max(b.x),
+            y1: a.y.max(b.y),
+            cx: turned.width / 2.0,
+            cy: turned.height / 2.0,
+            turned,
+            sin,
+            cos,
+        }
+    }
+
+    fn map(&self, u: f64, v: f64) -> Option<[f32; 2]> {
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) || self.turned.width <= 0.0 || self.turned.height <= 0.0 {
+            return None;
+        }
+        let x = (self.x0 + u * (self.x1 - self.x0)) * self.turned.width - self.cx;
+        let y = (self.y0 + v * (self.y1 - self.y0)) * self.turned.height - self.cy;
+        let gx = (self.cx + x * self.cos + y * self.sin) / self.turned.width;
+        let gy = (self.cy - x * self.sin + y * self.cos) / self.turned.height;
+        let p = self.orientation.unshown(CropPoint { x: gx, y: gy });
+        ((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)).then_some([p.x as f32, p.y as f32])
     }
 }
 
@@ -532,6 +814,8 @@ struct Scene {
     over_print: bool,
     shown_crop: CropSettings,
     cursor: CursorStyle,
+    mask_overlay: Option<PreparedImage>,
+    mask_rect: Rect,
 }
 
 /// Renders either the darkroom empty state or the live color-managed photo canvas.
@@ -574,7 +858,7 @@ pub fn render_canvas(
     let picking = app.model.negative_pick().is_some();
     let cursor = if let Some(_) = &cropping {
         crop_view::cursor_for(app.canvas.crop_hover)
-    } else if picking {
+    } else if picking || app.canvas.mask_stroke.is_some() || app.model.prefs.tab() == "Masks" {
         CursorStyle::Crosshair
     } else if app.canvas.hot.is_some() {
         CursorStyle::PointingHand
@@ -583,7 +867,20 @@ pub fn render_canvas(
     } else {
         CursorStyle::Arrow
     };
+    let mask_rect = app.canvas.last_image_rect;
+    let mask_scale = app.canvas.scale_factor;
+    let mask_opacity = app.model.prefs.mask_opacity / 100.0;
+    let mask_overlay = if app.model.prefs.tab() == "Masks"
+        && (app.model.prefs.mask_overlay || app.canvas.mask_stroke.is_some())
+    {
+        let (canvas, model) = (&mut app.canvas, &app.model);
+        canvas.mask_overlay_image(model, mask_rect, mask_opacity, mask_scale)
+    } else {
+        None
+    };
     let scene = Scene {
+        mask_overlay,
+        mask_rect,
         words: print_words(app),
         ink,
         serif: theme.serif_family.clone(),
@@ -1047,6 +1344,17 @@ pub fn render_canvas(
                         }
                     } else if let Some(prim) = &prepared_primary {
                         paint_prepared(window, prim);
+                        if !hide_photo
+                            && let Some(overlay) = &scene.mask_overlay
+                        {
+                            let _ = window.paint_image(
+                                print::bounds(scene.mask_rect),
+                                Corners::default(),
+                                overlay.render_image.clone(),
+                                0,
+                                false,
+                            );
+                        }
                     }
                     // Couldn't develop: the last develop all but gone under
                     // the sheet (SwiftUI greys it at 0.12).
@@ -1116,6 +1424,13 @@ pub fn render_canvas(
             }),
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+            if this.canvas.mask_stroke.is_some() {
+                let (canvas, model) = (&mut this.canvas, &this.model);
+                if canvas.move_mask_stroke(model, event.position) {
+                    cx.notify();
+                }
+                return;
+            }
             hover(this, event, cx);
             if this.canvas.dragging_split {
                 this.canvas.update_split_from_x(event.position.x);
@@ -1134,6 +1449,13 @@ pub fn render_canvas(
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                if this.canvas.mask_stroke.is_some() {
+                    let (canvas, model) = (&mut this.canvas, &mut this.model);
+                    canvas.finish_mask_stroke(model);
+                    this.after_model_update(cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some((target, _)) = this.canvas.pressed.take() {
                     let p = negs_app::crop::Point { x: f32::from(event.position.x) as f64, y: f32::from(event.position.y) as f64 };
                     if print::hit(&this.canvas.targets, p) == Some(target) {
@@ -1338,6 +1660,20 @@ fn mouse_down(this: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, 
         this.after_model_update(cx);
         cx.notify();
         return;
+    }
+    if this.model.prefs.tab() == "Masks" && !this.model.cropping() {
+        // A first stroke makes its own brush layer; New brush does the same
+        // before the pointer reaches the canvas.
+        if this.model.selected_mask().is_none() && this.model.source_size.0 > 0 {
+            let image = negs_app::masks::blank_for(this.model.source_size.0, this.model.source_size.1);
+            let _ = this.model.add_mask(negs_app::masks::MaskSource::Brush, &image);
+            this.after_model_update(cx);
+        }
+        let (canvas, model) = (&mut this.canvas, &this.model);
+        if canvas.begin_mask_stroke(model, event.position) {
+            cx.notify();
+            return;
+        }
     }
     if this.model.cropping() {
         // The dial's turn arrows act when the button comes up over them.

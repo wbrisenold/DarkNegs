@@ -5,10 +5,7 @@ use rawler::{
     RawImage,
     decoders::Camera,
     dng::{CropMode, DngCompression, DngPhotometricConversion, writer::DngWriter},
-    imgop::{
-        develop::RawDevelop,
-        xyz::Illuminant,
-    },
+    imgop::xyz::Illuminant,
     pixarray::PixU16,
     rawimage::{BlackLevel, RawPhotometricInterpretation, WhiteLevel},
 };
@@ -59,7 +56,22 @@ fn write_fixture() -> TempFile {
     write_dng(&raw_fixture(), None)
 }
 
+/// A DNG written, read back, and written again: FlashRaw develops from the
+/// file's own tags, so the fixture is the file rawler re-encodes, not the
+/// in-memory one.
 fn write_dng(raw: &RawImage, analog_balance: Option<[f64; 3]>) -> TempFile {
+    let first = write_dng_file(raw, analog_balance);
+    let bytes = std::fs::read(&first.0).unwrap();
+    let reread = rawler::decode(
+        &rawler::rawsource::RawSource::new_from_slice(&bytes),
+        &Default::default(),
+    )
+    .unwrap();
+    drop(first);
+    write_dng_file(&reread, None)
+}
+
+fn write_dng_file(raw: &RawImage, analog_balance: Option<[f64; 3]>) -> TempFile {
     let file = TempFile::new("DNG");
     let mut writer = DngWriter::new(std::fs::File::create(&file.0).unwrap(), [1, 4, 0, 0]).unwrap();
     writer.load_base_tags(raw).unwrap();
@@ -88,15 +100,15 @@ fn write_dng(raw: &RawImage, analog_balance: Option<[f64; 3]>) -> TempFile {
 }
 
 #[test]
-fn unsupported_tiny_dng_falls_through_to_rawler_with_orientation_intact() {
+fn every_saved_decoder_name_decodes_with_flashraw_and_orientation_intact() {
     let file = write_fixture();
     let options = raw::RawDecodeOptions::default();
     let automatic = raw::decode_raw(&file.0, options, raw::RawDecoderPreference::Auto).unwrap();
-    let portable = raw::decode_raw(&file.0, options, raw::RawDecoderPreference::Rawler).unwrap();
-    assert_eq!(automatic.decoder, "rawler");
+    let legacy = raw::decode_raw(&file.0, options, raw::RawDecoderPreference::Rawler).unwrap();
+    assert_eq!(automatic.decoder, "flashraw");
     assert_eq!(automatic.decoder_version, None);
     assert_eq!((automatic.image.width, automatic.image.height), (3, 4));
-    assert_eq!(automatic.image.data, portable.image.data);
+    assert_eq!(automatic.image.data, legacy.image.data);
 }
 
 #[test]
@@ -125,26 +137,21 @@ fn selection_reloads_raw_and_export_json_reproduces_preview_pixels() {
             (preview.width, preview.height),
             (export.width, export.height)
         );
-        if mode == RawWhiteBalanceMode::AsShot {
-            assert_eq!(preview.data, default.data);
-        } else {
-            assert_ne!(
+        match mode {
+            RawWhiteBalanceMode::AsShot => assert_eq!(preview.data, default.data),
+            // FlashRaw balances at the sensor, and this fixture is already
+            // linear RGB: it has no camera balance to replace, so daylight is
+            // the as-shot develop. The corrections below the sensor still run.
+            RawWhiteBalanceMode::Daylight => assert_eq!(preview.data, default.data),
+            _ => assert_ne!(
                 preview.data, default.data,
                 "{mode:?} must affect input pixels"
-            );
+            ),
         }
         assert!(preview.data.iter().all(|v| v.is_finite() && *v >= 0.0));
     }
     // Switching back doesn't compound the previous correction.
     assert_eq!(load_raw(&file.0).unwrap().data, default.data);
-    let daylight = load_raw_with_wb(
-        &file.0,
-        RawWhiteBalance {
-            mode: RawWhiteBalanceMode::Daylight,
-            ..Default::default()
-        },
-    )
-    .unwrap();
     let custom_daylight = load_raw_with_wb(
         &file.0,
         RawWhiteBalance {
@@ -155,11 +162,8 @@ fn selection_reloads_raw_and_export_json_reproduces_preview_pixels() {
         },
     )
     .unwrap();
-    // Daylight comes from the colour matrix, which is not the balance this
-    // fixture's recorded gains describe.
-    assert_ne!(daylight.data, default.data);
     // Custom keeps the camera's recorded multipliers and 6504 K is the
-    // identity correction, so it is the as-shot develop, not `daylight`.
+    // identity correction, so it is the as-shot develop.
     assert_eq!(custom_daylight.data, default.data);
 }
 
@@ -199,7 +203,9 @@ fn byte_loaders_apply_the_same_wb_as_path_loaders() {
     }
     let [as_shot, daylight, tungsten, custom] =
         wbs.map(|wb| load_raw_bytes(&bytes, wb).unwrap().data);
-    assert_ne!(daylight, as_shot);
+    // No camera balance to replace in this linear fixture: daylight is the
+    // as-shot develop. The corrections below the sensor still differ.
+    assert_eq!(daylight, as_shot);
     assert_ne!(tungsten, daylight);
     assert_ne!(custom, daylight);
     let custom_daylight = RawWhiteBalance {
@@ -395,105 +401,4 @@ fn camera_raw_smoke() {
             );
         }
     }
-}
-
-/// An X-Trans DNG, 72 × 72 pixels of a varying mosaic.
-fn write_xtrans_fixture() -> TempFile {
-    let mut camera = Camera::new();
-    camera.clean_make = "Spektrafilm".into();
-    camera.clean_model = "X-Trans test".into();
-    camera.cfa = rawler::cfa::CFA::new("GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG");
-    camera.color_matrix.insert(
-        Illuminant::D65,
-        vec![0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.75],
-    );
-    let (width, height) = (72, 72);
-    let data = (0..width * height)
-        .map(|i| (2000 + (i * 7919) % 50000) as u16)
-        .collect();
-    let raw = RawImage::new(
-        camera.clone(),
-        PixU16::new_with(data, width, height),
-        1,
-        [2.2, 1.0, 1.4, 1.0],
-        RawPhotometricInterpretation::Cfa(rawler::rawimage::CFAConfig::new_from_camera(&camera)),
-        Some(BlackLevel::zero(1, 1, 1)),
-        Some(WhiteLevel::new_bits(16, 1)),
-        false,
-    );
-    let file = TempFile::new("DNG");
-    let mut writer = DngWriter::new(std::fs::File::create(&file.0).unwrap(), [1, 4, 0, 0]).unwrap();
-    writer.load_base_tags(&raw).unwrap();
-    let mut frame = writer.subframe_on_root(0);
-    frame
-        .raw_image(
-            &raw,
-            CropMode::None,
-            DngCompression::Uncompressed,
-            DngPhotometricConversion::Original,
-            1,
-        )
-        .unwrap();
-    frame.finalize().unwrap();
-    writer.close().unwrap();
-    file
-}
-
-/// X-Trans develops with Markesteijn unless the byte loader's caller asks
-/// for bilinear (the web's reduced copy of a large sensor), which it asks
-/// knowing the whole sensor's pixel count.
-#[test]
-fn xtrans_demosaic_is_markesteijn_unless_asked() {
-    let file = write_xtrans_fixture();
-    let bytes = std::fs::read(&file.0).unwrap();
-    let (default, _) = load_raw_bytes_unoriented(&bytes, RawWhiteBalance::default()).unwrap();
-    let mut asked = 0;
-    let (markesteijn, _) =
-        load_raw_bytes_unoriented_with(&bytes, RawWhiteBalance::default(), |pixels| {
-            asked = pixels;
-            XTransDemosaic::Markesteijn
-        })
-        .unwrap();
-    assert_eq!(asked, 72 * 72);
-    assert_eq!(markesteijn.data, default.data);
-    assert_eq!(
-        load_raw_bytes(&bytes, RawWhiteBalance::default())
-            .unwrap()
-            .data,
-        default.data
-    );
-    let (bilinear, _) = load_raw_bytes_unoriented_with(&bytes, RawWhiteBalance::default(), |_| {
-        XTransDemosaic::Bilinear
-    })
-    .unwrap();
-    assert_eq!(
-        (bilinear.width, bilinear.height),
-        (default.width, default.height)
-    );
-    assert_ne!(bilinear.data, default.data);
-
-    // The same develop with rawler's own two demosaics, directly.
-    let raw = rawler::decode(
-        &rawler::rawsource::RawSource::new_from_slice(&bytes),
-        &Default::default(),
-    )
-    .unwrap();
-    let rgb = |xtrans| match (RawDevelop {
-        xtrans,
-        ..RawDevelop::default()
-    })
-    .develop_intermediate(&raw)
-    .unwrap()
-    {
-        rawler::imgop::develop::Intermediate::ThreeColor(rgb) => rgb.data,
-        _ => panic!("not RGB"),
-    };
-    assert_ne!(
-        rgb(XTransDemosaic::Markesteijn),
-        rgb(XTransDemosaic::Bilinear)
-    );
-    assert_eq!(
-        rgb(XTransDemosaic::Markesteijn),
-        rgb(XTransDemosaic::default())
-    );
 }

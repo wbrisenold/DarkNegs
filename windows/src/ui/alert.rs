@@ -251,19 +251,6 @@ pub fn ask(owner: HWND, alert: Alert) -> usize {
     STATE.with(|s| s.borrow_mut().take()).and_then(|s| s.answer).unwrap_or(fallback)
 }
 
-/// The window was activated (Alt+Tab, the taskbar, another app) while the
-/// card shows: the card takes the keyboard back, as a dialog would.
-pub fn reclaim_focus() {
-    let popup = HWND(POPUP.with(Cell::get) as *mut _);
-    if !popup.is_invalid() {
-        unsafe {
-            let _ = PostMessageW(popup, WM_APP_FOCUS, WPARAM(0), LPARAM(0));
-        }
-    }
-}
-
-const WM_APP_FOCUS: u32 = WM_APP + 40;
-
 /// Windows' "Show animations in Windows" setting.
 fn client_animations() -> bool {
     let mut on = BOOL(1);
@@ -523,11 +510,6 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                 LRESULT(0)
             }
             WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
-            WM_APP_FOCUS => {
-                let _ = SetForegroundWindow(hwnd);
-                let _ = SetFocus(hwnd);
-                LRESULT(0)
-            }
             WM_SETCURSOR => {
                 let _ = SetCursor(LoadCursorW(None, IDC_ARROW).unwrap_or_default());
                 LRESULT(1)

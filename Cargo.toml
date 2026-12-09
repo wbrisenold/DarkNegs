@@ -11,7 +11,6 @@ members = [
     "crates/spektrafilm-wasm",
     "crates/negs-borders-wasm",
     "crates/negs-library",
-    "crates/negs-libraw",
     "crates/negs-scopes",
     "crates/negs-cull",
 ]
@@ -29,7 +28,6 @@ spektrafilm-gpu = { path = "crates/spektrafilm-gpu" }
 spektrafilm-math = { path = "crates/spektrafilm-math" }
 spektrafilm-model = { path = "crates/spektrafilm-model" }
 spektrafilm-io = { path = "crates/spektrafilm-io" }
-negs-libraw = { path = "crates/negs-libraw" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

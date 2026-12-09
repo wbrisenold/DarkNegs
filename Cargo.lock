@@ -317,8 +317,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1dce859f0832a7d088c4f1119888ab94ef4b5d6795d1ce05afb7fe159d79f98"
 dependencies = [
  "find-msvc-tools",
- "jobserver",
- "libc",
  "shlex",
 ]
 
@@ -606,8 +604,8 @@ checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
 
 [[package]]
 name = "flashraw"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "flashraw-camera-db",
  "flashraw-codecs",
@@ -620,8 +618,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-camera-db"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "serde",
  "serde_json",
@@ -629,8 +627,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-codecs"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "flashraw-core",
  "rayon",
@@ -641,8 +639,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-core"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "libc",
  "rayon",
@@ -651,8 +649,8 @@ dependencies = [
 
 [[package]]
 name = "flashraw-formats"
-version = "0.5.3"
-source = "git+https://github.com/ybouane/flashraw?branch=main#144b28ea712206a5b5fa0ca6794a9de4b77250e9"
+version = "0.7.0"
+source = "git+https://github.com/ybouane/flashraw?branch=main#b589404090c992b051dc314d5cbe638a2c177187"
 dependencies = [
  "flashraw-camera-db",
  "flashraw-codecs",
@@ -1052,16 +1050,6 @@ checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
 dependencies = [
  "quote",
  "syn",
-]
-
-[[package]]
-name = "jobserver"
-version = "0.1.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
-dependencies = [
- "getrandom 0.4.2",
- "libc",
 ]
 
 [[package]]
@@ -1530,13 +1518,6 @@ dependencies = [
 [[package]]
 name = "negs-library"
 version = "0.21.0"
-
-[[package]]
-name = "negs-libraw"
-version = "0.21.0"
-dependencies = [
- "cc",
-]
 
 [[package]]
 name = "negs-scopes"
@@ -2336,7 +2317,6 @@ dependencies = [
  "flashraw",
  "flate2",
  "image",
- "negs-libraw",
  "rawler",
  "rayon",
  "serde",

@@ -233,6 +233,11 @@ enum Command {
         /// size (the canvas resolution), a preview that is never saved.
         #[serde(default)]
         interactive_scale: Option<f32>,
+        /// Decode the source at this fraction of the photograph whatever
+        /// `interactive_scale` renders. The app sends a RAW's preview cap for
+        /// drag and settled frames alike, so the two share one decode.
+        #[serde(default)]
+        decode_scale: Option<f32>,
         /// The crop, sent with an Image Size target only: the target describes
         /// the cropped photograph, so its extent sets the working size. The
         /// render itself is never cropped.
@@ -2112,6 +2117,7 @@ impl Session {
                 limit_preview,
                 preview_path,
                 interactive_scale,
+                decode_scale,
                 crop,
                 max_source_pixels,
                 retain_output,
@@ -2126,6 +2132,10 @@ impl Session {
                 ensure!(
                     interactive_scale.is_none_or(|s| s.is_finite() && s > 0.0),
                     "Invalid interactive scale"
+                );
+                ensure!(
+                    decode_scale.is_none_or(|s| s.is_finite() && s > 0.0),
+                    "Invalid decode scale"
                 );
                 // The preview space: the app sends the export's colour space,
                 // so the preview judges the export's gamut.
@@ -2150,7 +2160,7 @@ impl Session {
                     wb,
                     lens,
                     interpretation,
-                    interactive_scale.unwrap_or(1.0),
+                    decode_scale.unwrap_or_else(|| interactive_scale.unwrap_or(1.0)),
                     if limit_preview {
                         max_source_pixels.or_else(default_preview_max_source_pixels)
                     } else {
@@ -3267,6 +3277,7 @@ mod tests {
                                     limit_preview: false,
                                     preview_path: Some(dir.join("render.rgba")),
                                     interactive_scale: None,
+                                    decode_scale: None,
                                     crop: None,
                                     max_source_pixels: None,
                                     retain_output: None,
@@ -3596,6 +3607,7 @@ mod tests {
             limit_preview: false,
             preview_path: Some(preview.clone()),
             interactive_scale: None,
+            decode_scale: None,
             crop: None,
             max_source_pixels: None,
             retain_output: None,
@@ -3702,6 +3714,7 @@ mod tests {
             limit_preview: false,
             preview_path: Some(preview.to_path_buf()),
             interactive_scale,
+            decode_scale: None,
             crop,
             max_source_pixels: None,
             retain_output: None,
@@ -3738,6 +3751,7 @@ mod tests {
                 limit_preview: false,
                 preview_path: Some(preview.clone()),
                 interactive_scale,
+                decode_scale: None,
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
@@ -3827,6 +3841,7 @@ mod tests {
                 limit_preview: false,
                 preview_path: Some(preview.clone()),
                 interactive_scale,
+                decode_scale: None,
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
@@ -4020,6 +4035,7 @@ mod tests {
                 limit_preview: false,
                 preview_path: Some(preview.clone()),
                 interactive_scale: None,
+                decode_scale: None,
                 crop: None,
                 max_source_pixels: None,
                 retain_output: None,
@@ -4294,6 +4310,7 @@ mod tests {
                         limit_preview: true,
                         preview_path: Some(preview),
                         interactive_scale: None,
+                        decode_scale: None,
                         crop: None,
                         max_source_pixels: None,
                         retain_output: None,

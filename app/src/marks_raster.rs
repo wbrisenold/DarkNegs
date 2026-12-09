@@ -872,6 +872,15 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    /// The module's tests rasterise whole pages; the timing test measures a
+    /// UI-thread budget, so the suite runs one at a time rather than letting
+    /// the harness's parallel tests starve it.
+    static SUITE: Mutex<()> = Mutex::new(());
+
+    fn suite() -> std::sync::MutexGuard<'static, ()> {
+        SUITE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn ref_layers(layers: &[Layer]) -> Vec<reference::Layer> {
         layers.iter().map(|l| reference::Layer { polys: l.polys.clone(), color: l.color, halo: l.halo }).collect()
     }
@@ -880,6 +889,7 @@ mod tests {
     /// copy of it: the same BGRA, two units a channel at worst, boxes exact.
     #[test]
     fn every_mark_still_matches_d6d3dd76() {
+        let _suite = suite();
         let paper = gpui::white();
         let selection = gpui::hsla(0.13, 0.95, 0.55, 1.0);
         let (mut marks, mut worst) = (0usize, (0i32, String::new()));
@@ -933,6 +943,7 @@ mod tests {
     /// apart from its neighbour, one offset a run, no value outside one.
     #[test]
     fn a_fields_runs_hold_exactly_the_ink() {
+        let _suite = suite();
         let square = vec![vec![(1.5, 1.0), (4.5, 1.0), (4.5, 3.0), (1.5, 3.0)]];
         let mut cell = Field::default();
         coverage(&square, 6, 4, &mut cell);
@@ -963,6 +974,7 @@ mod tests {
     /// shifts one of the three.
     #[test]
     fn a_mark_lights_the_same_ink_as_d6d3dd76() {
+        let _suite = suite();
         let paper = gpui::white();
         let selection = gpui::hsla(0.13, 0.95, 0.55, 1.0);
         let check = |label: &str, layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32| {
@@ -1006,6 +1018,7 @@ mod tests {
     /// A page's marks are made together, and the page then finds them cached.
     #[test]
     fn bake_makes_a_page_of_marks_once() {
+        let _suite = suite();
         let mut sprites = MarkSprites::default();
         let paper = gpui::white();
         let names: Vec<String> = (0..16).map(|i| format!("IMG_{i:04}.CR3")).collect();
@@ -1028,6 +1041,7 @@ mod tests {
 
     #[test]
     fn coverage_of_a_square_is_exact_inside_and_fractional_at_its_edges() {
+        let _suite = suite();
         let square = vec![vec![(1.5, 1.0), (4.5, 1.0), (4.5, 3.0), (1.5, 3.0)]];
         let mut cell = Field::default();
         coverage(&square, 6, 4, &mut cell);
@@ -1043,6 +1057,7 @@ mod tests {
 
     #[test]
     fn nonzero_winding_fills_a_self_overlapping_star() {
+        let _suite = suite();
         // A pentagram drawn in one stroke: its middle is covered twice and
         // must still be filled (nonzero), as Core Graphics and Direct2D fill it.
         let (cx, cy, r) = (20.0f32, 20.0f32, 18.0f32);
@@ -1060,6 +1075,7 @@ mod tests {
 
     #[test]
     fn star_sprites_ignore_frame_size_and_are_reused() {
+        let _suite = suite();
         let mut sprites = MarkSprites::default();
         let paper = gpui::white();
         let a = sprites.stars("DSC_0001.NEF", 3, 2.0, paper).expect("made");
@@ -1075,6 +1091,7 @@ mod tests {
 
     #[test]
     fn every_mark_a_page_needs_is_a_sprite() {
+        let _suite = suite();
         let mut sprites = MarkSprites::default();
         let paper = gpui::white();
         // Six strip frames, a rating, a pick and a reject each: in one frame,
@@ -1091,6 +1108,7 @@ mod tests {
 
     #[test]
     fn sprites_are_fast_enough_to_make_on_the_ui_thread() {
+        let _suite = suite();
         let mut sprites = MarkSprites::default();
         let started = Instant::now();
         for i in 0..20 {
@@ -1103,4 +1121,5 @@ mod tests {
         println!("{per:.2} ms per frame's three sprites");
         assert!(per < 25.0, "{per:.1} ms");
     }
+
 }

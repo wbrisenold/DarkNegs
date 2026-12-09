@@ -3,7 +3,7 @@
 //!
 //! Every loader returns an [`ImageBuf`] in the engine's input representation:
 //! linear light, unclamped, in sRGB (BT.709) primaries with a D65 white.
-//! - RAW files use the platform decoder (scene-referred).
+//! - RAW files use FlashRaw on native builds (scene-referred).
 //! - JPEG, PNG and TIFF are read through their embedded profile or colour
 //!   metadata, with documented fallbacks for untagged files ([`colour`]).
 //!
@@ -25,8 +25,6 @@ mod gain_map;
 pub mod icc;
 pub mod image_size;
 pub mod lens;
-#[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
-mod libraw;
 pub mod metadata;
 pub mod raw;
 pub mod resize;
@@ -162,7 +160,7 @@ pub fn load_image_colour(
 }
 
 /// As [`load_image_colour`], limiting native RAW development to this long side.
-/// Other formats and RAW decoders without a reduced-read path remain full size.
+/// Other formats remain full size.
 pub fn load_image_colour_limited(
     path: &Path,
     formats: Formats,
@@ -201,15 +199,9 @@ pub fn load_image_colour_limited(
 
 /// As `load_image_colour`, with a reduced decode for interactive previews.
 /// Non-RAW formats and the default full-resolution decode are unchanged.
-///
-/// `decoder` is the same choice a full-resolution read makes, so the frame
-/// being judged is the frame being exported. `Auto` prefers Apple RAW where it
-/// reads the file and falls back to rawler; `Rawler` and `Apple` force one.
-/// `decode_scale` reaches whichever backend reads the file; Apple honours it
-/// with `scaleFactor`, rawler ignores it (a file Apple refuses exports through
-/// rawler too). Measured on the `web/sample` DNGs, Apple's 38 % read costs 0.8
-/// to 1.2x the rawler full read previews used to pay, so a preview-only rawler
-/// path bought nothing.
+/// FlashRaw develops the whole frame and shrinks it, so a preview costs a
+/// full develop; `decoder` is kept for saved edits and no longer selects a
+/// backend.
 pub fn load_image_colour_scaled(
     path: &Path,
     formats: Formats,
@@ -268,11 +260,9 @@ pub fn load_image_colour_scaled(
 
 /// As [`load_image_colour_limited`], optionally bounding the kept working copy
 /// to at most `max_pixels` pixels (0 disables the pixel cap and matches
-/// [`load_image_colour_limited`] identically). Large Bayer/X-Trans RAWs use
-/// banded development ([`bounded`]) so a full-resolution `f32` RGB frame is
-/// never allocated; [`LoadedImage::full_size`] still reports the true upright
-/// photograph dimensions. A banded read is rawler's, which cannot stream Apple
-/// RAW, so `decoder` is honoured by the unbounded paths only.
+/// [`load_image_colour_limited`] identically). A native RAW is developed by
+/// FlashRaw and shrunk to both limits; [`LoadedImage::full_size`] still reports
+/// the true upright photograph dimensions.
 #[allow(clippy::too_many_arguments)]
 pub fn load_image_colour_bounded(
     path: &Path,
@@ -297,21 +287,25 @@ pub fn load_image_colour_bounded(
     }
     let ext = extension(path);
     if is_raw_extension(&ext) {
-        let kept = bounded::load_raw_path_kept(
+        let mut loaded = load_image_colour_limited(
             path,
+            formats,
             wb,
             lens,
+            interpretation,
+            max_long_side,
+            decoder,
+        )?;
+        let target = bounded::kept_size(
+            loaded.full_size.0,
+            loaded.full_size.1,
             max_long_side,
             max_pixels as f64,
-            bounded::Mode::AutoBayer,
-        )?;
-        return Ok(LoadedImage {
-            image: kept.image,
-            as_shot_white_balance: kept.as_shot_white_balance,
-            colour: InputColour::raw(kept.decoder),
-            lens_correction_supported: kept.lens_correction_supported,
-            full_size: kept.full_size,
-        });
+        );
+        if target != (loaded.image.width, loaded.image.height) {
+            loaded.image = bounded::downsample_reference(&loaded.image, target);
+        }
+        return Ok(loaded);
     }
     if formats == Formats::TiffPngRaw && !matches!(ext.as_str(), "tif" | "tiff" | "png") {
         bail!("unsupported image format: .{ext} (supported: tiff, png, raw)");
@@ -390,10 +384,8 @@ fn decode_no_limits(
 /// Decode a camera RAW file to **linear** sRGB primaries, with its EXIF
 /// orientation applied.
 ///
-/// Auto selects Apple's full-resolution RAW developer on macOS and rawler
-/// elsewhere. Unsupported Apple formats fall back to rawler. Both produce
-/// unclamped linear sRGB: values above 1 and negative (outside-sRGB)
-/// coordinates are kept.
+/// FlashRaw produces unclamped linear sRGB: values above 1 and negative
+/// (outside-sRGB) coordinates are kept.
 pub fn load_raw(path: &Path) -> Result<ImageBuf> {
     load_raw_with_wb(path, RawWhiteBalance::default())
 }
@@ -423,61 +415,19 @@ fn load_raw_impl(path: &Path, orient: bool, wb: RawWhiteBalance) -> Result<Image
     .image)
 }
 
-/// A RAW developed by rawler, and the lens corrections it carries.
+/// A RAW developed by rawler's sensor pipeline (browser builds and tests),
+/// and the lens corrections it carries.
 pub(crate) struct RawlerImage {
     pub image: ImageBuf,
-    pub as_shot_white_balance: Option<[Option<f32>; 4]>,
-    pub lens: Option<lens::Source>,
-    /// LibRaw's version when it unpacked the sensor because rawler couldn't.
-    pub libraw: Option<String>,
     /// The EXIF orientation (1 to 8), applied or not.
     pub orientation: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Unpacker {
-    Rawler,
-    LibRaw,
-    LibRawOnly,
-}
-
-fn load_raw_rawler(
-    path: &Path,
-    orient: bool,
-    wb: RawWhiteBalance,
-    lens: LensCorrection,
-    xtrans: XTransDemosaic,
-) -> Result<RawlerImage> {
-    load_raw_rawler_with(path, orient, wb, lens, xtrans, Unpacker::Rawler)
-}
-
-pub(crate) fn load_raw_rawler_with(
-    path: &Path,
-    orient: bool,
-    wb: RawWhiteBalance,
-    lens: LensCorrection,
-    xtrans: XTransDemosaic,
-    unpacker: Unpacker,
-) -> Result<RawlerImage> {
-    use rawler::rawsource::RawSource;
-    wb.validate()?;
-    let src = RawSource::new(path)
-        .with_context(|| format!("opening RAW file: {}", path.display()))?;
-    develop_rawler_with(&src, orient, wb, lens, |_| xtrans, unpacker)
-}
-
-/// [`load_raw_with_wb`] from the file's bytes, with rawler: for browsers,
-/// which have no files.
+/// [`load_raw_with_wb`] from the file's bytes: for browsers, which have no
+/// files, and for callers already holding the bytes.
 pub fn load_raw_bytes(bytes: &[u8], wb: RawWhiteBalance) -> Result<ImageBuf> {
     wb.validate()?;
-    Ok(develop_rawler(
-        &rawler::rawsource::RawSource::new_from_slice(bytes),
-        true,
-        wb,
-        LensCorrection::default(),
-        |_| XTransDemosaic::default(),
-    )?
-    .image)
+    Ok(raw_bytes_image(bytes, wb, true)?.0)
 }
 
 /// [`load_raw_bytes`] without turning the image upright, and the EXIF
@@ -496,9 +446,47 @@ pub fn load_raw_bytes_unoriented_with(
     xtrans: impl FnOnce(usize) -> XTransDemosaic,
 ) -> Result<(ImageBuf, u16)> {
     wb.validate()?;
-    let src = rawler::rawsource::RawSource::new_from_slice(bytes);
-    let raw = develop_rawler(&src, false, wb, LensCorrection::default(), xtrans)?;
-    Ok((raw.image, raw.orientation))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // FlashRaw picks its own X-Trans demosaic.
+        let _ = xtrans;
+        raw_bytes_image(bytes, wb, false)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let src = rawler::rawsource::RawSource::new_from_slice(bytes);
+        let raw = develop_rawler(&src, false, wb, LensCorrection::default(), xtrans)?;
+        Ok((raw.image, raw.orientation))
+    }
+}
+
+/// Bytes to the engine's frame: FlashRaw on native builds, rawler in the
+/// browser, which has no FlashRaw.
+fn raw_bytes_image(bytes: &[u8], wb: RawWhiteBalance, orient: bool) -> Result<(ImageBuf, u16)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (raw, orientation) = raw::decode_bytes(
+            bytes,
+            raw::RawDecodeOptions {
+                white_balance: wb,
+                apply_orientation: orient,
+                ..Default::default()
+            },
+        )?;
+        Ok((raw.image, orientation))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let src = rawler::rawsource::RawSource::new_from_slice(bytes);
+        let raw = develop_rawler(
+            &src,
+            orient,
+            wb,
+            LensCorrection::default(),
+            |_| XTransDemosaic::default(),
+        )?;
+        Ok((raw.image, raw.orientation))
+    }
 }
 
 fn develop_rawler(
@@ -508,7 +496,7 @@ fn develop_rawler(
     lens_correction: LensCorrection,
     xtrans: impl FnOnce(usize) -> XTransDemosaic,
 ) -> Result<RawlerImage> {
-    develop_rawler_with(src, orient, wb, lens_correction, xtrans, Unpacker::Rawler)
+    develop_rawler_with(src, orient, wb, lens_correction, xtrans)
 }
 
 fn develop_rawler_with(
@@ -517,75 +505,27 @@ fn develop_rawler_with(
     wb: RawWhiteBalance,
     lens_correction: LensCorrection,
     xtrans: impl FnOnce(usize) -> XTransDemosaic,
-    unpacker: Unpacker,
 ) -> Result<RawlerImage> {
     use rawler::decoders::RawDecodeParams;
     let decode_params = RawDecodeParams::default();
-    let decoded = if unpacker == Unpacker::Rawler {
-        rawler::decode(src, &decode_params)
-    } else {
-        Err(rawler::RawlerError::DecoderFailed("LibRaw requested".into()))
-    };
-    let (raw, libraw_info): (rawler::RawImage, Option<(String, Option<u16>)>) = match decoded {
-        Ok(raw) => (raw, None),
-        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
-        Err(e) => {
-            let metadata = if unpacker == Unpacker::LibRawOnly {
-                libraw::Metadata::LibRaw
-            } else {
-                libraw::Metadata::Best
-            };
-            let unpacked = libraw::unpack(src, metadata)
-                .map_err(|other| anyhow::anyhow!("RAW decode failed: {e:?}; {other}"))?;
-            (unpacked.raw, Some((unpacked.version, unpacked.orientation)))
-        }
-        #[cfg(not(all(feature = "libraw", not(target_arch = "wasm32"))))]
-        Err(e) => bail!("RAW decode failed: {e:?}"),
-    };
-    let as_shot_white_balance = Some(raw.wb_coeffs.map(|gain| {
-        (gain.is_finite() && gain > 0.0).then_some(gain)
-    }));
-    let gain_maps = if libraw_info.is_none() {
-        gain_map::read_from(src)
-    } else {
-        Vec::new()
-    };
+    let raw = rawler::decode(src, &decode_params)
+        .map_err(|e| anyhow::anyhow!("RAW decode failed: {e:?}"))?;
+    let gain_maps = gain_map::read_from(src);
     let area = lens_area(&raw);
     let demosaic = xtrans(raw.width * raw.height);
     let mut image = develop_decoded_with(raw, wb, demosaic, &gain_maps)?;
-    // LibRaw's geometry may differ from rawler's; apply rawler lens metadata only
-    // when rawler supplied the sensor metadata.
-    let profile = if libraw_info.is_none() {
-        lens::read_profile_from(src)
-    } else {
-        None
-    };
+    let profile = lens::read_profile_from(src);
     if lens_correction.enabled && let Some(profile) = &profile {
         let area = area
             .filter(|a| a.developed == (image.width as usize, image.height as usize))
             .map(|a| a.area);
         lens::apply(&mut image, profile, area);
     }
-    let lens = profile.map(|p| p.source);
-    let (libraw, orientation) = match libraw_info {
-        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
-        Some((version, Some(orientation))) => (Some(version), orientation),
-        #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
-        Some((version, None)) => (Some(version), raw_exif_orientation(src, &decode_params)),
-        None => (None, raw_exif_orientation(src, &decode_params)),
-        #[cfg(not(all(feature = "libraw", not(target_arch = "wasm32"))))]
-        Some(_) => unreachable!(),
-    };
+    let orientation = raw_exif_orientation(src, &decode_params);
     if orient {
         image = image.oriented(orientation);
     }
-    Ok(RawlerImage {
-        image,
-        as_shot_white_balance,
-        lens,
-        libraw,
-        orientation,
-    })
+    Ok(RawlerImage { image, orientation })
 }
 
 /// The active area (where DNG lens opcodes are defined) relative to the image
@@ -681,40 +621,6 @@ fn without_data(raw: &mut rawler::RawImage) -> rawler::RawImage {
     let meta = raw.clone();
     raw.data = data;
     meta
-}
-
-/// Where `profile` lies on another decoder's unoriented development of `path`
-/// (Apple's), `size` pixels: `Some(None)` about the image itself (vendor
-/// profiles), `Some(Some(area))` for a DNG frame. `None` when rawler would
-/// develop a different frame, so the profile cannot be placed with confidence.
-/// Reads metadata only.
-#[cfg(all(target_os = "macos", feature = "apple-raw"))]
-pub(crate) fn lens_placement(
-    path: &Path,
-    profile: &lens::Profile,
-    size: (usize, usize),
-) -> Option<Option<lens::Area>> {
-    let src = rawler::rawsource::RawSource::new(path).ok()?;
-    let params = rawler::decoders::RawDecodeParams::default();
-    // A dummy decode reads the geometry without the sensor data; rawler
-    // panics on some malformed files.
-    let raw = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rawler::get_decoder(&src)
-            .and_then(|d| d.raw_image(&src, &params, true))
-            .ok()
-    }))
-    .ok()
-    .flatten()?;
-    if profile.source == lens::Source::Dng {
-        let area = lens_area(&raw)?;
-        return (area.developed == size).then_some(Some(area.area));
-    }
-    let developed = raw
-        .crop_area
-        .or(raw.active_area)
-        .map(|r| r.d)
-        .unwrap_or_else(|| raw.dim());
-    ((developed.w, developed.h) == size).then_some(None)
 }
 
 /// Text of a caught panic payload (`panic!` with a literal or a format).

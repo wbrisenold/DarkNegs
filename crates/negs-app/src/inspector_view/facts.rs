@@ -258,6 +258,8 @@ pub struct Prefs<'a> {
     pub filter_shift_link: &'a str,
     /// The tone graph's channel.
     pub tone_graph_channel: &'a str,
+    /// Hue Shaper's picked family.
+    pub hue_family: &'a str,
 }
 
 impl Prefs<'_> {

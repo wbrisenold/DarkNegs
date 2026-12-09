@@ -15,6 +15,7 @@ use negs_app::inspector_view::{
     self, EditChoice, Effect, Expanded, InspectorUi, InspectorView, Kind, NegativeAction,
     RowAction, RowId, RowView, SliderValue, Track, When, schema,
 };
+use negs_app::masks::{MaskField, MaskSource};
 use negs_app::model::{Model, Pane, dirty};
 use negs_app::negative::Pick;
 use negs_app::session::SCOPE_HEIGHTS;
@@ -29,8 +30,8 @@ use crate::widgets::controls::{
     BORDER_COLOR_PRESETS, GUTTER, border_color_hsla, render_actions_row,
     render_balance_print_row, render_border_styles_row, render_choice_row, render_color_row,
     render_edit_dot, render_flat_field_row, render_group_header, render_longest_side_row,
-    render_more_row, render_note_row, render_photograph_row, render_section_header,
-    render_toggle_row, render_word_button,
+    render_more_row, render_note_row, render_outlined_button, render_photograph_row,
+    render_section_header, render_tick_box, render_toggle_row, render_word_button,
 };
 use crate::widgets::scopes::{
     ScopeHeightDrag, ScopesCache, render_scopes, scopes_total_height,
@@ -195,6 +196,11 @@ pub fn apply_model_effect(model: &mut Model, effect: Effect) -> Option<Effect> {
         Effect::SwitchColorFilter(on) => model.switch_color_filter(on),
         Effect::ChooseFilmFormat(format) => model.choose_film_format(format),
         Effect::ChoosePreviewSpace(space) => model.choose_preview_space(space),
+        Effect::ChooseHueFamily(family) => {
+            model.prefs.hue_family = family.into();
+            model.prefs.save();
+            model.dirty |= dirty::INSPECTOR;
+        }
         Effect::ChooseImageSize(mode) => model.choose_image_size(mode),
         Effect::SetFilterLink(link) => model.set_filter_link(link),
         Effect::BalancePrint => model.balance_print(),
@@ -301,6 +307,12 @@ pub fn dispatch_row(
     window: &mut Window,
     cx: &mut Context<NegsApp>,
 ) {
+    if mask_row(row_id) {
+        apply_mask_row(app, row_id, action);
+        app.after_model_update(cx);
+        cx.notify();
+        return;
+    }
     let effects = {
         let facts = app.model.inspector_facts();
         let ui = inspector_ui(&app.model);
@@ -615,6 +627,7 @@ fn render_row(
         Kind::Choice(..)
         | Kind::FilmFormat
         | Kind::PreviewSpace
+        | Kind::HueFamily
         | Kind::SizeMode
         | Kind::FilterLink(_)
         | Kind::DevTime(_) => {
@@ -1931,6 +1944,7 @@ pub fn render_inspector_column(
             );
         }
 
+        let mask_elements = (view.tab == Tab::Masks).then(|| render_masks_panel(app, &theme, window, cx));
         let scroll_area = div()
             .id("inspector-rows-scroll")
             .flex_1()
@@ -1941,10 +1955,10 @@ pub fn render_inspector_column(
             .pb(px(16.0))
             .flex()
             .flex_col()
-            .children(visible_elements);
+            .children(mask_elements.unwrap_or(visible_elements));
 
         let output_foot =
-            (view.tab == Tab::Output).then(|| render_output_foot(app, &view, &theme, cx));
+            (view.tab == Tab::Export).then(|| render_output_foot(app, &view, &theme, cx));
 
         div()
             .flex_1()
@@ -2028,6 +2042,479 @@ pub fn render_inspector_column(
             .when_some(color_popover, |el, pop| el.child(pop))
             .into_any_element(),
     )
+}
+
+// MARK: Masks
+
+/// Synthetic row ids for the Masks tab's sliders. They stay far from the
+/// schema's ids so `dispatch_row` can route them before it looks at a row.
+const MASK_FIELD_ROW: RowId = 20_000;
+const MASK_OPACITY_ROW: RowId = 20_100;
+const MASK_BRUSH_ROW: RowId = 20_101;
+
+fn mask_row(row_id: RowId) -> bool {
+    (MASK_FIELD_ROW..MASK_FIELD_ROW + MaskField::ALL.len()).contains(&row_id)
+        || row_id == MASK_OPACITY_ROW
+        || row_id == MASK_BRUSH_ROW
+}
+
+fn mask_field(row_id: RowId) -> Option<MaskField> {
+    row_id
+        .checked_sub(MASK_FIELD_ROW)
+        .and_then(|index| MaskField::ALL.get(index).copied())
+}
+
+fn mask_slider_value(
+    app: &NegsApp,
+    row_id: RowId,
+    selected: Option<&negs_app::masks::MaskLayer>,
+) -> Option<SliderValue> {
+    let (value, default, low, high, step) = if let Some(field) = mask_field(row_id) {
+        let layer = selected?;
+        let (low, high, step) = field.range();
+        (layer.field(field) as f64, 0.0, low, high, step)
+    } else if row_id == MASK_OPACITY_ROW {
+        (app.model.prefs.mask_opacity, 60.0, 0.0, 100.0, 1.0)
+    } else if row_id == MASK_BRUSH_ROW {
+        (app.model.prefs.mask_brush_radius, 80.0, 4.0, 800.0, 1.0)
+    } else {
+        return None;
+    };
+    Some(SliderValue {
+        value,
+        default,
+        low,
+        high,
+        step,
+        position: ((value - low) / step).round() as isize,
+        default_position: ((default - low) / step).round() as isize,
+    })
+}
+
+fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
+    let field = mask_field(row_id);
+    let selected = field.and_then(|_| app.model.selected_mask());
+    let Some(slider) = mask_slider_value(app, row_id, selected.as_ref()) else { return };
+    let value = match action {
+        RowAction::Set(value) => value.clamp(slider.low, slider.high),
+        RowAction::Track(position, _) => {
+            (slider.low + position as f64 * slider.step).clamp(slider.low, slider.high)
+        }
+        RowAction::Reset { .. } => slider.default,
+        _ => return,
+    };
+    if field.is_some()
+        && matches!(
+            action,
+            RowAction::Track(_, Track::Drag) | RowAction::Track(_, Track::Step)
+        )
+    {
+        app.model.begin_interaction();
+    }
+    if let Some(field) = field {
+        if let Some(layer) = &selected {
+            app.model.set_mask_field(&layer.id, field, value);
+        }
+    } else if row_id == MASK_OPACITY_ROW {
+        app.model.prefs.mask_opacity = value;
+        app.model.prefs.save();
+        app.model.dirty |= dirty::CANVAS;
+    } else if row_id == MASK_BRUSH_ROW {
+        app.model.prefs.mask_brush_radius = value;
+        app.model.prefs.save();
+    }
+    if field.is_some()
+        && matches!(
+            action,
+            RowAction::Track(_, Track::End) | RowAction::Track(_, Track::Step)
+        )
+    {
+        app.model.end_interaction("Adjust Mask");
+    }
+}
+
+fn mask_slider(
+    app: &NegsApp,
+    row_id: RowId,
+    label: &'static str,
+    selected: Option<&negs_app::masks::MaskLayer>,
+    theme: &GpuiTheme,
+    window: &Window,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let Some(slider) = mask_slider_value(app, row_id, selected) else {
+        return div().into_any_element();
+    };
+    let changed = (slider.value - slider.default).abs() > 1e-9;
+    let row = RowView {
+        id: row_id,
+        visible: true,
+        enabled: true,
+        changed,
+        title: label.into(),
+        value: negs_app::state::format_value(slider.value, slider.step),
+        slider: Some(slider),
+        help: Some(format!("Reset to {}", negs_app::state::format_value(slider.default, slider.step)).into()),
+        ..Default::default()
+    };
+    let dragging = app.inspector.active_slider_drag.as_ref().is_some_and(|d| d.row_id == row_id);
+    let hovered = app.inspector.hovered_slider == Some(row_id);
+    render_ink_slider(
+        &row,
+        slider,
+        dragging,
+        hovered,
+        None,
+        theme,
+        window,
+        cx,
+        SliderCallbacks {
+            on_bounds: Box::new(|this, id, bounds| this.inspector.set_track_bounds(id, bounds)),
+            on_track_down: Box::new(|this, id, sv, event, win, cx| handle_slider_track_down(this, id, sv, event, win, cx)),
+            on_action: Box::new(|this, id, action, win, cx| {
+                if mask_row(id) {
+                    apply_mask_row(this, id, action);
+                    this.after_model_update(cx);
+                    cx.notify();
+                } else {
+                    dispatch_row(this, id, action, win, cx);
+                }
+            }),
+            on_begin_edit: Box::new(|this, id, initial, win, cx| {
+                begin_slider_edit(this, id, initial, win, cx);
+            }),
+            on_edit_key: Box::new(|this, id, event, win, cx| {
+                handle_slider_edit_key(this, id, event, win, cx);
+            }),
+            on_edit_focus: Box::new(|this, win, _cx| {
+                if let Some((_, state)) = &this.inspector.editing_slider {
+                    win.focus(&state.focus_handle);
+                }
+            }),
+            on_hover: Box::new(|this, id, inside, cx| {
+                let next = inside.then_some(id);
+                if this.inspector.hovered_slider != next {
+                    this.inspector.hovered_slider = next;
+                    cx.notify();
+                }
+            }),
+        },
+    )
+    .into_any_element()
+}
+
+fn mask_heading(title: &'static str, first: bool, theme: &GpuiTheme, window: &Window) -> AnyElement {
+    let row = RowView { title: title.into(), ..Default::default() };
+    render_section_header(&row, first, theme, window)
+}
+
+fn render_masks_panel(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    window: &Window,
+    cx: &mut Context<NegsApp>,
+) -> Vec<AnyElement> {
+    let stack = app.model.mask_stack();
+    let selected = app.model.selected_mask();
+    let has_image = app.model.image.is_some();
+    let mut out = vec![];
+
+    out.push(mask_heading("Selection", true, theme, window));
+    let actions = div()
+        .w_full()
+        .px(px(GUTTER))
+        .pb(px(8.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(6.0));
+    let mut actions = actions;
+    actions = actions.children([
+        ("New brush", has_image, MaskSource::Brush),
+        ("Subject", has_image, MaskSource::Subject),
+        ("Background", has_image, MaskSource::Background),
+        ("Depth near", has_image, MaskSource::DepthNear),
+        ("Depth mid", has_image, MaskSource::DepthMiddle),
+        ("Depth far", has_image, MaskSource::DepthFar),
+    ]
+    .into_iter()
+    .map(|(label, enabled, source)| {
+        render_outlined_button(
+            format!("mask-{}", source.key()),
+            label,
+            enabled,
+            None,
+            theme,
+            cx,
+            move |this, _window, cx| match source {
+                MaskSource::Brush => {
+                    let (w, h) = if this.model.source_size.0 > 0 {
+                        this.model.source_size
+                    } else {
+                        (negs_app::masks::DEFAULT_MASK_SIDE, negs_app::masks::DEFAULT_MASK_SIDE)
+                    };
+                    let image = negs_app::masks::blank_for(w, h);
+                    let _ = this.model.add_mask(MaskSource::Brush, &image);
+                    this.canvas.cancel_mask_stroke();
+                    this.after_model_update(cx);
+                    cx.notify();
+                }
+                source => crate::masks_ai::begin(this, source, cx),
+            },
+        )
+    }));
+    out.push(actions.into_any_element());
+
+    if let Some(layer) = &selected {
+        out.push(
+            div()
+                .w_full()
+                .px(px(GUTTER))
+                .pb(px(5.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(render_edit_dot(theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .font(theme.ui_font(FontWeight::NORMAL))
+                        .text_size(px(12.0))
+                        .text_color(theme.paper)
+                        .child(format!(
+                            "{} · {}",
+                            layer.name(),
+                            if layer.has_image() { "mask" } else { "empty" }
+                        )),
+                )
+                .child(
+                    render_word_button(
+                        "mask-invert",
+                        "Invert",
+                        12.5,
+                        layer.has_image(),
+                        None,
+                        theme,
+                        cx,
+                        |this, _window, cx| {
+                            if let Some(layer) = this.model.selected_mask() {
+                                this.model.invert_mask(&layer.id);
+                                this.canvas.cancel_mask_stroke();
+                                this.after_model_update(cx);
+                                cx.notify();
+                            }
+                        },
+                    ),
+                )
+                .child(
+                    render_word_button(
+                        "mask-remove",
+                        "Remove",
+                        12.5,
+                        true,
+                        None,
+                        theme,
+                        cx,
+                        |this, _window, cx| {
+                            if let Some(layer) = this.model.selected_mask() {
+                                this.model.remove_mask(&layer.id);
+                                this.canvas.cancel_mask_stroke();
+                                this.after_model_update(cx);
+                                cx.notify();
+                            }
+                        },
+                    ),
+                )
+                .into_any_element(),
+        );
+    }
+
+    if !stack.layers.is_empty() {
+        let list = div().w_full().px(px(GUTTER)).pb(px(8.0)).flex().flex_col();
+        out.push(
+            list.children(stack.layers.iter().map(|layer| {
+                let id = layer.id.clone();
+                let current = selected.as_ref().is_some_and(|s| s.id == layer.id);
+                div()
+                    .id(SharedString::from(format!("mask-layer-{}", layer.id)))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .cursor_pointer()
+                    .when(current, |el| el.text_color(theme.paper))
+                    .when(!current, |el| el.text_color(theme.dim))
+                    .hover(|s| s.text_color(theme.paper))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.model.choose_mask(&id);
+                        this.canvas.cancel_mask_stroke();
+                        cx.notify();
+                    }))
+                    .child(if current { "●" } else { "○" })
+                    .child(
+                        div()
+                            .flex_1()
+                            .font(theme.ui_font(FontWeight::NORMAL))
+                            .text_size(px(12.0))
+                            .child(if layer.has_patch() { format!("{} (repaired)", layer.name()) } else { layer.name() }),
+                    )
+                    .when(layer.corrections() > 0, |el| el.child(format!("{} edits", layer.corrections())))
+                    .into_any_element()
+            }))
+            .into_any_element(),
+        );
+    }
+
+    out.push(mask_heading("Brush", false, theme, window));
+    let brush_row = div()
+        .w_full()
+        .px(px(GUTTER))
+        .pb(px(6.0))
+        .flex()
+        .gap(px(6.0))
+        .child(render_outlined_button(
+            "mask-add",
+            "Add",
+            selected.as_ref().is_some_and(|l| l.has_image()),
+            None,
+            theme,
+            cx,
+            |this, _window, cx| {
+                this.model.prefs.mask_brush_erase = false;
+                this.model.prefs.save();
+                cx.notify();
+            },
+        ))
+        .child(render_outlined_button(
+            "mask-erase",
+            "Erase",
+            selected.as_ref().is_some_and(|l| l.has_image()),
+            None,
+            theme,
+            cx,
+            |this, _window, cx| {
+                this.model.prefs.mask_brush_erase = true;
+                this.model.prefs.save();
+                cx.notify();
+            },
+        ))
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(11.0))
+                .text_color(theme.dim)
+                .child(if app.model.prefs.mask_brush_erase { "Erase" } else { "Add" }),
+        )
+        .into_any_element();
+    out.push(brush_row);
+    out.push(mask_slider(app, MASK_BRUSH_ROW, "Brush size", selected.as_ref(), theme, window, cx));
+
+    out.push(mask_heading("Overlay", false, theme, window));
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(render_tick_box(
+                "mask-overlay".into(),
+                app.model.prefs.mask_overlay,
+                true,
+                theme,
+                cx,
+                |this, on, _window, cx| {
+                    this.model.prefs.mask_overlay = on;
+                    this.model.prefs.save();
+                    cx.notify();
+                },
+            ))
+            .child(
+                div()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(12.0))
+                    .text_color(theme.label)
+                    .child("Show mask"),
+            )
+            .into_any_element(),
+    );
+    out.push(mask_slider(app, MASK_OPACITY_ROW, "Opacity", selected.as_ref(), theme, window, cx));
+
+    out.push(mask_heading("Repair", false, theme, window));
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(8.0))
+            .flex()
+            .gap(px(6.0))
+            .child(render_outlined_button(
+                "mask-heal",
+                "Heal",
+                has_image && selected.as_ref().is_some_and(|l| l.has_image()),
+                Some("Finds a clean nearby source and blends its tone into the painted spot.".into()),
+                theme,
+                cx,
+                |this, _window, cx| heal_selected_mask(this, true, cx),
+            ))
+            .child(render_outlined_button(
+                "mask-clone",
+                "Clone",
+                has_image && selected.as_ref().is_some_and(|l| l.has_image()),
+                Some("Copies a clean nearby source exactly.".into()),
+                theme,
+                cx,
+                |this, _window, cx| heal_selected_mask(this, false, cx),
+            ))
+            .into_any_element(),
+    );
+
+    if selected.is_some() {
+        out.push(mask_heading("Adjustments", false, theme, window));
+        for (index, field) in MaskField::ALL.into_iter().enumerate() {
+            out.push(mask_slider(app, MASK_FIELD_ROW + index, field.title(), selected.as_ref(), theme, window, cx));
+        }
+    } else {
+        out.push(
+            div()
+                .px(px(GUTTER))
+                .pt(px(12.0))
+                .text_size(px(12.0))
+                .text_color(theme.dim)
+                .child("New brush starts a mask. Subject and Background need an ONNX model in the models folder.")
+                .into_any_element(),
+        );
+    }
+    out.push(
+        div()
+            .px(px(GUTTER))
+            .pt(px(10.0))
+            .text_size(px(11.0))
+            .text_color(theme.dim)
+            .child(crate::masks_ai::status_line(app))
+            .into_any_element(),
+    );
+    out
+}
+
+fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) {
+    let Some(layer) = app.model.selected_mask().filter(|layer| layer.has_image()) else { return };
+    let Some(picture) = app.model.image.clone() else { return };
+    let Some(rgba) = picture.with_pixels(|pixels| pixels.to_vec()) else {
+        let _ = app.ask(crate::alert::Alert::error("The preview pixels are not available."), cx);
+        return;
+    };
+    let mut rgb = image::RgbImage::new(picture.width, picture.height);
+    for (index, pixel) in rgba.chunks_exact(4).enumerate() {
+        let x = index as u32 % picture.width;
+        let y = index as u32 / picture.width;
+        rgb.put_pixel(x, y, image::Rgb([pixel[0], pixel[1], pixel[2]]));
+    }
+    if !app.model.heal_mask(&layer.id, &rgb, heal) {
+        let _ = app.ask(crate::alert::Alert::error("Could not find a matching source area for this spot."), cx);
+    }
+    app.after_model_update(cx);
+    cx.notify();
 }
 
 #[cfg(test)]
@@ -2229,6 +2716,7 @@ mod tests {
             Kind::FilmFormat => "FilmFormat",
             Kind::More(_) => "More",
             Kind::PreviewSpace => "PreviewSpace",
+            Kind::HueFamily => "HueFamily",
             Kind::SizeMode => "SizeMode",
             Kind::LongestSide => "LongestSide",
             Kind::Photograph => "Photograph",
@@ -2291,7 +2779,7 @@ mod tests {
             json!(negs_app::negative::ROUTE),
         );
         neg.negative.backlight_shown = false;
-        for tab in [Tab::Prep, Tab::Lab] {
+        for tab in [Tab::Light, Tab::Film] {
             let facts = neg.inspector_facts();
             let ui = InspectorUi {
                 tab,
@@ -2309,7 +2797,7 @@ mod tests {
         json::set(&mut scan.state.params, "io.scan_film", json!(true));
         let facts = scan.inspector_facts();
         let ui = InspectorUi {
-            tab: Tab::Lab,
+            tab: Tab::Film,
             expanded: Expanded::All,
             decimal: '.',
         };
@@ -2455,18 +2943,18 @@ mod tests {
         apply_model_effect(&mut m, Effect::Set("prep.warmth", json!(0.2)));
 
         let facts = m.inspector_facts();
-        let list = edits::edits(Tab::Prep, &facts, '.');
+        let list = edits::edits(Tab::Light, &facts, '.');
         assert_eq!(list.len(), 2);
 
         // Reset one edit
-        let eff_one = inspector_view::edit_list(Tab::Prep, &list, EditChoice::One(0)).unwrap();
+        let eff_one = inspector_view::edit_list(Tab::Light, &list, EditChoice::One(0)).unwrap();
         assert_eq!(apply_model_effect(&mut m, eff_one), None);
-        assert_eq!(edits::edits(Tab::Prep, &m.inspector_facts(), '.').len(), 1);
+        assert_eq!(edits::edits(Tab::Light, &m.inspector_facts(), '.').len(), 1);
 
         // Reset whole tab
-        let remaining = edits::edits(Tab::Prep, &m.inspector_facts(), '.');
-        let eff_all = inspector_view::edit_list(Tab::Prep, &remaining, EditChoice::All).unwrap();
+        let remaining = edits::edits(Tab::Light, &m.inspector_facts(), '.');
+        let eff_all = inspector_view::edit_list(Tab::Light, &remaining, EditChoice::All).unwrap();
         assert_eq!(apply_model_effect(&mut m, eff_all), None);
-        assert_eq!(edits::edits(Tab::Prep, &m.inspector_facts(), '.').len(), 0);
+        assert_eq!(edits::edits(Tab::Light, &m.inspector_facts(), '.').len(), 0);
     }
 }

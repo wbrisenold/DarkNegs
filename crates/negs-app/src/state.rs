@@ -947,8 +947,6 @@ pub const ASSUMED_SPACES: &[&str] = &["sRGB", "Display P3", "Adobe RGB (1998)", 
 /// Manual: the pipeline's own input colour space, as Negs 0.8 used it.
 pub const MANUAL_SPACES: &[&str] = &["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB", "ITU-R BT.2020", "ACES2065-1", "ACEScg"];
 pub const WHITE_BALANCE: &[&str] = &["as_shot", "daylight", "tungsten", "custom"];
-/// The RAW developer that reads the file (`io.raw_decoder`), as the Mac offers it.
-pub const RAW_DECODERS: &[&str] = &["auto", "apple", "flashraw", "rawler"];
 /// The transform applied after the film scan (`io.render_look`).
 pub const RENDER_LOOKS: &[&str] = &["off", "blender_agx_base", "referent_agx"];
 /// Blender's AgX contrast looks (`io.blender_agx_look`).
@@ -985,6 +983,121 @@ pub const PREP_COLOR: &[Adjustment] = &[
     slider("Saturation", "prep.saturation", -100.0, 100.0, 1.0),
 ];
 pub const PREP_DETAIL: &[Adjustment] = &[slider("Midtone Detail", "prep.midtone_detail", -100.0, 100.0, 1.0)];
+/// Mac's Skin Shaper, in the Colour tab.
+pub const SKIN_SHAPER: &[Adjustment] = &[
+    slider("Skin saturation", "post.skin_shaper.global_sat", -1.0, 1.0, 0.001),
+    slider("Skin density", "post.skin_shaper.global_dens", -1.0, 1.0, 0.001),
+    slider("Skin hue", "post.skin_shaper.hue_rotate", -60.0, 60.0, 0.1),
+    slider("Hue center", "post.skin_shaper.hue_center", -30.0, 30.0, 0.1),
+    slider("Hue range", "post.skin_shaper.hue_range", 15.0, 65.0, 0.1),
+    slider("Luma center", "post.skin_shaper.sigmoid_shift", 0.0, 1.0, 0.001),
+    slider("Luma range", "post.skin_shaper.bellcurve_width", 0.25, 1.75, 0.01),
+    toggle("Highlight selected hues", "post.skin_shaper.phighlighter"),
+];
+/// Mac's Elastic Colour: pulls nearby colours toward a target.
+pub const ELASTIC_COLOR: &[Adjustment] = &[
+    slider("Target Red", "post.elastic_color.target_r", 0.0, 1.0, 0.001),
+    slider("Target Green", "post.elastic_color.target_g", 0.0, 1.0, 0.001),
+    slider("Target Blue", "post.elastic_color.target_b", 0.0, 1.0, 0.001),
+    slider("Hue compress", "post.elastic_color.hue_compress", 0.0, 0.99, 0.01),
+    slider("Saturation compress", "post.elastic_color.sat_compress", 0.0, 0.99, 0.01),
+    slider("Lightness compress", "post.elastic_color.luma_compress", 0.0, 0.99, 0.01),
+    slider("Hue zone", "post.elastic_color.hue_range", 3.0, 120.0, 0.5),
+    slider("Saturation zone", "post.elastic_color.sat_range", 0.1, 3.0, 0.01),
+    slider("Lightness zone", "post.elastic_color.luma_range", 0.02, 1.0, 0.01),
+    slider("Mix", "post.elastic_color.mix", 0.0, 1.0, 0.01),
+];
+/// Mac's Hue Shaper families: the picker's keys and words.
+pub const HUE_FAMILIES: [(&str, &str); 6] = [("red", "Red"), ("yellow", "Yellow"), ("green", "Green"), ("cyan", "Cyan"), ("blue", "Blue"), ("magenta", "Magenta")];
+pub const HUE_SHAPER_RED: &[Adjustment] = &[
+    slider("Red shift", "post.hue_shaper.shift_red", -60.0, 60.0, 0.1),
+    slider("Red saturation", "post.hue_shaper.sat_red", -1.0, 1.0, 0.01),
+    slider("Red density", "post.hue_shaper.density_red", -1.0, 1.0, 0.01),
+    slider("Red range", "post.hue_shaper.range_red", 20.0, 100.0, 0.5),
+];
+pub const HUE_SHAPER_YELLOW: &[Adjustment] = &[
+    slider("Yellow shift", "post.hue_shaper.shift_yellow", -60.0, 60.0, 0.1),
+    slider("Yellow saturation", "post.hue_shaper.sat_yellow", -1.0, 1.0, 0.01),
+    slider("Yellow density", "post.hue_shaper.density_yellow", -1.0, 1.0, 0.01),
+    slider("Yellow range", "post.hue_shaper.range_yellow", 20.0, 100.0, 0.5),
+];
+pub const HUE_SHAPER_GREEN: &[Adjustment] = &[
+    slider("Green shift", "post.hue_shaper.shift_green", -60.0, 60.0, 0.1),
+    slider("Green saturation", "post.hue_shaper.sat_green", -1.0, 1.0, 0.01),
+    slider("Green density", "post.hue_shaper.density_green", -1.0, 1.0, 0.01),
+    slider("Green range", "post.hue_shaper.range_green", 20.0, 100.0, 0.5),
+];
+pub const HUE_SHAPER_CYAN: &[Adjustment] = &[
+    slider("Cyan shift", "post.hue_shaper.shift_cyan", -60.0, 60.0, 0.1),
+    slider("Cyan saturation", "post.hue_shaper.sat_cyan", -1.0, 1.0, 0.01),
+    slider("Cyan density", "post.hue_shaper.density_cyan", -1.0, 1.0, 0.01),
+    slider("Cyan range", "post.hue_shaper.range_cyan", 20.0, 100.0, 0.5),
+];
+pub const HUE_SHAPER_BLUE: &[Adjustment] = &[
+    slider("Blue shift", "post.hue_shaper.shift_blue", -60.0, 60.0, 0.1),
+    slider("Blue saturation", "post.hue_shaper.sat_blue", -1.0, 1.0, 0.01),
+    slider("Blue density", "post.hue_shaper.density_blue", -1.0, 1.0, 0.01),
+    slider("Blue range", "post.hue_shaper.range_blue", 20.0, 100.0, 0.5),
+];
+pub const HUE_SHAPER_MAGENTA: &[Adjustment] = &[
+    slider("Magenta shift", "post.hue_shaper.shift_magenta", -60.0, 60.0, 0.1),
+    slider("Magenta saturation", "post.hue_shaper.sat_magenta", -1.0, 1.0, 0.01),
+    slider("Magenta density", "post.hue_shaper.density_magenta", -1.0, 1.0, 0.01),
+    slider("Magenta range", "post.hue_shaper.range_magenta", 20.0, 100.0, 0.5),
+];
+/// The family the picker shows; unknown or empty reads as Red.
+pub fn hue_family_controls(family: &str) -> &'static [Adjustment] {
+    match family {
+        "yellow" => HUE_SHAPER_YELLOW,
+        "green" => HUE_SHAPER_GREEN,
+        "cyan" => HUE_SHAPER_CYAN,
+        "blue" => HUE_SHAPER_BLUE,
+        "magenta" => HUE_SHAPER_MAGENTA,
+        _ => HUE_SHAPER_RED,
+    }
+}
+/// Hue Shaper controls independent of the family.
+pub const HUE_SHAPER_GLOBAL: &[Adjustment] = &[
+    toggle("Channel hue model", "post.hue_shaper.channel_model"),
+    slider("Deep", "post.hue_shaper.deep", 0.0, 1.0, 0.01),
+    slider("Neutral protect", "post.hue_shaper.protect", 0.0, 0.2, 0.001),
+    toggle("Preserve lightness", "post.hue_shaper.preserve_luma"),
+    slider("Mix", "post.hue_shaper.mix", 0.0, 1.0, 0.01),
+];
+/// Mac's Split Tone: shadows, mids and highlights shaped per channel.
+pub const SPLIT_TONE: &[Adjustment] = &[
+    slider("Shadow Red", "post.split_tone.shadow_r", -1.0, 1.0, 0.01),
+    slider("Shadow Green", "post.split_tone.shadow_g", -1.0, 1.0, 0.01),
+    slider("Shadow Blue", "post.split_tone.shadow_b", -1.0, 1.0, 0.01),
+    slider("Shadow reach", "post.split_tone.shadow_reach", 0.0, 1.0, 0.01),
+    slider("Shadow knee", "post.split_tone.shadow_knee", -1.0, 1.0, 0.01),
+    slider("Midtone Red", "post.split_tone.mid_r", -1.0, 1.0, 0.01),
+    slider("Midtone Green", "post.split_tone.mid_g", -1.0, 1.0, 0.01),
+    slider("Midtone Blue", "post.split_tone.mid_b", -1.0, 1.0, 0.01),
+    slider("Highlight Red", "post.split_tone.highlight_r", -1.0, 1.0, 0.01),
+    slider("Highlight Green", "post.split_tone.highlight_g", -1.0, 1.0, 0.01),
+    slider("Highlight Blue", "post.split_tone.highlight_b", -1.0, 1.0, 0.01),
+    slider("Highlight reach", "post.split_tone.highlight_reach", 0.0, 1.0, 0.01),
+    slider("Highlight knee", "post.split_tone.highlight_knee", -1.0, 1.0, 0.01),
+    slider("Neutral pivot", "post.split_tone.pivot", 0.15, 0.85, 0.01),
+    toggle("Pivot lock", "post.split_tone.pivot_lock"),
+    slider("Black guard", "post.split_tone.black_guard", 0.0, 1.0, 0.01),
+    slider("Black pivot", "post.split_tone.black_pivot", 0.0, 0.35, 0.01),
+    slider("Specular guard", "post.split_tone.specular_guard", 0.0, 1.0, 0.01),
+    slider("Specular pivot", "post.split_tone.specular_pivot", 0.6, 1.0, 0.01),
+    slider("Chroma guard", "post.split_tone.chroma_guard", 0.0, 1.0, 0.01),
+    slider("Skin guard", "post.split_tone.skin_guard", 0.0, 1.0, 0.01),
+    slider("Skin hue", "post.split_tone.skin_hue", 20.0, 90.0, 0.1),
+    slider("Skin width", "post.split_tone.skin_width", 5.0, 60.0, 0.1),
+    slider("Density lock", "post.split_tone.density_lock", 0.0, 1.0, 0.01),
+    toggle("Perceptual luma driver", "post.split_tone.perceptual_luma"),
+    slider("Master", "post.split_tone.master", 0.0, 2.0, 0.01),
+    slider("Blend", "post.split_tone.blend", 0.0, 1.0, 0.01),
+];
+/// Mac's Expand: black and white points remapped after the film look.
+pub const EXPAND_BLACKS: Adjustment = slider("Black Point", "post.film_expand.blacks", -20.0, 30.0, 0.1);
+pub const EXPAND_WHITES: Adjustment = slider("White Point", "post.film_expand.whites", 30.0, 120.0, 0.1);
+pub const EXPAND_MODES: &[&str] = &["Luminance", "RGB"];
 /// The engine keeps Prep's exposure within ±6 EV; the slider moves in 0.05 EV.
 pub const PREP_EXPOSURE_RANGE: (f64, f64) = (-6.0, 6.0);
 pub const PREP_EXPOSURE_STEP: f64 = 0.05;

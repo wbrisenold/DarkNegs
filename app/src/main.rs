@@ -26,6 +26,7 @@ mod library_menu;
 mod library_shell;
 mod marks_gpui;
 mod marks_raster;
+mod masks_ai;
 mod motion;
 mod place;
 mod presets;
@@ -227,6 +228,7 @@ pub struct NegsApp {
     /// Last synced macOS `NSAppearance` dark flag so we only call AppKit on change.
     last_appearance_dark: Option<bool>,
     pub canvas: CanvasState,
+    pub masks_ai: masks_ai::AiState,
     pub inspector: InspectorState,
     pub presets: PresetsState,
     pub tray: TrayState,
@@ -445,6 +447,7 @@ impl NegsApp {
             inspector_resize: None,
             last_appearance_dark: Some(appearance_dark),
             canvas: CanvasState::with_display_profile(display_profile),
+            masks_ai: masks_ai::AiState::default(),
             inspector,
             presets,
             tray,

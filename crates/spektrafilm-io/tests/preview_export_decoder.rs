@@ -56,11 +56,10 @@ fn preview_and_export_use_the_same_decoder() {
     assert_eq!(preview.colour.source, export.colour.source);
 }
 
-/// Where Apple reads the file it can honour the requested scale, so the
-/// preview is a smaller copy rather than a full decode that is thrown away.
-#[cfg(all(target_os = "macos", feature = "apple-raw"))]
+/// FlashRaw develops the whole frame, and the loader turns that into a smaller
+/// copy: the preview is reduced, not the whole frame thrown away.
 #[test]
-fn apple_preview_is_actually_reduced() {
+fn preview_is_actually_reduced() {
     let path = sample("DSC_6426.dng");
     if !path.exists() {
         eprintln!("skipping: {} is missing", path.display());

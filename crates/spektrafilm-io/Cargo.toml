@@ -5,12 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["apple-raw", "libraw"]
-# Only compiled/linked on macOS. Disable for a portable rawler-only build.
-apple-raw = []
-# LibRaw (C++, vendor/libraw) for RAWs rawler can't decode. Never built for
-# the browser (wasm32): the dependency is native-only.
-libraw = ["dep:negs-libraw"]
+default = []
 precision-f64 = ["spektrafilm-math/precision-f64"]
 
 [dependencies]
@@ -31,7 +26,6 @@ flate2 = "1"
 # Tracks the upstream repository, not a frozen release: `cargo update -p flashraw`
 # moves the lockfile to the newest commit on `main`.
 flashraw = { git = "https://github.com/ybouane/flashraw", branch = "main" }
-negs-libraw = { workspace = true, optional = true }
 
 [build-dependencies]
 cc = "1"
@@ -41,7 +35,3 @@ ignored = ["cc"]
 
 [dev-dependencies]
 serde_json.workspace = true
-
-[[example]]
-name = "libraw_vs_rawler"
-required-features = ["libraw"]
