@@ -45,6 +45,7 @@ pub mod session;
 pub mod sheet_rules;
 pub mod state;
 pub mod theme;
+pub mod white_balance;
 pub mod thumb_compose;
 pub mod thumbnail;
 pub mod tone_graph;
