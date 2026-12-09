@@ -600,6 +600,12 @@ fn colour_filters_and_bw_films() {
 fn every_action_is_undone_by_its_reset() {
     for raw in [false, true] {
         for tab in Tab::ALL {
+            // Masks owns no schema rows: the app draws that tab itself
+            // (`render_masks_panel`, `app/src/inspector.rs`), so there is no
+            // row here whose reset this test could drive.
+            if tab == Tab::Masks {
+                continue;
+            }
             let mut f = full();
             f.is_raw = raw;
             f.lens_supported = true;

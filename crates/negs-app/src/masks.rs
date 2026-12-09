@@ -823,17 +823,39 @@ mod tests {
         assert_eq!(stack.layers[0].id, "legacy");
     }
 
+    /// A photo-sized frame with texture, one painted spot: the patch is
+    /// copied from clean pixels the same frame has room for.
     #[test]
     fn heal_patch_keeps_the_painted_area_and_finds_a_source() {
-        let mut source = RgbImage::new(32, 32);
-        for y in 0..32 {
-            for x in 0..32 {
-                source.put_pixel(x, y, image::Rgb([100, 100, 100]));
+        let mut source = RgbImage::new(256, 256);
+        for y in 0..256 {
+            for x in 0..256 {
+                let tone = ((x / 4 + y / 4) % 2 * 40 + 80) as u8;
+                source.put_pixel(x, y, image::Rgb([tone, 120, 90]));
             }
         }
-        let spot = mask(&[255; 16], 4, 4);
-        let (png, bounds, _) = heal_patch(&source, &spot, false, "sRGB").unwrap();
+        let mut spot = GrayImage::new(256, 256);
+        for y in 120..124 {
+            for x in 120..124 {
+                spot.put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        let (png, bounds, space) = heal_patch(&source, &spot, false, "sRGB").expect("source found");
         assert!(!png.is_empty());
+        assert_eq!(space, "sRGB");
         assert!(bounds[2] > 0.0 && bounds[3] > 0.0);
+        assert!(bounds[2] < 1.0 && bounds[3] < 1.0, "patch is the spot and its ring, not the frame");
+        let patch = image::load_from_memory_with_format(&base64_decode(&png).unwrap(), image::ImageFormat::Png).unwrap().to_rgb8();
+        assert!(patch.pixels().any(|p| p.0 != [0, 0, 0]), "patch carries frame pixels");
+    }
+
+    /// A painted area covering the frame leaves nowhere to copy from: no
+    /// patch, no panic. The caller reports it (`Model::heal_mask`).
+    #[test]
+    fn heal_patch_without_room_to_search_reports_none() {
+        let source = RgbImage::from_pixel(32, 32, image::Rgb([100, 100, 100]));
+        let spot = GrayImage::from_pixel(32, 32, image::Luma([255]));
+        assert!(heal_patch(&source, &spot, false, "sRGB").is_none());
+        assert!(heal_patch(&source, &spot, true, "sRGB").is_none(), "heal needs the same room");
     }
 }
