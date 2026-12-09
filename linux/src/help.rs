@@ -441,7 +441,7 @@ const GROUPS: &[(&str, &str)] = &[
         "A diffusion filter on the camera lens: highlights bloom into a soft halo.",
     ),
     (
-        "Color Filter",
+        "Colour Filter",
         "A coloured glass in front of the lens for black-and-white film. It changes which colours turn light or dark grey, from the film’s own spectral sensitivity, not as a tint.",
     ),
     (
@@ -478,11 +478,15 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     ("Glare", "Room light reflecting off the print’s surface."),
     (
-        "Scanner",
-        "Scans the finished print: sharpness, colour noise, and black and white points.",
+        "Sharpening",
+        "Sharpens the scanned print with adjustable edge size, strength and a noise threshold. Set amount to 0 to disable it.",
     ),
     (
-        "Color Management",
+        "Scanner",
+        "Controls scanner lens softness and the scan's black and white points.",
+    ),
+    (
+        "Colour Management",
         "How colours enter and leave the spectral simulation.",
     ),
     (
