@@ -9,11 +9,14 @@ branch as any `<crate>/**/*.rs` change.
 
 A Statistics row scopes the sheet through `Browse::apply_scope(Scope)`
 (`browse.rs`): one `Camera` (named, or `Unknown` for analyzed frames with no
-camera name), one lens, one histogram bar (`stats::StatFilter`) or one folder,
-within the page's capture days (`Days`, half-open). Applying a scope clears
-the rail's set, the cull chips, the search and the folder choice first, as the
-Mac's `applyStatsSelection` does. `clear_scope` drops it; `clear_filters`
-drops it with everything else. Chips show the scope and clear it one at a time.
+camera name), one lens, one histogram bar (`stats::StatFilter`), one folder, a
+KPI card's rail set (`Set`), one cull verdict (`cull::Filter`), or only frames
+with a capture day (`dated`), within the page's capture days (`Days`,
+half-open). A KPI card and a cull verdict use the rail's set and the cull
+chips, so the Library shows them like any other narrowing. Applying a scope
+clears every other narrowing first, as the Mac's `applyStatsSelection` does.
+`clear_scope` drops it; `clear_filters` drops it with everything else. Chips
+show the scope and clear it one at a time.
 
 The ladder rules and the civil-day maths are `stats.rs` (`Metric`,
 `focal_index`, `aperture_index`, `shutter_index`, `iso_index`, `parse_day`,

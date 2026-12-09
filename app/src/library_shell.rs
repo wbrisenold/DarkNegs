@@ -2420,8 +2420,7 @@ fn stats_photos(app: &NegsApp) -> Vec<library_stats::Photo<'_>> {
 
 /// The Statistics page (`LibraryStatsView`): totals, the shooting calendar,
 /// cameras, lenses, culling, the library's own facts, the four histograms and
-/// folders, in the Mac's order. Rows don't scope the sheet: the Linux Library
-/// has no camera, lens, date or histogram filter to hand them to.
+/// folders, in the Mac's order. A row opens the sheet on what it names.
 fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx: &mut Context<NegsApp>) -> AnyElement {
     let stats = {
         let photos = stats_photos(app);
@@ -2499,21 +2498,25 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                 .child(range_picker),
         );
 
-    let kpi = |title: &'static str, value: usize, detail: String, tint: Hsla| -> AnyElement {
+    let kpi = |title: &'static str, value: usize, detail: String, tint: Hsla, id: &'static str, scope: Scope| -> AnyElement {
         div()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(12.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(theme.line)
-            .bg(theme.panel)
-            .flex()
-            .flex_col()
-            .gap(px(5.0))
-            .child(div().font(head_font.clone()).text_size(px(8.0)).text_color(theme.dim).child(title))
-            .child(div().font(title_font.clone()).text_size(px(25.0)).text_color(tint).child(library_stats::count_text(value)))
-            .child(one_line(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(detail)))
+            .id(id)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+            .child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(theme.line)
+                    .bg(theme.panel)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(div().font(head_font.clone()).text_size(px(8.0)).text_color(theme.dim).child(title))
+                    .child(div().font(title_font.clone()).text_size(px(25.0)).text_color(tint).child(library_stats::count_text(value)))
+                    .child(one_line(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(detail))),
+            )
             .into_any_element()
     };
     let rejected_detail = if stats.total == 0 {
@@ -2524,15 +2527,38 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     let kpis = div()
         .flex()
         .gap(px(8.0))
-        .child(kpi("PHOTOGRAPHS", stats.total, format!("{} analyzed", library_stats::count_text(stats.analyzed)), theme.paper))
+        .child(kpi(
+            "PHOTOGRAPHS",
+            stats.total,
+            format!("{} analyzed", library_stats::count_text(stats.analyzed)),
+            theme.paper,
+            "stats-kpi-photographs",
+            Scope { set: Some(Set::All), days: days.clone(), ..Scope::default() },
+        ))
         .child(kpi(
             "PICKS",
             stats.picks,
             stats.keep_rate().map(|rate| format!("{} keep rate", library_stats::percent(rate))).unwrap_or_else(|| "No decisions".into()),
             theme.accent,
+            "stats-kpi-picks",
+            Scope { set: Some(Set::Picks), days: days.clone(), ..Scope::default() },
         ))
-        .child(kpi("REJECTED", stats.rejects, rejected_detail, theme.warn))
-        .child(kpi("UNRATED", stats.unrated, format!("{} at five stars", library_stats::count_text(stats.five_star)), theme.paper));
+        .child(kpi(
+            "REJECTED",
+            stats.rejects,
+            rejected_detail,
+            theme.warn,
+            "stats-kpi-rejected",
+            Scope { set: Some(Set::Rejected), days: days.clone(), ..Scope::default() },
+        ))
+        .child(kpi(
+            "UNRATED",
+            stats.unrated,
+            format!("{} at five stars", library_stats::count_text(stats.five_star)),
+            theme.paper,
+            "stats-kpi-unrated",
+            Scope { set: Some(Set::Unrated), days: days.clone(), ..Scope::default() },
+        ));
 
     // The calendar: latest 24 months until asked for all, as the Mac caps it.
     let months: Vec<&library_stats::Month> = if app.library.stats_all_months || stats.calendar_months.len() <= 24 {
@@ -2567,10 +2593,20 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             let square = match cell {
                 Some(day) if day.count > 0 => {
                     let ratio = ((1.0 + day.count as f64).ln() / (1.0 + stats.calendar_max.max(1) as f64).ln()) as f32;
-                    div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.accent.opacity(0.25 + 0.75 * ratio))
+                    let scope = Scope {
+                        dated: true,
+                        days: Some(Days { start: day.date, end: day.date + 1, title: library_stats::day_text(day.date) }),
+                        ..Scope::default()
+                    };
+                    div()
+                        .id(SharedString::from(format!("stats-day-{}", day.date)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                        .child(div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.accent.opacity(0.25 + 0.75 * ratio)))
+                        .into_any_element()
                 }
-                Some(_) => div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.track.opacity(0.25)),
-                None => div().w(px(9.0)).h(px(9.0)),
+                Some(_) => div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.track.opacity(0.25)).into_any_element(),
+                None => div().w(px(9.0)).h(px(9.0)).into_any_element(),
             };
             row = row.child(square);
         }
@@ -2591,7 +2627,14 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(div().font(title_font.clone()).text_size(px(22.0)).text_color(theme.paper).child(library_stats::count_text(stats.calendar_frames)))
+                .child({
+                    let scope = Scope { dated: true, days: days.clone(), ..Scope::default() };
+                    div()
+                        .id("stats-calendar-total")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                        .child(div().font(title_font.clone()).text_size(px(22.0)).text_color(theme.paper).child(library_stats::count_text(stats.calendar_frames)))
+                })
                 .child(
                     div()
                         .font(note_font.clone())
@@ -2729,8 +2772,8 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             )
             .child(stats_bar(theme, stats.analyzed as f64, stats.total.max(1) as f64, theme.accent.opacity(0.55))),
     );
-    let metric = |title: &'static str, value: usize, warn: bool| -> AnyElement {
-        div()
+    let metric = |title: &'static str, value: usize, warn: bool, scope: Option<Scope>| -> AnyElement {
+        let card = div()
             .flex()
             .items_center()
             .gap(px(5.0))
@@ -2743,21 +2786,34 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                     .text_size(px(9.0))
                     .text_color(if warn && value > 0 { theme.warn } else { theme.label })
                     .child(value.to_string()),
-            )
-            .into_any_element()
+            );
+        // An empty metric has nothing to open, as the Mac's rows have it.
+        match scope.filter(|_| value > 0) {
+            Some(scope) => div()
+                .id(SharedString::from(format!("stats-cull-{title}")))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                .child(card)
+                .into_any_element(),
+            None => card.into_any_element(),
+        }
     };
     let metrics = [
-        ("Blurry", stats.blurry, true),
-        ("Exposure", stats.exposure_issues, true),
-        ("Back focus", stats.back_focus, true),
-        ("Closed eyes", stats.closed_eyes, true),
-        ("In duplicate groups", stats.duplicates, false),
-        ("Five stars", stats.five_star, false),
+        ("Blurry", stats.blurry, true, Some(CullFilter::Blurry)),
+        ("Exposure", stats.exposure_issues, true, Some(CullFilter::Exposure)),
+        ("Back focus", stats.back_focus, true, Some(CullFilter::BackFocus)),
+        ("Closed eyes", stats.closed_eyes, true, Some(CullFilter::ClosedEyes)),
+        ("In duplicate groups", stats.duplicates, false, Some(CullFilter::Duplicates)),
+        ("Five stars", stats.five_star, false, None),
     ];
     for pair in metrics.chunks(2) {
         let mut row = div().flex().gap(px(7.0));
-        for (title, value, warn) in pair {
-            row = row.child(div().flex_1().min_w(px(0.0)).child(metric(*title, *value, *warn)));
+        for (title, value, warn, cull) in pair {
+            let scope = match cull {
+                Some(filter) => Some(Scope { cull: Some(*filter), days: days.clone(), ..Scope::default() }),
+                None => Some(Scope { set: Some(Set::FiveStars), days: days.clone(), ..Scope::default() }),
+            };
+            row = row.child(div().flex_1().min_w(px(0.0)).child(metric(*title, *value, *warn, scope)));
         }
         culling_body = culling_body.child(row);
     }

@@ -274,9 +274,9 @@ impl Days {
 }
 
 /// A Statistics row's scope of the sheet (`LibraryStatsSelection`): the one
-/// camera, lens, histogram bar or folder it names, within the page's days.
-/// Applying one clears every other narrowing, as the Mac's
-/// `applyStatsSelection` does.
+/// camera, lens, histogram bar, folder, rail set, cull verdict or capture day
+/// it names, within the page's days. Applying one clears every other
+/// narrowing, as the Mac's `applyStatsSelection` does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     pub camera: Option<Camera>,
@@ -285,6 +285,12 @@ pub struct Scope {
     /// A folder's relative path; empty at the root.
     pub folder: Option<String>,
     pub days: Option<Days>,
+    /// A KPI card's rail set: Picks, Rejected or Unrated.
+    pub set: Option<Set>,
+    /// One cull verdict's frames: a CULLING metric row.
+    pub cull: Option<CullFilter>,
+    /// Only frames with a capture day: the calendar's own rows.
+    pub dated: bool,
 }
 
 /// One active narrowing, as the chip row shows it.
@@ -296,6 +302,7 @@ pub enum Chip {
     Stat(String),
     Folder(String),
     Days(String),
+    Dated(String),
     Search,
 }
 
@@ -306,7 +313,7 @@ impl Chip {
             Chip::Camera(Camera::Named(name)) => name.clone(),
             Chip::Camera(Camera::Unknown) => "Unknown camera".into(),
             Chip::Lens(lens) => lens.clone(),
-            Chip::Stat(title) | Chip::Days(title) => title.clone(),
+            Chip::Stat(title) | Chip::Days(title) | Chip::Dated(title) => title.clone(),
             Chip::Folder(path) => {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 if name.is_empty() { "Library root".into() } else { name.to_string() }
@@ -369,6 +376,8 @@ pub struct Browse {
     lens: Option<String>,
     stat: Option<StatFilter>,
     days: Option<Days>,
+    /// Only frames with a capture day (`requiresCaptureDate`).
+    dated: bool,
     /// The thresholds the verdicts and counts read (`CullSettings`).
     settings: Settings,
     /// What `shown()` gave last, with its stamp, as indices into `photos`.
@@ -672,6 +681,9 @@ impl Browse {
                 {
                     return false;
                 }
+                if self.dated && day_of(analysis, self.photos[index].file.modified).is_none() {
+                    return false;
+                }
                 true
             })
             .collect();
@@ -743,6 +755,9 @@ impl Browse {
         if let Some(days) = &self.days {
             chips.push(Chip::Days(days.title.clone()));
         }
+        if self.dated && self.days.is_none() {
+            chips.push(Chip::Dated("Dated photographs".into()));
+        }
         if !self.search.trim().is_empty() {
             chips.push(Chip::Search);
         }
@@ -776,6 +791,11 @@ impl Browse {
                 self.touch();
                 self.prune_selection();
             }
+            Chip::Dated(_) => {
+                self.dated = false;
+                self.touch();
+                self.prune_selection();
+            }
             Chip::Search => self.set_search(""),
         }
     }
@@ -789,6 +809,7 @@ impl Browse {
         self.lens = None;
         self.stat = None;
         self.days = None;
+        self.dated = false;
         self.folder = None;
         self.search.clear();
         self.touch();
@@ -815,7 +836,7 @@ impl Browse {
 
     /// Whether a Statistics row narrows the sheet.
     pub fn has_scope(&self) -> bool {
-        self.camera.is_some() || self.lens.is_some() || self.stat.is_some() || self.days.is_some()
+        self.camera.is_some() || self.lens.is_some() || self.stat.is_some() || self.days.is_some() || self.dated
     }
 
     /// Applies a Statistics row's scope: the sheet shows it, and the rail's
@@ -826,8 +847,9 @@ impl Browse {
         self.stat = scope.stat;
         self.days = scope.days;
         self.folder = scope.folder;
-        self.set = Set::All;
-        self.review.clear();
+        self.set = scope.set.unwrap_or(Set::All);
+        self.review = scope.cull.into_iter().collect();
+        self.dated = scope.dated;
         self.search.clear();
         self.touch();
         self.prune_selection();
@@ -841,6 +863,7 @@ impl Browse {
             self.lens = None;
             self.stat = None;
             self.days = None;
+            self.dated = false;
             self.touch();
             self.prune_selection();
         }
@@ -1452,6 +1475,51 @@ mod tests {
         browse.clear_filters();
         assert_eq!(browse.shown().len(), 4);
         assert!(!browse.has_scope());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn kpi_cull_and_calendar_scopes_narrow_the_sheet_too() {
+        let (mut browse, root) = browsed("row-scope");
+        let one = root.join("one.jpg");
+        let two = root.join("shoot-a/two.jpg");
+        let four = root.join("shoot-b/four.jpg");
+        browse.set_analysis(&one, Analysis { capture_day: Some("2026-03-01".into()), blur: Some(crate::cull::Blur { laplacian_variance: 20.0, mean_tile_variance: 20.0, ..Default::default() }), ..Default::default() });
+        browse.set_analysis(&two, Analysis { capture_day: Some("2026-03-02".into()), duplicate_group_id: Some("dup-1".into()), ..Default::default() });
+        browse.set_analysis(&four, Analysis { capture_day: Some("2026-03-03".into()), ..Default::default() });
+
+        let start = crate::stats::parse_day("2026-03-01").unwrap();
+        let page = Days { start, end: crate::stats::parse_day("2026-03-03").unwrap(), title: "Mar 2026".into() };
+
+        // A KPI card opens its rail set within the page's days.
+        browse.apply_scope(Scope { set: Some(Set::FiveStars), days: Some(page), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.shown()[0].name(), "two.jpg");
+        assert_eq!(browse.chips(), [Chip::Days("Mar 2026".into()), Chip::Set(Set::FiveStars)]);
+
+        // A CULLING row opens that verdict alone.
+        browse.apply_scope(Scope { cull: Some(CullFilter::Blurry), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.shown()[0].name(), "one.jpg");
+        assert!(browse.has_review_filters() && browse.set() == Set::All);
+
+        browse.apply_scope(Scope { cull: Some(CullFilter::Duplicates), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1, "a duplicate group opens on its first frame");
+
+        // A calendar square opens its one day, dated.
+        let day = Days { start, end: start + 1, title: "1 Mar 2026".into() };
+        browse.apply_scope(Scope { dated: true, days: Some(day), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.shown()[0].name(), "one.jpg");
+        assert_eq!(browse.chips(), [Chip::Days("1 Mar 2026".into())]);
+
+        // The calendar's summary opens every dated frame in the page's range.
+        browse.apply_scope(Scope { dated: true, ..Scope::default() });
+        assert_eq!(browse.shown().len(), 4, "every browsed file has a day");
+        assert_eq!(browse.chips(), [Chip::Dated("Dated photographs".into())]);
+        browse.clear_chip(&Chip::Dated("Dated photographs".into()));
+        assert!(!browse.has_scope());
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 
