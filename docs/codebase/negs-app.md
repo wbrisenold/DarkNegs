@@ -63,7 +63,11 @@ unmounted or read-only external drive) is reported before the child runs,
 with a small write probe. The export card stays open while the export runs,
 including while it waits for a pending brightness match: the destination
 file, a moving bar, the elapsed seconds and Cancel; it closes when the export
-finishes, fails or is cancelled.
+finishes, fails or is cancelled. An output that cannot start says why in the
+error banner ("Wait for the current save or export to finish.", "Finish the
+crop first.", "The preview is still developing. Try again in a moment.",
+"Select photographs in the Library to export."), and the card checks again
+after the save dialog and before the engine starts.
 
 ## Scopes and overlays
 

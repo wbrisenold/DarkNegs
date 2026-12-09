@@ -202,6 +202,12 @@ impl Model {
 
     fn start_export_batch(&mut self, targets: &[negs_library::Item], folder: PathBuf, options: Options, named: Option<String>) -> bool {
         if !self.can_start_batch() || targets.is_empty() {
+            let reason = if targets.is_empty() {
+                "Select photographs in the Library to export."
+            } else {
+                self.batch_refusal().unwrap_or("The export cannot start now.")
+            };
+            self.refuse(reason);
             return false;
         }
         let mut items = self.batch_items(targets, &options);
@@ -219,6 +225,7 @@ impl Model {
 
     fn start_batch(&mut self, journal: Journal) -> bool {
         if !self.can_start_batch() {
+            self.refuse(self.batch_refusal().unwrap_or("The export cannot start now."));
             return false;
         }
         self.batch = Some(Run { journal, current: None, running: false, cancelled: false });

@@ -229,22 +229,27 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
     if app.export_card.is_some() {
         return;
     }
+    let refusal = if !export {
+        app.model.save_refusal()
+    } else if app.model.exports_single() {
+        app.model.export_refusal()
+    } else if app.model.export_targets().is_empty() {
+        Some("Select photographs in the Library to export.")
+    } else {
+        app.model.batch_refusal()
+    };
+    if let Some(reason) = refusal {
+        app.model.refuse(reason);
+        cx.notify();
+        return;
+    }
     let model = &app.model;
     let job = if !export {
-        if model.source.is_none() || model.cropping() || !model.can_save() {
-            return;
-        }
         Job::Preview
     } else if model.exports_single() {
-        if model.source.is_none() || model.cropping() || !model.can_export() {
-            return;
-        }
         Job::Export
     } else {
         let targets = model.export_targets();
-        if !model.can_start_batch() || targets.is_empty() {
-            return;
-        }
         let first = model.batch_items(&targets[..1], &batch::Options::default()).into_iter().next();
         let first = first.map(|i| (batch::batch_name(&i.photo, &i.title), i.state.film)).unwrap_or_default();
         Job::Batch { targets, first }
@@ -344,16 +349,25 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             choices.store(&mut app.model.prefs, &job, path.parent().map(Path::to_path_buf));
             app.model.prefs.save();
             if job == Job::Export {
-                // The card stays open until the export ends, so a slow
-                // export never looks like nothing happened.
-                if let Some(card) = app.export_card.as_mut() {
-                    card.phase = Phase::Running;
-                    card.destination = Some(path.clone());
+                // An export that cannot start says why; a started one keeps
+                // the card open until it ends.
+                if let Some(reason) = app.model.export_refusal() {
+                    app.export_card = None;
+                    app.model.refuse(reason);
+                } else {
+                    if let Some(card) = app.export_card.as_mut() {
+                        card.phase = Phase::Running;
+                        card.destination = Some(path.clone());
+                    }
+                    app.model.export(path, choices.engine, choices.size(), choices.settings());
                 }
-                app.model.export(path, choices.engine, choices.size(), choices.settings());
             } else {
                 app.export_card = None;
-                app.model.save_preview(path, choices.size(), choices.settings());
+                if let Some(reason) = app.model.save_refusal() {
+                    app.model.refuse(reason);
+                } else {
+                    app.model.save_preview(path, choices.size(), choices.settings());
+                }
             }
             app.after_model_update(cx);
             cx.notify();
@@ -371,7 +385,9 @@ pub fn lut_name(state: &negs_app::state::EditState) -> String {
 
 /// File › Export LUT…: a 33³ `.cube` of the film and paper as set.
 pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    if !app.model.can_export_lut() {
+    if let Some(reason) = app.model.lut_refusal() {
+        app.model.refuse(reason);
+        cx.notify();
         return;
     }
     let folder = app.model.prefs.save_folder().map(Path::to_path_buf).unwrap_or_else(negs_app::platform::pictures_dir);

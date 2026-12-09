@@ -1080,6 +1080,70 @@ impl Model {
     pub fn can_export(&self) -> bool {
         self.source.is_some() && self.ready && !self.exporting && !self.saving && !self.cropping()
     }
+
+    /// Why a Save Preview cannot start now, or None.
+    pub fn save_refusal(&self) -> Option<&'static str> {
+        if self.source.is_none() {
+            Some("Open a photograph first.")
+        } else if self.cropping() {
+            Some("Finish the crop first.")
+        } else if self.saving || self.exporting {
+            Some("Wait for the current save or export to finish.")
+        } else if self.image.is_none() {
+            Some("The photograph is still loading.")
+        } else if self.rendering || !self.preview_current {
+            Some("The preview is still developing. Try again in a moment.")
+        } else {
+            None
+        }
+    }
+
+    /// Why a single export cannot start now, or None.
+    pub fn export_refusal(&self) -> Option<&'static str> {
+        if self.source.is_none() {
+            Some("Open a photograph first.")
+        } else if self.cropping() {
+            Some("Finish the crop first.")
+        } else if self.saving || self.exporting {
+            Some("Wait for the current save or export to finish.")
+        } else if !self.ready {
+            Some("The photograph is still loading.")
+        } else {
+            None
+        }
+    }
+
+    /// Why a batch export cannot start now, or None.
+    pub fn batch_refusal(&self) -> Option<&'static str> {
+        if self.closing {
+            Some("Negs is closing.")
+        } else if self.batch_running() {
+            Some("Wait for the current batch export to finish.")
+        } else if self.exporting || self.saving {
+            Some("Wait for the current save or export to finish.")
+        } else if self.cropping() {
+            Some("Finish the crop first.")
+        } else if !self.ready {
+            Some("The photograph is still loading.")
+        } else if !self.has_catalog() || self.engine.is_none() {
+            Some("Open a photograph first.")
+        } else {
+            None
+        }
+    }
+
+    /// Why a LUT export cannot start now, or None.
+    pub fn lut_refusal(&self) -> Option<&'static str> {
+        if self.cropping() {
+            Some("Finish the crop first.")
+        } else if self.saving || self.exporting {
+            Some("Wait for the current save or export to finish.")
+        } else if !self.has_catalog() || self.engine.is_none() {
+            Some("Open a photograph first.")
+        } else {
+            None
+        }
+    }
     pub fn can_export_lut(&self) -> bool {
         self.has_catalog() && self.engine.is_some() && !self.saving && !self.exporting && !self.cropping()
     }
@@ -4516,7 +4580,11 @@ impl Model {
     }
 
     pub fn export_lut(&mut self, destination: PathBuf) {
-        if !self.can_export_lut() || !self.check_destination(&destination) {
+        if let Some(reason) = self.lut_refusal() {
+            self.refuse(reason);
+            return;
+        }
+        if !self.check_destination(&destination) {
             return;
         }
         let Some(engine) = self.engine.clone() else { return };
@@ -4550,7 +4618,11 @@ impl Model {
     }
 
     fn save_preview_now(&mut self, destination: PathBuf, size: ExportSize, save: SaveSettings) {
-        if !self.can_save() || !self.check_destination(&destination) {
+        if let Some(reason) = self.save_refusal() {
+            self.refuse(reason);
+            return;
+        }
+        if !self.check_destination(&destination) {
             return;
         }
         let Some(engine) = self.engine.clone() else { return };
@@ -4586,7 +4658,11 @@ impl Model {
     }
 
     fn export_now(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
-        if !self.check_destination(&destination) || self.exporting || self.saving {
+        if let Some(reason) = self.export_refusal() {
+            self.refuse(reason);
+            return;
+        }
+        if !self.check_destination(&destination) {
             return;
         }
         self.export_folder = destination.parent().map(Path::to_path_buf);
@@ -4748,6 +4824,13 @@ impl Model {
         self.mark(dirty::CANVAS | dirty::STATUS | dirty::CHROME);
         self.schedule_render();
         self.schedule_activity();
+    }
+
+    /// Says in the error banner why an output cannot start now.
+    pub fn refuse(&mut self, reason: &str) {
+        self.error = Some(reason.to_string());
+        self.status = "Could not complete the operation".into();
+        self.mark(dirty::ERROR | dirty::STATUS);
     }
 
     pub fn report(&mut self, error: &anyhow::Error) {
@@ -5725,6 +5808,19 @@ mod preset_tests {
     const DOUBLE_X: &str = r#"{"simulation": {"film_stock": "kodak_doublex", "print_paper": "kodak_2302"},
         "film_chemistry": {"development_time": 8.0}, "couplers": {"langmuir_donor_k_rgb": [Infinity, 1.0, 1.0]},
         "camera": {"exposure_compensation_ev": -0.5}, "load_raw": {"white_balance": "daylight"}}"#;
+
+    #[test]
+    fn a_refused_export_says_why() {
+        let mut model = Model::new(Preferences::default());
+        model.source = Some(PathBuf::from("/tmp/negs-refused.png"));
+        model.exporting = true;
+        model.error = None;
+        let size = ExportSize { edge: Edge::Full, pixels: 0 };
+        let save = SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: 90 };
+        model.export_now(PathBuf::from("/tmp/negs-refused-out.jpg"), ExportEngine::Reference, size, save);
+        assert_eq!(model.error.as_deref(), Some("Wait for the current save or export to finish."));
+        assert!(model.exporting, "the running export is untouched");
+    }
 
     #[test]
     fn applying_is_one_undo_step_and_keeps_the_photographs_settings() {
