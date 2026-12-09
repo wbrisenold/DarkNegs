@@ -3509,6 +3509,12 @@ mod tests {
         let retained = session.source_cache.output.as_ref().unwrap();
         assert_eq!(retained.id, 7);
         assert_eq!(retained.image.data, source.data);
+        eprintln!(
+            "original save state: encoding={:?} post_identity={} first={:?}",
+            retained.encoding,
+            retained.post.is_identity(),
+            &retained.image.data[..3]
+        );
         let saved = dir.join("saved.png");
         session
             .handle(
@@ -3517,7 +3523,11 @@ mod tests {
                     command: Command::Save {
                         render_id: 7,
                         output: saved.clone(),
-                        save_options: Default::default(),
+                        // The input is sRGB; a default save must keep it so.
+                        save_options: spektrafilm_io::save::SaveOptions {
+                            color_space: "sRGB".into(),
+                            ..Default::default()
+                        },
                         crop_after_post: false,
                         border: None,
                         border_options: BorderOptions::default(),
@@ -3631,6 +3641,12 @@ mod tests {
         assert_eq!(rendered.encoding, Encoding::new("Display P3", true));
         let mut clipped = rendered.image.clone();
         spektrafilm_core::pipeline::clip_to_display(&mut clipped, true);
+        eprintln!(
+            "wide save state: encoding={:?} post_identity={} first={:?}",
+            rendered.encoding,
+            rendered.post.is_identity(),
+            &clipped.data[..3]
+        );
 
         let save = |session: &mut Session, name: &str, space: &str| {
             let output = dir.join(name);
@@ -3663,14 +3679,24 @@ mod tests {
             image::open(&output).unwrap().to_rgb16().into_raw()
         };
         let p3 = save(&mut session, "p3.png", "Display P3");
-        for (saved, want) in p3.iter().zip(&clipped.data) {
-            assert!((f64::from(*saved) / 65535.0 - f64::from(*want)).abs() <= 0.5 / 65535.0 + 1e-6);
+        for (index, (saved, want)) in p3.iter().zip(&clipped.data).enumerate() {
+            let got = f64::from(*saved) / 65535.0;
+            let expected = f64::from(*want);
+            assert!(
+                (got - expected).abs() <= 0.5 / 65535.0 + 1e-6,
+                "P3 save component {index}: saved {saved}/65535 ({got:.8}), want {expected:.8}"
+            );
         }
         let srgb = save(&mut session, "srgb.png", "sRGB");
         let mut converted = clipped.clone();
         convert_output(&mut converted, "Display P3", "sRGB", true);
-        for (saved, want) in srgb.iter().zip(&converted.data) {
-            assert!((f64::from(*saved) / 65535.0 - f64::from(*want)).abs() <= 0.5 / 65535.0 + 1e-6);
+        for (index, (saved, want)) in srgb.iter().zip(&converted.data).enumerate() {
+            let got = f64::from(*saved) / 65535.0;
+            let expected = f64::from(*want);
+            assert!(
+                (got - expected).abs() <= 0.5 / 65535.0 + 1e-6,
+                "sRGB save component {index}: saved {saved}/65535 ({got:.8}), want {expected:.8}"
+            );
         }
         assert_ne!(p3, srgb);
 
