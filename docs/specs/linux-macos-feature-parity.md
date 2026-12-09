@@ -210,19 +210,21 @@ A good test here checks externally observable behaviour: what a command does to 
 
 | Area | macOS source of truth | Linux today | Slice |
 |---|---|---|---|
-| Library workspace, sidebar, facets, chips, search, mosaic/grid, inspector, selection bar, import, new folder, review page, statistics | `LibraryWorkspaceView`, `LibrarySidebarView`, `LibraryBrowser`, `LibraryGrid`, `LibraryFilterBar`, `LibraryToolbar`, `LibraryInspectorPanel`, `LibraryReviewPage`, `LibraryDetails`, `LibraryImporter`, `LibraryAddActions`, `LibraryStats*`, `MediaLibrary`, `PhotoBrowser` | Absent. No workspace concept in the GPUI app; the grid is a contact sheet of the open folder | 1, 2 |
-| Culling analysis, grouping, thresholds, chips, Pick Best, cache | `MediaCull`, `CullAnalyzer`, `CullTypes`, `CullSettingsSheet`; maths in `negs-cull` | Absent; crate and native bridge exist | 3 |
-| Masks: selection, paint/erase, refine, overlay, per-mask corrections | `BackgroundMask`, `MaskPainting`, inspector Masks tab; engine `post.background_masks`, `skin_subject_mask_png_base64` | Absent from UI and core model; engine ready | 5 |
-| Depth masks (near/middle/far, preview, range, download) | `DepthMask` | Absent | 6 |
-| Repair (LaMa inpainting) | `LaMaInpainting` | Absent | 6 |
-| Saved edit versions, wipe/three-up, export a version | `NegsApp`, `EditorModel`, preview selector; sidecar `variants` | Absent; sidecar field exists | 4 |
-| Crop composition guides, border-aware ratios | `Crop` | Basic crop only; no guides | 4 |
-| Global reset defaults | inspector Reset popover | Reset exists without group policy or baseline | 4 |
-| Auto straighten | `AutoStraighten` (Vision horizon + pure edge vote) | Absent. Edge vote is portable; horizon detection needs a Linux substitute or a documented deviation | 7 |
-| RAW white balance neutral picker, wheel, camera presets | inspector Color section; engine `estimate_neutral_white_balance`, `estimate_itcwb`, camera presets | Mode choice only | 7 |
-| Export preview pane | `ExportPreview` | Absent | 7 |
+| Library workspace, sidebar, facets, chips, search, mosaic/grid, inspector, selection bar, import, new folder, review page, statistics | `LibraryWorkspaceView`, `LibrarySidebarView`, `LibraryBrowser`, `LibraryGrid`, `LibraryFilterBar`, `LibraryToolbar`, `LibraryInspectorPanel`, `LibraryReviewPage`, `LibraryDetails`, `LibraryImporter`, `LibraryAddActions`, `LibraryStats*`, `MediaLibrary`, `PhotoBrowser` | Partial. Workspace, tree, sets, search, chips, mosaic/grid, inspector, selection bar, import, new folder, Review and Statistics are present; the camera, lens and date facets are Statistics scopes, not sidebar facet rows | 1, 2 |
+| Culling analysis, grouping, thresholds, chips, Pick Best, cache | `MediaCull`, `CullAnalyzer`, `CullTypes`, `CullSettingsSheet`; maths in `negs-cull` | Present. In-place analysis, grouping, thresholds, verdict chips, Pick Best and the path+size+mtime cache | 3 |
+| Masks: selection, paint/erase, refine, overlay, per-mask corrections | `BackgroundMask`, `MaskPainting`, inspector Masks tab; engine `post.background_masks`, `skin_subject_mask_png_base64` | Partial. Brush, subject, background and depth selection, paint/erase, overlay, layers and per-mask corrections; no refine brush | 5 |
+| Depth masks (near/middle/far, preview, range, download) | `DepthMask` | Partial. Near/middle/far masks and the mask overlay; fixed bands, no range control or depth preview; models are installed by hand, so no download, progress or retry | 6 |
+| Repair (LaMa inpainting) | `LaMaInpainting` | Partial. Heal and Clone store a nearby-source patch; no LaMa inpainting | 6 |
+| Saved edit versions, wipe/three-up, export a version | `NegsApp`, `EditorModel`, preview selector; sidecar `variants` | Present. Two saved versions, wipe and three-up compare, resume editing, and the active edits render on export | 4 |
+| Crop composition guides, border-aware ratios | `Crop` | Partial. Aspect presets and thirds, golden, fifths, diagonal and centre guides, drawn on screen only; ratios are still set before the border | 4 |
+| Global reset defaults | inspector Reset popover | Present. Per-slider and per-tab reset, an 11-group keep policy and a saved baseline, kept in the app preferences | 4 |
+| Auto straighten | `AutoStraighten` (Vision horizon + pure edge vote) | Present. The portable edge vote proposes a level correction; macOS's Vision horizon step has no Linux equivalent, so the vote is the documented deviation | 7 |
+| RAW white balance neutral picker, wheel, camera presets | inspector Color section; engine `estimate_neutral_white_balance`, `estimate_itcwb`, camera presets | Partial. White-balance choice with custom temperature and tint; no image neutral picker, wheel or camera presets | 7 |
+| Export preview pane | `ExportPreview` | Absent. The export card saves the current preview; it does not show the finished frame | 7 |
 | Social planner window, slides, text layers, templates, Instagram feed/grid preview, render | `SocialPlan`, `SocialPlannerModel`, `SocialPlannerView`, `SocialPlannerWindow`, `SocialRenderer`, `InstagramPreview`, social presets in `ExportExperience` | Absent | 8 |
 | Editor, film/paper tray, presets, print on sheet, crop, compare, negative, batch, settings, menus, marks, scopes | already shared GPUI surfaces | Present | — |
+
+**Slice status:** 1–3 done on this branch; 4 implemented apart from border-aware ratios; 5–6 implemented with the gaps above (refine, range/download, LaMa); 7 partial (export preview); 8 absent. Statuses are source-derived on branch `library-workspace-shell`; no UI pass was run.
 
 ### Evidence limits
 

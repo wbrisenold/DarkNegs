@@ -97,3 +97,18 @@ failures in untouched files (help texts, inspector trackbars) that predate
 this slice. Clippy is not installed on the toolchain, so CI owns it. No
 window captured or driven: the owner verifies the UI.
 **PR:** none
+
+## 2026-12-09 — Queue drain: tiled glare, reset defaults, guides, audit
+
+**What it does:** Tiled export draws one glare field for every tile grid;
+global Reset can keep chosen groups and a saved baseline; the crop offers five
+composition guides; Auto Straighten finds a level line or declines; the core
+audit filed four findings (#105–#108).
+**How:** The print scan passes the tile to `scan_tiled`, and whole-frame glare
+uses the tiled PCG field. Reset stores only kept leaves and the saved baseline
+owns its groups. Auto straighten is the portable edge vote, capped at 12° so a
+30° tilt or texture is rejected. Guides are UI-only.
+**Why:** Queue entries #101, #103, #94 and #102, one subagent each.
+**Status:** Warm build passes. Tests, CI and UI unverified. #103 stays open for
+the social planner; #101 awaits the tiled tests on CI.
+**PR:** #104
