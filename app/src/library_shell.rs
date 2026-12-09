@@ -2823,24 +2823,35 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     let culling_card = stats_card(theme, "CULLING", Some(format!("{} of {} analyzed", stats.analyzed, stats.total)), culling_body.into_any_element());
 
     // The library's own facts.
-    let fact = |title: &'static str, value: String| -> AnyElement {
-        div()
+    let fact = |title: &'static str, value: String, scope: Option<Scope>| -> AnyElement {
+        let row = div()
             .flex()
             .items_start()
             .gap(px(8.0))
             .child(div().w(px(88.0)).font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(title))
-            .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(value)))
-            .into_any_element()
+            .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(value)));
+        // Culling has no action on Mac; every other fact opens sheet.
+        match scope {
+            Some(scope) => div()
+                .id(SharedString::from(format!("stats-fact-{title}")))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                .child(row)
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
     };
+    let every_frame = Scope { days: days.clone(), ..Scope::default() };
+    let missing = Scope { set: Some(Set::Missing), days: days.clone(), ..Scope::default() };
     let library_body = div()
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .child(fact("Photographs", library_stats::count_text(stats.total)))
-        .child(fact("On disk", byte_count(stats.total_bytes)))
-        .child(fact("Missing", stats.missing.to_string()))
-        .child(fact("Capture span", stats.span.clone()))
-        .child(fact("Culling", if stats.analyzed == 0 { "Not analyzed".into() } else { format!("{} analyzed", stats.analyzed) }))
+        .child(fact("Photographs", library_stats::count_text(stats.total), Some(every_frame.clone())))
+        .child(fact("On disk", byte_count(stats.total_bytes), Some(every_frame.clone())))
+        .child(fact("Missing", stats.missing.to_string(), Some(missing)))
+        .child(fact("Capture span", stats.span.clone(), Some(every_frame)))
+        .child(fact("Culling", if stats.analyzed == 0 { "Not analyzed".into() } else { format!("{} analyzed", stats.analyzed) }, None))
         .child(empty_note(theme, "Disk size is the files’ current size."));
     let library_card = stats_card(theme, "LIBRARY", Some(format!("{} folders", stats.folder_count)), library_body.into_any_element());
 
