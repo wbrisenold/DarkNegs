@@ -23,9 +23,9 @@ ab_glyph = "0.2.32"
 flate2 = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Tracks the upstream repository, not a frozen release: `cargo update -p flashraw`
-# moves the lockfile to the newest commit on `main`.
-flashraw = { git = "https://github.com/ybouane/flashraw", branch = "main" }
+# Pinned to the reviewed v0.7.0 release (b5894040), so a build repeats.
+# Moving it is a deliberate step: change the tag here and read the diff.
+flashraw = { git = "https://github.com/ybouane/flashraw", tag = "v0.7.0" }
 
 [build-dependencies]
 cc = "1"
