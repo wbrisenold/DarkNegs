@@ -937,7 +937,8 @@ fn centre(
             theme,
             window,
             cx,
-            |this, event, _window, cx| {
+            |this, event, window, cx| {
+                let was_album = this.library.new_album;
                 match this.library.new_folder.as_mut().map(|state| state.handle_key_event(event, cx)) {
                     Some(TextInputOutcome::Commit(text)) => {
                         let made = if this.library.new_album {
@@ -955,6 +956,10 @@ fn centre(
                             Err(reason) => this.library.report = Some(reason),
                         }
                         this.after_model_update(cx);
+                        // New album asks for photographs at once.
+                        if was_album && this.library.report.is_none() {
+                            this.import_into_library(window, cx);
+                        }
                     }
                     Some(TextInputOutcome::Cancel) => {
                         this.library.new_folder = None;
@@ -1107,7 +1112,7 @@ fn centre(
         empty_state(
             theme,
             "Make an album",
-            "Albums hold folders and folders hold photographs. Import photographs into a folder; the files stay where they are.",
+            "Albums hold folders and folders hold photographs. The files stay where they are.",
             "New Album…",
             cx,
             |this, _window, cx| {
@@ -1251,9 +1256,8 @@ fn open_menu(app: &mut NegsApp, window: &Window, entries: Vec<Entry>, cx: &mut C
 
 fn open_add_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     let has_album = app.model.browse.has_catalog();
-    let has_folder = app.model.browse.folder_filter().is_some_and(|scope| scope.contains('/'));
     let entries = vec![
-        menu_entry("Import Photos…", Command::LibraryImport, has_folder, false),
+        menu_entry("Import Photos…", Command::LibraryImport, has_album, false),
         menu_entry("New Folder…", Command::LibraryNewFolder, has_album, false),
         menu_entry("New Album…", Command::LibraryNewAlbum, true, false),
         menu_rule(),
@@ -3488,13 +3492,19 @@ fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: 
 // MARK: Actions
 
 impl NegsApp {
-    /// Lists photographs in the folder the rail shows. The files stay where
-    /// they are; the catalog only names them.
+    /// Lists photographs in the album or folder the rail shows. Files stay put;
+    /// catalog only names them.
     pub fn import_into_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.model.browse.folder_filter().is_some_and(|scope| scope.contains('/')) {
-            self.library.report = Some("Choose a folder to import into.".into());
+        if !self.model.browse.has_catalog() {
+            self.library.report = Some("Make an album to import into.".into());
             cx.notify();
             return;
+        }
+        if self.model.browse.folder_filter().is_none() {
+            let album = self.model.browse.catalog().albums.first().map(|album| album.name.clone());
+            if let Some(album) = album {
+                self.model.library_folder(Some(album));
+            }
         }
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,

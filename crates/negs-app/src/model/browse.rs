@@ -54,11 +54,12 @@ impl Model {
         self.prefs.save();
     }
 
-    /// Makes an album and reads the sheet again.
+    /// Makes an album, shows it and reads the sheet again.
     pub fn library_new_album(&mut self, name: &str) -> Result<String, String> {
         let album = self.browse.new_album(name)?;
         self.library_save_catalog();
         self.library_read()?;
+        self.library_folder(Some(album.clone()));
         Ok(album)
     }
 
@@ -276,14 +277,31 @@ impl Model {
 
     // MARK: Imports
 
-    /// Lists `sources` in the folder the rail shows; the photographs stay
-    /// where they are. None until a folder is chosen.
+    /// Lists `sources` in the folder the rail shows; an album gets a `Photos`
+    /// folder on first import. Photographs stay put. None until a scope is chosen.
     pub fn library_import(&mut self, sources: &[PathBuf]) -> Option<ImportReport> {
         let scope = self.browse.folder_filter()?.to_string();
+        let scope = if scope.contains('/') {
+            scope
+        } else {
+            let has_photos = self
+                .browse
+                .catalog()
+                .album(&scope)
+                .is_some_and(|album| album.folders.iter().any(|folder| folder.name == "Photos"));
+            if has_photos {
+                format!("{scope}/Photos")
+            } else {
+                let made = self.browse.new_folder(&scope, "Photos").ok()?;
+                self.library_save_catalog();
+                made
+            }
+        };
         let report = self.browse.import(&scope, sources);
         if report.imported > 0 {
             self.library_save_catalog();
             let _ = self.library_read();
+            self.library_folder(Some(scope));
         }
         Some(report)
     }

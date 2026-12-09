@@ -32,8 +32,9 @@ crate computes nothing about which frames a scope shows.
 `LibraryPreferences::catalog` and hands it to `Browse` at launch.
 `library_new_album` and `library_new_folder` make virtual albums and folders;
 `library_import` lists the chosen photographs in the folder the rail shows,
-where they stay on disk. A photograph opened before any album exists adopts
-its folder as an album called "Library". The known-marks table has one key,
+where they stay on disk. An album with no folder gets a `Photos` folder on
+first import, and a new album is selected at once. A photograph opened before
+any album exists adopts its folder as an album called "Library". The known-marks table has one key,
 `catalog`, because the library has no root.
 
 ## Export colour spaces
