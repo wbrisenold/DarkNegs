@@ -705,10 +705,10 @@ mod tests {
     fn crop_fits_the_print_place_and_the_dial_sits_under_it() {
         let canvas = Rect::new(0.0, 38.0, 1000.0, 700.0);
         let (frame, scale) = crop_place(canvas, Size::new(6000.0, 4000.0));
-        // 904 × 578 of room: the height binds.
-        assert!((scale - 578.0 / 4000.0).abs() < 1e-9);
-        assert!((frame.height - 578.0).abs() < 1e-9);
-        assert_eq!(frame.y, 38.0 + 54.0);
+        // 904 × 550 of room (82 pt caption band, 68 pt dial band): the height binds.
+        assert!((scale - 550.0 / 4000.0).abs() < 1e-9);
+        assert!((frame.height - 550.0).abs() < 1e-9);
+        assert_eq!(frame.y, 38.0 + 82.0);
         assert!((frame.mid_x() - 500.0).abs() < 1.0);
         let dial = dial_rect(frame);
         assert_eq!(dial.width, DIAL_WIDTH);
@@ -721,11 +721,12 @@ mod tests {
     fn the_band_and_fit_leave_room_for_caption_and_label() {
         let canvas = Rect::new(10.0, 38.0, 800.0, 600.0);
         let b = band(canvas);
-        assert_eq!((b.y, b.height), (38.0 + 54.0, 600.0 - 54.0 - 68.0));
-        assert_eq!(fit_room(canvas), (800.0 - 96.0, 478.0));
+        // The label lives in the rail, so the print keeps only the caption band.
+        assert_eq!((b.y, b.height), (38.0 + 82.0, 600.0 - 82.0));
+        assert_eq!(fit_room(canvas), (800.0 - 96.0, 518.0));
         let r = fit_rect(canvas, Some(1.5)).unwrap();
         assert!((r.width / r.height - 1.5).abs() < 1e-9);
-        assert!(r.width <= 704.0 + 1e-9 && r.height <= 478.0 + 1e-9);
+        assert!(r.width <= 704.0 + 1e-9 && r.height <= 518.0 + 1e-9);
         assert!((r.mid_x() - b.mid_x()).abs() < 1e-9 && (r.mid_y() - b.mid_y()).abs() < 1e-9);
     }
 

@@ -2033,9 +2033,9 @@ mod tests {
         let canvas = Rect::new(0.0, 0.0, 1000.0, 722.0);
         // A small photograph stays 1:1.
         assert_eq!(fit_zoom(canvas, 2.0, 300.0, 200.0), 1.0);
-        // A large one fits 904 × 600 DIPs at 2×.
+        // A large one fits 904 × 640 DIPs at 2×: the width binds.
         let z = fit_zoom(canvas, 2.0, 6000.0, 4000.0);
-        assert!((z - (600.0 * 2.0 / 4000.0)).abs() < 1e-9, "{z}");
+        assert!((z - (904.0 * 2.0 / 6000.0)).abs() < 1e-9, "{z}");
         assert!(!is_zoomed(true, 5.0, z));
         assert!(!is_zoomed(false, z * 1.004, z));
         assert!(is_zoomed(false, z * 1.25, z));
