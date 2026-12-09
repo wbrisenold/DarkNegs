@@ -581,6 +581,20 @@ pub fn staging_path(destination: &Path) -> PathBuf {
 
 /// Runs the exporter to completion on the calling (worker) thread.
 pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<ExportOutcome> {
+    // Destination checks run here, off the window's thread: spun-down
+    // external drive must not freeze the window.
+    if let Some(folder) = request.destination.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if !folder.is_dir() {
+            bail!("The folder {} is not available. Choose another folder.", folder.display());
+        }
+        let probe = staging_path(&request.destination);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&probe);
+            }
+            Err(error) => bail!("Cannot write to {}: {error}", folder.display()),
+        }
+    }
     let work = request.scratch.join(format!("export-{}", unique_id()));
     std::fs::create_dir_all(&work)?;
     let staging = staging_path(&request.destination);

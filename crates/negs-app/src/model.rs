@@ -3987,22 +3987,6 @@ impl Model {
             self.mark(dirty::ERROR);
             return false;
         }
-        // An external drive can unmount or turn read-only after the save
-        // dialog closes; say so before a long render starts.
-        if let Some(folder) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
-            if !folder.is_dir() {
-                self.error = Some(format!("The folder {} is not available. Choose another folder.", folder.display()));
-                self.mark(dirty::ERROR);
-                return false;
-            }
-            let probe = folder.join(format!(".negs-write-{}", std::process::id()));
-            if let Err(error) = std::fs::write(&probe, b"") {
-                self.error = Some(format!("Cannot write to {}: {error}", folder.display()));
-                self.mark(dirty::ERROR);
-                return false;
-            }
-            let _ = std::fs::remove_file(&probe);
-        }
         true
     }
 

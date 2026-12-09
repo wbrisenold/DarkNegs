@@ -85,7 +85,8 @@ pub(crate) fn vulkan_limits(adapter: &wgpu::Adapter) -> CapacityLimits {
                 })
             }
         }
-        wgpu::DeviceType::IntegratedGpu => Some(1024 * MIB),
+        // A virtual GPU can share host memory too.
+        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::VirtualGpu => Some(1024 * MIB),
         _ => None,
     };
     // A diagnostic can only LOWER the normal admission budget, never bypass
