@@ -77,6 +77,12 @@
 - Do not run `cargo build`, `scripts/package_macos_app.sh`, or the old debug builder. `swift build` is a compile check only; do not package or launch a local build. Do not keep local build trees warm.
 - `.githooks/pre-push` is a no-op locally: CI is the gate. If CI fails, fix on `main` and push again; never reproduce the build locally.
 
+## Local warm build gate
+
+- Linux checkouts that run the GPUI app build through `scripts/warm_app_build.sh` only: release app binary plus `spektrafilm-native`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
+- `scripts/warm_build_gate.py` is a PreToolUse hook that blocks every other `cargo build`, `check`, `clippy`, `test`, `run`, `bench`, `fix`, `doc`, `install` and `package`, and passes all other commands. Registered as a standing tool rule, so it holds in every session.
+- Never widen the warm build: no `--all-targets`, no examples, benchmarks, debug profile or extra packages. CI covers those. macOS packaging stays CI-only.
+
 ## Checks before a push
 
 - Push `main` to `origin`; CI runs the README screenshot check, Python lint and format, Rust clippy, regression tests and the Intel package gate.

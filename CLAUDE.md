@@ -17,6 +17,7 @@ every session; nothing here overrides it. This file only says what lives where.
 - No release publishing without a human present.
 - No driving or screenshotting the macOS app; the human verifies visuals.
 - One build at a time; keep `target/macos-app` warm.
+- The only local Cargo command is `scripts/warm_app_build.sh`; `scripts/warm_build_gate.py` blocks the rest. Details in `AGENTS.md`.
 - No user photos, licensed LUTs, or `web/sample` assets in commits.
 
 ## Agent skills

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Only local build allowed: the smallest tree that runs the app on this host.
+# Builds release app binary and engine helper, nothing else; skips either when
+# fresh, so a warm tree costs one mtime check. Everything else waits for CI.
+# See AGENTS.md "Local warm build gate".
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+app_bin="app/target/release/Negs"
+helper_bin="target/release/spektrafilm-native"
+
+usage() {
+    cat >&2 <<'USAGE'
+Usage: scripts/warm_app_build.sh [--check]
+
+  (no args)  build whichever of the app binary and the helper is stale
+  --check    report staleness only, build nothing
+
+Exit: 0 warm or built, 3 stale (--check), 2 usage error.
+No other arguments: no --all-targets, no examples, no benchmarks, no debug
+profile. Those are CI's.
+USAGE
+    exit 2
+}
+
+check_only=0
+case "${1:-}" in
+    "") ;;
+    --check) check_only=1 ;;
+    -h | --help) usage ;;
+    *) usage ;;
+esac
+[[ $# -le 1 ]] || usage
+
+# Sources newer than a binary make it stale. `-quit` stops at the first hit.
+# The helper reads the crates and vendor only; the app adds its own tree.
+newer_source() {
+    local bin="$1" kind="$2" hit=""
+    [[ -x "$bin" ]] || {
+        echo "missing"
+        return 0
+    }
+    hit="$(find crates/*/src vendor/rawler vendor/xattr \
+        crates/*/build.rs crates/*/Cargo.toml \
+        Cargo.toml Cargo.lock \
+        -type f -newer "$bin" -print -quit 2>/dev/null)" || true
+    if [[ -z "$hit" && "$kind" == app ]]; then
+        hit="$(find app/src app/build.rs app/Cargo.toml app/Cargo.lock \
+            -type f -newer "$bin" -print -quit 2>/dev/null)" || true
+    fi
+    [[ -n "$hit" ]] && echo "$hit"
+    return 0
+}
+
+app_reason="$(newer_source "$app_bin" app)"
+helper_reason="$(newer_source "$helper_bin" helper)"
+
+report() {
+    local name="$1" path="$2" reason="$3"
+    if [[ -z "$reason" ]]; then
+        echo "$name warm: $path"
+    elif [[ "$reason" == missing ]]; then
+        echo "$name missing: $path"
+    else
+        echo "$name stale: newer ${reason}"
+    fi
+}
+
+report app "$app_bin" "$app_reason"
+report helper "$helper_bin" "$helper_reason"
+
+if [[ $check_only == 1 ]]; then
+    [[ -z "$app_reason" && -z "$helper_reason" ]] && exit 0
+    exit 3
+fi
+
+[[ -z "$app_reason" && -z "$helper_reason" ]] && {
+    echo "warm; nothing built"
+    exit 0
+}
+
+# One build at a time: a second warm build waits rather than contends.
+lock="${TMPDIR:-/tmp}/negs-warm-app-build.lock"
+exec 9>"$lock"
+command -v flock >/dev/null 2>&1 && flock 9
+
+started=$SECONDS
+if [[ -n "$helper_reason" ]]; then
+    echo "== helper: cargo build --release -p spektrafilm-native =="
+    cargo build --release -p spektrafilm-native
+fi
+if [[ -n "$app_reason" ]]; then
+    echo "== app: cargo build --release --bin Negs =="
+    cargo build --release --bin Negs --manifest-path app/Cargo.toml
+fi
+echo "warm in $((SECONDS - started))s"
