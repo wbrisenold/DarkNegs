@@ -44,8 +44,14 @@ enum LibraryImporter {
                             try manager.createDirectory(at: target.deletingLastPathComponent(),
                                                         withIntermediateDirectories: true)
                             try manager.copyItem(at: file, to: target)
+                            do {
+                                try copySidecar(for: file, to: target, manager: manager)
+                            } catch {
+                                // No photograph without its marks: undo the copy.
+                                ImportCleanup.remove(target, sidecarOf: target, manager: manager)
+                                throw error
+                            }
                             copied += 1
-                            try copySidecar(for: file, to: target, manager: manager)
                         } catch {
                             report.failures.append("\(file.lastPathComponent): \(error.localizedDescription)")
                         }
@@ -67,8 +73,14 @@ enum LibraryImporter {
             let target = availableURL(for: source, in: destination, avoidSidecar: true)
             do {
                 try manager.copyItem(at: source, to: target)
+                do {
+                    try copySidecar(for: source, to: target, manager: manager)
+                } catch {
+                    // No photograph without its marks: undo the copy.
+                    ImportCleanup.remove(target, sidecarOf: target, manager: manager)
+                    throw error
+                }
                 report.imported += 1
-                try copySidecar(for: source, to: target, manager: manager)
             } catch {
                 report.failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
             }
@@ -97,6 +109,15 @@ enum LibraryImporter {
             return true
         }
         return canonicalPath(of: first) == canonicalPath(of: second)
+    }
+
+    /// Removes a half-made import, so a failed sidecar never leaves a
+    /// photograph that the import also reports as failed.
+    enum ImportCleanup {
+        static func remove(_ photo: URL, sidecarOf photoAgain: URL, manager: FileManager) {
+            try? manager.removeItem(at: photoAgain.appendingPathExtension(PhotoSidecar.fileExtension))
+            try? manager.removeItem(at: photo)
+        }
     }
 
     static func copySidecar(for source: URL, to target: URL, manager: FileManager) throws {

@@ -195,8 +195,12 @@ struct PhotoSidecar: Equatable, Sendable {
     }
 
     /// The hidden file a write goes through, which folder scans skip.
+    /// A unique hidden sibling: two writers never stage into one file, so a
+    /// rename never puts another writer's half-written bytes in place.
     static func temporaryURL(for photo: URL) -> URL {
-        photo.deletingLastPathComponent().appendingPathComponent(".\(url(for: photo).lastPathComponent).tmp")
+        let name = url(for: photo).lastPathComponent
+        return photo.deletingLastPathComponent()
+            .appendingPathComponent(".\(name).\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString).tmp")
     }
 
     init(raw: JSONValue) throws {

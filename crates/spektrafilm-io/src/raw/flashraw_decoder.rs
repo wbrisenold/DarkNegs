@@ -219,6 +219,9 @@ pub fn thumbnail_rgba(path: &Path, max_long_side: u32) -> Result<(Vec<u8>, u32, 
     let frame = raw
         .decode(decode)
         .with_context(|| format!("decoding {} with FlashRaw", path.display()))?;
+    // FlashRaw returns the frame as stored; turn it upright as the engine's
+    // own preview decode does, or a portrait RAW shows sideways.
+    let orientation = frame.orientation.exif() as u16;
     let (width, height) = (frame.width(), frame.height());
     let rgba = frame
         .as_u8()
@@ -232,7 +235,31 @@ pub fn thumbnail_rgba(path: &Path, max_long_side: u32) -> Result<(Vec<u8>, u32, 
             expected
         );
     }
-    shrink_rgba(rgba, width, height, max_long_side)
+    let (rgba, width, height) = shrink_rgba(rgba, width, height, max_long_side)?;
+    Ok(orient_rgba(rgba, width, height, orientation))
+}
+
+/// `rgba` turned upright by its EXIF orientation (1 to 8), with its new size.
+fn orient_rgba(rgba: Vec<u8>, width: u32, height: u32, orientation: u16) -> (Vec<u8>, u32, u32) {
+    if orientation <= 1 || orientation > 8 {
+        return (rgba, width, height);
+    }
+    let Some(image) = image::RgbaImage::from_raw(width, height, rgba) else {
+        return (Vec::new(), 0, 0);
+    };
+    let image = image::DynamicImage::ImageRgba8(image);
+    let turned = match orientation {
+        2 => image.fliph(),
+        3 => image.rotate180(),
+        4 => image.flipv(),
+        5 => image.rotate90().fliph(),
+        6 => image.rotate90(),
+        7 => image.rotate270().fliph(),
+        _ => image.rotate270(),
+    };
+    let rgba = turned.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    (rgba.into_raw(), width, height)
 }
 
 fn shrink_rgba(

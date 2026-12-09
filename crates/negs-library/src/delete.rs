@@ -50,10 +50,24 @@ impl Bin for FolderBin {
 
     fn trash(&mut self, file: &Path) -> io::Result<PathBuf> {
         std::fs::create_dir_all(&self.folder)?;
-        self.count += 1;
-        let landed = self.folder.join(format!("{}-{}", self.count, crate::item::file_name(file)));
-        std::fs::rename(file, &landed)?;
-        Ok(landed)
+        let name = crate::item::file_name(file);
+        loop {
+            self.count += 1;
+            let landed = self.folder.join(format!("{}-{}", self.count, name));
+            // Reserve the name, so a second delete never renames over a
+            // file another writer put there.
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&landed) {
+                Ok(_) => match std::fs::rename(file, &landed) {
+                    Ok(()) => return Ok(landed),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&landed);
+                        return Err(e);
+                    }
+                },
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn put_back(&mut self, trashed: &Path, original: &Path) -> io::Result<()> {

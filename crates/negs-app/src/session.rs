@@ -53,7 +53,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let staging = path.with_extension("tmp");
+    let staging = negs_library::sidecar::staging_path(path);
     std::fs::write(&staging, data)?;
     crate::platform::replace_file(&staging, path)
 }
@@ -238,6 +238,19 @@ pub struct Preferences {
     /// and Reset Adjustments leave it. None until set: a session from before
     /// it was a preference then lends its own value.
     pub limit_preview: Option<bool>,
+    /// Settings › Defaults › Film format: the new photograph's film's long
+    /// edge, in mm.
+    #[serde(default = "film_format_default")]
+    pub new_photo_film_format: f64,
+    /// Settings › Defaults › Spectral upsampling: how a new photograph's RGB
+    /// becomes film exposure.
+    #[serde(default = "spectral_default")]
+    pub new_photo_spectral: String,
+    /// Settings › Preview quality: the editor's RAW frame as a fraction of
+    /// the Mac's clamp. None is the Mac's own (at most 38% of the photo,
+    /// 1080 px on its short edge). Exports keep full resolution.
+    #[serde(default)]
+    pub preview_quality: Option<f64>,
     /// Settings › Use less memory for export: grain channels one at a time.
     /// Only exports read it; previews always develop the channels together.
     pub low_memory_export: bool,
@@ -305,6 +318,13 @@ fn darkroom() -> String {
     "darkroom".into()
 }
 
+fn film_format_default() -> f64 {
+    35.0
+}
+fn spectral_default() -> String {
+    "hanatos2025".into()
+}
+
 fn mask_overlay_default() -> bool {
     true
 }
@@ -360,6 +380,9 @@ impl Default for Preferences {
             fresh_edits: true,
             match_new_photos: true,
             limit_preview: None,
+            new_photo_film_format: 35.0,
+            new_photo_spectral: "hanatos2025".into(),
+            preview_quality: None,
             low_memory_export: false,
             lightroom_cloud: None,
             lightroom_classic: None,

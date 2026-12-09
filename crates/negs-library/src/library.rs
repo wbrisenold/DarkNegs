@@ -153,8 +153,10 @@ enum StepKind {
     Sidecars,
     /// Files moved to the bin, and duplicates removed from sidecars.
     Delete { plan: DeletePlan, moves: Vec<(PathBuf, PathBuf)>, reopen: Option<Item> },
-    /// Redo of a delete: the same plan again.
-    Redelete { plan: DeletePlan },
+    /// Redo of a delete: the same plan again, for the files Undo put back:
+    /// their path, size and modification second, so a file that took one's
+    /// place is not deleted in its stead.
+    Redelete { plan: DeletePlan, restored: Vec<(PathBuf, u64, i64)> },
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +164,18 @@ struct Step {
     action: String,
     kind: StepKind,
     files: Vec<FileChange>,
+}
+
+/// A file's path, size and modification second: enough to tell it from
+/// another file that took its place.
+fn signature(path: &Path) -> Option<(PathBuf, u64, i64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    Some((path.to_path_buf(), metadata.len(), modified))
 }
 
 /// Keeps each sidecar's bytes before an action first touches it.
@@ -1414,8 +1428,13 @@ impl Library {
     fn delete_now(&mut self, plan: &DeletePlan, permanent: bool) -> (Option<Step>, Outcome) {
         let mut outcome = Outcome::default();
         // The open photograph's last edits go to its sidecar first, and so
-        // to the bin with it, or into what Undo puts back.
-        let _ = self.save();
+        // to the bin with it, or into what Undo puts back. If they can't be
+        // written, nothing is deleted: the file would go with an older
+        // sidecar and the edits would be lost.
+        if let Err(reason) = self.save() {
+            outcome.error = Some(format!("Nothing was deleted: {reason}"));
+            return (None, outcome);
+        }
         let mut gone: HashSet<Item> = plan.items.iter().cloned().collect();
         for file in &plan.files {
             for id in self.duplicates(file).to_vec() {
@@ -1565,9 +1584,20 @@ impl Library {
                     outcome.open = Some(reopen);
                 }
                 outcome.select = restored;
-                (Step { action: step.action, kind: StepKind::Redelete { plan }, files: Vec::new() }, outcome)
+                let restored = plan.files.iter().flat_map(|f| plan.files_of(f)).filter_map(|p| signature(&p)).collect();
+                (Step { action: step.action, kind: StepKind::Redelete { plan, restored }, files: Vec::new() }, outcome)
             }
-            StepKind::Redelete { plan } => {
+            StepKind::Redelete { plan, restored } => {
+                // Only the files Undo put back: one that changed since is
+                // another file now, and stays.
+                let changed = restored.iter().any(|(path, size, modified)| match signature(path) {
+                    Some((_, now_size, now_modified)) => now_size != *size || now_modified != *modified,
+                    None => true,
+                });
+                if changed {
+                    outcome.error = Some("Nothing was deleted again: a file changed since it was put back.".into());
+                    return (Step { action: step.action, kind: StepKind::Sidecars, files: Vec::new() }, outcome);
+                }
                 let permanent = self.delete_is_permanent(&plan);
                 let (again, delete_outcome) = self.delete_now(&plan, permanent);
                 let again = again.unwrap_or(Step { action: step.action, kind: StepKind::Sidecars, files: Vec::new() });

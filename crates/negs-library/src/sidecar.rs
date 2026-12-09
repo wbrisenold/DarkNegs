@@ -171,13 +171,20 @@ pub fn sidecar_path(photo: &Path) -> PathBuf {
     photo.with_file_name(name)
 }
 
-/// The hidden file a write goes through (`.IMG_0412.CR3.negs.tmp`), which
-/// folder listings skip.
+/// A hidden, unique sibling for a staged write (`.name.<pid>-<n>.tmp`), which
+/// folder listings skip. Two writers never stage into the same file, so one
+/// never renames the other's half-written bytes over the target.
+pub fn staging_path(file: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    file.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
+}
+
+/// The hidden file a sidecar write goes through, which folder listings skip.
 pub fn temporary_path(photo: &Path) -> PathBuf {
-    let mut name = std::ffi::OsString::from(".");
-    name.push(sidecar_path(photo).file_name().unwrap_or_default());
-    name.push(".tmp");
-    photo.with_file_name(name)
+    staging_path(&sidecar_path(photo))
 }
 
 /// The sidecar's bytes, or `None` if there's none.
@@ -610,6 +617,10 @@ mod tests {
     fn names_beside_the_photograph() {
         let photo = Path::new("/photos/IMG_0412.CR3");
         assert_eq!(sidecar_path(photo), Path::new("/photos/IMG_0412.CR3.negs"));
-        assert_eq!(temporary_path(photo), Path::new("/photos/.IMG_0412.CR3.negs.tmp"));
+        let temporary = temporary_path(photo);
+        assert!(temporary.parent() == Some(Path::new("/photos")));
+        let name = temporary.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".IMG_0412.CR3.negs.") && name.ends_with(".tmp"), "{name}");
+        assert_ne!(temporary, temporary_path(photo), "each write stages into its own file");
     }
 }

@@ -50,3 +50,7 @@ logs/daily/*.log
 # A workspace root crate has no committed lockfile.
 /crates/negs-marks/Cargo.lock
 
+
+# Run data written beside the engine data (cull cache, absolute paths):
+# a cache, not part of the source.
+data/MediaCull.json

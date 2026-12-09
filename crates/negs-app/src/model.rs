@@ -1122,7 +1122,9 @@ impl Model {
         }
         crate::picture::load_border_textures(&paths.data);
         self.engine = Some(engine);
-        self.cull.cache = negs_library::cull::Cache::load(&negs_library::cull::Cache::path(&paths.data));
+        // Cull results are a cache, not app data: the resource folder may be
+        // read-only, and the platform cache folder is theirs.
+        self.cull.cache = negs_library::cull::Cache::load(&negs_library::cull::Cache::path(&crate::session::cache_dir()));
         self.paths = Some(paths);
         // The Library's tree, as last read. The root is read once per launch.
         if self.shelf.enabled && self.browse.root().is_some() {

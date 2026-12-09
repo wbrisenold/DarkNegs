@@ -14,7 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::json::Json;
 
-/// The cache file, beside the app's data (`MediaCull.json`).
+/// The cache file, in the app's cache folder (`MediaCull.json`); `data` may
+/// be a read-only resource bundle.
 pub const CACHE_FILE: &str = "MediaCull.json";
 
 /// Whole-frame and tile sharpness, as `negs-cull` measures it.
@@ -609,7 +610,7 @@ impl Cache {
         }
         let entries = Json::Object(self.entries.iter().map(|(key, analysis)| (key.clone(), analysis.to_json())).collect());
         let json = Json::from_pairs([("entries", entries)]);
-        let temporary = path.with_extension("json.tmp");
+        let temporary = crate::sidecar::staging_path(path);
         std::fs::write(&temporary, json.to_compact_sorted()).map_err(|e| e.to_string())?;
         std::fs::rename(&temporary, path).map_err(|e| e.to_string())
     }

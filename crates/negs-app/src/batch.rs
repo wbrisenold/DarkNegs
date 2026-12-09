@@ -244,7 +244,7 @@ impl Journal {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let staging = path.with_extension("json.tmp");
+        let staging = negs_library::sidecar::staging_path(path);
         std::fs::write(&staging, serde_json::to_vec(self)?)?;
         crate::platform::replace_file(&staging, path)
     }

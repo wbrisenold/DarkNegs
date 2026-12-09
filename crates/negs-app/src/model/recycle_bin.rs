@@ -160,28 +160,45 @@ mod unix {
         }
     }
 
-    fn unique_dest(trash: &Path, file: &Path) -> PathBuf {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let candidate = trash.join(name.as_ref());
-        if !candidate.exists() {
-            return candidate;
+    /// Reserves `candidate` by creating it: false when another writer has
+    /// it already. A rename then replaces only this empty file.
+    fn reserve(candidate: &Path) -> io::Result<bool> {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(candidate) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e),
         }
-        let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-        let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-        for n in 2..10_000 {
-            let candidate = trash.join(format!("{stem} {n}{ext}"));
-            if !candidate.exists() {
-                return candidate;
-            }
-        }
-        trash.join(format!("{stem}-{}{ext}", std::process::id()))
     }
 
+    fn unique_dest(trash: &Path, file: &Path) -> io::Result<PathBuf> {
+        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let mut candidates = vec![trash.join(&name)];
+        candidates.extend((2..10_000).map(|n| trash.join(format!("{stem} {n}{ext}"))));
+        for candidate in candidates {
+            if reserve(&candidate)? {
+                return Ok(candidate);
+            }
+        }
+        Err(other("The Trash folder has no free name for it."))
+    }
+
+    /// Moves a reserved file in. Across devices the copy must be complete
+    /// before the source goes: a short or changed copy leaves both.
     fn move_file(from: &Path, to: &Path) -> io::Result<()> {
         match std::fs::rename(from, to) {
             Ok(()) => Ok(()),
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                std::fs::copy(from, to)?;
+                let expected = std::fs::metadata(from)?.len();
+                let copied = std::fs::copy(from, to)?;
+                if copied != expected {
+                    let _ = std::fs::remove_file(to);
+                    return Err(other(format!("Only {copied} of {expected} bytes reached the Trash; the file is left as it is.")));
+                }
+                if let Ok(handle) = std::fs::File::open(to) {
+                    let _ = handle.sync_all();
+                }
                 std::fs::remove_file(from)?;
                 Ok(())
             }
@@ -203,7 +220,7 @@ mod unix {
             let info_dir = trash.parent().unwrap_or(&trash).join("info");
             std::fs::create_dir_all(&trash)?;
             std::fs::create_dir_all(&info_dir)?;
-            let dest = unique_dest(&trash, file);
+            let dest = unique_dest(&trash, file)?;
             move_file(file, &dest)?;
             // Freedesktop Trash spec: a `.trashinfo` sidecar records the
             // original path and the deletion time, so the file can be restored

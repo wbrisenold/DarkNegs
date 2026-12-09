@@ -70,8 +70,10 @@ impl Model {
             let key = Cache::key(&photo.file.path, photo.file.size, photo.file.modified);
             self.cull.cache.entries.insert(key, analysis.clone());
         }
-        let Some(data) = self.paths.as_ref().map(|paths| paths.data.clone()) else { return };
-        if let Err(reason) = self.cull.cache.save(&Cache::path(&data)) {
+        if self.paths.is_none() {
+            return;
+        }
+        if let Err(reason) = self.cull.cache.save(&Cache::path(&crate::session::cache_dir())) {
             self.error = Some(format!("Cull results couldn’t be saved: {reason}"));
             self.mark(dirty::ERROR);
         }
