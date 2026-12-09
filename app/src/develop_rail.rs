@@ -298,6 +298,8 @@ fn hidden_strip(theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
 
 fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let cells = rail_cells(app);
+    let scope = app.model.library_scope_of_source();
+    let scope_label = scope.map_or_else(|| "All Photographs".to_string(), |scope| scope.replace('/', " / "));
     let open = cells.iter().position(|c| c.open);
     let open_item = open.map(|i| cells[i].want.item.photo.clone());
     if app.rail.open != open_item {
@@ -456,6 +458,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                         .flex()
                         .items_center()
                         .gap(px(5.0))
+                        .min_w_0()
                         .h(px(23.0))
                         .px(px(12.0))
                         .rounded(px(12.0))
@@ -467,7 +470,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                         .cursor_pointer()
                         .hover(|s| s.border_color(theme.dim))
                         .child("▦")
-                        .child("All Photographs")
+                        .child(one_line(div().child(scope_label)))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.show_workspace(Workspace::Library, window, cx)
                         })),

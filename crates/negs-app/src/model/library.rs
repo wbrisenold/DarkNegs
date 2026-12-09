@@ -721,9 +721,9 @@ impl Model {
 
     /// A rating or flag key, or its menu item.
     pub fn library_key(&mut self, key: LibraryKey) {
-        // In the Library the marks are the browse selection's, and their
-        // sidecars may be in any folder of the tree.
-        if self.workspace == super::Workspace::Library {
+        // Library, and catalog photo in Develop: marks are browse's; sidecars
+        // may lie in any folder of the tree.
+        if self.workspace == super::Workspace::Library || self.catalog_shows_source() {
             self.browse_key(key);
             return;
         }
@@ -785,13 +785,16 @@ impl Model {
         if self.cropping() {
             return;
         }
-        let order = self.shown_items();
-        let Some(current) = self.library_item() else { return };
+        let order = self.develop_items();
+        let current = self.source.as_deref().map(Item::photo).or_else(|| self.library_item());
+        let Some(current) = current else { return };
         let Some(index) = order.iter().position(|i| *i == current) else { return };
         let next = index as isize + by;
         if next >= 0 && (next as usize) < order.len() {
             let item = order[next as usize].clone();
-            self.shelf.selection.select(&item);
+            if !self.catalog_shows_source() {
+                self.shelf.selection.select(&item);
+            }
             self.open_item(item);
         }
     }
