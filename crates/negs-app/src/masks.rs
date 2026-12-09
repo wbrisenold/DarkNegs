@@ -58,9 +58,11 @@ impl MaskSource {
             MaskSource::Foreground => "foreground",
             MaskSource::Other => "other",
             MaskSource::People => "people",
-            MaskSource::DepthNear => "depth-near",
-            MaskSource::DepthMiddle => "depth-middle",
-            MaskSource::DepthFar => "depth-far",
+            // The Mac's spelling (`depth_\(preset)` in `appendDepthMask`),
+            // so a Mac reads a Linux depth layer as one.
+            MaskSource::DepthNear => "depth_near",
+            MaskSource::DepthMiddle => "depth_middle",
+            MaskSource::DepthFar => "depth_far",
             MaskSource::Heal => "heal",
         }
     }
@@ -87,9 +89,10 @@ impl MaskSource {
             "foreground" => MaskSource::Foreground,
             "other" => MaskSource::Other,
             "people" => MaskSource::People,
-            "depth-near" => MaskSource::DepthNear,
-            "depth-middle" => MaskSource::DepthMiddle,
-            "depth-far" => MaskSource::DepthFar,
+            // `depth-near` is what an earlier Linux build wrote; both load.
+            "depth_near" | "depth-near" => MaskSource::DepthNear,
+            "depth_middle" | "depth-middle" => MaskSource::DepthMiddle,
+            "depth_far" | "depth-far" => MaskSource::DepthFar,
             "heal" => MaskSource::Heal,
             _ => MaskSource::Brush,
         }
@@ -160,6 +163,21 @@ impl MaskField {
     }
 }
 
+/// Keys `MaskLayer` reads and writes itself. Every other key rides in
+/// `extra`, so a Mac depth layer keeps its map and range through a Linux save.
+const KNOWN_KEYS: [&str; 10] = [
+    "id",
+    "selection",
+    "mask_png_base64",
+    "exposure_ev",
+    "temperature",
+    "tint",
+    "saturation",
+    "inpaint_patch_png_base64",
+    "inpaint_bounds",
+    "inpaint_color_space",
+];
+
 /// A mask layer as the sidecar stores it, with its PNG still encoded until a
 /// painter or an overlay asks for the pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +192,10 @@ pub struct MaskLayer {
     pub inpaint_png: String,
     pub inpaint_bounds: [f32; 4],
     pub inpaint_color_space: String,
+    /// Fields this build does not read: `depth_map_png_base64`,
+    /// `depth_lower`, `depth_upper`, `depth_base_mask_png_base64`,
+    /// `depth_refinements_png_base64`, and anything newer.
+    pub extra: Map<String, Value>,
 }
 
 impl Default for MaskLayer {
@@ -189,6 +211,7 @@ impl Default for MaskLayer {
             inpaint_png: String::new(),
             inpaint_bounds: [0.0; 4],
             inpaint_color_space: String::new(),
+            extra: Map::new(),
         }
     }
 }
@@ -200,6 +223,19 @@ impl MaskLayer {
 
     pub fn name(&self) -> String {
         self.source().title().to_string()
+    }
+
+    /// The list label the Mac builds (`backgroundMaskLabels`):
+    /// `1 · Subject`, `2 · Depth · Near`.
+    pub fn label(&self, index: usize) -> String {
+        let source = self.source();
+        let title = match source {
+            MaskSource::DepthNear | MaskSource::DepthMiddle | MaskSource::DepthFar => {
+                format!("Depth · {}", source.title())
+            }
+            source => source.title().to_string(),
+        };
+        format!("{} · {title}", index + 1)
     }
 
     pub fn has_image(&self) -> bool {
@@ -272,6 +308,14 @@ impl MaskLayer {
                 out
             })
             .unwrap_or([0.0; 4]);
+        let mut extra = Map::new();
+        if let Some(object) = object {
+            for (key, value) in object {
+                if !KNOWN_KEYS.contains(&key.as_str()) {
+                    extra.insert(key.clone(), value.clone());
+                }
+            }
+        }
         Self {
             id: string("id"),
             selection: object
@@ -288,11 +332,13 @@ impl MaskLayer {
             inpaint_png: string("inpaint_patch_png_base64"),
             inpaint_bounds: bounds,
             inpaint_color_space: string("inpaint_color_space"),
+            extra,
         }
     }
 
     fn to_value(&self) -> Value {
-        let mut map = Map::new();
+        // Unknown keys first, so the fields this build owns win.
+        let mut map = self.extra.clone();
         map.insert("id".into(), Value::String(self.id.clone()));
         map.insert("selection".into(), Value::String(self.selection.clone()));
         map.insert("mask_png_base64".into(), Value::String(self.png.clone()));
@@ -395,6 +441,19 @@ impl MaskStack {
         let before = self.layers.len();
         self.layers.retain(|layer| layer.id != id);
         self.layers.len() != before
+    }
+
+    /// Remove All Masks (`clearBackgroundMask`): every layer goes, and
+    /// `write` clears the legacy fields with them.
+    pub fn clear(&mut self) -> bool {
+        let had = !self.layers.is_empty();
+        self.layers.clear();
+        had
+    }
+
+    /// The list labels, as the Mac's `backgroundMaskLabels` builds them.
+    pub fn labels(&self) -> Vec<String> {
+        self.layers.iter().enumerate().map(|(index, layer)| layer.label(index)).collect()
     }
 
     pub fn has_pixels(&self) -> bool {
@@ -847,6 +906,63 @@ mod tests {
         assert!(bounds[2] < 1.0 && bounds[3] < 1.0, "patch is the spot and its ring, not the frame");
         let patch = image::load_from_memory_with_format(&base64_decode(&png).unwrap(), image::ImageFormat::Png).unwrap().to_rgb8();
         assert!(patch.pixels().any(|p| p.0 != [0, 0, 0]), "patch carries frame pixels");
+    }
+
+    /// A Mac depth layer keeps its map and range through a Linux load and
+    /// save: this build does not read them, so it must not drop them.
+    #[test]
+    fn depth_fields_survive_a_linux_round_trip() {
+        let mut params = Value::Object(Map::new());
+        json::set(
+            &mut params,
+            MASKS_PATH,
+            Value::Array(vec![Value::Object(Map::from_iter([
+                ("id".to_string(), Value::String("d1".into())),
+                ("selection".to_string(), Value::String("depth_near".into())),
+                ("mask_png_base64".to_string(), Value::String(encode_mask(&mask(&[0, 255], 2, 1)).unwrap())),
+                ("depth_map_png_base64".to_string(), Value::String("MAP".into())),
+                ("depth_base_mask_png_base64".to_string(), Value::String("BASE".into())),
+                ("depth_refinements_png_base64".to_string(), Value::String("REF".into())),
+                ("depth_lower".to_string(), json::num(0.66)),
+                ("depth_upper".to_string(), json::num(1.0)),
+                ("exposure_ev".to_string(), json::num(0.5)),
+            ]))]),
+        );
+        let stack = MaskStack::load(&params);
+        assert_eq!(stack.layers[0].source(), MaskSource::DepthNear);
+        let mut written = Value::Object(Map::new());
+        stack.write(&mut written);
+        let layer = &json::get(&written, MASKS_PATH).as_array().unwrap()[0];
+        assert_eq!(layer["depth_map_png_base64"], Value::String("MAP".into()));
+        assert_eq!(layer["depth_base_mask_png_base64"], Value::String("BASE".into()));
+        assert_eq!(layer["depth_refinements_png_base64"], Value::String("REF".into()));
+        assert_eq!(layer["depth_lower"], json::num(0.66));
+        assert_eq!(layer["depth_upper"], json::num(1.0));
+        assert_eq!(layer["exposure_ev"], json::num(0.5));
+    }
+
+    #[test]
+    fn labels_read_as_the_mac_lists_them() {
+        let mut stack = MaskStack::default();
+        stack.add(MaskSource::Subject, &mask(&[0, 255], 2, 1)).unwrap();
+        stack.add(MaskSource::DepthNear, &mask(&[0, 255], 2, 1)).unwrap();
+        stack.add(MaskSource::Brush, &mask(&[0, 255], 2, 1)).unwrap();
+        assert_eq!(stack.labels(), ["1 · Subject", "2 · Depth · Near", "3 · Brush"]);
+    }
+
+    #[test]
+    fn remove_all_clears_layers_and_legacy_fields() {
+        let mut stack = MaskStack::default();
+        stack.add(MaskSource::Subject, &mask(&[0, 255], 2, 1)).unwrap();
+        stack.add(MaskSource::Brush, &mask(&[0, 255], 2, 1)).unwrap();
+        let mut params = Value::Object(Map::new());
+        json::set(&mut params, LEGACY_MASK_PATH, Value::String("old".into()));
+        assert!(stack.clear());
+        assert!(!stack.clear(), "nothing left to clear");
+        stack.write(&mut params);
+        assert_eq!(json::get(&params, MASKS_PATH).as_array().map(Vec::len), Some(0));
+        assert_eq!(json::string(json::get(&params, LEGACY_MASK_PATH)), "");
+        assert_eq!(json::string(json::get(&params, LEGACY_SELECTION_PATH)), "");
     }
 
     /// A painted area covering the frame leaves nowhere to copy from: no

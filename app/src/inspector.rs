@@ -2216,6 +2216,8 @@ fn render_masks_panel(
 ) -> Vec<AnyElement> {
     let stack = app.model.mask_stack();
     let selected = app.model.selected_mask();
+    let selected_index = selected.as_ref().and_then(|layer| stack.layers.iter().position(|l| l.id == layer.id));
+    let has_layers = !stack.layers.is_empty();
     let has_image = app.model.image.is_some();
     let mut out = vec![];
 
@@ -2282,7 +2284,7 @@ fn render_masks_panel(
                         .text_color(theme.paper)
                         .child(format!(
                             "{} · {}",
-                            layer.name(),
+                            selected_index.map_or_else(|| layer.name(), |index| layer.label(index)),
                             if layer.has_image() { "mask" } else { "empty" }
                         )),
                 )
@@ -2324,6 +2326,22 @@ fn render_masks_panel(
                         },
                     ),
                 )
+                .child(render_word_button(
+                    "mask-remove-all",
+                    "Remove all",
+                    12.5,
+                    has_layers,
+                    Some("Removes every mask on this photograph.".into()),
+                    theme,
+                    cx,
+                    |this, _window, cx| {
+                        if this.model.clear_masks() {
+                            this.canvas.cancel_mask_stroke();
+                            this.after_model_update(cx);
+                            cx.notify();
+                        }
+                    },
+                ))
                 .into_any_element(),
         );
     }
@@ -2331,7 +2349,7 @@ fn render_masks_panel(
     if !stack.layers.is_empty() {
         let list = div().w_full().px(px(GUTTER)).pb(px(8.0)).flex().flex_col();
         out.push(
-            list.children(stack.layers.iter().map(|layer| {
+            list.children(stack.layers.iter().enumerate().map(|(index, layer)| {
                 let id = layer.id.clone();
                 let current = selected.as_ref().is_some_and(|s| s.id == layer.id);
                 div()
@@ -2355,7 +2373,7 @@ fn render_masks_panel(
                             .flex_1()
                             .font(theme.ui_font(FontWeight::NORMAL))
                             .text_size(px(12.0))
-                            .child(if layer.has_patch() { format!("{} (repaired)", layer.name()) } else { layer.name() }),
+                            .child(if layer.has_patch() { format!("{} (repaired)", layer.label(index)) } else { layer.label(index) }),
                     )
                     .when(layer.corrections() > 0, |el| el.child(format!("{} edits", layer.corrections())))
                     .into_any_element()

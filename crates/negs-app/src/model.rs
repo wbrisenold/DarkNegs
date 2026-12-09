@@ -1349,6 +1349,21 @@ impl Model {
         true
     }
 
+    /// Remove All Masks: every layer goes as one undo step, and the selection
+    /// with them (`clearBackgroundMask`).
+    pub fn clear_masks(&mut self) -> bool {
+        let mut stack = self.mask_stack();
+        if !stack.clear() {
+            return false;
+        }
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.prefs.mask_selected.clear();
+        self.prefs.save();
+        self.apply(next, "Remove AI Masks");
+        true
+    }
+
     /// Stores a clone/heal patch and the normalized bounds it covers.
     pub fn set_mask_patch(
         &mut self,
