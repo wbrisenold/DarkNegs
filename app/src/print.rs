@@ -34,6 +34,7 @@ pub const INNER: f64 = 7.0;
 /// The `⌄` after a name, and the lock before "printed on".
 pub const CARET: (f64, f64) = (9.0, 8.0);
 pub const LOCK: (f64, f64) = (10.0, 12.0);
+#[allow(dead_code)]
 const LOCK_SPACING: f64 = 5.0;
 
 /// The trim marks: 18 × 1.5, reaching 26 outside each corner; they take
@@ -46,8 +47,11 @@ const MARK_WEIGHT: f64 = 1.5;
 pub const MARK_DRAG: f64 = 4.0;
 
 /// Newsreader's ascent and x-height, in ems, and the system font's x-height.
+#[allow(dead_code)]
 const NEWSREADER_ASCENT: f64 = 0.735;
+#[allow(dead_code)]
 const NEWSREADER_X_HEIGHT: f64 = 0.426;
+#[allow(dead_code)]
 const SYSTEM_X_HEIGHT: f64 = 0.5;
 
 /// The straightening dial: 362 wide, 61 ticks a degree apart.
@@ -187,6 +191,8 @@ pub struct PrintWords {
 
 /// The label's words in order (`kind` is "printed on", "always printed
 /// on" or the scanning note).
+/// Mac parity: the canvas label's words, drawn once the band has room.
+#[allow(dead_code)]
 pub fn label_kind(words: &PrintWords) -> &'static str {
     if words.scanning {
         "not printed — scanning the film"
@@ -222,6 +228,7 @@ impl TextStyle {
     pub const fn mono(self) -> Self {
         Self { mono: true, ..self }
     }
+    #[allow(dead_code)]
     pub const fn tracked(self, tracking: f32) -> Self {
         Self { tracking, ..self }
     }
@@ -229,9 +236,13 @@ impl TextStyle {
 
 pub const CAPTION: TextStyle = TextStyle::serif(15.0, 400.0).italic().mono();
 pub const CAPTION_UPRIGHT: TextStyle = TextStyle::serif(15.0, 400.0).mono();
+#[allow(dead_code)]
 pub const FILM: TextStyle = TextStyle::serif(24.0, 600.0).tracked(-0.24);
+#[allow(dead_code)]
 pub const KIND: TextStyle = TextStyle::serif(14.0, 400.0).italic();
+#[allow(dead_code)]
 pub const PAPER: TextStyle = TextStyle::serif(17.5, 400.0);
+#[allow(dead_code)]
 const THE_ORIGINAL: TextStyle = TextStyle::serif(16.0, 400.0).italic();
 const ANGLE: TextStyle = TextStyle::serif(15.0, 400.0);
 
@@ -318,6 +329,7 @@ impl Painter<'_> {
     }
 
     /// `text` cut with an ellipsis to fit `room` DIPs.
+    #[allow(dead_code)]
     pub fn fitted(&mut self, text: &str, style: &TextStyle, room: f64) -> String {
         if self.measure(text, style).width <= room {
             return text.to_string();
@@ -476,6 +488,7 @@ pub fn open_mark(p: &mut Painter, x: f64, foot: f64, width: f64, ink: &SheetInk)
 /// The pencil through a name (`m`, `size` DIPs, its baseline at `baseline`):
 /// Original's strike at 0.34, scanning's lower strike at 0.54 of the line.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 fn strike(p: &mut Painter, x: f64, baseline: f64, m: &Metrics, size: f32, at: f64, part: f64, ink: &SheetInk) {
     let w = m.width * part;
     let y = if p.plain && at < 0.5 {
@@ -491,6 +504,8 @@ fn strike(p: &mut Painter, x: f64, baseline: f64, m: &Metrics, size: f32, at: f6
 /// The label under `print`: "Film ⌄ printed on Paper ⌄", on one row when
 /// both fit under the print, else two, the paper's free to run past the
 /// print to the canvas's margin. Returns where its names and the lock are.
+/// Mac parity: the label under the print, for a canvas band that has room.
+#[allow(dead_code)]
 pub fn paint_label(p: &mut Painter, canvas: Rect, print: Rect, words: &PrintWords, ink: &SheetInk, hot: Option<Target>) -> Vec<(Target, Rect)> {
     let mut targets = vec![];
     let left = print.x.max(canvas.x + MARGIN);

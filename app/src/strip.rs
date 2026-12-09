@@ -37,9 +37,14 @@ use crate::thumbs::{self, Thumb, Thumbs, Want};
 use crate::tile_cache::cover_bounds;
 
 /// Dimensions of the slanted film-leader fold tab (`PhotoBrowser.swift:688-692`, `L25`).
+// Mac parity: the leader tab's shape, drawn by `render_strip_leader`.
+#[allow(dead_code)]
 pub const LEADER_WIDTH: f32 = 92.0;
+#[allow(dead_code)]
 pub const LEADER_HEIGHT: f32 = 24.0;
+#[allow(dead_code)]
 pub const LEADER_RAISED: f32 = 30.0;
+#[allow(dead_code)]
 pub const LEADER_SLANT: f32 = 28.0;
 
 const STAR: f32 = negs_marks::STAR_SIZE as f32;
@@ -69,7 +74,9 @@ pub struct StripState {
     /// DIPs from the row's left edge.
     pub scroll: f64,
     glide: Option<(f64, f64, Instant)>,
+    #[allow(dead_code)]
     hover: Option<usize>,
+    #[allow(dead_code)]
     pressed: Option<usize>,
     open: Option<Item>,
     /// The strip's bounds in the window as last painted (the canvas sets it).
@@ -374,6 +381,7 @@ pub fn settle(app: &mut NegsApp) {
     }
 }
 
+#[allow(dead_code)]
 fn step_glide(strip: &mut StripState) -> bool {
     let Some((from, to, started)) = strip.glide else { return false };
     let t = started.elapsed().as_secs_f64() * 1000.0 / rules::GLIDE_MS;
@@ -386,6 +394,7 @@ fn step_glide(strip: &mut StripState) -> bool {
     true
 }
 
+#[allow(dead_code)]
 pub fn scroll_by(app: &mut NegsApp, delta: f64) {
     app.strip.glide = None;
     app.strip.scroll += delta;
@@ -446,7 +455,9 @@ pub struct Inks {
     pub accent: Hsla,
     pub selection: Hsla,
     pub plain: bool,
+    #[allow(dead_code)]
     pub highlighter: bool,
+    #[allow(dead_code)]
     pub highlighter_ink: Hsla,
 }
 
@@ -486,6 +497,7 @@ pub struct FramePaint {
     pub flag: Option<Flag>,
     pub edited: bool,
     pub pair: bool,
+    #[allow(dead_code)]
     pub open: bool,
     pub selected: bool,
     pub sprites: FrameSprites,
@@ -626,6 +638,8 @@ pub fn paint_frame_box(window: &mut Window, f: &FramePaint, r: Bounds<Pixels>, k
 /// One strip frame: picture, dimming, marks, and the open frame's pencil
 /// or the selection's plain rule under it. Pick boxes are drawn after all
 /// frames (they reach over the neighbours).
+// Mac parity: the strip's frame painting, wired when the page shows one.
+#[allow(dead_code)]
 pub fn paint_strip_frame(window: &mut Window, cx: &mut App, f: &FramePaint, r: Bounds<Pixels>, opacity: f32, inks: &Inks, ui: &SharedString) {
     paint_picture(window, f.thumb.as_ref(), r, opacity, inks.film, inks.blank);
     paint_marks(window, cx, f, r, inks, ui, true);
@@ -647,6 +661,7 @@ pub fn paint_strip_frame(window: &mut Window, cx: &mut App, f: &FramePaint, r: B
 /// Renders the slanted film-leader fold tab (`StripLeader`, `L25`) anchored at
 /// the bottom-right corner of the canvas column directly above the film strip
 /// (or directly above the status line when the strip is hidden).
+#[allow(dead_code)]
 pub fn render_strip_leader(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     if app.model.source.is_none()
         || app.model.tray_shown().is_some()
@@ -748,10 +763,12 @@ pub fn render_strip_leader(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<A
 }
 
 /// The strip's opacity for a frame (`rules::strip_opacity`).
+#[allow(dead_code)]
 pub fn strip_opacity(f: &FramePaint, hovered: bool, pressed: bool) -> f32 {
     rules::strip_opacity(f.open, f.selected, f.flag == Some(Flag::Reject), hovered, pressed) as f32
 }
 
+#[allow(dead_code)]
 pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     if !shown(app) {
         return None;
@@ -898,6 +915,7 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
 }
 
 /// The frame under a window point, if it's on a picture.
+#[allow(dead_code)]
 pub fn index_at(strip: &StripState, at: Point<Pixels>) -> Option<usize> {
     let b = strip.bounds.get();
     let (x, y) = (f32::from(at.x - b.origin.x) as f64, f32::from(at.y - b.origin.y) as f64);
