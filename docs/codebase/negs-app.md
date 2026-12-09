@@ -71,6 +71,33 @@ after the save dialog and before the engine starts. A failed save or folder
 dialog says so as well. The `can_*` button states derive from the same
 refusal reasons, so the controls and the messages cannot drift apart.
 
+## Global reset, guides and auto straighten
+
+`reset.rs` holds `ResetKeepGroup` and `GlobalResetBaseline`, ports of the Mac's
+`ResetKeepGroup` and versioned `negs.reset.baseline.v1` blob. The groups and
+the current values they keep are saved together in `Preferences`
+(`reset_keep_groups`, `global_reset`), the same settings file as every other
+preference. Only the leaves the chosen groups keep are stored, so masks and
+unkept values stay out of the file. `Model::reset` starts from the engine
+defaults, restores each kept leaf, and keeps the film, paper, rotation, crop,
+border and Image Size when their groups are not saved. A kept path's baseline
+value is also its row default (`inspector_view::Params::baseline`), so edit
+counts and per-row resets agree with the next global reset. Changing a keep
+group updates a saved baseline's groups, so the popover and Reset share one
+policy.
+
+`CropSession::guide` (`CropGuide`) draws the chosen composition guide over the
+crop: thirds, golden, fifths, diagonals, centre or none, with the Mac's finer
+9×9 grid while straightening. It is UI state and never reaches the saved
+settings or the export.
+
+`auto_straighten.rs` ports the Mac's edge vote: near-axis edges stack by
+candidate angle, the sharpest bin gives the correction within 15°, and a
+proposal needs a clear spike. Mac asks Vision for a horizon first; Linux has
+no Vision, so it always votes, which is the documented deviation.
+`Model::auto_straighten_angle` runs it on the shown photograph's reduced
+pixels; the crop panel offers the result as a draft.
+
 ## Scopes and overlays
 
 `overlay.rs` paints the Develop panel's diagnostic overlays over the shown

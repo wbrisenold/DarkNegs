@@ -25,6 +25,7 @@ use crate::presets::{self, PresetFile, Status as PresetStatus};
 use crate::previews::{self, Previews, Target};
 use crate::session::{CatalogCache, EditorSession, Preferences};
 use crate::rendered_preview::{self, Frame, RenderedPreviewCache};
+use crate::reset::ResetKeepGroup;
 use crate::state::{self, EditState, Stock};
 use crate::tone_graph::{self, Controls, Curve, FilmHistogram};
 use spektrafilm_io::image_size::PHOTO_LONG_SIDE_RANGE;
@@ -1331,7 +1332,7 @@ impl Model {
     /// The edit with its defaults and catalog (`inspector_view::Params`,
     /// which holds the readers below).
     pub fn params(&self) -> inspector_view::Params<'_> {
-        inspector_view::Params { state: &self.state, defaults: &self.defaults, stocks: &self.stocks }
+        inspector_view::Params { state: &self.state, defaults: &self.defaults, stocks: &self.stocks, baseline: self.prefs.global_reset.as_ref() }
     }
 
     /// Bumped by every render-affecting edit; the canvas uses it to refresh
@@ -2066,17 +2067,41 @@ impl Model {
     }
 
     /// Keeps the border, crop, and Image Size's Longest side, like the film,
-    /// paper, and rotation.
+    /// paper, and rotation. A saved baseline puts its kept groups back
+    /// (`reset()` in the Mac's `EditorModel`).
     pub fn reset(&mut self) {
         if self.cropping() {
             return;
         }
+        let baseline = self.prefs.global_reset.clone();
         let mut next = self.state.clone();
         next.params = self.defaults.clone();
+        if let Some(baseline) = &baseline {
+            baseline.restore(&mut next.params);
+            if baseline.groups.contains(&ResetKeepGroup::FilmStock) {
+                next.film = baseline.film.clone();
+            }
+            if baseline.groups.contains(&ResetKeepGroup::PaperStock) {
+                next.paper = baseline.paper.clone();
+            }
+            if baseline.groups.contains(&ResetKeepGroup::Output) {
+                next.crop = baseline.crop;
+                next.border = baseline.border;
+            }
+        }
         next.brightness_match = self.new_match();
+        if let Some(baseline) = &baseline
+            && baseline.groups.contains(&ResetKeepGroup::Exposure)
+            && json::boolean(baseline.param("camera.auto_exposure"))
+        {
+            next.brightness_match = Some(state::BrightnessMatch::default());
+        }
         json::set(&mut next.params, "io.rotate_cw", self.state.value("io.rotate_cw").clone());
         json::set(&mut next.params, state::FLIP, self.state.value(state::FLIP).clone());
-        json::set(&mut next.params, state::SIZE_TARGET, self.state.value(state::SIZE_TARGET).clone());
+        let output_kept = baseline.as_ref().is_some_and(|b| b.groups.contains(&ResetKeepGroup::Output));
+        if !output_kept {
+            json::set(&mut next.params, state::SIZE_TARGET, self.state.value(state::SIZE_TARGET).clone());
+        }
         let positive = self.stocks.iter().find(|s| !s.paper && s.id == next.film).is_some_and(|s| s.positive);
         json::set(&mut next.params, "io.scan_film", Value::Bool(positive));
         // Like the film, reading a negative stays; its base and balance are found again.
@@ -2087,9 +2112,74 @@ impl Model {
         self.custom_film_format = false;
         self.mark(dirty::STRUCTURE);
         self.apply(next, "Reset Adjustments");
+        if output_kept && let Some(baseline) = &baseline {
+            self.choose_preview_space(&baseline.preview_space);
+        }
         if negative {
             self.refind_negative(None);
         }
+    }
+
+    /// The groups a global Reset keeps, in the inspector's order. A saved
+    /// baseline owns them; the preference string is the no-baseline policy.
+    pub fn reset_keep_groups(&self) -> Vec<crate::reset::ResetKeepGroup> {
+        match &self.prefs.global_reset {
+            Some(baseline) => baseline.groups.clone(),
+            None => crate::reset::ResetKeepGroup::selected(&self.prefs.reset_keep_groups),
+        }
+    }
+
+    pub fn set_reset_keep(&mut self, group: crate::reset::ResetKeepGroup, keep: bool) {
+        let mut groups = self.reset_keep_groups();
+        if keep && !groups.contains(&group) {
+            groups.push(group);
+        } else if !keep {
+            groups.retain(|g| *g != group);
+        }
+        groups = crate::reset::ResetKeepGroup::ALL.into_iter().filter(|g| groups.contains(g)).collect();
+        if let Some(baseline) = self.prefs.global_reset.as_mut() {
+            baseline.groups = groups.clone();
+        }
+        self.prefs.reset_keep_groups = crate::reset::ResetKeepGroup::join(&groups);
+        self.prefs.save();
+        self.mark(dirty::INSPECTOR);
+    }
+
+    pub fn global_reset_saved(&self) -> bool {
+        self.prefs.global_reset.is_some()
+    }
+
+    /// The current values of the chosen groups, ready to become the baseline.
+    pub fn global_reset_baseline(&self) -> Option<crate::reset::GlobalResetBaseline> {
+        let groups = self.reset_keep_groups();
+        (!groups.is_empty()).then(|| crate::reset::GlobalResetBaseline {
+            params: crate::reset::GlobalResetBaseline::capture(&self.state.params, &groups),
+            groups,
+            film: self.state.film.clone(),
+            paper: self.state.paper.clone(),
+            preview_space: self.preview_space().to_string(),
+            crop: self.state.crop,
+            border: self.state.border,
+        })
+    }
+
+    pub fn save_global_reset_defaults(&mut self) -> bool {
+        let Some(baseline) = self.global_reset_baseline() else { return false };
+        self.prefs.global_reset = Some(baseline);
+        self.prefs.save();
+        self.mark(dirty::INSPECTOR);
+        true
+    }
+
+    /// A level correction from the shown photograph's straight lines
+    /// (`AutoStraighten`), or None when there is no line to trust.
+    pub fn auto_straighten_angle(&self) -> Option<f64> {
+        if !self.preview_current {
+            return None;
+        }
+        let picture = self.image.as_ref()?;
+        let (rgba, width, height) = picture.shown_pixels(&CropSettings::default(), self.state.orientation(), 512 * 512)?;
+        crate::auto_straighten::from_rgba(&rgba, width, height)
     }
 
     fn apply(&mut self, next: EditState, action: impl Into<Cow<'static, str>>) {
@@ -5430,6 +5520,63 @@ mod tests {
         model.reset();
         assert!(model.state.limit_preview);
         assert_eq!(model.undo_title(), Some("Reset Adjustments"));
+    }
+
+    /// A saved global reset puts back its kept groups, and only them.
+    #[test]
+    fn a_saved_global_reset_restores_only_its_groups() {
+        let mut model = catalog_model(Preferences::default());
+        model.prefs.reset_keep_groups = "Tone".into();
+        model.set("prep.shadows", json!(25));
+        model.set("camera.exposure_compensation_ev", json!(-1.5));
+        let baseline = model.global_reset_baseline();
+        model.prefs.global_reset = baseline;
+        assert!(model.global_reset_saved());
+        model.set("prep.shadows", json!(4));
+        model.set("camera.exposure_compensation_ev", json!(1.5));
+        model.reset();
+        assert_eq!(json::number(model.value("prep.shadows")), 25.0, "the kept group comes from the baseline");
+        assert_eq!(json::number(model.value("camera.exposure_compensation_ev")), 0.0, "an unkept group goes to its engine default");
+        assert_eq!(json::number(model.default_value("prep.shadows")), 25.0, "the baseline is the row's default");
+        assert!(!model.params().is_modified("prep.shadows"));
+        assert!(!model.params().is_modified("camera.exposure_compensation_ev"));
+    }
+
+    /// Changing a keep group changes the next Reset, even after a baseline
+    /// was saved; the popover and Reset share one policy.
+    #[test]
+    fn changing_the_keep_groups_changes_the_next_reset() {
+        let mut model = catalog_model(Preferences::default());
+        model.prefs.reset_keep_groups = "Tone".into();
+        model.set("prep.shadows", json!(25));
+        assert!(model.save_global_reset_defaults());
+        model.set_reset_keep(ResetKeepGroup::Tone, false);
+        model.set("prep.shadows", json!(4));
+        model.reset();
+        assert_eq!(json::number(model.value("prep.shadows")), 0.0, "an unchecked group is not kept");
+    }
+
+    /// Auto straighten reads the shown photograph and proposes its level.
+    #[test]
+    fn auto_straighten_reads_the_shown_photograph() {
+        let mut model = catalog_model(Preferences::default());
+        assert_eq!(model.auto_straighten_angle(), None, "no preview yet");
+        let size = 320usize;
+        let (sin, cos) = 10.0f64.to_radians().sin_cos();
+        let mut rgba = vec![0u8; size * size * 4];
+        for y in 0..size {
+            for x in 0..size {
+                let d = -(x as f64) * sin + (y as f64) * cos;
+                let value = if (d.rem_euclid(40.0) - 20.0).abs() < 2.0 { 235 } else { 20 };
+                let i = (y * size + x) * 4;
+                rgba[i..i + 3].fill(value);
+                rgba[i + 3] = 255;
+            }
+        }
+        model.image = Some(Picture::new(rgba, size as u32, size as u32));
+        model.preview_current = true;
+        let proposal = model.auto_straighten_angle().expect("a clear line");
+        assert!((proposal + 10.0).abs() <= 1.0, "{proposal}");
     }
 
     /// Lab › Film format: a format writes its long edge; Custom keeps the

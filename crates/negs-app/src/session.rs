@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::crop::MAX_ANGLE;
 use crate::model::Workspace;
+use crate::reset::GlobalResetBaseline;
 use crate::state::EditState;
 
 pub fn settings_dir() -> PathBuf {
@@ -323,6 +324,13 @@ pub struct Preferences {
     pub batch_naming: String,
     pub batch_custom_name: String,
     pub batch_existing: String,
+    /// The groups a global Reset takes from the saved baseline, `|`-joined
+    /// (`negs.reset.keepGroups` on the Mac).
+    #[serde(default)]
+    pub reset_keep_groups: String,
+    /// The saved global reset baseline (`negs.reset.baseline.v1`).
+    #[serde(default)]
+    pub global_reset: Option<GlobalResetBaseline>,
 }
 
 fn darkroom() -> String {
@@ -421,6 +429,8 @@ impl Default for Preferences {
             batch_custom_name: "{name}_{film}".into(),
             batch_existing: "number".into(),
             settings_tab: "Photographs".into(),
+            reset_keep_groups: String::new(),
+            global_reset: None,
         }
     }
 }

@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::crop::Size;
 use crate::json;
 use crate::negative::{self as neg, BaseStatus, FlatField};
+use crate::reset::GlobalResetBaseline;
 use crate::state::{self, ColorFilter, EditState, FilterLink, SizeMode, Stock};
 
 use super::output::{COLOR_SPACES, PREVIEW_SPACES};
@@ -23,6 +24,8 @@ pub struct Params<'a> {
     pub state: &'a EditState,
     pub defaults: &'a Value,
     pub stocks: &'a [Stock],
+    /// The saved global reset: a kept path's baseline value is its default.
+    pub baseline: Option<&'a GlobalResetBaseline>,
 }
 
 impl<'a> Params<'a> {
@@ -38,7 +41,10 @@ impl<'a> Params<'a> {
     pub fn default_value(&self, path: &str) -> &'a Value {
         match state::grain_lane(path) {
             Some((field, index)) => self.grain_preset(field, index),
-            None => json::get(self.defaults, path),
+            None => match self.baseline {
+                Some(baseline) if baseline.keeps(path) => baseline.param(path),
+                _ => json::get(self.defaults, path),
+            },
         }
     }
     pub fn film_stock(&self) -> Option<&'a Stock> {

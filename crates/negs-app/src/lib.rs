@@ -5,6 +5,7 @@
 //! and the `Model` orchestrator behind minimal `platform` and `host`
 //! boundaries.
 
+pub mod auto_straighten;
 pub mod batch;
 pub mod border;
 pub mod brightness;
@@ -41,6 +42,7 @@ pub mod platform;
 pub mod presets;
 pub mod previews;
 pub mod rendered_preview;
+pub mod reset;
 pub mod session;
 pub mod sheet_rules;
 pub mod state;

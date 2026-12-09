@@ -5,7 +5,7 @@
 //! by the angle being drawn, fitted between the caption's and label's bands
 //! (no zoom); outside the crop it is dimmed (`CROP_SHADE` at 0.6, blended
 //! encoded as Core Animation does), with a white outline, thick corner
-//! brackets, a rule-of-thirds grid while a handle is dragged and a fine 9×9
+//! brackets, the chosen composition guide (thirds by default) and a fine 9×9
 //! grid while straightening. The straightening dial takes the label's
 //! place. The crop panel replaces the inspector. Return applies, Esc
 //! cancels (unless a ratio field has focus).
@@ -22,7 +22,7 @@ use gpui::{
     AnyElement, Bounds, ContentMask, Context, Corners, CursorStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, RenderImage, Window, div,
     prelude::*, px,
 };
-use negs_app::crop::{self, CropAspect, CropSession, CropSettings, Handle, Orientation, Point, Rect, Size};
+use negs_app::crop::{self, CropAspect, CropGuide, CropSession, CropSettings, Handle, Orientation, Point, Rect, Size};
 use negs_app::picture::Picture;
 
 use crate::NegsApp;
@@ -222,6 +222,34 @@ fn bilinear(src: &[u8], w: u32, h: u32, x: f64, y: f64) -> [u8; 4] {
     [c(acc[0]), c(acc[1]), c(acc[2]), (weight_alpha * 255.0).round().clamp(0.0, 255.0) as u8]
 }
 
+/// The chosen composition guide's lines in the crop: `(x1, y1, x2, y2)`.
+/// Straightening shows the Mac's finer 9×9 grid instead.
+pub fn guide_segments(c: Rect, guide: CropGuide, fine: bool) -> Vec<(f64, f64, f64, f64)> {
+    let fractions: Vec<f64> = if fine {
+        (1..10).map(|i| i as f64 / 10.0).collect()
+    } else {
+        match guide {
+            CropGuide::Thirds => vec![1.0 / 3.0, 2.0 / 3.0],
+            CropGuide::Golden => vec![0.382, 0.618],
+            CropGuide::Fifths => vec![0.2, 0.4, 0.6, 0.8],
+            CropGuide::Center => vec![0.5],
+            CropGuide::Diagonals | CropGuide::NoGuides => Vec::new(),
+        }
+    };
+    let mut out = Vec::with_capacity(fractions.len() * 2 + 2);
+    for f in &fractions {
+        let x = c.x + c.width * f;
+        let y = c.y + c.height * f;
+        out.push((x, c.y, x, c.max_y()));
+        out.push((c.x, y, c.max_x(), y));
+    }
+    if !fine && guide == CropGuide::Diagonals {
+        out.push((c.x, c.y, c.max_x(), c.max_y()));
+        out.push((c.max_x(), c.y, c.x, c.max_y()));
+    }
+    out
+}
+
 /// `pixels` blended toward `shade` (BGRA) at `opacity`, in encoded values.
 pub fn shaded(pixels: &[u8], shade: [u8; 4], opacity: f32) -> Vec<u8> {
     let mut out = pixels.to_vec();
@@ -330,12 +358,20 @@ pub fn paint(
         });
     }
     let paper = theme_paper;
-    let lines = if session.straightening { 9 } else if session.adjusting { 3 } else { 0 };
-    for i in 1..lines {
-        let x = c.x + c.width * i as f64 / lines as f64;
-        let y = c.y + c.height * i as f64 / lines as f64;
-        p.fill(Rect::new(x, c.y, 1.0, c.height), hex_alpha(paper, 0.3));
-        p.fill(Rect::new(c.x, y, c.width, 1.0), hex_alpha(paper, 0.3));
+    let grid = hex_alpha(paper, 0.3);
+    for (x1, y1, x2, y2) in guide_segments(c, session.guide, session.straightening) {
+        if (x1 - x2).abs() < 0.01 {
+            p.fill(Rect::new(x1, c.y, 1.0, c.height), grid);
+        } else if (y1 - y2).abs() < 0.01 {
+            p.fill(Rect::new(c.x, y1, c.width, 1.0), grid);
+        } else {
+            let mut builder = gpui::PathBuilder::stroke(px(1.0));
+            builder.move_to(gpui::point(px(x1 as f32), px(y1 as f32)));
+            builder.line_to(gpui::point(px(x2 as f32), px(y2 as f32)));
+            if let Ok(path) = builder.build() {
+                p.window.paint_path(path, grid);
+            }
+        }
     }
     // The outline, a DIP outside the crop.
     p.window.paint_quad(gpui::quad(
@@ -387,11 +423,13 @@ pub struct CropPanel {
     synced: (String, String),
     /// The angle slider being dragged: its track's left and width.
     pub slider: Option<(f32, f32)>,
+    /// Auto straighten's answer when it found no clear line.
+    pub auto_message: Option<String>,
 }
 
 impl CropPanel {
     pub fn new(cx: &mut Context<NegsApp>) -> Self {
-        Self { width: InlineTextState::new(cx.focus_handle(), ""), height: InlineTextState::new(cx.focus_handle(), ""), synced: Default::default(), slider: None }
+        Self { width: InlineTextState::new(cx.focus_handle(), ""), height: InlineTextState::new(cx.focus_handle(), ""), synced: Default::default(), slider: None, auto_message: None }
     }
 }
 
@@ -716,6 +754,85 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                     }),
             ),
     );
+    // Auto straighten: one proposal from the straight lines, applied as a
+    // reversible crop draft. No clear line leaves the photograph alone.
+    let auto_enabled = app.model.image.is_some();
+    rows = rows.child(
+        div()
+            .flex()
+            .items_center()
+            .h(px(ROW_HEIGHT - 4.0))
+            .px(px(GUTTER))
+            .child(row_label("Auto", false, &theme).flex_1())
+            .child(render_word_button(
+                "crop-auto-straighten",
+                "Find Level",
+                13.0,
+                auto_enabled,
+                Some("Find the strongest straight lines and level them. Does nothing when none is clear.".into()),
+                &theme,
+                cx,
+                |this, _window, cx| {
+                    match this.model.auto_straighten_angle() {
+                        Some(degrees) => {
+                            if let Some(s) = this.model.crop_session.as_mut() {
+                                s.begin_straightening();
+                                s.straighten(degrees);
+                                s.end_straightening();
+                            }
+                            this.crop_panel.auto_message = None;
+                            this.model.crop_changed();
+                        }
+                        None => this.crop_panel.auto_message = Some("No reliable straight lines found. The photograph was left unchanged.".into()),
+                    }
+                    cx.notify();
+                },
+            )),
+    );
+    let auto_hint = app
+        .crop_panel
+        .auto_message
+        .clone()
+        .unwrap_or_else(|| "Uses the strongest straight lines. Nothing changes when none are clear.".into());
+    rows = rows.child(hint(auto_hint, false, &theme));
+
+    // Composition guides: radio rows, as the aspect list; UI only.
+    rows = rows.child(section("Composition Guides", false, &theme, window));
+    for (i, guide) in CropGuide::ALL.into_iter().enumerate() {
+        let chosen = guide == session.guide;
+        let group: gpui::SharedString = format!("crop-guide-{i}").into();
+        let (paper, dim) = (theme.paper, theme.dim);
+        rows = rows.child(
+            div()
+                .id(("crop-guide", i))
+                .group(group.clone())
+                .flex()
+                .items_center()
+                .h(px(ROW_HEIGHT - 5.0))
+                .px(px(GUTTER))
+                .gap(px(10.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _w, cx| {
+                    if let Some(s) = this.model.crop_session.as_mut() {
+                        s.guide = guide;
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .size(px(9.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .border(px(1.2))
+                        .border_color(if chosen { theme.paper } else { theme.track })
+                        .when(chosen, |d| d.bg(theme.paper))
+                        .group_hover(group.clone(), move |s| s.border_color(if chosen { paper } else { dim })),
+                )
+                .child(row_label(guide.title(), chosen, &theme).flex_1().group_hover(group, move |s| s.text_color(paper))),
+        );
+    }
+    rows = rows.child(hint("Guides help align the crop and never appear in the export.", false, &theme));
+
     // Flip left to right (a TickRow): the edit's, kept with the crop on Done.
     let paper = theme.paper;
     rows = rows.child(section("Flip", false, &theme, window)).child(
@@ -913,6 +1030,24 @@ mod tests {
     }
 
     const CANVAS: Rect = Rect::new(0.0, 0.0, 1000.0, 722.0);
+
+    #[test]
+    fn composition_guides_cover_the_crop_and_never_export() {
+        let c = Rect::new(0.0, 0.0, 300.0, 200.0);
+        let thirds = guide_segments(c, CropGuide::Thirds, false);
+        assert_eq!(thirds.len(), 4);
+        assert!(thirds.iter().any(|&(x1, _, x2, _)| (x1 - x2).abs() < 1e-9 && (x1 - 100.0).abs() < 1e-6));
+        assert_eq!(guide_segments(c, CropGuide::Golden, false).len(), 4);
+        assert_eq!(guide_segments(c, CropGuide::Fifths, false).len(), 8);
+        assert_eq!(guide_segments(c, CropGuide::Center, false).len(), 2);
+        assert_eq!(guide_segments(c, CropGuide::Diagonals, false).len(), 2);
+        assert!(guide_segments(c, CropGuide::NoGuides, false).is_empty());
+        assert_eq!(guide_segments(c, CropGuide::Thirds, true).len(), 18);
+        // The guide is UI state and never reaches the saved settings.
+        let s = session();
+        assert_eq!(s.settings(), CropSettings::default());
+        assert_eq!(s.guide, CropGuide::Thirds);
+    }
 
     #[test]
     fn handles_and_the_dial_are_found_under_the_pointer() {

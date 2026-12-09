@@ -122,6 +122,8 @@ pub struct InspectorState {
     pub open_choice: Option<OpenChoice>,
     pub open_tab_edits: Option<Tab>,
     pub open_color_picker: Option<OpenColorPicker>,
+    /// The global reset's keep groups and saved baseline.
+    pub open_reset_options: bool,
 }
 
 impl InspectorState {
@@ -142,6 +144,7 @@ impl InspectorState {
             open_choice: None,
             open_tab_edits: None,
             open_color_picker: None,
+            open_reset_options: false,
         }
     }
 
@@ -155,6 +158,7 @@ impl InspectorState {
         self.open_choice = None;
         self.open_tab_edits = None;
         self.open_color_picker = None;
+        self.open_reset_options = false;
     }
 
     pub fn set_track_bounds(&mut self, row_id: RowId, bounds: Bounds<Pixels>) {
@@ -850,6 +854,11 @@ fn render_pane_header(
     let has_photo = app.model.source.is_some();
     let can_reset = has_photo && !app.model.stocks.is_empty() && !app.model.cropping();
     let can_presets = app.model.can_change_presets();
+    let reset_help: &'static str = if app.model.global_reset_saved() && !app.model.reset_keep_groups().is_empty() {
+        "Apply your saved global reset defaults and restore the rest. You can undo this."
+    } else {
+        "Restore defaults on all tabs while keeping the film, paper, rotation, crop, border, and Image Size. You can undo this."
+    };
     let hover_paper = theme.paper;
     let word_font = theme.ui_font(FontWeight::MEDIUM);
     let (count_num_font, count_size) = theme.serif_spec(scale::EDIT_COUNT, 700.0, true);
@@ -973,9 +982,7 @@ fn render_pane_header(
                     "Reset",
                     scale::WORD_BUTTON,
                     can_reset,
-                    Some(SharedString::from(
-                        "Restore defaults on all tabs while keeping the film, paper, rotation, crop, border, and Image Size. You can undo this.",
-                    )),
+                    Some(SharedString::from(reset_help)),
                     theme,
                     cx,
                     |this, _window, cx| {
@@ -985,6 +992,27 @@ fn render_pane_header(
                         cx.notify();
                     },
                 ))
+                .child(
+                    div()
+                        .id("pane-reset-options")
+                        .w(px(20.0))
+                        .h(px(18.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .font(theme.ui_font(FontWeight::SEMIBOLD))
+                        .text_size(px(12.0))
+                        .text_color(if app.inspector.open_reset_options { theme.paper } else { theme.dim })
+                        .tooltip(crate::tooltip::tip("Choose and save global reset defaults", theme))
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            let open = !this.inspector.open_reset_options;
+                            this.inspector.close_popovers();
+                            this.inspector.open_reset_options = open;
+                            cx.notify();
+                        }))
+                        .child("…"),
+                )
                 .into_any_element()
         } else {
             div().into_any_element()
@@ -1594,6 +1622,117 @@ fn render_tab_edits_popover(
     )
 }
 
+/// The global reset's kept groups and saved baseline, under the header's
+/// ellipsis (`Keep on Reset options` on the Mac).
+fn render_reset_options_popover(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let groups = app.model.reset_keep_groups();
+    let saved = app.model.global_reset_saved();
+    let can_save = !groups.is_empty() && app.model.source.is_some();
+    let title_font = theme.ui_font(FontWeight::SEMIBOLD);
+    let (desc_font, desc_size) = theme.serif_spec(12.0, 400.0, true);
+    let rows: Vec<AnyElement> = negs_app::reset::ResetKeepGroup::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(i, group)| {
+            let on = groups.contains(&group);
+            div()
+                .id(("reset-keep", i))
+                .flex()
+                .items_center()
+                .h(px(21.0))
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _w, cx| {
+                    this.model.set_reset_keep(group, !on);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .size(px(12.0))
+                        .flex_shrink_0()
+                        .rounded(px(2.0))
+                        .border(px(1.2))
+                        .border_color(if on { theme.dim } else { theme.track })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font(theme.ui_font(FontWeight::BOLD))
+                        .text_size(px(9.0))
+                        .text_color(theme.paper)
+                        .child(if on { "✓" } else { "" }),
+                )
+                .child(
+                    div()
+                        .font(theme.ui_font(FontWeight::NORMAL))
+                        .text_size(px(11.5))
+                        .text_color(if on { theme.paper } else { theme.label })
+                        .child(group.title()),
+                )
+                .into_any_element()
+        })
+        .collect();
+
+    div()
+        .id("reset-options-popover")
+        .absolute()
+        .top(px(PANE_HEADER_HEIGHT - 6.0))
+        .right(px(14.0))
+        .w(px(262.0))
+        .p(px(12.0))
+        .rounded(px(6.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.track)
+        .shadow_md()
+        .flex()
+        .flex_col()
+        .gap(px(7.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(div().font(title_font).text_size(px(10.0)).text_color(theme.dim).child("GLOBAL RESET DEFAULTS"))
+        .child(
+            div()
+                .font(desc_font)
+                .text_size(px(desc_size))
+                .line_height(px(15.0))
+                .text_color(theme.dim)
+                .child("Choose groups, then save their current values as a preset used when resetting any photo."),
+        )
+        .children(rows)
+        .child(div().h(px(1.0)).w_full().bg(theme.line).mt(px(2.0)).mb(px(2.0)))
+        .child(
+            div()
+                .id("reset-save-baseline")
+                .w_full()
+                .h(px(27.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.0))
+                .bg(theme.fill)
+                .when(!can_save, |d| d.opacity(0.4))
+                .when(can_save, |d| {
+                    d.cursor_pointer().on_click(cx.listener(|this, _, _w, cx| {
+                        this.model.save_global_reset_defaults();
+                        cx.notify();
+                    }))
+                })
+                .font(theme.ui_font(FontWeight::MEDIUM))
+                .text_size(px(11.0))
+                .text_color(theme.on_fill)
+                .child("Save Current Values as Global Default"),
+        )
+        .when(saved, |d| {
+            d.child(
+                div()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(10.0))
+                    .text_color(theme.dim)
+                    .child("Global reset preset saved"),
+            )
+        })
+        .into_any_element()
+}
+
 /// Floating dropdown popover for choice controls (`Kind::Choice`, `FilmFormat`, etc.).
 fn render_choice_popover(
     open: &OpenChoice,
@@ -2089,8 +2228,14 @@ pub fn render_inspector_column(
         .open_color_picker
         .as_ref()
         .map(|picker| render_color_picker_popover(picker, &theme, window, cx));
-    let any_popover =
-        tab_edits_popover.is_some() || choice_popover.is_some() || color_popover.is_some();
+    let reset_popover = app
+        .inspector
+        .open_reset_options
+        .then(|| render_reset_options_popover(app, &theme, cx));
+    let any_popover = tab_edits_popover.is_some()
+        || choice_popover.is_some()
+        || color_popover.is_some()
+        || reset_popover.is_some();
 
     Some(
         div()
@@ -2112,6 +2257,7 @@ pub fn render_inspector_column(
                     if this.inspector.open_choice.is_some()
                         || this.inspector.open_tab_edits.is_some()
                         || this.inspector.open_color_picker.is_some()
+                        || this.inspector.open_reset_options
                     {
                         this.inspector.close_popovers();
                         cx.notify();
@@ -2142,6 +2288,7 @@ pub fn render_inspector_column(
             .when_some(tab_edits_popover, |el, pop| el.child(pop))
             .when_some(choice_popover, |el, pop| el.child(pop))
             .when_some(color_popover, |el, pop| el.child(pop))
+            .when_some(reset_popover, |el, pop| el.child(pop))
             .into_any_element(),
     )
 }

@@ -126,7 +126,7 @@ impl Fixture {
     }
 
     pub fn facts(&self) -> InspectorFacts<'_> {
-        let params = Params { state: &self.state, defaults: &self.defaults, stocks: &self.stocks };
+        let params = Params { state: &self.state, defaults: &self.defaults, stocks: &self.stocks, baseline: None };
         InspectorFacts {
             params,
             color_filters: ColorFilters { params, filters: &self.filters, catalog: &self.catalog },

@@ -583,6 +583,33 @@ fn mirrored(angle: f64, flip: bool) -> f64 {
     if flip && angle != 0.0 { -angle } else { angle }
 }
 
+/// Composition guides drawn over the crop; they never change pixels and
+/// never reach the export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CropGuide {
+    Thirds,
+    Golden,
+    Fifths,
+    Diagonals,
+    Center,
+    NoGuides,
+}
+
+impl CropGuide {
+    pub const ALL: [CropGuide; 6] = [Self::Thirds, Self::Golden, Self::Fifths, Self::Diagonals, Self::Center, Self::NoGuides];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Thirds => "Rule of thirds",
+            Self::Golden => "Golden ratio",
+            Self::Fifths => "Fifths",
+            Self::Diagonals => "Diagonals",
+            Self::Center => "Center cross",
+            Self::NoGuides => "No guides",
+        }
+    }
+}
+
 /// The crop being drawn. Nothing changes the edit until Done.
 #[derive(Clone, Debug)]
 pub struct CropSession {
@@ -599,8 +626,10 @@ pub struct CropSession {
     pub photo: Size,
     pub rotation: i32,
     pub flip: bool,
-    /// A handle is being dragged; the thirds grid shows.
+    /// A handle is being dragged; the chosen guide stays.
     pub adjusting: bool,
+    /// The composition guide, UI only (`CropGuide` in `Crop.swift`).
+    pub guide: CropGuide,
     /// The dial or slider is turning the photograph; a finer grid shows.
     pub straightening: bool,
     /// A ratio field has focus, so Return and Escape belong to it.
@@ -631,6 +660,7 @@ impl CropSession {
             rotation,
             flip,
             adjusting: false,
+            guide: CropGuide::Thirds,
             straightening: false,
             typing: false,
             start,
