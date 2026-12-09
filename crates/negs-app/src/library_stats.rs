@@ -13,6 +13,13 @@
 use negs_library::Flag;
 use negs_library::cull::{self, Analysis, Settings};
 
+/// The ladders' maths and the civil days are `negs_library::stats`, shared
+/// with the grid a Statistics row scopes.
+pub use negs_library::stats::{
+    Metric, aperture_index, civil_from_days, days_from_civil, focal_index, iso_index, month_length, parse_day, shutter_index,
+    shutter_seconds, weekday,
+};
+
 /// The three ranges the page offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Range {
@@ -150,38 +157,13 @@ pub struct Month {
     pub days: Vec<Option<Day>>,
 }
 
-/// The four histograms' ladders (`LibraryStatsFilter.Metric`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Metric {
-    Focal,
-    Aperture,
-    Shutter,
-    Iso,
-}
-
-impl Metric {
-    pub fn buckets(self) -> &'static [Bucket] {
-        match self {
-            Metric::Focal => &FOCAL_BUCKETS,
-            Metric::Aperture => &APERTURE_BUCKETS,
-            Metric::Shutter => &SHUTTER_BUCKETS,
-            Metric::Iso => &ISO_BUCKETS,
-        }
-    }
-
-    pub fn bucket(self, index: usize) -> Option<Bucket> {
-        self.buckets().get(index).copied()
-    }
-
-    /// The bar a frame falls in; `None` for a value the ladder can't place.
-    pub fn index(self, analysis: Option<&Analysis>) -> Option<usize> {
-        let analysis = analysis?;
-        match self {
-            Metric::Focal => focal_index(analysis.focal_length_mm?),
-            Metric::Aperture => aperture_index(analysis.aperture?),
-            Metric::Shutter => shutter_index(shutter_seconds(analysis.shutter_speed.as_deref()?)?),
-            Metric::Iso => iso_index(i64::from(analysis.iso?)),
-        }
+/// One histogram's bars, in its ladder's order.
+pub fn buckets(metric: Metric) -> &'static [Bucket] {
+    match metric {
+        Metric::Focal => &FOCAL_BUCKETS,
+        Metric::Aperture => &APERTURE_BUCKETS,
+        Metric::Shutter => &SHUTTER_BUCKETS,
+        Metric::Iso => &ISO_BUCKETS,
     }
 }
 
@@ -460,38 +442,6 @@ fn start_of_day_shifted(day: i64, months: i64) -> i64 {
     days_from_civil(year, month, month_day.min(month_length(year, month)))
 }
 
-/// Days in `month`, leap years included.
-fn month_length(year: i64, month: u32) -> i64 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        _ => {
-            if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
-                29
-            } else {
-                28
-            }
-        }
-    }
-}
-
-/// Day of the week, 0 is Sunday: the calendar's first column.
-fn weekday(day: i64) -> u32 {
-    (day + 4).rem_euclid(7) as u32
-}
-
-/// `yyyy-MM-dd` as a day number; `None` for text that isn't one.
-pub fn parse_day(text: &str) -> Option<i64> {
-    let mut parts = text.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: u32 = parts.next()?.parse().ok()?;
-    let day: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || day < 1 || day > month_length(year, month) {
-        return None;
-    }
-    Some(days_from_civil(year, month, day))
-}
-
 /// `yyyy-MM-dd`, the analysis's own spelling of a day.
 pub fn day_key(day: i64) -> String {
     let (year, month, date) = civil_from_days(day);
@@ -595,117 +545,6 @@ const ISO_BUCKETS: [Bucket; 6] = [
     Bucket { label: "ISO 2000 – 3200", count: 0 },
     Bucket { label: "ISO 6400 +", count: 0 },
 ];
-
-pub fn focal_index(value: f64) -> Option<usize> {
-    if !(value > 0.0) {
-        return None;
-    }
-    Some(if value <= 24.0 {
-        0
-    } else if value <= 34.0 {
-        1
-    } else if value <= 49.0 {
-        2
-    } else if value <= 69.0 {
-        3
-    } else if value <= 99.0 {
-        4
-    } else if value <= 199.0 {
-        5
-    } else {
-        6
-    })
-}
-
-pub fn aperture_index(value: f64) -> Option<usize> {
-    if !(value > 0.0) {
-        return None;
-    }
-    Some(if value <= 1.8 {
-        0
-    } else if value <= 2.8 {
-        1
-    } else if value <= 4.0 {
-        2
-    } else if value <= 5.6 {
-        3
-    } else if value <= 8.0 {
-        4
-    } else {
-        5
-    })
-}
-
-/// "1/125" or "0.008" as seconds.
-pub fn shutter_seconds(text: &str) -> Option<f64> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    match text.split_once('/') {
-        Some((top, bottom)) => {
-            let (top, bottom): (f64, f64) = (top.parse().ok()?, bottom.parse().ok()?);
-            (bottom > 0.0).then(|| top / bottom)
-        }
-        None => {
-            let seconds: f64 = text.parse().ok()?;
-            (seconds > 0.0).then_some(seconds)
-        }
-    }
-}
-
-pub fn shutter_index(seconds: f64) -> Option<usize> {
-    if !(seconds > 0.0) {
-        return None;
-    }
-    let ladder = [1.0 / 1000.0, 1.0 / 500.0, 1.0 / 250.0, 1.0 / 125.0, 1.0 / 60.0, 1.0 / 30.0, 1.0 / 15.0];
-    Some(ladder.iter().position(|limit| seconds <= *limit).unwrap_or(7))
-}
-
-pub fn iso_index(value: i64) -> Option<usize> {
-    if value <= 0 {
-        return None;
-    }
-    Some(if value <= 100 {
-        0
-    } else if value <= 400 {
-        1
-    } else if value <= 800 {
-        2
-    } else if value <= 1600 {
-        3
-    } else if value <= 3200 {
-        4
-    } else {
-        5
-    })
-}
-
-/// Howard Hinnant's days-from-civil: 1970-01-01 is day 0.
-fn days_from_civil(year: i64, month: u32, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let month_prime = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-/// The inverse of [`days_from_civil`]: year, month, day of the month.
-fn civil_from_days(days: i64) -> (i64, u32, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 };
-    (if month <= 2 { year + 1 } else { year }, month as u32, day)
-}
 
 #[cfg(test)]
 mod tests {

@@ -13,6 +13,7 @@ use crate::item::Item;
 use crate::json::Json;
 use crate::selection::Selection;
 use crate::sidecar::{self, Flag, Patch, LATEST_DEFAULTS};
+use crate::stats::{self, StatFilter};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -233,11 +234,68 @@ fn key_of(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// A photograph's capture day: the EXIF's own day, else the timestamp's UTC
+/// day, else the file's own day (`LibraryStats.date(of:)`). The file's day is
+/// the UTC day here: this crate reads no zone, so a frame that has only its
+/// file's date can differ from the page's count within the machine's offset
+/// of midnight.
+fn day_of(analysis: Option<&Analysis>, modified: Option<SystemTime>) -> Option<i64> {
+    if let Some(day) = analysis.and_then(|analysis| analysis.capture_day.as_deref()).and_then(stats::parse_day) {
+        return Some(day);
+    }
+    if let Some(timestamp) = analysis.and_then(|analysis| analysis.capture_timestamp) {
+        return Some(timestamp.div_euclid(86_400));
+    }
+    modified.map(|time| cull::seconds_of(time).div_euclid(86_400))
+}
+
+/// The camera a Statistics row scopes the sheet by: one body, or the frames
+/// whose analysis found no name (`LibraryStatsSelection`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Camera {
+    Named(String),
+    Unknown,
+}
+
+/// The capture days a Statistics row scopes the sheet by, half-open: the
+/// first day to the day after the last (`LibraryStatsDateFilter`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Days {
+    pub start: i64,
+    pub end: i64,
+    /// What the chip says: the page's range, or one calendar square's day.
+    pub title: String,
+}
+
+impl Days {
+    pub fn contains(&self, day: i64) -> bool {
+        day >= self.start && day < self.end
+    }
+}
+
+/// A Statistics row's scope of the sheet (`LibraryStatsSelection`): the one
+/// camera, lens, histogram bar or folder it names, within the page's days.
+/// Applying one clears every other narrowing, as the Mac's
+/// `applyStatsSelection` does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub camera: Option<Camera>,
+    pub lens: Option<String>,
+    pub stat: Option<StatFilter>,
+    /// A folder's relative path; empty at the root.
+    pub folder: Option<String>,
+    pub days: Option<Days>,
+}
+
 /// One active narrowing, as the chip row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Chip {
     Set(Set),
+    Camera(Camera),
+    Lens(String),
+    Stat(String),
     Folder(String),
+    Days(String),
     Search,
 }
 
@@ -245,6 +303,10 @@ impl Chip {
     pub fn label(&self, search: &str) -> String {
         match self {
             Chip::Set(set) => set.title().to_string(),
+            Chip::Camera(Camera::Named(name)) => name.clone(),
+            Chip::Camera(Camera::Unknown) => "Unknown camera".into(),
+            Chip::Lens(lens) => lens.clone(),
+            Chip::Stat(title) | Chip::Days(title) => title.clone(),
             Chip::Folder(path) => {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 if name.is_empty() { "Library root".into() } else { name.to_string() }
@@ -301,6 +363,12 @@ pub struct Browse {
     analysis: HashMap<String, Analysis>,
     /// The cull chips narrowing the sheet; independent of the rail's set.
     review: BTreeSet<CullFilter>,
+    /// The Statistics page's scope of the sheet: one camera, lens, histogram
+    /// bar or capture days. Independent of the rail's set.
+    camera: Option<Camera>,
+    lens: Option<String>,
+    stat: Option<StatFilter>,
+    days: Option<Days>,
     /// The thresholds the verdicts and counts read (`CullSettings`).
     settings: Settings,
     /// What `shown()` gave last, with its stamp, as indices into `photos`.
@@ -581,6 +649,29 @@ impl Browse {
                         return false;
                     }
                 }
+                let analysis = self.analysis.get(&keys[index]);
+                if let Some(camera) = &self.camera {
+                    match (camera, analysis.and_then(|analysis| analysis.camera.as_deref())) {
+                        (Camera::Named(name), Some(found)) if found == name => {}
+                        (Camera::Unknown, None) if analysis.is_some() => {}
+                        _ => return false,
+                    }
+                }
+                if let Some(lens) = &self.lens
+                    && analysis.and_then(|analysis| analysis.lens.as_deref()) != Some(lens.as_str())
+                {
+                    return false;
+                }
+                if let Some(stat) = &self.stat
+                    && !analysis.is_some_and(|analysis| stat.matches(analysis))
+                {
+                    return false;
+                }
+                if let Some(days) = &self.days
+                    && !day_of(analysis, self.photos[index].file.modified).is_some_and(|day| days.contains(day))
+                {
+                    return false;
+                }
                 true
             })
             .collect();
@@ -633,17 +724,30 @@ impl Browse {
         self.shown().len()
     }
 
-    /// The narrowings the chip row shows, in the order they were made.
+    /// The narrowings the chip row shows, the scope first as the Mac's bar
+    /// has it.
     pub fn chips(&self) -> Vec<Chip> {
         let mut chips = Vec::new();
-        if self.set != Set::All {
-            chips.push(Chip::Set(self.set));
+        if let Some(camera) = &self.camera {
+            chips.push(Chip::Camera(camera.clone()));
+        }
+        if let Some(lens) = &self.lens {
+            chips.push(Chip::Lens(lens.clone()));
+        }
+        if let Some(stat) = &self.stat {
+            chips.push(Chip::Stat(stat.title.clone()));
         }
         if let Some(folder) = &self.folder {
             chips.push(Chip::Folder(folder.clone()));
         }
+        if let Some(days) = &self.days {
+            chips.push(Chip::Days(days.title.clone()));
+        }
         if !self.search.trim().is_empty() {
             chips.push(Chip::Search);
+        }
+        if self.set != Set::All {
+            chips.push(Chip::Set(self.set));
         }
         chips
     }
@@ -651,20 +755,95 @@ impl Browse {
     pub fn clear_chip(&mut self, chip: &Chip) {
         match chip {
             Chip::Set(_) => self.set_set(Set::All),
+            Chip::Camera(_) => {
+                self.camera = None;
+                self.touch();
+                self.prune_selection();
+            }
+            Chip::Lens(_) => {
+                self.lens = None;
+                self.touch();
+                self.prune_selection();
+            }
+            Chip::Stat(_) => {
+                self.stat = None;
+                self.touch();
+                self.prune_selection();
+            }
             Chip::Folder(_) => self.set_folder(None),
+            Chip::Days(_) => {
+                self.days = None;
+                self.touch();
+                self.prune_selection();
+            }
             Chip::Search => self.set_search(""),
         }
     }
 
-    /// Clears the sets, the cull chips, the folder scope and the search.
-    /// Marks stay.
+    /// Clears the sets, the cull chips, the Statistics scope, the folder
+    /// scope and the search. Marks stay.
     pub fn clear_filters(&mut self) {
         self.set = Set::All;
         self.review.clear();
+        self.camera = None;
+        self.lens = None;
+        self.stat = None;
+        self.days = None;
         self.folder = None;
         self.search.clear();
         self.touch();
         self.prune_selection();
+    }
+
+    // MARK: The Statistics page's scope
+
+    pub fn camera_filter(&self) -> Option<&Camera> {
+        self.camera.as_ref()
+    }
+
+    pub fn lens_filter(&self) -> Option<&str> {
+        self.lens.as_deref()
+    }
+
+    pub fn stat_filter(&self) -> Option<&StatFilter> {
+        self.stat.as_ref()
+    }
+
+    pub fn date_filter(&self) -> Option<&Days> {
+        self.days.as_ref()
+    }
+
+    /// Whether a Statistics row narrows the sheet.
+    pub fn has_scope(&self) -> bool {
+        self.camera.is_some() || self.lens.is_some() || self.stat.is_some() || self.days.is_some()
+    }
+
+    /// Applies a Statistics row's scope: the sheet shows it, and the rail's
+    /// set, the cull chips, the search and the folder choice give way.
+    pub fn apply_scope(&mut self, scope: Scope) {
+        self.camera = scope.camera;
+        self.lens = scope.lens;
+        self.stat = scope.stat;
+        self.days = scope.days;
+        self.folder = scope.folder;
+        self.set = Set::All;
+        self.review.clear();
+        self.search.clear();
+        self.touch();
+        self.prune_selection();
+    }
+
+    /// Drops the row's scope; the folder choice, the search and the rail's
+    /// set stay.
+    pub fn clear_scope(&mut self) {
+        if self.has_scope() {
+            self.camera = None;
+            self.lens = None;
+            self.stat = None;
+            self.days = None;
+            self.touch();
+            self.prune_selection();
+        }
     }
 
     // MARK: Culling
@@ -1230,6 +1409,49 @@ mod tests {
         browse.set_sort(Sort::Rating);
         let ratings: Vec<u8> = browse.shown().iter().map(|p| p.rating).collect();
         assert_eq!(ratings, [5, 3, 1, 0]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_statistics_scope_narrows_the_sheet_and_its_chips() {
+        let (mut browse, root) = browsed("scope");
+        let one = root.join("one.jpg");
+        let two = root.join("shoot-a/two.jpg");
+        let four = root.join("shoot-b/four.jpg");
+        browse.set_analysis(&one, Analysis { capture_day: Some("2026-03-01".into()), camera: Some("Sony A7".into()), lens: Some("FE 24mm".into()), focal_length_mm: Some(20.0), ..Default::default() });
+        browse.set_analysis(&two, Analysis { capture_day: Some("2026-03-02".into()), camera: Some("Fuji X-T5".into()), focal_length_mm: Some(85.0), ..Default::default() });
+        browse.set_analysis(&four, Analysis { capture_day: Some("2026-03-03".into()), ..Default::default() });
+
+        browse.apply_scope(Scope { camera: Some(Camera::Named("Sony A7".into())), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.shown()[0].name(), "one.jpg");
+        assert_eq!(browse.chips(), [Chip::Camera(Camera::Named("Sony A7".into()))]);
+
+        browse.apply_scope(Scope { camera: Some(Camera::Unknown), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1, "the analyzed frame with no camera name");
+        assert_eq!(browse.shown()[0].name(), "four.jpg");
+
+        browse.apply_scope(Scope { lens: Some("FE 24mm".into()), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1);
+
+        let bar = StatFilter { metric: crate::stats::Metric::Focal, index: 0, title: "≤ 24 mm".into() };
+        browse.apply_scope(Scope { stat: Some(bar), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.chips(), [Chip::Stat("≤ 24 mm".into())]);
+
+        let first = crate::stats::parse_day("2026-03-01").unwrap();
+        let last = crate::stats::parse_day("2026-03-03").unwrap();
+        let march = Days { start: first, end: last, title: "3 Mar 2026".into() };
+        browse.apply_scope(Scope { days: Some(march), ..Scope::default() });
+        assert_eq!(browse.shown().len(), 2, "half-open: the last day is not in it");
+        assert!(!browse.has_review_filters());
+        assert_eq!(browse.set(), Set::All);
+
+        browse.set_set(Set::Picks);
+        assert_eq!(browse.shown().len(), 0, "the rail's set narrows within the scope");
+        browse.clear_filters();
+        assert_eq!(browse.shown().len(), 4);
+        assert!(!browse.has_scope());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -88,9 +88,10 @@ Linux deviations beyond the list below: no Vision, so no face landmarks,
 closed-eye count or saliency and the Closed Eyes and Back Focus chips stay
 empty; Cull Settings steps its four thresholds instead of sliding them;
 People clusters are not ported. The statistics page is ported
-(`crates/negs-app/src/library_stats.rs`, `app/src/library_shell.rs`), but its
-rows do not scope the sheet: the Linux Library has no camera, lens or date
-filter yet.
+(`crates/negs-app/src/library_stats.rs`, `app/src/library_shell.rs`), and its
+camera, lens, histogram and folder rows scope the sheet through
+`Browse::apply_scope` (`negs_library::browse::Scope`), within the page's
+range. The page's own numbers are unchanged by a scope.
 
 FlashRaw has no reduced read, so a RAW frame here is the embedded preview at
 1024 px, never a half-size develop. A full develop then resize would cost

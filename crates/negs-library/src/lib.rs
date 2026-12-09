@@ -10,6 +10,7 @@ pub mod library;
 pub mod selection;
 pub mod sha256;
 pub mod sidecar;
+pub mod stats;
 pub mod thumbnail;
 pub mod xmp;
 

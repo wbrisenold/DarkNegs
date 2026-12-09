@@ -16,5 +16,15 @@ saves it so a relaunch opens where the window was left. `Model::open` moves to
 Develop; `can_show_workspace` refuses Develop without a photograph and the
 Library while cropping.
 
+## Library statistics
+
+`library_stats.rs` is the Statistics page's model (`LibraryStats.swift`):
+totals, the shooting calendar, cameras, lenses, histograms and folders, as
+pure maths over day numbers. The histogram ladders and the civil-day helpers
+(`Metric`, `focal_index`, `parse_day`, `days_from_civil`) are re-exported from
+`negs_library::stats`, so the page's counts and the grid a row scopes read one
+set of rules. A row hands `negs_library::browse::Scope` to the sheet; this
+crate computes nothing about which frames a scope shows.
+
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.

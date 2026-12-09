@@ -21,7 +21,8 @@ use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT, TILE_STEP, 
 use negs_app::library_stats::{self, Bucket, Gear, Metric, Range, Stats};
 use negs_app::model::{LibraryKey, Workspace};
 use negs_app::sheet_rules::ThumbSize;
-use negs_library::browse::{Chip, Set, Sort, modified_text};
+use negs_library::browse::{Camera, Chip, Days, Scope, Set, Sort, modified_text};
+use negs_library::stats::StatFilter;
 use negs_library::cull::{self, Analysis, Filter as CullFilter, Settings};
 use negs_library::{Flag, Item};
 
@@ -766,7 +767,16 @@ fn centre(
     let browse = &app.model.browse;
 
     let review = browse.review_filters();
-    let title = if let Some(folder) = browse.folder_filter() {
+    let title = if let Some(camera) = browse.camera_filter() {
+        match camera {
+            Camera::Named(name) => name.clone(),
+            Camera::Unknown => "Unknown camera".to_string(),
+        }
+    } else if let Some(lens) = browse.lens_filter() {
+        lens.to_string()
+    } else if let Some(stat) = browse.stat_filter() {
+        stat.title.clone()
+    } else if let Some(folder) = browse.folder_filter() {
         if folder.is_empty() { "Library root".to_string() } else { folder.rsplit('/').next().unwrap_or(folder).to_string() }
     } else if review.len() == 1 {
         review[0].title().to_string()
@@ -988,6 +998,38 @@ fn centre(
             this.after_model_update(cx);
             cx.notify();
         }));
+        if let Some(camera) = browse.camera_filter() {
+            let word = match camera {
+                Camera::Named(name) => name.clone(),
+                Camera::Unknown => "Unknown camera".to_string(),
+            };
+            row = row.child(chip_button(theme, "library-chip-camera", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.model.browse_mut().clear_scope();
+                this.after_model_update(cx);
+                cx.notify();
+            }));
+        }
+        if let Some(lens) = browse.lens_filter() {
+            row = row.child(chip_button(theme, "library-chip-lens", lens.to_string(), browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.model.browse_mut().clear_scope();
+                this.after_model_update(cx);
+                cx.notify();
+            }));
+        }
+        if let Some(stat) = browse.stat_filter() {
+            row = row.child(chip_button(theme, "library-chip-stat", stat.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.model.browse_mut().clear_scope();
+                this.after_model_update(cx);
+                cx.notify();
+            }));
+        }
+        if let Some(days) = browse.date_filter() {
+            row = row.child(chip_button(theme, "library-chip-days", days.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.model.browse_mut().clear_scope();
+                this.after_model_update(cx);
+                cx.notify();
+            }));
+        }
         if let Some(folder) = browse.folder_filter() {
             let word = if folder.is_empty() {
                 "Library root".to_string()
@@ -2387,6 +2429,12 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     };
     let analyzing = app.model.cull.running;
     let (done, total) = (app.model.cull.done, app.model.cull.total);
+    // Every row carries the page's range, as the Mac passes its date filter.
+    let days = app.library.stats_range.date_filter(library_stats::today()).map(|filter| Days {
+        start: filter.start,
+        end: filter.end,
+        title: app.library.stats_range.title().to_string(),
+    });
 
     let head_font = theme.ui_font(FontWeight::BOLD);
     let title_font = theme.ui_font(FontWeight::BOLD);
@@ -2569,16 +2617,11 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     }
 
     // Cameras and lenses: seven rows each until asked for all.
-    let gear_rows = |gears: &[Gear], expanded: bool, limit: usize| -> Vec<AnyElement> {
-        let max = gears.iter().map(|gear| gear.count).max().unwrap_or(1);
-        let shown = if expanded { gears } else { &gears[..gears.len().min(limit)] };
-        shown.iter().map(|gear| gear_row(theme, gear, max)).collect()
-    };
     let mut cameras_body = div().flex().flex_col().gap(px(7.0));
     if stats.cameras.is_empty() {
         cameras_body = cameras_body.child(empty_note(theme, "Analyze frames to read camera names."));
     } else {
-        for row in gear_rows(&stats.cameras, app.library.stats_all_cameras, 7) {
+        for row in stats_gear_rows(theme, &stats.cameras, app.library.stats_all_cameras, 7, false, days.clone(), cx) {
             cameras_body = cameras_body.child(row);
         }
     }
@@ -2601,7 +2644,7 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     if stats.lenses.is_empty() {
         lenses_body = lenses_body.child(empty_note(theme, "Analyze frames to read lens names."));
     } else {
-        for row in gear_rows(&stats.lenses, app.library.stats_all_lenses, 7) {
+        for row in stats_gear_rows(theme, &stats.lenses, app.library.stats_all_lenses, 7, true, days.clone(), cx) {
             lenses_body = lenses_body.child(row);
         }
     }
@@ -2745,10 +2788,10 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
         .child(empty_note(theme, "Disk size is the files’ current size."));
     let library_card = stats_card(theme, "LIBRARY", Some(format!("{} folders", stats.folder_count)), library_body.into_any_element());
 
-    let focal_card = histogram_card(theme, "FOCAL LENGTH", Metric::Focal, &stats.focal_lengths, stats.analyzed);
-    let aperture_card = histogram_card(theme, "APERTURE", Metric::Aperture, &stats.apertures, stats.analyzed);
-    let shutter_card = histogram_card(theme, "SHUTTER", Metric::Shutter, &stats.shutters, stats.analyzed);
-    let iso_card = histogram_card(theme, "ISO", Metric::Iso, &stats.isos, stats.analyzed);
+    let focal_card = histogram_card(theme, "FOCAL LENGTH", Metric::Focal, &stats.focal_lengths, stats.analyzed, days.clone(), cx);
+    let aperture_card = histogram_card(theme, "APERTURE", Metric::Aperture, &stats.apertures, stats.analyzed, days.clone(), cx);
+    let shutter_card = histogram_card(theme, "SHUTTER", Metric::Shutter, &stats.shutters, stats.analyzed, days.clone(), cx);
+    let iso_card = histogram_card(theme, "ISO", Metric::Iso, &stats.isos, stats.analyzed, days.clone(), cx);
 
     let mut folders_body = div().flex().flex_col().gap(px(4.0));
     if stats.folders.is_empty() {
@@ -2756,16 +2799,24 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     } else {
         let shown = if app.library.stats_all_folders { stats.folders.len() } else { stats.folders.len().min(8) };
         for folder in &stats.folders[..shown] {
+            let scope = Scope { folder: Some(folder.path.clone()), days: days.clone(), ..Scope::default() };
+            let id = format!("stats-folder-{}", folder.path);
             folders_body = folders_body.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .py(px(2.0))
-                    .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(folder.name.clone())))
-                    .child(div().flex_1())
-                    .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(byte_count(folder.bytes)))
-                    .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.paper).child(folder.count.to_string())),
+                    .id(SharedString::from(id))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .py(px(2.0))
+                            .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(folder.name.clone())))
+                            .child(div().flex_1())
+                            .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(byte_count(folder.bytes)))
+                            .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.paper).child(folder.count.to_string())),
+                    ),
             );
         }
     }
@@ -2862,6 +2913,51 @@ fn stats_bar(theme: &GpuiTheme, value: f64, max: f64, tint: Hsla) -> AnyElement 
         .into_any_element()
 }
 
+/// A Statistics row: the sheet shows that row's photographs, as the Mac's
+/// page opens the Library on it (`openStats`).
+fn open_stats_row(app: &mut NegsApp, scope: Scope, cx: &mut Context<NegsApp>) {
+    app.model.browse_mut().apply_scope(scope);
+    app.library.page = Page::Photos;
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+/// Camera or lens rows: the first seven until asked for all, each opening
+/// the sheet on that gear.
+fn stats_gear_rows(
+    theme: &GpuiTheme,
+    gears: &[Gear],
+    expanded: bool,
+    limit: usize,
+    lens: bool,
+    days: Option<Days>,
+    cx: &mut Context<NegsApp>,
+) -> Vec<AnyElement> {
+    let max = gears.iter().map(|gear| gear.count).max().unwrap_or(1);
+    let shown = if expanded { gears } else { &gears[..gears.len().min(limit)] };
+    shown
+        .iter()
+        .map(|gear| {
+            let scope = Scope {
+                camera: (!lens).then(|| match &gear.filter {
+                    Some(name) => Camera::Named(name.clone()),
+                    None => Camera::Unknown,
+                }),
+                lens: if lens { gear.filter.clone() } else { None },
+                days: days.clone(),
+                ..Scope::default()
+            };
+            let id = format!("stats-{}-{}", if lens { "lens" } else { "camera" }, gear.name);
+            div()
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                .child(gear_row(theme, gear, max))
+                .into_any_element()
+        })
+        .collect()
+}
+
 /// A camera or lens row: its name, count, keep rate and bar.
 fn gear_row(theme: &GpuiTheme, gear: &Gear, max: usize) -> AnyElement {
     let name_font = theme.ui_font(FontWeight::MEDIUM);
@@ -2892,31 +2988,55 @@ fn gear_row(theme: &GpuiTheme, gear: &Gear, max: usize) -> AnyElement {
         .into_any_element()
 }
 
-/// One histogram: its bars, and how many frames were analyzed.
-fn histogram_card(theme: &GpuiTheme, title: &'static str, _metric: Metric, buckets: &[Bucket], analyzed: usize) -> AnyElement {
+/// One histogram: its bars, and how many frames were analyzed. A bar with
+/// frames opens the sheet on them.
+fn histogram_card(
+    theme: &GpuiTheme,
+    title: &'static str,
+    metric: Metric,
+    buckets: &[Bucket],
+    analyzed: usize,
+    days: Option<Days>,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let max = buckets.iter().map(|bucket| bucket.count).max().unwrap_or(0);
     let mut body = div().flex().flex_col().gap(px(6.0));
     if max == 0 {
         body = body.child(empty_note(theme, "No metadata in this range."));
     } else {
-        for bucket in buckets {
-            body = body.child(
+        for (index, bucket) in buckets.iter().enumerate() {
+            let bar = div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(one_line(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.label).child(bucket.label)))
+                        .child(div().flex_1())
+                        .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(bucket.count.to_string())),
+                )
+                .child(stats_bar(theme, bucket.count as f64, max as f64, theme.accent.opacity(0.8)));
+            // An empty bar has nothing to open, as the Mac's page has it.
+            let bar = if bucket.count == 0 {
+                bar.into_any_element()
+            } else {
+                let scope = Scope {
+                    stat: Some(StatFilter { metric, index, title: bucket.label.to_string() }),
+                    days: days.clone(),
+                    ..Scope::default()
+                };
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(one_line(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.label).child(bucket.label)))
-                            .child(div().flex_1())
-                            .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(bucket.count.to_string())),
-                    )
-                    .child(stats_bar(theme, bucket.count as f64, max as f64, theme.accent.opacity(0.8))),
-            );
+                    .id(SharedString::from(format!("stats-bar-{title}-{index}")))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                    .child(bar)
+                    .into_any_element()
+            };
+            body = body.child(bar);
         }
     }
     stats_card(theme, title, Some(format!("{analyzed} analyzed frames")), body.into_any_element())

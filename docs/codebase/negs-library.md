@@ -5,6 +5,27 @@ Responsibility: see `crates/negs-library/README.md` and `crates/negs-library/Car
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.
 
+## Statistics scope
+
+A Statistics row scopes the sheet through `Browse::apply_scope(Scope)`
+(`browse.rs`): one `Camera` (named, or `Unknown` for analyzed frames with no
+camera name), one lens, one histogram bar (`stats::StatFilter`) or one folder,
+within the page's capture days (`Days`, half-open). Applying a scope clears
+the rail's set, the cull chips, the search and the folder choice first, as the
+Mac's `applyStatsSelection` does. `clear_scope` drops it; `clear_filters`
+drops it with everything else. Chips show the scope and clear it one at a time.
+
+The ladder rules and the civil-day maths are `stats.rs` (`Metric`,
+`focal_index`, `aperture_index`, `shutter_index`, `iso_index`, `parse_day`,
+`days_from_civil`), shared with the page's counts in
+`crates/negs-app/src/library_stats.rs`.
+
+A photograph's day is the analysis's capture day, else the timestamp's UTC
+day, else its file's own day. The file's day is the **UTC** day here: this
+crate reads no time zone, so a frame that has only a file date can differ from
+the page's count within the machine's offset of midnight. Every other frame
+matches the page exactly.
+
 ## Linux folder watch
 
 `crates/negs-app/src/platform/unix.rs` watches the Library root with inotify
