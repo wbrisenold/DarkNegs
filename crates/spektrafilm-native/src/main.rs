@@ -3509,12 +3509,6 @@ mod tests {
         let retained = session.source_cache.output.as_ref().unwrap();
         assert_eq!(retained.id, 7);
         assert_eq!(retained.image.data, source.data);
-        eprintln!(
-            "original save state: encoding={:?} post_identity={} first={:?}",
-            retained.encoding,
-            retained.post.is_identity(),
-            &retained.image.data[..3]
-        );
         let saved = dir.join("saved.png");
         session
             .handle(
@@ -3641,12 +3635,6 @@ mod tests {
         assert_eq!(rendered.encoding, Encoding::new("Display P3", true));
         let mut clipped = rendered.image.clone();
         spektrafilm_core::pipeline::clip_to_display(&mut clipped, true);
-        eprintln!(
-            "wide save state: encoding={:?} post_identity={} first={:?}",
-            rendered.encoding,
-            rendered.post.is_identity(),
-            &clipped.data[..3]
-        );
 
         let save = |session: &mut Session, name: &str, space: &str| {
             let output = dir.join(name);

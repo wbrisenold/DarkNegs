@@ -29,7 +29,8 @@ file I/O beyond reading the data files it ships.
   `post.rs` owns their parameters and applies them after the skin shaper and
   deSatch, in the output space's own code values; the same order is in the
   WGSL, so CPU and GPU agree. Each look is exactly the identity at its
-  defaults.
+  defaults: Elastic Colour's `mix` starts at 0, so a post that does not set
+  it stays unchanged; its compression amounts remain for the controls.
 - **Checks:** `cargo test -p spektrafilm-core`.
 
 `make docs-gate` requires this page in the same branch as any

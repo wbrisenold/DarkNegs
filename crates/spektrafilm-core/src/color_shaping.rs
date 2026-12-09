@@ -94,7 +94,8 @@ impl Default for ElasticColorParams {
             hue_range: elastic_hue_range_default(),
             sat_range: elastic_sat_range_default(),
             luma_range: elastic_luma_range_default(),
-            mix: one(),
+            // Off until chosen; tool amounts stay for its controls.
+            mix: 0.0,
         }
     }
 }
