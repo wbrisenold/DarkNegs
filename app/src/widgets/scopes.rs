@@ -1,7 +1,7 @@
-//! Scopes widget (`ScopesView`, `L16`): Histogram & RGB Waveform with mode
-//! switcher, cached BGRA8 `RenderImage` waveform rasterization (VRAM-safe via
-//! `drop_image`), and bottom drag-to-resize handle constrained to
-//! `negs_app::session::SCOPE_HEIGHTS`.
+//! Scopes widget (`ScopesView`, `L16`): the five scope modes with their
+//! switcher, the diagnostic overlay tools, cached BGRA8 `RenderImage` raster
+//! conversion (VRAM-safe via `drop_image`), and bottom drag-to-resize handle
+//! constrained to `negs_app::session::SCOPE_HEIGHTS`.
 
 use std::sync::Arc;
 
@@ -9,26 +9,71 @@ use gpui::{
     Bounds, Context, Corners, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
     PathBuilder, Pixels, RenderImage, Window, canvas, div, fill, point, prelude::*, px, size,
 };
-use negs_app::histogram::{Histogram, Waveform};
+use negs_app::histogram::Histogram;
+use negs_app::overlay::Overlay;
 use negs_app::session::SCOPE_HEIGHTS;
+use negs_scopes::{Mode, SCOPE_H, SCOPE_W};
 
 use crate::color_display::bgra_to_render_image;
 use crate::theme_gpui::{GpuiTheme, hex_alpha, scale};
 use crate::widgets::controls::GUTTER;
 
-/// Fixed height of the `Histogram · Waveform ··· RGB` header row.
+/// Fixed height of the mode switcher row.
 pub const SCOPE_HEADER_HEIGHT: f32 = 16.0;
+/// Fixed height of the overlay tools row under it.
+pub const SCOPE_TOOLS_HEIGHT: f32 = 16.0;
 /// Fixed height of the bottom resize grip hit area.
 pub const SCOPE_GRIP_HEIGHT: f32 = 8.0;
-/// Vertical gap between header, plot, and grip (`6 px` each).
+/// Vertical gap between the rows, the plot and the grip (`6 px` each).
 const SCOPE_GAP: f32 = 6.0;
 /// Bottom padding under the scopes panel before the tab bar (`10 px`).
 const SCOPE_BOTTOM_PAD: f32 = 10.0;
 
-/// Total height of the Scopes section (header + plot + grip + gaps + bottom pad),
-/// used to anchor the Tab Edits popover cleanly under the tab bar (`L17`).
+/// The mode a stored pref names. Settings files from before the five scopes
+/// say "Waveform", which is the RGB waveform.
+pub fn mode_from_pref(pref: &str) -> Mode {
+    match pref {
+        "Luma" => Mode::Luma,
+        "Parade" => Mode::Parade,
+        "Vector" => Mode::Vector,
+        "Histogram" => Mode::Histogram,
+        _ => Mode::Rgb,
+    }
+}
+
+/// The pref name of a mode, as the switcher writes it.
+pub fn mode_pref(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Luma => "Luma",
+        Mode::Rgb => "RGB",
+        Mode::Parade => "Parade",
+        Mode::Vector => "Vector",
+        Mode::Histogram => "Histogram",
+    }
+}
+
+/// The right-hand note for a mode: what its axes read.
+pub fn mode_note(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Luma => "Y",
+        Mode::Rgb | Mode::Histogram => "RGB",
+        Mode::Parade => "R G B",
+        Mode::Vector => "Cb Cr",
+    }
+}
+
+/// Total height of the Scopes section (mode row, tools, plot, grip, gaps and
+/// bottom pad), used to anchor the Tab Edits popover cleanly under the tab bar
+/// (`L17`).
 pub fn scopes_total_height(scope_height: f64) -> f32 {
-    SCOPE_HEADER_HEIGHT + SCOPE_GAP + scope_height as f32 + SCOPE_GAP + SCOPE_GRIP_HEIGHT + SCOPE_BOTTOM_PAD
+    SCOPE_HEADER_HEIGHT
+        + SCOPE_GAP
+        + SCOPE_TOOLS_HEIGHT
+        + SCOPE_GAP
+        + scope_height as f32
+        + SCOPE_GAP
+        + SCOPE_GRIP_HEIGHT
+        + SCOPE_BOTTOM_PAD
 }
 
 /// Active vertical drag of the bottom scope height handle.
@@ -46,12 +91,12 @@ impl ScopeHeightDrag {
     }
 }
 
-/// Caches the GPU `RenderImage` for the RGB waveform and queues replaced images
-/// for `window.drop_image(...)`.
+/// Caches the GPU `RenderImage` for the shown scope raster and queues replaced
+/// images for `window.drop_image(...)`.
 #[derive(Default)]
 pub struct ScopesCache {
-    waveform_key: Option<(u64, usize, usize, u64)>,
-    waveform_image: Option<Arc<RenderImage>>,
+    plane_key: Option<(u64, Mode, u64)>,
+    plane_image: Option<Arc<RenderImage>>,
     pending_drops: Vec<Arc<RenderImage>>,
 }
 
@@ -62,52 +107,48 @@ impl ScopesCache {
         }
     }
 
-    /// Returns a cached BGRA8 `RenderImage` for `wf`, rebuilding only when its
-    /// contents change.
-    pub fn resolve_waveform(
+    /// Returns a cached BGRA8 `RenderImage` for the mode's raster, rebuilding
+    /// only when the pixels change.
+    pub fn resolve_plane(
         &mut self,
-        wf: &Waveform,
+        planes: Option<&negs_scopes::Planes>,
+        mode: Mode,
         picture_id: u64,
     ) -> Option<Arc<RenderImage>> {
-        if wf.samples == 0 || wf.width == 0 {
-            return None;
+        let plane = planes.and_then(|planes| planes.plane(mode))?;
+        let key = (picture_id, mode, plane_fingerprint(plane));
+        if self.plane_key == Some(key) {
+            return self.plane_image.clone();
         }
-        let key = (picture_id, wf.width, wf.samples, waveform_fingerprint(wf));
-        if self.waveform_key == Some(key) {
-            return self.waveform_image.clone();
-        }
-        let img = waveform_to_render_image(wf);
-        if let Some(old) = self.waveform_image.replace(img.clone()) {
+        let img = plane_to_render_image(plane);
+        if let Some(old) = self.plane_image.replace(img.clone()) {
             self.pending_drops.push(old);
         }
-        self.waveform_key = Some(key);
+        self.plane_key = Some(key);
         Some(img)
     }
 }
 
-fn waveform_fingerprint(wf: &Waveform) -> u64 {
+fn plane_fingerprint(plane: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let step = (wf.red.len() / 512).max(1);
-    for channel in [&wf.red, &wf.green, &wf.blue] {
-        for &v in channel.iter().step_by(step) {
-            h ^= v as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
+    let step = (plane.len() / 256).max(1);
+    for &v in plane.iter().step_by(step) {
+        h ^= v as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
 }
 
-/// Converts `Waveform::raster()` (premultiplied RGBA) into a GPUI BGRA8 `RenderImage`.
-pub fn waveform_to_render_image(wf: &Waveform) -> Arc<RenderImage> {
-    let raster = wf.raster();
-    let mut bgra = Vec::with_capacity(raster.len() * 4);
-    for [r, g, b, a] in raster {
-        bgra.push(b);
-        bgra.push(g);
-        bgra.push(r);
-        bgra.push(a);
+/// Converts one straight-alpha RGBA scope raster into a premultiplied BGRA8
+/// `RenderImage`: what GPUI composites.
+pub fn plane_to_render_image(plane: &[u8]) -> Arc<RenderImage> {
+    let mut bgra = Vec::with_capacity(SCOPE_W * SCOPE_H * 4);
+    for pixel in plane.chunks_exact(4) {
+        let alpha = pixel[3] as u32;
+        let premultiply = |value: u8| (value as u32 * alpha / 255) as u8;
+        bgra.extend_from_slice(&[premultiply(pixel[2]), premultiply(pixel[1]), premultiply(pixel[0]), pixel[3]]);
     }
-    bgra_to_render_image(bgra, wf.width as u32, 256)
+    bgra_to_render_image(bgra, SCOPE_W as u32, SCOPE_H as u32)
 }
 
 fn paint_histogram_channel(
@@ -150,80 +191,27 @@ fn paint_histogram_channel(
     }
 }
 
-/// Renders the Scopes header (`Histogram` · `Waveform` + right `RGB`),
-/// borderless `bg` plot well, and bottom height resize grip (`L16`).
+/// Renders the Scopes rows (mode switcher, overlay tools), borderless `bg`
+/// plot well, and bottom height resize grip (`L16`).
 #[allow(clippy::too_many_arguments)]
 pub fn render_scopes<V: 'static>(
-    is_waveform: bool,
+    mode: Mode,
     scope_height: f64,
     dragging_height: bool,
     has_photo: bool,
     histogram: Option<Histogram>,
-    waveform_img: Option<Arc<RenderImage>>,
+    plane_img: Option<Arc<RenderImage>>,
+    overlay: Overlay,
     theme: &GpuiTheme,
     cx: &mut Context<V>,
-    on_select_mode: impl Fn(&mut V, &'static str, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_select_mode: impl Fn(&mut V, Mode, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_overlay: impl Fn(&mut V, Overlay, &mut Window, &mut Context<V>) + Clone + 'static,
     on_grip_down: impl Fn(&mut V, &MouseDownEvent, &mut Window, &mut Context<V>) + 'static,
 ) -> gpui::AnyElement {
     let grid_line = theme.line;
-    let on_hist = on_select_mode.clone();
-    let on_wave = on_select_mode;
-    let show_empty = !has_photo || histogram.is_none();
+    let show_empty = !has_photo || (mode == Mode::Histogram && histogram.is_none());
 
-    let plot_element = if is_waveform {
-        let wave_canvas = canvas(
-            |_bounds, _window, _cx| {},
-            move |bounds: Bounds<Pixels>, (), window, _cx| {
-                for frac in [0.25f32, 0.5, 0.75] {
-                    let y = bounds.origin.y + px((f32::from(bounds.size.height) * frac).floor());
-                    window.paint_quad(fill(
-                        Bounds {
-                            origin: point(bounds.origin.x, y),
-                            size: size(bounds.size.width, px(1.0)),
-                        },
-                        grid_line,
-                    ));
-                }
-                if let Some(img) = &waveform_img {
-                    let _ = window.paint_image(
-                        bounds,
-                        Corners::default(),
-                        img.clone(),
-                        0,
-                        false,
-                    );
-                }
-            },
-        )
-        .flex_1()
-        .h_full();
-
-        div()
-            .flex()
-            .size_full()
-            .p(px(6.0))
-            .gap(px(4.0))
-            .child(
-                div()
-                    .w(px(22.0))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .items_end()
-                    .font(theme.ui_font(FontWeight::NORMAL))
-                    .text_size(px(9.0))
-                    .line_height(px(10.0))
-                    .text_color(theme.dim)
-                    .child("100")
-                    .child("75")
-                    .child("50")
-                    .child("25")
-                    .child("0"),
-            )
-            .child(wave_canvas)
-            .into_any_element()
-    } else {
+    let plot_element = if mode == Mode::Histogram {
         let hist_canvas = canvas(
             |_bounds, _window, _cx| {},
             move |bounds: Bounds<Pixels>, (), window, _cx| {
@@ -249,46 +237,130 @@ pub fn render_scopes<V: 'static>(
                 if peak <= 0.0 {
                     return;
                 }
-                paint_histogram_channel(
-                    window,
-                    &hist.red,
-                    peak,
-                    inset,
-                    hex_alpha(0xff6b6b, 0.40),
-                    hex_alpha(0xff6b6b, 0.90),
-                );
-                paint_histogram_channel(
-                    window,
-                    &hist.green,
-                    peak,
-                    inset,
-                    hex_alpha(0x6bcc78, 0.40),
-                    hex_alpha(0x6bcc78, 0.90),
-                );
-                paint_histogram_channel(
-                    window,
-                    &hist.blue,
-                    peak,
-                    inset,
-                    hex_alpha(0x4d96ff, 0.40),
-                    hex_alpha(0x4d96ff, 0.90),
-                );
+                paint_histogram_channel(window, &hist.red, peak, inset, hex_alpha(0xff6b6b, 0.40), hex_alpha(0xff6b6b, 0.90));
+                paint_histogram_channel(window, &hist.green, peak, inset, hex_alpha(0x6bcc78, 0.40), hex_alpha(0x6bcc78, 0.90));
+                paint_histogram_channel(window, &hist.blue, peak, inset, hex_alpha(0x4d96ff, 0.40), hex_alpha(0x4d96ff, 0.90));
             },
         )
         .size_full();
 
         hist_canvas.into_any_element()
+    } else {
+        let keeps_circle = mode == Mode::Vector;
+        let plane_canvas = canvas(
+            |_bounds, _window, _cx| {},
+            move |bounds: Bounds<Pixels>, (), window, _cx| {
+                // The raster's graticule is burnt in; a circle stays a circle.
+                let draw = if keeps_circle {
+                    let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+                    Bounds {
+                        origin: point(
+                            bounds.origin.x + px(((f32::from(bounds.size.width) - side) * 0.5).max(0.0)),
+                            bounds.origin.y + px(((f32::from(bounds.size.height) - side) * 0.5).max(0.0)),
+                        ),
+                        size: size(px(side), px(side)),
+                    }
+                } else {
+                    bounds
+                };
+                if !keeps_circle {
+                    for frac in [0.25f32, 0.5, 0.75] {
+                        let y = draw.origin.y + px((f32::from(draw.size.height) * frac).floor());
+                        window.paint_quad(fill(
+                            Bounds {
+                                origin: point(draw.origin.x, y),
+                                size: size(draw.size.width, px(1.0)),
+                            },
+                            grid_line,
+                        ));
+                    }
+                }
+                if let Some(img) = &plane_img {
+                    let _ = window.paint_image(draw, Corners::default(), img.clone(), 0, false);
+                }
+            },
+        )
+        .flex_1()
+        .h_full();
+
+        let mut row = div().flex().size_full().p(px(6.0)).gap(px(4.0));
+        if !keeps_circle {
+            row = row.child(
+                div()
+                    .w(px(22.0))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .items_end()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(9.0))
+                    .line_height(px(10.0))
+                    .text_color(theme.dim)
+                    .child("100")
+                    .child("75")
+                    .child("50")
+                    .child("25")
+                    .child("0"),
+            );
+        }
+        row.child(plane_canvas).into_any_element()
     };
 
-    let grip_color = if dragging_height {
-        theme.dim
-    } else {
-        theme.track
-    };
+    let grip_color = if dragging_height { theme.dim } else { theme.track };
     let grip_hover = theme.dim;
     let word_font = theme.ui_font(FontWeight::MEDIUM);
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let (empty_font, empty_size) = theme.serif_spec(scale::HINT, 400.0, true);
+    let mode_font = theme.ui_font(FontWeight::MEDIUM);
+
+    let mut switcher = div().flex().items_center().gap(px(2.0));
+    for option in Mode::ALL {
+        let selected = option == mode;
+        let on_select = on_select_mode.clone();
+        switcher = switcher.child(
+            div()
+                .id(option.label())
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .rounded(px(3.0))
+                .when(selected, |el| el.bg(theme.paper.opacity(0.14)))
+                .font(mode_font.clone())
+                .text_size(px(10.0))
+                .text_color(if selected { theme.paper } else { theme.dim })
+                .active(|s| s.opacity(0.62))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    on_select(this, option, window, cx);
+                }))
+                .child(option.label()),
+        );
+    }
+
+    let mut tools = div().flex().items_center().gap(px(10.0));
+    for option in Overlay::ALL {
+        let selected = option == overlay;
+        tools = tools.child(
+            div()
+                .id(option.label())
+                .cursor_pointer()
+                .font(note_font.clone())
+                .text_size(px(9.0))
+                .text_color(if selected { theme.paper } else { theme.dim })
+                .rounded(px(3.0))
+                .when(selected, |el| el.bg(theme.paper.opacity(0.14)))
+                .px(px(3.0))
+                .active(|s| s.opacity(0.62))
+                .on_click(cx.listener({
+                    let on_overlay = on_overlay.clone();
+                    move |this, _, window, cx| on_overlay(this, option, window, cx)
+                }))
+                .child(option.label()),
+        );
+    }
 
     div()
         .w_full()
@@ -297,53 +369,25 @@ pub fn render_scopes<V: 'static>(
         .flex()
         .flex_col()
         .gap(px(SCOPE_GAP))
-        // Header switcher: Histogram · Waveform ... RGB
+        // Mode switcher: L · RGB · P · V · H, and the mode's axes.
         .child(
             div()
                 .h(px(SCOPE_HEADER_HEIGHT))
                 .flex()
                 .items_center()
                 .justify_between()
+                .child(switcher)
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(14.0))
-                        .child(
-                            div()
-                                .id("scope-mode-histogram")
-                                .cursor_pointer()
-                                .font(word_font.clone())
-                                .text_size(px(scale::SCOPE_WORD))
-                                .text_color(if !is_waveform { theme.paper } else { theme.dim })
-                                .active(|s| s.opacity(0.62))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    on_hist(this, "Histogram", window, cx);
-                                }))
-                                .child("Histogram"),
-                        )
-                        .child(
-                            div()
-                                .id("scope-mode-waveform")
-                                .cursor_pointer()
-                                .font(word_font)
-                                .text_size(px(scale::SCOPE_WORD))
-                                .text_color(if is_waveform { theme.paper } else { theme.dim })
-                                .active(|s| s.opacity(0.62))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    on_wave(this, "Waveform", window, cx);
-                                }))
-                                .child("Waveform"),
-                        ),
-                )
-                .child(
-                    div()
-                        .font(note_font)
-                        .text_size(px(scale::SCOPE_NOTE))
+                        .pl(px(8.0))
+                        .font(word_font)
+                        .text_size(px(scale::SCOPE_WORD))
                         .text_color(theme.dim)
-                        .child("RGB"),
+                        .child(mode_note(mode)),
                 ),
         )
+        // Overlay tools: the Mac's five toggles, one at a time.
+        .child(div().h(px(SCOPE_TOOLS_HEIGHT)).flex().items_center().child(tools))
         // Borderless plot well in `bg`
         .child(
             div()
@@ -401,15 +445,10 @@ pub fn render_scopes<V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use negs_app::crop::{CropSettings, Orientation};
-    use negs_app::histogram::Scopes;
 
     #[test]
     fn scope_height_drag_clamps_to_session_bounds() {
-        let drag = ScopeHeightDrag {
-            start_y: 100.0,
-            start_height: SCOPE_HEIGHTS.0,
-        };
+        let drag = ScopeHeightDrag { start_y: 100.0, start_height: SCOPE_HEIGHTS.0 };
         assert_eq!(drag.height_for_y(100.0), SCOPE_HEIGHTS.0);
         assert_eq!(drag.height_for_y(20.0), SCOPE_HEIGHTS.0);
         assert_eq!(drag.height_for_y(200.0), SCOPE_HEIGHTS.0 + 100.0);
@@ -418,23 +457,27 @@ mod tests {
 
     #[test]
     fn scopes_total_height_tracks_plot_height() {
-        assert_eq!(scopes_total_height(88.0), 134.0);
-        assert_eq!(scopes_total_height(188.0), 234.0);
+        assert_eq!(scopes_total_height(88.0), 156.0);
+        assert_eq!(scopes_total_height(188.0), 256.0);
     }
 
     #[test]
-    fn waveform_converts_to_valid_render_image() {
-        let mut rgba = vec![0u8; 16 * 8 * 4];
-        for px_i in 0..(16 * 8) {
-            rgba[px_i * 4] = 180;
-            rgba[px_i * 4 + 1] = 120;
-            rgba[px_i * 4 + 2] = 60;
-            rgba[px_i * 4 + 3] = 255;
+    fn stored_modes_round_trip_and_old_waveform_is_rgb() {
+        for mode in Mode::ALL {
+            assert_eq!(mode_from_pref(mode_pref(mode)), mode);
         }
-        let scopes = Scopes::shown(&rgba, 16, 8, &CropSettings::default(), Orientation::new(0, false), 1024);
-        assert!(scopes.waveform.samples > 0);
-        let img = waveform_to_render_image(&scopes.waveform);
-        assert_eq!(img.size(0).width.0, scopes.waveform.width as i32);
-        assert_eq!(img.size(0).height.0, 256);
+        assert_eq!(mode_from_pref("Waveform"), Mode::Rgb);
+        assert_eq!(mode_from_pref(""), Mode::Rgb);
+    }
+
+    #[test]
+    fn plane_converts_to_a_premultiplied_render_image() {
+        let mut plane = vec![0u8; SCOPE_W * SCOPE_H * 4];
+        for pixel in plane.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[200, 100, 50, 128]);
+        }
+        let img = plane_to_render_image(&plane);
+        assert_eq!(img.size(0).width.0, SCOPE_W as i32);
+        assert_eq!(img.size(0).height.0, SCOPE_H as i32);
     }
 }

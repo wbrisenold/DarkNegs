@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Result, ensure};
 
-use crate::crop::CropSettings;
+use crate::crop::{CropSettings, Orientation};
 use crate::histogram::Scopes;
 use crate::host;
 
@@ -153,6 +153,50 @@ impl Picture {
     pub fn scopes(&self, crop: &CropSettings, orientation: crate::crop::Orientation) -> Scopes {
         let (rgba, w, h) = &self.inner.small;
         Scopes::shown(rgba, *w as usize, *h as usize, crop, orientation, 1 << 20)
+    }
+
+    /// The crop as the canvas shows it: RGBA8, turned upright and mirrored as
+    /// `orientation` says, sampled on an even grid of at most `max_pixels`.
+    /// The overlays and the scope rasters read this copy.
+    pub fn shown_pixels(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(Vec<u8>, usize, usize)> {
+        let (rgba, width, height) = &self.inner.small;
+        let (width, height) = (*width as usize, *height as usize);
+        let area = crop.pixels(crate::crop::Size::new(width as f64, height as f64));
+        if area.width < 1.0 || area.height < 1.0 || max_pixels == 0 || rgba.len() < width * height * 4 {
+            return None;
+        }
+        let (aw, ah) = (area.width as usize, area.height as usize);
+        let columns = aw.min(max_pixels).min(((max_pixels as f64 * aw as f64 / ah as f64).sqrt() as usize).max(1));
+        let rows = ah.min((max_pixels / columns).max(1));
+        let turn = orientation.turns.rem_euclid(4);
+        let (shown_width, shown_height) = if turn % 2 == 0 { (columns, rows) } else { (rows, columns) };
+        let mut shown = vec![0u8; shown_width * shown_height * 4];
+        // A straightened crop is in the turned frame: turn each sample back
+        // to the photograph.
+        let (sin, cos) = (-crop.angle * std::f64::consts::PI / 180.0).sin_cos();
+        let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
+        for row in 0..rows {
+            for column in 0..columns {
+                let dx = area.x + (column as f64 + 0.5) * area.width / columns as f64 - cx;
+                let dy = area.y + (row as f64 + 0.5) * area.height / rows as f64 - cy;
+                let (x, y) = ((cx + dx * cos - dy * sin).floor(), (cy + dx * sin + dy * cos).floor());
+                if x < 0.0 || y < 0.0 || x as usize >= width || y as usize >= height {
+                    continue;
+                }
+                let column = if orientation.flip { columns - 1 - column } else { column };
+                let (sx, sy) = match turn {
+                    1 => (rows - 1 - row, column),
+                    2 => (columns - 1 - column, rows - 1 - row),
+                    3 => (row, columns - 1 - column),
+                    _ => (column, row),
+                };
+                let source = (y as usize * width + x as usize) * 4;
+                let target = (sy * shown_width + sx) * 4;
+                shown[target..target + 3].copy_from_slice(&rgba[source..source + 3]);
+                shown[target + 3] = 255;
+            }
+        }
+        Some((shown, shown_width, shown_height))
     }
 }
 

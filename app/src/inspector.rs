@@ -17,6 +17,7 @@ use negs_app::inspector_view::{
 };
 use negs_app::masks::{MaskField, MaskSource};
 use negs_app::model::{Model, Pane, dirty};
+use negs_app::overlay::Overlay;
 use negs_app::negative::Pick;
 use negs_app::session::SCOPE_HEIGHTS;
 use negs_app::state;
@@ -34,7 +35,7 @@ use crate::widgets::controls::{
     render_section_header, render_tick_box, render_toggle_row, render_word_button,
 };
 use crate::widgets::scopes::{
-    ScopeHeightDrag, ScopesCache, render_scopes, scopes_total_height,
+    ScopeHeightDrag, ScopesCache, mode_from_pref, mode_pref, render_scopes, scopes_total_height,
 };
 use crate::widgets::slider::{SliderCallbacks, SliderDrag, render_ink_slider};
 use crate::widgets::text_input::{
@@ -1818,17 +1819,14 @@ pub fn render_inspector_column(
     let theme = app.theme.clone();
     let is_presets = app.model.pane() == Pane::Presets;
 
-    // Resolve cached waveform RenderImage before immutable borrows below.
-    let is_waveform = app.model.prefs.scope_mode == "Waveform";
+    // Resolve the cached scope raster before immutable borrows below.
+    let scope_mode = mode_from_pref(&app.model.prefs.scope_mode);
     let picture_id = app.model.image.as_ref().map_or(0, |p| p.id);
-    let waveform_img = if is_waveform {
-        app.model
-            .waveform
-            .as_ref()
-            .and_then(|wf| app.inspector.scopes_cache.resolve_waveform(wf, picture_id))
-    } else {
-        None
-    };
+    let plane_img = app
+        .inspector
+        .scopes_cache
+        .resolve_plane(app.model.scopes.as_ref(), scope_mode, picture_id);
+    let overlay_mode = Overlay::from_key(&app.model.prefs.overlay_mode);
 
     let pane_header = render_pane_header(app, &view, &theme, cx);
     let compare_words = if app.grid.covers() { None } else { crate::compare_view::note_words(app) };
@@ -1861,21 +1859,28 @@ pub fn render_inspector_column(
             .into_any_element()
     } else {
         let scopes = render_scopes(
-            is_waveform,
+            scope_mode,
             app.inspector.scope_height,
             app.inspector.active_scope_drag.is_some(),
             app.model.source.is_some(),
             app.model.histogram.clone(),
-            waveform_img,
+            plane_img,
+            overlay_mode,
             &theme,
             cx,
             |this, mode, _window, cx| {
-                if this.model.prefs.scope_mode != mode {
-                    this.model.prefs.scope_mode = mode.into();
+                let pref = mode_pref(mode);
+                if this.model.prefs.scope_mode != pref {
+                    this.model.prefs.scope_mode = pref.into();
                     this.model.prefs.save();
                     this.model.dirty |= dirty::HISTOGRAM | dirty::INSPECTOR;
                     cx.notify();
                 }
+            },
+            |this, overlay, _window, cx| {
+                let current = Overlay::from_key(&this.model.prefs.overlay_mode);
+                this.model.set_overlay(if current == overlay { Overlay::Off } else { overlay });
+                cx.notify();
             },
             |this, event, _window, cx| {
                 if event.click_count >= 2 {
@@ -2569,7 +2574,7 @@ mod tests {
     #[test]
     fn tab_edits_anchor_tracks_scope_height() {
         let base = tab_edits_anchor_y(88.0);
-        assert_eq!(base, 42.0 + 134.0 + 50.0 + 4.0);
+        assert_eq!(base, 42.0 + 156.0 + 50.0 + 4.0);
         assert_eq!(tab_edits_anchor_y(188.0), base + 100.0);
     }
 

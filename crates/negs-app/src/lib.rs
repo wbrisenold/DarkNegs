@@ -33,6 +33,8 @@ pub mod masks;
 pub mod match_cache;
 pub mod model;
 pub mod negative;
+/// The photograph's diagnostic overlays (`ImageScopes`).
+pub mod overlay;
 pub mod photo_facts;
 pub mod picture;
 pub mod platform;

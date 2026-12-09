@@ -180,6 +180,8 @@ pub struct CanvasState {
     pub mask_stroke: Option<MaskStroke>,
     /// Cached mask overlay, keyed by the mask and the displayed photograph.
     mask_overlay: Option<(MaskOverlayKey, PreparedImage)>,
+    /// Cached diagnostic overlay, keyed by the mode and the photograph.
+    diagnostic_overlay: Option<(OverlayKey, PreparedImage)>,
     /// Bumped by every local brush stamp so the overlay cache notices.
     mask_revision: u64,
 }
@@ -192,6 +194,14 @@ pub struct MaskStroke {
     pub last: (f32, f32),
     pub radius: f32,
     pub erase: bool,
+}
+
+/// What a diagnostic overlay image was painted for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OverlayKey {
+    picture_id: u64,
+    revision: u64,
+    mode: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,6 +255,7 @@ impl Default for CanvasState {
             pending_drops: Vec::new(),
             mask_stroke: None,
             mask_overlay: None,
+            diagnostic_overlay: None,
             mask_revision: 0,
         }
     }
@@ -267,6 +278,9 @@ impl CanvasState {
             self.pending_drops.push(old.render_image);
         }
         if let Some((_, old)) = self.mask_overlay.take() {
+            self.pending_drops.push(old.render_image);
+        }
+        if let Some((_, old)) = self.diagnostic_overlay.take() {
             self.pending_drops.push(old.render_image);
         }
         self.mask_stroke = None;
@@ -509,6 +523,40 @@ impl CanvasState {
         let render_image = crate::color_display::bgra_to_render_image(bgra, tw, th);
         let prepared = PreparedImage { render_image, region: None };
         if let Some((_, old)) = self.mask_overlay.replace((key, prepared.clone())) {
+            self.pending_drops.push(old.render_image);
+        }
+        Some(prepared)
+    }
+
+    /// The diagnostic overlay at the photograph's on-screen rectangle, turned
+    /// from the model's premultiplied RGBA into GPUI's BGRA. Painted only when
+    /// the model has one, and rebuilt only when it changes.
+    pub fn diagnostic_overlay_image(
+        &mut self,
+        model: &negs_app::model::Model,
+        image_rect: Rect,
+    ) -> Option<PreparedImage> {
+        if image_rect.width <= 1.0 || image_rect.height <= 1.0 {
+            return None;
+        }
+        let raster = model.overlay.as_ref()?;
+        let key = OverlayKey {
+            picture_id: model.image.as_ref().map_or(0, |picture| picture.id),
+            revision: model.revision(),
+            mode: model.prefs.overlay_mode.clone(),
+        };
+        if let Some((cached, overlay)) = &self.diagnostic_overlay
+            && *cached == key
+        {
+            return Some(overlay.clone());
+        }
+        let mut bgra = Vec::with_capacity(raster.rgba.len());
+        for pixel in raster.rgba.chunks_exact(4) {
+            bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+        let render_image = crate::color_display::bgra_to_render_image(bgra, raster.width as u32, raster.height as u32);
+        let prepared = PreparedImage { render_image, region: None };
+        if let Some((_, old)) = self.diagnostic_overlay.replace((key, prepared.clone())) {
             self.pending_drops.push(old.render_image);
         }
         Some(prepared)
@@ -816,6 +864,8 @@ struct Scene {
     cursor: CursorStyle,
     mask_overlay: Option<PreparedImage>,
     mask_rect: Rect,
+    /// The diagnostic overlay over the photograph, when one is on.
+    overlay: Option<PreparedImage>,
 }
 
 /// Renders either the darkroom empty state or the live color-managed photo canvas.
@@ -878,9 +928,16 @@ pub fn render_canvas(
     } else {
         None
     };
+    let overlay_image = if app.model.overlay.is_some() && !app.model.cropping() {
+        let (canvas, model) = (&mut app.canvas, &app.model);
+        canvas.diagnostic_overlay_image(model, mask_rect)
+    } else {
+        None
+    };
     let scene = Scene {
         mask_overlay,
         mask_rect,
+        overlay: overlay_image,
         words: print_words(app),
         ink,
         serif: theme.serif_family.clone(),
@@ -1344,6 +1401,21 @@ pub fn render_canvas(
                         }
                     } else if let Some(prim) = &prepared_primary {
                         paint_prepared(window, prim);
+                        // The overlay was painted from the shown crop: it fits
+                        // only while the whole photograph is on screen.
+                        if !hide_photo
+                            && !scene.upside_down
+                            && prim.region.is_none()
+                            && let Some(overlay) = &scene.overlay
+                        {
+                            let _ = window.paint_image(
+                                photo_bounds,
+                                Corners::default(),
+                                overlay.render_image.clone(),
+                                0,
+                                false,
+                            );
+                        }
                         if !hide_photo
                             && let Some(overlay) = &scene.mask_overlay
                         {

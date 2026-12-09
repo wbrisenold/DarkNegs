@@ -33,6 +33,7 @@ gpui = { version = "0.2.2", default-features = false, features = ["runtime_shade
 negs-app = { path = "../crates/negs-app" }
 negs-marks = { path = "../crates/negs-marks" }
 negs-library = { path = "../crates/negs-library" }
+negs-scopes = { path = "../crates/negs-scopes" }
 spektrafilm-io = { path = "../crates/spektrafilm-io", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
 smallvec = "1"

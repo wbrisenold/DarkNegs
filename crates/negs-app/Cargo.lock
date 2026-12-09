@@ -945,6 +945,7 @@ dependencies = [
  "negs-cull",
  "negs-library",
  "negs-marks",
+ "negs-scopes",
  "serde",
  "serde_json",
  "spektrafilm-io",
@@ -968,6 +969,10 @@ version = "0.21.0"
 
 [[package]]
 name = "negs-marks"
+version = "0.21.0"
+
+[[package]]
+name = "negs-scopes"
 version = "0.21.0"
 
 [[package]]

@@ -17,6 +17,7 @@ use crate::border::{BorderColor, BorderSettings, BorderStyle};
 use crate::crop::{CropSession, CropSettings, Size};
 use crate::engine::{self, EngineClient, EnginePaths, ExportEngine, ExportHandle, ExportRequest};
 use crate::histogram::{Histogram, Waveform};
+use crate::overlay::{self, Overlay};
 use crate::inspector_view;
 use crate::json;
 use crate::picture::Picture;
@@ -537,6 +538,10 @@ pub struct Model {
     pub histogram: Option<Histogram>,
     /// The RGB waveform of the same pixels, across the photograph as shown.
     pub waveform: Option<Waveform>,
+    /// The five scope rasters of the same pixels, whichever mode shows them.
+    pub scopes: Option<negs_scopes::Planes>,
+    /// The diagnostic overlay over the photograph, when one is on.
+    pub overlay: Option<overlay::Raster>,
     /// The tone graph's curve for the current film, paper and settings, or
     /// the last ones until the next arrives.
     pub tone_curve: Option<Curve>,
@@ -791,6 +796,8 @@ impl Model {
             original: None,
             histogram: None,
             waveform: None,
+            scopes: None,
+            overlay: None,
             tone_curve: None,
             film_histogram: None,
             image_size: Size::ZERO,
@@ -3722,26 +3729,46 @@ impl Model {
         let Some(image) = self.image.clone() else {
             self.histogram = None;
             self.waveform = None;
+            self.scopes = None;
+            self.overlay = None;
             self.mark(dirty::HISTOGRAM);
             return;
         };
         let (request, crop, rotation) = (self.histogram_request, self.state.crop, self.state.orientation());
+        let mode = Overlay::from_key(&self.prefs.overlay_mode);
+        let wide = image.wide;
         #[cfg(test)]
         let background = host::testing::background();
         std::thread::spawn(move || {
             #[cfg(test)]
             let _background = background;
             let scopes = image.scopes(&crop, rotation);
+            // The same shown crop feeds the five scope rasters and the overlay.
+            let shown = image.shown_pixels(&crop, rotation, 1 << 20);
+            let planes = shown.as_ref().and_then(|(rgba, width, height)| {
+                negs_scopes::Frame::new(rgba, *width, *height).map(|frame| negs_scopes::planes(&frame))
+            });
+            let overlay = shown.as_ref().and_then(|(rgba, width, height)| overlay::Raster::paint(mode, rgba, *width, *height, wide));
             host::post(move |model: &mut Model| {
-                if request == model.histogram_request
-                    && (model.histogram.as_ref() != Some(&scopes.histogram) || model.waveform.as_ref() != Some(&scopes.waveform))
-                {
+                if request == model.histogram_request {
                     model.histogram = Some(scopes.histogram);
                     model.waveform = Some(scopes.waveform);
+                    model.scopes = planes;
+                    model.overlay = overlay;
                     model.mark(dirty::HISTOGRAM);
                 }
             });
         });
+    }
+
+    /// Turns a diagnostic overlay on, or another one, or off.
+    pub fn set_overlay(&mut self, mode: Overlay) {
+        if self.prefs.overlay_mode != mode.key() {
+            self.prefs.overlay_mode = mode.key().to_string();
+            self.prefs.save();
+            self.update_histogram();
+            self.mark(dirty::HISTOGRAM | dirty::CANVAS | dirty::INSPECTOR);
+        }
     }
 
     // MARK: Tone graph

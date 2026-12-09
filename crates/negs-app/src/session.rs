@@ -270,8 +270,13 @@ pub struct Preferences {
     /// The modules (by title) and sections ("section:Print") whose "N more"
     /// was clicked, comma-separated (`InspectorReveal`).
     pub more_adjustments: String,
-    /// The scope above the tabs: "Histogram" or "Waveform".
+    /// The scope above the tabs: "Luma", "RGB", "Parade", "Vector" or
+    /// "Histogram". "Waveform" from older settings files means RGB.
     pub scope_mode: String,
+    /// The diagnostic overlay over the photograph, as `Overlay::key` writes
+    /// it; "off" or a mode.
+    #[serde(default)]
+    pub overlay_mode: String,
     /// The scope's height in DIPs, dragged with the handle below it.
     pub scope_height: f64,
     /// Starred stock ids, in the order starred. Ids the catalog no longer has
@@ -397,6 +402,7 @@ impl Default for Preferences {
             lab_all_controls: false,
             more_adjustments: String::new(),
             scope_mode: "Histogram".into(),
+            overlay_mode: "off".into(),
             scope_height: SCOPE_HEIGHTS.0,
             favorite_films: DEFAULT_FAVORITE_FILMS.iter().map(|s| s.to_string()).collect(),
             favorite_papers: vec![],

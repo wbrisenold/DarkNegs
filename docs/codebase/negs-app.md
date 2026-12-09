@@ -26,5 +26,20 @@ pure maths over day numbers. The histogram ladders and the civil-day helpers
 set of rules. A row hands `negs_library::browse::Scope` to the sheet; this
 crate computes nothing about which frames a scope shows.
 
+## Scopes and overlays
+
+`overlay.rs` paints the Develop panel's diagnostic overlays over the shown
+photograph, a port of `ImageScopes` (`Histogram.swift`): clipping, false
+colour, saturation, the skin-hue guide and highlight neutrals, one at a time
+(`Overlay`). `Raster::paint` reads encoded RGBA8, converts a Rec. 2020 preview
+to Rec. 709 as the Mac does, and returns premultiplied RGBA8.
+
+`Picture::shown_pixels` samples the crop, mirrored and turned as the canvas
+shows it, on a bounded grid. `Model::update_histogram` reads it once for the
+`negs-scopes` rasters (`Model::scopes`, five 256×256 planes) and the overlay
+(`Model::overlay`), beside the existing histogram and waveform. The overlay
+mode is `Preferences::overlay_mode`, keyed by `Overlay::key` and defaulting to
+`off`.
+
 Keep this page current with the crate; `make docs-gate` requires it in the same
 branch as any `<crate>/**/*.rs` change.
