@@ -230,8 +230,9 @@ Post, Start fresh and the Highlights range.
 - **Column:** the scope, then the film and paper (pinned, on every tab), then a
   Prep | Lab | Output switch. The column opens on Prep. Settings files from before Prep
   stored `"Lab"` whether chosen or not, so a tab counts as chosen only once it has been
-  clicked (`inspectorTabChosen`). An open stock grid is at most 290 DIP tall. It scrolls
-  inside itself and opens on the current stock.
+  clicked (`inspectorTabChosen`). Tabs and sections draw in the saved order
+  (`inspectorTabOrder`, `inspectorBlockOrder`), as on the Mac. An open stock grid is at
+  most 290 DIP tall. It scrolls inside itself and opens on the current stock.
 - **Prep:** white balance (RAW), Brightness (Match camera brightness or Match original
   brightness, Exposure, the note, and Auto exposure and Metering when matching is off,
   unavailable or they're changed), Tone, Color, Detail, Lens corrections, Input Colour.

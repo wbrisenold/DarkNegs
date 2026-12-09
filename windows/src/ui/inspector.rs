@@ -95,6 +95,12 @@ pub struct Inspector {
     crop: Option<CropPanel>,
     pub rect: RECT,
     rows: Vec<Row>,
+    /// Row ids in the order they draw (`inspectorBlockOrder`), the current
+    /// tab's sections reordered; indexes into `rows`.
+    row_order: Vec<usize>,
+    /// The tabs in the order they draw (`inspectorTabOrder`), as indexes into
+    /// `TABS` and `Tab::ALL`.
+    tab_order: [usize; 5],
     scroll: i32,
     content: i32,
     built: bool,
@@ -200,6 +206,8 @@ impl Inspector {
             crop: None,
             rect: RECT::default(),
             rows: vec![],
+            row_order: vec![],
+            tab_order: [0, 1, 2, 3, 4],
             scroll: 0,
             content: 0,
             built: false,
@@ -321,7 +329,8 @@ impl Inspector {
         let plain = theme::tokens().plain;
         let mut x = self.px(ink::GUTTER);
         let (y, height) = (top + 1, self.px(ink::TAB_ROW) - 2);
-        for (i, (_, title)) in TABS.iter().enumerate() {
+        for &i in &self.tab_order {
+            let (_, title) = TABS[i];
             let word = self.px(ink::tab_width(title, plain) as f64);
             let count = self.tab_counts[i];
             // The count follows the word's last ink; the word's own box stops there.
@@ -342,6 +351,24 @@ impl Inspector {
 /// their controls yet.
 fn rows() -> Vec<Row> {
     view::rows().iter().map(|r| Row { kind: r.kind, controls: vec![], shown: false }).collect()
+}
+
+/// The tabs in the saved order (`inspectorTabOrder`), as indexes into
+/// `TABS` and `Tab::ALL`.
+fn drawn_tabs(model: &Model) -> [usize; 5] {
+    let mut order = [0usize; 5];
+    for (slot, tab) in view::tab_order(&model.prefs.inspector_tab_order).iter().enumerate() {
+        if let Some(index) = Tab::ALL.iter().position(|t| t == tab) {
+            order[slot] = index;
+        }
+    }
+    order
+}
+
+/// The rows `tab` draws in the saved sections order (`inspectorBlockOrder`):
+/// ids into the schema, and into `rows`.
+fn drawn_rows(model: &Model, tab: Tab) -> Vec<usize> {
+    view::arrange(view::schema::rows(), &model.prefs.inspector_block_order, tab)
 }
 
 /// Fills the column once the window is on screen.
@@ -397,6 +424,7 @@ pub fn build(app: &mut App) {
         ins.lightroom[i] = c;
     }
     ins.rows = rows();
+    ins.row_order = (0..ins.rows.len()).collect();
     ins.built = true;
     ITEM_HEIGHT.with(|h| h.set(ins.px(20.0)));
     ins.layout_frame();
@@ -544,6 +572,18 @@ fn sync_column(app: &mut App, structure: bool, held: bool) {
     }
     // What shows: built once a sync, from the model as it is now.
     let view = build_view(&app.model, ins.decimal);
+    // The saved arrangement: tabs in their stored order, and this tab's
+    // sections in theirs (`InspectorOrder`). Unknown names fall back to the
+    // schema, so an older settings file never hides a row.
+    let saved_tabs = drawn_tabs(&app.model);
+    let tabs_moved = ins.tab_order != saved_tabs;
+    if tabs_moved {
+        ins.tab_order = saved_tabs;
+        ins.layout_frame();
+    }
+    let row_order = drawn_rows(&app.model, current);
+    let rows_moved = ins.row_order != row_order;
+    ins.row_order = row_order;
     // The Export foot on Output (§4.11).
     if ins.foot_shown != foot {
         ins.foot_shown = foot;
@@ -635,7 +675,7 @@ fn sync_column(app: &mut App, structure: bool, held: bool) {
         }
     }
     let t1 = crate::platform::qpc();
-    if changed || created || structure || note_changed {
+    if changed || created || structure || note_changed || rows_moved {
         layout_rows(ins);
     }
     let t2 = crate::platform::qpc();
@@ -884,7 +924,7 @@ fn create_row(ins: &mut Inspector, fonts: &super::Fonts, index: usize) {
 /// Tab order follows the rows, though they were created in another order.
 fn fix_z_order(ins: &Inspector) {
     let mut previous = HWND_TOP;
-    for row in &ins.rows {
+    for row in ins.row_order.iter().filter_map(|&i| ins.rows.get(i)) {
         for &c in &row.controls {
             unsafe {
                 let _ = SetWindowPos(c, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -938,8 +978,8 @@ fn place_rows_at(ins: &mut Inspector, fit: bool) -> i32 {
     // last row was a section's head (a module right under it has no rule).
     let mut in_section = false;
     let mut after_head = false;
-    for i in 0..ins.rows.len() {
-        let row = &ins.rows[i];
+    for &i in &ins.row_order {
+        let Some(row) = ins.rows.get(i) else { continue };
         if !row.shown || row.controls.is_empty() {
             continue;
         }
@@ -3394,6 +3434,35 @@ mod tests {
         for control in state::PREP_TONE.iter().chain(state::PREP_COLOR).chain(state::PREP_DETAIL) {
             assert!(paths.contains(&control.path()), "{}", control.path());
         }
+    }
+
+    /// A saved arrangement reaches the tabs and rows the column draws.
+    #[test]
+    fn a_saved_order_reaches_the_drawn_rows() {
+        let mut model = model();
+        model.prefs.choose_tab("Light");
+        let ui = InspectorUi { tab: Tab::Light, expanded: Expanded::All, decimal: '.' };
+        let view = view::build(&model.inspector_facts(), &ui);
+        let last = view
+            .rows
+            .iter()
+            .filter(|row| row.visible)
+            .filter_map(|row| match row.kind {
+                Some(Kind::Section(title)) if !title.is_empty() => Some(title),
+                _ => None,
+            })
+            .last()
+            .expect("Light draws named sections");
+        model.prefs.inspector_block_order = format!("Light:{last}");
+        let order = drawn_rows(&model, Tab::Light);
+        let first = order
+            .into_iter()
+            .find(|&id| view::schema::rows()[id].tab == Tab::Light)
+            .expect("Light draws rows");
+        assert_eq!(view::schema::rows()[first].kind, Kind::Section(last), "the saved section leads");
+
+        model.prefs.inspector_tab_order = "Export,Film".into();
+        assert_eq!(drawn_tabs(&model), [4, 2, 0, 1, 3], "Export, Film, then the rest");
     }
 
     /// The rows a model shows, by kind, with every group open: the view.
