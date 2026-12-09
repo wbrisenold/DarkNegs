@@ -177,6 +177,21 @@ pub fn build_inspector_view(model: &Model) -> InspectorView {
     inspector_view::build(&facts, &ui)
 }
 
+/// The tab bar's tabs in the saved order (`inspectorTabOrder`), then the
+/// rest.
+pub fn drawn_tabs(model: &Model) -> Vec<Tab> {
+    inspector_view::tab_order(&model.prefs.inspector_tab_order)
+}
+
+/// The rows the inspector draws for its tab, in the saved sections order
+/// (`inspectorBlockOrder`): ids into `view.rows`.
+pub fn drawn_rows(model: &Model, view: &InspectorView) -> Vec<RowId> {
+    inspector_view::arrange(schema::rows(), &model.prefs.inspector_block_order, view.tab)
+        .into_iter()
+        .filter(|id| view.rows.get(*id).is_some_and(|row| row.visible))
+        .collect()
+}
+
 /// Applies one `Effect` to `model`. Returns `Some(effect)` when the effect
 /// requires a UI dialog/popover (`ChooseLightFrame` or `ChooseBorderColor`).
 pub fn apply_model_effect(model: &mut Model, effect: Effect) -> Option<Effect> {
@@ -1118,7 +1133,7 @@ pub(crate) fn render_tab_word(
 /// Table highlighter, and bare `5 px` yellow dot + `10.5 pt` semibold `label`
 /// edit count.
 fn render_tab_bar(
-    _app: &NegsApp,
+    app: &NegsApp,
     view: &InspectorView,
     theme: &GpuiTheme,
     window: &Window,
@@ -1138,9 +1153,9 @@ fn render_tab_bar(
         .border_t_1()
         .border_b_1()
         .border_color(theme.line)
-        .children(Tab::ALL.into_iter().enumerate().map(|(i, tab)| {
+        .children(drawn_tabs(&app.model).into_iter().enumerate().map(|(i, tab)| {
             let active = tab == active_tab;
-            let count = view.counts[i];
+            let count = view.counts[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(i)];
             div()
                 .flex()
                 .items_start()
@@ -1909,7 +1924,8 @@ pub fn render_inspector_column(
             );
         };
 
-        for (idx, row) in view.rows.iter().filter(|r| r.visible).enumerate() {
+        for (idx, id) in drawn_rows(&app.model, &view).into_iter().enumerate() {
+            let row = &view.rows[id];
             let el = render_row(app, row, idx == 0, prev_visible_kind, &theme, window, cx);
             prev_visible_kind = row.kind;
             let help = match row.kind {
@@ -2974,5 +2990,48 @@ mod tests {
         let eff_all = inspector_view::edit_list(Tab::Light, &remaining, EditChoice::All).unwrap();
         assert_eq!(apply_model_effect(&mut m, eff_all), None);
         assert_eq!(edits::edits(Tab::Light, &m.inspector_facts(), '.').len(), 0);
+    }
+
+    /// A saved arrangement reaches what the inspector draws.
+    #[test]
+    fn a_saved_order_reaches_the_drawn_rows() {
+        let mut m = test_model();
+        m.source = Some(std::path::PathBuf::from("/tmp/test.nef"));
+        let ui = InspectorUi {
+            tab: Tab::Light,
+            expanded: Expanded::All,
+            decimal: '.',
+        };
+        // A section the model draws, and not the first one.
+        let last = {
+            let facts = m.inspector_facts();
+            let view = inspector_view::build(&facts, &ui);
+            let shown: Vec<&'static str> = view
+                .rows
+                .iter()
+                .filter(|row| row.visible)
+                .filter_map(|row| match row.kind {
+                    Some(Kind::Section(title)) if !title.is_empty() => Some(title),
+                    _ => None,
+                })
+                .collect();
+            *shown.last().expect("Light draws named sections")
+        };
+        m.prefs.inspector_block_order = format!("Light:{last}");
+        let facts = m.inspector_facts();
+        let view = inspector_view::build(&facts, &ui);
+        let drawn = drawn_rows(&m, &view);
+        let first = drawn.first().copied().expect("Light draws rows");
+        assert_eq!(view.rows[first].kind, Some(Kind::Section(last)), "the saved section leads");
+        let mut sorted = drawn.clone();
+        sorted.sort_unstable();
+        let shown: Vec<RowId> = view.rows.iter().filter(|r| r.visible).map(|r| r.id).collect();
+        assert_eq!(sorted, shown, "every visible row draws once");
+        for id in drawn {
+            assert_eq!(schema::rows()[id].tab, Tab::Light, "only the tab's rows draw");
+        }
+
+        m.prefs.inspector_tab_order = "Export,Film".into();
+        assert_eq!(drawn_tabs(&m), [Tab::Export, Tab::Film, Tab::Light, Tab::Color, Tab::Masks]);
     }
 }

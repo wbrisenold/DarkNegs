@@ -4,6 +4,8 @@
 //! window's `NegsApp` through its entity, and redraws when that changes.
 
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder, px, size};
+use negs_app::edits::Tab as InspectorTab;
+use negs_app::inspector_view;
 use negs_app::lightroom::Kind;
 use negs_app::state::FotufilmFilms;
 use negs_app::theme::ThemeName;
@@ -76,6 +78,7 @@ pub enum Row {
     Lightroom(Kind),
     AppData,
     Themes,
+    Arrange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +212,9 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::Section("Viewer"),
             Row::List("Sheet", List::Sheet),
             Row::Hint(Hint::Text("The colour behind the photograph. Theme’s own follows the theme; a grey is fairer for judging a photograph. The caption and the label under it change their ink to suit.")),
+            Row::Section("Inspector"),
+            Row::Arrange,
+            Row::Hint(Hint::Text("Choose the order of the inspector’s tabs, and of the sections inside each tab. Nothing here changes a photograph.")),
         ],
     }
 }
@@ -306,12 +312,15 @@ pub struct SettingsView {
     emptying: bool,
     /// The page's height under the band, for the window to fit it.
     measured: f32,
+    /// The Inspector Layout editor, open over the page: the tab whose
+    /// sections it lists.
+    arranging: Option<InspectorTab>,
 }
 
 impl SettingsView {
     fn new(app: Entity<NegsApp>, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        let mut view = SettingsView { app, focus: cx.focus_handle(), open: None, sent: [None, None], deleting: false, thumbnail_bytes: None, emptying: false, measured: 0.0 };
+        let mut view = SettingsView { app, focus: cx.focus_handle(), open: None, sent: [None, None], deleting: false, thumbnail_bytes: None, emptying: false, measured: 0.0, arranging: None };
         view.measure_sent(cx);
         view.measure_thumbnails(cx);
         view
@@ -373,6 +382,149 @@ impl SettingsView {
     /// Settings › Lightroom shows a kind that's installed, or has copies left.
     fn lightroom_shown(&self, kinds: &[Kind], kind: Kind) -> bool {
         kinds.contains(&kind) || self.sent[kind as usize].is_some_and(|b| b > 0)
+    }
+
+    /// Moves one tab up or down in the inspector's saved order
+    /// (`inspectorTabOrder`).
+    fn step_tab(&mut self, index: usize, offset: isize, cx: &mut Context<Self>) {
+        self.change(cx, move |app, _| step_tab(&mut app.model, index, offset));
+    }
+
+    /// Moves one section up or down in the chosen tab's saved order
+    /// (`inspectorBlockOrder`).
+    fn step_block(&mut self, index: usize, offset: isize, cx: &mut Context<Self>) {
+        let Some(tab) = self.arranging else { return };
+        self.change(cx, move |app, _| step_block(&mut app.model, tab, index, offset));
+    }
+
+    /// Settings › Look › Arrange… (`InspectorLayoutEditor`): the inspector's
+    /// tabs and, per tab, its sections, over the page. Done closes it.
+    fn arrange_editor(
+        &self,
+        chosen: InspectorTab,
+        tab_order: &str,
+        block_order: &str,
+        theme: &crate::theme_gpui::GpuiTheme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs = inspector_view::tab_order(tab_order);
+        let blocks = inspector_view::blocks(block_order, chosen, inspector_view::rows());
+        let (title_font, title_size) = theme.serif_spec(18.0, 400.0, true);
+        let (paper, line) = (theme.paper, theme.line);
+
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .px(px(GUTTER))
+            .pt(px(14.0))
+            .pb(px(10.0))
+            .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child("Inspector Layout"))
+            .child(render_outlined_button("settings-arrange-done", "Done", true, None, theme, cx, |view: &mut SettingsView, _w, cx| {
+                view.arranging = None;
+                cx.notify();
+            }));
+
+        let mut list = div().flex().flex_col().child(section("Tabs", true, theme, window));
+        for (i, tab) in tabs.iter().enumerate() {
+            list = list.child(order_row(
+                theme,
+                &format!("tab-{i}"),
+                tab.title(),
+                i,
+                tabs.len(),
+                cx,
+                move |view, cx| view.step_tab(i, -1, cx),
+                move |view, cx| view.step_tab(i, 1, cx),
+            ));
+        }
+        list = list.child(section("Sections", false, theme, window));
+        let mut chooser = div().flex().items_center().gap(px(14.0)).px(px(GUTTER)).h(px(30.0));
+        for tab in InspectorTab::ALL {
+            chooser = chooser.child(
+                div()
+                    .id(SharedString::from(format!("arrange-tab-{}", tab.title())))
+                    .cursor_pointer()
+                    .child(crate::inspector::render_tab_word(tab.title(), tab == chosen, theme, window))
+                    .on_click(cx.listener(move |view, _, _w, cx| {
+                        view.arranging = Some(tab);
+                        cx.notify();
+                    })),
+            );
+        }
+        list = list.child(chooser);
+        for (i, block) in blocks.iter().enumerate() {
+            list = list.child(order_row(
+                theme,
+                &format!("section-{i}"),
+                block,
+                i,
+                blocks.len(),
+                cx,
+                move |view, cx| view.step_block(i, -1, cx),
+                move |view, cx| view.step_block(i, 1, cx),
+            ));
+        }
+        list = list.child(hint(
+            &format!("Sections scroll in this order inside {}, which has {}.", chosen.title(), blocks.len()),
+            false,
+            theme,
+        ));
+        list = list.child(button_row(
+            div().into_any_element(),
+            render_outlined_button(
+                "settings-arrange-reset",
+                "Reset Order",
+                !(tab_order.is_empty() && block_order.is_empty()),
+                None,
+                theme,
+                cx,
+                |view: &mut SettingsView, _w, cx| {
+                    view.change(cx, |app, _| {
+                        app.model.prefs.inspector_tab_order.clear();
+                        app.model.prefs.inspector_block_order.clear();
+                        app.model.prefs.save();
+                        app.model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
+                    });
+                },
+            ),
+        ));
+
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(10.0))
+            .bg(gpui::black().opacity(0.25))
+            .child(
+                div()
+                    .w(px(380.0))
+                    .max_h(gpui::relative(1.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(line)
+                    .bg(theme.panel)
+                    .shadow_lg()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("settings-arrange-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .child(list),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NegsApp, &mut Context<NegsApp>)) {
@@ -506,6 +658,19 @@ fn theme_miniature(t: &crate::theme_gpui::GpuiTheme) -> AnyElement {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The Arrange… editor reads copies of its orders, so the page below
+        // keeps its borrow of the app.
+        let sheet = self.arranging.map(|chosen| {
+            let (tab_order, block_order, theme) = {
+                let app = self.app.read(cx);
+                (
+                    app.model.prefs.inspector_tab_order.clone(),
+                    app.model.prefs.inspector_block_order.clone(),
+                    app.theme.clone(),
+                )
+            };
+            self.arrange_editor(chosen, &tab_order, &block_order, &theme, window, cx)
+        });
         let app = self.app.read(cx);
         let theme = app.theme.clone();
         let tab = Tab::parse(&app.model.prefs.settings_tab);
@@ -787,6 +952,16 @@ impl Render for SettingsView {
                         render_outlined_button(format!("settings-delete-sent-{i}"), title, can, None, &theme, cx, move |view: &mut SettingsView, window, cx| view.delete_sent(kind, window, cx)),
                     )
                 }
+                Row::Arrange => {
+                    let tab = InspectorTab::from_title(app.model.prefs.tab());
+                    button_row(
+                        figure_text(None, "Tabs and sections".to_string(), None, &theme),
+                        render_outlined_button("settings-arrange", "Arrange…", true, None, &theme, cx, move |view: &mut SettingsView, _w, cx| {
+                            view.arranging = Some(tab);
+                            cx.notify();
+                        }),
+                    )
+                }
                 Row::Themes => {
                     // Three to a row, the chosen one ringed in the pencil.
                     let mut grid = div().flex().flex_col().gap(px(12.0)).px(px(GUTTER)).pt(px(12.0)).pb(px(8.0));
@@ -882,13 +1057,14 @@ impl Render for SettingsView {
             .key_context("Settings")
             .on_key_down(cx.listener(|view, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
-                    if view.open.take().is_none() {
+                    if view.arranging.take().is_none() && view.open.take().is_none() {
                         window.remove_window();
                     }
                     cx.notify();
                 }
             }))
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.panel)
@@ -899,7 +1075,85 @@ impl Render for SettingsView {
             // A column, the page `flex_none`: it keeps its own height, so the window
             // shrinks to a shorter page as well as growing to a taller one.
             .child(div().id("settings-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().child(page))
+            .children(sheet)
     }
+}
+
+/// Moves one tab up or down in the inspector's saved order
+/// (`inspectorTabOrder`).
+fn step_tab(model: &mut negs_app::model::Model, index: usize, offset: isize) {
+    let mut tabs = inspector_view::tab_order(&model.prefs.inspector_tab_order);
+    let Some(target) = index.checked_add_signed(offset).filter(|target| *target < tabs.len()) else { return };
+    tabs.swap(index, target);
+    model.prefs.inspector_tab_order = tabs.iter().map(|tab| tab.title()).collect::<Vec<_>>().join(",");
+    model.prefs.save();
+    model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
+}
+
+/// Moves one section up or down in its tab's saved order
+/// (`inspectorBlockOrder`); the other tabs' entries stay.
+fn step_block(model: &mut negs_app::model::Model, tab: InspectorTab, index: usize, offset: isize) {
+    let mut blocks = inspector_view::blocks(&model.prefs.inspector_block_order, tab, inspector_view::rows());
+    let Some(target) = index.checked_add_signed(offset).filter(|target| *target < blocks.len()) else { return };
+    blocks.swap(index, target);
+    let stored = inspector_view::storing(&blocks, tab, &model.prefs.inspector_block_order);
+    model.prefs.inspector_block_order = stored;
+    model.prefs.save();
+    model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
+}
+
+/// One item in the Arrange… lists: its name and a step up or down
+/// (`OrderRow`).
+fn order_row(
+    theme: &crate::theme_gpui::GpuiTheme,
+    key: &str,
+    title: &'static str,
+    index: usize,
+    count: usize,
+    cx: &mut Context<SettingsView>,
+    up: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
+    down: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(ROW_HEIGHT))
+        .px(px(GUTTER))
+        .child(row_label(title, false, theme).flex_1())
+        .child(order_step(theme, format!("arrange-up-{key}"), "▴", format!("Move {title} up"), index > 0, cx, up))
+        .child(order_step(theme, format!("arrange-down-{key}"), "▾", format!("Move {title} down"), index + 1 < count, cx, down))
+        .into_any_element()
+}
+
+/// A step button in the Arrange… lists; dimmed, and inert, at the ends.
+fn order_step(
+    theme: &crate::theme_gpui::GpuiTheme,
+    id: String,
+    glyph: &'static str,
+    help: String,
+    enabled: bool,
+    cx: &mut Context<SettingsView>,
+    action: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
+) -> AnyElement {
+    let hover = theme.subtle_hover;
+    div()
+        .id(SharedString::from(id))
+        .w(px(22.0))
+        .h(px(22.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(11.0))
+        .text_color(if enabled { theme.label } else { theme.dim.opacity(0.4) })
+        .tooltip(crate::tooltip::tip(help, theme))
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(cx.listener(move |view, _, _w, cx| action(view, cx)))
+        })
+        .child(glyph)
+        .into_any_element()
 }
 
 /// Opens Settings, or brings it to the front. The window opens after this
@@ -943,7 +1197,7 @@ mod tests {
         assert_eq!(sections(Tab::Defaults), ["New photographs"]);
         assert_eq!(sections(Tab::Speed), ["Previews", "Export"]);
         assert_eq!(sections(Tab::Upkeep), ["Updates", "Thumbnails", "Lightroom", "App data"]);
-        assert_eq!(sections(Tab::Look), ["Theme", "Viewer"]);
+        assert_eq!(sections(Tab::Look), ["Theme", "Viewer", "Inspector"]);
         assert_eq!(Tab::parse("Look"), Tab::Look);
         assert_eq!(Tab::parse("nonsense"), Tab::Photographs);
     }
