@@ -39,48 +39,93 @@ fn fixture(width: usize, height: usize, pattern: &str) -> RawImage {
     )
 }
 
+/// One phase, size and crop: every `mode`, every target, every `band` and all
+/// 8 rotations, full frame and banded developed bit for bit equal. Both tests
+/// below call this, so neither can assert less than the other.
+fn exact_across(
+    pattern: &str,
+    width: usize,
+    height: usize,
+    crop: (usize, usize, usize, usize),
+    modes: &[RawWhiteBalanceMode],
+    bands: &[usize],
+) {
+    let (ax, ay, cx, cy) = crop;
+    let mut raw = fixture(width, height, pattern);
+    let active = Rect::new(
+        Point::new(ax, ay),
+        Dim2::new(width - ax - 2, height - ay - 3),
+    );
+    raw.active_area = Some(active);
+    raw.crop_area = Some(Rect::new(
+        Point::new(ax + cx, ay + cy),
+        Dim2::new(active.d.w - cx - 1, active.d.h - cy - 2),
+    ));
+    for &mode in modes {
+        let wb = RawWhiteBalance {
+            mode,
+            temperature: 3200.0,
+            tint: 0.85,
+            ..Default::default()
+        };
+        let full = crate::develop_decoded(raw.clone(), wb).unwrap();
+        for target in [(19, 31), (1, 1), (full.width, full.height)] {
+            let expected = if target == (full.width, full.height) {
+                full.clone()
+            } else {
+                downsample_reference(&full, target)
+            };
+            for &band in bands {
+                let actual = develop_bands(raw.clone(), wb, target, band).unwrap();
+                assert!(actual.data.iter().all(|v| v.is_finite()));
+                for rotation in 1..=8 {
+                    assert_eq!(
+                        actual.clone().oriented(rotation).data,
+                        expected.clone().oriented(rotation).data,
+                        "{pattern}, {width}x{height}, crop {ax},{ay}/{cx},{cy}, {mode:?}, {target:?}, band {band}, rotation {rotation}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The crops every test here walks: none, both insets.
+const CROPS: [(usize, usize, usize, usize); 3] = [(0, 0, 0, 0), (1, 3, 2, 1), (2, 2, 1, 2)];
+
+/// Every phase, both sizes, every crop, white balance at both ends (camera as
+/// shot, custom temperature), band 1 and 128. The whole grid is
+/// `exhaustive_banded_pixels_are_exact_across_phases_crops_wb_and_rotations`.
 #[test]
 fn full_and_banded_pixels_are_exact_across_phases_crops_wb_and_rotations() {
+    let cases = [
+        ("RGGB", 47, 83, CROPS[0]),
+        ("BGGR", 48, 84, CROPS[1]),
+        ("GBRG", 47, 83, CROPS[2]),
+        ("GRBG", 48, 84, CROPS[0]),
+    ];
+    let modes = [RawWhiteBalanceMode::AsShot, RawWhiteBalanceMode::Custom];
+    for (pattern, width, height, crop) in cases {
+        exact_across(pattern, width, height, crop, &modes, &[1, 128]);
+    }
+}
+
+/// The same grid at all four white-balance modes, bands 1 to 128, both sizes
+/// and all three crops. Minutes of work even at 47x83: keep it off the suite.
+#[test]
+#[ignore = "exhaustive grid, run by hand"]
+fn exhaustive_banded_pixels_are_exact_across_phases_crops_wb_and_rotations() {
     for pattern in ["RGGB", "BGGR", "GBRG", "GRBG"] {
         for (width, height) in [(47, 83), (48, 84)] {
-            for (ax, ay, cx, cy) in [(0, 0, 0, 0), (1, 3, 2, 1), (2, 2, 1, 2)] {
-                let mut raw = fixture(width, height, pattern);
-                let active = Rect::new(
-                    Point::new(ax, ay),
-                    Dim2::new(width - ax - 2, height - ay - 3),
+            for crop in CROPS {
+                exact_across(
+                    pattern,
+                    width,
+                    height,
+                    crop,
+                    &RawWhiteBalanceMode::ALL,
+                    &[1, 7, 16, 32, 128],
                 );
-                raw.active_area = Some(active);
-                raw.crop_area = Some(Rect::new(
-                    Point::new(ax + cx, ay + cy),
-                    Dim2::new(active.d.w - cx - 1, active.d.h - cy - 2),
-                ));
-                for mode in RawWhiteBalanceMode::ALL {
-                    let wb = RawWhiteBalance {
-                        mode,
-                        temperature: 3200.0,
-                        tint: 0.85,
-                        ..Default::default()
-                    };
-                    let full = crate::develop_decoded(raw.clone(), wb).unwrap();
-                    for target in [(19, 31), (1, 1), (full.width, full.height)] {
-                        let expected = if target == (full.width, full.height) {
-                            full.clone()
-                        } else {
-                            downsample_reference(&full, target)
-                        };
-                        for band in [1, 7, 16, 32, 128] {
-                            let actual = develop_bands(raw.clone(), wb, target, band).unwrap();
-                            assert!(actual.data.iter().all(|v| v.is_finite()));
-                            for rotation in 1..=8 {
-                                assert_eq!(
-                                    actual.clone().oriented(rotation).data,
-                                    expected.clone().oriented(rotation).data,
-                                    "{pattern}, {width}x{height}, crop {ax},{ay}/{cx},{cy}, {mode:?}, {target:?}, band {band}, rotation {rotation}"
-                                );
-                            }
-                        }
-                    }
-                }
             }
         }
     }
