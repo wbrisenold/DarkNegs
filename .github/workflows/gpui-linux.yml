@@ -62,6 +62,7 @@ jobs:
           cargo test --locked -p negs-library
           cargo test --locked -p negs-cull
           cargo test --manifest-path crates/negs-app/Cargo.toml --locked
+          cargo test --locked -p spektrafilm-core --test tiled_export
 
   package:
     name: Run the shared app on Linux x86_64

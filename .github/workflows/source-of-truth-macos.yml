@@ -82,6 +82,10 @@ jobs:
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib metering_preview_keeps_area_reduction_on_large_raw_frames
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib interactive_preview_at_editor_quality_keeps_expected_detail
           cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --lib catalog::tests::runtime_parameter_schema_contains_stable_typed_paths
+      - name: Run the tiled export contract
+        env:
+          CARGO_TARGET_DIR: target/lint
+        run: cargo test --locked --release --target x86_64-apple-darwin -p spektrafilm-core --test tiled_export
       - name: Build, package, and run the app regression gate
         run: bash scripts/package_macos_app.sh
       - uses: actions/upload-artifact@v4
