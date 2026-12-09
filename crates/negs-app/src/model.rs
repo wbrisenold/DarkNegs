@@ -587,6 +587,8 @@ pub struct Model {
     /// A Balance Print solve is running.
     pub balancing_print: bool,
     pub exporting: bool,
+    /// Where the running export writes (the save dialog's folder).
+    pub export_folder: Option<PathBuf>,
     pub export_started: Instant,
     pub error: Option<String>,
     /// A message and its explanation, shown together (import failures).
@@ -833,6 +835,7 @@ impl Model {
             saving: false,
             balancing_print: false,
             exporting: false,
+            export_folder: None,
             export_started: Instant::now(),
             error: None,
             notice: None,
@@ -3984,6 +3987,22 @@ impl Model {
             self.mark(dirty::ERROR);
             return false;
         }
+        // An external drive can unmount or turn read-only after the save
+        // dialog closes; say so before a long render starts.
+        if let Some(folder) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if !folder.is_dir() {
+                self.error = Some(format!("The folder {} is not available. Choose another folder.", folder.display()));
+                self.mark(dirty::ERROR);
+                return false;
+            }
+            let probe = folder.join(format!(".negs-write-{}", std::process::id()));
+            if let Err(error) = std::fs::write(&probe, b"") {
+                self.error = Some(format!("Cannot write to {}: {error}", folder.display()));
+                self.mark(dirty::ERROR);
+                return false;
+            }
+            let _ = std::fs::remove_file(&probe);
+        }
         true
     }
 
@@ -4582,6 +4601,7 @@ impl Model {
         if !self.check_destination(&destination) || self.exporting || self.saving {
             return;
         }
+        self.export_folder = destination.parent().map(Path::to_path_buf);
         if engine_choice == ExportEngine::Fast && save.space_name() == self.rendered_space && self.can_save() && self.render_at_export_size {
             if let Some(engine) = self.engine.clone() {
                 self.saving = true;
@@ -4600,6 +4620,7 @@ impl Model {
                     let _ = std::fs::remove_file(&staging);
                     host::post(move |model: &mut Model| {
                         model.saving = false;
+                        model.export_folder = None;
                         model.mark(dirty::CHROME | dirty::STATUS);
                         match moved {
                             Ok(Ok(())) => {
@@ -4649,6 +4670,7 @@ impl Model {
         let handle = ExportHandle::default();
         self.export = Some(handle.clone());
         self.exporting = true;
+        self.export_folder = destination.parent().map(Path::to_path_buf);
         self.export_started = Instant::now();
         self.mark(dirty::CHROME | dirty::STATUS);
         let rating = self.export_rating();
@@ -4662,6 +4684,7 @@ impl Model {
             host::post(move |model: &mut Model| {
                 model.exporting = false;
                 model.export = None;
+                model.export_folder = None;
                 model.mark(dirty::CHROME | dirty::STATUS);
                 match outcome {
                     Ok(outcome) => {

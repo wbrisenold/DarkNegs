@@ -60,29 +60,33 @@ pub(crate) fn vulkan_limits(adapter: &wgpu::Adapter) -> CapacityLimits {
     let limits = adapter.limits();
     // A static heap-size estimate deliberately leaves 20% for the desktop,
     // other applications and driver allocations. It is not a live VRAM budget.
-    // Shared-memory adapters have no separate VRAM pool to reserve this way.
-    let memory_budget = if adapter.get_info().device_type == wgpu::DeviceType::DiscreteGpu {
-        // SAFETY: read-only Vulkan query under wgpu's adapter lock. No raw
-        // handle is retained or destroyed, and no wgpu calls occur inside it.
-        unsafe {
-            adapter.as_hal::<wgpu::hal::api::Vulkan, _, _>(|raw| {
-                let raw = raw?;
-                let properties = raw
-                    .shared_instance()
-                    .raw_instance()
-                    .get_physical_device_memory_properties(raw.raw_physical_device());
-                // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT = 0x1. Using as_raw avoids
-                // depending directly on ash just for this one constant.
-                properties.memory_heaps[..properties.memory_heap_count as usize]
-                    .iter()
-                    .filter(|heap| heap.flags.as_raw() & 1 != 0)
-                    .map(|heap| heap.size)
-                    .max()
-                    .map(|bytes| bytes / 5 * 4)
-            })
+    // A shared-memory iGPU resets on a working set it cannot hold: an Intel
+    // UHD 630 lost its device on a 44.8 MP Fast export (2.2 GiB), so admit at
+    // most 1 GiB there and let larger photographs render on the CPU.
+    let memory_budget = match adapter.get_info().device_type {
+        wgpu::DeviceType::DiscreteGpu => {
+            // SAFETY: read-only Vulkan query under wgpu's adapter lock. No raw
+            // handle is retained or destroyed, and no wgpu calls occur inside it.
+            unsafe {
+                adapter.as_hal::<wgpu::hal::api::Vulkan, _, _>(|raw| {
+                    let raw = raw?;
+                    let properties = raw
+                        .shared_instance()
+                        .raw_instance()
+                        .get_physical_device_memory_properties(raw.raw_physical_device());
+                    // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT = 0x1. Using as_raw avoids
+                    // depending directly on ash just for this one constant.
+                    properties.memory_heaps[..properties.memory_heap_count as usize]
+                        .iter()
+                        .filter(|heap| heap.flags.as_raw() & 1 != 0)
+                        .map(|heap| heap.size)
+                        .max()
+                        .map(|bytes| bytes / 5 * 4)
+                })
+            }
         }
-    } else {
-        None
+        wgpu::DeviceType::IntegratedGpu => Some(1024 * MIB),
+        _ => None,
     };
     // A diagnostic can only LOWER the normal admission budget, never bypass
     // it. This lets small fixtures exercise CPU fallback without allocating
@@ -161,6 +165,13 @@ mod tests {
         assert!(limits.image(8, 8).is_ok());
         assert!(limits.image(16, 16).is_err());
         assert!(limits.image(u32::MAX, u32::MAX).is_err());
+    }
+
+    #[test]
+    fn an_integrated_gpu_admits_a_preview_but_not_a_large_export() {
+        let limits = CapacityLimits { memory_budget: Some(1024 * MIB), ..six_gib() };
+        assert!(limits.image(4096, 2732).is_ok());
+        assert!(limits.image(8192, 5464).unwrap_err().contains("working set"));
     }
 
     #[test]

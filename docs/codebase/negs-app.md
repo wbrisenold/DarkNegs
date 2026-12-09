@@ -56,7 +56,11 @@ so the photograph still looks normal. `SaveSettings::summary` says so.
 (Fast) as a child process and renames its hidden staging file into place.
 Reference takes minutes for a large photograph on the CPU; Fast uses the GPU.
 A watchdog kills the child after 15 minutes and reports it, because a GPU
-driver reset can leave the exporter waiting forever.
+driver reset can leave the exporter waiting forever. The status line names
+the folder the export writes to ("Exporting 0K8A8866.CR3 to 4T · 12 s"). A
+destination folder that is gone or not writable when the export starts (an
+unmounted or read-only external drive) is reported before the child runs,
+with a small write probe.
 
 ## Scopes and overlays
 

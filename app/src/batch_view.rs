@@ -97,7 +97,12 @@ pub fn words(model: &negs_app::model::Model) -> Option<Words> {
     }
     if model.exporting {
         let name = model.source.as_deref().map(negs_app::model::file_name).unwrap_or_default();
-        return Some(Words { text: format!("Exporting {name}"), dim: Some(format!("· {} s", model.export_started.elapsed().as_secs())), cancel_export: true, ..Default::default() });
+        let folder = model.export_folder.as_deref().and_then(std::path::Path::file_name).map(|f| f.to_string_lossy().into_owned());
+        let text = match folder {
+            Some(folder) => format!("Exporting {name} to {folder}"),
+            None => format!("Exporting {name}"),
+        };
+        return Some(Words { text, dim: Some(format!("· {} s", model.export_started.elapsed().as_secs())), cancel_export: true, ..Default::default() });
     }
     None
 }
