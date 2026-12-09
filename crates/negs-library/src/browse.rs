@@ -1278,12 +1278,12 @@ mod tests {
         let root = tree(tag);
         let mut catalog = Catalog::default();
         catalog.add_album("Reel").unwrap();
-        catalog.add_folder("Reel", "empty").unwrap();
         for (folder, dir) in [("a", "shoot-a"), ("b", "shoot-b")] {
             let scope = catalog.add_folder("Reel", folder).unwrap();
             let sources: Vec<PathBuf> = std::fs::read_dir(root.join(dir)).unwrap().flatten().map(|entry| entry.path()).filter(|path| crate::folder::is_photo(path)).collect();
             catalog.add_photos(&scope, &sources).unwrap();
         }
+        catalog.add_folder("Reel", "empty").unwrap();
         let mut browse = Browse::new();
         browse.set_catalog(catalog);
         browse.scan(true, true).unwrap();
@@ -1321,7 +1321,7 @@ mod tests {
         browse.set_search("");
         browse.set_folder(Some("Reel/a".into()));
         assert_eq!(browse.shown().len(), 3, "a folder shows its own photographs");
-        assert_eq!(browse.chips()[0].label(""), "Reel/a");
+        assert_eq!(browse.chips()[0].label(""), "a");
         browse.clear_filters();
         assert!(browse.chips().is_empty());
         assert_eq!(browse.shown().len(), 4);
@@ -1334,7 +1334,7 @@ mod tests {
     #[test]
     fn a_statistics_scope_narrows_the_sheet_and_its_chips() {
         let (mut browse, root) = browsed("scope");
-        let one = root.join("one.jpg");
+        let one = root.join("shoot-a/one.jpg");
         let two = root.join("shoot-a/two.jpg");
         let four = root.join("shoot-b/four.jpg");
         browse.set_analysis(&one, Analysis { capture_day: Some("2026-03-01".into()), camera: Some("Sony A7".into()), lens: Some("FE 24mm".into()), focal_length_mm: Some(20.0), ..Default::default() });
@@ -1377,7 +1377,7 @@ mod tests {
     #[test]
     fn kpi_cull_and_calendar_scopes_narrow_the_sheet_too() {
         let (mut browse, root) = browsed("row-scope");
-        let one = root.join("one.jpg");
+        let one = root.join("shoot-a/one.jpg");
         let two = root.join("shoot-a/two.jpg");
         let four = root.join("shoot-b/four.jpg");
         browse.set_analysis(&one, Analysis { capture_day: Some("2026-03-01".into()), blur: Some(crate::cull::Blur { laplacian_variance: 20.0, mean_tile_variance: 20.0, ..Default::default() }), ..Default::default() });
@@ -1422,7 +1422,7 @@ mod tests {
     #[test]
     fn cull_chips_narrow_the_sheet_and_duplicates_hang_on_their_groups_first_frame() {
         let (mut browse, root) = browsed("cull");
-        let one = root.join("one.jpg");
+        let one = root.join("shoot-a/one.jpg");
         let four = root.join("shoot-b/four.jpg");
         let two = root.join("shoot-a/two.jpg");
         browse.set_analysis(&one, Analysis { blur: Some(crate::cull::Blur { laplacian_variance: 20.0, mean_tile_variance: 20.0, ..Default::default() }), ..Default::default() });
@@ -1510,7 +1510,7 @@ mod tests {
         assert_eq!(browse.set_rating(std::slice::from_ref(&two), 2, "test"), (1, None));
         assert!(browse.shown().is_empty(), "two left Five Stars");
         browse.set_set(Set::All);
-        let one = root.join("one.jpg");
+        let one = root.join("shoot-a/one.jpg");
         assert_eq!(browse.shown().len(), 4);
         browse.set_analysis(&one, Analysis { blur: Some(crate::cull::Blur { laplacian_variance: 0.0, mean_tile_variance: 0.0, ..Default::default() }), ..Default::default() });
         browse.toggle_review(CullFilter::Blurry);
