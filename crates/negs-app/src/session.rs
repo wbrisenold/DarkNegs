@@ -487,6 +487,7 @@ impl Preferences {
             "Lab" | "Film" if self.inspector_tab_chosen => "Film",
             "Colour" | "Color" => "Colour",
             "Masks" | "Mask" => "Masks",
+            "Retouch" => "Retouch",
             _ => "Light",
         }
     }
@@ -731,6 +732,9 @@ mod tests {
         let mut chosen = lab.clone();
         chosen.choose_tab("Lab");
         assert_eq!(chosen.tab(), "Film");
+        // Every tab title comes back as itself, so its tab stays chosen.
+        chosen.choose_tab("Retouch");
+        assert_eq!(chosen.tab(), "Retouch");
         assert_eq!(Preferences::default().tab(), "Light");
         let kept: Preferences = serde_json::from_str(r#"{"freshEditsForNewPhotos": false, "autoPlaceNewImages": false, "limitPreview": true}"#).unwrap();
         assert!(!kept.fresh_edits && !kept.match_new_photos && kept.limits_preview());
