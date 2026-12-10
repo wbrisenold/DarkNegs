@@ -9779,9 +9779,10 @@ fn display_shape_params(p: &crate::DisplayPost) -> Vec<f32> {
     for row in p.from_xyz {
         v.extend(row);
     }
-    let elastic = p.elastic_color.hue_compress > 0.0
-        || p.elastic_color.sat_compress > 0.0
-        || p.elastic_color.luma_compress > 0.0;
+    let elastic = p.elastic_color.mix > 0.0
+        && (p.elastic_color.hue_compress > 0.0
+            || p.elastic_color.sat_compress > 0.0
+            || p.elastic_color.luma_compress > 0.0);
     let hue = p.hue_shaper.mix > 0.0
         && (p.hue_shaper.shifts.iter().any(|v| *v != 0.0)
             || p.hue_shaper.sats.iter().any(|v| *v != 0.0)

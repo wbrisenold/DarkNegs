@@ -9,7 +9,8 @@ The device side of the engine, and the CPU fallback that must agree with it.
 - Owns the GPU-facing copies of the display-stage parameters (`DisplayPost`
   and its `DisplaySkinShaper`, `DisplayElasticColor`, `DisplayHueShaper`,
   `DisplaySplitTone` structs) that the native app and the browser both build
-  from the same `RuntimeParams`.
+  from the same `RuntimeParams`. The display post turns Elastic Colour off
+  when its mix is 0.
 - `wgpu_backend` packs the post LUTs and every display-stage parameter into
   one storage buffer (`POST_PARAMS` in the WGSL), so a new control costs
   floats in that block rather than a fragile uniform re-layout.

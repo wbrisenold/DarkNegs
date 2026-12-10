@@ -50,7 +50,7 @@ pub struct ElasticColorParams {
     pub sat_range: f32,
     #[serde(default = "elastic_luma_range_default")]
     pub luma_range: f32,
-    #[serde(default = "one")]
+    #[serde(default)]
     pub mix: f32,
 }
 
@@ -1008,7 +1008,7 @@ mod tests {
     fn elastic_leaves_greys_alone() {
         let (decode, encode) = tables();
         let ctx = context();
-        let params = ElasticColorParams::default();
+        let params = ElasticColorParams { mix: 1.0, ..Default::default() };
         for grey in [0.1, 0.35, 0.6, 0.85] {
             let out = elastic([grey; 3], &params, &ctx, &decode, &encode);
             for c in out {

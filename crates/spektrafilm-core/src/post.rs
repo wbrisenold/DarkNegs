@@ -1146,6 +1146,12 @@ mod tests {
     }
 
     #[test]
+    fn partial_elastic_color_defaults_to_identity() {
+        let post: PostParams = serde_json::from_str(r#"{"elastic_color": {}}"#).unwrap();
+        assert!(post.is_identity());
+    }
+
+    #[test]
     fn each_background_mask_slider_only_changes_its_own_selection() {
         let encode_mask = |pixels: Vec<u8>| {
             let mask = image::GrayImage::from_raw(2, 1, pixels).unwrap();

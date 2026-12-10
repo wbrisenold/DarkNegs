@@ -289,7 +289,7 @@ fn post_elastic(rgb: vec3<f32>) -> vec3<f32> {
     let s_sat_raw = clamp(post_shape(4u), 0.0, 0.99);
     let s_luma_raw = clamp(post_shape(5u), 0.0, 0.99);
     let mix = clamp(post_shape(9u), 0.0, 1.0);
-    if s_hue_raw + s_sat_raw + s_luma_raw <= 0.0 {
+    if mix <= 0.0 || s_hue_raw + s_sat_raw + s_luma_raw <= 0.0 {
         return rgb;
     }
 
