@@ -271,6 +271,21 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
     cx.notify();
 }
 
+/// Opens the card with `targets` queued: the photographs right-clicked.
+pub fn open_targets(app: &mut NegsApp, targets: Vec<negs_library::Item>, cx: &mut Context<NegsApp>) {
+    open(app, true, cx);
+    if targets.is_empty() {
+        return;
+    }
+    if let Some(card) = app.export_card.as_mut()
+        && !matches!(card.job, Job::Preview | Job::Progress)
+    {
+        card.queue = targets;
+    }
+    retarget(app);
+    cx.notify();
+}
+
 /// The folder the card starts with: the last one, else the photograph's, else
 /// Pictures.
 fn default_folder(model: &Model) -> PathBuf {

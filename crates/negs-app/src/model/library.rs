@@ -808,6 +808,13 @@ impl Model {
             self.prefs.save();
         }
         self.library_save();
+        // The sliders' state is the source, not an older library state: the
+        // save above skips a blocked photo and the film tray.
+        if self.library_item().as_ref() == Some(&item)
+            && let Some(library) = self.shelf.library.as_mut()
+        {
+            library.edit(map::to_library(&self.state));
+        }
         // A plain Copy Edits takes Copy Edits…'s last choice, as the Mac's does.
         let groups = groups.unwrap_or_else(|| self.prefs.library.copy_groups());
         let library = self.shelf.library.as_mut().expect("library");

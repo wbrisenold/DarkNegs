@@ -30,7 +30,6 @@ pub enum Command {
     Reject,
     Unflag,
     CopyEdits,
-    CopyEditsChoosing,
     PasteEdits,
     PastePrevious,
     Duplicate,
@@ -276,7 +275,6 @@ pub fn context_entries(app: &NegsApp, targets: &[Item], in_grid: bool, offer: &n
     out.push(sub("Flag", can, flag));
     out.push(rule());
     out.push(entry("Copy Edits", hint(&format!("{m}Shift+C")), can, false, Command::CopyEdits));
-    out.push(entry("Copy Edits…", None, can, false, Command::CopyEditsChoosing));
     out.push(entry(format!("Paste Edits{several}"), hint(&format!("{m}Shift+V")), model.can_paste_edits(), false, Command::PasteEdits));
     out.push(entry(format!("Paste from Previous{several}"), None, model.can_paste_from_previous(), false, Command::PastePrevious));
     out.push(rule());
@@ -487,7 +485,12 @@ impl NegsApp {
             Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..)
             | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum
             | Command::LibraryCullSettings => {}
-            Command::Export => return crate::export_card::open(self, true, cx),
+            Command::Export => {
+                // The photographs right-clicked go in the queue: the one card,
+                // the same as File › Export.
+                let targets = self.menu.as_ref().and_then(|m| m.targets.clone()).unwrap_or_default();
+                return crate::export_card::open_targets(self, targets, cx);
+            }
             Command::Lightroom(kind) => model.open_in_lightroom(kind),
             Command::Negative => model.choose_negative(),
             Command::Stock { paper, read_as, index } => {
@@ -508,7 +511,6 @@ impl NegsApp {
             Command::Reject => model.library_key(LibraryKey::Reject),
             Command::Unflag => model.library_key(LibraryKey::Unflag),
             Command::CopyEdits => model.copy_edits(from, None),
-            Command::CopyEditsChoosing => return crate::copy_edits::open(self, cx),
             Command::PasteEdits => model.paste_edits(),
             Command::PastePrevious => model.paste_from_previous(),
             Command::Duplicate => model.duplicate_photos(),

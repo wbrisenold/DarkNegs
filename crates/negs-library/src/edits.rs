@@ -642,4 +642,39 @@ mod tests {
         assert_eq!(next.params.at("io.flip"), &Json::Bool(false));
         assert_eq!(next.brightness_match, None);
     }
+
+    fn rich(params: &str) -> EditState {
+        EditState {
+            film: "kodak_gold_200".into(),
+            paper: "kodak_portra_endura".into(),
+            params: Json::parse(params.as_bytes()).unwrap(),
+            crop: Json::object(),
+            border: Json::object(),
+            brightness_match: None,
+            roll: None,
+        }
+    }
+
+    #[test]
+    fn all_groups_carry_every_parameter() {
+        let source = rich(
+            r#"{"prep":{"exposure_ev":0.7,"balance":{"temperature":12.5,"tint":-4}},"io":{"scan_film":true,"lens_correction":{"enabled":false},"rotate_cw":1},"film_render":{"tone":{"contrast":0.4}},"print_render":{"texture":0.2},"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"}},"enlarger":{"print_exposure":1.4},"workflow":{"stage":"print"}}"#,
+        );
+        let target = rich(
+            r#"{"prep":{"exposure_ev":0,"balance":{"temperature":0,"tint":0}},"io":{"scan_film":false,"lens_correction":{"enabled":true},"rotate_cw":0},"film_render":{"tone":{"contrast":0}},"print_render":{"texture":0},"post":{"film_expand":{"enabled":false,"blacks":0,"whites":30,"mode":"mono"}},"enlarger":{"print_exposure":1},"workflow":{"stage":"print"}}"#,
+        );
+        let groups: BTreeSet<EditGroup> = EditGroup::ALL.into_iter().collect();
+        let merged = EditGroup::merge(&groups, &source, &target);
+        assert_eq!(merged.params, source.params);
+    }
+
+    #[test]
+    fn a_copied_expand_parameter_survives_its_sidecar() {
+        let source = rich(r#"{"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"}}}"#);
+        let stored = encode_edits(&source, false, &table());
+        let saved = decode_edits(&stored, &table()).unwrap();
+        assert_eq!(saved.state.params.at("post.film_expand.blacks"), &Json::Number(-6.5));
+        assert_eq!(saved.state.params.at("post.film_expand.whites"), &Json::Number(64.0));
+        assert_eq!(saved.state.params.at("post.film_expand.enabled"), &Json::Bool(true));
+    }
 }
