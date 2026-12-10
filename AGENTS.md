@@ -110,8 +110,8 @@ This checkout also carries the host-native engineering layer from
 `agent-engineering-template`. It does not override the rules above.
 
 - Commands: `./bin/tpl` (`build` on Linux checkouts only, `run`, `check`,
-  `doctor`, `status`, `clean`, `role`, `capabilities`, `eval`).
-  The map and its deviations from the template are in
+  `handoff`, `ledger`, `map`, `doctor`, `status`, `clean`, `role`,
+  `capabilities`, `eval`). The map and its deviations from the template are in
   `docs/engineering/template-layer.md`.
 - Default policy: `docs/engineering/agent-policy.md` (RTK, Ponytail, Caveman).
   Run `./bin/tpl bootstrap` or `scripts/rtk.sh ensure` at session start.
@@ -122,7 +122,10 @@ This checkout also carries the host-native engineering layer from
 - Long work: read `docs/agents/context-management.md` and
   `.agents/custom-skills/context-management/SKILL.md`. Use
   `scripts/checkpoint.sh write --task "..." --next "..."` before a handoff,
-  compaction or risky boundary. `docs/automation/state.md` is local and ignored.
+  compaction or risky boundary. For a fresh session use `./bin/tpl handoff
+  write`, then `./bin/tpl handoff resume`; add `./bin/tpl ledger append` at a
+  session boundary. `state.md`, `handoff.yaml` and `ledger.md` are local and
+  ignored. `./bin/tpl map [path]` gives a structural outline before reading.
 - Routing: start with the audit, then follow `docs/agents/routing.md` to the
   smallest route. Use native subagents when present, sequential passes when
   not. Never claim a subagent or parallel run that did not happen.

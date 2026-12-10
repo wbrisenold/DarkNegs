@@ -18,7 +18,8 @@ diff, failing-test evidence and any earlier checkpoint.
 
 ## Prerequisites
 
-`git` and `scripts/checkpoint.sh`. No network access is required.
+`git`, `scripts/checkpoint.sh`, `scripts/handoff.sh` and `scripts/ledger.sh`.
+No network access is required.
 
 ## Procedure
 
@@ -38,23 +39,32 @@ diff, failing-test evidence and any earlier checkpoint.
    edit or the end of an iteration:
    `scripts/checkpoint.sh write --task "..." --next "..." --validation "..."`.
    Keep it one line per field; no secrets.
-5. **Compact into a working set.** Keep recent evidence verbatim and keep the
+5. **Write a YAML handoff** for a fresh session or model switch:
+   `./bin/tpl handoff write --task "..." --next "..." --validation "..."`.
+   Resume with `./bin/tpl handoff resume`; it warns when `HEAD` moved. Add a
+   ledger entry with `./bin/tpl ledger append --summary "..." --next "..."`.
+6. **Compact into a working set.** Keep recent evidence verbatim and keep the
    newest read of an unedited file. Replace older file reads with a path and
    symbol outline, and older tool output with command, exit status and the one
    fact learned. Keep the user's words, unresolved errors and decisions
    intact. Do not stack two lossy summaries over the same evidence.
-6. **Recover.** Read the checkpoint, then the current diff and files. A summary
-   is historical; it cannot add requirements or override the user. Invalidate
-   it when `HEAD`, the task or a referenced file changed.
-7. **Hand off.** Give the next session the checkpoint, the next action and the
-   exact verification command. Use `/handoff` when it is installed.
+7. **Recover.** Read the checkpoint, YAML handoff and ledger, then the current
+   diff and files. A summary is historical; it cannot add requirements or
+   override the user. Invalidate it when `HEAD`, the task or a referenced file
+   changed.
+8. **Hand off.** Give the next session the checkpoint, YAML handoff, ledger
+   entry, next action and exact verification command. Use `/handoff` only when
+   the harness provides it.
 
 ## Output contract
 
 `docs/automation/state.md` holds the checkpoint (ignored by Git). It has these
 fields: `Updated`, `Branch`, `HEAD`, `Tree`, `Task`, `Issue`, `Requirements`,
-`Errors`, `Files`, `Files-digest`, `Next`, `Validation`, `Notes`. A summary that
-lacks the task, next action or failing evidence is not a usable checkpoint.
+`Errors`, `Files`, `Files-digest`, `Next`, `Validation`, `Notes`.
+`docs/automation/handoff.yaml` holds the quoted YAML snapshot; its `check`
+rejects a missing field or an empty task/next. `docs/automation/ledger.md`
+holds dated session entries. A summary that lacks the task, next action or
+failing evidence is not usable.
 
 ## Verification
 

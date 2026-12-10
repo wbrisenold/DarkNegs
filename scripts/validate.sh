@@ -29,6 +29,8 @@ for path in AGENTS.md CLAUDE.md docs/engineering/template-layer.md \
   scripts/agent-capabilities.sh scripts/agent-eval.sh scripts/check-sdk-contract.py \
   scripts/tmux-agent.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh \
   tests/tmux-agent.sh evals/scenarios/bug-fix/check.sh evals/judge-prompt.md \
+  scripts/handoff.sh scripts/ledger.sh scripts/code-map.sh tests/continuity.sh \
+  docs/agents/code-map.md \
   bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh; do
   [ -e "$path" ] || { missing=1; printf '     missing %s\n' "$path"; }
 done
@@ -80,8 +82,9 @@ fi
 notexec=0
 for path in bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh \
   scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh \
-  scripts/agent-eval.sh scripts/tmux-agent.sh tests/checkpoint.sh tests/agent-role.sh \
-  tests/agent-eval.sh tests/tmux-agent.sh evals/scenarios/bug-fix/check.sh; do
+  scripts/agent-eval.sh scripts/tmux-agent.sh scripts/handoff.sh scripts/ledger.sh \
+  scripts/code-map.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh \
+  tests/tmux-agent.sh tests/continuity.sh evals/scenarios/bug-fix/check.sh; do
   [ -x "$path" ] || { notexec=1; printf '     not executable %s\n' "$path"; }
 done
 if [ "$notexec" -eq 0 ]; then ok "C07 executable bits"; else bad "C07 executable bits"; fi
@@ -90,8 +93,9 @@ if [ "$notexec" -eq 0 ]; then ok "C07 executable bits"; else bad "C07 executable
 shellbad=0
 for path in bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh \
   scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh \
-  scripts/agent-eval.sh scripts/tmux-agent.sh tests/checkpoint.sh tests/agent-role.sh \
-  tests/agent-eval.sh tests/tmux-agent.sh evals/scenarios/bug-fix/check.sh; do
+  scripts/agent-eval.sh scripts/tmux-agent.sh scripts/handoff.sh scripts/ledger.sh \
+  scripts/code-map.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh \
+  tests/tmux-agent.sh tests/continuity.sh evals/scenarios/bug-fix/check.sh; do
   bash -n "$path" || shellbad=1
 done
 if [ "$shellbad" -eq 0 ]; then ok "C08 shell syntax"; else bad "C08 shell syntax"; fi
@@ -148,7 +152,8 @@ if grep -rInE '(ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE 
   bin scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh \
   scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh \
   scripts/agent-capabilities.sh scripts/agent-eval.sh scripts/check-sdk-contract.py \
-  scripts/check-roles.py scripts/tmux-agent.sh docs/engineering docs/automation \
+  scripts/check-roles.py scripts/tmux-agent.sh scripts/handoff.sh scripts/ledger.sh \
+  scripts/code-map.sh tests/continuity.sh docs/engineering docs/automation \
   docs/agents .agents/roles .agents/custom-skills evals >"$tmpdir/secrets.log" 2>&1; then
   bad "C12 no secrets"
 else
@@ -370,12 +375,27 @@ fi
 
 # C26 validation map names every new check
 map_problems=0
-for needle in C16 C17 C18 C19 C20 C21 C22 C23 C24 C25 C26 upstream checkpoint; do
+for needle in C16 C17 C18 C19 C20 C21 C22 C23 C24 C25 C26 C27 upstream checkpoint; do
   grep -qiF "$needle" docs/engineering/validation.md || map_problems=$((map_problems + 1))
 done
-grep -qF "C01-C26" docs/engineering/template-layer.md || map_problems=$((map_problems + 1))
+grep -qF "C01-C27" docs/engineering/template-layer.md || map_problems=$((map_problems + 1))
 grep -qF "| Fast CI gate | Verified |" docs/engineering/validation.md || map_problems=$((map_problems + 1))
 if [ "$map_problems" -eq 0 ]; then ok "C26 validation map"; else bad "C26 validation map"; fi
+
+# C27 YAML handoff, ledger and structural code map
+continuity_problems=0
+if ! tests/continuity.sh >"$tmpdir/continuity.log" 2>&1; then
+  continuity_problems=$((continuity_problems + 1))
+  printf '     %s\n' "$(head -5 "$tmpdir/continuity.log")"
+fi
+for needle in "docs/automation/handoff.yaml" "docs/automation/ledger.md"; do
+  grep -qF "$needle" .gitignore || continuity_problems=$((continuity_problems + 1))
+done
+for needle in "YAML handoff and resume" "Continuity ledger"; do
+  grep -qF "$needle" docs/agents/context-management.md || continuity_problems=$((continuity_problems + 1))
+done
+grep -qF "not a call graph" docs/agents/code-map.md || continuity_problems=$((continuity_problems + 1))
+if [ "$continuity_problems" -eq 0 ]; then ok "C27 handoff ledger and map"; else bad "C27 handoff ledger and map"; fi
 
 printf '\n%s checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

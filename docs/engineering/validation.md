@@ -4,7 +4,7 @@ Status of the template layer. Checks are in `scripts/validate.sh`; run them with
 `./bin/tpl check`. A row is Verified when its check passed on a commit that
 contains the code it describes.
 
-Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
+Last local run: 2026-12-10, Linux (Omarchy, x86_64): 27 of 27.
 
 ## Requirement status
 
@@ -32,6 +32,7 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 | Upstream and support record | Verified | C24 |
 | Optional tmux helper | Verified | C25 |
 | Validation map is current | Verified | C26 |
+| Handoff, ledger and code map | Verified | C27 sandbox run |
 | Fast CI gate | Verified | Template checks run 48650845925 at `0e6b3155` |
 
 ## Known limitations
@@ -51,6 +52,8 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 - No model ran for the eval or SDK contract. CI tests the runner with a stub.
   The SDK adapter is documentation, not an installed runtime.
 - No UI behaviour was checked. The user verifies the screen.
+- The code map is a bounded structural outline, not a call graph or impact
+  analysis. Use the code graph for callers.
 
 ## Run log
 
@@ -61,6 +64,7 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 | 2026-12-10 | local, Linux x86_64 | 15 passed, 0 failed after the audit fixes |
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48628036920 at `3b8b75a3` |
 | 2026-12-10 | local, Linux x86_64 | 26 passed, 0 failed after the agent-layer alignment |
+| 2026-12-10 | local, Linux x86_64 | 27 passed, 0 failed after adding handoff, ledger and code map |
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48639837311 at `b90a8f6` |
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48650845925 at `0e6b3155` |
 | 2026-12-10 | GitHub Actions, all release targets | Release package build passed, run 48650845847 at `0e6b3155` |

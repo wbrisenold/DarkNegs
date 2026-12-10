@@ -16,17 +16,19 @@ The behaviour or symbol to find, the repository root, and any error text.
 
 ## Prerequisites
 
-A code search tool (`rg`, the harness search or a code graph) and file reads.
-No network access is required.
+A code search tool (`rg`, the harness search or a code graph), `./bin/tpl map`
+for a structural outline, and file reads. No network access is required.
 
 ## Procedure
 
 1. **Prefer the graph.** If the harness has `search_graph`, `trace_path` or
    `get_code_snippet`, use it for definitions, callers, interfaces and tests.
    Use `rg` for string literals, errors and configuration.
-2. **Search broadly.** Run the noun, verb, error text and likely synonyms in
-   one pass. Filter vendored, generated and build directories. Record paths and
-   line numbers.
+2. **Map the area.** With no graph, run `./bin/tpl map <path>` for tracked
+   files, module notes, entry points, public types and tests. It is a breadth
+   pass, not a call graph. Then search broadly: run the noun, verb, error text
+   and likely synonyms in one pass. Filter vendored, generated and build
+   directories. Record paths and line numbers.
 3. **Read selectively.** Read the definition and its immediate callers. Open a
    test only when it states the contract. Use a 100-250 line window in long
    files; do not dump whole trees.

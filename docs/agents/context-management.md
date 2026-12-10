@@ -96,6 +96,42 @@ without a next action fails the check. A stale checkpoint is a hint, not an
 instruction: if `HEAD` or a referenced file changed, re-read the current files
 before continuing.
 
+## YAML handoff and resume
+
+A checkpoint is the live local state. A YAML handoff is the snapshot for a
+fresh session or a model switch. `./bin/tpl handoff write` writes
+`docs/automation/handoff.yaml` (Git ignores it):
+
+```bash
+./bin/tpl handoff write \
+  --task "Finish the Linux GPUI gate" \
+  --requirements "Tests and app build pass" \
+  --decisions "Skip GPU-only parity on CPU" \
+  --errors "none" \
+  --files crates/spektrafilm-core/tests/tiled_export.rs \
+  --next "Run ./bin/tpl check" \
+  --validation "local app build passed"
+./bin/tpl handoff resume
+```
+
+Fields: `version`, `updated`, `branch`, `head`, `tree`, `task`, `issue`,
+`requirements`, `decisions`, `errors`, `files`, `next`, `validation`, `notes`.
+Every value is a quoted YAML string, so a colon or non-ASCII text is safe.
+`check` rejects a missing field or an empty task/next; `resume` checks the file,
+warns when `HEAD` moved, prints it and shows the current tree. Do not trust it
+over the current request and files.
+
+## Continuity ledger
+
+`./bin/tpl ledger append --summary "..." --next "..."` adds a dated entry to
+`docs/automation/ledger.md` (Git ignores it). It records branch, `HEAD`, tree,
+summary, next action and files. `show` reads it; `check` requires the title and
+one summary. The ledger is the interactive-session history; `progress.md` is
+the Ralph iteration record. Neither replaces `git log` or the issue.
+
+These flows adapt ideas from [Continuous-Claude-v3](https://github.com/parcadei/Continuous-Claude-v3)
+(MIT): YAML handoff, resume and a continuity ledger. No code is vendored.
+
 ## Compaction
 
 - Keep the latest user request and recent evidence verbatim.
@@ -109,14 +145,15 @@ before continuing.
 
 ## Recovery and handoff
 
-1. Read `docs/automation/state.md`, `docs/automation/progress.md` and `git log`.
-2. Read the current diff and the files named in the checkpoint.
+1. Read `docs/automation/state.md`, `docs/automation/handoff.yaml`,
+   `docs/automation/ledger.md`, `docs/automation/progress.md` and `git log`.
+2. Read the current diff and the files named in the checkpoint or handoff.
 3. Re-run the smallest failing check to regenerate evidence.
 4. Compare the request with the checkpoint; restore any missing requirement.
 5. Continue from `Next`; update the checkpoint after the next boundary.
 
-`/handoff` produces a richer handoff when the skill is installed. The
-checkpoint is the minimum that works without it.
+`./bin/tpl handoff resume` is the local handoff. `/handoff` is used only when
+the harness provides it; the checkpoint and YAML file work without it.
 
 ## Ralph
 

@@ -55,7 +55,9 @@ logs/daily/*.log
 # a cache, not part of the source.
 data/MediaCull.json
 
-# Agent layer local state: checkpoint, eval results, optional tmux logs.
+# Agent layer local state: checkpoint, handoff, ledger, eval results, tmux logs.
 docs/automation/state.md
+docs/automation/handoff.yaml
+docs/automation/ledger.md
 evals/results/
 debug/tmux-sessions/

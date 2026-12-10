@@ -22,4 +22,4 @@ jobs:
       - name: Validate template layer
         run: ./scripts/validate.sh
       - name: Lint shell
-        run: shellcheck -S style -x bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh scripts/agent-eval.sh scripts/tmux-agent.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh tests/tmux-agent.sh evals/scenarios/bug-fix/check.sh
+        run: shellcheck -S style -x bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh scripts/agent-eval.sh scripts/tmux-agent.sh scripts/handoff.sh scripts/ledger.sh scripts/code-map.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh tests/tmux-agent.sh tests/continuity.sh evals/scenarios/bug-fix/check.sh

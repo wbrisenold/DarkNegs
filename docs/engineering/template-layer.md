@@ -20,6 +20,7 @@ app-specific instructions in `AGENTS.md`.
 | Environment audit and status | `scripts/doctor.sh`, `scripts/status.sh` |
 | RTK install and hook | `scripts/rtk.sh ensure`, `scripts/rtk.sh hook` |
 | Bounded autonomous loop | `scripts/ralph.sh`, `docs/automation/ralph.md` |
+| YAML handoff, ledger and code map | `scripts/handoff.sh`, `scripts/ledger.sh`, `scripts/code-map.sh` |
 | Optional TUI helper | `scripts/tmux-agent.sh` |
 | Policy skills | `.agents/skills/ponytail`, `.agents/skills/caveman` |
 | Fast CI gate | `.github/workflows/template-checks.yml` |
@@ -36,6 +37,9 @@ app-specific instructions in `AGENTS.md`.
 | `./bin/tpl role` | List, show or check `.agents/roles/` |
 | `./bin/tpl capabilities` | Report Native, Portable or Minimum and declared tools |
 | `./bin/tpl eval` | Run an isolated eval scenario with any agent command |
+| `./bin/tpl handoff` | Write, resume, show or check `docs/automation/handoff.yaml` |
+| `./bin/tpl ledger` | Append or read `docs/automation/ledger.md` |
+| `./bin/tpl map` | Print a token-lean structural map of tracked files |
 | `./bin/tpl check` | `scripts/validate.sh` |
 | `./bin/tpl clean` | `scripts/cleanup_storage.py --build-caches` (report only) |
 | `./bin/tpl status` | `scripts/status.sh` |
@@ -63,8 +67,11 @@ app-specific instructions in `AGENTS.md`.
 - **No self-contained project commands.** The template's
   `config/project.env` is replaced by the fixed `bin/tpl` map, because the
   warm-build and CI-only rules must not be configurable away.
-- **`scripts/validate.sh` checks structure, not the app.** C01-C26 cover this
+- **`scripts/validate.sh` checks structure, not the app.** C01-C27 cover this
   layer. App behaviour belongs to `.github/workflows/source-of-truth-macos.yml`.
+- **Borrowed continuity ideas stay local.** YAML handoff, resume, ledger and the
+  structural map adapt Continuous-Claude-v3 (MIT) without its hooks, daemon,
+  Docker or PostgreSQL. No code is vendored.
 - **Ralph stays local.** It commits on `main` and closes the issue after the
   gate; a person pushes. It writes a local checkpoint before each iteration,
   stages tracked edits and new source files, never new photos or LUTs, and

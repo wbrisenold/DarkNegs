@@ -28,6 +28,9 @@ Host-native command surface. macOS builds and packages stay in CI.
   lint           CI-only (ruff, clippy); says so and exits 0
   format         CI-only; says so and exits 0
   typecheck      not configured
+  handoff        write, resume, show or check a YAML handoff
+  ledger         append or read the local continuity ledger
+  map            print a token-lean structural code map
   role           list, show or check model-neutral roles
   capabilities   report harness capability level and tools
   eval           run an agent eval scenario with any agent command
@@ -72,6 +75,15 @@ case "$command" in
     ;;
   typecheck)
     say "typecheck: not configured (Rust and Swift checks run in CI)"
+    ;;
+  handoff)
+    exec "$root/scripts/handoff.sh" "$@"
+    ;;
+  ledger)
+    exec "$root/scripts/ledger.sh" "$@"
+    ;;
+  map)
+    exec "$root/scripts/code-map.sh" "$@"
     ;;
   role)
     exec "$root/scripts/agent-role.sh" "$@"
