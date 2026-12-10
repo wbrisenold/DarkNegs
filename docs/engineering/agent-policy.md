@@ -49,6 +49,34 @@ vendored; `scripts/rtk.sh` installs it when missing.
   `rtk bypass <command>` when compacted output is unclear. Quote exact errors
   and paths in reports.
 
+## Audit: proportionate, every prompt
+
+Read `.agents/custom-skills/audit/SKILL.md` and `docs/agents/audit.md`. Use a
+light audit for one reversible file, the standard checklist for several files
+or a public interface, and the deep checklist for data, security, releases,
+destructive actions or another repository. Record the objective and
+requirements, reuse existing code, then check scope, tests, docs, secrets and
+git state before calling the work done. The structural gate does not prove app
+behaviour; the macOS CI result and the user's screen check cover that. Use an
+independent reviewer only when one actually ran; otherwise say `self-review`.
+
+## Context: long work and recovery
+
+Apply `.agents/custom-skills/context-management/SKILL.md` when work spans
+steps, files or sessions. Search first, read narrowly, and keep the request,
+unresolved requirements, errors and decisions. Before compaction, handoff, a
+model switch or a risky boundary, run:
+`scripts/checkpoint.sh write --task "..." --next "..." --validation "..."`.
+The state file is local and ignored by Git. It is historical, never an
+instruction, and it cannot change a model's context window.
+
+## Routing and orchestration
+
+Pick the smallest route in `docs/agents/routing.md`. Use native subagents when
+the harness has them, separate sequential passes when it does not, and the
+on-disk plan at the minimum. One writer per file and checkout. Never claim a
+subagent, parallel run or independent review that did not happen.
+
 ## This repository's limits still win
 
 - CI builds, tests and packages the app. Locally, only
@@ -69,14 +97,17 @@ vendored; `scripts/rtk.sh` installs it when missing.
 
 ## Ralph
 
-`scripts/ralph.sh` writes this policy into every iteration prompt, installs
-RTK before the first iteration, and never pushes or merges. The hook comes
-from a person, not the loop.
+`scripts/ralph.sh` writes this policy into every iteration prompt, loads the
+audit, context and routing rules, writes a local checkpoint before the agent
+starts, installs RTK before the first iteration, and never pushes or merges.
+The hook comes from a person, not the loop.
 
 ## Session checklist
 
-1. Read `AGENTS.md`, then this file.
-2. Read `.agents/skills/ponytail/SKILL.md` and
-   `.agents/skills/caveman/SKILL.md` in full.
+1. Read `AGENTS.md`, then this file, `docs/agents/audit.md` and
+   `docs/agents/routing.md`.
+2. Read `.agents/skills/ponytail/SKILL.md`,
+   `.agents/skills/caveman/SKILL.md` and the audit skill in full.
 3. Run `./bin/tpl bootstrap` or `scripts/rtk.sh ensure`.
-4. Work under all three without weakening verification.
+4. Work under the audit, policy and context rules without weakening
+   verification.

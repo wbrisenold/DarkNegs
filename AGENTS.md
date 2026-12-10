@@ -32,7 +32,7 @@
 
 - Read a skill's `SKILL.md` in full before applying it; follow only what that file says. Unavailable: say so, don't claim it.
 - Load Ponytail (`/Users/A1990/.codex/skills/ponytail/SKILL.md`) for the smallest possible change; Caveman when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
-- Editing agent guidance or skills: run `cclint` on the changed file (`~/.local/bin/cclint`; from source `go install github.com/dotcommander/cclint@latest`). Skills live in `.agents/skills/<name>/SKILL.md`, reference docs in `docs/agents/`, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` reaches only the root context file here.
+- Editing agent guidance or skills: run `cclint` on the changed file (`~/.local/bin/cclint`; from source `go install github.com/dotcommander/cclint@latest`). Skills live in `.agents/skills/<name>/SKILL.md`, reference docs in `docs/agents/`, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` reaches only the root context file here. Its `--type agent` schema does not apply to `.agents/roles/`; those model-neutral prompts use `scripts/check-roles.py` and `./bin/tpl role check`.
 
 ## Code comments
 
@@ -109,14 +109,37 @@ This checkout also carries the host-native engineering layer from
 `agent-engineering-template`. It does not override the rules above.
 
 - Commands: `./bin/tpl` (`build` on Linux checkouts only, `run`, `check`,
-  `doctor`, `status`, `clean`).
+  `doctor`, `status`, `clean`, `role`, `capabilities`, `eval`).
   The map and its deviations from the template are in
   `docs/engineering/template-layer.md`.
 - Default policy: `docs/engineering/agent-policy.md` (RTK, Ponytail, Caveman).
   Run `./bin/tpl bootstrap` or `scripts/rtk.sh ensure` at session start.
+- Audit every prompt: read `docs/agents/audit.md` and
+  `.agents/custom-skills/audit/SKILL.md`. Scale a light, standard or deep audit
+  to the risk. Independent review is claimed only when a fresh reviewer ran;
+  otherwise say `self-review`.
+- Long work: read `docs/agents/context-management.md` and
+  `.agents/custom-skills/context-management/SKILL.md`. Use
+  `scripts/checkpoint.sh write --task "..." --next "..."` before a handoff,
+  compaction or risky boundary. `docs/automation/state.md` is local and ignored.
+- Routing: start with the audit, then follow `docs/agents/routing.md` to the
+  smallest route. Use native subagents when present, sequential passes when
+  not. Never claim a subagent or parallel run that did not happen.
+- Roles: `.agents/roles/` holds nine model-neutral prompts. Use
+  `./bin/tpl role list`, `role show <name>` and `role check`. No role names a
+  model or provider. The app stays outside the role pack.
+- Capabilities and evals: `./bin/tpl capabilities` reports Native, Portable or
+  Minimum; set `AGENT_SUBAGENTS=1` only when true. `./bin/tpl eval` runs any
+  agent command against an isolated fixture; CI tests the runner with a stub.
+- Security: `.agents/roles/` and `.agents/custom-skills/` are Markdown only.
+  Read `docs/agents/security.md` before loading an agent, MCP server or SDK.
+  The optional Codebuff SDK contract is `docs/agents/sdk-adapter.md`; it is not
+  installed or required.
 - Structural gate: `./bin/tpl check` runs `scripts/validate.sh`. It proves the
   layer's structure, not the app; the macOS CI workflow still builds and
   packages.
 - Autonomous work: `scripts/ralph.sh`, one `ready-for-agent` issue per
-  iteration, progress in `docs/automation/progress.md`. It never pushes.
+  iteration, progress in `docs/automation/progress.md`. Its prompt loads the
+  audit, context and routing rules and writes a local checkpoint. It never
+  pushes.
 - Verification status: `docs/engineering/validation.md`.

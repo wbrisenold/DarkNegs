@@ -80,12 +80,25 @@ for i in $(seq 1 "$iterations"); do
       break
     fi
   fi
+  if [ -x scripts/checkpoint.sh ]; then
+    scripts/checkpoint.sh write \
+      --task "Ralph iteration $i: issue #$current_ticket" \
+      --issue "$current_ticket" \
+      --requirements "Issue #$current_ticket requirements (tracker)" \
+      --next "Implement issue #$current_ticket" \
+      --validation "not run" \
+      --notes "Ralph iteration $i" >/dev/null 2>&1 ||
+      printf 'warning: checkpoint write failed\n'
+  fi
   {
-    printf 'Read AGENTS.md and docs/engineering/template-layer.md.\n'
+    printf 'Read AGENTS.md, docs/engineering/template-layer.md, docs/agents/audit.md, docs/agents/routing.md and docs/agents/context-management.md.\n'
     printf 'Default policy: read docs/engineering/agent-policy.md and follow .agents/skills/ponytail/SKILL.md and .agents/skills/caveman/SKILL.md.\n'
+    printf 'Also read .agents/custom-skills/audit/SKILL.md, .agents/custom-skills/context-management/SKILL.md and .agents/custom-skills/codebase-discovery/SKILL.md.\n'
     printf 'RTK is %s. Use rtk bypass when compacted output is unclear; do not install a harness hook.\n' "$rtk_note"
     printf 'Implement GitHub issue #%s (labelled ready-for-agent; its blockers are closed).\n' "$current_ticket"
+    printf 'Run the proportionate pre-execution audit; follow the routing table; keep a checkpoint with scripts/checkpoint.sh when work spans steps.\n'
     printf 'Implement the smallest complete change. Do not build or package the app; CI does. Run ./bin/tpl check.\n'
+    printf 'Before finishing, run the post-execution audit against the issue requirements, scope, docs and secrets. Self-review is not independent review; say which one you did.\n'
     printf 'Do not commit: the loop runs the gate and commits. Do not push, merge, rebase or reset.\n'
     printf 'End with one short line: what changed and what you did not check.\n'
   } > "$prompt"

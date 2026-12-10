@@ -28,6 +28,9 @@ Host-native command surface. macOS builds and packages stay in CI.
   lint           CI-only (ruff, clippy); says so and exits 0
   format         CI-only; says so and exits 0
   typecheck      not configured
+  role           list, show or check model-neutral roles
+  capabilities   report harness capability level and tools
+  eval           run an agent eval scenario with any agent command
   check          structural template gate (scripts/validate.sh)
   clean          report reclaimable build caches; deletes nothing
   status         repository and environment status
@@ -69,6 +72,15 @@ case "$command" in
     ;;
   typecheck)
     say "typecheck: not configured (Rust and Swift checks run in CI)"
+    ;;
+  role)
+    exec "$root/scripts/agent-role.sh" "$@"
+    ;;
+  capabilities)
+    exec "$root/scripts/agent-capabilities.sh" "$@"
+    ;;
+  eval)
+    exec "$root/scripts/agent-eval.sh" "$@"
     ;;
   check)
     exec "$root/scripts/validate.sh"

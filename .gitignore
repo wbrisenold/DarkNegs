@@ -54,3 +54,8 @@ logs/daily/*.log
 # Run data written beside the engine data (cull cache, absolute paths):
 # a cache, not part of the source.
 data/MediaCull.json
+
+# Agent layer local state: checkpoint, eval results, optional tmux logs.
+docs/automation/state.md
+evals/results/
+debug/tmux-sessions/

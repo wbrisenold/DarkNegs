@@ -1,6 +1,6 @@
 # Template layer
 
-This repository now carries the host-native engineering layer from
+This repository carries the host-native engineering layer from
 `agent-engineering-template`, adapted to Negs. It does not replace the
 app-specific instructions in `AGENTS.md`.
 
@@ -10,11 +10,17 @@ app-specific instructions in `AGENTS.md`.
 | --- | --- |
 | One command interface | `./bin/tpl` |
 | Default policy: RTK, Ponytail, Caveman | `docs/engineering/agent-policy.md` |
+| Audit, context and routing | `docs/agents/audit.md`, `context-management.md`, `routing.md` |
+| Model-neutral roles | `.agents/roles/`, `scripts/agent-role.sh`, `scripts/check-roles.py` |
+| Repository skills | `.agents/custom-skills/` (audit, context, discovery, orchestration) |
+| Capability probe | `scripts/agent-capabilities.sh`, `./bin/tpl capabilities` |
+| Agent evals | `scripts/agent-eval.sh`, `evals/`, `./bin/tpl eval` |
+| Security and SDK contract | `docs/agents/security.md`, `docs/agents/sdk-adapter.md` |
 | Structural quality gate | `scripts/validate.sh`, run by `./bin/tpl check` |
-| Environment audit | `scripts/doctor.sh`, `./bin/tpl doctor` |
-| Status screen | `scripts/status.sh`, `./bin/tpl status` |
+| Environment audit and status | `scripts/doctor.sh`, `scripts/status.sh` |
 | RTK install and hook | `scripts/rtk.sh ensure`, `scripts/rtk.sh hook` |
 | Bounded autonomous loop | `scripts/ralph.sh`, `docs/automation/ralph.md` |
+| Optional TUI helper | `scripts/tmux-agent.sh` |
 | Policy skills | `.agents/skills/ponytail`, `.agents/skills/caveman` |
 | Fast CI gate | `.github/workflows/template-checks.yml` |
 
@@ -27,6 +33,9 @@ app-specific instructions in `AGENTS.md`.
 | `./bin/tpl run` / `open` | `rtk scripts/open_ci_app.sh` (or the script without RTK) |
 | `./bin/tpl test` | `scripts/check_stats.sh` on macOS; says not run elsewhere |
 | `./bin/tpl lint` / `format` | Reports that CI runs them; exits 0 |
+| `./bin/tpl role` | List, show or check `.agents/roles/` |
+| `./bin/tpl capabilities` | Report Native, Portable or Minimum and declared tools |
+| `./bin/tpl eval` | Run an isolated eval scenario with any agent command |
 | `./bin/tpl check` | `scripts/validate.sh` |
 | `./bin/tpl clean` | `scripts/cleanup_storage.py --build-caches` (report only) |
 | `./bin/tpl status` | `scripts/status.sh` |
@@ -38,24 +47,30 @@ app-specific instructions in `AGENTS.md`.
 - **No local app build in the gate.** The template builds a smoke program and
   runs `BUILD_CMD`. Negs builds only through the warm app script on Linux and
   packages only in CI, so `./bin/tpl check` is structural. A green check says
-  nothing about the app.
+  nothing about the app. The macOS workflow owns the app build; the user
+  verifies the screen.
 - **CI-only lint and tests.** `ruff`, `clippy` and the Swift statistics tests
   run on the macOS runner. `./bin/tpl test` runs the statistics check only on
   macOS and otherwise reports it as not run.
-- **Existing docs stay canonical.** `docs/macos-app-build.md`,
-  `docs/agents/`, `docs/codebase/` and `AGENTS.md` keep their rules. The new
-  docs add the agent policy and the mapping; they do not restate build recipes.
-- **Partial skill set.** Only the policy skills are repo-local (Ponytail
-  installed here, Caveman already present); the rest of the template's skill
-  library stays in the user's global install. There is no `scripts/skills.sh`.
+- **Existing app docs stay canonical.** `AGENTS.md`, `docs/macos-app-build.md`,
+  `docs/agents/` and `docs/codebase/` keep their app rules. The new agent docs
+  add the audit, context, routing, role and eval layer; they do not restate
+  build recipes.
+- **Partial skill set.** Only the policy skills are installed (`Ponytail`,
+  `Caveman`); the other template skills stay in the user's global install. The
+  four repository-specific skills are local because they define this layer's
+  workflow.
 - **No self-contained project commands.** The template's
   `config/project.env` is replaced by the fixed `bin/tpl` map, because the
   warm-build and CI-only rules must not be configurable away.
-- **`scripts/validate.sh` checks structure, not the app.** C01-C15 cover this
+- **`scripts/validate.sh` checks structure, not the app.** C01-C26 cover this
   layer. App behaviour belongs to `.github/workflows/source-of-truth-macos.yml`.
 - **Ralph stays local.** It commits on `main` and closes the issue after the
-  gate; a person pushes. It stages tracked edits and new source files, never
-  new photos or LUTs. The loop never builds or packages the app.
+  gate; a person pushes. It writes a local checkpoint before each iteration,
+  stages tracked edits and new source files, never new photos or LUTs, and
+  never builds or packages the app.
+- **SDK is optional.** `docs/agents/sdk-adapter.md` maps the Codebuff SDK to the
+  role pack. The SDK is not installed, imported or run by this layer.
 
 ## Verification
 

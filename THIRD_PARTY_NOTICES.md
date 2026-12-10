@@ -17,3 +17,21 @@ Apache-2.0; the bundled engine is BUSL-1.1. See <https://github.com/rtk-ai/rtk>.
 
 `.agents/skills/caveman` came with this repository before the template layer;
 its source and pin are recorded in `skills-lock.json`.
+
+## Freebuff and the Codebuff SDK
+
+- Source: <https://github.com/CodebuffAI/freebuff>
+- Inspected commit: `5a66e51fde20223f0e9192326a0711ac7d1688e0`
+- Licence: Apache-2.0, Copyright CodebuffAI
+- Adopted: workflow ideas for audit, context management, routing, evals and
+the optional SDK adapter. No upstream TypeScript, model configuration or
+runtime is vendored or executed.
+- tmux: `scripts/tmux-agent.sh` adapts the bracketed-paste sequence from the
+upstream tmux helpers; it is not a copied file.
+- SDK contract: `docs/agents/sdk-adapter.md` pins package `0.10.7`; the SDK is
+not installed or required.
+
+Official support paths: [paid plans](https://freebuff.com/plans),
+[advertising](https://freebuff.com/advertisers), and the
+[Discord community](https://discord.gg/yXG3w7wxfs). As of 2026-12-10 there is
+no official donation page; do not use an unofficial donation link.
