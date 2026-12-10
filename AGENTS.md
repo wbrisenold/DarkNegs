@@ -1,14 +1,15 @@
 # Negs project guidance
 
-## Top rule: push to GitHub
+## Top rule: build locally, then push
 
+- On Linux, build the GPUI app locally first: `./bin/tpl build`, then open `app/target/release/Negs` and fix build errors. GitHub failures come after this local pass.
 - Every change lands on `origin` `main` with a push. `upstream` stays read-only. Unpushed work is not done.
-- CI is the gate for all platforms. Local Linux checkouts also build the GPUI app through `scripts/warm_app_build.sh` to fix errors before pushing (see Local warm build gate).
+- CI remains the release gate for all platforms. Use it after the local build, not instead of it.
 
-## Verification: GitHub builds only
+## Verification: local build first, CI second
 
-- GitHub Actions is the only build host. No local Cargo, SwiftPM, package or app builds. `scripts/package_macos_app.sh` refuses outside GitHub Actions. `scripts/run_cached_debug_app.sh` is a compatibility shim that opens the CI artifact.
-- Push `main`; `.github/workflows/source-of-truth-macos.yml` lints, runs the regression gates, packages and verifies the Intel app. Open the verified artifact with `rtk scripts/open_ci_app.sh [sha]`. Read failures with `gh run view <id> -R wbrisenold/DarkNegs --log-failed`.
+- On Linux, `scripts/warm_app_build.sh` (through `./bin/tpl build`) is the first build gate. No raw local Cargo, SwiftPM or package builds. `scripts/package_macos_app.sh` refuses outside GitHub Actions. `scripts/run_cached_debug_app.sh` is a compatibility shim that opens the CI artifact.
+- After the local build passes, push `main`; `.github/workflows/source-of-truth-macos.yml` lints, runs the regression gates, packages and verifies the Intel app. Open the verified macOS artifact with `rtk scripts/open_ci_app.sh [sha]`; on Linux, open `app/target/release/Negs`. Read failures with `gh run view <id> -R wbrisenold/DarkNegs --log-failed`.
 - The user verifies the app: opens it, tries the change. Ask; wait for verdict.
 - Say what each CI result proves. Behaviour stays unverified until the user tests it. A build, a passing test or a screenshot you took is not a UI pass.
 - Never drive the app: no CUA Driver, no accessibility-tree reads or screenshots of the running app, no `osascript` or System Events, no synthetic clicks, drags or keystrokes. A check only UI automation could run stays unrun, reported as such.
@@ -76,29 +77,29 @@
 - The workflow runs those checks on the `x86_64-apple-darwin` path. Do not reproduce them locally.
 - Report timings with host, build mode, image dimensions, preview scale, and whether the number is engine-only or end-to-end. CI is one host, not a general performance promise; verify user-visible RAW behaviour apart from tests.
 
-## GitHub-only build workflow
+## Build workflow
 
 - Local artifact trees are disposable. Reclaim them with `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping downloads; this removes `target/macos-app`, `target/x86_64-apple-darwin` and `target/debug`, preserving `target/release` and `dist/`.
-- `rtk scripts/open_ci_app.sh [sha]` is the only app-opening path. It waits for the CI run, downloads `negs-macos-intel-<sha>` into `dist/ci`, verifies the recorded revision and `x86_64` slice, then opens it.
-- Do not run `cargo build`, `scripts/package_macos_app.sh`, or the old debug builder. `swift build` is a compile check only; do not package or launch a local build. Do not keep local build trees warm.
-- `.githooks/pre-push` is a no-op locally: CI is the gate. If CI fails, fix on `main` and push again; never reproduce the build locally.
+- Linux: `./bin/tpl build` builds `app/target/release/Negs`; open that binary. macOS: `rtk scripts/open_ci_app.sh [sha]` waits for the CI run, downloads `negs-macos-intel-<sha>` into `dist/ci`, verifies the revision and `x86_64` slice, then opens it.
+- Do not run raw `cargo build`, `scripts/package_macos_app.sh`, or the old debug builder. `swift build` is a compile check only; do not package or launch a local macOS build.
+- `.githooks/pre-push` is a no-op locally. Build locally first; if CI fails after that, fix on `main` and push again.
 
 ## Local warm build gate
 
-- Linux checkouts that run the GPUI app build through `scripts/warm_app_build.sh` only: release app binary plus `spektrafilm-native`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
+- This is the first build step on Linux, before any GitHub failure work. Linux checkouts build the GPUI app through `scripts/warm_app_build.sh` only: release app binary plus `spektrafilm-native`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
 - `scripts/warm_build_gate.py` is a PreToolUse hook that blocks every other `cargo build`, `check`, `clippy`, `test`, `run`, `bench`, `fix`, `doc`, `install` and `package`, and passes all other commands. Registered as a standing tool rule, so it holds in every session.
 - Never widen the warm build: no `--all-targets`, no examples, benchmarks, debug profile or extra packages. CI covers those. macOS packaging stays CI-only.
 
 ## Checks before a push
 
-- Push `main` to `origin`; CI runs the README screenshot check, Python lint and format, Rust clippy, regression tests and the Intel package gate.
-- A green CI app build proves compilation and packaging, not behaviour. The user covers the screen.
+- Build the Linux GPUI app first: `./bin/tpl build`, then `./bin/tpl check`. Push `main` to `origin` after both pass; CI then runs the README screenshot check, Python lint and format, Rust clippy, regression tests and the Intel package gate.
+- A green local build or CI app build proves compilation and packaging, not behaviour. The user covers the screen.
 - Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before opening Negs; it owns the CI artifact path. Its UI acceptance section is the user's to run; [`docs/native-macos-ui.md`](docs/native-macos-ui.md) is reference for what they look at.
 - No XCTest here; this workstation has Command Line Tools only. `scripts/check_stats.sh` runs the Swift Testing statistics and Library file-operation checks locally; CI runs no `swift test`. Never report an XCTest run as missing or pending verification.
 
 ## Build and package
 
-- CI builds and packages the Intel app; local package builds are refused. Public CI and release builds stay reproducible without local files, external LUTs or developer credentials.
+- Linux builds the GPUI app locally through `./bin/tpl build`. CI builds and packages the Intel macOS app; local macOS package builds are refused. Public CI and release builds stay reproducible without local files, external LUTs or developer credentials.
 - Reclaim build-cache space only through `scripts/cleanup_storage.py`, never by hand with `rm` over `target/`. Never reclaim during a running download.
 - Fork release publishing (debug-bundle assets, `gh` target, note requirements): [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
 - README captures and the capture manifest: [`docs/agents/readme-captures.md`](docs/agents/readme-captures.md).
