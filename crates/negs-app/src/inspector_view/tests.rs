@@ -243,7 +243,7 @@ fn mac_tabs_split_colour_and_expand() {
     f.set(state::EXPAND_BLACKS.path(), json!(4.0));
     f.set("post.split_tone.master", json!(1.2));
     let view = f.view();
-    assert_eq!((view.counts, view.total), ([2, 2, 0, 0, 0], 4));
+    assert_eq!((view.counts, view.total), ([2, 2, 0, 0, 0, 0], 4));
 }
 
 /// Each Colour control is in the tab's edit list, and that list resets it.
@@ -432,12 +432,12 @@ fn counts_and_the_pane_header() {
     let mut f = full();
     let view = f.view();
     // A fresh model differs from new photos' brightness match.
-    assert_eq!((view.counts, view.total), ([1, 0, 0, 0, 0], 1));
+    assert_eq!((view.counts, view.total), ([1, 0, 0, 0, 0, 0], 1));
     f.set("prep.highlights", json!(12.0));
     f.set("enlarger.print_exposure", json!(1.5));
     f.state.border.enabled = true;
     let view = f.view();
-    assert_eq!((view.counts, view.total), ([2, 0, 1, 0, 1], 4));
+    assert_eq!((view.counts, view.total), ([2, 0, 1, 0, 0, 1], 4));
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         assert_eq!(edits::edits(tab, &f.facts(), '.').len(), view.counts[i]);
     }
@@ -603,7 +603,7 @@ fn every_action_is_undone_by_its_reset() {
             // Masks owns no schema rows: the app draws that tab itself
             // (`render_masks_panel`, `app/src/inspector.rs`), so there is no
             // row here whose reset this test could drive.
-            if tab == Tab::Masks {
+            if tab == Tab::Masks || tab == Tab::Retouch {
                 continue;
             }
             let mut f = full();
@@ -703,7 +703,8 @@ fn rows_are_fixed_and_say_their_help() {
     assert_eq!(Kind::Toggle("Scan film directly", "io.scan_film").help(), Some("Skip printing and scan the developed film, as for slides."));
     assert!(Kind::More(More::All).help().is_some() && Kind::Note(Note::Size).help().is_none());
     assert!(Kind::Footer("x").quiet() && Kind::ToneGraph.quiet() && !Kind::Section("x").quiet());
-    assert_eq!(Tab::from_title("Output"), Tab::Export);
+            assert_eq!(Tab::from_title("Output"), Tab::Export);
+        assert_eq!(Tab::from_title("Retouch"), Tab::Retouch);
     assert_eq!(Tab::from_title("Anything"), Tab::Light);
     assert_eq!(schema::tone_channel("rgb"), None);
     assert_eq!(schema::tone_channel("b"), Some(2));

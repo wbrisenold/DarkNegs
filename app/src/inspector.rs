@@ -327,6 +327,10 @@ pub fn dispatch_row(
     window: &mut Window,
     cx: &mut Context<NegsApp>,
 ) {
+    if retouch_row(row_id) {
+        apply_retouch_row(app, row_id, action, cx);
+        return;
+    }
     if mask_row(row_id) {
         apply_mask_row(app, row_id, action);
         app.after_model_update(cx);
@@ -1321,6 +1325,15 @@ fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
             .child(div().absolute().top(px(3.4)).left(px(4.6)).size(px(2.8)).rounded_full().border_1().border_color(ink))
             .child(div().absolute().top(px(7.2)).left(px(3.4)).w(px(5.2)).h(px(1.4)).rounded_full().bg(ink))
             .into_any_element(),
+        // wand.and.stars: a wand with sparkles around it.
+        Tab::Retouch => div()
+            .relative()
+            .size(px(12.0))
+            .child(div().absolute().top(px(6.4)).left(px(1.4)).w(px(8.4)).h(px(1.3)).rounded_full().bg(ink))
+            .child(div().absolute().top(px(0.6)).left(px(8.0)).size(px(2.6)).rounded_full().bg(ink))
+            .child(div().absolute().top(px(2.4)).left(px(1.0)).size(px(1.7)).rounded_full().bg(ink))
+            .child(div().absolute().top(px(9.2)).left(px(5.6)).size(px(1.4)).rounded_full().bg(ink))
+            .into_any_element(),
         // square.and.arrow.up: a frame with the arrow above it.
         Tab::Export => div()
             .relative()
@@ -2185,7 +2198,11 @@ pub fn render_inspector_column(
             );
         }
 
-        let mask_elements = (view.tab == Tab::Masks).then(|| render_masks_panel(app, &theme, window, cx));
+        let custom_elements = match view.tab {
+            Tab::Masks => Some(render_masks_panel(app, &theme, window, cx)),
+            Tab::Retouch => Some(render_retouch_panel(app, &theme, window, cx)),
+            _ => None,
+        };
         let scroll_area = div()
             .id("inspector-rows-scroll")
             .flex_1()
@@ -2196,7 +2213,7 @@ pub fn render_inspector_column(
             .pb(px(16.0))
             .flex()
             .flex_col()
-            .children(mask_elements.unwrap_or(visible_elements));
+            .children(custom_elements.unwrap_or(visible_elements));
 
         let output_foot =
             (view.tab == Tab::Export).then(|| render_output_foot(app, &view, &theme, cx));
@@ -2784,6 +2801,236 @@ fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) 
     cx.notify();
 }
 
+// MARK: Retouch
+
+fn retouch_row(row_id: RowId) -> bool {
+    crate::retouch::RetouchSlider::from_id(row_id).is_some()
+}
+
+fn apply_retouch_row(app: &mut NegsApp, row_id: RowId, action: RowAction, cx: &mut Context<NegsApp>) {
+    let Some(slider) = crate::retouch::RetouchSlider::from_id(row_id) else { return };
+    let (low, high, step) = slider.range();
+    let value = match action {
+        RowAction::Set(value) => value.clamp(low, high),
+        RowAction::Track(position, _) => (low + position as f64 * step).clamp(low, high),
+        RowAction::Reset { .. } => slider.default(),
+        _ => return,
+    };
+    app.retouch.look.set(slider, value);
+    if matches!(
+        action,
+        RowAction::Track(_, Track::End | Track::Step) | RowAction::Set(_) | RowAction::Reset { .. }
+    ) {
+        crate::retouch::render(app, cx);
+    }
+    cx.notify();
+}
+
+fn retouch_slider(
+    app: &NegsApp,
+    slider: crate::retouch::RetouchSlider,
+    theme: &GpuiTheme,
+    window: &Window,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let value = app.retouch.look.get(slider);
+    let (low, high, step) = slider.range();
+    let default = slider.default();
+    let slider_value = SliderValue {
+        value,
+        default,
+        low,
+        high,
+        step,
+        position: ((value - low) / step).round() as isize,
+        default_position: ((default - low) / step).round() as isize,
+    };
+    let row = RowView {
+        id: slider.id(),
+        visible: true,
+        enabled: !app.retouch.running,
+        changed: (value - default).abs() > 1e-9,
+        title: slider.title().into(),
+        value: negs_app::state::format_value(value, step),
+        slider: Some(slider_value),
+        help: Some(format!("Reset to {}", negs_app::state::format_value(default, step)).into()),
+        ..Default::default()
+    };
+    let row_id = row.id;
+    let dragging = app.inspector.active_slider_drag.as_ref().is_some_and(|drag| drag.row_id == row_id);
+    let hovered = app.inspector.hovered_slider == Some(row_id);
+    render_ink_slider(
+        &row,
+        slider_value,
+        dragging,
+        hovered,
+        None,
+        theme,
+        window,
+        cx,
+        SliderCallbacks {
+            on_bounds: Box::new(|this, id, bounds| this.inspector.set_track_bounds(id, bounds)),
+            on_track_down: Box::new(|this, id, sv, event, win, cx| {
+                handle_slider_track_down(this, id, sv, event, win, cx)
+            }),
+            on_action: Box::new(|this, id, action, win, cx| dispatch_row(this, id, action, win, cx)),
+            on_begin_edit: Box::new(|this, id, initial, win, cx| {
+                begin_slider_edit(this, id, initial, win, cx)
+            }),
+            on_edit_key: Box::new(|this, id, event, win, cx| {
+                handle_slider_edit_key(this, id, event, win, cx)
+            }),
+            on_edit_focus: Box::new(|this, win, _cx| {
+                if let Some((_, state)) = &this.inspector.editing_slider {
+                    win.focus(&state.focus_handle);
+                }
+            }),
+            on_hover: Box::new(|this, id, inside, cx| {
+                let next = inside.then_some(id);
+                if this.inspector.hovered_slider != next {
+                    this.inspector.hovered_slider = next;
+                    cx.notify();
+                }
+            }),
+        },
+    )
+    .into_any_element()
+}
+
+fn render_retouch_panel(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    window: &Window,
+    cx: &mut Context<NegsApp>,
+) -> Vec<AnyElement> {
+    let mut out = vec![];
+    let installed = crate::retouch::engine_binary().is_some();
+    let preview = app.retouch.preview.is_some();
+    let status = app.retouch.status.clone().unwrap_or_else(|| {
+        if installed {
+            "Retouch renders this preview through the RapidRetouch engine. The engine is optional and lives outside the app.".into()
+        } else {
+            "Retouch needs the optional RapidRetouch engine (AGPL-3.0) and its four models. Set it up once; they download to ~/.local/share/rapidretouch.".into()
+        }
+    });
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pt(px(10.0))
+            .pb(px(7.0))
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(
+                div()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(theme.dim)
+                    .child(status),
+            )
+            .child(
+                div()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(11.0))
+                    .text_color(theme.dim)
+                    .child(format!(
+                        "{} of {} sliders changed",
+                        app.retouch.look.edited(),
+                        crate::retouch::RetouchSlider::ALL.len()
+                    )),
+            )
+            .into_any_element(),
+    );
+    let mut actions = div().w_full().px(px(GUTTER)).pb(px(8.0)).flex().flex_wrap().gap(px(6.0));
+    if !installed {
+        actions = actions.child(render_outlined_button(
+            "retouch-setup",
+            "Set up Retouch",
+            !app.retouch.running,
+            Some("Installs RapidRetouch and its four models. This can take a few minutes.".into()),
+            theme,
+            cx,
+            |this, _window, cx| crate::retouch::setup(this, cx),
+        ));
+    } else if !preview {
+        actions = actions.child(render_outlined_button(
+            "retouch-open",
+            "Open this edit",
+            !app.retouch.running,
+            Some("Runs Retouch on this preview.".into()),
+            theme,
+            cx,
+            |this, _window, cx| crate::retouch::open(this, cx),
+        ));
+    } else {
+        actions = actions.child(render_word_button(
+            "retouch-save",
+            "Save copy",
+            12.5,
+            true,
+            Some("Writes <name>-retouched.jpg beside the original.".into()),
+            theme,
+            cx,
+            |this, _window, cx| crate::retouch::save_copy(this, cx),
+        ));
+        actions = actions.child(render_word_button(
+            "retouch-reset",
+            "Reset",
+            12.5,
+            !app.retouch.running,
+            Some("Puts every retouch slider back to its default.".into()),
+            theme,
+            cx,
+            |this, _window, cx| {
+                this.retouch.look.reset();
+                crate::retouch::render(this, cx);
+            },
+        ));
+        actions = actions.child(render_word_button(
+            "retouch-close",
+            "Close preview",
+            12.5,
+            !app.retouch.running,
+            Some("Shows the edit without Retouch again.".into()),
+            theme,
+            cx,
+            |this, _window, cx| {
+                this.retouch.close();
+                cx.notify();
+            },
+        ));
+    }
+    out.push(actions.into_any_element());
+    for (index, (title, sliders)) in crate::retouch::GROUPS.iter().enumerate() {
+        out.push(mask_heading(*title, index == 0, theme, window));
+        for slider in sliders.iter() {
+            out.push(retouch_slider(app, *slider, theme, window, cx));
+        }
+    }
+    if preview {
+        out.push(
+            div()
+                .w_full()
+                .px(px(GUTTER))
+                .pt(px(9.0))
+                .child(div().w_full().h(px(1.0)).bg(theme.line))
+                .child(
+                    div()
+                        .pt(px(7.0))
+                        .font(theme.ui_font(FontWeight::NORMAL))
+                        .text_size(px(11.0))
+                        .line_height(px(15.0))
+                        .text_color(theme.dim)
+                        .child("The saved copy is the 2048 px preview; the normal Export stays full resolution."),
+                )
+                .into_any_element(),
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3265,6 +3512,6 @@ mod tests {
         }
 
         m.prefs.inspector_tab_order = "Export,Film".into();
-        assert_eq!(drawn_tabs(&m), [Tab::Export, Tab::Film, Tab::Light, Tab::Color, Tab::Masks]);
+        assert_eq!(drawn_tabs(&m), [Tab::Export, Tab::Film, Tab::Light, Tab::Color, Tab::Masks, Tab::Retouch]);
     }
 }

@@ -22,6 +22,7 @@ impl Tab {
             "Colour" | "Color" => Tab::Color,
             "Film" => Tab::Film,
             "Masks" | "Mask" => Tab::Masks,
+            "Retouch" => Tab::Retouch,
             "Export" | "Output" | "Post" => Tab::Export,
             "Lab" => Tab::Film,
             "Prep" => Tab::Light,

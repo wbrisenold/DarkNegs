@@ -32,6 +32,7 @@ mod masks_onnx;
 mod motion;
 mod place;
 mod presets;
+mod retouch;
 mod print;
 mod menu_bar;
 mod menu_state;
@@ -231,6 +232,7 @@ pub struct NegsApp {
     last_appearance_dark: Option<bool>,
     pub canvas: CanvasState,
     pub masks_ai: masks_ai::AiState,
+    pub retouch: retouch::RetouchState,
     pub inspector: InspectorState,
     pub presets: PresetsState,
     pub tray: TrayState,
@@ -450,6 +452,7 @@ impl NegsApp {
             last_appearance_dark: Some(appearance_dark),
             canvas: CanvasState::with_display_profile(display_profile),
             masks_ai: masks_ai::AiState::default(),
+            retouch: retouch::RetouchState::default(),
             inspector,
             presets,
             tray,
@@ -591,6 +594,7 @@ impl NegsApp {
             self.inspector.close_popovers();
             self.inspector.editing_slider = None;
         }
+        self.retouch.forget_if_changed(&self.model);
         // Cropping and closing the photograph end Image Only and upside down.
         if self.model.cropping() || self.model.source.is_none() {
             self.canvas.image_only = false;

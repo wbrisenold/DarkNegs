@@ -140,10 +140,10 @@ mod tests {
     #[test]
     fn tabs_read_in_the_stored_order_then_the_rest() {
         assert_eq!(tabs(""), Tab::ALL.to_vec());
-        assert_eq!(tabs("Export,Light"), [Tab::Export, Tab::Light, Tab::Color, Tab::Film, Tab::Masks]);
+        assert_eq!(tabs("Export,Light"), [Tab::Export, Tab::Light, Tab::Color, Tab::Film, Tab::Masks, Tab::Retouch]);
         // Unknown and repeated names change nothing.
-        assert_eq!(tabs("Export,Bogus,Export"), [Tab::Export, Tab::Light, Tab::Color, Tab::Film, Tab::Masks]);
-        assert_eq!(tabs("colour"), [Tab::Color, Tab::Light, Tab::Film, Tab::Masks, Tab::Export]);
+        assert_eq!(tabs("Export,Bogus,Export"), [Tab::Export, Tab::Light, Tab::Color, Tab::Film, Tab::Masks, Tab::Retouch]);
+        assert_eq!(tabs("colour"), [Tab::Color, Tab::Light, Tab::Film, Tab::Masks, Tab::Retouch, Tab::Export]);
     }
 
     #[test]

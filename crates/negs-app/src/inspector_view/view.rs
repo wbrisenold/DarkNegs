@@ -123,7 +123,7 @@ pub struct Swatches {
 pub struct InspectorView {
     pub tab: Tab,
     /// Each tab's edits, Light · Colour · Film · Masks · Export (`TabRow`).
-    pub counts: [usize; 5],
+    pub counts: [usize; 6],
     /// The pane header's "N edits": all of them, none without a photograph.
     pub total: usize,
     /// Every row of `schema::rows()`, by id.

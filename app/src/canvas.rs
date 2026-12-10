@@ -944,7 +944,7 @@ pub fn render_canvas(
         plain: theme.tokens.plain,
         theme_paper: theme.tokens.hex.paper,
         cropping,
-        developed: app.model.image.clone(),
+        developed: app.retouch.preview.clone().or_else(|| app.model.image.clone()),
         image_only: app.canvas.image_only,
         upside_down: app.canvas.upside_down,
         croppable: app.model.image.is_some() && !app.model.render_failed,

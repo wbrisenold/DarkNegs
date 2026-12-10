@@ -120,3 +120,11 @@ branch as any `<crate>/**/*.rs` change.
 `white_balance.rs` holds the RAW custom white-balance pad maths the Mac's
 `EditorModel` uses: Kelvin to pad travel and back, tint to its centred offset
 and back. The Develop pad reads and writes those positions.
+
+## Retouch tab
+
+`edits::Tab::Retouch` is the sixth tab. The shared core holds no retouch rows:
+the look belongs to the GPUI app (`app/src/retouch.rs`), which drives the
+optional RapidRetouch sidecar; `edits::count` reports zero and
+`app/src/inspector.rs` draws the panel's sliders itself, like Masks. See
+`docs/retouch.md` for setup, the four models and the licence.

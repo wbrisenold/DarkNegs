@@ -17,11 +17,12 @@ pub enum Tab {
     Color,
     Film,
     Masks,
+    Retouch,
     Export,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Light, Tab::Color, Tab::Film, Tab::Masks, Tab::Export];
+    pub const ALL: [Tab; 6] = [Tab::Light, Tab::Color, Tab::Film, Tab::Masks, Tab::Retouch, Tab::Export];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -29,6 +30,7 @@ impl Tab {
             Tab::Color => "Colour",
             Tab::Film => "Film",
             Tab::Masks => "Masks",
+            Tab::Retouch => "Retouch",
             Tab::Export => "Export",
         }
     }
@@ -141,6 +143,8 @@ pub fn count(tab: Tab, facts: &InspectorFacts) -> usize {
             + facts.is_modified("io.render_look") as usize,
         Tab::Film => [Section::Camera, Section::Film, Section::Print].into_iter().map(|s| section_count(s, facts)).sum(),
         Tab::Masks => masks::edit_count(&facts.state().params),
+        // Retouch lives in the app (the engine is a sidecar), so the model counts nothing.
+        Tab::Retouch => 0,
         Tab::Export => facts.is_modified(state::SIZE_TARGET) as usize + facts.state().border.enabled as usize,
     }
 }
@@ -283,6 +287,7 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                 }
             }
         }
+        Tab::Retouch => {}
         Tab::Export => {
             if facts.is_modified(state::SIZE_TARGET) {
                 out.push(Edit { title: "Image size".into(), value: format!("{} px", f.number(json::number(facts.value(state::SIZE_TARGET)))), target: Target::Param(state::SIZE_TARGET) });

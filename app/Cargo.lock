@@ -3817,6 +3817,7 @@ dependencies = [
  "ab_glyph",
  "anyhow",
  "async-channel 2.5.0",
+ "base64 0.22.1",
  "gpui",
  "image",
  "negs-app",
