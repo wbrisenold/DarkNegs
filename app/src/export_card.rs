@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
 use negs_app::batch::{self, Existing, Naming};
 use negs_app::engine::ExportEngine;
 use negs_app::inspector_view::output::{COLOR_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE};
@@ -37,6 +37,7 @@ impl Job {
             Job::Preview => "Save Preview".into(),
             Job::Export => "Export Photograph".into(),
             Job::Batch { targets, .. } if targets.len() == 1 => "Export Photograph".into(),
+            Job::Batch { targets, .. } if targets.is_empty() => "Export Photographs".into(),
             Job::Batch { targets, .. } => format!("Export {} Photographs", targets.len()),
             Job::Progress => "Export Progress".into(),
         }
@@ -210,6 +211,8 @@ pub fn destination(chosen: PathBuf, format: OutputFormat) -> (PathBuf, OutputFor
 pub struct ExportCard {
     pub job: Job,
     pub choices: Choices,
+    /// The export queue: photographs to write, before the run starts.
+    queue: Vec<negs_library::Item>,
     /// Where it writes, typed in the card: no save or folder dialog opens.
     folder: InlineTextState,
     /// A single export's file name, before the format's extension.
@@ -247,21 +250,14 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
         return;
     }
     let model = &app.model;
-    let job = if !export {
-        Job::Preview
-    } else if model.exports_single() {
-        Job::Export
-    } else {
-        let targets = model.export_targets();
-        let first = model.batch_items(&targets[..1], &batch::Options::default()).into_iter().next();
-        let first = first.map(|i| (batch::batch_name(&i.photo, &i.title), i.state.film)).unwrap_or_default();
-        Job::Batch { targets, first }
-    };
+    let queue = if export { model.export_targets() } else { Vec::new() };
+    let job = if export { job_for(model, &queue) } else { Job::Preview };
     let choices = Choices::from_prefs(&model.prefs);
     let extras = if matches!(job, Job::Batch { .. }) { String::new() } else { model.save_extras() };
     let folder = default_folder(model);
     let name = model.default_name(choices.format);
     app.export_card = Some(ExportCard {
+        queue,
         pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
         quality: InlineTextState::new(cx.focus_handle(), choices.quality.to_string()),
         custom: InlineTextState::new(cx.focus_handle(), choices.custom.clone()),
@@ -286,6 +282,7 @@ fn open_progress(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let choices = Choices::from_prefs(&app.model.prefs);
     app.export_card = Some(ExportCard {
         job: Job::Progress,
+        queue: Vec::new(),
         pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
         quality: InlineTextState::new(cx.focus_handle(), choices.quality.to_string()),
         custom: InlineTextState::new(cx.focus_handle(), choices.custom.clone()),
@@ -296,6 +293,47 @@ fn open_progress(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         choices,
     });
     cx.notify();
+}
+
+/// The job a queue makes: one open photograph exports alone; anything else
+/// is the batch the queue's `Run` and `Journal` already export.
+fn job_for(model: &Model, queue: &[negs_library::Item]) -> Job {
+    if queue.len() == 1 && model.library_item().as_ref() == Some(&queue[0]) {
+        return Job::Export;
+    }
+    let first = queue.first().and_then(|_| model.batch_items(&queue[..1], &batch::Options::default()).into_iter().next());
+    let first = first.map(|i| (batch::batch_name(&i.photo, &i.title), i.state.film)).unwrap_or_default();
+    Job::Batch { targets: queue.to_vec(), first }
+}
+
+/// Takes the job and queue out, changes them, and puts them back: the model
+/// is read while the card is away.
+fn retarget(app: &mut NegsApp) {
+    let Some(mut card) = app.export_card.take() else { return };
+    if !matches!(card.job, Job::Preview | Job::Progress) {
+        card.job = job_for(&app.model, &card.queue);
+    }
+    app.export_card = Some(card);
+}
+
+/// Adds the selection's photographs the queue does not hold yet.
+fn add_selection(app: &mut NegsApp) {
+    let targets = app.model.export_targets();
+    let Some(card) = app.export_card.as_mut() else { return };
+    for target in targets {
+        if !card.queue.contains(&target) {
+            card.queue.push(target);
+        }
+    }
+    retarget(app);
+}
+
+fn remove_from_queue(app: &mut NegsApp, index: usize) {
+    let Some(card) = app.export_card.as_mut() else { return };
+    if index < card.queue.len() {
+        card.queue.remove(index);
+    }
+    retarget(app);
 }
 
 /// Esc closes, Return goes on (fields take their own keys first).
@@ -340,17 +378,22 @@ fn take_fields(card: &mut ExportCard) {
 /// The card's button: it writes into the card's folder, with the card's
 /// name for a single export, then the model saves or exports.
 pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let (job, mut choices, folder, name) = {
+    let (job, mut choices, folder, name, queue) = {
         let Some(card) = app.export_card.as_mut() else { return };
         if card.job == Job::Progress {
             return;
         }
         take_fields(card);
-        (card.job.clone(), card.choices.clone(), PathBuf::from(card.folder.text().trim()), card.name.text().trim().to_string())
+        (card.job.clone(), card.choices.clone(), PathBuf::from(card.folder.text().trim()), card.name.text().trim().to_string(), card.queue.clone())
     };
     window.focus(&app.focus_handle.clone());
     if folder.as_os_str().is_empty() {
         app.model.refuse("Type the folder to write into.");
+        cx.notify();
+        return;
+    }
+    if job.exports() && queue.is_empty() {
+        app.model.refuse("Add photographs to the queue first.");
         cx.notify();
         return;
     }
@@ -364,9 +407,9 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     app.model.prefs.save();
     app.export_card = None;
     match job {
-        Job::Batch { targets, .. } => {
+        Job::Batch { .. } => {
             let options = choices.batch_options(app.model.prefs.low_memory_export);
-            app.model.export_batch(targets, folder, options, None);
+            app.model.export_batch(queue, folder, options, None);
         }
         Job::Preview | Job::Export => {
             let typed = if name.is_empty() { app.model.default_name(choices.format) } else { name };
@@ -481,6 +524,99 @@ fn field_key(app: &mut NegsApp, event: &KeyDownEvent, which: u8, window: &mut Wi
     }
     cx.stop_propagation();
     cx.notify();
+}
+
+/// The queue: each photograph, the seconds it last took, a way to take it
+/// out, and the running total of the times known.
+fn queue_section(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let Some(card) = app.export_card.as_ref() else {
+        return div().into_any_element();
+    };
+    let (paper, label, dim) = (theme.paper, theme.label, theme.dim);
+    let count = card.queue.len();
+    let mut rows = div().id("export-queue-list").flex().flex_col().gap(px(2.0)).max_h(px(168.0)).overflow_y_scroll();
+    let mut total = 0.0;
+    let mut known = 0;
+    for (i, target) in card.queue.iter().enumerate() {
+        let name = negs_app::model::file_name(&target.photo);
+        let seconds = app.model.batch_time(&target.photo);
+        if let Some(seconds) = seconds {
+            total += seconds;
+            known += 1;
+        }
+        let time = seconds.map(crate::batch_view::duration).unwrap_or_else(|| "—".to_string());
+        rows = rows.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .py(px(2.0))
+                .child(div().min_w_0().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(name))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .child(div().text_size(px(11.5)).text_color(dim).child(time))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("export-queue-remove-{i}")))
+                                .cursor_pointer()
+                                .px(px(4.0))
+                                .rounded(px(3.0))
+                                .text_size(px(12.5))
+                                .text_color(dim)
+                                .hover(move |s| s.text_color(paper))
+                                .child("×")
+                                .on_click(cx.listener(move |this, _, _w, cx| {
+                                    remove_from_queue(this, i);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        );
+    }
+    let total = if known == 0 { "—".to_string() } else { crate::batch_view::duration(total) };
+    let photographs = if count == 1 { "1 photograph".to_string() } else { format!("{count} photographs") };
+    let add = render_outlined_button("export-queue-add", "Add Selection", true, Some("Adds the selected photographs to the queue.".into()), theme, cx, |this: &mut NegsApp, _w, cx| {
+        add_selection(this);
+        cx.notify();
+    });
+    div()
+        .flex()
+        .items_start()
+        .gap(px(12.0))
+        .py(px(5.0))
+        .child(div().w(px(96.0)).flex_shrink_0().pt(px(3.0)).font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(label).child("Queue"))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(div().text_size(px(12.0)).text_color(dim).child(photographs))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(div().text_size(px(11.5)).text_color(dim).child("Total"))
+                                .child(div().text_size(px(12.5)).text_color(paper).child(total)),
+                        ),
+                )
+                .child(rows)
+                .child(div().flex().items_center().gap(px(10.0)).child(add)),
+        )
+        .into_any_element()
 }
 
 /// The card over a dimmed window.
@@ -647,6 +783,10 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
             })
             .collect();
         body = body.child(row("export-existing", "If a file exists", existing, None, cx));
+    }
+
+    if job.exports() {
+        body = body.child(queue_section(app, &theme, cx));
     }
 
     // Where it writes: typed here, so no second window opens.
@@ -867,6 +1007,18 @@ mod tests {
 
     fn prefs() -> Preferences {
         Preferences::default()
+    }
+
+    #[test]
+    fn a_typed_name_never_overwrites_a_file() {
+        let dir = std::env::temp_dir().join(format!("negs-free-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let taken = dir.join("DSC_1.jpg");
+        std::fs::write(&taken, b"x").unwrap();
+        let free = free_name(taken.clone());
+        assert_eq!(free, dir.join("DSC_1_2.jpg"));
+        assert!(!free.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

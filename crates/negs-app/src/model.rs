@@ -717,6 +717,9 @@ pub struct Model {
     pub batch_journal: PathBuf,
     /// The batch popover shows: it clears a finished batch when it closes.
     pub batch_popover_shown: bool,
+    /// Seconds each photograph took in its last export, for the export
+    /// queue's list and running total.
+    pub batch_times: HashMap<PathBuf, f64>,
     /// Open in Lightroom (`model/lightroom.rs`).
     pub lightroom: lightroom::State,
     /// Save or Export waiting for a pending brightness match and its preview,
@@ -910,6 +913,7 @@ impl Model {
             batch_control: None,
             batch_journal: crate::batch::Journal::path(),
             batch_popover_shown: false,
+            batch_times: HashMap::new(),
             lightroom,
             waiting_output: None,
             held: None,

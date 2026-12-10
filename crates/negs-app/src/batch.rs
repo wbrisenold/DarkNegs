@@ -430,7 +430,9 @@ pub fn exporting(finished: usize, total: usize, lightroom: Option<&str>) -> Stri
 /// The dialog's message: what the batch does, what the engine does, then
 /// the size and colour.
 pub fn message(count: usize, engine: ExportEngine, size: ExportSize, save: SaveSettings, preview_space: &str) -> String {
-    let what = if count == 1 {
+    let what = if count == 0 {
+        "The queue is empty: add photographs first.".to_string()
+    } else if count == 1 {
         "With its own edits, crop and border.".to_string()
     } else {
         format!("Each of the {count} photographs with its own edits, crop and border, one after another.")

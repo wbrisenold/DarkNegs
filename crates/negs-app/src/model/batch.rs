@@ -104,6 +104,11 @@ impl Model {
         targets.is_empty() || (targets.len() == 1 && self.library_item().as_ref() == Some(&targets[0]))
     }
 
+    /// Seconds this photograph took in its last export, if it has one.
+    pub fn batch_time(&self, photo: &std::path::Path) -> Option<f64> {
+        self.batch_times.get(photo).copied()
+    }
+
     pub fn batch_running(&self) -> bool {
         self.batch.as_ref().is_some_and(|b| b.running)
     }
@@ -278,6 +283,10 @@ impl Model {
                 // A match solved for stored edits is stored with them.
                 if item.stores_match && item.needs_match && item.status == Status::Done {
                     store_match(self, &item);
+                }
+                // Its time stays for the export queue's list and total.
+                if let Some(seconds) = item.seconds {
+                    self.batch_times.insert(item.photo.clone(), seconds);
                 }
                 let Some(run) = self.batch.as_mut() else { return };
                 run.current_started = None;
