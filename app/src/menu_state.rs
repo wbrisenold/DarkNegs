@@ -102,7 +102,7 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         let known = browse_current.is_some() || summary.is_some();
         return tick(marks_can, known && flag.is_none());
     }
-    if is!(RaiseRating) || is!(LowerRating) || is!(CopyEdits) || is!(DuplicatePhoto) {
+    if is!(RaiseRating) || is!(LowerRating) || is!(CopyEdits) || is!(CopyEditsChoosing) || is!(DuplicatePhoto) {
         return on(can);
     }
     if is!(ResetEdits) {

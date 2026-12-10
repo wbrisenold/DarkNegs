@@ -808,8 +808,10 @@ impl Model {
             self.prefs.save();
         }
         self.library_save();
+        // A plain Copy Edits takes Copy Edits…'s last choice, as the Mac's does.
+        let groups = groups.unwrap_or_else(|| self.prefs.library.copy_groups());
         let library = self.shelf.library.as_mut().expect("library");
-        let outcome = library.copy_edits(&item, groups.unwrap_or_else(EditGroup::standard));
+        let outcome = library.copy_edits(&item, groups);
         self.library_outcome(outcome, None);
     }
 

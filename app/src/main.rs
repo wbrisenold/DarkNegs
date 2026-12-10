@@ -14,6 +14,7 @@ mod canvas;
 mod color_display;
 mod batch_view;
 mod compare_view;
+mod copy_edits;
 mod export_card;
 mod crop_view;
 mod develop_capsule;
@@ -98,6 +99,7 @@ actions!(
         OpenSettings,
         AboutNegs,
         CopyEdits,
+        CopyEditsChoosing,
         PasteEdits,
         PastePrevious,
         DuplicatePhoto,
@@ -252,6 +254,8 @@ pub struct NegsApp {
     /// Compare's pictures, frames and words.
     pub compare: compare_view::CompareView,
     pub export_card: Option<export_card::ExportCard>,
+    /// Copy Edits…'s open card, while it shows.
+    pub copy_edits: Option<copy_edits::Card>,
     /// A one-second tick runs while an export or a batch does (its seconds, its rule).
     ticking: bool,
     pub menu_bar: Option<menu_bar::Open>,
@@ -467,6 +471,7 @@ impl NegsApp {
             crop_panel_track: (0.0, 1.0),
             compare: compare_view::CompareView::default(),
             export_card: None,
+            copy_edits: None,
             ticking: false,
             settings_window: None,
             menu_bar: None,
@@ -1125,8 +1130,10 @@ impl NegsApp {
         if self.model.workspace == Workspace::Library && library_shell::key(self, event, window, cx) {
             return true;
         }
-        // The export card is modal: Esc and Return are its, the rest wait.
-        if export_card::key(self, event.keystroke.key.as_str(), window, cx) {
+        // The export card and Copy Edits… are modal: Esc and Return are theirs.
+        if export_card::key(self, event.keystroke.key.as_str(), window, cx)
+            || copy_edits::key(self, event.keystroke.key.as_str(), window, cx)
+        {
             return true;
         }
         let key = event.keystroke.key.as_str();
@@ -1278,6 +1285,7 @@ impl gpui::Render for NegsApp {
         };
         let menu_el = library_menu::render_menu(self, window, cx);
         let card_el = export_card::render(self, window, cx);
+        let copy_edits_el = copy_edits::render(self, cx);
         let alert_el = alert::render(self, window, cx);
         let menu_scrim = menu_bar::render_scrim(self, cx);
         let batch_el = batch_view::render_popover(self, cx);
@@ -1593,6 +1601,9 @@ impl gpui::Render for NegsApp {
             .on_action(cx.listener(|this, _: &ToggleFilmstrip, _window, cx| {
                 this.toggle_filmstrip(cx);
             }))
+            .on_action(cx.listener(|this, _: &CopyEditsChoosing, _window, cx| {
+                copy_edits::open(this, cx);
+            }))
             .on_action(cx.listener(|this, _: &CopyEdits, window, cx| {
                 this.run_command(library_menu::Command::CopyEdits, None, window, cx);
             }))
@@ -1772,6 +1783,7 @@ impl gpui::Render for NegsApp {
             .when_some(menu_scrim, |el, scrim| el.child(scrim))
             .when_some(batch_el, |el, popover| el.child(popover))
             .when_some(card_el, |el, card| el.child(card))
+            .when_some(copy_edits_el, |el, card| el.child(card))
             .when_some(alert_el, |el, alert| el.child(alert))
     }
 }
@@ -1837,6 +1849,7 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new(&format!("{modifier}-shift-l"), ShowLibrary, None),
         KeyBinding::new(&format!("{modifier}-,"), OpenSettings, None),
         KeyBinding::new(&format!("{modifier}-shift-c"), CopyEdits, non_text),
+        KeyBinding::new(&format!("{modifier}-alt-shift-c"), CopyEditsChoosing, non_text),
         KeyBinding::new(&format!("{modifier}-shift-v"), PasteEdits, non_text),
         KeyBinding::new(&format!("{modifier}-d"), DuplicatePhoto, non_text),
         KeyBinding::new(&format!("{modifier}-shift-r"), ResetEdits, non_text),
@@ -1986,6 +1999,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
             }),
             MenuItem::separator(),
             MenuItem::action("&Copy Edits", CopyEdits),
+            MenuItem::action("Copy &Edits…", CopyEditsChoosing),
             MenuItem::action("&Paste Edits", PasteEdits),
             MenuItem::action("Paste from Pre&vious", PastePrevious),
             MenuItem::separator(),
