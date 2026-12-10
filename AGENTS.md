@@ -17,6 +17,7 @@
 
 - Only Negs checkout: `/Users/A1990/Downloads/negs-main-source-truth`, branch `main`, one Git worktree. `scripts/ensure_canonical_checkout.py` enforces it and holds the full rule: debug builds may carry local uncommitted changes; release packaging needs a clean pushed commit.
 - Codebase-memory graph alias: `negs-source-truth`. Use the alias with graph tools, not the filesystem path.
+- Two apps share this repo. The one the user runs is the GPUI app: source `app/`, binary `app/target/release/Negs`, built by `scripts/warm_app_build.sh`. `linux/` is a separate GTK4 port (`negs-linux`, `linux/build.sh`, `linux/run.sh`). A request about "the app" means `app/`; touch `linux/` only when the user names the GTK app.
 - Workstation target: Intel macOS (`x86_64-apple-darwin`). Keep Intel build, preview and packaging paths working in native changes.
 - `origin` is this fork (`wbrisenold/DarkNegs`); `upstream` stays `noahhaasis/negs`. Fork work goes to `origin`, never upstream `main`.
 - Core image processing belongs in the Rust crates. SwiftUI owns macOS presentation and interaction. Preserve CLI, web and non-macOS builds unless a task narrows scope.
