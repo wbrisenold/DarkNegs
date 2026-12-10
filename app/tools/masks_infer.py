@@ -85,4 +85,4 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except ModuleNotFoundError as error:
         print(f"missing python module: {error.name}", file=sys.stderr)
-        raise SystemExit(3)
+        raise SystemExit(3) from None

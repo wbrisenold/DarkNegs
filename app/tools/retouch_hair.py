@@ -10,7 +10,6 @@ import argparse
 
 import cv2
 import numpy as np
-
 from rapidretouch_engine.server import Engine
 from rapidretouch_engine.tools import flyaways, inpaint
 
