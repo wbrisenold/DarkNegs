@@ -417,6 +417,7 @@ fn load_raw_impl(path: &Path, orient: bool, wb: RawWhiteBalance) -> Result<Image
 
 /// A RAW developed by rawler's sensor pipeline (browser builds and tests),
 /// and the lens corrections it carries.
+#[cfg(target_arch = "wasm32")]
 pub(crate) struct RawlerImage {
     pub image: ImageBuf,
     /// The EXIF orientation (1 to 8), applied or not.
@@ -489,6 +490,7 @@ fn raw_bytes_image(bytes: &[u8], wb: RawWhiteBalance, orient: bool) -> Result<(I
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn develop_rawler(
     src: &rawler::rawsource::RawSource,
     orient: bool,
@@ -499,6 +501,7 @@ fn develop_rawler(
     develop_rawler_with(src, orient, wb, lens_correction, xtrans)
 }
 
+#[cfg(target_arch = "wasm32")]
 fn develop_rawler_with(
     src: &rawler::rawsource::RawSource,
     orient: bool,
@@ -530,11 +533,13 @@ fn develop_rawler_with(
 
 /// The active area (where DNG lens opcodes are defined) relative to the image
 /// rawler develops: the default crop within it.
+#[cfg(target_arch = "wasm32")]
 struct LensArea {
     area: lens::Area,
     developed: (usize, usize),
 }
 
+#[cfg(target_arch = "wasm32")]
 fn lens_area(raw: &rawler::RawImage) -> Option<LensArea> {
     let active = raw.active_area?;
     let crop = raw.crop_area.unwrap_or(active);

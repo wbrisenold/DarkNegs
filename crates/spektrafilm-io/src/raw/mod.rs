@@ -165,9 +165,9 @@ pub fn decode_raw(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let decoder = FlashRawDecoder;
-        return decoder
+        decoder
             .decode(path, options)
-            .map(|raw| DecodedRaw::new(raw, &decoder));
+            .map(|raw| DecodedRaw::new(raw, &decoder))
     }
     #[cfg(target_arch = "wasm32")]
     {
