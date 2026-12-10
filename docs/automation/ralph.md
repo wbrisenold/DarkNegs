@@ -16,13 +16,17 @@ scripts/ralph.sh --agent "claude -p" --ticket 42
 
 ## One iteration
 
-1. The loop refuses to start on a dirty working tree.
+1. The loop refuses to start on a dirty working tree. `.work/` and
+   `web/sample/` are ignored here because they hold user assets that must
+   never be committed.
 2. The prompt names `AGENTS.md`, `docs/engineering/template-layer.md`, the
    default policy and one startable `ready-for-agent` issue.
 3. The agent implements and runs `./bin/tpl check`; it does not build or package
    the app and does not commit.
-4. The loop runs the gate again, commits with the issue number and title, then
-   closes the issue with the commit in a comment.
+4. The loop runs the gate again, stages tracked edits plus new source files,
+   commits with the issue number and title, then closes the issue with the
+   commit in a comment. New user photos and LUTs (`.cube`, raw formats, JPEG,
+   TIFF, HEIC, video) are never staged.
 
 ## Safeguards
 
@@ -32,7 +36,7 @@ scripts/ralph.sh --agent "claude -p" --ticket 42
 | Minutes | 60 | Stops when the budget is spent |
 | Consecutive failures | 3 | Stops on the third |
 | Free disk | 2 GB | Refuses to start below it |
-| Clean tree | required | Refuses to start with uncommitted changes |
+| Clean tree | required | Refuses to start with uncommitted changes outside `.work/` and `web/sample/` |
 | Exit status | - | Non-zero when any iteration failed |
 
 A failed gate leaves the agent's changes in the tree. The next run refuses to

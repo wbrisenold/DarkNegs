@@ -29,10 +29,14 @@ case "$max_minutes" in ''|*[!0-9]*) printf 'refusing: --max-minutes must be a wh
 free_kb=$(df -Pk . | awk 'NR==2 {print $4}')
 [ "$free_kb" -gt 2097152 ] || { printf 'refusing: less than 2 GB free\n' >&2; exit 1; }
 
-if [ -n "$(git status --porcelain)" ]; then
+dirty_paths=$(git status --porcelain | grep -vE '^.. (\.work/|web/sample/)' || true)
+if [ -n "$dirty_paths" ]; then
   printf 'refusing: working tree is dirty; commit or stash first\n' >&2
+  printf '%s\n' "$dirty_paths" | head -5 >&2
   exit 1
 fi
+explicit_ticket=0
+[ -n "$ticket_arg" ] && explicit_ticket=1
 
 start=$(date +%s)
 progress="docs/automation/progress.md"
@@ -98,8 +102,19 @@ for i in $(seq 1 "$iterations"); do
     break
   fi
   if ./bin/tpl check >"$log" 2>&1; then
+    git add -u
+    while IFS= read -r -d '' new_file; do
+      case "$new_file" in
+        .work/*|web/sample/*|*.cube|*.3dl|*.lut|*.dng|*.raf|*.arw|*.cr2|*.nef|*.orf|*.rw2|*.jpg|*.jpeg|*.tif|*.tiff|*.heic|*.mov|*.mp4) continue ;;
+      esac
+      git add -- "$new_file"
+    done < <(git ls-files --others --exclude-standard -z)
+    if git diff --cached --quiet; then
+      printf 'agent left no committable source changes; stopping\n'
+      break
+    fi
     printf -- '- iteration %s, issue #%s, committed\n' "$i" "$current_ticket" >> "$progress"
-    git add -A
+    git add -- "$progress"
     title=""
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
       title=$(gh issue view "$current_ticket" --repo "$repo" --json title -q .title 2>/dev/null || true)
@@ -109,8 +124,19 @@ for i in $(seq 1 "$iterations"); do
     git commit -q -m "$message"
     sha=$(git rev-parse --short HEAD)
     printf 'committed %s for issue #%s\n' "$sha" "$current_ticket"
+    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+      if gh issue close "$current_ticket" --repo "$repo" --comment "Done in $sha." >/dev/null 2>&1; then
+        printf 'closed issue #%s\n' "$current_ticket"
+      else
+        printf 'warning: could not close issue #%s\n' "$current_ticket"
+      fi
+    fi
     ticket_arg=""
     fails=0
+    if [ "$explicit_ticket" -eq 1 ]; then
+      printf 'explicit ticket done; stopping\n'
+      break
+    fi
   else
     fails=$((fails + 1))
     failed_any=1

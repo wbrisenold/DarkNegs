@@ -15,7 +15,8 @@ bad() { printf 'FAIL %s\n' "$1"; fail=$((fail + 1)); }
 missing=0
 for path in AGENTS.md CLAUDE.md docs/engineering/template-layer.md \
   docs/engineering/agent-policy.md docs/engineering/validation.md \
-  docs/automation/ralph.md docs/agents/issue-tracker.md \
+  docs/automation/ralph.md docs/agents/issue-tracker.md THIRD_PARTY_NOTICES.md \
+  licenses/ponytail-MIT.txt \
   bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh; do
   [ -e "$path" ] || { missing=1; printf '     missing %s\n' "$path"; }
 done
@@ -31,7 +32,7 @@ fi
 
 # C03 policy names the three tools and the CI-only build rule
 policy_problems=0
-for needle in "rtk-ai/rtk" "DietrichGebert/ponytail" "Radzievskyi/caveman-codex" "CI"; do
+for needle in "rtk-ai/rtk" "DietrichGebert/ponytail" "Radzievskyi/caveman-codex" "CI builds"; do
   grep -q "$needle" docs/engineering/agent-policy.md || policy_problems=$((policy_problems + 1))
 done
 grep -q 'Template layer' AGENTS.md || policy_problems=$((policy_problems + 1))
@@ -45,7 +46,7 @@ else
 fi
 
 # C05 skills lock parses and pins them
-if python3 - "$tmpdir" <<'EOF'
+if python3 - <<'EOF'
 import json, sys
 skills = json.load(open("skills-lock.json"))["skills"]
 sys.exit(0 if "ponytail" in skills and "caveman" in skills else 1)
@@ -85,7 +86,7 @@ else
 fi
 
 # C10 local documentation links resolve
-if python3 - "$tmpdir" <<'EOF'
+if python3 - <<'EOF'
 import pathlib, re, sys
 bad = []
 for path in list(pathlib.Path("docs/engineering").glob("*.md")) + list(pathlib.Path("docs/automation").glob("*.md")):
@@ -133,11 +134,76 @@ else
   ok "C12 no secrets"
 fi
 
-# C13 template layer documented in AGENTS.md
-if grep -q 'docs/engineering/template-layer.md' AGENTS.md && grep -q './bin/tpl check' AGENTS.md; then
-  ok "C13 AGENTS template section"
+# C13 Ralph commits distinct tickets, closes each, and leaves a clean tree
+if (
+  sandbox="$tmpdir/ralph-happy"
+  state="$tmpdir/ralph-state"
+  mkdir -p "$sandbox/scripts" "$sandbox/bin" "$sandbox/docs/automation" "$sandbox/stubs" "$state"
+  cp scripts/ralph.sh scripts/rtk.sh "$sandbox/scripts/"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$sandbox/bin/tpl"
+  chmod +x "$sandbox/bin/tpl"
+  cat > "$sandbox/stubs/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "issue list")
+    n=$(cat "$STATE/count" 2>/dev/null || echo 100)
+    n=$((n + 1))
+    printf '%s\n' "$n" > "$STATE/count"
+    printf '%s\n' "$n"
+    ;;
+  "issue view") printf 'Fake ticket\n' ;;
+  "issue close") printf '%s\n' "$3" >> "$STATE/closes.log" ;;
+  *) exit 0 ;;
+esac
+STUB
+  cat > "$sandbox/stubs/rtk" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  gain) exit 0 ;;
+  --version) printf 'rtk test\n' ;;
+  *) exit 0 ;;
+esac
+STUB
+  chmod +x "$sandbox/stubs/gh" "$sandbox/stubs/rtk"
+  cd "$sandbox" || exit 1
+  git init -q
+  git config user.email test@example.com
+  git config user.name Test
+  printf 'base\n' > README.md
+  git add README.md scripts bin stubs
+  git commit -qm base
+  if ! PATH="$sandbox/stubs:$PATH" STATE="$state" timeout 60 ./scripts/ralph.sh \
+    --agent "printf 'change\n' >> change.txt" --iterations 2 > "$state/ralph.log" 2>&1; then
+    cat "$state/ralph.log" >&2
+    exit 1
+  fi
+  [ "$(git rev-list --count HEAD)" -eq 3 ] || exit 1
+  [ "$(wc -l < "$state/closes.log" | tr -d ' ')" -eq 2 ] || exit 1
+  grep -qx 101 "$state/closes.log" || exit 1
+  grep -qx 102 "$state/closes.log" || exit 1
+  [ -z "$(git status --porcelain)" ] || exit 1
+); then
+  ok "C13 Ralph closes each ticket"
 else
-  bad "C13 AGENTS template section"
+  bad "C13 Ralph closes each ticket"
+fi
+
+# C14 third-party licence notice for the vendored skill
+if grep -q 'DietrichGebert/ponytail' THIRD_PARTY_NOTICES.md &&
+  grep -q 'MIT License' licenses/ponytail-MIT.txt &&
+  grep -q 'DietrichGebert' licenses/ponytail-MIT.txt; then
+  ok "C14 third-party notice"
+else
+  bad "C14 third-party notice"
+fi
+
+# C15 template layer documented in AGENTS.md
+if grep -q 'docs/engineering/template-layer.md' AGENTS.md && grep -q './bin/tpl check' AGENTS.md; then
+  ok "C15 AGENTS template section"
+else
+  bad "C15 AGENTS template section"
 fi
 
 printf '\n%s checks passed, %s failed\n' "$pass" "$fail"

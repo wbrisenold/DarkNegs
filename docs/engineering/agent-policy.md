@@ -8,6 +8,8 @@ change. `AGENTS.md` still owns builds, packaging, forks and UI verification.
 
 Read `.agents/skills/ponytail/SKILL.md` in full (MIT,
 <https://github.com/DietrichGebert/ponytail>, pinned in `skills-lock.json`).
+This repo copy is the pinned one for this layer; the global path named earlier
+in `AGENTS.md` is the always-on install.
 Read the code the change touches, then take the first option that fully works:
 skip what nobody asked for, reuse this codebase, the standard library, a
 platform feature or an installed dependency, then write the minimum.
@@ -21,7 +23,8 @@ or two lines.
 ## Caveman: terse, exact reporting
 
 Read `.agents/skills/caveman/SKILL.md` in full, pinned in `skills-lock.json`
-(source `Radzievskyi/caveman-codex`).
+(source `Radzievskyi/caveman-codex`). The repo copy wins over the global path in
+`AGENTS.md` for this layer.
 Replies and progress lines answer first, without ceremony. Keep every fact.
 Never drop `not`, `never`, `no`, `only` or `except`, and never change code,
 commands, paths, numbers, units, API names or error strings. Commit messages,

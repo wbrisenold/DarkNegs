@@ -42,7 +42,11 @@ case "$command" in
     exec "$root/scripts/rtk.sh" ensure
     ;;
   build)
-    exec "$root/scripts/warm_app_build.sh"
+    if [ "$(uname -s)" = Darwin ]; then
+      say "refused: the canonical macOS checkout does not build locally; CI builds"
+      exit 1
+    fi
+    exec "$root/scripts/warm_app_build.sh" "$@"
     ;;
   build-clean|build-release)
     say "refused: CI builds and packages the app; local clean and release builds are disabled"

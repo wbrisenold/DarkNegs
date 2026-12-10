@@ -4,7 +4,7 @@ Status of the template layer. Checks are in `scripts/validate.sh`; run them with
 `./bin/tpl check`. A row is Verified when its check passed on a commit that
 contains the code it describes.
 
-Last local run: 2026-12-10, Linux (Omarchy, x86_64): 13 of 13.
+Last local run: 2026-12-10, Linux (Omarchy, x86_64): 15 of 15.
 
 ## Requirement status
 
@@ -14,12 +14,14 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 13 of 13.
 | Default policy names RTK, Ponytail and Caveman | Verified | C03 |
 | Policy skills installed and pinned | Verified | C04, C05 |
 | Structural gate | Verified | C01, C06, C08 |
-| Ralph is bounded and safe | Verified | C09, C11 |
+| Ralph cannot push or hard-reset | Verified | C09 static check |
 | Ralph refuses a dirty tree | Verified | C11 sandbox run |
+| Ralph closes each ticket and leaves a clean tree | Verified | C13 sandbox run: two tickets, two commits, two closes |
 | New documentation links resolve | Verified | C10 |
 | No secrets in the new layer | Verified | C12 |
-| `AGENTS.md` points at the layer | Verified | C13 |
-| Fast CI gate | Verified after push | `.github/workflows/template-checks.yml` |
+| Vendored skill licence notice | Verified | C14 |
+| `AGENTS.md` points at the layer | Verified | C15 |
+| Fast CI gate | Verified | Run 48626859734 on `d68dd6ac`; rerun after the fixes |
 
 ## Known limitations
 
@@ -32,12 +34,15 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 13 of 13.
 - The RTK harness hook is optional here. `scripts/rtk.sh ensure` installs the
   binary; `scripts/rtk.sh hook` changes harness configuration and is left to a
   person.
-- Ralph was tested for the dirty-tree refusal only. Its happy path and issue
-  closing have not run against this repository's issue tracker.
+- Ralph's happy path ran against a stubbed `gh`, not this repository's tracker:
+  two iterations, two tickets, two commits, two closes. A real issue was not
+  closed by this session.
 - No UI behaviour was checked. The user verifies the screen.
 
 ## Run log
 
 | Date | Where | Result |
 | --- | --- | --- |
-| 2026-12-10 | local, Linux x86_64 | 13 passed, 0 failed |
+| 2026-12-10 | local, Linux x86_64 | 13 passed, 0 failed at `d68dd6ac` |
+| 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48626859734 at `d68dd6ac` |
+| 2026-12-10 | local, Linux x86_64 | 15 passed, 0 failed after the audit fixes |

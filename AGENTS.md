@@ -108,7 +108,8 @@
 This checkout also carries the host-native engineering layer from
 `agent-engineering-template`. It does not override the rules above.
 
-- Commands: `./bin/tpl` (`build`, `run`, `check`, `doctor`, `status`, `clean`).
+- Commands: `./bin/tpl` (`build` on Linux checkouts only, `run`, `check`,
+  `doctor`, `status`, `clean`).
   The map and its deviations from the template are in
   `docs/engineering/template-layer.md`.
 - Default policy: `docs/engineering/agent-policy.md` (RTK, Ponytail, Caveman).
