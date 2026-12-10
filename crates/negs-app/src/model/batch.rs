@@ -86,18 +86,22 @@ impl Model {
         }
     }
 
-    /// What Export acts on: the grid's selection, else the open photograph.
+    /// Export acts on: grid or film strip selection, else open photograph.
     pub fn export_targets(&self) -> Vec<negs_library::Item> {
+        let targets = self.edit_targets();
+        if targets.len() > 1 {
+            return targets;
+        }
         self.rating_targets()
     }
 
-    /// Export is a single export: the edit view's photograph, or the open
-    /// one alone selected in the grid.
+    /// Export is single when it acts on the open photograph alone.
     pub fn exports_single(&self) -> bool {
         if self.acting_on_others() {
             return false;
         }
-        !self.shelf.in_grid || self.library_item().is_some_and(|open| self.export_targets() == [open])
+        let targets = self.export_targets();
+        targets.is_empty() || (targets.len() == 1 && self.library_item().as_ref() == Some(&targets[0]))
     }
 
     pub fn batch_running(&self) -> bool {
