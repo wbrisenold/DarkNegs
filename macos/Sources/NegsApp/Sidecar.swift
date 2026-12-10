@@ -263,7 +263,23 @@ struct PhotoSidecar: Equatable, Sendable {
     /// so reading them back rebuilds it.
     static func encodeEdits(_ state: EditState, matchSolved: Bool, table: SidecarDefaults) -> JSONValue {
         var edits: [String: JSONValue] = ["film": .string(state.film), "paper": .string(state.paper)]
-        if let params = state.params.changes(from: table.params) {
+        var params: JSONValue = [:]
+        if let io = state.params["io"]?.object {
+            if let renderLook = io["render_look"] {
+                params["io"] = .object(["render_look": renderLook])
+            }
+        }
+        if let changes = state.params.changes(from: table.params) {
+            // Make sure render_look is included even if it matches the table default
+            if let io = changes["io"]?.object {
+                if io["render_look"] == nil {
+                    io["render_look"] = state.params["io"]?.["render_look"]
+                }
+            } else {
+                params["io"] = .object(["render_look": state.params["io"]?.["render_look"] ?? .string("off")])
+            }
+        }
+        if !params.isEmpty {
             edits["params"] = params
         }
         if let crop = json(state.crop)?.changes(from: table.crop) {

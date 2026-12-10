@@ -150,7 +150,7 @@ enum ExportEngine: String, CaseIterable {
 
 /// What an export did beyond writing the file.
 struct ExportOutcome: Equatable {
-    /// A fast export ran on the CPU because no GPU was available.
+    /// A fast export ran on the CPU because the photo was too large for the GPU.
     var fellBackToCPU = false
 }
 

@@ -8444,17 +8444,27 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
     private func saveCommand(to url: URL, size: ExportSize, save: SaveSettings,
                              border override: BorderSettings? = nil) -> [String: JSONValue] {
         var command: [String: JSONValue] = ["command": .string("save"), "render_id": .number(Double(renderID)), "output": .string(url.path),
-                                            "rotate_cw": .number(Double(imageRotation)), "save_options": save.json]
+                                            "rotate_cw": .number(Double(imageRotation)),
+                                            "render_look": .string(state.params["io.render_look"].string ?? "off"), "save_options": save.json]
+        // Crop (only when cropped)
         if let crop = Self.cropJSON(state.crop) {
             command["crop"] = crop
         }
+        // Border (always included; off when none set)
         if let border = (override ?? state.border).exported(for: photoSize) {
             command["border"] = .string(border.style.rawValue)
             command["border_options"] = .object(border.options)
             command["instagram"] = .bool(border.instagram)
+        } else {
+            command["border"] = .string("off")
+            command["border_options"] = .object([:])
+            command["instagram"] = .bool(false)
         }
+        // Export size (always included; full when not set)
         if let fit = size.json {
             command["fit"] = fit
+        } else {
+            command["fit"] = .object(["width": .number(0), "height": .number(0), "scale": .number(1)])
         }
         return command
     }

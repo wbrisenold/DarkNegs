@@ -1013,6 +1013,37 @@ fn films_other_than(m: &super::Model, candidates: &[&'static str]) -> Vec<&'stat
 }
 
 lifecycle_test! {
+    /// The first develop's path, in the helper's order: a new photograph opens
+    /// and its first settled frame lands. Nothing else should ask the helper
+    /// before that frame. A slow first develop shows up here as a `thumbnail`
+    /// or `place_exposure` ahead of the first `render`, or a decode that
+    /// repeats, or a frame that isn't presented.
+    fn the_first_develop_asks_the_helper_in_one_way() {
+        let Some(mut h) = Harness::start(harness::prefs(false)) else { return };
+        // No canvas scale: the open is a settled export-size frame, as a
+        // launch without a canvas would do.
+        let photo = h.photo.clone();
+        h.open(&photo);
+        let m = h.model();
+        assert!(m.preview_current && m.image.is_some(), "{:?}", h.errors);
+        let first = m.shown_frame.expect("the open shows a frame");
+        assert_eq!(first.kind, FrameKind::Settled, "the open never shows a quick frame");
+        assert_eq!(first.revision, h.renders().first().unwrap().revision);
+        // Which commands the first develop made: the path it went through
+        // (a decode alone, a brightness solve, a render), so a slow first
+        // develop shows up here as an extra command ahead of the render.
+        eprintln!("first develop commands: {:?}", h.command_names());
+        for command in h.commands() {
+            let name = command["command"].as_str().unwrap_or_default();
+            eprintln!("  command {name}: width {} height {} elapsed_ms {:?}", command["width"], command["height"], command["elapsed_ms"]);
+        }
+        let opens: Vec<&RenderRequest> = h.renders().iter().filter(|r| r.revision == first.revision).collect();
+        assert_eq!(opens.len(), 1, "the open asks for one render, not several");
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+    }
+}
+
+lifecycle_test! {
     /// The Mac's `testFilmClickShowsAQuickFrameThenTheSameSettledFrame`: a
     /// film click shows a canvas-size frame marked Preview, then at once the
     /// export-size frame, byte-identical to one rendered without the quick

@@ -358,6 +358,21 @@ enum ExportRating {
         items.count - journal.remaining
     }
 
+    /// Elapsed seconds for the current item, 0 if not running
+    var elapsedSeconds: Int {
+        guard let started = currentStartedAt else { return 0 }
+        return Int(max(0, Date().timeIntervalSince(started)))
+    }
+
+    /// Total expected seconds for all remaining items
+    var totalExpectedSeconds: Int {
+        var total = 0
+        for item in items where item.status != .done {
+            total += (expectedDurationByItem[item.item] ?? 5).rounded()
+        }
+        return total
+    }
+
     var exported: [BatchItem] {
         items.filter { $0.status == .done }
     }
@@ -573,25 +588,20 @@ struct BatchProgressView: View {
             .font(Theme.text(14, italic: true)).foregroundStyle(Theme.label).lineLimit(1)
             .padding(.top, 8)
             if run.running {
-                TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    let times = run.remainingTimes(at: timeline.date)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
                     VStack(alignment: .leading, spacing: 7) {
                         HStack {
-                            Text("This image · \(ExportTiming.eta(times.image)) left")
+                            Text("Elapsed · \(run.elapsedSeconds) s")
                             Spacer(minLength: 12)
-                            Text("Queue · \(ExportTiming.eta(times.total)) left")
+                            Text("Queue · \(ExportTiming.eta(run.totalExpectedSeconds)) left")
                         }
                         .font(Theme.text(12.5, italic: true))
                         .foregroundStyle(Theme.dim)
-                        Group {
-                            if times.image == nil {
-                                ProgressView()
-                            } else {
-                                ProgressView(value: run.progress(at: timeline.date))
-                            }
+                        HStack(spacing: 4) {
+                            ProgressView()
+                            Text("processing")
                         }
-                        .progressViewStyle(.linear)
-                        .tint(Theme.accent)
+                        .padding(.leading, 4)
                     }
                     .padding(.top, 8)
                 }
