@@ -124,6 +124,10 @@ pub struct InspectorState {
     pub open_color_picker: Option<OpenColorPicker>,
     /// The global reset's keep groups and saved baseline.
     pub open_reset_options: bool,
+    /// The RAW white-balance pad's bounds while it is on screen.
+    pub wb_bounds: Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>,
+    /// True while the RAW pad is being dragged.
+    pub wb_dragging: bool,
 }
 
 impl InspectorState {
@@ -145,6 +149,8 @@ impl InspectorState {
             open_tab_edits: None,
             open_color_picker: None,
             open_reset_options: false,
+            wb_bounds: Rc::new(std::cell::RefCell::new(None)),
+            wb_dragging: false,
         }
     }
 
@@ -152,6 +158,7 @@ impl InspectorState {
         self.active_slider_drag.is_some()
             || self.active_scope_drag.is_some()
             || self.tone_graph.is_dragging()
+            || self.wb_dragging
     }
 
     pub fn close_popovers(&mut self) {
@@ -2162,7 +2169,13 @@ pub fn render_inspector_column(
             );
         };
 
-        for (idx, id) in drawn_rows(&app.model, &view).into_iter().enumerate() {
+        let rows = drawn_rows(&app.model, &view);
+        let wb_anchor = rows
+            .iter()
+            .filter(|id| view.rows.get(**id).is_some_and(|row| is_white_balance_row(row.kind)))
+            .next_back()
+            .copied();
+        for (idx, id) in rows.into_iter().enumerate() {
             let row = &view.rows[id];
             let el = render_row(app, row, idx == 0, prev_visible_kind, &theme, window, cx);
             prev_visible_kind = row.kind;
@@ -2184,6 +2197,9 @@ pub fn render_inspector_column(
             } else {
                 flush_revealed(&mut revealed_batch, &mut visible_elements, theme.track);
                 visible_elements.push(wrapped);
+            }
+            if Some(row.id) == wb_anchor && app.model.is_raw {
+                visible_elements.push(render_white_balance_pad(app, &theme, cx));
             }
         }
         flush_revealed(&mut revealed_batch, &mut visible_elements, theme.track);
@@ -2799,6 +2815,155 @@ fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) 
     }
     app.after_model_update(cx);
     cx.notify();
+}
+
+// MARK: White balance pad
+
+fn is_white_balance_row(kind: Option<Kind>) -> bool {
+    match kind {
+        Some(Kind::Choice(_, path, _)) => path == "io.raw_white_balance.mode",
+        Some(Kind::Slider(adjustment)) => adjustment.path().starts_with("io.raw_white_balance"),
+        _ => false,
+    }
+}
+
+/// Light › White balance: the RAW pad, its Kelvin and tint, and Reset
+/// (`RawWhiteBalancePad` in `Inspector.swift`).
+fn render_white_balance_pad(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let value = |path: &str| app.model.value(path).clone();
+    let mode = negs_app::json::string(&value("io.raw_white_balance.mode")).to_string();
+    let custom = mode == "custom";
+    let kelvin = if custom {
+        negs_app::json::number(&value("io.raw_white_balance.temperature"))
+    } else if mode == "tungsten" {
+        2850.0
+    } else {
+        6504.0
+    };
+    let tint = if custom {
+        negs_app::json::number(&value("io.raw_white_balance.tint"))
+    } else {
+        1.0
+    };
+    let changed = [
+        "io.raw_white_balance.mode",
+        "io.raw_white_balance.temperature",
+        "io.raw_white_balance.tint",
+    ]
+    .iter()
+    .any(|path| value(path) != *app.model.default_value(path));
+    let labels = |lead: &'static str, middle: String, trail: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .font(theme.ui_font(FontWeight::SEMIBOLD))
+            .text_size(px(8.5))
+            .text_color(theme.dim)
+            .child(lead)
+            .child(middle)
+            .child(trail)
+            .into_any_element()
+    };
+    let top = labels("COOL", format!("{kelvin:.0} K"), "WARM");
+    let bottom = labels("GREEN", format!("Tint {:.0}", white_balance_tint(tint)), "MAGENTA");
+    let reset = render_word_button(
+        "wb-pad-reset",
+        "Reset",
+        12.0,
+        changed,
+        Some("Puts the RAW white balance back where it started.".into()),
+        theme,
+        cx,
+        |this, _window, cx| {
+            this.model.reset_white_balance();
+            this.after_model_update(cx);
+            cx.notify();
+        },
+    );
+    div()
+        .w_full()
+        .px(px(GUTTER))
+        .py(px(6.0))
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .child(
+                    div()
+                        .font(theme.ui_font(FontWeight::MEDIUM))
+                        .text_size(px(11.0))
+                        .text_color(theme.dim)
+                        .child("RAW balance · before film"),
+                )
+                .child(reset),
+        )
+        .child(top)
+        .child(
+            crate::widgets::wb_pad::render(
+                cx.entity(),
+                app.inspector.wb_bounds.clone(),
+                kelvin,
+                tint,
+                true,
+                theme.paper,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    let Some(bounds) = *this.inspector.wb_bounds.borrow() else {
+                        return;
+                    };
+                    this.model.begin_interaction();
+                    this.inspector.wb_dragging = true;
+                    let (temperature, tint) = crate::widgets::wb_pad::position(bounds, event.position);
+                    this.model.set_white_balance_pad(temperature, tint);
+                    this.after_model_update(cx);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if !this.inspector.wb_dragging {
+                    return;
+                }
+                let Some(bounds) = *this.inspector.wb_bounds.borrow() else {
+                    return;
+                };
+                let (temperature, tint) = crate::widgets::wb_pad::position(bounds, event.position);
+                this.model.set_white_balance_pad(temperature, tint);
+                this.after_model_update(cx);
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    if !this.inspector.wb_dragging {
+                        return;
+                    }
+                    this.inspector.wb_dragging = false;
+                    this.model.end_interaction("RAW White Balance");
+                    this.after_model_update(cx);
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(bottom)
+        .into_any_element()
+}
+
+/// The tint as the pad's signed amount.
+fn white_balance_tint(tint: f64) -> f64 {
+    negs_app::white_balance::tint_amount(tint).round()
 }
 
 // MARK: Retouch

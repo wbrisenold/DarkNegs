@@ -40,6 +40,7 @@ use crate::inspector_view::output::PROPHOTO_FALLBACK;
 // The library: sidecars, ratings, flags and per-photograph edits.
 mod batch;
 mod browse;
+mod wb;
 mod cull;
 mod library;
 pub mod lightroom;
