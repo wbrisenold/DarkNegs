@@ -11,7 +11,7 @@ editing it; the map may be stale after a move.
 
 Output is capped: 120 files, 40 module notes, 20 entry points, 60 public types
 and 40 tests. A large path needs a narrower target. No network access and no
-new dependency are required; `rg` and `git` must exist.
+new dependency are required; `git` must exist.
 
 ```bash
 ./bin/tpl map crates/spektrafilm-core
