@@ -592,8 +592,10 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let Some(binary) = app.retouch.engine_bin.clone() else {
         return;
     };
-    let path = std::env::temp_dir().join(format!("negs-retouch-open-{}.png", image.id));
-    if let Err(error) = write_png(&path, &pixels, image.width, image.height) {
+    // The engine opens RAW, TIFF and JPEG only, so the preview goes out as
+    // a high-quality JPEG.
+    let path = std::env::temp_dir().join(format!("negs-retouch-open-{}.jpg", image.id));
+    if let Err(error) = write_preview(&path, &pixels, image.width, image.height) {
         app.retouch.status = Some(error);
         cx.notify();
         return;
@@ -814,8 +816,14 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     .detach();
 }
 
-fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
-    image::save_buffer_with_format(path, rgba, width, height, image::ExtendedColorType::Rgba8, image::ImageFormat::Png)
+/// The engine's own input: a JPEG of the developed preview, 2048 px.
+fn write_preview(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or("The preview has invalid dimensions.")?;
+    let rgb = image::DynamicImage::ImageRgba8(image).to_rgb8();
+    let file = File::create(path).map_err(|error| format!("The preview could not be written: {error}"))?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(BufWriter::new(file), 95)
+        .encode_image(&rgb)
         .map_err(|error| format!("The preview could not be written: {error}"))
 }
 
