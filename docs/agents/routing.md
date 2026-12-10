@@ -20,10 +20,10 @@ route.
 | Refactor | audit, `codebase-design` or `improve-codebase-architecture` | discovery of callers and tests, incremental edits, regression tests | Behaviour preserved; gate green; no orphan callers |
 | Build failure | audit, `diagnosing-bugs` | terminal evidence, root-cause fix, rerun the failed check | Original command passes; failure not hidden by compression |
 | Research request | audit, `/research` | primary-source reading, citation, write the finding to a doc | Claims cited; uncertainty stated |
-| Open the app | light audit, `launch-latest-app` | `docs/engineering/build-strategy.md`, launch, smoke check | The latest build is running; user verifies behaviour |
-| Long autonomous task | audit, `ralph` | checkpoint policy, implementation, review, gate | Each iteration has a commit and evidence; no push |
+| Open the app | light audit, `AGENTS.md` | `docs/macos-app-build.md`, `./bin/tpl run`, smoke check | The latest CI app is running; user verifies behaviour |
+| Long autonomous task | audit, `scripts/ralph.sh` | checkpoint policy, implementation, review, gate | Each iteration has a commit and evidence; no push |
 | Code review | audit, `/code-review` | independent or self-review against the request | Findings have paths, severity and required fixes |
-| Cross-repository research | audit, `canonical-checkout`, `/research` | remote-first inspection, licence check | Answer cites sources; no unasked clone or edit |
+| Cross-repository research | audit, `/research` | remote-first inspection, licence check | Answer cites sources; no unasked clone or edit |
 
 Small changes need only audit plus the direct edit and gate. Do not invoke a
 specification workflow for a typo. Named skills outside this checkout are used

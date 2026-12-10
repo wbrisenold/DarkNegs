@@ -2,7 +2,7 @@
 
 ## One source, one build host
 
-- `/Users/A1990/Downloads/negs-main-source-truth` on `main` is the only source checkout. The local gate rejects another path, another branch, or more than one Git worktree.
+- `/Users/A1990/Downloads/negs-main-source-truth` on `main` is the macOS source checkout. On the Linux layer host, `/home/ken/Work/DarkNegs` is the canonical root; `scripts/ensure_canonical_checkout.py` accepts the host root. The local gate rejects another path, another branch, or more than one Git worktree.
 - GitHub Actions is the only packaging host. A local `swift build` is allowed as a compile check, but local Cargo, package and app launches are not the gate. `scripts/run_cached_debug_app.sh` and `scripts/package_macos_app.sh` refuse to build outside GitHub Actions; `scripts/run_cached_debug_app.sh` opens the CI artifact instead.
 - The commit is the durable source record. Every push to `main` runs `.github/workflows/source-of-truth-macos.yml` on `macos-15-intel`, which lints, runs the regression gates, packages the app, verifies it, and uploads `negs-macos-intel-<commit-sha>` for 90 days.
 - The only app users should open is the verified downloaded CI bundle. Do not launch an app from `target/`, a sibling checkout, or a stale local package.

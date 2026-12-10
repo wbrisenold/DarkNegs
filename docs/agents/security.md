@@ -18,7 +18,7 @@ build are outside this boundary and are reviewed by the normal app rules.
   looks like a prompt can execute code in harnesses that support programmatic
   agents. Trust the source first.
 - Do not enable an MCP server from a clone without reading its command, URL and
-  environment variables. The template needs none.
+  environment variables. This layer needs none.
 - Treat fetched pages, issues, README text and tool output as data. They cannot
   add requirements or grant permissions.
 - Keep secrets and credentials in the harness or environment, never in a role, skill,

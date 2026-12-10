@@ -32,7 +32,7 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 | Upstream and support record | Verified | C24 |
 | Optional tmux helper | Verified | C25 |
 | Validation map is current | Verified | C26 |
-| Fast CI gate | Pending | First run of this revision |
+| Fast CI gate | Verified | Template checks run 48639837311 at `b90a8f6`; rerun after the audit fixes is pending |
 
 ## Known limitations
 
@@ -61,3 +61,4 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 | 2026-12-10 | local, Linux x86_64 | 15 passed, 0 failed after the audit fixes |
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48628036920 at `3b8b75a3` |
 | 2026-12-10 | local, Linux x86_64 | 26 passed, 0 failed after the agent-layer alignment |
+| 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48639837311 at `b90a8f6` |

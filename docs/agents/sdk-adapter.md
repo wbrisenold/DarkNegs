@@ -127,7 +127,7 @@ handoff; the SDK state is not a substitute for the request or the diff.
 
 ## Trust rules
 
-The SDK confirms the template's boundary:
+The SDK confirms this layer's boundary:
 
 - `loadLocalAgents` imports `.ts`, `.tsx`, `.js`, `.mjs` and `.cjs` files as
   modules. Importing runs top-level code. Its default directories are

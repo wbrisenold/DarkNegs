@@ -2,9 +2,9 @@
 """Check the SDK adapter's role-to-tool map against the actual role pack."""
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ROLES = ROOT / ".agents" / "roles"

@@ -5,7 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-EXPECTED_ROOT = Path.home() / "Downloads" / "negs-main-source-truth"
+if sys.platform == "darwin":
+    EXPECTED_ROOT = Path.home() / "Downloads" / "negs-main-source-truth"
+else:
+    EXPECTED_ROOT = Path.home() / "Work" / "DarkNegs"
 EXPECTED_BRANCH = "main"
 # Agent worktrees are scratch copies of this same checkout; the human tree stays
 # the only build target, so they must not make the gate refuse every build.

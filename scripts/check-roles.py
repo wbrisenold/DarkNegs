@@ -2,9 +2,10 @@
 """Validate model-neutral role prompts without third-party packages."""
 
 from __future__ import annotations
-from pathlib import Path
+
 import re
 import sys
+from pathlib import Path
 
 REQUIRED = ("role", "purpose", "inputs", "outputs", "tools", "level")
 HEADINGS = ("## Procedure", "## Output contract", "## Failure handling", "## Safety")

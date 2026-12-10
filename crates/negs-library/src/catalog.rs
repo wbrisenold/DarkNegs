@@ -246,7 +246,10 @@ mod tests {
         let added = catalog.add_photos(&scope, &[photo.clone(), dir.join("notes.txt")]).unwrap();
         assert_eq!(added, Added { added: 1, skipped: 1 });
         // A second import of the same file adds nothing.
-        assert_eq!(catalog.add_photos(&scope, &[photo.clone()]).unwrap(), Added { added: 0, skipped: 1 });
+        assert_eq!(
+            catalog.add_photos(&scope, std::slice::from_ref(&photo)).unwrap(),
+            Added { added: 0, skipped: 1 }
+        );
         assert!(catalog.folder(&scope).is_some_and(|(_, f)| f.photos[0].is_absolute()));
         assert_eq!(catalog.count("Album"), 1);
         catalog.forget_missing(&[photo]);

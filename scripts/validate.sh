@@ -145,8 +145,11 @@ fi
 
 # C12 no secrets in the new layer
 if grep -rInE '(ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|sk-[A-Za-z0-9]{24,})' \
-  bin scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh \
-  docs/engineering docs/automation >"$tmpdir/secrets.log" 2>&1; then
+  bin scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh \
+  scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh \
+  scripts/agent-capabilities.sh scripts/agent-eval.sh scripts/check-sdk-contract.py \
+  scripts/check-roles.py scripts/tmux-agent.sh docs/engineering docs/automation \
+  docs/agents .agents/roles .agents/custom-skills evals >"$tmpdir/secrets.log" 2>&1; then
   bad "C12 no secrets"
 else
   ok "C12 no secrets"
@@ -371,6 +374,7 @@ for needle in C16 C17 C18 C19 C20 C21 C22 C23 C24 C25 C26 upstream checkpoint; d
   grep -qiF "$needle" docs/engineering/validation.md || map_problems=$((map_problems + 1))
 done
 grep -qF "C01-C26" docs/engineering/template-layer.md || map_problems=$((map_problems + 1))
+grep -qF "| Fast CI gate | Verified |" docs/engineering/validation.md || map_problems=$((map_problems + 1))
 if [ "$map_problems" -eq 0 ]; then ok "C26 validation map"; else bad "C26 validation map"; fi
 
 printf '\n%s checks passed, %s failed\n' "$pass" "$fail"

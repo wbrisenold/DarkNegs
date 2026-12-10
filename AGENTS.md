@@ -15,7 +15,7 @@
 
 ## Targets and repository boundaries
 
-- Only Negs checkout: `/Users/A1990/Downloads/negs-main-source-truth`, branch `main`, one Git worktree. `scripts/ensure_canonical_checkout.py` enforces it and holds the full rule: debug builds may carry local uncommitted changes; release packaging needs a clean pushed commit.
+- Only Negs checkout on macOS: `/Users/A1990/Downloads/negs-main-source-truth`; on this Linux host: `/home/ken/Work/DarkNegs`. Branch `main`, one Git worktree. `scripts/ensure_canonical_checkout.py` accepts the host's canonical root and holds the full rule: debug builds may carry local uncommitted changes; release packaging needs a clean pushed commit.
 - Codebase-memory graph alias: `negs-source-truth`. Use the alias with graph tools, not the filesystem path.
 - Two apps share this repo. The one the user runs is the GPUI app: source `app/`, binary `app/target/release/Negs`, built by `scripts/warm_app_build.sh`. `linux/` is a separate GTK4 port (`negs-linux`, `linux/build.sh`, `linux/run.sh`). A request about "the app" means `app/`; touch `linux/` only when the user names the GTK app.
 - Workstation target: Intel macOS (`x86_64-apple-darwin`). Keep Intel build, preview and packaging paths working in native changes.
@@ -31,7 +31,7 @@
 ## Always-on working skills
 
 - Read a skill's `SKILL.md` in full before applying it; follow only what that file says. Unavailable: say so, don't claim it.
-- Load Ponytail (`/Users/A1990/.codex/skills/ponytail/SKILL.md`) for the smallest possible change; Caveman when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
+- Load Ponytail (`.agents/skills/ponytail/SKILL.md`) for the smallest possible change; Caveman (`.agents/skills/caveman/SKILL.md`) when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
 - Editing agent guidance or skills: run `cclint` on the changed file (`~/.local/bin/cclint`; from source `go install github.com/dotcommander/cclint@latest`). Skills live in `.agents/skills/<name>/SKILL.md`, reference docs in `docs/agents/`, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` reaches only the root context file here. Its `--type agent` schema does not apply to `.agents/roles/`; those model-neutral prompts use `scripts/check-roles.py` and `./bin/tpl role check`.
 
 ## Code comments
