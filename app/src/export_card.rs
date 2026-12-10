@@ -1108,7 +1108,7 @@ mod tests {
         assert!(c.message(&Job::Export, "", "sRGB").ends_with(" Fits 2048 px on the long edge."));
         let batch = Job::Batch { targets: vec![], first: ("DSC_1".into(), "kodak_gold_200".into()) };
         assert!(c.message(&batch, "", "sRGB").starts_with("The queue is empty: add photographs first."));
-        assert_eq!(batch.title(), "Export 0 Photographs");
+        assert_eq!(batch.title(), "Export Photographs");
     }
 
     #[test]
