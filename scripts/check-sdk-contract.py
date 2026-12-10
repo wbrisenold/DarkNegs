@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the SDK adapter's role-to-tool map against the actual role pack."""
+
 from __future__ import annotations
 
 import re
@@ -9,7 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ROLES = ROOT / ".agents" / "roles"
 DOC = ROOT / "docs" / "agents" / "sdk-adapter.md"
-WRITE_TOOLS = {"write_file", "str_replace", "apply_patch", "propose_write_file", "propose_str_replace"}
+WRITE_TOOLS = {
+    "write_file",
+    "str_replace",
+    "apply_patch",
+    "propose_write_file",
+    "propose_str_replace",
+}
 
 
 def main() -> int:
@@ -32,11 +39,26 @@ def main() -> int:
         tools = rows.get(role, set())
         if not tools and role != "thinker":
             errors.append(f"{role}: no tools mapped")
-        if role in {"auditor", "reviewer", "researcher", "librarian", "explorer", "thinker"}:
+        if role in {
+            "auditor",
+            "reviewer",
+            "researcher",
+            "librarian",
+            "explorer",
+            "thinker",
+        }:
             bad = sorted(tools & WRITE_TOOLS)
             if bad:
-                errors.append(f"{role}: read-only role maps write tools: {', '.join(bad)}")
-    for needle in ("Pinned package: `0.10.7`", "toolNames", "AgentDefinition", "includeHomeSkills", "disableAgentRegistry"):
+                errors.append(
+                    f"{role}: read-only role maps write tools: {', '.join(bad)}"
+                )
+    for needle in (
+        "Pinned package: `0.10.7`",
+        "toolNames",
+        "AgentDefinition",
+        "includeHomeSkills",
+        "disableAgentRegistry",
+    ):
         if needle not in doc:
             errors.append(f"adapter doc lacks {needle}")
     if errors:
