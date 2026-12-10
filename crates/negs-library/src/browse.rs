@@ -1092,7 +1092,7 @@ impl Browse {
             let patch = Patch {
                 primary: photo.variant.is_none(),
                 rating: rating.map(|stars| stars as i64),
-                flag: flag.map(|f| f),
+                flag,
                 ..Patch::new(variant, photo.defaults_version, app)
             };
             let written = sidecar::read_raw(&photo.file.path)
