@@ -425,10 +425,10 @@ fn studio_controls(
     is_mac: bool,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
-    let can_export = app.model.can_export();
     // A batch run turns the button into `Progress` (`TitleBar.swift`, the
-    // Mac's `exportTitle`).
-    let export_title = if app.model.batch_running() { "Progress" } else { "Export" };
+    // Mac's `exportTitle`): it opens the one export card, with the list.
+    let export_title = if app.model.batch.is_some() { "Progress" } else { "Export" };
+    let can_export = app.model.can_export() || app.model.batch.is_some();
     let reopen = !app.model.inspector_visible && !app.model.cropping();
     div()
         .flex_none()

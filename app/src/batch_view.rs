@@ -85,13 +85,9 @@ pub fn render_words(app: &NegsApp, words: Words, cx: &mut Context<NegsApp>) -> A
                     .border_color(track)
                     .text_color(dim)
                     .hover(move |s| s.text_color(label))
-                    .child("Show")
+                    .child("Progress")
                     .on_click(cx.listener(|this, _, _w, cx| {
-                        let (folder, written) = this.model.batch_written();
-                        match written.first() {
-                            Some(file) => cx.reveal_path(file),
-                            None => cx.open_with_system(&folder),
-                        }
+                        crate::export_card::open(this, true, cx);
                         cx.notify();
                     })),
             )

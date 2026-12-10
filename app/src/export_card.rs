@@ -1,12 +1,12 @@
-//! Save Preview, Export and Batch Export: an options card in the window,
-//! then the platform's own save or folder dialog (Noah, 2026-11-25: GPUI's
-//! dialogs can't hold controls, so the options come first, Lightroom-style;
-//! `docs/windows-ui-features.md` §11). The choices and their words are pure
+//! Save Preview, Export and Batch Export: one card in the window. It holds
+//! the folder and the name as well, so no second window or dialog opens. The
+//! same card shows a running or finished export: its list, each
+//! photograph's seconds and the total. Choices and their words are pure
 //! (`Choices`); the card is drawn in the darkroom's ink.
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
 use negs_app::batch::{self, Existing, Naming};
 use negs_app::engine::ExportEngine;
 use negs_app::inspector_view::output::{COLOR_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE};
@@ -27,6 +27,8 @@ pub enum Job {
     /// The grid's selection, each with its own edits, into a folder. `first`
     /// is the first photograph's `{name}` and `{film}`, for the example.
     Batch { targets: Vec<negs_library::Item>, first: (String, String) },
+    /// A batch that runs or has ended: the card's list and times.
+    Progress,
 }
 
 impl Job {
@@ -36,14 +38,17 @@ impl Job {
             Job::Export => "Export Photograph".into(),
             Job::Batch { targets, .. } if targets.len() == 1 => "Export Photograph".into(),
             Job::Batch { targets, .. } => format!("Export {} Photographs", targets.len()),
+            Job::Progress => "Export Progress".into(),
         }
     }
-    /// The card's button: it opens the save dialog, or the folder chooser.
+    /// The card's button: it writes into the card's folder.
     pub fn button(&self) -> &'static str {
         match self {
-            Job::Preview => "Save…",
-            Job::Export => "Export…",
-            Job::Batch { .. } => "Choose Folder…",
+            Job::Preview => "Save",
+            Job::Export => "Export",
+            Job::Batch { targets, .. } if targets.len() == 1 => "Export",
+            Job::Batch { .. } => "Export All",
+            Job::Progress => "Close",
         }
     }
     fn exports(&self) -> bool {
@@ -205,6 +210,10 @@ pub fn destination(chosen: PathBuf, format: OutputFormat) -> (PathBuf, OutputFor
 pub struct ExportCard {
     pub job: Job,
     pub choices: Choices,
+    /// Where it writes, typed in the card: no save or folder dialog opens.
+    folder: InlineTextState,
+    /// A single export's file name, before the format's extension.
+    name: InlineTextState,
     extras: String,
     preview_space: String,
     pixels: InlineTextState,
@@ -216,6 +225,11 @@ pub struct ExportCard {
 /// grid's selection exports as a batch.
 pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
     if app.export_card.is_some() {
+        return;
+    }
+    // A batch under way, or ended: the same card, with its list.
+    if app.model.batch.is_some() {
+        open_progress(app, cx);
         return;
     }
     let refusal = if !export {
@@ -245,10 +259,14 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
     };
     let choices = Choices::from_prefs(&model.prefs);
     let extras = if matches!(job, Job::Batch { .. }) { String::new() } else { model.save_extras() };
+    let folder = default_folder(model);
+    let name = model.default_name(choices.format);
     app.export_card = Some(ExportCard {
         pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
         quality: InlineTextState::new(cx.focus_handle(), choices.quality.to_string()),
         custom: InlineTextState::new(cx.focus_handle(), choices.custom.clone()),
+        folder: InlineTextState::new(cx.focus_handle(), folder.display().to_string()),
+        name: InlineTextState::new(cx.focus_handle(), name),
         preview_space: model.preview_space().to_string(),
         extras,
         job,
@@ -257,9 +275,40 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
     cx.notify();
 }
 
+/// The folder the card starts with: the last one, else the photograph's, else
+/// Pictures.
+fn default_folder(model: &Model) -> PathBuf {
+    model.prefs.save_folder().map(Path::to_path_buf).or_else(|| model.source.as_deref().and_then(Path::parent).map(Path::to_path_buf)).unwrap_or_else(negs_app::platform::pictures_dir)
+}
+
+/// The card for a batch that runs or ended: the same card, its list and times.
+fn open_progress(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    let choices = Choices::from_prefs(&app.model.prefs);
+    app.export_card = Some(ExportCard {
+        job: Job::Progress,
+        pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
+        quality: InlineTextState::new(cx.focus_handle(), choices.quality.to_string()),
+        custom: InlineTextState::new(cx.focus_handle(), choices.custom.clone()),
+        folder: InlineTextState::new(cx.focus_handle(), String::new()),
+        name: InlineTextState::new(cx.focus_handle(), String::new()),
+        preview_space: String::new(),
+        extras: String::new(),
+        choices,
+    });
+    cx.notify();
+}
+
 /// Esc closes, Return goes on (fields take their own keys first).
 pub fn key(app: &mut NegsApp, key: &str, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
-    let Some(_card) = app.export_card.as_ref() else { return false };
+    let Some(card) = app.export_card.as_ref() else { return false };
+    if card.job == Job::Progress {
+        // The list has nothing to type: Esc closes, the buttons act.
+        if key == "escape" {
+            close(app, cx);
+            return true;
+        }
+        return false;
+    }
     match key {
         "escape" => close(app, cx),
         "enter" => confirm(app, window, cx),
@@ -288,102 +337,88 @@ fn take_fields(card: &mut ExportCard) {
     }
 }
 
-/// The card's button: the save dialog with the name and extension chosen,
-/// or the folder chooser for a batch; then the model saves or exports.
+/// The card's button: it writes into the card's folder, with the card's
+/// name for a single export, then the model saves or exports.
 pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let (job, choices) = {
+    let (job, mut choices, folder, name) = {
         let Some(card) = app.export_card.as_mut() else { return };
+        if card.job == Job::Progress {
+            return;
+        }
         take_fields(card);
-        (card.job.clone(), card.choices.clone())
+        (card.job.clone(), card.choices.clone(), PathBuf::from(card.folder.text().trim()), card.name.text().trim().to_string())
     };
     window.focus(&app.focus_handle.clone());
-    let folder = app.model.prefs.save_folder().map(Path::to_path_buf).or_else(|| app.model.source.as_deref().and_then(Path::parent).map(Path::to_path_buf)).unwrap_or_else(negs_app::platform::pictures_dir);
-    cx.notify();
-    if let Job::Batch { targets, .. } = job {
-        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(SharedString::from("Export")) });
-        cx.spawn(async move |this, cx| {
-            let paths = match receiver.await {
-                Ok(Ok(Some(paths))) => paths,
-                Ok(Ok(None)) => return,
-                _ => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.model.refuse("The folder chooser failed. Try again.");
-                        app.after_model_update(cx);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-            let Some(folder) = paths.into_iter().next() else { return };
-            let _ = this.update(cx, |app, cx| {
-                app.export_card = None;
-                let job = Job::Batch { targets: targets.clone(), first: Default::default() };
-                choices.store(&mut app.model.prefs, &job, Some(folder.clone()));
-                app.model.prefs.save();
-                let options = choices.batch_options(app.model.prefs.low_memory_export);
-                app.model.export_batch(targets, folder, options, None);
-                app.after_model_update(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+    if folder.as_os_str().is_empty() {
+        app.model.refuse("Type the folder to write into.");
+        cx.notify();
         return;
     }
-    let name = app.model.default_name(choices.format);
-    let receiver = cx.prompt_for_new_path(&folder, Some(&name));
-    cx.spawn(async move |this, cx| {
-        let chosen = match receiver.await {
-            Ok(Ok(Some(chosen))) => chosen,
-            Ok(Ok(None)) => return,
-            _ => {
-                let _ = this.update(cx, |app, cx| {
-                    app.model.refuse("The save dialog failed. Try again.");
-                    app.after_model_update(cx);
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        let _ = this.update(cx, |app, cx| {
-            let (path, format) = destination(chosen, choices.format);
-            let mut choices = choices.clone();
+    if let Err(error) = std::fs::create_dir_all(&folder) {
+        app.model.refuse(&format!("Cannot use that folder: {error}"));
+        app.after_model_update(cx);
+        cx.notify();
+        return;
+    }
+    choices.store(&mut app.model.prefs, &job, Some(folder.clone()));
+    app.model.prefs.save();
+    app.export_card = None;
+    match job {
+        Job::Batch { targets, .. } => {
+            let options = choices.batch_options(app.model.prefs.low_memory_export);
+            app.model.export_batch(targets, folder, options, None);
+        }
+        Job::Preview | Job::Export => {
+            let typed = if name.is_empty() { app.model.default_name(choices.format) } else { name };
+            // The picked format owns the extension: a typed one never wins here.
+            let typed = Path::new(&typed).with_extension(choices.format.extension());
+            let (path, format) = destination(folder.join(typed), choices.format);
+            let path = free_name(path);
             choices.format = format;
-            choices.store(&mut app.model.prefs, &job, path.parent().map(Path::to_path_buf));
-            app.model.prefs.save();
             if job == Job::Export {
-                // An export that cannot start says why; a started one keeps
-                // the card open until it ends.
                 if let Some(reason) = app.model.export_refusal() {
-                    app.export_card = None;
                     app.model.refuse(reason);
                 } else {
-                    // The status line carries the progress and its Cancel.
-                    app.export_card = None;
                     app.model.export(path, choices.engine, choices.size(), choices.settings());
                 }
+            } else if let Some(reason) = app.model.save_refusal() {
+                app.model.refuse(reason);
             } else {
-                app.export_card = None;
-                if let Some(reason) = app.model.save_refusal() {
-                    app.model.refuse(reason);
-                } else {
-                    app.model.save_preview(path, choices.size(), choices.settings());
-                }
+                app.model.save_preview(path, choices.size(), choices.settings());
             }
-            app.after_model_update(cx);
-            cx.notify();
-        });
-    })
-    .detach();
+        }
+        Job::Progress => {}
+    }
+    app.after_model_update(cx);
+    cx.notify();
 }
 
-/// The LUT's suggested name: film and paper, or "direct_scan" when the
-/// film is scanned (Win32's `export_lut`).
+/// A path no file has: `name_2.ext`, `name_3.ext`, …… The save dialog asked
+/// before; the card must not write over a file unasked.
+fn free_name(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    for n in 2..1000 {
+        let name = match &ext {
+            Some(ext) => format!("{stem}_{n}.{ext}"),
+            None => format!("{stem}_{n}"),
+        };
+        let candidate = path.with_file_name(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path
+}
+
 pub fn lut_name(state: &negs_app::state::EditState) -> String {
     let scanned = negs_app::json::boolean(&state.params["io"]["scan_film"]);
     format!("{}_{}.cube", state.film, if scanned { "direct_scan" } else { state.paper.as_str() })
 }
 
-/// File › Export LUT…: a 33³ `.cube` of the film and paper as set.
 pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     if let Some(reason) = app.model.lut_refusal() {
         app.model.refuse(reason);
@@ -423,6 +458,8 @@ fn field_key(app: &mut NegsApp, event: &KeyDownEvent, which: u8, window: &mut Wi
     let field = match which {
         0 => &mut card.pixels,
         1 => &mut card.quality,
+        3 => &mut card.folder,
+        4 => &mut card.name,
         _ => &mut card.custom,
     };
     let outcome = field.handle_key_event(event, cx);
@@ -450,6 +487,9 @@ fn field_key(app: &mut NegsApp, event: &KeyDownEvent, which: u8, window: &mut Wi
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     let theme = app.theme.clone();
     let card = app.export_card.as_ref()?;
+    if card.job == Job::Progress {
+        return Some(progress(app, &theme, cx));
+    }
     let choices = card.choices.clone();
     let job = card.job.clone();
     let message = choices.message(&job, &card.extras, &card.preview_space);
@@ -609,6 +649,27 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
         body = body.child(row("export-existing", "If a file exists", existing, None, cx));
     }
 
+    // Where it writes: typed here, so no second window opens.
+    let card = app.export_card.as_ref()?;
+    let folder_style = TextInputStyle { width: 320.0, height: 22.0, font_size: 12.5, ..Default::default() };
+    let folder = render_text_input("export-folder", &card.folder, folder_style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 3, w, cx), |this, w, _cx| {
+        if let Some(c) = &this.export_card {
+            c.folder.focus_handle.focus(w)
+        }
+    })
+    .into_any_element();
+    body = body.child(row("export-folder-row", "Folder", vec![], Some(folder), cx));
+    if !matches!(job, Job::Batch { .. }) {
+        let card = app.export_card.as_ref()?;
+        let name = render_text_input("export-name", &card.name, folder_style, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 4, w, cx), |this, w, _cx| {
+            if let Some(c) = &this.export_card {
+                c.name.focus_handle.focus(w)
+            }
+        })
+        .into_any_element();
+        body = body.child(row("export-name-row", "Save as", vec![], Some(name), cx));
+    }
+
     // The alert sheet's dress (`AlertSheet`): r 10, padding 22/26/20/26,
     // the title in serif 20 600, outlined capsules at the right; the
     // default one in 650 with a `dim` border and ↩.
@@ -681,6 +742,123 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
             .child(card_el)
             .into_any_element(),
     )
+}
+
+/// The card for a batch under way or ended: the list, each photograph's
+/// seconds, the total, and what can be done from here.
+fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let Some(run) = app.model.batch.as_ref() else {
+        return div().into_any_element();
+    };
+    let (paper, label, dim, accent, track) = (theme.paper, theme.label, theme.dim, theme.accent, theme.track);
+    let (title_font, title_size) = theme.serif_spec(20.0, 600.0, false);
+    let (line_font, line_size) = theme.serif_spec(13.5, 400.0, true);
+    let (done, failed) = run.rule_parts();
+    // `BatchRule`: a track line, 2 of accent for what's exported, 1 of dim
+    // for what failed or was skipped; square ends.
+    let rule = div()
+        .relative()
+        .w_full()
+        .h(px(2.0))
+        .mt(px(12.0))
+        .child(div().absolute().left_0().right_0().top(px(0.5)).h(px(1.0)).bg(track))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .child(div().h(px(2.0)).bg(accent).w(gpui::relative(done as f32)))
+                .child(div().h(px(1.0)).bg(dim).w(gpui::relative(failed as f32))),
+        );
+    let mut card = div()
+        .id("export-progress")
+        .w(px(470.0))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.line)
+        .rounded(px(10.0))
+        .shadow_lg()
+        .pl(px(26.0))
+        .pr(px(26.0))
+        .pt(px(22.0))
+        .pb(px(20.0))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child(run.title()))
+        .child(rule)
+        .child(div().pt(px(10.0)).font(line_font.clone()).text_size(px(line_size)).text_color(label).child(run.progress_words()));
+    let mut list = div().flex().flex_col().gap(px(4.0)).pt(px(12.0));
+    for item in &run.journal.items {
+        let (text, colour) = match item.status {
+            negs_app::batch::Status::Done => (item.seconds.map(crate::batch_view::duration).unwrap_or_default(), label),
+            negs_app::batch::Status::Failed => ("failed".to_string(), dim),
+            negs_app::batch::Status::Skipped => ("skipped".to_string(), dim),
+            negs_app::batch::Status::Waiting => (String::new(), dim),
+        };
+        list = list.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(div().min_w_0().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(item.title.clone()))
+                .child(div().flex_shrink_0().text_size(px(12.0)).text_color(colour).child(text)),
+        );
+    }
+    card = card.child(list).child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pt(px(12.0))
+            .child(div().text_size(px(12.0)).text_color(dim).child(if run.running { "Total so far" } else { "Total" }))
+            .child(div().text_size(px(12.5)).text_color(paper).child(crate::batch_view::duration(if run.running { run.seconds() } else { run.done_seconds() }))),
+    );
+    if let Some(first) = run.failures().first().and_then(|i| i.reason.clone()) {
+        card = card.child(div().pt(px(10.0)).font(line_font).text_size(px(line_size)).text_color(dim).overflow_hidden().text_ellipsis().line_clamp(2).child(first));
+    }
+    let mut buttons = div().flex().items_center().justify_end().gap(px(10.0)).pt(px(18.0));
+    if run.running {
+        buttons = buttons.child(render_outlined_button("export-progress-cancel", "Cancel", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
+            this.model.cancel_batch();
+            this.after_model_update(cx);
+            cx.notify();
+        }));
+    } else if !run.failures().is_empty() {
+        buttons = buttons.child(render_outlined_button("export-progress-retry", "Retry Failed", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
+            this.model.retry_batch();
+            this.after_model_update(cx);
+            cx.notify();
+        }));
+    }
+    buttons = buttons
+        .child(render_outlined_button("export-progress-show", if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Files" }, true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
+            let (folder, written) = this.model.batch_written();
+            match written.first() {
+                Some(file) => cx.reveal_path(file),
+                None => cx.open_with_system(&folder),
+            }
+            cx.notify();
+        }))
+        .child(render_outlined_button("export-progress-close", "Close", true, None, theme, cx, |this: &mut NegsApp, _w, cx| close(this, cx)));
+    let (dim_hex, dim_alpha) = theme.tokens.dimming();
+    div()
+        .id("export-progress-scrim")
+        .absolute()
+        .top(px(crate::titlebar::TITLEBAR_HEIGHT))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(crate::theme_gpui::hex_alpha(dim_hex, dim_alpha))
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _w, cx| close(this, cx)))
+        .child(card.child(buttons))
+        .into_any_element()
 }
 
 #[cfg(test)]
