@@ -35,7 +35,9 @@ def main() -> None:
         amount,
         lambda image, hole: inpaint.fill(image, hole, model, lambda message: None),
     )
-    bgr = cv2.cvtColor((np.clip(out, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), cv2.COLOR_RGB2BGR)
+    bgr = cv2.cvtColor(
+        (np.clip(out, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), cv2.COLOR_RGB2BGR
+    )
     if not cv2.imwrite(args.output, bgr, [cv2.IMWRITE_JPEG_QUALITY, 92]):
         raise SystemExit(f"could not write {args.output}")
 
