@@ -51,7 +51,7 @@ app-specific instructions in `AGENTS.md`.
 - **No self-contained project commands.** The template's
   `config/project.env` is replaced by the fixed `bin/tpl` map, because the
   warm-build and CI-only rules must not be configurable away.
-- **`scripts/validate.sh` checks structure, not the app.** C01-C13 cover this
+- **`scripts/validate.sh` checks structure, not the app.** C01-C15 cover this
   layer. App behaviour belongs to `.github/workflows/source-of-truth-macos.yml`.
 - **Ralph stays local.** It commits on `main` and closes the issue after the
   gate; a person pushes. It stages tracked edits and new source files, never
