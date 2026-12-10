@@ -32,12 +32,12 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 | Upstream and support record | Verified | C24 |
 | Optional tmux helper | Verified | C25 |
 | Validation map is current | Verified | C26 |
-| Fast CI gate | Verified | Template checks run 48639837311 at `b90a8f6`; rerun after the audit fixes is pending |
+| Fast CI gate | Verified | Template checks run 48650845925 at `0e6b3155` |
 
 ## Known limitations
 
 - The gate is structural. It does not build or package the app; a green check
-  says nothing about app behaviour. The macOS CI workflow owns that.
+  says nothing about app behaviour. The app workflows record their own result.
 - `./bin/tpl test` runs the Swift statistics check only on macOS. Elsewhere it
   reports the check as not run, never as passed.
 - Lint and format checks run in CI (`ruff`, `clippy`); the local command says so
@@ -62,3 +62,5 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 26 of 26.
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48628036920 at `3b8b75a3` |
 | 2026-12-10 | local, Linux x86_64 | 26 passed, 0 failed after the agent-layer alignment |
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48639837311 at `b90a8f6` |
+| 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48650845925 at `0e6b3155` |
+| 2026-12-10 | GitHub Actions, all release targets | Release package build passed, run 48650845847 at `0e6b3155` |

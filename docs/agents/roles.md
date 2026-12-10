@@ -2,7 +2,7 @@
 
 A role is a prompt contract: mission, inputs, tools, output and failure rules.
 A skill is a procedure for a kind of work. A harness is the program that runs a
-model. This repository keeps roles and skills in Markdown so the same template
+model. This repository keeps roles and skills in Markdown so the same role pack
 works with Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode, Freebuff,
 local models and future harnesses. The Negs app stays outside this role pack;
 these roles govern engineering work in this checkout.

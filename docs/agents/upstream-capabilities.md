@@ -49,8 +49,8 @@ configuration or runtime is copied or executed.
 | `basher` | Shell command with timeout, exit status and raw-output passthrough under ~2k chars | Adapted | Audit/context command rules; RTK integration |
 | `researcher/researcher-web`, `researcher-docs` | Web and documentation research with citations | Consolidated | Existing `/research` skill; source links and uncertainty rules |
 | `librarian/*` | Shallow-clone and inspect an external repository | Deferred | Remote-first research; clone only when the user asks |
-| `browser-use/*` | Chrome DevTools browser automation | Deferred | Optional; no browser dependency in the template |
-| `types/*`, `constants.ts`, `package.json` | Runtime types, model IDs and dependencies | Excluded | Not applicable to a portable template |
+| `browser-use/*` | Chrome DevTools browser automation | Deferred | Optional; no browser dependency in this layer |
+| `types/*`, `constants.ts`, `package.json` | Runtime types, model IDs and dependencies | Excluded | Not applicable to this portable layer |
 | ~70 model-specific `base2`, `base3`, `base3-fast`, `reviewer` and `thinker` variants | Provider/model tuning | Excluded | One capability per behaviour; provider chosen by the harness |
 | `__tests__`, `e2e` | Upstream runtime tests | Excluded | Replaced by portable gate checks, `tests/checkpoint.sh` and `tests/agent-eval.sh` |
 | `docs/agents-and-tools.md` | Registry and repository agent trust, MCP gates, turn endings, tool rules | Adapted | `docs/agents/security.md`; Markdown-only `.agents/`; C23 |
@@ -89,10 +89,10 @@ configuration or runtime is copied or executed.
 - A portable eval runner with isolated fixtures, deterministic checks, a
   model-neutral judge rubric and a lessons loop. CI tests the runner with a
   stub agent.
-- Template-owned `.agents/` Markdown with no executable agent or MCP
+- Layer-owned `.agents/` Markdown with no executable agent or MCP
   payload. Vendor skill data stays non-executable and is never auto-run.
 - An optional tmux helper for TUI sessions: namespaced detached sessions,
-  bracketed paste, capture with opt-in logs, and no template-wide dependency.
+  bracketed paste, capture with opt-in logs, and no layer-wide dependency.
 - An optional SDK adapter contract: Markdown roles become `agentDefinitions`,
   the model is injected by the harness, `AGENTS.md` is knowledge, project
   skills load explicitly, `maxAgentSteps` bounds the run and `previousRun`
@@ -104,7 +104,7 @@ configuration or runtime is copied or executed.
 ## Excluded or deferred
 
 - **Runtime agents and orchestration code.** They depend on Freebuff's
-  TypeScript runtime, `spawn_agents` and model routing. This template stays
+  TypeScript runtime, `spawn_agents` and model routing. This layer stays
   Markdown plus shell. The SDK is documented as an optional adapter, not
   vendored or required.
 - **Model-specific definitions.** Equivalent agents were consolidated. The
@@ -117,7 +117,7 @@ configuration or runtime is copied or executed.
   and a large surface for a layer that does not require TUI tests. The
   portable helper keeps the capture logs; replay stays optional.
 - **Mandatory tmux.** `scripts/tmux-agent.sh` is optional. Harnesses with
-  background commands need no tmux, and the template never requires it.
+  background commands need no tmux, and this layer never requires it.
 - **Librarian clone flow.** Useful for external code, but cloning into `/tmp`
   by default adds disk and licence risk. Research inspects remote sources
   first; clone only with a reason.

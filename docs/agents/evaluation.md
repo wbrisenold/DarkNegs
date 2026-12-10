@@ -67,7 +67,7 @@ trend.
 rubric above. Give it the task, diff, check output and summary; do not give it
 the harness name. It returns JSON scores and two named findings.
 
-The upstream source is Freebuff BuffBench (Apache-2.0). This template keeps the
+The upstream source is Freebuff BuffBench (Apache-2.0). This layer keeps the
 useful ideas (runners, deterministic checks, judge rubric, trace review) without
 the TypeScript runtime, sandbox service or provider dependency.
 
