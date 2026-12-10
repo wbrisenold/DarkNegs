@@ -969,10 +969,7 @@ impl NegsApp {
             }
         }
         let progress = match self.model.batch.as_ref().filter(|_| self.model.batch_running()) {
-            Some(run) => {
-                let (done, failed) = batch_view::View::of(run).rule;
-                win::Progress::Count(((done + failed) * 1000.0).round() as u64, 1000)
-            }
+            Some(run) => win::Progress::Count((run.fraction() * 1000.0).round() as u64, 1000),
             None if self.model.exporting => win::Progress::Busy,
             None => win::Progress::None,
         };
@@ -1288,7 +1285,6 @@ impl gpui::Render for NegsApp {
         let copy_edits_el = copy_edits::render(self, cx);
         let alert_el = alert::render(self, window, cx);
         let menu_scrim = menu_bar::render_scrim(self, cx);
-        let batch_el = batch_view::render_popover(self, cx);
         self.stamp_startup("inspector_shown");
         let show_status = !library && self.model.tray_shown().is_none() && !image_only;
         let status_el = if show_status { render_status_bar(self, cx) } else { None };
@@ -1781,7 +1777,6 @@ impl gpui::Render for NegsApp {
             .when_some(grid_el, |el, grid| el.child(grid))
             .when_some(menu_el, |el, menu| el.child(menu))
             .when_some(menu_scrim, |el, scrim| el.child(scrim))
-            .when_some(batch_el, |el, popover| el.child(popover))
             .when_some(card_el, |el, card| el.child(card))
             .when_some(copy_edits_el, |el, card| el.child(card))
             .when_some(alert_el, |el, alert| el.child(alert))

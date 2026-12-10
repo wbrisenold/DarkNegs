@@ -1,50 +1,10 @@
-//! The batch export's popover (the Mac's `BatchProgressView`; the Windows
-//! app's `ui/batch.rs`): over the status line, how far the batch has come
-//! under a rule, what failed and why, and Cancel, Retry Failed and Show in
-//! Finder/Explorer. A finished batch is forgotten once it closes. Also the
-//! status line's words for an export or a batch.
+//! The status line's words for an export or a batch, and the batch's rule.
+//! An export never blocks the window: its progress and outcome live here,
+//! with Show to reveal the files and Cancel while it runs.
 
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative};
 
 use crate::NegsApp;
-
-/// Failures listed before "and N more".
-const LISTED: usize = 6;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Cancel,
-    Retry,
-    Show,
-}
-
-impl Button {
-    pub fn title(self) -> &'static str {
-        match self {
-            Button::Cancel => "Cancel",
-            Button::Retry => "Retry Failed",
-            Button::Show if cfg!(target_os = "macos") => "Show in Finder",
-            Button::Show if cfg!(target_os = "windows") => "Show in Explorer",
-            Button::Show => "Show in Files",
-        }
-    }
-}
-
-/// What the popover shows, from the model's batch.
-#[derive(Clone, Debug, PartialEq)]
-pub struct View {
-    pub title: String,
-    pub rule: (f64, f64),
-    pub line: String,
-    pub failures: Vec<(String, String)>,
-    pub more: usize,
-    pub skipped: usize,
-    pub running: bool,
-    /// Every photograph of the batch, its state and the seconds it took.
-    pub photos: Vec<(String, negs_app::batch::Status, Option<f64>)>,
-    /// Seconds so far: the finished ones and the one exporting.
-    pub seconds: f64,
-}
 
 /// "3.4 s", or "1 m 04 s" above a minute.
 pub fn duration(seconds: f64) -> String {
@@ -54,42 +14,6 @@ pub fn duration(seconds: f64) -> String {
         format!("{minutes} m {rest:02} s")
     } else {
         format!("{seconds:.1} s")
-    }
-}
-
-impl View {
-    pub fn of(run: &negs_app::batch::Run) -> View {
-        let current = run.current.filter(|_| run.running).and_then(|i| run.journal.items.get(i));
-        let folder = run.journal.destination.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        let all: Vec<(String, String)> = run.failures().iter().map(|i| (i.title.clone(), i.reason.clone().unwrap_or_else(|| "Unknown error".into()))).collect();
-        let more = all.len().saturating_sub(LISTED);
-        View {
-            title: run.title(),
-            rule: run.rule_parts(),
-            line: current.map_or_else(|| format!("To “{folder}”"), |i| i.title.clone()),
-            failures: all.into_iter().take(LISTED).collect(),
-            more,
-            skipped: run.skipped(),
-            running: run.running,
-            photos: run
-                .journal
-                .items
-                .iter()
-                .map(|item| (item.title.clone(), item.status, item.seconds))
-                .collect(),
-            seconds: run.seconds(),
-        }
-    }
-
-    pub fn buttons(&self) -> Vec<Button> {
-        let mut buttons = vec![];
-        if self.running {
-            buttons.push(Button::Cancel);
-        } else if !self.failures.is_empty() {
-            buttons.push(Button::Retry);
-        }
-        buttons.push(Button::Show);
-        buttons
     }
 }
 
@@ -108,14 +32,20 @@ pub struct Words {
 pub fn words(model: &negs_app::model::Model) -> Option<Words> {
     let batch = model.batch.as_ref();
     if let Some(run) = batch.filter(|b| b.running) {
-        return Some(Words { text: run.progress_words(), progress: Some(run.fraction()), show: true, ..Default::default() });
+        return Some(Words {
+            text: run.progress_words(),
+            dim: Some(format!("· {}", duration(run.seconds()))),
+            progress: Some(run.fraction()),
+            show: true,
+            ..Default::default()
+        });
     }
     if let Some(words) = &model.lightroom.words {
         return Some(Words { text: words.clone(), ..Default::default() });
     }
     if let Some(run) = batch.filter(|b| b.needs_attention()) {
         let (text, strong) = run.outcome_words();
-        return Some(Words { text, strong, show: true, ..Default::default() });
+        return Some(Words { text, strong, dim: Some(format!("· {}", duration(run.done_seconds()))), show: true, ..Default::default() });
     }
     if model.exporting {
         let name = model.source.as_deref().map(negs_app::model::file_name).unwrap_or_default();
@@ -157,7 +87,11 @@ pub fn render_words(app: &NegsApp, words: Words, cx: &mut Context<NegsApp>) -> A
                     .hover(move |s| s.text_color(label))
                     .child("Show")
                     .on_click(cx.listener(|this, _, _w, cx| {
-                        toggle(this);
+                        let (folder, written) = this.model.batch_written();
+                        match written.first() {
+                            Some(file) => cx.reveal_path(file),
+                            None => cx.open_with_system(&folder),
+                        }
                         cx.notify();
                     })),
             )
@@ -207,161 +141,6 @@ pub fn resume_title(journal: &negs_app::batch::Journal) -> String {
     }
 }
 
-pub fn toggle(app: &mut NegsApp) {
-    if app.model.batch_popover_shown {
-        close(app);
-    } else if app.model.batch.is_some() {
-        app.model.batch_popover_shown = true;
-    }
-}
-
-/// Closes it; a finished batch is then forgotten.
-pub fn close(app: &mut NegsApp) {
-    app.model.batch_popover_shown = false;
-    app.model.clear_batch();
-}
-
-fn press(app: &mut NegsApp, button: Button, cx: &mut Context<NegsApp>) {
-    match button {
-        Button::Cancel => app.model.cancel_batch(),
-        Button::Retry => app.model.retry_batch(),
-        Button::Show => {
-            let (folder, written) = app.model.batch_written();
-            match written.first() {
-                Some(file) => cx.reveal_path(file),
-                None => cx.open_with_system(&folder),
-            }
-        }
-    }
-    app.after_model_update(cx);
-}
-
-/// The popover over the status line's left end.
-pub fn render_popover(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
-    if !app.model.batch_popover_shown {
-        return None;
-    }
-    let view = View::of(app.model.batch.as_ref()?);
-    let theme = &app.theme;
-    let (paper, label, dim, accent, track) = (theme.paper, theme.label, theme.dim, theme.accent, theme.track);
-    let (title_font, title_size) = theme.serif_spec(17.0, 600.0, false);
-    let (line_font, line_size) = theme.serif_spec(14.0, 400.0, true);
-    let (failed_font, failed_size) = theme.serif_spec(15.0, 600.0, false);
-    let (reason_font, reason_size) = theme.serif_spec(13.5, 400.0, true);
-    let (done, failed) = view.rule;
-    // `BatchRule`: a track line, 2 of accent for what's exported, 1 of dim
-    // for what failed or was skipped; square ends.
-    let rule = div()
-        .relative()
-        .w_full()
-        .h(px(2.0))
-        .mt(px(10.0))
-        .child(div().absolute().left_0().right_0().top(px(0.5)).h(px(1.0)).bg(track))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .child(div().h(px(2.0)).bg(accent).w(relative(done as f32)))
-                .child(div().h(px(1.0)).bg(dim).w(relative(failed as f32))),
-        );
-    let mut card = div()
-        .id("batch-popover")
-        .absolute()
-        .left(px(12.0))
-        .bottom(px(crate::status::STATUS_HEIGHT + 6.0))
-        .w(px(300.0))
-        .flex()
-        .flex_col()
-        .px(px(16.0))
-        .py(px(14.0))
-        .bg(theme.panel)
-        .border_1()
-        .border_color(theme.line)
-        .rounded(px(8.0))
-        .shadow_lg()
-        .on_mouse_down_out(cx.listener(|this, _, _w, cx| {
-            if this.model.batch_popover_shown {
-                close(this);
-                cx.notify();
-            }
-        }))
-        .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child(view.title.clone()))
-        .child(rule)
-        .child(div().pt(px(8.0)).font(line_font).text_size(px(line_size)).text_color(label).map(crate::theme_gpui::one_line).child(view.line.clone()));
-    // The queue: every photograph, and the seconds it took.
-    let listed = 12;
-    let mut queue = div().flex().flex_col().gap(px(3.0)).pt(px(8.0));
-    for (name, status, seconds) in view.photos.iter().take(listed) {
-        let (text, colour) = match status {
-            negs_app::batch::Status::Done => (seconds.map(duration).unwrap_or_default(), label),
-            negs_app::batch::Status::Failed => ("failed".to_string(), dim),
-            negs_app::batch::Status::Skipped => ("skipped".to_string(), dim),
-            negs_app::batch::Status::Waiting => (String::new(), dim),
-        };
-        queue = queue.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(div().min_w_0().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(name.clone()))
-                .child(div().flex_shrink_0().text_size(px(12.0)).text_color(colour).child(text)),
-        );
-    }
-    if view.photos.len() > listed {
-        queue = queue.child(div().text_size(px(12.0)).text_color(dim).child(format!("and {} more", view.photos.len() - listed)));
-    }
-    card = card.child(queue).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pt(px(10.0))
-            .child(div().text_size(px(12.0)).text_color(dim).child(if view.running { "Total so far" } else { "Total" }))
-            .child(div().text_size(px(12.5)).text_color(paper).child(duration(view.seconds))),
-    );
-    if !view.failures.is_empty() {
-        let count = view.failures.len() + view.more;
-        card = card
-            .child(div().my(px(10.0)).h(px(1.0)).bg(theme.line))
-            .child(div().font(failed_font).text_size(px(failed_size)).text_color(paper).child(if count == 1 { "1 failed".to_string() } else { format!("{count} failed") }));
-        let mut list = div().flex().flex_col().gap(px(7.0)).pt(px(6.0));
-        for (name, reason) in &view.failures {
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .child(div().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(name.clone()))
-                    .child(div().font(reason_font.clone()).text_size(px(reason_size)).text_color(dim).overflow_hidden().text_ellipsis().line_clamp(3).child(reason.clone())),
-            );
-        }
-        if view.more > 0 {
-            list = list.child(div().font(reason_font.clone()).text_size(px(reason_size)).text_color(dim).child(format!("and {} more", view.more)));
-        }
-        card = card.child(list);
-    }
-    if view.skipped > 0 {
-        let words = if view.skipped == 1 { "1 skipped: a file of its name exists.".to_string() } else { format!("{} skipped: files of their names exist.", view.skipped) };
-        card = card.child(div().pt(px(8.0)).font(reason_font).text_size(px(reason_size)).text_color(dim).child(words));
-    }
-    // Cancel or Retry Failed at the left, Show at the right; outlined.
-    let mut buttons = div().flex().items_center().justify_between().pt(px(14.0));
-    let all = view.buttons();
-    if all.len() == 1 {
-        buttons = buttons.child(div());
-    }
-    for (i, button) in all.into_iter().enumerate() {
-        buttons = buttons.child(crate::widgets::controls::render_outlined_button(format!("batch-button-{i}"), button.title(), true, None, theme, cx, move |this: &mut NegsApp, _w, cx| {
-            press(this, button, cx);
-            cx.notify();
-        }));
-    }
-    Some(card.child(buttons).into_any_element())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,34 +151,24 @@ mod tests {
         let items = statuses
             .iter()
             .enumerate()
-            .map(|(i, s)| {
-                Item {
-                    photo: PathBuf::from(format!("/p/DSC_{i}.NEF")),
-                    variant: None,
-                    title: format!("DSC_{i}"),
-                    state: Default::default(),
-                    needs_match: false,
-                    stores_match: false,
-                    rating: None,
-                    file_name: format!("DSC_{i}.jpg"),
-                    size: None,
-                    look: None,
-                    status: *s,
-                    reason: (*s == Status::Failed).then(|| "Out of memory".into()),
-                    written: None,
-                    seconds: None,
-                }
+            .map(|(i, s)| Item {
+                photo: PathBuf::from(format!("/p/DSC_{i}.NEF")),
+                variant: None,
+                title: format!("DSC_{i}"),
+                state: Default::default(),
+                needs_match: false,
+                stores_match: false,
+                rating: None,
+                file_name: format!("DSC_{i}.jpg"),
+                size: None,
+                look: None,
+                status: *s,
+                reason: (*s == Status::Failed).then(|| "Out of memory".into()),
+                written: None,
+                seconds: None,
             })
             .collect();
         Run { journal: Journal::new(PathBuf::from("/out/Roll"), Options::default(), items), current: running.then_some(1), running, cancelled: false, current_started: None }
-    }
-
-    #[test]
-    fn a_running_batch_offers_cancel_and_names_the_photograph() {
-        let view = View::of(&run(&[Status::Done, Status::Waiting, Status::Waiting], true));
-        assert_eq!(view.title, "Exporting 2 of 3");
-        assert_eq!(view.line, "DSC_1");
-        assert_eq!(view.buttons(), vec![Button::Cancel, Button::Show]);
     }
 
     #[test]
@@ -412,14 +181,8 @@ mod tests {
     }
 
     #[test]
-    fn failures_are_listed_then_counted_and_offer_a_retry() {
-        let mut statuses = vec![Status::Done];
-        statuses.extend(std::iter::repeat_n(Status::Failed, 8));
-        let view = View::of(&run(&statuses, false));
-        assert_eq!(view.failures.len(), LISTED);
-        assert_eq!(view.more, 2);
-        assert_eq!(view.line, "To “Roll”");
-        assert_eq!(view.buttons(), vec![Button::Retry, Button::Show]);
-        assert_eq!(view.failures[0].1, "Out of memory");
+    fn seconds_read_as_seconds_and_minutes() {
+        assert_eq!(duration(3.42), "3.4 s");
+        assert_eq!(duration(64.0), "1 m 04 s");
     }
 }
