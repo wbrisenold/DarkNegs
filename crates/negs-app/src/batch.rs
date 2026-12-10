@@ -192,6 +192,9 @@ pub struct Item {
     /// Where it was written.
     #[serde(default)]
     pub written: Option<PathBuf>,
+    /// Seconds it took, once it has been tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
 }
 
 impl Item {
@@ -320,11 +323,21 @@ pub struct Run {
     pub current: Option<usize>,
     pub running: bool,
     pub cancelled: bool,
+    /// When the photograph exporting now began, for the running total.
+    pub current_started: Option<std::time::Instant>,
 }
 
 impl Run {
     pub fn total(&self) -> usize {
         self.journal.items.len()
+    }
+    /// Seconds the finished photographs took.
+    pub fn done_seconds(&self) -> f64 {
+        self.journal.items.iter().filter_map(|i| i.seconds).sum()
+    }
+    /// Seconds so far: the finished photographs and the one exporting.
+    pub fn seconds(&self) -> f64 {
+        self.done_seconds() + self.current_started.map(|start| start.elapsed().as_secs_f64()).unwrap_or(0.0)
     }
     /// Exported, failed or skipped.
     pub fn finished(&self) -> usize {
@@ -475,12 +488,13 @@ mod tests {
             status,
             reason: None,
             written: None,
+            seconds: None,
         }
     }
 
     fn run(statuses: &[Status]) -> Run {
         let items = statuses.iter().enumerate().map(|(i, s)| item(&format!("IMG_{i}.CR3"), *s)).collect();
-        Run { journal: Journal::new(PathBuf::from("out/Trip"), Options::default(), items), current: None, running: false, cancelled: false }
+        Run { journal: Journal::new(PathBuf::from("out/Trip"), Options::default(), items), current: None, running: false, cancelled: false, current_started: None }
     }
 
     /// The Mac's `testThePopoversRuleIsYellowOnlyForWhatExported`, and the words.

@@ -40,6 +40,21 @@ pub struct View {
     pub more: usize,
     pub skipped: usize,
     pub running: bool,
+    /// Every photograph of the batch, its state and the seconds it took.
+    pub photos: Vec<(String, negs_app::batch::Status, Option<f64>)>,
+    /// Seconds so far: the finished ones and the one exporting.
+    pub seconds: f64,
+}
+
+/// "3.4 s", or "1 m 04 s" above a minute.
+pub fn duration(seconds: f64) -> String {
+    if seconds >= 60.0 {
+        let minutes = (seconds / 60.0) as u64;
+        let rest = (seconds - minutes as f64 * 60.0).round() as u64;
+        format!("{minutes} m {rest:02} s")
+    } else {
+        format!("{seconds:.1} s")
+    }
 }
 
 impl View {
@@ -56,6 +71,13 @@ impl View {
             more,
             skipped: run.skipped(),
             running: run.running,
+            photos: run
+                .journal
+                .items
+                .iter()
+                .map(|item| (item.title.clone(), item.status, item.seconds))
+                .collect(),
+            seconds: run.seconds(),
         }
     }
 
@@ -268,6 +290,38 @@ pub fn render_popover(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<AnyEle
         .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child(view.title.clone()))
         .child(rule)
         .child(div().pt(px(8.0)).font(line_font).text_size(px(line_size)).text_color(label).map(crate::theme_gpui::one_line).child(view.line.clone()));
+    // The queue: every photograph, and the seconds it took.
+    let listed = 12;
+    let mut queue = div().flex().flex_col().gap(px(3.0)).pt(px(8.0));
+    for (name, status, seconds) in view.photos.iter().take(listed) {
+        let (text, colour) = match status {
+            negs_app::batch::Status::Done => (seconds.map(duration).unwrap_or_default(), label),
+            negs_app::batch::Status::Failed => ("failed".to_string(), dim),
+            negs_app::batch::Status::Skipped => ("skipped".to_string(), dim),
+            negs_app::batch::Status::Waiting => (String::new(), dim),
+        };
+        queue = queue.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(div().min_w_0().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(name.clone()))
+                .child(div().flex_shrink_0().text_size(px(12.0)).text_color(colour).child(text)),
+        );
+    }
+    if view.photos.len() > listed {
+        queue = queue.child(div().text_size(px(12.0)).text_color(dim).child(format!("and {} more", view.photos.len() - listed)));
+    }
+    card = card.child(queue).child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pt(px(10.0))
+            .child(div().text_size(px(12.0)).text_color(dim).child(if view.running { "Total so far" } else { "Total" }))
+            .child(div().text_size(px(12.5)).text_color(paper).child(duration(view.seconds))),
+    );
     if !view.failures.is_empty() {
         let count = view.failures.len() + view.more;
         card = card
@@ -333,10 +387,11 @@ mod tests {
                     status: *s,
                     reason: (*s == Status::Failed).then(|| "Out of memory".into()),
                     written: None,
+                    seconds: None,
                 }
             })
             .collect();
-        Run { journal: Journal::new(PathBuf::from("/out/Roll"), Options::default(), items), current: running.then_some(1), running, cancelled: false }
+        Run { journal: Journal::new(PathBuf::from("/out/Roll"), Options::default(), items), current: running.then_some(1), running, cancelled: false, current_started: None }
     }
 
     #[test]

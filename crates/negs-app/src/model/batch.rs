@@ -152,6 +152,7 @@ impl Model {
                     status: Status::Waiting,
                     reason: None,
                     written: None,
+                    seconds: None,
                 };
                 let matchable =
                     |s: &EditState| s.brightness_match.is_some() && (raw || js::string(s.value("io.input_interpretation.mode")) == "auto");
@@ -232,7 +233,7 @@ impl Model {
             self.refuse(self.batch_refusal().unwrap_or("The export cannot start now."));
             return false;
         }
-        self.batch = Some(Run { journal, current: None, running: false, cancelled: false });
+        self.batch = Some(Run { journal, current: None, running: false, cancelled: false, current_started: None });
         self.launch_batch();
         true
     }
@@ -269,13 +270,17 @@ impl Model {
         let path = self.batch_journal.clone();
         let Some(run) = self.batch.as_mut() else { return };
         match item {
-            None => run.current = Some(index),
+            None => {
+                run.current = Some(index);
+                run.current_started = Some(std::time::Instant::now());
+            }
             Some(item) => {
                 // A match solved for stored edits is stored with them.
                 if item.stores_match && item.needs_match && item.status == Status::Done {
                     store_match(self, &item);
                 }
                 let Some(run) = self.batch.as_mut() else { return };
+                run.current_started = None;
                 if let Some(slot) = run.journal.items.get_mut(index) {
                     *slot = item;
                 }
@@ -413,7 +418,9 @@ fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
             continue;
         }
         host::post(move |model: &mut Model| model.batch_progress(index, None));
-        let done = export_item(item.clone(), &journal, &setup, &control, &mut helper, &generation);
+        let started = std::time::Instant::now();
+        let mut done = export_item(item.clone(), &journal, &setup, &control, &mut helper, &generation);
+        done.seconds = Some(started.elapsed().as_secs_f64());
         // Cancelled, or quitting: it stays waiting.
         if done.status == Status::Waiting {
             break;
