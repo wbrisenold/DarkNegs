@@ -8537,7 +8537,7 @@ enum PreviewCompareMode: String, CaseIterable, Identifiable {
         }
         status = onGPU
             ? "Exported \(url.lastPathComponent)"
-            : "Exported \(url.lastPathComponent) on the CPU (32-bit): no GPU was available for Fast export"
+            : "Exported \(url.lastPathComponent) on the CPU (32-bit): the photo was too large for the GPU"
         return true
     }
 

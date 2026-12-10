@@ -43,7 +43,7 @@ impl StatFilter {
 }
 
 pub fn focal_index(value: f64) -> Option<usize> {
-    if !(value > 0.0) {
+    if value <= 0.0 || value.is_nan() {
         return None;
     }
     Some(if value <= 24.0 {
@@ -64,7 +64,7 @@ pub fn focal_index(value: f64) -> Option<usize> {
 }
 
 pub fn aperture_index(value: f64) -> Option<usize> {
-    if !(value > 0.0) {
+    if value <= 0.0 || value.is_nan() {
         return None;
     }
     Some(if value <= 1.8 {
@@ -101,7 +101,7 @@ pub fn shutter_seconds(text: &str) -> Option<f64> {
 }
 
 pub fn shutter_index(seconds: f64) -> Option<usize> {
-    if !(seconds > 0.0) {
+    if seconds <= 0.0 || seconds.is_nan() {
         return None;
     }
     let ladder = [1.0 / 1000.0, 1.0 / 500.0, 1.0 / 250.0, 1.0 / 125.0, 1.0 / 60.0, 1.0 / 30.0, 1.0 / 15.0];

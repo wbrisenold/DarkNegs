@@ -1033,9 +1033,10 @@ impl WgpuBackend {
     fn workgroup_size(&self, shader_source: &str, entries: &[wgpu::BindGroupLayoutEntry]) -> u32 {
         let floor_pow2 = |n: u32| 1u32 << (31 - n.max(1).leading_zeros());
         let declared = declared_workgroup_size(shader_source);
-        let mut size = declared.map_or(0, |d| floor_pow2(d.min(self.max_workgroup_size)));
+        let size = declared.map_or(0, |d| floor_pow2(d.min(self.max_workgroup_size)));
         #[cfg(target_os = "macos")]
-        if let Some(device) = &self.threadgroup_probe {
+        let size = if let Some(device) = &self.threadgroup_probe {
+            let mut size = size;
             let query = |size: Option<u32>| {
                 metal_threadgroups::max_threads(device, shader_source, entries, size)
                     .unwrap_or_else(|error| {
@@ -1067,7 +1068,10 @@ impl WgpuBackend {
                 }
                 size = floor_pow2(limit.min(size / 2));
             }
-        }
+            size
+        } else {
+            size
+        };
         #[cfg(not(target_os = "macos"))]
         let _ = entries;
         size

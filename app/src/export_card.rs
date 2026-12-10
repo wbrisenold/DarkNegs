@@ -477,8 +477,9 @@ fn running_card(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Co
     let folder = card.destination.as_deref().and_then(Path::parent).map(|p| p.display().to_string()).unwrap_or_default();
     let (title_font, title_size) = theme.serif_spec(20.0, 600.0, false);
     let (italic_font, italic_size) = theme.serif_spec(13.5, 400.0, true);
-    // No true fraction: a segment cycles so the card visibly moves.
-    let start = (elapsed % 4) as f32 / 4.0 * 0.7;
+    // No true fraction: a segment slides back and forth, never snapping left.
+    let phase = (elapsed % 4) as f32;
+    let start = if phase < 2.0 { phase / 2.0 } else { (4.0 - phase) / 2.0 } * 0.7;
     let cancel = (app.model.exporting || app.model.export_pending()).then(|| {
         render_outlined_button("export-cancel-running", "Cancel Export", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
             this.model.cancel_export();

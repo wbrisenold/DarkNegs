@@ -4788,7 +4788,7 @@ impl Model {
                                 model.status = if model.render_on_gpu {
                                     format!("Exported {}", file_name(&destination))
                                 } else {
-                                    format!("Exported {} on the CPU (32-bit): no GPU was available for Fast export", file_name(&destination))
+                                    format!("Exported {} on the CPU (32-bit): the photo was too large for the GPU", file_name(&destination))
                                 };
                                 host::export_finished();
                             }
@@ -4853,7 +4853,7 @@ impl Model {
                 match outcome {
                     Ok(outcome) => {
                         model.status = if outcome.fell_back_to_cpu {
-                            format!("Exported {} on the CPU (32-bit): no GPU was available for Fast export", file_name(&destination))
+                            format!("Exported {} on the CPU (32-bit): the photo was too large for the GPU", file_name(&destination))
                         } else {
                             format!("Exported {}", file_name(&destination))
                         };

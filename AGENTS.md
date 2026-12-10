@@ -1,5 +1,10 @@
 # Negs project guidance
 
+## Top rule: push to GitHub
+
+- Every change lands on `origin` `main` with a push. `upstream` stays read-only. Unpushed work is not done.
+- CI is the gate for all platforms. Local Linux checkouts also build the GPUI app through `scripts/warm_app_build.sh` to fix errors before pushing (see Local warm build gate).
+
 ## Verification: GitHub builds only
 
 - GitHub Actions is the only build host. No local Cargo, SwiftPM, package or app builds. `scripts/package_macos_app.sh` refuses outside GitHub Actions. `scripts/run_cached_debug_app.sh` is a compatibility shim that opens the CI artifact.
