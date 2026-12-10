@@ -1,0 +1,45 @@
+# Ralph: bounded autonomous loop
+
+`scripts/ralph.sh` runs a coding agent repeatedly, one ticket at a time, with a
+fresh context each iteration and a persistent progress file. It never pushes,
+merges, rebases or resets.
+
+## Run it
+
+```bash
+scripts/ralph.sh --agent "codex exec" --iterations 3 --max-minutes 90
+scripts/ralph.sh --agent "claude -p" --ticket 42
+```
+
+`--agent` is any command that reads a prompt on stdin. The loop picks one open
+`ready-for-agent` issue on `wbrisenold/DarkNegs` whose blockers are closed.
+
+## One iteration
+
+1. The loop refuses to start on a dirty working tree.
+2. The prompt names `AGENTS.md`, `docs/engineering/template-layer.md`, the
+   default policy and one startable `ready-for-agent` issue.
+3. The agent implements and runs `./bin/tpl check`; it does not build or package
+   the app and does not commit.
+4. The loop runs the gate again, commits with the issue number and title, then
+   closes the issue with the commit in a comment.
+
+## Safeguards
+
+| Limit | Default | Effect |
+| --- | --- | --- |
+| Iterations | 1 | Stops after N |
+| Minutes | 60 | Stops when the budget is spent |
+| Consecutive failures | 3 | Stops on the third |
+| Free disk | 2 GB | Refuses to start below it |
+| Clean tree | required | Refuses to start with uncommitted changes |
+| Exit status | - | Non-zero when any iteration failed |
+
+A failed gate leaves the agent's changes in the tree. The next run refuses to
+start until a person commits or reverts them. The loop uses RTK when it is
+available and never installs a harness hook.
+
+## Progress and resumption
+
+`docs/automation/progress.md` records iteration, issue and result. `git log` is
+the commit record. Another session resumes from those two, not from a chat.

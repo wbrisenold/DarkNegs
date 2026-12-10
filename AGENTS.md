@@ -102,3 +102,20 @@
 - Reclaim build-cache space only through `scripts/cleanup_storage.py`, never by hand with `rm` over `target/`. Never reclaim during a running download.
 - Fork release publishing (debug-bundle assets, `gh` target, note requirements): [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
 - README captures and the capture manifest: [`docs/agents/readme-captures.md`](docs/agents/readme-captures.md).
+
+## Template layer
+
+This checkout also carries the host-native engineering layer from
+`agent-engineering-template`. It does not override the rules above.
+
+- Commands: `./bin/tpl` (`build`, `run`, `check`, `doctor`, `status`, `clean`).
+  The map and its deviations from the template are in
+  `docs/engineering/template-layer.md`.
+- Default policy: `docs/engineering/agent-policy.md` (RTK, Ponytail, Caveman).
+  Run `./bin/tpl bootstrap` or `scripts/rtk.sh ensure` at session start.
+- Structural gate: `./bin/tpl check` runs `scripts/validate.sh`. It proves the
+  layer's structure, not the app; the macOS CI workflow still builds and
+  packages.
+- Autonomous work: `scripts/ralph.sh`, one `ready-for-agent` issue per
+  iteration, progress in `docs/automation/progress.md`. It never pushes.
+- Verification status: `docs/engineering/validation.md`.

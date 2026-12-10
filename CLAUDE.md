@@ -7,6 +7,7 @@ every session; nothing here overrides it. This file only says what lives where.
 
 - `AGENTS.md` — build targets, gates, build recipes. Authoritative.
 - `docs/agents/` — issue tracker, fork releases, README captures.
+- `bin/tpl` — host-native commands; `docs/engineering/template-layer.md` explains them.
 - `docs/product.md`, `docs/architecture.md`, `docs/phases.md` — what Negs is.
 - `docs/codebase/<crate>.md` — one page per crate, enforced by `make docs-gate`.
 - `logs/progress.md` — plain-English changelog. `logs/daily/` — session logs.
