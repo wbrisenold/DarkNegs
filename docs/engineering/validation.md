@@ -21,7 +21,7 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 15 of 15.
 | No secrets in the new layer | Verified | C12 |
 | Vendored skill licence notice | Verified | C14 |
 | `AGENTS.md` points at the layer | Verified | C15 |
-| Fast CI gate | Verified | Run 48626859734 on `d68dd6ac`; rerun after the fixes |
+| Fast CI gate | Verified | Runs 48626859734 (`d68dd6ac`) and 48628036920 (`3b8b75a3`) |
 
 ## Known limitations
 
@@ -46,3 +46,4 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 15 of 15.
 | 2026-12-10 | local, Linux x86_64 | 13 passed, 0 failed at `d68dd6ac` |
 | 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48626859734 at `d68dd6ac` |
 | 2026-12-10 | local, Linux x86_64 | 15 passed, 0 failed after the audit fixes |
+| 2026-12-10 | GitHub Actions, Ubuntu | Template checks passed, run 48628036920 at `3b8b75a3` |
