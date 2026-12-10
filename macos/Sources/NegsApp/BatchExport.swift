@@ -368,7 +368,7 @@ enum ExportRating {
     var totalExpectedSeconds: Int {
         var total = 0
         for item in items where item.status != .done {
-            total += (expectedDurationByItem[item.item] ?? 5).rounded()
+            total += Int((expectedDurationByItem[item.item] ?? 5).rounded())
         }
         return total
     }
@@ -593,7 +593,7 @@ struct BatchProgressView: View {
                         HStack {
                             Text("Elapsed · \(run.elapsedSeconds) s")
                             Spacer(minLength: 12)
-                            Text("Queue · \(ExportTiming.eta(run.totalExpectedSeconds)) left")
+                            Text("Queue · \(ExportTiming.eta(TimeInterval(run.totalExpectedSeconds))) left")
                         }
                         .font(Theme.text(12.5, italic: true))
                         .foregroundStyle(Theme.dim)
