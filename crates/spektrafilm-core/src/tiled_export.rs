@@ -999,7 +999,7 @@ pub fn export_tiled_to_file(
     if let Some(reason) = finish.post.unreadable_mask_reason() {
         return Err(anyhow::anyhow!(reason));
     }
-    ensure!
+    ensure!(
         RgbColourspace::find(&params.io.output_color_space).is_some(),
         "Unknown output colour space: {}",
         params.io.output_color_space
