@@ -487,7 +487,8 @@ mod free_name_tests {
 
     #[test]
     fn a_taken_name_never_comes_back() {
-        let dir = std::env::temp_dir().join(format!("negs-free-name-{}", std::process::id()));
+        // Unique per test: both tests ran on `negs-free-name-{pid}` and raced.
+        let dir = std::env::temp_dir().join(format!("negs-free-name-taken-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let base = dir.join("shot.jpg");
         std::fs::write(&base, b"x").unwrap();
@@ -1062,7 +1063,7 @@ mod tests {
 
     #[test]
     fn a_typed_name_never_overwrites_a_file() {
-        let dir = std::env::temp_dir().join(format!("negs-free-name-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("negs-free-name-typed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let taken = dir.join("DSC_1.jpg");
         std::fs::write(&taken, b"x").unwrap();
