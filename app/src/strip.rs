@@ -22,7 +22,7 @@ use std::time::Instant;
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, Font, FontWeight, Hsla, InteractiveElement, IntoElement, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, fill, font, point,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, fill, font, point,
     px, size,
 };
 use negs_app::model::{Model, dirty, is_photo};
@@ -925,7 +925,7 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                     this.open_library_menu(item, event.position, cx);
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let (dx, dy) = match event.delta {
                     ScrollDelta::Pixels(p) => (f32::from(p.x) as f64, f32::from(p.y) as f64),
                     ScrollDelta::Lines(l) => (l.x as f64 * 80.0, l.y as f64 * 80.0),

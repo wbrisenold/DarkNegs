@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, Font, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels,
-    ScrollDelta, ScrollWheelEvent, SharedString, Styled, TextRun, Window, canvas, div, fill, font, point, px, size,
+    ScrollDelta, ScrollEvent, SharedString, Styled, TextRun, Window, canvas, div, fill, font, point, px, size,
 };
 use negs_app::model::dirty;
 use negs_app::sheet_rules::{self as rules, Part, Rect, SheetLayout, ThumbSize};
@@ -1125,7 +1125,7 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
             .on_mouse_move(cx.listener(mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(mouse_up))
-            .on_scroll_wheel(cx.listener(scroll_wheel))
+            .on_scroll(cx.listener(scroll_wheel))
             .child(masked)
             .children(lifted)
             .into_any_element(),
@@ -1257,7 +1257,7 @@ fn mouse_up(app: &mut NegsApp, event: &MouseUpEvent, _window: &mut Window, cx: &
     }
 }
 
-fn scroll_wheel(app: &mut NegsApp, event: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn scroll_wheel(app: &mut NegsApp, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
     if app.grid.flight.is_some() {
         return;
     }

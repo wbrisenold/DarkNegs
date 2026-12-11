@@ -107,13 +107,13 @@ pub fn hint(unparsed: &str) -> String {
     parts.join("+")
 }
 
-fn key_hint(action: &dyn Action, window: &Window) -> Option<String> {
+fn key_hint(action: &dyn Action, window: &Window, cx: &App) -> Option<String> {
     // As the app's own context has it: with the menu open, the focused
     // context adds MenuBar, which the shortcuts leave out.
     let context = gpui::KeyContext::parse("NegsApp").ok()?;
     let binding = window.highest_precedence_binding_for_action_in_context(action, context)?;
     let keys = binding.keystrokes();
-    (keys.len() == 1).then(|| hint(&keys[0].unparse()))
+    (keys.len() == 1).then(|| hint(&keys[0].unparse(cx.platform_info().os)))
 }
 
 /// The access key: the letter after `&`, or the first letter.
@@ -164,7 +164,7 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
                 let enabled = state.as_ref().map_or_else(|| window.is_action_available(action.as_ref(), cx), |s| s.enabled);
                 out.push(Row {
                     label: state.as_ref().and_then(|s| s.title.clone()).unwrap_or_else(|| name.to_string()),
-                    hint: key_hint(action.as_ref(), window),
+                    hint: key_hint(action.as_ref(), window, cx),
                     enabled,
                     checked: state.is_some_and(|s| s.checked),
                     act: Act::Action(action.boxed_clone()),

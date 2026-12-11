@@ -3,7 +3,7 @@
 //! Photographs, Speed, Upkeep and Look. It reads and changes the main
 //! window's `NegsApp` through its entity, and redraws when that changes.
 
-use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder, px, size};
+use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size};
 use negs_app::edits::Tab as InspectorTab;
 use negs_app::inspector_view;
 use negs_app::lightroom::Kind;
@@ -1183,7 +1183,7 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             view
         });
         entity.update(cx, |app, _| app.settings_window = None);
-        cx.spawn(async move |_this, cx| {
+        cx.spawn(async move |cx| {
             let handle = task.await.ok();
             let _ = entity.update(cx, |app, _| app.settings_window = handle);
         })

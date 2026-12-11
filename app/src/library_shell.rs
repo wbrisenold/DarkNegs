@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Styled, Window, canvas,
+    ParentElement, Pixels, ScrollDelta, ScrollEvent, SharedString, Styled, Window, canvas,
     div, point, prelude::*, px, relative, size,
 };
 use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT, TILE_STEP, clamp_tile};
@@ -444,7 +444,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .w_full()
         .min_h_0()
         .overflow_hidden()
-        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
             let (dy, notch) = match event.delta {
                 ScrollDelta::Pixels(p) => (f32::from(p.y) as f64, false),
                 ScrollDelta::Lines(l) => (l.y as f64, true),
@@ -1841,7 +1841,7 @@ fn sheet(
         .w_full()
         .overflow_hidden()
         .bg(theme.canvas)
-        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
             let (dy, notch) = match event.delta {
                 ScrollDelta::Pixels(p) => (f32::from(p.y) as f64, false),
                 ScrollDelta::Lines(l) => (l.y as f64, true),

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui::{
     BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollWheelEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
     Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use negs_app::border::{BorderSettings, BorderStyle};
@@ -1481,7 +1481,7 @@ pub fn render_canvas(
             this.canvas.dropping = false;
             this.open_dropped_paths(paths.paths(), cx);
         }))
-        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
             if this.model.cropping() {
                 return;
             }

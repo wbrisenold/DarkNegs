@@ -293,7 +293,7 @@ pub fn render(app: &NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>) ->
             // It takes the clicks meant for what's under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(card)
             .into_any_element(),
     )

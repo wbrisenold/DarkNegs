@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, canvas,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, canvas,
     div, fill, point, prelude::*, px, size,
 };
 use negs_app::model::Workspace;
@@ -540,7 +540,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                         this.open_library_menu(cell.want.item, event.position, cx);
                     }),
                 )
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
                     let (dx, dy) = match event.delta {
                         ScrollDelta::Pixels(p) => (f32::from(p.x) as f64, f32::from(p.y) as f64),
                         ScrollDelta::Lines(l) => (l.x as f64 * 80.0, l.y as f64 * 80.0),

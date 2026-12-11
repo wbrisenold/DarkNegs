@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, ScrollDelta, ScrollWheelEvent,
+    KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, ScrollDelta, ScrollEvent,
     SharedString, Window, canvas, div, fill, point, prelude::*, px,
 };
 use negs_app::model::Model;
@@ -789,7 +789,7 @@ pub fn render_tray(
         .w_full()
         .h(px(rules::ROW as f32))
         .overflow_hidden()
-        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
             let (dx, dy) = match event.delta {
                 ScrollDelta::Pixels(p) => (f32::from(p.x) as f64, f32::from(p.y) as f64),
                 ScrollDelta::Lines(l) => (

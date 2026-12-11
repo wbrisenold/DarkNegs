@@ -434,6 +434,9 @@ pub fn render_text_input<V: 'static>(
     on_key: impl FnMut(&mut V, &KeyDownEvent, &mut Window, &mut Context<V>) + 'static,
     on_focus_click: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> AnyElement {
+    // Listeners are `Fn`, but the callbacks may change what they capture.
+    let on_key = std::cell::RefCell::new(on_key);
+    let on_focus_click = std::cell::RefCell::new(on_focus_click);
     // Owns every string and token it shows, so callers may use `cx` after.
     let focused = state.is_focused(window);
     let border_color = if style.error {
@@ -545,11 +548,11 @@ pub fn render_text_input<V: 'static>(
             MouseButton::Left,
             cx.listener(move |this, _event, window, cx| {
                 cx.stop_propagation();
-                on_focus_click(this, window, cx);
+                (on_focus_click.borrow_mut())(this, window, cx);
             }),
         )
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-            on_key(this, event, window, cx);
+            (on_key.borrow_mut())(this, event, window, cx);
         }))
         .child(content)
         .into_any_element()

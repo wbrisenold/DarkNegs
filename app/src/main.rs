@@ -60,7 +60,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext, Application, Context, FocusHandle, Focusable, IntoElement, KeyBinding,
+    AnyElement, App, AppContext, Context, FocusHandle, Focusable, IntoElement, KeyBinding,
     KeyDownEvent, Menu, MenuItem, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
     Pixels, Point, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
     prelude::*, px, size,
@@ -1835,7 +1835,6 @@ pub(crate) fn compare_note(app: &NegsApp, (original, number, place): (bool, Stri
 }
 
 fn bind_shortcuts(cx: &mut App) {
-    let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
     let non_text = Some("NegsApp && !TextInput && !Modal && !MenuBar");
     cx.bind_keys([
         KeyBinding::new(if cfg!(target_os = "macos") { "cmd-o" } else { "ctrl-o" }, OpenPhoto, None),
@@ -2139,7 +2138,7 @@ fn main() {
         let saved = Preferences::load();
         let displays: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
         let bounds = place::from_prefs(saved.window, saved.window_pixels, &displays)
-            .unwrap_or_else(|| WindowBounds::centered(size(px(1320.0), px(860.0)), cx));
+            .unwrap_or_else(|| WindowBounds::centered(None, size(px(1320.0), px(860.0)), cx));
         let options = WindowOptions {
             window_bounds: Some(bounds),
             // The Mac's canvas 640 + inspector 380 + the 1 pt divider.
