@@ -267,7 +267,7 @@ fn tracked_section_title(
                     &[run],
                     None,
                 );
-                let _ = shaped.paint(point(px(x), y), px(height), window, cx);
+                let _ = shaped.paint(point(px(x), y), px(height), gpui::TextAlign::Left, None, window, cx);
                 x += widths[i] + tracking;
             }
             if skipped {

@@ -347,7 +347,7 @@ impl InlineTextState {
     /// Handles a GPUI `KeyDownEvent`, integrating clipboard Copy/Cut/Paste.
     pub fn handle_key_event(&mut self, event: &KeyDownEvent, cx: &mut App) -> TextInputOutcome {
         let ks = &event.keystroke;
-        let cmd_or_ctrl = ks.modifiers.secondary() || ks.modifiers.control;
+        let cmd_or_ctrl = ks.modifiers.secondary(cx) || ks.modifiers.control;
         let paste_text = if cmd_or_ctrl && ks.key.eq_ignore_ascii_case("v") {
             cx.read_from_clipboard().and_then(|item| item.text())
         } else {
@@ -431,8 +431,8 @@ pub fn render_text_input<V: 'static>(
     theme: &GpuiTheme,
     window: &Window,
     cx: &mut Context<V>,
-    on_key: impl Fn(&mut V, &KeyDownEvent, &mut Window, &mut Context<V>) + 'static,
-    on_focus_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    on_key: impl FnMut(&mut V, &KeyDownEvent, &mut Window, &mut Context<V>) + 'static,
+    on_focus_click: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> AnyElement {
     // Owns every string and token it shows, so callers may use `cx` after.
     let focused = state.is_focused(window);

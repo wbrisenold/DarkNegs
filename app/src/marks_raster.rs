@@ -19,6 +19,7 @@
 //! through the same queue as thumbnails (`thumbs::release`).
 
 use std::sync::{Arc, Mutex};
+use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{Bounds, Hsla, Pixels, Point, RenderImage, Rgba, Window, point, px, size};
 use negs_app::sheet_rules::Lru;
@@ -61,7 +62,7 @@ impl Sprite {
             origin: point(anchor.x + px(self.offset.0), anchor.y + px(self.offset.1)),
             size: size(px(self.size.0), px(self.size.1)),
         };
-        let _ = window.paint_image(bounds, Default::default(), image.clone(), 0, false);
+        let _ = window.paint_image_fit(bounds, Default::default(), image.clone(), 0, false);
     }
 }
 

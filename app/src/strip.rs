@@ -14,6 +14,7 @@
 //! the folder is listed once.
 
 use std::cell::Cell as StdCell;
+use crate::gpui_compat::PaintImageFit as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -592,7 +593,7 @@ pub fn paint_picture(window: &mut Window, thumb: Option<&Arc<Thumb>>, r: Bounds<
     match thumb {
         Some(t) => {
             window.with_content_mask(Some(ContentMask { bounds: r }), |window| {
-                let _ = window.paint_image(cover_bounds(r, t.width, t.height), Default::default(), t.image().clone(), 0, false);
+                let _ = window.paint_image_fit(cover_bounds(r, t.width, t.height), Default::default(), t.image().clone(), 0, false);
                 if opacity < 0.999 {
                     window.paint_quad(fill(r, under.opacity(1.0 - opacity)));
                 }
@@ -645,7 +646,7 @@ pub fn paint_marks(window: &mut Window, cx: &mut App, f: &FramePaint, r: Bounds<
         let inset = if in_strip { 5.0 } else { 7.0 };
         let badge = Bounds { origin: point(px(x + w - inset - tw - 8.0), px(y + h - inset - 15.0)), size: size(px(tw + 8.0), px(15.0)) };
         window.paint_quad(fill(badge, gpui::black().opacity(0.6)).corner_radii(px(3.0)));
-        let _ = line.paint(point(badge.origin.x + px(4.0), badge.origin.y + px(1.5)), px(12.0), window, cx);
+        let _ = line.paint(point(badge.origin.x + px(4.0), badge.origin.y + px(1.5)), px(12.0), gpui::TextAlign::Left, None, window, cx);
     }
 }
 
@@ -891,7 +892,7 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.close_menu();
-                    window.focus(&this.focus_handle.clone());
+                    window.focus(&this.focus_handle.clone(), cx);
                     if this.model.cropping() {
                         return;
                     }

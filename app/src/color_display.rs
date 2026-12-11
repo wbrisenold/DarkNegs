@@ -41,7 +41,7 @@ impl Default for DisplayColorProfile {
 
 /// Queries the ICC profile for the display the GPUI `window` currently resides on.
 pub fn active_display_profile(window: &Window, cx: &App) -> DisplayColorProfile {
-    let display_id = window.display(cx).map(|d| u32::from(d.id()));
+    let display_id = window.display(cx).map(|d| u64::from(d.id()));
     let display_key = display_id.map(u64::from).unwrap_or(0);
 
     #[cfg(windows)]
@@ -95,7 +95,7 @@ pub fn active_display_profile(window: &Window, cx: &App) -> DisplayColorProfile 
 
     #[cfg(not(windows))]
     {
-        let (transform, label) = icc::describe_display(display_id);
+        let (transform, label) = icc::describe_display(display_id.map(|id| id as u32));
         DisplayColorProfile {
             transform: transform.map(Arc::new),
             label,

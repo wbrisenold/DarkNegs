@@ -10,9 +10,10 @@
 //! - Keyboard navigation (`Left`, `Right`, `Return`, `Escape`) via `tray_rules::tray_key`.
 
 use std::time::Instant;
+use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
-    AnyElement, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight, Hsla,
+    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, ScrollDelta, ScrollWheelEvent,
     SharedString, Window, canvas, div, fill, point, prelude::*, px,
 };
@@ -192,7 +193,7 @@ impl TrayState {
 
     /// Synchronizes tray scroll position, search cursor, and VRAM cache lifecycle
     /// with `Model`. Releases all cached tray `RenderImage`s immediately on close.
-    pub fn sync_from_model(&mut self, model: &Model, window: &mut Window) {
+    pub fn sync_from_model(&mut self, model: &Model, window: &mut Window, cx: &mut App) {
         let Some(paper) = model.tray_shown() else {
             if self.was_open.take().is_some() {
                 self.tile_cache.clear(window);
@@ -202,7 +203,7 @@ impl TrayState {
                 self.search_cursor = 0;
                 self.search_select_all = false;
                 if self.search_focus.is_focused(window) {
-                    window.blur();
+                    window.blur(cx);
                 }
             }
             return;
@@ -296,19 +297,19 @@ impl TrayState {
         match resolve_tray_key(event.keystroke.key.as_str(), command, typing) {
             TrayKey::GoBack => {
                 model.end_tray(false);
-                self.sync_from_model(model, window);
+                self.sync_from_model(model, window, cx);
                 cx.notify();
                 true
             }
             TrayKey::Keep => {
                 model.end_tray(true);
-                self.sync_from_model(model, window);
+                self.sync_from_model(model, window, cx);
                 cx.notify();
                 true
             }
             TrayKey::Step(offset) => {
                 model.step_tray(offset);
-                self.sync_from_model(model, window);
+                self.sync_from_model(model, window, cx);
                 let _ = model.pump_previews();
                 cx.notify();
                 true
@@ -333,7 +334,7 @@ impl TrayState {
 
         if key == "enter" {
             model.tray_submit();
-            self.sync_from_model(model, window);
+            self.sync_from_model(model, window, cx);
             let _ = model.pump_previews();
             cx.notify();
             return;
@@ -344,9 +345,9 @@ impl TrayState {
             self.search_cursor = 0;
             self.search_select_all = false;
             if was_empty {
-                window.blur();
+                window.blur(cx);
             }
-            self.sync_from_model(model, window);
+            self.sync_from_model(model, window, cx);
             let _ = model.pump_previews();
             cx.notify();
             return;
@@ -375,7 +376,7 @@ impl TrayState {
                     self.search_cursor = 0;
                     self.search_select_all = false;
                     model.set_tray_query("");
-                    self.sync_from_model(model, window);
+                    self.sync_from_model(model, window, cx);
                     let _ = model.pump_previews();
                     cx.notify();
                 }
@@ -392,7 +393,7 @@ impl TrayState {
                             query.insert_str(b, &clean);
                             self.search_cursor += clean.chars().count();
                             model.set_tray_query(&query);
-                            self.sync_from_model(model, window);
+                            self.sync_from_model(model, window, cx);
                             let _ = model.pump_previews();
                             cx.notify();
                         }
@@ -487,7 +488,7 @@ impl TrayState {
 
         if text_changed {
             model.set_tray_query(&query);
-            self.sync_from_model(model, window);
+            self.sync_from_model(model, window, cx);
             let _ = model.pump_previews();
         }
         cx.notify();
@@ -500,7 +501,7 @@ pub fn render_tray(
     window: &mut Window,
     cx: &mut Context<NegsApp>,
 ) -> Option<AnyElement> {
-    app.tray.sync_from_model(&app.model, window);
+    app.tray.sync_from_model(&app.model, window, cx);
     let paper = app.model.tray_shown()?;
     let visit = app.model.tray()?.clone();
 
@@ -631,7 +632,7 @@ pub fn render_tray(
                         move |bounds: Bounds<Pixels>, (), window, _cx| {
                             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                                 let draw_bounds = cover_bounds(bounds, img_w, img_h);
-                                let _ = window.paint_image(
+                                let _ = window.paint_image_fit(
                                     draw_bounds,
                                     Corners::default(),
                                     render_img.clone(),
@@ -725,7 +726,7 @@ pub fn render_tray(
                     cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.model.choose_tile(&stock_id_click, in_favourites);
-                        this.tray.sync_from_model(&this.model, window);
+                        this.tray.sync_from_model(&this.model, window, cx);
                         let _ = this.model.pump_previews();
                         cx.notify();
                     }),
@@ -880,7 +881,7 @@ fn render_star_button(
             cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 this.model.toggle_favorite(&stock_id, paper);
-                this.tray.sync_from_model(&this.model, window);
+                this.tray.sync_from_model(&this.model, window, cx);
                 cx.notify();
             }),
         )
@@ -1168,7 +1169,7 @@ fn render_foot_bar(
                 cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.model.end_tray(true);
-                    this.tray.sync_from_model(&this.model, window);
+                    this.tray.sync_from_model(&this.model, window, cx);
                     cx.notify();
                 }),
             )
@@ -1229,7 +1230,7 @@ fn render_search_box(
             MouseButton::Left,
             cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                window.focus(&this.tray.search_focus);
+                window.focus(&this.tray.search_focus, cx);
                 cx.notify();
             }),
         )

@@ -17,6 +17,7 @@
 //! dragging a handle costs nothing.
 
 use std::sync::Arc;
+use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, Corners, CursorStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, RenderImage, Window, div,
@@ -352,9 +353,9 @@ pub fn paint(
         let b = crop::bounds(session.photo, session.angle);
         let at = Rect::new(frame.x + b.x * scale, frame.y + b.y * scale, b.width * scale, b.height * scale);
         let bounds = phys_bounds(at, sf);
-        let _ = p.window.paint_image(bounds, Corners::default(), dimmed, 0, false);
+        let _ = p.window.paint_image_fit(bounds, Corners::default(), dimmed, 0, false);
         p.window.with_content_mask(Some(ContentMask { bounds: print::bounds(c) }), |window| {
-            let _ = window.paint_image(bounds, Corners::default(), plain, 0, false);
+            let _ = window.paint_image_fit(bounds, Corners::default(), plain, 0, false);
         });
     }
     let paper = theme_paper;
@@ -615,9 +616,9 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                 .px(px(GUTTER))
                 .h(px(ROW_HEIGHT))
                 .child(row_label("Ratio", false, &theme).flex_1())
-                .child(render_text_input("crop-ratio-w", &app.crop_panel.width, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, true, cx), |this, w, _cx| this.crop_panel.width.focus_handle.focus(w)))
+                .child(render_text_input("crop-ratio-w", &app.crop_panel.width, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, true, cx), |this, w, cx| this.crop_panel.width.focus_handle.focus(w, cx)))
                 .child(div().font(word_font.clone()).text_size(px(word_size)).text_color(theme.dim).child("×"))
-                .child(render_text_input("crop-ratio-h", &app.crop_panel.height, style, &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, false, cx), |this, w, _cx| this.crop_panel.height.focus_handle.focus(w))),
+                .child(render_text_input("crop-ratio-h", &app.crop_panel.height, style, &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, false, cx), |this, w, _cx| this.crop_panel.height.focus_handle.focus(w, cx))),
         );
     }
     // Orientation: two words, the chosen one in paper with the pencil under it.

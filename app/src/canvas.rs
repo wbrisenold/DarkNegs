@@ -10,6 +10,7 @@
 //! Prep's pickers take the next click; hold T to see it upside down.
 
 use std::sync::Arc;
+use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
     BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
@@ -1287,10 +1288,10 @@ pub fn render_canvas(
                     && let Some(light) = sheet::light_table::light(scene.ink.sheet, light_edge)
                 {
                     use sheet::light_table::{BLUR, CORNER_RADIUS, SPREAD};
-                    window.paint_shadows(
+                    window.paint_drop_shadows(
                         print::bounds(print),
                         Corners::all(px(CORNER_RADIUS as f32)),
-                        &[BoxShadow { color: hex(light), offset: point(px(0.0), px(0.0)), blur_radius: px(BLUR as f32), spread_radius: px(SPREAD as f32) }],
+                        &[BoxShadow { inset: false, color: hex(light), offset: point(px(0.0), px(0.0)), blur_radius: px(BLUR as f32), spread_radius: px(SPREAD as f32) }],
                     );
                 }
 
@@ -1322,7 +1323,7 @@ pub fn render_canvas(
                         } else {
                             photo_bounds
                         };
-                        let _ = window.paint_image(
+                        let _ = window.paint_image_fit(
                             draw_bounds,
                             Corners::default(),
                             prep.render_image.clone(),
@@ -1415,7 +1416,7 @@ pub fn render_canvas(
                             && whole_photo
                             && let Some(overlay) = &scene.overlay
                         {
-                            let _ = window.paint_image(
+                            let _ = window.paint_image_fit(
                                 photo_bounds,
                                 Corners::default(),
                                 overlay.render_image.clone(),
@@ -1426,7 +1427,7 @@ pub fn render_canvas(
                         if !hide_photo
                             && let Some(overlay) = &scene.mask_overlay
                         {
-                            let _ = window.paint_image(
+                            let _ = window.paint_image_fit(
                                 print::bounds(scene.mask_rect),
                                 Corners::default(),
                                 overlay.render_image.clone(),
@@ -1657,7 +1658,7 @@ fn develop_tag(title: impl Into<gpui::SharedString>, theme: &crate::theme_gpui::
         .bg(hex_alpha(theme.tokens.hex.bg, 0.78))
         .border_1()
         .border_color(theme.paper.opacity(0.08))
-        .shadow(vec![BoxShadow { color: gpui::black().opacity(0.4 * theme.tokens.shadow_strength()), offset: point(px(0.0), px(4.0)), blur_radius: px(8.0), spread_radius: px(0.0) }])
+        .shadow(vec![BoxShadow { inset: false, color: gpui::black().opacity(0.4 * theme.tokens.shadow_strength()), offset: point(px(0.0), px(4.0)), blur_radius: px(8.0), spread_radius: px(0.0) }])
         .child(div().font(font).text_size(px(size_)).text_color(theme.paper).whitespace_nowrap().child(title.into()))
         .child(line)
 }

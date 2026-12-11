@@ -1175,14 +1175,19 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             ..Default::default()
         };
         let app_entity = entity.clone();
-        let handle: Option<WindowHandle<SettingsView>> = cx
-            .open_window(options, move |window, cx| {
-                let view = cx.new(|cx| SettingsView::new(app_entity, cx));
-                window.focus(&view.read(cx).focus.clone());
-                view
-            })
-            .ok();
-        entity.update(cx, |app, _| app.settings_window = handle);
+        // GPUI 0.3 opens windows through a task, so the handle arrives later.
+        // Clearing it first keeps a second click from opening two windows.
+        let task = cx.open_window(options, move |window, cx| {
+            let view = cx.new(|cx| SettingsView::new(app_entity, cx));
+            window.focus(&view.read(cx).focus.clone(), cx);
+            view
+        });
+        entity.update(cx, |app, _| app.settings_window = None);
+        cx.spawn(async move |_this, cx| {
+            let handle = task.await.ok();
+            let _ = entity.update(cx, |app, _| app.settings_window = handle);
+        })
+        .detach();
     });
 }
 

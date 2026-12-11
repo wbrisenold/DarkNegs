@@ -426,7 +426,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                     size: size(px(IMAGE_W), px(12.0)),
                 };
                 window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
-                    let _ = line.paint(text_bounds.origin, px(12.0), window, cx);
+                    let _ = line.paint(text_bounds.origin, px(12.0), gpui::TextAlign::Left, None, window, cx);
                 });
             }
             });
@@ -503,7 +503,7 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
                         this.close_menu();
-                        window.focus(&this.focus_handle.clone());
+                        window.focus(&this.focus_handle.clone(), cx);
                         if this.model.cropping() {
                             return;
                         }

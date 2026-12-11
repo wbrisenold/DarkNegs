@@ -23,6 +23,7 @@
 //! are painted, all in one `canvas`, the marks as cached sprites.
 
 use std::cell::RefCell;
+use crate::gpui_compat::PaintImageFit as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -824,7 +825,7 @@ fn shape_font(window: &mut Window, text: &str, (font, size_): &(Font, f32), colo
 /// Paints `line` with its baseline at `baseline`.
 fn paint_text(window: &mut Window, cx: &mut App, line: &gpui::ShapedLine, x: f32, baseline: f32) {
     let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
-    let _ = line.paint(point(px(x), px(baseline - ascent)), px(ascent + descent), window, cx);
+    let _ = line.paint(point(px(x), px(baseline - ascent)), px(ascent + descent), gpui::TextAlign::Left, None, window, cx);
 }
 
 fn stroke_line(window: &mut Window, a: (f32, f32), b: (f32, f32), width: f32, color: Hsla) {
@@ -1075,7 +1076,7 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
                             |_, _, _| {},
                             move |b, _, window, _| {
                                 window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                                    let _ = window.paint_image(cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
+                                    let _ = window.paint_image_fit(cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
                                 });
                             },
                         )
@@ -1102,7 +1103,7 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
                     |_, _, _| {},
                     move |b, _, window, _| {
                         window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                            let _ = window.paint_image(cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
+                            let _ = window.paint_image_fit(cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
                         });
                     },
                 )
@@ -1140,7 +1141,7 @@ fn xy(p: gpui::Point<Pixels>) -> (f64, f64) {
 
 fn mouse_down(app: &mut NegsApp, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) {
     app.close_menu();
-    window.focus(&app.focus_handle.clone());
+    window.focus(&app.focus_handle.clone(), cx);
     if app.grid.flight.is_some() {
         return;
     }

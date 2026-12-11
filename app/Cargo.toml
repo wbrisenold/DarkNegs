@@ -30,6 +30,9 @@ ort = { version = "=2.0.0-rc.15", optional = true }
 # GPUI's own Windows manifest (windows-manifest) lacks longPathAware and the
 # supported-OS entry: app/build.rs embeds negs.manifest instead.
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+# The platform entry point: `gpui_platform::application()` replaced
+# `Application::new()` in GPUI 0.3.
+gpui_platform = "0.3.0"
 negs-app = { path = "../crates/negs-app" }
 negs-marks = { path = "../crates/negs-marks" }
 negs-library = { path = "../crates/negs-library" }

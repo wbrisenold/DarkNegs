@@ -12,6 +12,7 @@
 //! translation.
 
 use std::path::PathBuf;
+use crate::gpui_compat::PaintImageFit as _;
 use std::sync::Arc;
 
 use gpui::{
@@ -816,7 +817,7 @@ fn centre(
                 }
                 TextInputOutcome::Commit(_) => {
                     let root = cx.focus_handle();
-                    window.focus(&root);
+                    window.focus(&root, cx);
                 }
                 TextInputOutcome::Cancel => {
                     this.library.search.sync_external("");
@@ -828,7 +829,7 @@ fn centre(
             cx.notify();
         },
         |this, window, _cx| {
-            this.library.search.focus_handle.focus(window);
+            this.library.search.focus_handle.focus(window, cx);
         },
     );
 
@@ -973,7 +974,7 @@ fn centre(
             },
             |this, window, _cx| {
                 if let Some(state) = &this.library.new_folder {
-                    state.focus_handle.focus(window);
+                    state.focus_handle.focus(window, cx);
                 }
             },
         );
@@ -1818,7 +1819,7 @@ fn sheet(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.model.library_click(&item, event.modifiers.secondary(), event.modifiers.shift);
+                        this.model.library_click(&item, event.modifiers.secondary(cx), event.modifiers.shift);
                         if event.click_count >= 2 {
                             let item = this.model.browse.selection().current().cloned();
                             if let Some(item) = item {
@@ -3199,7 +3200,7 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
             )
             .child(word_button(theme, "library-review-back-empty", "Library", false, cx, |this, window, cx| {
                 this.library.page = Page::Photos;
-                window.focus(&cx.focus_handle());
+                window.focus(&cx.focus_handle(), cx);
                 this.after_model_update(cx);
                 cx.notify();
             }))
@@ -3582,7 +3583,7 @@ fn begin_review(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp
             app.model.browse_mut().selection_mut().select(&first);
         }
     }
-    window.focus(&cx.focus_handle());
+    window.focus(&cx.focus_handle(), cx);
     cx.notify();
 }
 
@@ -3652,7 +3653,7 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
         Page::Review => match key {
             "escape" | "g" => {
                 app.library.page = Page::Photos;
-                window.focus(&cx.focus_handle());
+                window.focus(&cx.focus_handle(), cx);
                 cx.notify();
                 true
             }
@@ -3679,7 +3680,7 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
         Page::Statistics => match key {
             "escape" => {
                 app.library.page = Page::Photos;
-                window.focus(&cx.focus_handle());
+                window.focus(&cx.focus_handle(), cx);
                 cx.notify();
                 true
             }
@@ -3735,7 +3736,7 @@ fn painted(thumb: Arc<Thumb>, contain: bool) -> AnyElement {
         move |bounds, _, window, _| {
             let area = if contain { contain_bounds(bounds, width, height) } else { cover_bounds(bounds, width, height) };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let _ = window.paint_image(area, Default::default(), thumb.image().clone(), 0, false);
+                let _ = window.paint_image_fit(area, Default::default(), thumb.image().clone(), 0, false);
             });
         },
     )

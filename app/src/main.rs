@@ -21,6 +21,7 @@ mod develop_capsule;
 mod develop_rail;
 mod facts;
 mod grid;
+mod gpui_compat;
 mod host_gpui;
 mod inspector;
 mod library_menu;
@@ -544,7 +545,7 @@ impl NegsApp {
     /// the profile again (reading and building its transform took most of
     /// each frame).
     pub fn refresh_display_profile(&mut self, window: &Window, cx: &App) {
-        let key = window.display(cx).map(|d| u64::from(u32::from(d.id()))).unwrap_or(0);
+        let key = window.display(cx).map(|d| u64::from(d.id())).unwrap_or(0);
         if key != self.canvas.display_profile.display_key {
             self.recheck_display_profile(window, cx);
         }
@@ -738,7 +739,7 @@ impl NegsApp {
                 self.model.dirty |= negs_app::model::dirty::STRIP | negs_app::model::dirty::CHROME;
             }
         }
-        window.focus(&self.focus_handle.clone());
+        window.focus(&self.focus_handle.clone(), cx);
         self.after_model_update(cx);
         cx.notify();
     }
@@ -1083,7 +1084,7 @@ impl NegsApp {
 
     pub fn toggle_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         grid::toggle(self, window);
-        window.focus(&self.focus_handle.clone());
+        window.focus(&self.focus_handle.clone(), cx);
         self.after_model_update(cx);
         cx.notify();
     }
@@ -1834,37 +1835,43 @@ pub(crate) fn compare_note(app: &NegsApp, (original, number, place): (bool, Stri
         .into_any_element()
 }
 
+/// A static keystroke for `KeyBinding`: GPUI 0.3 requires `'static`. A few
+/// strings leaked once at startup is the cost.
+fn key(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
 fn bind_shortcuts(cx: &mut App) {
     let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
     let non_text = Some("NegsApp && !TextInput && !Modal && !MenuBar");
     cx.bind_keys([
-        KeyBinding::new(&format!("{modifier}-o"), OpenPhoto, None),
-        KeyBinding::new(&format!("{modifier}-s"), SavePreview, None),
-        KeyBinding::new(&format!("{modifier}-shift-e"), ExportPhoto, None),
+        KeyBinding::new(key(format!("{modifier}-o")), OpenPhoto, None),
+        KeyBinding::new(key(format!("{modifier}-s")), SavePreview, None),
+        KeyBinding::new(key(format!("{modifier}-shift-e")), ExportPhoto, None),
         // ⇧⌘L is the Library, as on the Mac; Export LUT has no key there.
-        KeyBinding::new(&format!("{modifier}-shift-l"), ShowLibrary, None),
-        KeyBinding::new(&format!("{modifier}-,"), OpenSettings, None),
-        KeyBinding::new(&format!("{modifier}-shift-c"), CopyEdits, non_text),
-        KeyBinding::new(&format!("{modifier}-alt-shift-c"), CopyEditsChoosing, non_text),
-        KeyBinding::new(&format!("{modifier}-shift-v"), PasteEdits, non_text),
-        KeyBinding::new(&format!("{modifier}-d"), DuplicatePhoto, non_text),
-        KeyBinding::new(&format!("{modifier}-shift-r"), ResetEdits, non_text),
+        KeyBinding::new(key(format!("{modifier}-shift-l")), ShowLibrary, None),
+        KeyBinding::new(key(format!("{modifier}-,")), OpenSettings, None),
+        KeyBinding::new(key(format!("{modifier}-shift-c")), CopyEdits, non_text),
+        KeyBinding::new(key(format!("{modifier}-alt-shift-c")), CopyEditsChoosing, non_text),
+        KeyBinding::new(key(format!("{modifier}-shift-v")), PasteEdits, non_text),
+        KeyBinding::new(key(format!("{modifier}-d")), DuplicatePhoto, non_text),
+        KeyBinding::new(key(format!("{modifier}-shift-r")), ResetEdits, non_text),
         KeyBinding::new("]", RaiseRating, non_text),
-        KeyBinding::new(&format!("{modifier}-shift-o"), ImportPresets, non_text),
+        KeyBinding::new(key(format!("{modifier}-shift-o")), ImportPresets, non_text),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-cmd-f" } else { "f11" }, ToggleFullScreen, None),
         KeyBinding::new("[", LowerRating, non_text),
-        KeyBinding::new(&format!("{modifier}-z"), UndoAction, None),
-        KeyBinding::new(&format!("{modifier}-shift-z"), RedoAction, None),
+        KeyBinding::new(key(format!("{modifier}-z")), UndoAction, None),
+        KeyBinding::new(key(format!("{modifier}-shift-z")), RedoAction, None),
         // Windows' own Redo key.
         KeyBinding::new("ctrl-y", RedoAction, if cfg!(target_os = "macos") { Some("Never") } else { None }),
         KeyBinding::new("\\", ToggleOriginal, non_text),
         KeyBinding::new("shift-\\", ToggleSplit, non_text),
         KeyBinding::new("|", ToggleSplit, non_text),
         KeyBinding::new("z", ToggleZoomFit, non_text),
-        KeyBinding::new(&format!("{modifier}-="), ZoomIn, None),
-        KeyBinding::new(&format!("{modifier}-+"), ZoomIn, None),
-        KeyBinding::new(&format!("{modifier}--"), ZoomOut, None),
-        KeyBinding::new(&format!("{modifier}-0"), ZoomFit, None),
+        KeyBinding::new(key(format!("{modifier}-=")), ZoomIn, None),
+        KeyBinding::new(key(format!("{modifier}-+")), ZoomIn, None),
+        KeyBinding::new(key(format!("{modifier}--")), ZoomOut, None),
+        KeyBinding::new(key(format!("{modifier}-0")), ZoomFit, None),
         KeyBinding::new("0", Rate0, non_text),
         KeyBinding::new("1", Rate1, non_text),
         KeyBinding::new("2", Rate2, non_text),
@@ -1874,21 +1881,21 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("p", FlagPick, non_text),
         KeyBinding::new("x", FlagReject, non_text),
         KeyBinding::new("u", FlagUnflag, non_text),
-        KeyBinding::new(&format!("{modifier}-k"), ToggleCrop, None),
-        KeyBinding::new(&format!("{modifier}-r"), RotatePhoto, None),
+        KeyBinding::new(key(format!("{modifier}-k")), ToggleCrop, None),
+        KeyBinding::new(key(format!("{modifier}-r")), RotatePhoto, None),
         KeyBinding::new("f", ToggleImageOnly, non_text),
         KeyBinding::new("c", ToggleCompare, non_text),
-        KeyBinding::new(&format!("{modifier}-1"), ZoomActual, None),
+        KeyBinding::new(key(format!("{modifier}-1")), ZoomActual, None),
         KeyBinding::new("i", ToggleInspector, non_text),
         KeyBinding::new("g", ToggleGrid, non_text),
         // View › Edit Photograph's key on the Mac, plain as it is there.
         KeyBinding::new("e", ShowDevelop, non_text),
         KeyBinding::new("f6", ToggleFilmstrip, None),
         // ⌥⌘F on the Mac hides the strip; F6 stays as the plain key.
-        KeyBinding::new(&format!("{modifier}-alt-f"), ToggleFilmstrip, None),
+        KeyBinding::new(key(format!("{modifier}-alt-f")), ToggleFilmstrip, None),
         KeyBinding::new("f7", ShowAdjustments, None),
         KeyBinding::new("f8", ShowPresets, None),
-        KeyBinding::new(&format!("{modifier}-q"), QuitApp, None),
+        KeyBinding::new(key(format!("{modifier}-q")), QuitApp, None),
     ]);
 }
 
@@ -1907,9 +1914,9 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
         let items = recent
             .iter()
             .zip(recent_actions)
-            .map(|(path, action)| MenuItem::Action { name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into(), action, os_action: None })
+            .map(|(path, action)| MenuItem::Action { checked: false, disabled: false, name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into(), action, os_action: None })
             .collect();
-        file.push(MenuItem::submenu(Menu { name: "Open &Recent".into(), items }));
+        file.push(MenuItem::submenu(Menu { disabled: false, name: "Open &Recent".into(), items }));
     }
     file.push(MenuItem::separator());
     file.extend([
@@ -1931,7 +1938,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
     }
     let mut out = Vec::new();
     if mac {
-        out.push(Menu {
+        out.push(Menu { disabled: false,
             name: "Negs".into(),
             items: vec![
                 MenuItem::action("About Negs", AboutNegs),
@@ -1943,7 +1950,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
             ],
         });
     }
-    out.push(Menu { name: "&File".into(), items: file });
+    out.push(Menu { disabled: false, name: "&File".into(), items: file });
     let edit_items = if mac {
         vec![
             MenuItem::os_action("Undo", UndoAction, gpui::OsAction::Undo),
@@ -1968,13 +1975,13 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
             MenuItem::action("Select &All", EditSelectAll),
         ]
     };
-    out.push(Menu { name: "&Edit".into(), items: edit_items });
-    let photo_menu = Menu {
+    out.push(Menu { disabled: false, name: "&Edit".into(), items: edit_items });
+    let photo_menu = Menu { disabled: false,
         name: "&Photo".into(),
         items: vec![
             MenuItem::action("Show &Original", ToggleOriginal),
             MenuItem::separator(),
-            MenuItem::submenu(Menu {
+            MenuItem::submenu(Menu { disabled: false,
                 name: "R&ating".into(),
                 items: vec![
                     MenuItem::action("&None", Rate0),
@@ -1989,7 +1996,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
                     MenuItem::action("&Lower Rating", LowerRating),
                 ],
             }),
-            MenuItem::submenu(Menu {
+            MenuItem::submenu(Menu { disabled: false,
                 name: "&Flag".into(),
                 items: vec![MenuItem::action("&Pick", FlagPick), MenuItem::action("&Reject", FlagReject), MenuItem::action("&Unflagged", FlagUnflag)],
             }),
@@ -2007,11 +2014,11 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
             MenuItem::separator(),
             MenuItem::action("Advance After Ra&ting", ToggleAdvance),
             MenuItem::separator(),
-            MenuItem::submenu(Menu { name: menu_bar::FILTER.into(), items: vec![] }),
+            MenuItem::submenu(Menu { disabled: false, name: menu_bar::FILTER.into(), items: vec![] }),
             MenuItem::action("C&lear Filter", ClearFilter),
         ],
     };
-    let view_menu = Menu {
+    let view_menu = Menu { disabled: false,
         name: "&View".into(),
         items: vec![
             MenuItem::action("&Library", ShowLibrary),
@@ -2038,7 +2045,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
             MenuItem::action("Flip &Horizontal", FlipPhoto),
             MenuItem::action("&Crop", ToggleCrop),
             MenuItem::separator(),
-            MenuItem::submenu(Menu {
+            MenuItem::submenu(Menu { disabled: false,
                 name: "T&heme".into(),
                 items: vec![
                     MenuItem::action("&Darkroom", ThemeDarkroom),
@@ -2049,7 +2056,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
                     MenuItem::action("Plain Dar&k", ThemePlainDark),
                 ],
             }),
-            MenuItem::submenu(Menu {
+            MenuItem::submenu(Menu { disabled: false,
                 name: "&Viewer Sheet".into(),
                 items: vec![
                     MenuItem::action("&Theme’s Own", SheetTheme),
@@ -2069,21 +2076,21 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
     if mac {
         out.push(view_menu);
         out.push(photo_menu);
-        out.push(Menu {
+        out.push(Menu { disabled: false,
             name: "Window".into(),
             items: vec![
                 MenuItem::action("Minimize", WindowMinimize),
                 MenuItem::action("Zoom", WindowZoom),
             ],
         });
-        out.push(Menu {
+        out.push(Menu { disabled: false,
             name: "Help".into(),
             items: vec![MenuItem::action("About Negs", AboutNegs)],
         });
     } else {
         out.push(photo_menu);
         out.push(view_menu);
-        out.push(Menu { name: "&Help".into(), items: vec![MenuItem::action("Check for &Updates…", CheckForUpdates), MenuItem::separator(), MenuItem::action("&About Negs", AboutNegs)] });
+        out.push(Menu { disabled: false, name: "&Help".into(), items: vec![MenuItem::action("Check for &Updates…", CheckForUpdates), MenuItem::separator(), MenuItem::action("&About Negs", AboutNegs)] });
     }
     if mac {
         // The Mac's menus have no access keys.
@@ -2098,7 +2105,7 @@ fn strip_access_keys(menu: &mut Menu) {
     menu.name = menu_bar::plain(&menu.name).0.into();
     for item in &mut menu.items {
         match item {
-            MenuItem::Action { name, .. } => *name = menu_bar::plain(name).0.into(),
+            MenuItem::Action {  name, .. } => *name = menu_bar::plain(name).0.into(),
             MenuItem::Submenu(sub) => strip_access_keys(sub),
             _ => {}
         }
@@ -2127,7 +2134,7 @@ fn main() {
     let (gpui_host, channels) = GpuiHost::new();
     host::register(gpui_host.clone());
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         if let Err(err) = register_fonts(cx) {
             eprintln!("warning: could not register embedded Newsreader fonts: {err:#}");
         }
@@ -2155,13 +2162,12 @@ fn main() {
         };
 
         let host_for_win = gpui_host.clone();
-        let window_handle = cx
-            .open_window(options, move |window, cx| {
+        cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| {
                     NegsApp::new(host_for_win, channels, cli_path, startup, window, cx)
                 });
                 let view_for_focus = view.clone();
-                window.focus(&view_for_focus.read(cx).focus_handle(cx));
+                window.focus(&view_for_focus.read(cx).focus_handle(cx), cx);
 
                 let view_for_close = view.clone();
                 window.on_window_should_close(cx, move |window, cx| {
@@ -2177,9 +2183,7 @@ fn main() {
                 });
 
                 view
-            })
-            .expect("failed to open Negs GPUI window");
-
-        let _ = window_handle;
+        })
+        .detach_and_log_err(cx);
     });
 }

@@ -159,7 +159,7 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
     for item in items {
         match item {
             OwnedMenuItem::Separator => out.push(Row::rule()),
-            OwnedMenuItem::Action { name, action, .. } => {
+            OwnedMenuItem::Action {  name, action, .. } => {
                 let state = crate::menu_state::state(app, action.as_ref(), window, cx);
                 let enabled = state.as_ref().map_or_else(|| window.is_action_available(action.as_ref(), cx), |s| s.enabled);
                 out.push(Row {
@@ -202,7 +202,7 @@ pub fn close(app: &mut NegsApp) -> bool {
 fn run(app: &mut NegsApp, act: Act, window: &mut Window, cx: &mut Context<NegsApp>) {
     app.menu_bar = None;
     cx.notify();
-    window.focus(&app.focus_handle.clone());
+    window.focus(&app.focus_handle.clone(), cx);
     match act {
         Act::Action(action) => window.dispatch_action(action, cx),
         Act::Command(command) => app.run_command(command, None, window, cx),
@@ -250,7 +250,7 @@ pub fn modifiers_changed(app: &mut NegsApp, modifiers: &gpui::Modifiers, window:
 fn toggle_focus(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     if app.menu_bar.take().is_none() && app.export_card.is_none() {
         app.menu_bar = Some(Open { keys: true, ..Open::default() });
-        window.focus(&app.focus_handle.clone());
+        window.focus(&app.focus_handle.clone(), cx);
     }
     cx.notify();
 }
@@ -274,7 +274,7 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
             if let Some(i) = all.iter().position(|(name, _)| access_key(name).is_some_and(|k| key.len() == 1 && key.starts_with(k))) {
                 let hot = next_row(&all[i].1, None, 1);
                 app.menu_bar = Some(Open { menu: i, dropped: true, hot, keys: true, ..Open::default() });
-                window.focus(&app.focus_handle.clone());
+                window.focus(&app.focus_handle.clone(), cx);
                 cx.notify();
                 return true;
             }

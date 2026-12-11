@@ -4,6 +4,7 @@
 //! constrained to `negs_app::session::SCOPE_HEIGHTS`.
 
 use std::sync::Arc;
+use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
     Bounds, Context, Corners, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
@@ -276,7 +277,7 @@ pub fn render_scopes<V: 'static>(
                     }
                 }
                 if let Some(img) = &plane_img {
-                    let _ = window.paint_image(draw, Corners::default(), img.clone(), 0, false);
+                    let _ = window.paint_image_fit(draw, Corners::default(), img.clone(), 0, false);
                 }
             },
         )
