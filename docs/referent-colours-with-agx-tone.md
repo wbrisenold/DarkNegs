@@ -76,7 +76,8 @@ The mode resolves **`Referent_LogC3_to_Rec709.cube`**: the original Referent
 LogC3 / AWG3 viewing LUT (33³, Rec.709 / BT.1886). Its neutral axis was
 measured to be the same response as the V2 65³ file (0.0997 at scene 0.18),
 and it is the undistilled transform the V2 derivatives were generated from.
-Nothing else is picked up unless `NEGS_REFERENT_LUT` names a file.
+The original cube is bundled; `NEGS_REFERENT_LUT` or an installed Resolve copy
+overrides it. Nothing else is picked up.
 
 The comparison below is what led to this choice; it also records why the V2
 65³ derivative and the LogC4 / DWG variants were not used.
@@ -181,30 +182,27 @@ Two consequences worth stating up front:
 | LUT loading | revive `load_cube` from `1ffc2fda^:crates/spektrafilm-core/src/referent.rs` (cached, mtime-checked) |
 | Look label | `macos/Sources/NegsApp/PrintLabel.swift:106` `RenderLook`, `menuTitle` at `:129` |
 | Sidecars | aliases `referent_color_only` / `referent_output` already parse and fall back (`params.rs:792`); reusing one keeps old files loading |
-| Attribution | `NOTICE` + a `docs/` note; no licence file in `macos/ThirdPartyLicenses` because nothing is vendored |
+| Attribution | Bundled unchanged at `data/luts/referent/`; recorded in `THIRD_PARTY_NOTICES.md` |
 
 GPU: the wgpu/CUDA backends lost their Referent path in `1ffc2fda`. Since the
 mode sets `replaces_output_transform()`, it renders through the CPU look stage
 like the other AgX modes do, so a GPU kernel is an optimisation, not a
 requirement for a first version.
 
-## Licensing — the one hard constraint
+## Licensing
 
-Referent is free, but it is a third-party commercial product, not an
-open-source asset. That means:
+Referent is free, not open source. The project owner confirmed the free LUT
+may ship with Negs. The original 33³ LogC3 cube is bundled unchanged at
+`data/luts/referent/Referent_LogC3_to_Rec709.cube`, with attribution in
+`THIRD_PARTY_NOTICES.md`. No endorsement by Cullen Kelly Color is claimed.
 
-- **Do not bake it into a `.bin` table in `crates/spektrafilm-core/data/`.**
-  Blender's AgX tables are vendored because Blender is GPL and the provenance is
-  recorded in `macos/ThirdPartyLicenses/Blender-AgX-GPL.txt`; Referent has no
-  such grant.
-- **Do not ship the `.cube`.** Load it at runtime from the user's machine, as
-  the removed code did: bundle-beside-the-app first, then the standard Resolve
-  path `/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/Luma
-  Production LUTs/Viewing and Output/Referent/`.
-- CI, packaging and public builds must work without it — the mode reports the
-  missing-LUT error rather than failing to develop.
-- The path is resolved, never written into a sidecar, so a sidecar stays
-  portable between machines that each have Referent installed.
+An installed copy still wins: `NEGS_REFERENT_LUT`, then `Resources/LUTs`
+beside the engine, then the standard Resolve folder
+`/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/Luma
+Production LUTs/Viewing and Output/Referent/`. The installed file is
+authoritative: if it cannot be parsed, the render fails instead of silently
+using the bundled cube. The path is resolved, never written into a sidecar, so
+a sidecar stays portable.
 
 ## Open decisions
 

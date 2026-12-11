@@ -18,6 +18,16 @@ Apache-2.0; the bundled engine is BUSL-1.1. See <https://github.com/rtk-ai/rtk>.
 `.agents/skills/caveman` came with this repository before the template layer;
 its source and pin are recorded in `skills-lock.json`.
 
+## Referent Viewing LUT
+
+- Source: <https://cullenkellycolor.com/toolkit/referent>
+- Creator: Cullen Kelly Color
+- Bundled: `data/luts/referent/Referent_LogC3_to_Rec709.cube`, the original
+  33³ LogC3 → Rec.709 cube, unchanged
+- SHA-256: `a20ca07a6d19e64957f713fa643b9d1c170bbf5ca05fca5eab1c4db94d35d549`
+- The download page calls Referent free. It ships as part of Negs with
+  attribution; no endorsement is claimed.
+
 ## Freebuff and the Codebuff SDK
 
 - Source: <https://github.com/CodebuffAI/freebuff>

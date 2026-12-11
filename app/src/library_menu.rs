@@ -119,13 +119,12 @@ impl Entry {
     }
 }
 
-/// OUTPUT's rows: only looks that can run. Referent needs the user's LUT.
-fn render_look_entries(current: &str, referent_missing: bool) -> Vec<Entry> {
+/// OUTPUT's rows: every look. The Referent LUT ships with the app.
+fn render_look_entries(current: &str) -> Vec<Entry> {
     let titles = ["Original Tone", "AgX · Blender Base", "AgX · Referent Hue"];
     negs_app::state::RENDER_LOOKS
         .iter()
         .enumerate()
-        .filter(|(_, look)| !(referent_missing && **look == "referent_agx"))
         .map(|(i, look)| entry(titles[i], None, true, *look == current, Command::RenderLook(i)))
         .collect()
 }
@@ -389,11 +388,10 @@ impl NegsApp {
         cx.notify();
     }
 
-    /// The develop rail's OUTPUT row: the looks that can run. Referent stays
-    /// out while its third-party LUT is missing.
+    /// The develop rail's OUTPUT row: every look.
     pub fn open_render_look_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let current = negs_app::json::string(&self.model.value("io.render_look")).to_string();
-        let entries = render_look_entries(&current, crate::referent_lut::missing_note().is_some());
+        let entries = render_look_entries(&current);
         self.menu = Some(MenuState::new(at, entries));
         cx.notify();
     }
@@ -876,16 +874,14 @@ mod output_tests {
     use super::*;
 
     #[test]
-    fn a_missing_referent_lut_leaves_its_look_out_of_the_menu() {
-        let entries = render_look_entries("off", true);
-        assert_eq!(entries.len(), 2, "only looks that can run");
-        assert!(entries.iter().all(|e| !e.label.contains("Referent")));
-        let chosen = render_look_entries("referent_agx", true);
-        assert_eq!(chosen.len(), 2, "the chosen look is hidden too");
-        assert!(chosen.iter().all(|e| !e.checked), "no row claims the missing look");
-        let entries = render_look_entries("referent_agx", false);
+    fn every_render_look_is_in_the_output_menu() {
+        let entries = render_look_entries("off");
         assert_eq!(entries.len(), 3);
-        assert!(entries[2].checked, "the chosen look stays checked");
+        assert!(entries.iter().any(|e| e.label.contains("Referent")));
+        assert!(entries.iter().all(|e| !e.checked));
+        let chosen = render_look_entries("referent_agx");
+        assert_eq!(chosen.len(), 3);
+        assert!(chosen[2].checked, "the chosen look stays checked");
     }
 }
 

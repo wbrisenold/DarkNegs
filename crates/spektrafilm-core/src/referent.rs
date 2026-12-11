@@ -8,10 +8,9 @@
 //! and transplant its hue onto AgX's pixel. AgX owns contrast, roll-off and
 //! the saturation level; Referent owns hue.
 //!
-//! The LUT is a third-party product that is free but not redistributable, so
-//! it is never vendored or baked into `data/`: it is loaded at runtime from
-//! the user's Resolve installation (or `NEGS_REFERENT_LUT`). Builds without it
-//! keep working; the caller falls back to plain Blender AgX Base.
+//! The free LUT ships with Negs: the original 33³ cube is embedded from
+//! `data/luts/referent/`. An installed copy (`NEGS_REFERENT_LUT`, Resolve)
+//! still wins, so a newer Referent can replace it.
 
 use std::{
     collections::HashMap,
@@ -42,6 +41,10 @@ const SRGB_TO_AWG3: [[f64; 3]; 3] = [
 /// Referent transform.
 const LUT_FILE_NAMES: [&str; 1] = ["Referent_LogC3_to_Rec709.cube"];
 
+/// The original cube, embedded so the look runs without an install.
+const EMBEDDED_CUBE: &str =
+    include_str!("../../../data/luts/referent/Referent_LogC3_to_Rec709.cube");
+
 /// Where Resolve installs Luma Production's Referent viewing LUTs on macOS.
 const RESOLVE_REFERENT_DIR: &str = "/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/Luma Production LUTs/Viewing and Output/Referent";
 
@@ -52,22 +55,21 @@ static CUBE_CACHE: OnceLock<Mutex<HashMap<PathBuf, CubeCacheEntry>>> = OnceLock:
 /// tone, leaving linear values the caller encodes once.
 ///
 /// `output_color_space` names the primaries `image` is in, as
-/// [`crate::agx_blender::apply`] reads it. Fails when no Referent LUT is
-/// installed or it cannot be parsed; the caller should then fall back to
-/// [`crate::agx_blender::apply`] rather than leave the image linear.
+/// [`crate::agx_blender::apply`] reads it. Uses an installed LUT when there is
+/// one, else the bundled cube. Fails when an installed LUT cannot be parsed;
+/// the caller should then fall back to [`crate::agx_blender::apply`] rather
+/// than leave the image linear.
 pub fn apply(image: &mut ImageBuf, output_color_space: &str) -> Result<(), String> {
-    let path = resolve_lut_path().ok_or_else(|| {
-        format!(
-            "Referent LUT not found; set NEGS_REFERENT_LUT or install it in {RESOLVE_REFERENT_DIR}"
-        )
-    })?;
-    let lut = load_cube(&path)?;
+    let lut = match resolve_lut_path() {
+        Some(path) => load_cube(&path)?,
+        None => embedded_lut()?,
+    };
     apply_with_lut(image, output_color_space, &lut);
     Ok(())
 }
 
 /// [`apply`] with an already-loaded table, so the pixel path can be tested
-/// without a licensed LUT installed.
+/// without an installed LUT.
 fn apply_with_lut(image: &mut ImageBuf, output_color_space: &str, lut: &Lut3d) {
     let srgb = RgbColourspace::output("sRGB");
     let output = RgbColourspace::output(output_color_space);
@@ -117,9 +119,8 @@ pub fn resolve_lut_path() -> Option<PathBuf> {
     None
 }
 
-/// Parse a `.cube` file into the core interpolator's table layout, cached by
-/// path, length and modification time. Only the standard `[0, 1]` domain is
-/// accepted: the Referent LogC3 LUTs are authored with it.
+/// Read a `.cube` file into the interpolator's table, cached by path, length
+/// and modification time.
 pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
     let metadata = fs::metadata(path)
         .map_err(|e| format!("Cannot read Referent LUT {}: {e}", path.display()))?;
@@ -137,6 +138,15 @@ pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
     }
     let text = fs::read_to_string(path)
         .map_err(|e| format!("Cannot read Referent LUT {}: {e}", path.display()))?;
+    let lut = parse_cube(&text)?;
+    let mut entries = cache.lock().unwrap_or_else(|p| p.into_inner());
+    entries.insert(path.to_path_buf(), (metadata.len(), modified, lut.clone()));
+    Ok(lut)
+}
+
+/// Parse `.cube` text into the interpolator's table. Only the standard
+/// `[0, 1]` domain is accepted: the Referent LogC3 LUTs are authored with it.
+fn parse_cube(text: &str) -> Result<Arc<Lut3d>, String> {
     let mut size = None;
     let mut domain_min = [0.0f64; 3];
     let mut domain_max = [1.0f64; 3];
@@ -199,10 +209,13 @@ pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
         ));
     }
     // .cube rows enumerate red fastest, which is already `Lut3d`'s layout.
-    let lut = Arc::new(Lut3d::from_triplets(n, values));
-    let mut entries = cache.lock().unwrap_or_else(|p| p.into_inner());
-    entries.insert(path.to_path_buf(), (metadata.len(), modified, lut.clone()));
-    Ok(lut)
+    Ok(Arc::new(Lut3d::from_triplets(n, values)))
+}
+
+/// The bundled cube, parsed once.
+fn embedded_lut() -> Result<Arc<Lut3d>, String> {
+    static LUT: OnceLock<Result<Arc<Lut3d>, String>> = OnceLock::new();
+    LUT.get_or_init(|| parse_cube(EMBEDDED_CUBE)).clone()
 }
 
 /// Referent's display-linear Rec.709 colour for a scene-linear Rec.709 pixel.
@@ -388,6 +401,20 @@ mod tests {
         }
         fs::write(&path, text).unwrap();
         path
+    }
+
+    #[test]
+    fn the_bundled_lut_is_the_original_33_grid() {
+        let lut = embedded_lut().expect("bundled Referent LUT");
+        // The original cube: LogC3(0.18) = 0.391 lands on display code 0.3827.
+        assert!((lut.sample([0.391_006_8; 3])[0] - 0.3827).abs() < 2.0e-3);
+        let mut previous = -1.0;
+        for step in 0..=32 {
+            let code = step as f64 / 32.0;
+            let out = lut.sample([code; 3])[0];
+            assert!(out.is_finite() && out >= previous - 1.0e-6, "neutral falls at {code}");
+            previous = out;
+        }
     }
 
     #[test]

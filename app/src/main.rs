@@ -34,7 +34,6 @@ mod masks_onnx;
 mod motion;
 mod place;
 mod presets;
-mod referent_lut;
 mod retouch;
 mod samples;
 mod print;

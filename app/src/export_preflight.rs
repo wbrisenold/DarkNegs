@@ -1,6 +1,6 @@
-//! What a batch must know before it starts: a saved look that cannot run,
-//! or a background mask whose PNG cannot be read. Reading only: no file is
-//! written and no export starts until the user chooses in the alert.
+//! What a batch must know before it starts: a background mask whose PNG
+//! cannot be read. Reading only: no file is written and no export starts
+//! until the user chooses in the alert.
 
 use std::path::PathBuf;
 
@@ -19,7 +19,6 @@ pub struct Problem {
 
 /// Every problem in `items`, one entry per photograph and reason.
 pub fn problems(items: &[Item]) -> Vec<Problem> {
-    let missing_look = crate::referent_lut::missing_note();
     let mut out = Vec::new();
     for item in items {
         // A failed item kept the open photograph's state: never read it.
@@ -27,9 +26,6 @@ pub fn problems(items: &[Item]) -> Vec<Problem> {
             let reason = item.reason.clone().unwrap_or_else(|| "This photograph cannot be exported as saved.".into());
             out.push(problem(item, reason));
             continue;
-        }
-        if let Some(reason) = look_problem(&item.state.params, missing_look.as_deref()) {
-            out.push(problem(item, reason));
         }
         for reason in mask_problems(&item.state.params) {
             out.push(problem(item, reason));
@@ -40,14 +36,6 @@ pub fn problems(items: &[Item]) -> Vec<Problem> {
 
 fn problem(item: &Item, reason: String) -> Problem {
     Problem { photo: item.photo.clone(), variant: item.variant.clone(), title: item.title.clone(), reason }
-}
-
-/// The chosen look names the Referent LUT, and this machine does not have it.
-/// Other looks, and the default tone, need no LUT.
-fn look_problem(params: &Value, missing: Option<&str>) -> Option<String> {
-    let note = missing?;
-    let look = params.get("io").and_then(|io| io.get("render_look")).map(negs_app::json::string).unwrap_or("");
-    (look == "referent_agx").then(|| note.to_string())
 }
 
 /// The engine's own check (`PostParams::unreadable_mask_reason`): a layer that
@@ -115,16 +103,6 @@ fn reads_png(encoded: &str, colour: bool) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_referent_look_is_a_problem_only_when_its_lut_is_missing() {
-        let referent = json!({ "io": { "render_look": "referent_agx" } });
-        let note = "Referent LUT missing: Referent_LogC3_to_Rec709.cube. Set NEGS_REFERENT_LUT.";
-        assert!(look_problem(&referent, None).is_none());
-        assert_eq!(look_problem(&referent, Some(note)).as_deref(), Some(note));
-        assert!(look_problem(&json!({ "io": { "render_look": "blender_agx_base" } }), Some(note)).is_none());
-        assert!(look_problem(&json!({ "io": { "render_look": "none" } }), Some(note)).is_none());
-    }
 
     #[test]
     fn an_unreadable_mask_layer_names_itself() {

@@ -794,10 +794,10 @@ pub enum RenderLook {
     /// OCIO `AgX` view.
     #[serde(rename = "blender_agx_base")]
     BlenderAgxBase,
-    /// Blender AgX Base's tone and saturation with Referent's hues: AgX owns
-    /// contrast, roll-off and chroma magnitude, the installed Referent viewing
-    /// LUT owns hue (see [`crate::referent`]). Requires the user's Referent LUT
-    /// at runtime.
+    /// AgX tone and saturation with Referent's hues: AgX owns contrast,
+    /// roll-off, chroma magnitude; Referent owns hue (see
+    /// [`crate::referent`]). Bundled LUT runs without an install; installed
+    /// copy overrides.
     #[serde(rename = "referent_agx")]
     ReferentAgx,
 }
