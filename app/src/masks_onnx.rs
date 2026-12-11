@@ -6,9 +6,26 @@
 //! provider's side (320 subject, 518 depth).
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use image::{GrayImage, RgbImage};
 use negs_app::masks::{MaskSource, Provider};
+
+/// Built once: ONNX Runtime is process-wide, so only the session changes per
+/// inference. A failed build is remembered, not retried.
+static ENVIRONMENT: OnceLock<Result<ort::Environment, String>> = OnceLock::new();
+
+fn environment() -> Result<&'static ort::Environment, String> {
+    ENVIRONMENT
+        .get_or_init(|| {
+            ort::init()
+                .with_name("negs")
+                .build()
+                .map_err(|error| format!("ONNX Runtime: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
 
 /// Side a model gets when its graph leaves the input size open.
 pub fn side_for(source: MaskSource) -> u32 {
@@ -20,8 +37,8 @@ pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSou
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
     }
-    let environment = ort::init().with_name("negs").build().map_err(|error| format!("ONNX Runtime: {error}"))?;
-    let mut session = ort::session::Session::builder(&environment)
+    let environment = environment()?;
+    let mut session = ort::session::Session::builder(environment)
         .map_err(|error| format!("ONNX Runtime: {error}"))?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
         .map_err(|error| format!("ONNX Runtime: {error}"))?
@@ -46,7 +63,10 @@ pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSou
     let value = ort::value::Tensor::from_array(([1usize, 3, side_h as usize, side_w as usize], tensor))
         .map_err(|error| format!("ONNX input: {error}"))?;
     let outputs = session.run(ort::inputs![value]).map_err(|error| format!("ONNX inference failed: {error}"))?;
-    let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(|error| format!("ONNX output: {error}"))?;
+    let Some(output) = outputs.values().next() else {
+        return Err("ONNX model returned no output.".into());
+    };
+    let (shape, data) = output.try_extract_tensor::<f32>().map_err(|error| format!("ONNX output: {error}"))?;
     let dims: Vec<usize> = shape.iter().map(|dimension| *dimension as usize).collect();
     let (out_w, out_h) = match dims.len() {
         4 => (dims[3], dims[2]),
