@@ -55,11 +55,11 @@ fn look_problem(params: &Value, missing: Option<&str>) -> Option<String> {
 /// be read.
 fn mask_problems(params: &Value) -> Vec<String> {
     let Some(post) = params.get("post") else { return Vec::new() };
-    let Some(layers) = post.get("background_masks").and_then(Value::as_array) else { return Vec::new() };
+    let layers = post.get("background_masks").and_then(Value::as_array);
     let mut out = Vec::new();
     // Pre-layer sidecars use one mask; the engine reads it only when the
-    // layer list is empty.
-    if layers.is_empty() {
+    // layer list is empty or absent.
+    if layers.map_or(true, Vec::is_empty) {
         let mask = text(post, "background_mask_png_base64");
         let active = ["background_exposure_ev", "background_temperature", "background_tint", "background_saturation"]
             .iter()
@@ -68,7 +68,7 @@ fn mask_problems(params: &Value) -> Vec<String> {
             out.push("Mask layer 1 could not be read.".into());
         }
     }
-    for (index, layer) in layers.iter().enumerate() {
+    for (index, layer) in layers.into_iter().flatten().enumerate() {
         let mask = text(layer, "mask_png_base64");
         let patch = text(layer, "inpaint_patch_png_base64");
         if mask.is_empty() || !repaints(layer) {
