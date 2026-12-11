@@ -29,10 +29,17 @@ case "$max_minutes" in ''|*[!0-9]*) printf 'refusing: --max-minutes must be a wh
 free_kb=$(df -Pk . | awk 'NR==2 {print $4}')
 [ "$free_kb" -gt 2097152 ] || { printf 'refusing: less than 2 GB free\n' >&2; exit 1; }
 
-dirty_paths=$(git status --porcelain | grep -vE '^.. (\.work/|web/sample/)' || true)
+# `-z` keeps paths unquoted: a quoted `web/sample/…` used to read as dirty.
+dirty_paths=""
+while IFS= read -r -d '' entry; do
+  case "${entry:3}" in
+    .work/*|web/sample/*) ;;
+    *) dirty_paths+="${entry:3}"$'\n' ;;
+  esac
+done < <(git status --porcelain -z)
 if [ -n "$dirty_paths" ]; then
   printf 'refusing: working tree is dirty; commit or stash first\n' >&2
-  printf '%s\n' "$dirty_paths" | head -5 >&2
+  printf '%s' "$dirty_paths" | head -5 >&2
   exit 1
 fi
 explicit_ticket=0
