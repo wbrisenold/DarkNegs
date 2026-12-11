@@ -4,6 +4,7 @@
 //! photograph's seconds and the total. Choices and their words are pure
 //! (`Choices`); the card is drawn in the darkroom's ink.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
@@ -14,6 +15,8 @@ use negs_app::model::{Edge, ExportSize, Model, PIXEL_RANGE, SaveSettings};
 use negs_app::session::Preferences;
 
 use crate::NegsApp;
+use crate::alert::{Alert, Button};
+use crate::export_preflight;
 use crate::widgets::controls::render_outlined_button;
 use crate::widgets::text_input::{InlineTextState, TextInputOutcome, TextInputStyle, render_text_input};
 
@@ -412,6 +415,66 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         cx.notify();
         return;
     }
+    if matches!(job, Job::Batch { .. }) {
+        let options = choices.batch_options(app.model.prefs.low_memory_export);
+        let items = app.model.batch_items(&queue, &options);
+        let problems = export_preflight::problems(&items);
+        if problems.is_empty() {
+            start_batch(app, &job, &choices, folder, queue, options, cx);
+            return;
+        }
+        let flagged: HashSet<(PathBuf, Option<String>)> =
+            problems.iter().map(|problem| (problem.photo.clone(), problem.variant.clone())).collect();
+        let skippable = queue.iter().any(|item| !flagged.contains(&(item.photo.clone(), item.variant.clone())));
+        let mut detail = if skippable {
+            String::from("Fix these or skip them for this export.\n\n")
+        } else {
+            String::from("Fix these, then export again.\n\n")
+        };
+        let lines: Vec<String> = problems
+            .iter()
+            .take(8)
+            .map(|problem| format!("{}: {}", problem.title, problem.reason))
+            .collect();
+        detail.push_str(&lines.join("\n"));
+        if problems.len() > 8 {
+            detail.push_str(&format!("\n…and {} more.", problems.len() - 8));
+        }
+        let heading = if flagged.len() == queue.len() {
+            if queue.len() == 1 { "This photograph can’t export as saved".to_string() } else { "These photographs can’t export as saved".to_string() }
+        } else {
+            format!("{} of {} photographs can’t export as saved", flagged.len(), queue.len())
+        };
+        let alert = if skippable {
+            Alert::new(heading.clone(), Some(&detail), vec![Button::new("Skip These and Export"), Button::cancel("Cancel and Fix")])
+        } else {
+            Alert::new(heading, Some(&detail), vec![Button::cancel("Close and Fix")])
+        };
+        let answer = app.ask(alert, cx);
+        if skippable {
+            cx.spawn(async move |this, cx| {
+                if !answer.recv().await.is_ok_and(|answer| answer.button == 0) {
+                    return;
+                }
+                let _ = this.update(cx, |app, cx| {
+                    let kept: Vec<_> = queue
+                        .into_iter()
+                        .filter(|item| !flagged.contains(&(item.photo.clone(), item.variant.clone())))
+                        .collect();
+                    if !kept.is_empty() {
+                        start_batch(app, &job, &choices, folder, kept, options, cx);
+                    }
+                });
+            })
+            .detach();
+        } else {
+            cx.spawn(async move |_this, _cx| {
+                let _ = answer.recv().await;
+            })
+            .detach();
+        }
+        return;
+    }
     if let Err(error) = std::fs::create_dir_all(&folder) {
         app.model.refuse(&format!("Cannot use that folder: {error}"));
         app.after_model_update(cx);
@@ -422,10 +485,7 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     app.model.prefs.save();
     app.export_card = None;
     match job {
-        Job::Batch { .. } => {
-            let options = choices.batch_options(app.model.prefs.low_memory_export);
-            app.model.export_batch(queue, folder, options, None);
-        }
+        Job::Batch { .. } => {}
         Job::Preview | Job::Export => {
             let typed = if name.is_empty() { app.model.default_name(choices.format) } else { name };
             // The picked format owns the extension: a typed one never wins here.
@@ -455,6 +515,31 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         }
         Job::Progress => {}
     }
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+/// Starts a checked batch: makes the folder, stores the choices and hands
+/// the queue to the model. The card closes only here, after any choice.
+fn start_batch(
+    app: &mut NegsApp,
+    job: &Job,
+    choices: &Choices,
+    folder: PathBuf,
+    queue: Vec<negs_library::Item>,
+    options: batch::Options,
+    cx: &mut Context<NegsApp>,
+) {
+    if let Err(error) = std::fs::create_dir_all(&folder) {
+        app.model.refuse(&format!("Cannot use that folder: {error}"));
+        app.after_model_update(cx);
+        cx.notify();
+        return;
+    }
+    choices.store(&mut app.model.prefs, job, Some(folder.clone()));
+    app.model.prefs.save();
+    app.export_card = None;
+    app.model.export_batch(queue, folder, options, None);
     app.after_model_update(cx);
     cx.notify();
 }

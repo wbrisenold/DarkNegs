@@ -16,6 +16,7 @@ mod batch_view;
 mod compare_view;
 mod copy_edits;
 mod export_card;
+mod export_preflight;
 mod crop_view;
 mod develop_capsule;
 mod develop_rail;
