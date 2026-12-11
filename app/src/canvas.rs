@@ -810,9 +810,9 @@ fn zoom_step(app: &mut NegsApp, factor: f64, cx: &mut Context<NegsApp>) {
     cx.notify();
 }
 
-/// A pinch that moves zoom: over the photograph, nothing over it, not still.
+/// A pinch that moves zoom: a real delta, a photograph, nothing over it.
 /// Cards, alerts and menus take the gesture, as they take a click.
-fn pinch_over_photo(app: &NegsApp, event: &PinchEvent) -> bool {
+fn pinch_zooms(app: &NegsApp, event: &PinchEvent) -> bool {
     event.delta.abs() > 0.0005
         && app.model.source.is_some()
         && !app.model.cropping()
@@ -821,6 +821,11 @@ fn pinch_over_photo(app: &NegsApp, event: &PinchEvent) -> bool {
         && !app.alerts.showing()
         && app.menu.is_none()
         && app.menu_bar.is_none()
+}
+
+/// The same pinch inside the canvas: the capture path has no hover test.
+fn pinch_over_canvas(app: &NegsApp, event: &PinchEvent) -> bool {
+    pinch_zooms(app, event)
         && rect_of(app.canvas.last_canvas_bounds).contains(negs_app::crop::Point {
             x: f32::from(event.position.x) as f64,
             y: f32::from(event.position.y) as f64,
@@ -1528,14 +1533,14 @@ pub fn render_canvas(
             }
         }))
         .on_pinch(cx.listener(|this, event: &PinchEvent, _window, cx| {
-            if pinch_over_photo(this, event) {
+            if pinch_zooms(this, event) {
                 zoom_step(this, pinch_factor(event.delta), cx);
             }
         }))
         .capture_pinch(cx.listener(|this, event: &PinchEvent, window, cx| {
             // Hover is off after a key press, so `on_pinch` drops the gesture;
             // take it here until the pointer moves again.
-            if window.last_input_was_keyboard() && pinch_over_photo(this, event) {
+            if window.last_input_was_keyboard() && pinch_over_canvas(this, event) {
                 zoom_step(this, pinch_factor(event.delta), cx);
             }
         }))

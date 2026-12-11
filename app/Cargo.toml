@@ -28,11 +28,15 @@ onnx = ["dep:ort"]
 # time. Optional: `--no-default-features` keeps the python3 path.
 ort = { version = "=2.0.0-rc.15", optional = true }
 # GPUI's own Windows manifest (windows-manifest) lacks longPathAware and the
-# supported-OS entry: app/build.rs embeds negs.manifest instead.
-gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+# supported-OS entry: app/build.rs embeds negs.manifest instead. `wayland` and
+# `x11` on this crate are empty: the backend comes from gpui_platform below.
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit"] }
 # The platform entry point: `gpui_platform::application()` replaced
-# `Application::new()` in GPUI 0.3.
-gpui_platform = "0.3.0"
+# `Application::new()` in GPUI 0.3. Its display backends are off by default
+# here (gpui_platform_linux is `default-features = false`), and without them
+# the app starts headless: no window, no error. Wayland only: the x11 feature
+# needs zed-xim `=0.3.0`, which is not on crates.io (upstream pin).
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
 negs-app = { path = "../crates/negs-app" }
 negs-marks = { path = "../crates/negs-marks" }
 negs-library = { path = "../crates/negs-library" }

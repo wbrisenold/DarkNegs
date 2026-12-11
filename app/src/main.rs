@@ -2115,6 +2115,18 @@ fn main() {
     let startup = StartupReport::new();
     let cli_path = cli_photo_arg();
     win::hold_lifetime_mutex();
+    // No window and no message is the worst failure: say it and stop. The
+    // Wayland-only build starts headless when its display is missing.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("NEGS_HEADLESS").is_none()
+        && std::env::var_os("WAYLAND_DISPLAY").is_none()
+        && std::env::var_os("WAYLAND_SOCKET").is_none()
+    {
+        eprintln!(
+            "Negs needs a Wayland display: set WAYLAND_DISPLAY, or NEGS_HEADLESS=1 to run without a window. This build has no X11 backend."
+        );
+        std::process::exit(1);
+    }
     // One Negs: a second hands its photograph to the first and goes.
     if std::env::var_os("NEGS_ALLOW_MULTIPLE").is_none() {
         let absolute = cli_path.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()));
