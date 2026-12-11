@@ -8,6 +8,10 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+# Cargo runs from repo root, so rustup would miss the app's pin. Pass it on.
+pin="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' app/rust-toolchain.toml 2>/dev/null || true)"
+[[ -n "$pin" ]] && export RUSTUP_TOOLCHAIN="$pin"
+
 app_bin="app/target/release/Negs"
 helper_bin="target/release/spektrafilm-native"
 
