@@ -748,19 +748,19 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     }
     let style = TextInputStyle { width: 64.0, height: 22.0, font_size: 12.5, align_right: true, ..Default::default() };
     let card = app.export_card.as_ref()?;
-    let pixels = (choices.edge != Edge::Full).then(|| {
+    let pixels = if choices.edge != Edge::Full { Some({
         div()
             .flex()
             .items_center()
             .gap(px(6.0))
-            .child(render_text_input("export-pixels", &card.pixels, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 0, w, cx), |this, w, _cx| {
+            .child(render_text_input("export-pixels", &card.pixels, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 0, w, cx), |this, w, cx| {
                 if let Some(c) = &this.export_card {
                     c.pixels.focus_handle.focus(w, cx)
                 }
             }))
             .child(div().text_size(px(12.0)).text_color(theme.dim).child("px"))
             .into_any_element()
-    });
+    }) } else { None };
     let edges = Edge::ALL
         .into_iter()
         .map(|e| {
@@ -798,7 +798,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
             .flex()
             .items_center()
             .gap(px(6.0))
-            .child(render_text_input("export-quality", &card.quality, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 1, w, cx), |this, w, _cx| {
+            .child(render_text_input("export-quality", &card.quality, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 1, w, cx), |this, w, cx| {
                 if let Some(c) = &this.export_card {
                     c.quality.focus_handle.focus(w, cx)
                 }
@@ -809,14 +809,14 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     }
     if let Job::Batch { first, .. } = &job {
         let card = app.export_card.as_ref()?;
-        let custom = (choices.naming == Naming::Custom).then(|| {
-            render_text_input("export-custom", &card.custom, TextInputStyle { width: 150.0, height: 22.0, font_size: 12.5, ..Default::default() }, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 2, w, cx), |this, w, _cx| {
+        let custom = if choices.naming == Naming::Custom { Some({
+            render_text_input("export-custom", &card.custom, TextInputStyle { width: 150.0, height: 22.0, font_size: 12.5, ..Default::default() }, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 2, w, cx), |this, w, cx| {
                 if let Some(c) = &this.export_card {
                     c.custom.focus_handle.focus(w, cx)
                 }
             })
             .into_any_element()
-        });
+        }) } else { None };
         let namings = Naming::ALL
             .into_iter()
             .map(|n| {
@@ -843,7 +843,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     // Where it writes: typed here, so no second window opens.
     let card = app.export_card.as_ref()?;
     let folder_style = TextInputStyle { width: 320.0, height: 22.0, font_size: 12.5, ..Default::default() };
-    let folder = render_text_input("export-folder", &card.folder, folder_style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 3, w, cx), |this, w, _cx| {
+    let folder = render_text_input("export-folder", &card.folder, folder_style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 3, w, cx), |this, w, cx| {
         if let Some(c) = &this.export_card {
             c.folder.focus_handle.focus(w, cx)
         }
@@ -852,7 +852,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     body = body.child(row("export-folder-row", "Folder", vec![], Some(folder), cx));
     if !matches!(job, Job::Batch { .. }) {
         let card = app.export_card.as_ref()?;
-        let name = render_text_input("export-name", &card.name, folder_style, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 4, w, cx), |this, w, _cx| {
+        let name = render_text_input("export-name", &card.name, folder_style, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 4, w, cx), |this, w, cx| {
             if let Some(c) = &this.export_card {
                 c.name.focus_handle.focus(w, cx)
             }
