@@ -431,7 +431,15 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             // The picked format owns the extension: a typed one never wins here.
             let typed = Path::new(&typed).with_extension(choices.format.extension());
             let (path, format) = destination(folder.join(typed), choices.format);
-            let path = free_name(path);
+            let path = match free_name(path) {
+                Ok(path) => path,
+                Err(reason) => {
+                    app.model.refuse(&reason);
+                    app.after_model_update(cx);
+                    cx.notify();
+                    return;
+                }
+            };
             choices.format = format;
             if job == Job::Export {
                 if let Some(reason) = app.model.export_refusal() {
@@ -452,24 +460,52 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
 }
 
 /// A path no file has: `name_2.ext`, `name_3.ext`, …… The save dialog asked
-/// before; the card must not write over a file unasked.
-fn free_name(path: PathBuf) -> PathBuf {
+/// before; the card must not write over a file unasked, so a search with
+/// nothing free is an error, never the taken name.
+fn free_name(path: PathBuf) -> Result<PathBuf, String> {
     if !path.exists() {
-        return path;
+        return Ok(path);
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
-    for n in 2..1000 {
+    for n in 2..10_000 {
         let name = match &ext {
             Some(ext) => format!("{stem}_{n}.{ext}"),
             None => format!("{stem}_{n}"),
         };
         let candidate = path.with_file_name(name);
         if !candidate.exists() {
-            return candidate;
+            return Ok(candidate);
         }
     }
-    path
+    Err(format!("There is no free name beside {}.", path.display()))
+}
+
+#[cfg(test)]
+mod free_name_tests {
+    use super::free_name;
+
+    #[test]
+    fn a_taken_name_never_comes_back() {
+        let dir = std::env::temp_dir().join(format!("negs-free-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("shot.jpg");
+        std::fs::write(&base, b"x").unwrap();
+        std::fs::write(dir.join("shot_2.jpg"), b"x").unwrap();
+        let got = free_name(base.clone()).unwrap();
+        assert_eq!(got.file_name().unwrap(), "shot_3.jpg");
+        assert_ne!(got, base);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_free_name_is_kept() {
+        let dir = std::env::temp_dir().join(format!("negs-free-name-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("shot.jpg");
+        assert_eq!(free_name(base.clone()).unwrap(), base);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 pub fn lut_name(state: &negs_app::state::EditState) -> String {
