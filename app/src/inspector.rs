@@ -611,7 +611,7 @@ fn render_row(
                     on_edit_key: Box::new(|this, id, ev, win, cx| {
                         handle_slider_edit_key(this, id, ev, win, cx);
                     }),
-                    on_edit_focus: Box::new(|this, win, _cx| {
+                    on_edit_focus: Box::new(|this, win, cx| {
                         if let Some((_, st)) = &this.inspector.editing_slider {
                             win.focus(&st.focus_handle, cx);
                         }
@@ -1985,7 +1985,7 @@ fn render_color_picker_popover(
                             TextInputOutcome::Ignored => {}
                         }
                     },
-                    |this, window, _cx| {
+                    |this, window, cx| {
                         if let Some(p) = &this.inspector.open_color_picker {
                             window.focus(&p.hex_input.focus_handle, cx);
                         }
@@ -2468,7 +2468,7 @@ fn mask_slider(
             on_edit_key: Box::new(|this, id, event, win, cx| {
                 handle_slider_edit_key(this, id, event, win, cx);
             }),
-            on_edit_focus: Box::new(|this, win, _cx| {
+            on_edit_focus: Box::new(|this, win, cx| {
                 if let Some((_, state)) = &this.inspector.editing_slider {
                     win.focus(&state.focus_handle, cx);
                 }
@@ -3045,7 +3045,7 @@ fn retouch_slider(
             on_edit_key: Box::new(|this, id, event, win, cx| {
                 handle_slider_edit_key(this, id, event, win, cx)
             }),
-            on_edit_focus: Box::new(|this, win, _cx| {
+            on_edit_focus: Box::new(|this, win, cx| {
                 if let Some((_, state)) = &this.inspector.editing_slider {
                     win.focus(&state.focus_handle, cx);
                 }

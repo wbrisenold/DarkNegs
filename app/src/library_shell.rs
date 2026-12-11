@@ -827,7 +827,7 @@ fn centre(
             }
             cx.notify();
         },
-        |this, window, _cx| {
+        |this, window, cx| {
             this.library.search.focus_handle.focus(window, cx);
         },
     );
@@ -971,7 +971,7 @@ fn centre(
                 }
                 cx.notify();
             },
-            |this, window, _cx| {
+            |this, window, cx| {
                 if let Some(state) = &this.library.new_folder {
                     state.focus_handle.focus(window, cx);
                 }

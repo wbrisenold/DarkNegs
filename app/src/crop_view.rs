@@ -617,7 +617,7 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                 .child(row_label("Ratio", false, &theme).flex_1())
                 .child(render_text_input("crop-ratio-w", &app.crop_panel.width, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, true, cx), |this, w, cx| this.crop_panel.width.focus_handle.focus(w, cx)))
                 .child(div().font(word_font.clone()).text_size(px(word_size)).text_color(theme.dim).child("×"))
-                .child(render_text_input("crop-ratio-h", &app.crop_panel.height, style, &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, false, cx), |this, w, _cx| this.crop_panel.height.focus_handle.focus(w, cx))),
+                .child(render_text_input("crop-ratio-h", &app.crop_panel.height, style, &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, false, cx), |this, w, cx| this.crop_panel.height.focus_handle.focus(w, cx))),
         );
     }
     // Orientation: two words, the chosen one in paper with the pencil under it.
