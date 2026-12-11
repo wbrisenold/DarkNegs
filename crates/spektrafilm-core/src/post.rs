@@ -338,7 +338,52 @@ fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] 
     .map(|v| v.clamp(0.0, 1.0))
 }
 
+fn decode_mask_png(encoded: &str) -> Option<image::GrayImage> {
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()
+        .and_then(|png| image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok())
+        .map(|mask| mask.to_luma8())
+        .filter(|mask| mask.width() > 0 && mask.height() > 0)
+}
+
+fn decode_patch_png(encoded: &str) -> Option<image::RgbImage> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    let patch = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .ok()?
+        .to_rgb8();
+    (patch.width() > 0 && patch.height() > 0).then_some(patch)
+}
+
+/// A layer changes the render when a slider is off zero or it carries a repair.
+fn repaints(layer: &BackgroundMaskLayer) -> bool {
+    layer.exposure_ev != 0.0
+        || layer.temperature != 0.0
+        || layer.tint != 0.0
+        || layer.saturation != 0.0
+        || !layer.inpaint_patch_png_base64.is_empty()
+}
+
 impl PostParams {
+    /// Background mask layers whose stored mask or repair PNG cannot be read.
+    /// A layer that paints nothing, or changes nothing, stays quiet: the render
+    /// loses nothing until the layer is used.
+    pub fn unreadable_mask_layers(&self) -> Vec<usize> {
+        let mut unreadable = Vec::new();
+        for (index, layer) in self.background_masks.iter().enumerate() {
+            if !repaints(layer) || layer.mask_png_base64.is_empty() {
+                continue;
+            }
+            let mask_reads = decode_mask_png(&layer.mask_png_base64).is_some();
+            let patch_reads = layer.inpaint_patch_png_base64.is_empty()
+                || decode_patch_png(&layer.inpaint_patch_png_base64).is_some();
+            if !mask_reads || !patch_reads {
+                unreadable.push(index);
+            }
+        }
+        unreadable
+    }
+
     pub fn is_identity(&self) -> bool {
         self.brightness == 0.0
             && self.contrast == 0.0
@@ -693,40 +738,24 @@ impl PostProcess {
                 .collect()
         };
         let decode_mask = |encoded: &str| {
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .ok()
-                .and_then(|png| {
-                    image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()
-                })
-                .map(|mask| mask.to_luma8())
-                .filter(|mask| mask.width() > 0 && mask.height() > 0)
-                .map(|mask| {
-                    let longest = mask.width().max(mask.height());
-                    if longest > 4096 {
-                        let scale = 4096.0 / longest as f32;
-                        image::imageops::resize(
-                            &mask,
-                            ((mask.width() as f32 * scale).round() as u32).max(1),
-                            ((mask.height() as f32 * scale).round() as u32).max(1),
-                            image::imageops::FilterType::Triangle,
-                        )
-                    } else {
-                        mask
-                    }
-                })
+            decode_mask_png(encoded).map(|mask| {
+                let longest = mask.width().max(mask.height());
+                if longest > 4096 {
+                    let scale = 4096.0 / longest as f32;
+                    image::imageops::resize(
+                        &mask,
+                        ((mask.width() as f32 * scale).round() as u32).max(1),
+                        ((mask.height() as f32 * scale).round() as u32).max(1),
+                        image::imageops::FilterType::Triangle,
+                    )
+                } else {
+                    mask
+                }
+            })
         };
         let target_space = RgbColourspace::output(color_space);
         let decode_patch = |layer: &BackgroundMaskLayer| {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(&layer.inpaint_patch_png_base64)
-                .ok()?;
-            let patch = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-                .ok()?
-                .to_rgb8();
-            if patch.width() == 0 || patch.height() == 0 {
-                return None;
-            }
+            let patch = decode_patch_png(&layer.inpaint_patch_png_base64)?;
             let source_space = if layer.inpaint_color_space.is_empty() {
                 target_space
             } else {
@@ -1149,6 +1178,38 @@ mod tests {
     fn partial_elastic_color_defaults_to_identity() {
         let post: PostParams = serde_json::from_str(r#"{"elastic_color": {}}"#).unwrap();
         assert!(post.is_identity());
+    }
+
+    #[test]
+    fn an_unreadable_mask_layer_is_named_not_dropped() {
+        let edit = params(|p| {
+            p.background_masks = vec![BackgroundMaskLayer {
+                id: "spot".into(),
+                mask_png_base64: "not a png".into(),
+                exposure_ev: 1.0,
+                ..Default::default()
+            }];
+        });
+        assert_eq!(edit.unreadable_mask_layers(), vec![0]);
+        assert!(!edit.is_identity());
+    }
+
+    #[test]
+    fn a_mask_layer_that_paints_nothing_stays_quiet() {
+        let empty = params(|p| {
+            p.background_masks = vec![BackgroundMaskLayer {
+                exposure_ev: 1.0,
+                ..Default::default()
+            }];
+        });
+        assert!(empty.unreadable_mask_layers().is_empty());
+        let unused = params(|p| {
+            p.background_masks = vec![BackgroundMaskLayer {
+                mask_png_base64: "not a png".into(),
+                ..Default::default()
+            }];
+        });
+        assert!(unused.unreadable_mask_layers().is_empty());
     }
 
     #[test]

@@ -2357,6 +2357,23 @@ impl Session {
                     );
                     stage_started = Instant::now();
                 }
+                // A mask layer that cannot be read must name itself on screen,
+                // not drop its correction and render as if it ran.
+                if let Some(index) = pipeline
+                    .params
+                    .post
+                    .unreadable_mask_layers()
+                    .first()
+                    .copied()
+                {
+                    let layer = &pipeline.params.post.background_masks[index];
+                    let name = if layer.id.is_empty() {
+                        (index + 1).to_string()
+                    } else {
+                        layer.id.clone()
+                    };
+                    bail!("Mask layer {name} could not be read.");
+                }
                 let backend = self
                     .backend
                     .get_or_insert_with(spektrafilm_gpu::select_backend);
