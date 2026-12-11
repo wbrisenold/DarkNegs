@@ -11,15 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static MADE: AtomicU64 = AtomicU64::new(0);
 
 /// A file the app owns in the temp folder. Deleted on drop.
-// Callers arrive with the private-temp-file tickets; the allow goes with them.
 #[derive(Debug)]
-#[allow(dead_code)]
 pub struct TempFile {
     path: PathBuf,
     file: Option<File>,
 }
 
-#[allow(dead_code)]
 impl TempFile {
     /// Makes `negs-<stem>-<pid>-<n>.<extension>` and opens it held. A name
     /// another process already owns is skipped: `create_new` refuses an
