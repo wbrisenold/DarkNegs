@@ -41,6 +41,7 @@ mod settings_window;
 mod sheet;
 mod status;
 mod strip;
+mod temp_file;
 mod theme_gpui;
 mod trace_ui;
 mod updates;
