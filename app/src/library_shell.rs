@@ -1111,18 +1111,7 @@ fn centre(
     });
 
     let body = if !app.model.browse.has_catalog() {
-        empty_state(
-            theme,
-            "Make an album",
-            "Albums hold folders and folders hold photographs. The files stay where they are.",
-            "New Album…",
-            cx,
-            |this, _window, cx| {
-                this.library.new_album = true;
-                this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
-                cx.notify();
-            },
-        )
+        first_run_state(theme, cx)
     } else if cards.is_empty() {
         let narrowed = !chips.is_empty() || !app.model.browse.review_filters().is_empty();
         let album = app.model.browse.folder_filter().is_some_and(|scope| !scope.contains('/'));
@@ -1589,26 +1578,88 @@ fn empty_state(
                 .font(action_font)
                 .text_size(px(11.0))
                 .text_color(theme.paper)
-                .child(
-                    div()
-                        .id("library-empty-action")
-                        .relative()
-                        .cursor_pointer()
-                        .group("library-empty-action")
-                        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(px(-2.0))
-                                .h(px(1.0))
-                                .bg(theme.track)
-                                .group_hover("library-empty-action", move |style| style.bg(theme.dim)),
-                        )
-                        .child(action),
-                ),
+                .child(empty_link(theme, "library-empty-action", action, cx, on_click)),
         )
+        .into_any_element()
+}
+
+/// The empty Library before any album: open the samples, or make an album.
+fn first_run_state(theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let head_font = theme.ui_font(FontWeight::SEMIBOLD);
+    let note_font = theme.ui_font(FontWeight::NORMAL);
+    let action_font = theme.ui_font(FontWeight::MEDIUM);
+    div()
+        .id("library-first-run")
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .px(px(24.0))
+        .text_center()
+        .child(
+            div()
+                .font(head_font)
+                .text_size(px(17.0))
+                .text_color(theme.paper)
+                .child("Your library is empty"),
+        )
+        .child(
+            div()
+                .pt(px(9.0))
+                .font(note_font)
+                .text_size(px(11.0))
+                .text_color(theme.dim)
+                .child("Open four sample photographs, or make an album of your own. Files stay where they are."),
+        )
+        .child(
+            div()
+                .pt(px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(22.0))
+                .font(action_font)
+                .text_size(px(11.0))
+                .text_color(theme.paper)
+                .child(empty_link(theme, "library-open-samples", "Open Sample Library", cx, |this, window, cx| {
+                    this.open_sample_library(window, cx)
+                }))
+                .child(empty_link(theme, "library-empty-action", "New Album…", cx, |this, _window, cx| {
+                    this.library.new_album = true;
+                    this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
+                    cx.notify();
+                })),
+        )
+        .into_any_element()
+}
+
+/// One link in the empty Library; its own id keeps the hover underline separate.
+fn empty_link(
+    theme: &GpuiTheme,
+    id: &'static str,
+    action: &'static str,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .relative()
+        .cursor_pointer()
+        .group(id)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(-2.0))
+                .h(px(1.0))
+                .bg(theme.track)
+                .group_hover(id, move |style| style.bg(theme.dim)),
+        )
+        .child(action)
         .into_any_element()
 }
 
@@ -3499,6 +3550,32 @@ fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: 
 impl NegsApp {
     /// Lists photographs in album or folder rail shows. Files stay put; catalog
     /// only names them.
+    /// First run: unpack the samples into app data, add them to the catalog
+    /// and open the first in Develop. The Library keeps them for later.
+    pub fn open_sample_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = match crate::samples::install() {
+            Ok(folder) => folder,
+            Err(error) => {
+                self.library.report = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        if let Err(error) = self.model.library_adopt_folder(&folder) {
+            self.library.report = Some(error);
+            cx.notify();
+            return;
+        }
+        let first = self.model.browse.shown().first().map(|photo| photo.item());
+        self.after_model_update(cx);
+        if let Some(item) = first {
+            open_in_develop(self, item, window, cx);
+        } else {
+            self.library.report = Some("The sample library has no photographs.".into());
+            cx.notify();
+        }
+    }
+
     pub fn import_into_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.model.browse.has_catalog() {
             self.library.report = Some("Make an album to import into.".into());

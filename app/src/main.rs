@@ -35,6 +35,7 @@ mod place;
 mod presets;
 mod referent_lut;
 mod retouch;
+mod samples;
 mod print;
 mod menu_bar;
 mod menu_state;
