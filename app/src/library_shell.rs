@@ -3548,8 +3548,6 @@ fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: 
 // MARK: Actions
 
 impl NegsApp {
-    /// Lists photographs in album or folder rail shows. Files stay put; catalog
-    /// only names them.
     /// First run: unpack the samples into app data, add them to the catalog
     /// and open the first in Develop. The Library keeps them for later.
     pub fn open_sample_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3576,6 +3574,8 @@ impl NegsApp {
         }
     }
 
+    /// Lists photographs in album or folder rail shows. Files stay put; catalog
+    /// only names them.
     pub fn import_into_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.model.browse.has_catalog() {
             self.library.report = Some("Make an album to import into.".into());

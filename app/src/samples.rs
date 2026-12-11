@@ -3,6 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+/// Terms of the set, written beside the copies so they travel with them.
+const LICENSE: &str = include_str!("../assets/samples/LICENSE.txt");
+const README: &str = include_str!("../assets/samples/README.md");
+
 /// The bundled photographs and the names the Library shows.
 pub const SAMPLES: &[(&str, &[u8])] = &[
     ("Morning Coast.jpg", include_bytes!("../assets/samples/Morning Coast.jpg")),
@@ -29,6 +33,10 @@ fn install_in(folder: &Path) -> Result<PathBuf, String> {
         negs_app::session::write_atomic(&path, bytes)
             .map_err(|error| format!("The sample photograph {name} could not be written: {error}"))?;
     }
+    negs_app::session::write_atomic(&folder.join("LICENSE.txt"), LICENSE.as_bytes())
+        .map_err(|error| format!("The sample licence could not be written: {error}"))?;
+    negs_app::session::write_atomic(&folder.join("README.md"), README.as_bytes())
+        .map_err(|error| format!("The sample readme could not be written: {error}"))?;
     Ok(folder.to_path_buf())
 }
 
@@ -41,7 +49,15 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("negs-samples-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         install_in(&folder).unwrap();
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), SAMPLES.len());
+        let photos = std::fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jpg")))
+            .count();
+        assert_eq!(photos, SAMPLES.len());
+        assert_eq!(negs_library::folder::listing(&folder, true).unwrap().photos.len(), SAMPLES.len());
+        let licence = std::fs::read_to_string(folder.join("LICENSE.txt")).unwrap();
+        assert!(licence.contains("CC0"), "the copies carry their terms");
         let first = folder.join(SAMPLES[0].0);
         std::fs::write(&first, b"edited").unwrap();
         install_in(&folder).unwrap();

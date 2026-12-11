@@ -1027,7 +1027,7 @@ impl NegsApp {
             "Negs remains installed. You can uninstall it after it quits."
         };
         let detail = format!(
-            "This removes your settings, presets, saved editing session and caches. Your current adjustments will be discarded. Original photographs and exported images are kept.\n\n{after}"
+            "This removes your settings, presets, saved editing session, caches and the sample library. Your current adjustments will be discarded. Original photographs and exported images are kept.\n\n{after}"
         );
         // Asked from Settings: the editing window comes forward to ask.
         let answer = self.ask_front(
