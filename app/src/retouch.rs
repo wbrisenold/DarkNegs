@@ -594,8 +594,15 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     };
     // The engine opens RAW, TIFF and JPEG only, so the preview goes out as
     // a high-quality JPEG.
-    let path = std::env::temp_dir().join(format!("negs-retouch-open-{}.jpg", image.id));
-    if let Err(error) = write_preview(&path, &pixels, image.width, image.height) {
+    let preview_file = match crate::temp_file::TempFile::create("retouch-open", "jpg") {
+        Ok(file) => file,
+        Err(error) => {
+            app.retouch.status = Some(format!("The retouch preview could not be written: {error}"));
+            cx.notify();
+            return;
+        }
+    };
+    if let Err(error) = write_preview(preview_file.path(), &pixels, image.width, image.height) {
         app.retouch.status = Some(error);
         cx.notify();
         return;
@@ -610,9 +617,8 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let task = cx.background_executor().spawn(async move {
         let result = (|| -> Result<Vec<u8>, String> {
             let mut engine = engine.lock().map_err(|_| "The retouch engine is busy.".to_string())?;
-            engine.open(&path)?;
+            engine.open(preview_file.path())?;
             let response = engine.render(look)?;
-            let _ = std::fs::remove_file(&path);
             let bytes = decode_preview(&response)?;
             if hair > 0.0 {
                 run_hair(&binary, &bytes, hair)
@@ -780,8 +786,15 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     if app.retouch.running {
         return;
     }
-    let script = std::env::temp_dir().join(format!("negs-retouch-setup-{}.sh", std::process::id()));
-    if let Err(error) = std::fs::write(&script, SETUP_SCRIPT) {
+    let mut script = match crate::temp_file::TempFile::create("retouch-setup", "sh") {
+        Ok(file) => file,
+        Err(error) => {
+            app.retouch.status = Some(format!("The retouch setup script could not be written: {error}"));
+            cx.notify();
+            return;
+        }
+    };
+    if let Err(error) = script.write(SETUP_SCRIPT.as_bytes()) {
         app.retouch.status = Some(format!("The retouch setup script could not be written: {error}"));
         cx.notify();
         return;
@@ -790,8 +803,7 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     app.retouch.status = Some("Installing the retouch engine and its models… this can take a few minutes.".into());
     cx.notify();
     let task = cx.background_executor().spawn(async move {
-        let run = Command::new("bash").arg(&script).output().map_err(|error| format!("The setup script did not start: {error}"))?;
-        let _ = std::fs::remove_file(&script);
+        let run = Command::new("bash").arg(script.path()).output().map_err(|error| format!("The setup script did not start: {error}"))?;
         if run.status.success() {
             Ok(())
         } else {
@@ -846,8 +858,11 @@ fn decode_picture(bytes: &[u8]) -> Option<Picture> {
 /// The beta hair pass: the engine's `flyaways` tool and LaMa in the engine's
 /// own venv, on the JPEG the render just produced.
 fn run_hair(engine_bin: &Path, jpeg: &[u8], amount: f64) -> Result<Vec<u8>, String> {
-    let script = std::env::temp_dir().join(format!("negs-retouch-hair-{}.py", std::process::id()));
-    std::fs::write(&script, HAIR_SCRIPT).map_err(|error| format!("The hair pass could not write its helper: {error}"))?;
+    let mut script = crate::temp_file::TempFile::create("retouch-hair", "py")
+        .map_err(|error| format!("The hair pass could not write its helper: {error}"))?;
+    script
+        .write(HAIR_SCRIPT.as_bytes())
+        .map_err(|error| format!("The hair pass could not write its helper: {error}"))?;
     let python = engine_bin
         .parent()
         .ok_or("The retouch engine path has no folder.")?
@@ -855,34 +870,29 @@ fn run_hair(engine_bin: &Path, jpeg: &[u8], amount: f64) -> Result<Vec<u8>, Stri
     if !python.is_file() {
         return Err("The retouch engine's Python was not found.".into());
     }
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_nanos())
-        .unwrap_or(0);
-    let input = std::env::temp_dir().join(format!("negs-retouch-hair-{}-{unique}.jpg", std::process::id()));
-    let output = std::env::temp_dir().join(format!("negs-retouch-hair-{}-{unique}-out.jpg", std::process::id()));
-    std::fs::write(&input, jpeg).map_err(|error| format!("The hair pass could not write its input: {error}"))?;
+    let mut input = crate::temp_file::TempFile::create("retouch-hair-in", "jpg")
+        .map_err(|error| format!("The hair pass could not write its input: {error}"))?;
+    input
+        .write(jpeg)
+        .map_err(|error| format!("The hair pass could not write its input: {error}"))?;
+    let output = crate::temp_file::TempFile::create("retouch-hair-out", "jpg")
+        .map_err(|error| format!("The hair pass could not write its output: {error}"))?;
     let run = Command::new(&python)
-        .arg(&script)
+        .arg(script.path())
         .arg("--input")
-        .arg(&input)
+        .arg(input.path())
         .arg("--output")
-        .arg(&output)
+        .arg(output.path())
         .arg("--amount")
         .arg(format!("{amount:.3}"))
         .output()
         .map_err(|error| format!("The hair pass did not start: {error}"))?;
-    let _ = std::fs::remove_file(&script);
     if !run.status.success() {
         let stderr = String::from_utf8_lossy(&run.stderr);
         let last = stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("the hair pass failed");
-        let _ = std::fs::remove_file(&input);
         return Err(format!("Stray hair removal failed: {last}"));
     }
-    let result = std::fs::read(&output).map_err(|error| format!("The hair pass wrote no image: {error}"));
-    let _ = std::fs::remove_file(&input);
-    let _ = std::fs::remove_file(&output);
-    result
+    std::fs::read(output.path()).map_err(|error| format!("The hair pass wrote no image: {error}"))
 }
 
 #[cfg(test)]
