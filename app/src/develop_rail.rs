@@ -92,6 +92,7 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
     let look = look_title(look_raw);
     // Mac tints a changed output look with the accent, like a tab's dot.
     let look_color = if matches!(look_raw, "" | "off") { theme.paper } else { theme.accent };
+    let referent_note = (look_raw == "referent_agx").then(crate::referent_lut::missing_note).flatten();
     let label_font = theme.ui_font(FontWeight::BOLD);
     let film_font = theme.mono_font(FontWeight::SEMIBOLD);
     let paper_font = theme.mono_font(FontWeight::MEDIUM);
@@ -198,6 +199,15 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
             },
             theme,
         ))
+        .when(referent_note.is_some(), |el| {
+            el.child(
+                div()
+                    .font(theme.ui_font(FontWeight::MEDIUM))
+                    .text_size(px(10.0))
+                    .text_color(theme.accent)
+                    .child(referent_note.clone().unwrap_or_default()),
+            )
+        })
         .into_any_element()
 }
 

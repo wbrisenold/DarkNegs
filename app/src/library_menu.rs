@@ -119,6 +119,17 @@ impl Entry {
     }
 }
 
+/// OUTPUT's rows: only looks that can run. Referent needs the user's LUT.
+fn render_look_entries(current: &str, referent_missing: bool) -> Vec<Entry> {
+    let titles = ["Original Tone", "AgX · Blender Base", "AgX · Referent Hue"];
+    negs_app::state::RENDER_LOOKS
+        .iter()
+        .enumerate()
+        .filter(|(_, look)| !(referent_missing && **look == "referent_agx"))
+        .map(|(i, look)| entry(titles[i], None, true, *look == current, Command::RenderLook(i)))
+        .collect()
+}
+
 fn entry(label: impl Into<SharedString>, hint: Option<&str>, enabled: bool, checked: bool, command: Command) -> Entry {
     Entry { label: label.into(), hint: hint.map(|h| SharedString::from(h.to_string())), enabled, checked, kind: Kind::Do(command) }
 }
@@ -382,12 +393,7 @@ impl NegsApp {
     /// AgX · Referent Hue.
     pub fn open_render_look_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let current = negs_app::json::string(&self.model.value("io.render_look")).to_string();
-        let titles = ["Original Tone", "AgX · Blender Base", "AgX · Referent Hue"];
-        let entries = titles
-            .iter()
-            .enumerate()
-            .map(|(i, title)| entry(*title, None, true, negs_app::state::RENDER_LOOKS[i] == current, Command::RenderLook(i)))
-            .collect();
+        let entries = render_look_entries(&current, crate::referent_lut::missing_note().is_some());
         self.menu = Some(MenuState::new(at, entries));
         cx.notify();
     }
@@ -862,6 +868,21 @@ mod stock_menu_tests {
         assert!(entries.iter().any(|(_, e)| e.as_ref().is_some_and(|(id, _)| id == "kodak_gold_200")));
         let papers = stock_entries(&model, true, false);
         assert!(papers.iter().any(|(_, e)| e.as_ref().is_some_and(|(id, _)| id == "kodak_portra_endura")));
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_referent_lut_leaves_its_look_out_of_the_menu() {
+        let entries = render_look_entries("off", true);
+        assert_eq!(entries.len(), 2, "only looks that can run");
+        assert!(entries.iter().all(|e| !e.label.contains("Referent")));
+        let entries = render_look_entries("referent_agx", false);
+        assert_eq!(entries.len(), 3);
+        assert!(entries[2].checked, "the chosen look stays checked");
     }
 }
 
