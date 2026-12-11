@@ -833,6 +833,10 @@ fn across(src: &Field, r: usize, dst: &mut Field, buf: &mut Vec<f32>) {
 /// it slides whole; and the right edge, where it runs out.
 fn box_sums(s: &[f32], a: usize, b: usize, r: usize, norm: f32, out: &mut [f32]) {
     let len = s.len();
+    // Empty slice, or a span past its end: nothing to sum, nothing to draw.
+    if len == 0 || a >= len {
+        return;
+    }
     let last = len.saturating_sub(r + 1);
     let mut sum: f32 = s[a.saturating_sub(r)..=(a + r).min(len - 1)].iter().sum();
     for x in a..b.min(r) {
@@ -879,6 +883,17 @@ mod tests {
 
     fn suite() -> std::sync::MutexGuard<'static, ()> {
         SUITE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn an_empty_span_draws_nothing() {
+        let _suite = suite();
+        let mut out = [1.0f32; 2];
+        box_sums(&[], 0, 0, 2, 1.0, &mut out);
+        assert_eq!(out, [1.0, 1.0]);
+        let mut out = [1.0f32; 2];
+        box_sums(&[1.0, 2.0], 5, 6, 1, 1.0, &mut out);
+        assert_eq!(out, [1.0, 1.0]);
     }
 
     fn ref_layers(layers: &[Layer]) -> Vec<reference::Layer> {
