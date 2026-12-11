@@ -996,7 +996,10 @@ pub fn export_tiled_to_file(
         crop.validate()?;
     }
     finish.save_options.check(output_path)?;
-    ensure!(
+    if let Some(reason) = finish.post.unreadable_mask_reason() {
+        return Err(anyhow::anyhow!(reason));
+    }
+    ensure!
         RgbColourspace::find(&params.io.output_color_space).is_some(),
         "Unknown output colour space: {}",
         params.io.output_color_space
