@@ -9,18 +9,22 @@ axis and every check run. The same commit is required for the two clean passes.
 
 ## Stage 1: score 10/10 twice
 
-- Commit: `5c9902aa` (baseline audit, 2026-12-11)
+- Commit: `5c9902aa` (audit pass 1, 2026-12-11)
 - Clean audits in a row: 0 of 2
+- Pass 1 is **partial and not counted**: four axes, focused source reading, no
+  build or UI evidence, and it inherited findings #105–#108 instead of filing
+  new ones. Result and Workflow are unscored. Pass 2 completes the six-axis
+  baseline.
 - Open findings: #105–#108
 
 | Axis | Score | Evidence | Report |
 | --- | --- | --- | --- |
-| Spec | 7 | Baseline report | [2026-12-11 baseline](2026-12-11-baseline.md) |
-| Design | 7 | Baseline report | [2026-12-11 baseline](2026-12-11-baseline.md) |
-| Correctness | 5 | Findings #105–#108 | [2026-12-11 baseline](2026-12-11-baseline.md) |
-| Quality | 6 | No gate yet | [2026-12-11 baseline](2026-12-11-baseline.md) |
-| Result | - | - | - |
-| Workflow | - | - | - |
+| Spec | 7 | Pass 1 report; limited coverage | [audit 1](2026-12-11-audit-1.md) |
+| Design | 7 | Pass 1 report; limited coverage | [audit 1](2026-12-11-audit-1.md) |
+| Correctness | 5 | Findings #105–#108; no test run | [audit 1](2026-12-11-audit-1.md) |
+| Quality | 6 | Pass 1 did not score the gate it later ran | [audit 1](2026-12-11-audit-1.md) |
+| Result | - | not scored | - |
+| Workflow | - | not scored | - |
 
 ## Stage 2: presentation-ready
 
