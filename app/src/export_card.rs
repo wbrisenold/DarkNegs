@@ -1066,7 +1066,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let taken = dir.join("DSC_1.jpg");
         std::fs::write(&taken, b"x").unwrap();
-        let free = free_name(taken.clone());
+        let free = free_name(taken.clone()).unwrap();
         assert_eq!(free, dir.join("DSC_1_2.jpg"));
         assert!(!free.exists());
         std::fs::remove_dir_all(&dir).unwrap();
