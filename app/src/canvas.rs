@@ -1,4 +1,4 @@
-//! Color-managed exact-fit photo canvas with zoom/pan, Before/After toggle,
+//! Color-managed exact-fit photo canvas with zoom/pan (wheel, pinch, keys), Before/After toggle,
 //! draggable Split-Screen divider, vector `negs-marks` overlay, drag-and-drop,
 //! and VRAM-safe `RenderImage` caching.
 //!
@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui::{
     BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
+    MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
     Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use negs_app::border::{BorderSettings, BorderStyle};
@@ -793,6 +793,40 @@ pub fn rect_of(b: Bounds<Pixels>) -> Rect {
     Rect::new(f32::from(b.origin.x) as f64, f32::from(b.origin.y) as f64, f32::from(b.size.width) as f64, f32::from(b.size.height) as f64)
 }
 
+/// One wheel notch or pinch event moves zoom by this factor at most.
+fn step_clamp(factor: f64) -> f64 {
+    factor.clamp(0.75, 1.35)
+}
+
+/// Pinch delta as a zoom factor: `0.1` is 10% in.
+fn pinch_factor(delta: f32) -> f64 {
+    step_clamp(1.0 + delta as f64)
+}
+
+/// One zoom step from the wheel or a pinch: zoom, leave Fit, repaint.
+fn zoom_step(app: &mut NegsApp, factor: f64, cx: &mut Context<NegsApp>) {
+    app.canvas.zoom_by(factor);
+    app.model.fit_image = false;
+    cx.notify();
+}
+
+/// A pinch that moves zoom: over the photograph, nothing over it, not still.
+/// Cards, alerts and menus take the gesture, as they take a click.
+fn pinch_over_photo(app: &NegsApp, event: &PinchEvent) -> bool {
+    event.delta.abs() > 0.0005
+        && app.model.source.is_some()
+        && !app.model.cropping()
+        && app.export_card.is_none()
+        && app.copy_edits.is_none()
+        && !app.alerts.showing()
+        && app.menu.is_none()
+        && app.menu_bar.is_none()
+        && rect_of(app.canvas.last_canvas_bounds).contains(negs_app::crop::Point {
+            x: f32::from(event.position.x) as f64,
+            y: f32::from(event.position.y) as f64,
+        })
+}
+
 /// Physical pixels per document pixel that fit the print in the band
 /// between the caption and the label, never past 1:1.
 pub fn fit_zoom(canvas: Rect, sf: f32, doc_w: f64, doc_h: f64) -> f64 {
@@ -1490,10 +1524,19 @@ pub fn render_canvas(
                 ScrollDelta::Lines(l) => l.y as f64 * 28.0,
             };
             if dy.abs() > 0.01 && this.model.source.is_some() {
-                let factor = (1.0 + dy * 0.0025).clamp(0.75, 1.35);
-                this.canvas.zoom_by(factor);
-                this.model.fit_image = false;
-                cx.notify();
+                zoom_step(this, step_clamp(1.0 + dy * 0.0025), cx);
+            }
+        }))
+        .on_pinch(cx.listener(|this, event: &PinchEvent, _window, cx| {
+            if pinch_over_photo(this, event) {
+                zoom_step(this, pinch_factor(event.delta), cx);
+            }
+        }))
+        .capture_pinch(cx.listener(|this, event: &PinchEvent, window, cx| {
+            // Hover is off after a key press, so `on_pinch` drops the gesture;
+            // take it here until the pointer moves again.
+            if window.last_input_was_keyboard() && pinch_over_photo(this, event) {
+                zoom_step(this, pinch_factor(event.delta), cx);
             }
         }))
         .on_mouse_down(
@@ -2118,6 +2161,15 @@ mod tests {
         assert!(!is_zoomed(true, 5.0, z));
         assert!(!is_zoomed(false, z * 1.004, z));
         assert!(is_zoomed(false, z * 1.25, z));
+    }
+
+    #[test]
+    fn a_pinch_is_one_clamped_zoom_step() {
+        assert!((pinch_factor(0.1) - 1.1).abs() < 1e-6);
+        assert!((pinch_factor(-0.1) - 0.9).abs() < 1e-6);
+        // A fast pinch still moves one step, not the whole gesture.
+        assert_eq!(pinch_factor(0.9), 1.35);
+        assert_eq!(pinch_factor(-0.9), 0.75);
     }
 
     #[test]
