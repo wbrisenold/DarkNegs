@@ -1,9 +1,11 @@
-//! The Library workspace (`LibraryWorkspaceView.swift`): one root folder
-//! read as a tree, the rail's sets, Review and folders with their counts, the
-//! search and its chips, a justified mosaic or a grid, the inspector, the
-//! selection bar, and the full-stage Review page.
+//! The Library workspace: albums from the catalog, the rail's sets, Review and
+//! folders with their counts, the search and its chips, a justified mosaic or a
+//! grid, the inspector, the selection bar, and the full-stage Review page.
 //!
-//! Marks live in each photograph's `.negs` sidecar; nothing is catalogued, and
+//! The repository rules describe one root folder read as a tree. This module
+//! ships albums instead; replacing them is a separate, undecided change.
+//!
+//! Marks live in each photograph's `.negs` sidecar, and
 //! the sheet only ever shows the embedded previews, never developing a RAW to
 //! browse. The tree, the sets, the search and the marks are
 //! `negs_library::browse`'s; this file is presentation, hit testing and input
