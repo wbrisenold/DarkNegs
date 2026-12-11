@@ -438,9 +438,9 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             .collect();
         detail.push_str(&lines.join("\n"));
         if problems.len() > 8 {
-            detail.push_str(&format!("\n…and {} more.", problems.len() - 8));
+            detail.push_str(&format!("\n…and {} more; Skip leaves these out too.", problems.len() - 8));
         }
-        let heading = if flagged.len() == queue.len() {
+        let heading = if !skippable {
             if queue.len() == 1 { "This photograph can’t export as saved".to_string() } else { "These photographs can’t export as saved".to_string() }
         } else {
             format!("{} of {} photographs can’t export as saved", flagged.len(), queue.len())
