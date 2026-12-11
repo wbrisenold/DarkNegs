@@ -61,3 +61,4 @@ jobs:
           cargo test --locked -p negs-cull
           cargo test --manifest-path crates/negs-app/Cargo.toml --locked
           cargo test --locked -p spektrafilm-core --test tiled_export
+          cargo test --locked -p spektrafilm-core --lib post::tests
