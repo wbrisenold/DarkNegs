@@ -199,16 +199,18 @@ fn infer_in_python(
         side,
         image::imageops::FilterType::Triangle,
     );
-    let script = std::env::temp_dir().join("negs-masks-infer.py");
-    if std::fs::read_to_string(&script).ok().as_deref() != Some(SCRIPT) {
-        std::fs::write(&script, SCRIPT).map_err(|error| error.to_string())?;
-    }
+    // Private name: another process cannot swap the file this runs.
+    let mut script = crate::temp_file::TempFile::create("masks-infer", "py")
+        .map_err(|error| format!("The mask helper could not be written: {error}"))?;
+    script
+        .write(SCRIPT.as_bytes())
+        .map_err(|error| format!("The mask helper could not be written: {error}"))?;
     let kind = match source.provider() {
         Some(Provider::Depth) => "depth",
         _ => "segmentation",
     };
     let mut child = Command::new("python3")
-        .arg(&script)
+        .arg(script.path())
         .arg("--model")
         .arg(model)
         .arg("--kind")
