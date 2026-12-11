@@ -10,7 +10,6 @@
 //! Prep's pickers take the next click; hold T to see it upside down.
 
 use std::sync::Arc;
-use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
     BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
@@ -1323,8 +1322,8 @@ pub fn render_canvas(
                         } else {
                             photo_bounds
                         };
-                        let _ = window.paint_image_fit(
-                            draw_bounds,
+                        let _ = window.paint_image(
+                            draw_bounds, draw_bounds,
                             Corners::default(),
                             prep.render_image.clone(),
                             0,
@@ -1416,8 +1415,8 @@ pub fn render_canvas(
                             && whole_photo
                             && let Some(overlay) = &scene.overlay
                         {
-                            let _ = window.paint_image_fit(
-                                photo_bounds,
+                            let _ = window.paint_image(
+                                photo_bounds, photo_bounds,
                                 Corners::default(),
                                 overlay.render_image.clone(),
                                 0,
@@ -1427,8 +1426,8 @@ pub fn render_canvas(
                         if !hide_photo
                             && let Some(overlay) = &scene.mask_overlay
                         {
-                            let _ = window.paint_image_fit(
-                                print::bounds(scene.mask_rect),
+                            let _ = window.paint_image(
+                                print::bounds(scene.mask_rect), print::bounds(scene.mask_rect),
                                 Corners::default(),
                                 overlay.render_image.clone(),
                                 0,

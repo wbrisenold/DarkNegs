@@ -20,7 +20,6 @@
 //! the right size is in, the last one made is drawn stretched.
 
 use std::sync::{Arc, Mutex};
-use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{Corners, CursorStyle, RenderImage, Window};
 use negs_app::compare::{self as rules, Layout, Side};
@@ -408,7 +407,7 @@ pub fn paint(app_entity: &gpui::Entity<NegsApp>, p: &mut Painter, canvas: Rect, 
     let paint_in = |window: &mut Window, clip: Rect, draw: &Option<(Rect, Arc<RenderImage>)>| {
         if let Some((at, image)) = draw {
             window.with_content_mask(Some(gpui::ContentMask { bounds: print::bounds(clip) }), |window| {
-                let _ = window.paint_image_fit(print::bounds(*at), Corners::default(), image.clone(), 0, false);
+                let _ = window.paint_image(print::bounds(*at), print::bounds(*at), Corners::default(), image.clone(), 0, false);
             });
         }
     };

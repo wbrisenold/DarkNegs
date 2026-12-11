@@ -12,7 +12,6 @@
 //! translation.
 
 use std::path::PathBuf;
-use crate::gpui_compat::PaintImageFit as _;
 use std::sync::Arc;
 
 use gpui::{
@@ -3736,7 +3735,7 @@ fn painted(thumb: Arc<Thumb>, contain: bool) -> AnyElement {
         move |bounds, _, window, _| {
             let area = if contain { contain_bounds(bounds, width, height) } else { cover_bounds(bounds, width, height) };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let _ = window.paint_image_fit(area, Default::default(), thumb.image().clone(), 0, false);
+                let _ = window.paint_image(area, area, Default::default(), thumb.image().clone(), 0, false);
             });
         },
     )

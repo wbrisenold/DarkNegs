@@ -23,7 +23,6 @@
 //! are painted, all in one `canvas`, the marks as cached sprites.
 
 use std::cell::RefCell;
-use crate::gpui_compat::PaintImageFit as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1076,7 +1075,7 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
                             |_, _, _| {},
                             move |b, _, window, _| {
                                 window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                                    let _ = window.paint_image_fit(cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
+                                    let _ = window.paint_image(cover_bounds(b, thumb.width, thumb.height), cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
                                 });
                             },
                         )
@@ -1103,7 +1102,7 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
                     |_, _, _| {},
                     move |b, _, window, _| {
                         window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                            let _ = window.paint_image_fit(cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
+                            let _ = window.paint_image(cover_bounds(b, thumb.width, thumb.height), cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
                         });
                     },
                 )

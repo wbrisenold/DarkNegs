@@ -17,7 +17,6 @@
 //! dragging a handle costs nothing.
 
 use std::sync::Arc;
-use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, Corners, CursorStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, RenderImage, Window, div,
@@ -353,9 +352,9 @@ pub fn paint(
         let b = crop::bounds(session.photo, session.angle);
         let at = Rect::new(frame.x + b.x * scale, frame.y + b.y * scale, b.width * scale, b.height * scale);
         let bounds = phys_bounds(at, sf);
-        let _ = p.window.paint_image_fit(bounds, Corners::default(), dimmed, 0, false);
+        let _ = p.window.paint_image(bounds, bounds, Corners::default(), dimmed, 0, false);
         p.window.with_content_mask(Some(ContentMask { bounds: print::bounds(c) }), |window| {
-            let _ = window.paint_image_fit(bounds, Corners::default(), plain, 0, false);
+            let _ = window.paint_image(bounds, bounds, Corners::default(), plain, 0, false);
         });
     }
     let paper = theme_paper;

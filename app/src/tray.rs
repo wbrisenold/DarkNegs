@@ -10,7 +10,6 @@
 //! - Keyboard navigation (`Left`, `Right`, `Return`, `Escape`) via `tray_rules::tray_key`.
 
 use std::time::Instant;
-use crate::gpui_compat::PaintImageFit as _;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight, Hsla,
@@ -632,8 +631,8 @@ pub fn render_tray(
                         move |bounds: Bounds<Pixels>, (), window, _cx| {
                             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                                 let draw_bounds = cover_bounds(bounds, img_w, img_h);
-                                let _ = window.paint_image_fit(
-                                    draw_bounds,
+                                let _ = window.paint_image(
+                                    draw_bounds, draw_bounds,
                                     Corners::default(),
                                     render_img.clone(),
                                     0,

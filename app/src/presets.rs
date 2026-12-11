@@ -7,7 +7,6 @@
 //! right-click context menu, and empty state.
 
 use std::path::{Path, PathBuf};
-use crate::gpui_compat::PaintImageFit as _;
 use std::process::Command;
 
 use gpui::{
@@ -834,8 +833,8 @@ fn render_preset_tile(
                 move |bounds: Bounds<Pixels>, (), window, _cx| {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         let draw_bounds = cover_bounds(bounds, img_w, img_h);
-                        let _ = window.paint_image_fit(
-                            draw_bounds,
+                        let _ = window.paint_image(
+                            draw_bounds, draw_bounds,
                             Corners::default(),
                             render_img.clone(),
                             0,

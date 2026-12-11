@@ -8,7 +8,6 @@
 //! (falling back to Newsreader upright where its file isn't found).
 
 use std::collections::HashMap;
-use crate::gpui_compat::PaintImageFit as _;
 use std::sync::{Arc, OnceLock};
 
 use ab_glyph::{Font, FontRef, FontVec, PxScale, ScaleFont, point as gpoint};
@@ -37,7 +36,7 @@ impl Turned {
     pub fn paint(&self, window: &mut Window, origin: Point<Pixels>) {
         let Some(image) = &self.image else { return };
         let bounds = Bounds { origin, size: size(px(self.width), px(self.height)) };
-        let _ = window.paint_image_fit(bounds, Default::default(), image.clone(), 0, false);
+        let _ = window.paint_image(bounds, bounds, Default::default(), image.clone(), 0, false);
     }
 }
 

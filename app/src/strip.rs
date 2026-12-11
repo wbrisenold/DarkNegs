@@ -14,7 +14,6 @@
 //! the folder is listed once.
 
 use std::cell::Cell as StdCell;
-use crate::gpui_compat::PaintImageFit as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -593,7 +592,7 @@ pub fn paint_picture(window: &mut Window, thumb: Option<&Arc<Thumb>>, r: Bounds<
     match thumb {
         Some(t) => {
             window.with_content_mask(Some(ContentMask { bounds: r }), |window| {
-                let _ = window.paint_image_fit(cover_bounds(r, t.width, t.height), Default::default(), t.image().clone(), 0, false);
+                let _ = window.paint_image(cover_bounds(r, t.width, t.height), cover_bounds(r, t.width, t.height), Default::default(), t.image().clone(), 0, false);
                 if opacity < 0.999 {
                     window.paint_quad(fill(r, under.opacity(1.0 - opacity)));
                 }

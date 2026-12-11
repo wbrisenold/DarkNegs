@@ -21,7 +21,6 @@ mod develop_capsule;
 mod develop_rail;
 mod facts;
 mod grid;
-mod gpui_compat;
 mod host_gpui;
 mod inspector;
 mod library_menu;
@@ -1835,43 +1834,37 @@ pub(crate) fn compare_note(app: &NegsApp, (original, number, place): (bool, Stri
         .into_any_element()
 }
 
-/// A static keystroke for `KeyBinding`: GPUI 0.3 requires `'static`. A few
-/// strings leaked once at startup is the cost.
-fn key(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
-}
-
 fn bind_shortcuts(cx: &mut App) {
     let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
     let non_text = Some("NegsApp && !TextInput && !Modal && !MenuBar");
     cx.bind_keys([
-        KeyBinding::new(key(format!("{modifier}-o")), OpenPhoto, None),
-        KeyBinding::new(key(format!("{modifier}-s")), SavePreview, None),
-        KeyBinding::new(key(format!("{modifier}-shift-e")), ExportPhoto, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-o" } else { "ctrl-o" }, OpenPhoto, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, SavePreview, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-e" } else { "ctrl-shift-e" }, ExportPhoto, None),
         // ⇧⌘L is the Library, as on the Mac; Export LUT has no key there.
-        KeyBinding::new(key(format!("{modifier}-shift-l")), ShowLibrary, None),
-        KeyBinding::new(key(format!("{modifier}-,")), OpenSettings, None),
-        KeyBinding::new(key(format!("{modifier}-shift-c")), CopyEdits, non_text),
-        KeyBinding::new(key(format!("{modifier}-alt-shift-c")), CopyEditsChoosing, non_text),
-        KeyBinding::new(key(format!("{modifier}-shift-v")), PasteEdits, non_text),
-        KeyBinding::new(key(format!("{modifier}-d")), DuplicatePhoto, non_text),
-        KeyBinding::new(key(format!("{modifier}-shift-r")), ResetEdits, non_text),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-l" } else { "ctrl-shift-l" }, ShowLibrary, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-," } else { "ctrl-," }, OpenSettings, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-c" } else { "ctrl-shift-c" }, CopyEdits, non_text),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-shift-c" } else { "ctrl-alt-shift-c" }, CopyEditsChoosing, non_text),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-v" } else { "ctrl-shift-v" }, PasteEdits, non_text),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-d" } else { "ctrl-d" }, DuplicatePhoto, non_text),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-r" } else { "ctrl-shift-r" }, ResetEdits, non_text),
         KeyBinding::new("]", RaiseRating, non_text),
-        KeyBinding::new(key(format!("{modifier}-shift-o")), ImportPresets, non_text),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-o" } else { "ctrl-shift-o" }, ImportPresets, non_text),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-cmd-f" } else { "f11" }, ToggleFullScreen, None),
         KeyBinding::new("[", LowerRating, non_text),
-        KeyBinding::new(key(format!("{modifier}-z")), UndoAction, None),
-        KeyBinding::new(key(format!("{modifier}-shift-z")), RedoAction, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" }, UndoAction, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-shift-z" } else { "ctrl-shift-z" }, RedoAction, None),
         // Windows' own Redo key.
         KeyBinding::new("ctrl-y", RedoAction, if cfg!(target_os = "macos") { Some("Never") } else { None }),
         KeyBinding::new("\\", ToggleOriginal, non_text),
         KeyBinding::new("shift-\\", ToggleSplit, non_text),
         KeyBinding::new("|", ToggleSplit, non_text),
         KeyBinding::new("z", ToggleZoomFit, non_text),
-        KeyBinding::new(key(format!("{modifier}-=")), ZoomIn, None),
-        KeyBinding::new(key(format!("{modifier}-+")), ZoomIn, None),
-        KeyBinding::new(key(format!("{modifier}--")), ZoomOut, None),
-        KeyBinding::new(key(format!("{modifier}-0")), ZoomFit, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-=" } else { "ctrl-=" }, ZoomIn, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-+" } else { "ctrl-+" }, ZoomIn, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd--" } else { "ctrl--" }, ZoomOut, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-0" } else { "ctrl-0" }, ZoomFit, None),
         KeyBinding::new("0", Rate0, non_text),
         KeyBinding::new("1", Rate1, non_text),
         KeyBinding::new("2", Rate2, non_text),
@@ -1881,21 +1874,21 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("p", FlagPick, non_text),
         KeyBinding::new("x", FlagReject, non_text),
         KeyBinding::new("u", FlagUnflag, non_text),
-        KeyBinding::new(key(format!("{modifier}-k")), ToggleCrop, None),
-        KeyBinding::new(key(format!("{modifier}-r")), RotatePhoto, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" }, ToggleCrop, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-r" } else { "ctrl-r" }, RotatePhoto, None),
         KeyBinding::new("f", ToggleImageOnly, non_text),
         KeyBinding::new("c", ToggleCompare, non_text),
-        KeyBinding::new(key(format!("{modifier}-1")), ZoomActual, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-1" } else { "ctrl-1" }, ZoomActual, None),
         KeyBinding::new("i", ToggleInspector, non_text),
         KeyBinding::new("g", ToggleGrid, non_text),
         // View › Edit Photograph's key on the Mac, plain as it is there.
         KeyBinding::new("e", ShowDevelop, non_text),
         KeyBinding::new("f6", ToggleFilmstrip, None),
         // ⌥⌘F on the Mac hides the strip; F6 stays as the plain key.
-        KeyBinding::new(key(format!("{modifier}-alt-f")), ToggleFilmstrip, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-f" } else { "ctrl-alt-f" }, ToggleFilmstrip, None),
         KeyBinding::new("f7", ShowAdjustments, None),
         KeyBinding::new("f8", ShowPresets, None),
-        KeyBinding::new(key(format!("{modifier}-q")), QuitApp, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-q" } else { "ctrl-q" }, QuitApp, None),
     ]);
 }
 
