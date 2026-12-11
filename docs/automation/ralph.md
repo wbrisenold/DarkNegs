@@ -47,6 +47,13 @@ A failed gate leaves the agent's changes in the tree. The next run refuses to
 start until a person commits or reverts them. The loop uses RTK when it is
 available and never installs a harness hook.
 
+## Campaigns
+
+One campaign at a time, tracked in a parent issue: destination, rubric, stage and open
+findings. The running campaign for the GPUI app is
+[`ralph-photo-editor.md`](ralph-photo-editor.md). It defines what "10/10" must prove
+before the campaign advances.
+
 ## Progress and resumption
 
 `docs/automation/progress.md` records iteration, issue and result. `git log` is
