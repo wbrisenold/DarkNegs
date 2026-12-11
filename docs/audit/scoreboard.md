@@ -15,13 +15,13 @@ axis and every check run. The same commit is required for the two clean passes.
   build or UI evidence, and it inherited findings #105–#108 instead of filing
   new ones. Result and Workflow are unscored. Pass 2 completes the six-axis
   baseline.
-- Open findings: #105–#108
+- Open findings: #105–#107; #108 is fixed in `f9952233` and tested in CI
 
 | Axis | Score | Evidence | Report |
 | --- | --- | --- | --- |
 | Spec | 7 | Pass 1 report; limited coverage | [audit 1](2026-12-11-audit-1.md) |
 | Design | 7 | Pass 1 report; limited coverage | [audit 1](2026-12-11-audit-1.md) |
-| Correctness | 5 | Findings #105–#108; no test run | [audit 1](2026-12-11-audit-1.md) |
+| Correctness | 5 | Findings #105–#107; #108 fixed and tested in CI | [audit 1](2026-12-11-audit-1.md) |
 | Quality | 6 | Pass 1 did not score the gate it later ran | [audit 1](2026-12-11-audit-1.md) |
 | Result | - | not scored | - |
 | Workflow | - | not scored | - |

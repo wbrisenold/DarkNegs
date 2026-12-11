@@ -559,12 +559,12 @@ fn cmd_process(
         // Warm-cache bench: process `iters` times on one backend instance. First
         // iteration pays shader compile; later ones hit the cache and reflect
         // "GUI live preview" performance.
-        let mut last = pipeline.process_with_backend(image.clone(), backend.as_ref());
+        let mut last = pipeline.try_process_with_backend(image.clone(), backend.as_ref())?;
         let iter1_ms = t.elapsed().as_millis();
         eprintln!("Pipeline (iter 1): {} ms (cold)", iter1_ms);
         for i in 2..=iters {
             let ti = Instant::now();
-            last = pipeline.process_with_backend(image.clone(), backend.as_ref());
+            last = pipeline.try_process_with_backend(image.clone(), backend.as_ref())?;
             eprintln!(
                 "Pipeline (iter {}): {} ms (warm)",
                 i,
@@ -573,7 +573,7 @@ fn cmd_process(
         }
         last
     } else {
-        let r = pipeline.process_with_backend(image, backend.as_ref());
+        let r = pipeline.try_process_with_backend(image, backend.as_ref())?;
         eprintln!("Pipeline: {} ms", t.elapsed().as_millis());
         r
     };

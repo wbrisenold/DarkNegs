@@ -15,6 +15,40 @@ use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::{Scalar, from_f64};
 use spektrafilm_math::spectral::TcLut;
 
+/// Why a render did not start.
+#[derive(Debug)]
+pub enum ProcessError {
+    /// The requested working size cannot be developed.
+    Size(SizeError),
+    /// A background mask or repair PNG that would change the frame cannot be
+    /// read; dropping it would lose the correction silently.
+    UnreadableMask(String),
+}
+
+impl std::fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Size(error) => error.fmt(f),
+            Self::UnreadableMask(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for ProcessError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Size(error) => Some(error),
+            Self::UnreadableMask(_) => None,
+        }
+    }
+}
+
+impl From<SizeError> for ProcessError {
+    fn from(error: SizeError) -> Self {
+        Self::Size(error)
+    }
+}
+
 struct GpuResidentRequest<'a> {
     image: &'a ImageBuf,
     image_key: Option<u64>,
@@ -868,13 +902,16 @@ impl Pipeline {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// [`Self::process_with_backend`], failing before any allocation at the
-    /// working size if the params ask for an invalid one.
+    /// [`Self::process_with_backend`], failing before any work if the params
+    /// name an unreadable mask or ask for an invalid working size.
     pub fn try_process_with_backend<'a>(
         &self,
         image: ImageBuf,
         backend: &'a dyn ComputeBackend,
-    ) -> Result<(ImageBuf, &'a str), SizeError> {
+    ) -> Result<(ImageBuf, &'a str), ProcessError> {
+        if let Some(reason) = self.params.post.unreadable_mask_reason() {
+            return Err(ProcessError::UnreadableMask(reason));
+        }
         let (image, used_backend) = self.process_scan(image, backend)?;
         Ok((self.apply_post(image), used_backend))
     }

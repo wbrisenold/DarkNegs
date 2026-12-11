@@ -1310,7 +1310,9 @@ impl Session {
         let backend = self
             .backend
             .get_or_insert_with(spektrafilm_gpu::select_backend);
-        let (output, used_backend) = pipeline.process_with_backend(working, backend.as_ref());
+        let (output, used_backend) = pipeline
+            .try_process_with_backend(working, backend.as_ref())
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         let cropped = crop.map(|crop| crop.apply(&output));
         let output = cropped.as_ref().unwrap_or(&output);
         let processed = started.elapsed();
@@ -2359,20 +2361,8 @@ impl Session {
                 }
                 // A mask layer that cannot be read must name itself on screen,
                 // not drop its correction and render as if it ran.
-                if let Some(index) = pipeline
-                    .params
-                    .post
-                    .unreadable_mask_layers()
-                    .first()
-                    .copied()
-                {
-                    let layer = &pipeline.params.post.background_masks[index];
-                    let name = if layer.id.is_empty() {
-                        (index + 1).to_string()
-                    } else {
-                        layer.id.clone()
-                    };
-                    bail!("Mask layer {name} could not be read.");
+                if let Some(reason) = pipeline.params.post.unreadable_mask_reason() {
+                    bail!("{reason}");
                 }
                 let backend = self
                     .backend

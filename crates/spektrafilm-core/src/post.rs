@@ -365,11 +365,11 @@ fn repaints(layer: &BackgroundMaskLayer) -> bool {
 }
 
 impl PostParams {
-    /// Background mask layers whose stored mask or repair PNG cannot be read.
-    /// A layer that paints nothing, or changes nothing, stays quiet: the render
-    /// loses nothing until the layer is used.
-    pub fn unreadable_mask_layers(&self) -> Vec<usize> {
-        let mut unreadable = Vec::new();
+    /// The first background mask layer that would repaint the frame whose
+    /// stored mask or repair PNG cannot be read, named for the screen. A layer
+    /// that paints nothing, or changes nothing, stays quiet: the render loses
+    /// nothing until the layer is used.
+    pub fn unreadable_mask_reason(&self) -> Option<String> {
         for (index, layer) in self.background_masks.iter().enumerate() {
             if !repaints(layer) || layer.mask_png_base64.is_empty() {
                 continue;
@@ -378,10 +378,15 @@ impl PostParams {
             let patch_reads = layer.inpaint_patch_png_base64.is_empty()
                 || decode_patch_png(&layer.inpaint_patch_png_base64).is_some();
             if !mask_reads || !patch_reads {
-                unreadable.push(index);
+                let name = if layer.id.trim().is_empty() {
+                    (index + 1).to_string()
+                } else {
+                    layer.id.clone()
+                };
+                return Some(format!("Mask layer {name} could not be read."));
             }
         }
-        unreadable
+        None
     }
 
     pub fn is_identity(&self) -> bool {
@@ -1190,7 +1195,7 @@ mod tests {
                 ..Default::default()
             }];
         });
-        assert_eq!(edit.unreadable_mask_layers(), vec![0]);
+        assert_eq!(edit.unreadable_mask_reason().as_deref(), Some("Mask layer spot could not be read."));
         assert!(!edit.is_identity());
     }
 
@@ -1202,14 +1207,14 @@ mod tests {
                 ..Default::default()
             }];
         });
-        assert!(empty.unreadable_mask_layers().is_empty());
+        assert!(empty.unreadable_mask_reason().is_none());
         let unused = params(|p| {
             p.background_masks = vec![BackgroundMaskLayer {
                 mask_png_base64: "not a png".into(),
                 ..Default::default()
             }];
         });
-        assert!(unused.unreadable_mask_layers().is_empty());
+        assert!(unused.unreadable_mask_reason().is_none());
     }
 
     #[test]
