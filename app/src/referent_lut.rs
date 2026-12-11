@@ -35,7 +35,7 @@ fn path() -> Option<PathBuf> {
 
 /// Why the Referent look cannot run here, for the OUTPUT rail.
 pub fn missing_note() -> Option<String> {
-    path().is_none().then(|| {
-        format!("Referent LUT missing: {FILE}. Set NEGS_REFERENT_LUT or install it in Resolve's LUT folder.")
-    })
+    path()
+        .is_none()
+        .then(|| format!("Referent LUT missing: {FILE}. Set NEGS_REFERENT_LUT."))
 }

@@ -389,8 +389,8 @@ impl NegsApp {
         cx.notify();
     }
 
-    /// The develop rail's OUTPUT row: Original Tone, AgX · Blender Base,
-    /// AgX · Referent Hue.
+    /// The develop rail's OUTPUT row: the looks that can run. Referent stays
+    /// out while its third-party LUT is missing.
     pub fn open_render_look_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let current = negs_app::json::string(&self.model.value("io.render_look")).to_string();
         let entries = render_look_entries(&current, crate::referent_lut::missing_note().is_some());
@@ -880,6 +880,9 @@ mod output_tests {
         let entries = render_look_entries("off", true);
         assert_eq!(entries.len(), 2, "only looks that can run");
         assert!(entries.iter().all(|e| !e.label.contains("Referent")));
+        let chosen = render_look_entries("referent_agx", true);
+        assert_eq!(chosen.len(), 2, "the chosen look is hidden too");
+        assert!(chosen.iter().all(|e| !e.checked), "no row claims the missing look");
         let entries = render_look_entries("referent_agx", false);
         assert_eq!(entries.len(), 3);
         assert!(entries[2].checked, "the chosen look stays checked");
