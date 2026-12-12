@@ -128,11 +128,8 @@ impl Model {
         if let Some(targets) = &self.shelf.acting_on {
             return targets.clone();
         }
-        if self.workspace == super::Workspace::Library {
-            let targets = self.browse.targets();
-            if !targets.is_empty() {
-                return targets;
-            }
+        if let Some(targets) = self.library_grid_targets() {
+            return targets;
         }
         if self.shelf.in_grid {
             let targets = self.shelf.selection.ordered(&self.shown_items());
@@ -141,6 +138,21 @@ impl Model {
             }
         }
         self.library_item().into_iter().collect()
+    }
+
+    /// A context menu's targets while its command runs, else nothing.
+    pub(super) fn acting_targets(&self) -> Option<Vec<Item>> {
+        self.shelf.acting_on.clone()
+    }
+
+    /// The Library grid's selection while the Library shows, else nothing.
+    /// The grid is the visible selection there; the film strip is not shown.
+    pub(super) fn library_grid_targets(&self) -> Option<Vec<Item>> {
+        if self.workspace != super::Workspace::Library {
+            return None;
+        }
+        let targets = self.browse.targets();
+        (!targets.is_empty()).then_some(targets)
     }
 
     /// Paste Edits, Paste from Previous, Reset Edits and Duplicate act on the
@@ -161,6 +173,12 @@ impl Model {
     /// item is in it, else the item alone; the selection stays as it was
     /// (`contextTargets`).
     pub fn context_targets(&self, item: &Item) -> Vec<Item> {
+        // In the Library the grid is the visible selection, not the strip.
+        if self.browse.selection().contains(item)
+            && let Some(targets) = self.library_grid_targets()
+        {
+            return targets;
+        }
         if self.shelf.selection.contains(item) {
             let targets = self.shelf.selection.ordered(&self.shown_items());
             if !targets.is_empty() {

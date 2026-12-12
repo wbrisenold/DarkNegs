@@ -413,6 +413,43 @@ mod tests {
         );
     }
 
+    /// Export takes the Library grid's selection, not the film strip's:
+    /// three picked photographs export as three.
+    #[test]
+    fn export_takes_the_library_grid_selection() {
+        crate::model::harness::isolated(
+            concat!(module_path!(), "::export_takes_the_library_grid_selection"),
+            || {
+                let dir = std::env::temp_dir().join(format!("negs-export-selection-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let photos: Vec<_> = (1..=3).map(|n| dir.join(format!("frame{n}.jpg"))).collect();
+                for photo in &photos {
+                    std::fs::write(photo, b"jpeg").unwrap();
+                }
+
+                let mut model = Model::new(crate::session::Preferences::default());
+                model.library_new_album("Trip").unwrap();
+                model.library_import(&photos).unwrap();
+                let items: Vec<Item> = model.browse.shown().iter().map(|shown| shown.item()).collect();
+                assert_eq!(items.len(), 3, "three photographs in the folder");
+                model.browse.selection_mut().select_all_of(&items);
+                model.workspace = Workspace::Library;
+
+                // The chain a context menu runs: its targets become acting_on.
+                let targets = model.context_targets(&items[1]);
+                assert_eq!(targets.len(), 3, "the grid's selection, all of it");
+                model.set_acting_on(Some(targets));
+                assert_eq!(model.export_targets().len(), 3, "the menu's three export");
+                assert!(!model.exports_single(), "a batch of three, not a single export");
+                model.set_acting_on(None);
+                assert_eq!(model.export_targets().len(), 3, "File › Export takes the grid too");
+
+                let _ = std::fs::remove_dir_all(&dir);
+            },
+        );
+    }
+
     /// Opening a file puts it in the catalog, in a folder, and selects it.
     #[test]
     fn opening_a_file_puts_it_in_the_catalog_and_selects_it() {

@@ -86,8 +86,15 @@ impl Model {
         }
     }
 
-    /// Export acts on: grid or film strip selection, else open photograph.
+    /// Export acts on: a context menu's targets, the Library grid's selection,
+    /// else the grid or film strip's, else the open photograph.
     pub fn export_targets(&self) -> Vec<negs_library::Item> {
+        if let Some(targets) = self.acting_targets() {
+            return targets;
+        }
+        if let Some(targets) = self.library_grid_targets() {
+            return targets;
+        }
         let targets = self.edit_targets();
         if targets.len() > 1 {
             return targets;
