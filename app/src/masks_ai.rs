@@ -14,9 +14,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(feature = "onnx"))]
 use std::process::{Command, Stdio};
 
-use image::GrayImage;
-#[cfg(not(feature = "onnx"))]
-use image::RgbImage;
+use image::{GrayImage, RgbImage};
 use negs_app::masks::{MaskSource, Provider};
 
 use crate::NegsApp;
@@ -40,11 +38,59 @@ pub fn status_line(app: &NegsApp) -> String {
         return status.clone();
     }
     match (model_path(Provider::Segmentation), model_path(Provider::Depth)) {
-        (Some(_), Some(_)) => "ONNX models ready.".into(),
+        (Some(_), Some(_)) => "ONNX models ready. Sky is estimated in the app.".into(),
         (Some(_), None) => "Subject ready; add depth_anything.onnx for depth.".into(),
         (None, Some(_)) => "Depth ready; add mobile_sam_vit_t.onnx or u2net.onnx for subject.".into(),
-        (None, None) => "ONNX models not found. Add mobile_sam_vit_t.onnx (subject) or depth_anything.onnx (depth) to ~/.local/share/negs/models.".into(),
+        (None, None) => "Add mobile_sam_vit_t.onnx (subject) or depth_anything.onnx (depth) to ~/.local/share/negs/models. Sky needs no model.".into(),
     }
+}
+
+/// Sky: estimated from the preview's colour and position, with no model.
+pub fn begin_sky(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    if app.masks_ai.running {
+        return;
+    }
+    let Some(picture) = app.model.image.clone() else {
+        return;
+    };
+    let Some(rgb) = picture.rgb() else {
+        let _ = app.ask(
+            crate::alert::Alert::error("The preview pixels are not available for the sky mask."),
+            cx,
+        );
+        return;
+    };
+    app.masks_ai.running = true;
+    app.masks_ai.status = Some("Finding the sky…".into());
+    cx.notify();
+
+    let picture_id = picture.id;
+    let task = cx.background_executor().spawn(async move {
+        negs_app::sky::detect(&rgb)
+    });
+    cx.spawn(async move |this, cx| {
+        let mask = task.await;
+        let _ = this.update(cx, |app, cx| {
+            app.masks_ai.running = false;
+            if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
+                app.masks_ai.status = Some("The photograph changed before the sky was ready.".into());
+                cx.notify();
+                return;
+            }
+            if !mask.pixels().any(|pixel| pixel.0[0] > 0) {
+                app.masks_ai.status = Some("No sky found in this photograph.".into());
+                cx.notify();
+                return;
+            }
+            let warm = mask.pixels().filter(|pixel| pixel.0[0] > 200).count() * 100 / (mask.width() * mask.height()).max(1) as usize;
+            if app.model.add_mask(MaskSource::Sky, &mask).is_some() {
+                app.masks_ai.status = Some(format!("Sky added · {warm}% of the frame."));
+                app.after_model_update(cx);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// Runs the provider a selection source needs and adds its mask when done.
@@ -186,12 +232,13 @@ fn infer_in_python(
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
     }
-    let mut rgb = RgbImage::new(width, height);
-    for (index, pixel) in rgba.chunks_exact(4).enumerate() {
-        let x = index as u32 % width;
-        let y = index as u32 / width;
-        rgb.put_pixel(x, y, image::Rgb([pixel[0], pixel[1], pixel[2]]));
-    }
+    let Some(rgb) = RgbImage::from_raw(
+        width,
+        height,
+        rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect(),
+    ) else {
+        return Err("The preview pixels are incomplete.".into());
+    };
     let side = if source.provider() == Some(Provider::Depth) { 518 } else { INPUT_SIDE };
     let input = image::imageops::resize(
         &rgb,

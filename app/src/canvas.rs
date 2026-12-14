@@ -573,6 +573,19 @@ fn mask_point(
     height: u32,
     pos: Point<Pixels>,
 ) -> Option<(f32, f32)> {
+    let point = source_fraction(model, image_rect, upside_down, pos)?;
+    Some((point[0] as f32 * width as f32, point[1] as f32 * height as f32))
+}
+
+/// Maps a point inside the shown, cropped and turned photograph back to
+/// fractions of the source frame (0..1). Masks and the white-balance
+/// eyedropper both read the photograph through this one inverse.
+pub fn source_fraction(
+    model: &negs_app::model::Model,
+    image_rect: Rect,
+    upside_down: bool,
+    pos: Point<Pixels>,
+) -> Option<[f64; 2]> {
     let (source_w, source_h) = model.source_size;
     if source_w == 0 || source_h == 0 {
         return None;
@@ -591,8 +604,7 @@ fn mask_point(
         CropSize::new(source_w as f64, source_h as f64)
     };
     let mapper = MaskMapper::new(orientation, &model.shown_crop(), turned);
-    let p = mapper.map(shown[0], shown[1])?;
-    Some((p[0] * width as f32, p[1] * height as f32))
+    mapper.map(shown[0], shown[1]).map(|point| [point[0] as f64, point[1] as f64])
 }
 
 /// The crop/turn inverse for a whole frame, with its trigonometry worked out
@@ -947,7 +959,11 @@ pub fn render_canvas(
     let picking = app.model.negative_pick().is_some();
     let cursor = if let Some(_) = &cropping {
         crop_view::cursor_for(app.canvas.crop_hover)
-    } else if picking || app.canvas.mask_stroke.is_some() || app.model.prefs.tab() == "Masks" {
+    } else if picking
+        || (app.inspector.wb_picking && app.model.prefs.tab() == "Light")
+        || app.canvas.mask_stroke.is_some()
+        || app.model.prefs.tab() == "Masks"
+    {
         CursorStyle::Crosshair
     } else if app.canvas.hot.is_some() {
         CursorStyle::PointingHand
@@ -1776,6 +1792,16 @@ fn xy(p: Point<Pixels>) -> (f64, f64) {
 fn mouse_down(this: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
     let (x, y) = xy(event.position);
     let p = negs_app::crop::Point { x, y };
+    // The RAW balance eyedropper reads the photograph where it was clicked.
+    if this.inspector.wb_picking && this.model.prefs.tab() == "Light" {
+        if let Some(point) = source_fraction(&this.model, this.canvas.last_image_rect, this.canvas.upside_down, event.position) {
+            this.model.pick_white_balance(point[0], point[1]);
+        }
+        this.inspector.wb_picking = false;
+        this.after_model_update(cx);
+        cx.notify();
+        return;
+    }
     // Prep's pickers: the click reads the negative there.
     if this.model.negative_pick().is_some() {
         match shown_fraction(this.canvas.last_image_rect, (x, y), this.canvas.upside_down) {

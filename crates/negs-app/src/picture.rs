@@ -148,6 +148,17 @@ impl Picture {
         cpu.as_deref().map(f)
     }
 
+    /// The preview pixels without their alpha channel.
+    pub fn rgb(&self) -> Option<image::RgbImage> {
+        self.with_pixels(|pixels| {
+            image::RgbImage::from_raw(
+                self.width,
+                self.height,
+                pixels.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect(),
+            )
+        })?
+    }
+
     /// The histogram and waveform of the crop, the waveform across the
     /// photograph as shown, mirrored and turned.
     pub fn scopes(&self, crop: &CropSettings, orientation: crate::crop::Orientation) -> Scopes {

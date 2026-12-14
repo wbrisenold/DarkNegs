@@ -30,7 +30,10 @@ pub enum MaskSource {
     Background,
     Foreground,
     Other,
+    /// Reads a Mac sidecar's people layer. No Linux control makes one:
+    /// same model as Subject, so a second button would be the same mask.
     People,
+    Sky,
     DepthNear,
     DepthMiddle,
     DepthFar,
@@ -38,12 +41,13 @@ pub enum MaskSource {
 }
 
 impl MaskSource {
-    pub const ALL: [MaskSource; 10] = [
+    pub const ALL: [MaskSource; 11] = [
+        MaskSource::People,
         MaskSource::Subject,
         MaskSource::Background,
         MaskSource::Foreground,
         MaskSource::Other,
-        MaskSource::People,
+        MaskSource::Sky,
         MaskSource::Brush,
         MaskSource::DepthNear,
         MaskSource::DepthMiddle,
@@ -59,6 +63,7 @@ impl MaskSource {
             MaskSource::Foreground => "foreground",
             MaskSource::Other => "other",
             MaskSource::People => "people",
+            MaskSource::Sky => "sky",
             // The Mac's spelling (`depth_\(preset)` in `appendDepthMask`),
             // so a Mac reads a Linux depth layer as one.
             MaskSource::DepthNear => "depth_near",
@@ -76,6 +81,7 @@ impl MaskSource {
             MaskSource::Foreground => "Foreground",
             MaskSource::Other => "Other objects",
             MaskSource::People => "People",
+            MaskSource::Sky => "Sky",
             MaskSource::DepthNear => "Near",
             MaskSource::DepthMiddle => "Middle",
             MaskSource::DepthFar => "Far",
@@ -90,6 +96,7 @@ impl MaskSource {
             "foreground" => MaskSource::Foreground,
             "other" => MaskSource::Other,
             "people" => MaskSource::People,
+            "sky" => MaskSource::Sky,
             // `depth-near` is what an earlier Linux build wrote; both load.
             "depth_near" | "depth-near" => MaskSource::DepthNear,
             "depth_middle" | "depth-middle" => MaskSource::DepthMiddle,
@@ -107,6 +114,8 @@ impl MaskSource {
             | MaskSource::Foreground
             | MaskSource::Other
             | MaskSource::People => Some(Provider::Segmentation),
+            // Estimated in the app from colour and position; no model.
+            MaskSource::Sky => None,
             MaskSource::DepthNear | MaskSource::DepthMiddle | MaskSource::DepthFar => Some(Provider::Depth),
             MaskSource::Brush | MaskSource::Heal => None,
         }

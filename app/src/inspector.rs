@@ -128,6 +128,8 @@ pub struct InspectorState {
     pub wb_bounds: Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>,
     /// True while the RAW pad is being dragged.
     pub wb_dragging: bool,
+    /// True while the eyedropper waits for a click on the photograph.
+    pub wb_picking: bool,
 }
 
 impl InspectorState {
@@ -151,6 +153,7 @@ impl InspectorState {
             open_reset_options: false,
             wb_bounds: Rc::new(std::cell::RefCell::new(None)),
             wb_dragging: false,
+            wb_picking: false,
         }
     }
 
@@ -1208,6 +1211,7 @@ fn render_tab_bar(
                 })
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.inspector.close_popovers();
+                    this.inspector.wb_picking = false;
                     if this.model.prefs.tab() != tab.title() || !this.model.prefs.inspector_tab_chosen {
                         this.model.prefs.choose_tab(tab.title());
                         this.model.prefs.save();
@@ -2511,22 +2515,22 @@ fn render_masks_panel(
         .flex()
         .flex_wrap()
         .gap(px(6.0));
-    let mut actions = actions;
-    actions = actions.children([
-        ("New brush", has_image, MaskSource::Brush),
-        ("Subject", has_image, MaskSource::Subject),
-        ("Background", has_image, MaskSource::Background),
-        ("Depth near", has_image, MaskSource::DepthNear),
-        ("Depth mid", has_image, MaskSource::DepthMiddle),
-        ("Depth far", has_image, MaskSource::DepthFar),
+    let actions = actions.children([
+        ("New brush", MaskSource::Brush, "Starts an empty mask for painting."),
+        ("Subject", MaskSource::Subject, "Finds the main subject: a person, an animal or an object. One person on a portrait; a group gives the main subject. Needs mobile_sam_vit_t.onnx or u2net.onnx."),
+        ("Background", MaskSource::Background, "Everything except the main subject."),
+        ("Sky", MaskSource::Sky, "Finds a blue or overcast sky from its colour and place. No model needed; a warm sunset may need the brush."),
+        ("Depth near", MaskSource::DepthNear, "The nearest depth band. Needs depth_anything.onnx."),
+        ("Depth mid", MaskSource::DepthMiddle, "The middle depth band."),
+        ("Depth far", MaskSource::DepthFar, "The farthest depth band."),
     ]
     .into_iter()
-    .map(|(label, enabled, source)| {
+    .map(|(label, source, tooltip)| {
         render_outlined_button(
             format!("mask-{}", source.key()),
             label,
-            enabled,
-            None,
+            has_image,
+            Some(tooltip.into()),
             theme,
             cx,
             move |this, _window, cx| match source {
@@ -2542,6 +2546,7 @@ fn render_masks_panel(
                     this.after_model_update(cx);
                     cx.notify();
                 }
+                MaskSource::Sky => crate::masks_ai::begin_sky(this, cx),
                 source => crate::masks_ai::begin(this, source, cx),
             },
         )
@@ -2804,7 +2809,7 @@ fn render_masks_panel(
                 .pt(px(12.0))
                 .text_size(px(12.0))
                 .text_color(theme.dim)
-                .child("New brush starts a mask. Subject and Background need an ONNX model in the models folder.")
+                .child("New brush starts a mask. Sky needs no model; Subject and Background use an ONNX model in the models folder.")
                 .into_any_element(),
         );
     }
@@ -2823,16 +2828,10 @@ fn render_masks_panel(
 fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) {
     let Some(layer) = app.model.selected_mask().filter(|layer| layer.has_image()) else { return };
     let Some(picture) = app.model.image.clone() else { return };
-    let Some(rgba) = picture.with_pixels(|pixels| pixels.to_vec()) else {
+    let Some(rgb) = picture.rgb() else {
         let _ = app.ask(crate::alert::Alert::error("The preview pixels are not available."), cx);
         return;
     };
-    let mut rgb = image::RgbImage::new(picture.width, picture.height);
-    for (index, pixel) in rgba.chunks_exact(4).enumerate() {
-        let x = index as u32 % picture.width;
-        let y = index as u32 / picture.width;
-        rgb.put_pixel(x, y, image::Rgb([pixel[0], pixel[1], pixel[2]]));
-    }
     if !app.model.heal_mask(&layer.id, &rgb, heal) {
         let _ = app.ask(crate::alert::Alert::error("Could not find a matching source area for this spot."), cx);
     }
@@ -2858,20 +2857,7 @@ fn render_white_balance_pad(
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let value = |path: &str| app.model.value(path).clone();
-    let mode = negs_app::json::string(&value("io.raw_white_balance.mode")).to_string();
-    let custom = mode == "custom";
-    let kelvin = if custom {
-        negs_app::json::number(&value("io.raw_white_balance.temperature"))
-    } else if mode == "tungsten" {
-        2850.0
-    } else {
-        6504.0
-    };
-    let tint = if custom {
-        negs_app::json::number(&value("io.raw_white_balance.tint"))
-    } else {
-        1.0
-    };
+    let (kelvin, tint) = app.model.white_balance_values();
     let changed = [
         "io.raw_white_balance.mode",
         "io.raw_white_balance.temperature",
@@ -2929,7 +2915,26 @@ fn render_white_balance_pad(
                         .text_color(theme.dim)
                         .child("RAW balance · before film"),
                 )
-                .child(reset),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(render_word_button(
+                            "wb-pick",
+                            if app.inspector.wb_picking { "Picking…" } else { "Pick" },
+                            12.0,
+                            true,
+                            Some("Click a neutral part of the photograph: grey card, white shirt, concrete. Kelvin and tint change to make that spot grey.".into()),
+                            theme,
+                            cx,
+                            |this, _window, cx| {
+                                this.inspector.wb_picking = !this.inspector.wb_picking;
+                                cx.notify();
+                            },
+                        ))
+                        .child(reset),
+                ),
         )
         .child(top)
         .child(
@@ -2981,6 +2986,15 @@ fn render_white_balance_pad(
             ),
         )
         .child(bottom)
+        .when(app.inspector.wb_picking, |el| {
+            el.child(
+                div()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(11.0))
+                    .text_color(theme.accent)
+                    .child("Click a neutral part of the photo."),
+            )
+        })
         .into_any_element()
 }
 
@@ -3191,6 +3205,42 @@ fn render_retouch_panel(
         ));
     }
     out.push(actions.into_any_element());
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(11.0))
+                    .text_color(theme.dim)
+                    .child("Erase objects with a brush in Masks."),
+            )
+            .child(render_word_button(
+                "retouch-to-masks",
+                "Masks ›",
+                12.0,
+                true,
+                Some("Opens Masks: paint an object and press Erase.".into()),
+                theme,
+                cx,
+                |this, _window, cx| {
+                    this.inspector.close_popovers();
+                    this.model.prefs.choose_tab("Masks");
+                    this.model.prefs.save();
+                    this.inspector.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+                    this.model.dirty |= dirty::STRUCTURE;
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ))
+            .into_any_element(),
+    );
     for (index, (title, sliders)) in crate::retouch::GROUPS.iter().enumerate() {
         out.push(mask_heading(*title, index == 0, theme, window));
         for slider in sliders.iter() {

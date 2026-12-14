@@ -48,6 +48,7 @@ pub mod retouch_engine;
 pub mod session;
 pub mod social;
 pub mod sheet_rules;
+pub mod sky;
 pub mod state;
 pub mod theme;
 pub mod white_balance;

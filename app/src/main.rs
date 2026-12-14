@@ -629,6 +629,7 @@ impl NegsApp {
             self.canvas.invalidate_images();
             self.inspector.close_popovers();
             self.inspector.editing_slider = None;
+            self.inspector.wb_picking = false;
             self.erase.status = None;
         }
         self.retouch.forget_if_changed(&self.model);
