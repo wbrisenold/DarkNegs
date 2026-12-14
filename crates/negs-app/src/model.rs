@@ -1459,13 +1459,16 @@ impl Model {
         true
     }
 
-    /// Stores a clone/heal patch and the normalized bounds it covers.
+    /// Stores a repair patch and the normalized bounds it covers. Erase also
+    /// keeps its strokes, so an export reruns the fill at its own size; heal
+    /// and clone clear them.
     pub fn set_mask_patch(
         &mut self,
         id: &str,
         png: &str,
         bounds: [f32; 4],
         color_space: &str,
+        strokes: Option<&[(Vec<[f64; 2]>, f64)]>,
         action: &'static str,
     ) -> bool {
         let mut stack = self.mask_stack();
@@ -1475,6 +1478,7 @@ impl Model {
         layer.inpaint_png = png.into();
         layer.inpaint_bounds = bounds;
         layer.inpaint_color_space = color_space.into();
+        layer.set_erase_strokes(strokes.unwrap_or_default());
         let mut next = self.state.clone();
         stack.write(&mut next.params);
         self.apply(next, action);
@@ -1494,7 +1498,7 @@ impl Model {
         let Some((png, bounds, space)) = crate::masks::heal_patch(source, &mask, heal, self.preview_space()) else {
             return false;
         };
-        self.set_mask_patch(id, &png, bounds, &space, if heal { "Heal" } else { "Clone" })
+        self.set_mask_patch(id, &png, bounds, &space, None, if heal { "Heal" } else { "Clone" })
     }
 
     pub fn value(&self, path: &str) -> &Value {
@@ -4768,7 +4772,12 @@ impl Model {
         }
         self.export_folder = destination.parent().map(Path::to_path_buf);
         self.export_started = Instant::now();
-        if engine_choice == ExportEngine::Fast && save.space_name() == self.rendered_space && self.can_save() && self.render_at_export_size {
+        if engine_choice == ExportEngine::Fast
+            && save.space_name() == self.rendered_space
+            && self.can_save()
+            && self.render_at_export_size
+            && !crate::masks::has_erase_strokes(&self.state.params)
+        {
             if let Some(engine) = self.engine.clone() {
                 self.saving = true;
                 self.mark(dirty::CHROME);

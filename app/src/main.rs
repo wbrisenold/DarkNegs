@@ -20,6 +20,7 @@ mod export_preflight;
 mod crop_view;
 mod develop_capsule;
 mod develop_rail;
+mod erase;
 mod facts;
 mod grid;
 mod host_gpui;
@@ -237,6 +238,7 @@ pub struct NegsApp {
     last_appearance_dark: Option<bool>,
     pub canvas: CanvasState,
     pub masks_ai: masks_ai::AiState,
+    pub erase: erase::EraseState,
     pub retouch: retouch::RetouchState,
     pub inspector: InspectorState,
     pub presets: PresetsState,
@@ -459,6 +461,7 @@ impl NegsApp {
             last_appearance_dark: Some(appearance_dark),
             canvas: CanvasState::with_display_profile(display_profile),
             masks_ai: masks_ai::AiState::default(),
+            erase: erase::EraseState::default(),
             retouch: retouch::RetouchState::default(),
             inspector,
             presets,
@@ -601,6 +604,7 @@ impl NegsApp {
             self.canvas.invalidate_images();
             self.inspector.close_popovers();
             self.inspector.editing_slider = None;
+            self.erase.status = None;
         }
         self.retouch.forget_if_changed(&self.model);
         // Cropping and closing the photograph end Image Only and upside down.

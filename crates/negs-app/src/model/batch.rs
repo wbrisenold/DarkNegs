@@ -17,6 +17,7 @@ use crate::host;
 use super::{Model, Output, dirty, is_raw, library_map as map};
 use crate::batch::{self, Existing, Item, Journal, Options, Run, Status};
 use crate::engine::{self, EngineClient, EnginePaths, ExportHandle, ExportRequest};
+use crate::retouch_engine::RetouchEngine;
 use crate::state::{self, EditState};
 use crate::json as js;
 
@@ -425,6 +426,7 @@ fn store_match(model: &mut Model, item: &Item) {
 /// The worker: what's waiting, one photograph at a time.
 fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
     let mut helper: Option<EngineClient> = None;
+    let mut retouch: Option<RetouchEngine> = None;
     let generation = AtomicU64::new(0);
     for (index, item) in journal.items.iter().enumerate() {
         if control.stopped() {
@@ -435,7 +437,7 @@ fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
         }
         host::post(move |model: &mut Model| model.batch_progress(index, None));
         let started = std::time::Instant::now();
-        let mut done = export_item(item.clone(), &journal, &setup, &control, &mut helper, &generation);
+        let mut done = export_item(item.clone(), &journal, &setup, &control, &mut helper, &mut retouch, &generation);
         done.seconds = Some(started.elapsed().as_secs_f64());
         // Cancelled, or quitting: it stays waiting.
         if done.status == Status::Waiting {
@@ -451,7 +453,15 @@ fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
 
 /// One photograph: its match solved if it needs one, then the exporter.
 /// Still waiting if it was cancelled.
-fn export_item(mut item: Item, journal: &Journal, setup: &Setup, control: &Control, helper: &mut Option<EngineClient>, generation: &AtomicU64) -> Item {
+fn export_item(
+    mut item: Item,
+    journal: &Journal,
+    setup: &Setup,
+    control: &Control,
+    helper: &mut Option<EngineClient>,
+    retouch_engine: &mut Option<RetouchEngine>,
+    generation: &AtomicU64,
+) -> Item {
     let failed = |mut item: Item, reason: String| {
         item.status = Status::Failed;
         item.reason = Some(reason);
@@ -518,7 +528,7 @@ fn export_item(mut item: Item, journal: &Journal, setup: &Setup, control: &Contr
     let photo = state.crop.size_of(size.map_or(crate::crop::Size::ZERO, |(w, h)| crate::crop::Size { width: w, height: h }));
     let mut params = state.params.clone();
     js::set(&mut params, "settings.serial_grain", Value::Bool(options.low_memory));
-    let request = ExportRequest {
+    let mut request = ExportRequest {
         executable,
         engine: options.export_engine(),
         data: setup.paths.data.clone(),
@@ -538,6 +548,22 @@ fn export_item(mut item: Item, journal: &Journal, setup: &Setup, control: &Contr
     *control.export.lock().unwrap() = Some(handle.clone());
     if control.stopped() {
         handle.cancel();
+    }
+    // A small erased object reruns its fill at export size, not through an
+    // upscaled preview patch.
+    match crate::erase_export::rerun(&request, options.save().space_name(), &handle, retouch_engine) {
+        Ok(Some(sharpened)) => request.params = sharpened,
+        Ok(None) => {}
+        Err(error) if error.is::<engine::Cancelled>() => {
+            *control.export.lock().unwrap() = None;
+            return item;
+        }
+        Err(error) => {
+            // A failed engine must not serve every later item.
+            *retouch_engine = None;
+            *control.export.lock().unwrap() = None;
+            return failed(item, format!("{error:#}"));
+        }
     }
     let outcome = engine::run_export(&request, &handle).and_then(|done| match item.rating {
         Some(rating) => negs_library::xmp::embed_in_file(&destination, rating).map(|_| done).map_err(anyhow::Error::from),

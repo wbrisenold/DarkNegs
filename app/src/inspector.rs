@@ -2749,6 +2749,15 @@ fn render_masks_panel(
             .flex()
             .gap(px(6.0))
             .child(render_outlined_button(
+                "mask-erase-object",
+                if app.erase.running { "Erasing…" } else { "Erase" },
+                has_image && selected.as_ref().is_some_and(|l| l.has_image()) && !app.erase.running,
+                Some("Fills the painted area with AI inpainting. Needs the optional Retouch engine.".into()),
+                theme,
+                cx,
+                |this, _window, cx| crate::erase::begin(this, cx),
+            ))
+            .child(render_outlined_button(
                 "mask-heal",
                 "Heal",
                 has_image && selected.as_ref().is_some_and(|l| l.has_image()),
@@ -2768,6 +2777,20 @@ fn render_masks_panel(
             ))
             .into_any_element(),
     );
+    if let Some(status) = &app.erase.status {
+        out.push(
+            div()
+                .w_full()
+                .px(px(GUTTER))
+                .pb(px(6.0))
+                .font(theme.ui_font(FontWeight::NORMAL))
+                .text_size(px(11.0))
+                .line_height(px(15.0))
+                .text_color(if app.erase.running { theme.accent } else { theme.dim })
+                .child(status.clone())
+                .into_any_element(),
+        );
+    }
 
     if selected.is_some() {
         out.push(mask_heading("Adjustments", false, theme, window));

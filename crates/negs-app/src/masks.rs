@@ -8,6 +8,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use image::{GrayImage, RgbImage};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::json;
@@ -198,6 +199,16 @@ pub struct MaskLayer {
     pub extra: Map<String, Value>,
 }
 
+/// One engine fill: points and radius as fractions of the long edge, the
+/// units the retouch engine's `remove` takes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EraseStroke {
+    #[serde(default)]
+    pub points: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub radius: f64,
+}
+
 impl Default for MaskLayer {
     fn default() -> Self {
         Self {
@@ -244,6 +255,29 @@ impl MaskLayer {
 
     pub fn has_patch(&self) -> bool {
         !self.inpaint_png.is_empty()
+    }
+
+    pub fn erase_strokes(&self) -> Vec<EraseStroke> {
+        self.extra
+            .get("erase_strokes")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keeps the strokes that made the patch, so an export reruns them at its
+    /// own size. An empty list removes them, as a heal or clone patch does.
+    pub fn set_erase_strokes(&mut self, strokes: &[(Vec<[f64; 2]>, f64)]) {
+        if strokes.is_empty() {
+            self.extra.remove("erase_strokes");
+            return;
+        }
+        let value: Vec<EraseStroke> = strokes
+            .iter()
+            .map(|(points, radius)| EraseStroke { points: points.clone(), radius: *radius })
+            .collect();
+        if let Ok(value) = serde_json::to_value(value) {
+            self.extra.insert("erase_strokes".into(), value);
+        }
     }
 
     pub fn field(&self, field: MaskField) -> f32 {
@@ -585,6 +619,126 @@ pub fn bounds(image: &GrayImage, pad: f32) -> Option<[f32; 4]> {
     ])
 }
 
+/// One erase stroke per disconnected painted area, so erasing two objects
+/// never paints over the space between them.
+///
+/// A stroke runs in horizontal passes across its area, joined end to end,
+/// with a radius half the pass spacing. Points and radius are fractions of
+/// the long edge: the retouch engine's brush units, so the same stroke lands
+/// the same on the preview and on an export.
+pub fn erase_strokes(mask: &GrayImage) -> (Vec<(Vec<[f64; 2]>, f64)>, usize) {
+    let (w, h) = (mask.width() as usize, mask.height() as usize);
+    if w < 2 || h < 2 {
+        return (Vec::new(), 0);
+    }
+    // Label 4-connected painted areas. The brush has soft edges; 64 keeps the
+    // faded rim out of the stroke.
+    let mut labels = vec![0u32; w * h];
+    let mut areas: Vec<(u32, usize, [u32; 4])> = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..w * h {
+        if labels[start] != 0 || mask.as_raw()[start] <= 64 {
+            continue;
+        }
+        let id = areas.len() as u32 + 1;
+        let (x, y) = (start % w, start / w);
+        let mut area = 0usize;
+        let mut bounds = [x as u32, y as u32, x as u32 + 1, y as u32 + 1];
+        labels[start] = id;
+        stack.push(start);
+        while let Some(index) = stack.pop() {
+            area += 1;
+            let (x, y) = (index % w, index / w);
+            bounds[0] = bounds[0].min(x as u32);
+            bounds[1] = bounds[1].min(y as u32);
+            bounds[2] = bounds[2].max(x as u32 + 1);
+            bounds[3] = bounds[3].max(y as u32 + 1);
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx >= w || ny >= h {
+                    continue;
+                }
+                let next = ny * w + nx;
+                if labels[next] == 0 && mask.as_raw()[next] > 64 {
+                    labels[next] = id;
+                    stack.push(next);
+                }
+            }
+        }
+        areas.push((id, area, bounds));
+    }
+    if areas.is_empty() {
+        return (Vec::new(), 0);
+    }
+    // Drop only a one-pixel click: a small dab is still an object to erase.
+    // A frame-relative floor would swallow a blemish on a large preview.
+    areas.retain(|(_, area, _)| *area >= 4);
+    areas.sort_by_key(|(_, area, _)| std::cmp::Reverse(*area));
+    let skipped = areas.len().saturating_sub(6);
+    areas.truncate(6);
+
+    let long = w.max(h) as f32;
+    let radius = (long * 0.02).clamp(3.0, long * 0.06);
+    let mut strokes = Vec::new();
+    for (id, _, bounds) in areas {
+        let [x0, y0, x1, y1] = bounds;
+        // A pass per brush diameter; cap the count so one call stays short.
+        let step = radius.max((y1 - y0) as f32 / 240.0);
+        let mut points: Vec<[f64; 2]> = Vec::new();
+        let mut y = y0 as f32 + step * 0.5;
+        let mut reverse = false;
+        while y < y1 as f32 {
+            let row = (y as usize).min(h - 1);
+            let mut left = None;
+            let mut right = 0usize;
+            for x in x0 as usize..x1 as usize {
+                if labels[row * w + x] == id {
+                    left.get_or_insert(x);
+                    right = x;
+                }
+            }
+            if let Some(left) = left {
+                let fy = row as f64 / h as f64;
+                let (a, b) = (left as f64 / w as f64, (right + 1) as f64 / w as f64);
+                if reverse {
+                    points.push([b, fy]);
+                    points.push([a, fy]);
+                } else {
+                    points.push([a, fy]);
+                    points.push([b, fy]);
+                }
+                reverse = !reverse;
+            }
+            y += step;
+        }
+        if points.len() >= 2 {
+            strokes.push((points, f64::from(radius / long)));
+        }
+    }
+    (strokes, skipped)
+}
+
+/// The painted area's rectangle of `source`, encoded as a patch PNG. The
+/// engine composites it through the mask, so the pixels outside the paint are
+/// left alone.
+pub fn patch_from_preview(
+    source: &RgbImage,
+    mask: &GrayImage,
+    pad: f32,
+    color_space: &str,
+) -> Option<(String, [f32; 4], String)> {
+    let bounds = bounds(mask, pad)?;
+    let (w, h) = (source.width() as f32, source.height() as f32);
+    if w < 1.0 || h < 1.0 {
+        return None;
+    }
+    let x0 = (bounds[0] * w).floor().clamp(0.0, w - 1.0) as u32;
+    let y0 = (bounds[1] * h).floor().clamp(0.0, h - 1.0) as u32;
+    let cw = ((bounds[2] * w).round() as u32).max(1).min(source.width() - x0);
+    let ch = ((bounds[3] * h).round() as u32).max(1).min(source.height() - y0);
+    let patch = image::imageops::crop_imm(source, x0, y0, cw, ch).to_image();
+    Some((encode_rgb(&patch).ok()?, bounds, color_space.into()))
+}
+
 /// Build a repair patch for a painted mask from the developed preview.
 ///
 /// This follows RapidRAW's manual cleanup: search nearby for a clean source,
@@ -729,6 +883,81 @@ fn encode_rgb(image: &RgbImage) -> Result<String, String> {
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(|error| error.to_string())?;
     Ok(base64_encode(&png.into_inner()))
+}
+
+/// Layers that carry erase strokes, with their index in the sidecar array.
+pub fn erase_stroke_layers(params: &Value) -> Vec<(usize, Vec<EraseStroke>)> {
+    json::get(params, MASKS_PATH)
+        .as_array()
+        .map(|layers| {
+            layers
+                .iter()
+                .enumerate()
+                .filter_map(|(index, layer)| {
+                    let strokes: Vec<EraseStroke> =
+                        serde_json::from_value(layer.get("erase_strokes")?.clone()).ok()?;
+                    (!strokes.is_empty()).then_some((index, strokes))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn has_erase_strokes(params: &Value) -> bool {
+    !erase_stroke_layers(params).is_empty()
+}
+
+/// Pixel box an erase can change: the points with the engine's brush and LaMa
+/// margin. Fractions are of the frame the patch is composited through.
+pub fn stroke_box(strokes: &[EraseStroke], width: u32, height: u32) -> Option<[u32; 4]> {
+    let (w, h) = (width as f64, height as f64);
+    if w < 1.0 || h < 1.0 {
+        return None;
+    }
+    let long = w.max(h);
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for stroke in strokes {
+        let pad = 2.5 * stroke.radius * long + 4.0;
+        for [x, y] in &stroke.points {
+            let px = x.clamp(0.0, 1.0) * w;
+            let py = y.clamp(0.0, 1.0) * h;
+            x0 = x0.min(px - pad);
+            y0 = y0.min(py - pad);
+            x1 = x1.max(px + pad);
+            y1 = y1.max(py + pad);
+        }
+    }
+    if ![x0, y0, x1, y1].iter().all(|value| value.is_finite()) || x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let x0 = x0.floor().max(0.0);
+    let y0 = y0.floor().max(0.0);
+    let x1 = x1.ceil().min(w);
+    let y1 = y1.ceil().min(h);
+    (x1 > x0 && y1 > y0).then(|| [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
+}
+
+/// A crop of `source` as a patch PNG and its normalized bounds.
+pub fn patch_from_area(source: &RgbImage, area: [u32; 4], color_space: &str) -> Option<(String, [f32; 4], String)> {
+    let (w, h) = (source.width(), source.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let x = area[0].min(w - 1);
+    let y = area[1].min(h - 1);
+    let cw = area[2].min(w - x);
+    let ch = area[3].min(h - y);
+    if cw == 0 || ch == 0 {
+        return None;
+    }
+    let patch = image::imageops::crop_imm(source, x, y, cw, ch).to_image();
+    let bounds = [
+        x as f32 / w as f32,
+        y as f32 / h as f32,
+        cw as f32 / w as f32,
+        ch as f32 / h as f32,
+    ];
+    Some((encode_rgb(&patch).ok()?, bounds, color_space.into()))
 }
 
 /// Keep a painted mask within the engine's display budget. Masks are sampled
@@ -965,6 +1194,93 @@ mod tests {
         assert_eq!(json::string(json::get(&params, LEGACY_SELECTION_PATH)), "");
     }
 
+    #[test]
+    fn erase_strokes_cover_each_painted_area_once() {
+        let mut pixels = vec![0u8; 64 * 64];
+        for y in 10..20 {
+            for x in 5..15 {
+                pixels[y * 64 + x] = 255;
+            }
+        }
+        for y in 40..50 {
+            for x in 45..55 {
+                pixels[y * 64 + x] = 255;
+            }
+        }
+        let (strokes, skipped) = erase_strokes(&mask(&pixels, 64, 64));
+        assert_eq!(strokes.len(), 2, "one stroke per painted object");
+        assert_eq!(skipped, 0);
+        for (points, radius) in &strokes {
+            assert!(points.len() >= 2);
+            assert!(*radius > 0.0 && *radius < 0.2, "{radius}");
+            assert!(points.iter().flatten().all(|value| (0.0..=1.0).contains(value)));
+        }
+        // Each stroke stays over its own painted area, never across the gap.
+        let mut spans: Vec<(f64, f64)> = strokes
+            .iter()
+            .map(|(points, _)| {
+                let xs: Vec<f64> = points.iter().map(|point| point[0]).collect();
+                (xs.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+            })
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(spans[0].1 < 0.35, "first area's stroke stays left: {spans:?}");
+        assert!(spans[1].0 > 0.60, "second area's stroke stays right: {spans:?}");
+    }
+
+    #[test]
+    fn erase_strokes_ignore_an_empty_mask() {
+        assert!(erase_strokes(&mask(&[0; 100], 10, 10)).0.is_empty());
+    }
+
+    /// A blemish is small. A frame-relative speck floor on a 1024 px mask
+    /// used to swallow this dab, so Erase said "Nothing painted".
+    #[test]
+    fn a_small_dab_on_a_large_mask_makes_a_stroke() {
+        let (w, h) = (1024usize, 683usize);
+        let mut pixels = vec![0u8; w * h];
+        for y in 300..312 {
+            for x in 500..512 {
+                pixels[y * w + x] = 255;
+            }
+        }
+        let (strokes, skipped) = erase_strokes(&mask(&pixels, w as u32, h as u32));
+        assert_eq!(strokes.len(), 1, "a 12 px dab is an object");
+        assert_eq!(skipped, 0);
+    }
+
+    #[test]
+    fn areas_past_the_six_that_run_are_reported() {
+        let mut pixels = vec![0u8; 64 * 64];
+        for i in 0..8usize {
+            let x = 4 + (i % 4) * 14;
+            let y = 4 + (i / 4) * 14;
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    pixels[(y + dy) * 64 + x + dx] = 255;
+                }
+            }
+        }
+        let (strokes, skipped) = erase_strokes(&mask(&pixels, 64, 64));
+        assert_eq!(strokes.len(), 6);
+        assert_eq!(skipped, 2, "the rest are named, not hidden");
+    }
+
+    #[test]
+    fn a_patch_covers_the_painted_area() {
+        let source = RgbImage::from_fn(100, 80, |x, y| image::Rgb([x as u8, y as u8, 10]));
+        let mut pixels = vec![0u8; 100 * 80];
+        for y in 30..40 {
+            for x in 20..30 {
+                pixels[y * 100 + x] = 255;
+            }
+        }
+        let (png, bounds, space) = patch_from_preview(&source, &mask(&pixels, 100, 80), 0.0, "sRGB").unwrap();
+        assert!(!png.is_empty());
+        assert!((0.18..=0.22).contains(&bounds[0]), "{bounds:?}");
+        assert_eq!(space, "sRGB");
+    }
+
     /// A painted area covering the frame leaves nowhere to copy from: no
     /// patch, no panic. The caller reports it (`Model::heal_mask`).
     #[test]
@@ -973,5 +1289,50 @@ mod tests {
         let spot = GrayImage::from_pixel(32, 32, image::Luma([255]));
         assert!(heal_patch(&source, &spot, false, "sRGB").is_none());
         assert!(heal_patch(&source, &spot, true, "sRGB").is_none(), "heal needs the same room");
+    }
+
+    /// Erase keeps its strokes beside the patch, so export reruns the fill at
+    /// export size.
+    #[test]
+    fn erase_strokes_round_trip_with_a_layer() {
+        let mut layer = MaskLayer::default();
+        layer.set_image(&mask(&[255; 64], 8, 8)).unwrap();
+        layer.set_erase_strokes(&[(vec![[0.25, 0.5], [0.75, 0.5]], 0.02)]);
+        let mut stack = MaskStack::default();
+        stack.layers.push(layer);
+        let mut params = serde_json::json!({});
+        stack.write(&mut params);
+        assert!(has_erase_strokes(&params));
+        let loaded = MaskStack::load(&params);
+        assert_eq!(
+            loaded.layers[0].erase_strokes(),
+            vec![EraseStroke { points: vec![[0.25, 0.5], [0.75, 0.5]], radius: 0.02 }]
+        );
+        assert_eq!(erase_stroke_layers(&params).len(), 1);
+    }
+
+    #[test]
+    fn clearing_the_strokes_leaves_no_erase() {
+        let mut layer = MaskLayer::default();
+        layer.set_erase_strokes(&[(vec![[0.5, 0.5]], 0.02)]);
+        layer.set_erase_strokes(&[]);
+        assert!(layer.erase_strokes().is_empty());
+    }
+
+    #[test]
+    fn the_stroke_box_covers_the_brush_margin() {
+        let strokes = [EraseStroke { points: vec![[0.5, 0.5]], radius: 0.02 }];
+        assert_eq!(stroke_box(&strokes, 100, 80), Some([41, 31, 18, 18]));
+    }
+
+    #[test]
+    fn a_full_size_patch_keeps_its_normalized_place() {
+        let source = RgbImage::from_fn(400, 300, |x, y| image::Rgb([x as u8, y as u8, 5]));
+        let (png, bounds, space) = patch_from_area(&source, [100, 75, 200, 150], "Display P3").unwrap();
+        assert_eq!(bounds, [0.25, 0.25, 0.5, 0.5]);
+        assert_eq!(space, "Display P3");
+        let patch = image::load_from_memory(&base64_decode(&png).unwrap()).unwrap().to_rgb8();
+        assert_eq!(patch.dimensions(), (200, 150));
+        assert_eq!(patch.get_pixel(0, 0), &image::Rgb([100, 75, 5]));
     }
 }

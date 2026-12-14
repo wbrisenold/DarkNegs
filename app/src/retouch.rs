@@ -9,16 +9,15 @@
 //! the saved copy is that preview, not the full-resolution export.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use base64::Engine as _;
 use gpui::Context;
 use negs_app::picture::Picture;
+pub use negs_app::retouch_engine::{RetouchEngine, engine_binary};
 use serde_json::{json, Value};
 
 use crate::NegsApp;
@@ -397,12 +396,16 @@ impl RetouchLook {
 
 /// The app's Retouch state: one engine child, the last preview and the look.
 pub struct RetouchState {
-    engine: Option<Arc<Mutex<Engine>>>,
+    engine: Option<Arc<Mutex<RetouchEngine>>>,
     engine_bin: Option<PathBuf>,
     pub look: RetouchLook,
     pub preview: Option<Picture>,
     /// The edit's picture id when the preview was made.
     source_id: Option<u64>,
+    /// The photograph whose look is loaded.
+    source_path: Option<PathBuf>,
+    /// Sidecar object, including keys this version does not know.
+    raw: Value,
     pub status: Option<String>,
     pub running: bool,
     dirty: bool,
@@ -416,6 +419,8 @@ impl Default for RetouchState {
             look: RetouchLook::default(),
             preview: None,
             source_id: None,
+            source_path: None,
+            raw: json!({}),
             status: None,
             running: false,
             dirty: false,
@@ -444,118 +449,12 @@ impl RetouchState {
     }
 }
 
-/// The engine child and its JSON-lines reader.
-struct Engine {
-    child: Child,
-    stdin: ChildStdin,
-    rx: Receiver<Value>,
-    next_id: u64,
-}
-
-impl Engine {
-    fn start(bin: &Path) -> Result<Self, String> {
-        let mut child = Command::new(bin)
-            .arg("serve")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| format!("The retouch engine did not start: {error}"))?;
-        let stdin = child.stdin.take().ok_or("The retouch engine has no input.")?;
-        let stdout = child.stdout.take().ok_or("The retouch engine has no output.")?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                let Ok(line) = line else { break };
-                if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                    if tx.send(value).is_err() {
-                        break;
-                    }
-                }
-            }
-        });
-        Ok(Self { child, stdin, rx, next_id: 0 })
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.next_id += 1;
-        let id = self.next_id;
-        let line = serde_json::to_string(&json!({"id": id, "method": method, "params": params}))
-            .map_err(|error| format!("The retouch request could not be written: {error}"))?;
-        writeln!(self.stdin, "{line}")
-            .and_then(|_| self.stdin.flush())
-            .map_err(|error| format!("The retouch engine stopped: {error}"))?;
-        loop {
-            let value = self.rx.recv_timeout(Duration::from_secs(600)).map_err(|error| match error {
-                mpsc::RecvTimeoutError::Timeout => "The retouch engine took too long.".to_string(),
-                mpsc::RecvTimeoutError::Disconnected => "The retouch engine stopped.".to_string(),
-            })?;
-            if value.get("id").and_then(Value::as_u64) != Some(id) {
-                continue;
-            }
-            if let Some(error) = value.get("error") {
-                let message = error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("The retouch engine reported an error.");
-                return Err(message.to_string());
-            }
-            return Ok(value.get("result").cloned().unwrap_or(Value::Null));
-        }
-    }
-
-    fn open(&mut self, path: &Path) -> Result<Value, String> {
-        self.request("open", json!({"path": path.to_string_lossy()}))
-    }
-
-    fn render(&mut self, look: Value) -> Result<Value, String> {
-        self.request("render", look)
-    }
-}
-
-impl Drop for Engine {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// The engine's console script: `NEGS_RETOUCH_ENGINE` (dir or binary), the
-/// `setup_retouch.sh` install, then this checkout's `.work` engine.
-pub fn engine_binary() -> Option<PathBuf> {
-    let mut directories = Vec::new();
-    if let Some(value) = std::env::var_os("NEGS_RETOUCH_ENGINE") {
-        let path = PathBuf::from(value);
-        if path.is_file() {
-            return Some(path);
-        }
-        directories.push(path);
-    }
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    if let Some(data) = data {
-        directories.push(data.join("negs/retouch/RapidRetouch/engine"));
-    }
-    directories.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.work/RapidRetouch/engine"));
-    for directory in directories {
-        for relative in [".venv/bin/rapidretouch-engine", ".venv/Scripts/rapidretouch-engine.exe"] {
-            let binary = directory.join(relative);
-            if binary.is_file() {
-                return Some(binary);
-            }
-        }
-    }
-    None
-}
-
-fn ensure_engine(app: &mut NegsApp) -> Result<Arc<Mutex<Engine>>, String> {
+fn ensure_engine(app: &mut NegsApp) -> Result<Arc<Mutex<RetouchEngine>>, String> {
     if let Some(engine) = &app.retouch.engine {
         return Ok(engine.clone());
     }
     let binary = engine_binary().ok_or("Retouch is not installed yet. Set it up, then try again.")?;
-    let engine = Arc::new(Mutex::new(Engine::start(&binary)?));
+    let engine = Arc::new(Mutex::new(RetouchEngine::start(&binary).map_err(|error| format!("{error:#}"))?));
     app.retouch.engine = Some(engine.clone());
     app.retouch.engine_bin = Some(binary);
     Ok(engine)
@@ -829,7 +728,7 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 }
 
 /// The engine's own input: a JPEG of the developed preview, 2048 px.
-fn write_preview(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+pub(crate) fn write_preview(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
     let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
         .ok_or("The preview has invalid dimensions.")?;
     let rgb = image::DynamicImage::ImageRgba8(image).to_rgb8();
@@ -839,7 +738,7 @@ fn write_preview(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<()
         .map_err(|error| format!("The preview could not be written: {error}"))
 }
 
-fn decode_preview(response: &Value) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_preview(response: &Value) -> Result<Vec<u8>, String> {
     let text = response
         .get("preview")
         .and_then(Value::as_str)
