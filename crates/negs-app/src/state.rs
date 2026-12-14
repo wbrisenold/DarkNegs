@@ -29,6 +29,10 @@ pub struct EditState {
     /// A scanned negative printed as a frame of a darkroom roll (§9.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roll: Option<Roll>,
+    /// Retouch slider values, keyed by `RetouchSlider::key`. The film engine
+    /// ignores them; the app's Retouch sidecar reads them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retouch: Option<Value>,
 }
 
 /// A darkroom roll (§9.2, `NegativeRoll`): frames printed alike, as a
@@ -76,6 +80,7 @@ impl Default for EditState {
             crop: CropSettings::default(),
             brightness_match: None,
             roll: None,
+            retouch: None,
         }
     }
 }
@@ -90,6 +95,7 @@ impl PartialEq for EditState {
             && self.crop == other.crop
             && self.brightness_match == other.brightness_match
             && self.roll == other.roll
+            && self.retouch == other.retouch
     }
 }
 
@@ -143,6 +149,16 @@ pub fn match_inputs(state: &EditState) -> Value {
 }
 
 impl EditState {
+    /// The grouped retouch look Quick Export reruns at full resolution.
+    /// A look saved only as flat sliders, before the engine copy existed,
+    /// cannot be rerun and reads as none.
+    pub fn retouch_look(&self) -> Option<&Value> {
+        self.retouch
+            .as_ref()?
+            .get("engine")
+            .filter(|look| look.as_object().is_some_and(|groups| !groups.is_empty()))
+    }
+
     /// The state without presentation-only settings, to decide whether an
     /// edit needs a new render. The preview is never rotated or mirrored:
     /// the canvas turns and mirrors it, and saving and exporting do it to the
@@ -154,6 +170,7 @@ impl EditState {
         state.border = BorderSettings::default();
         state.crop = CropSettings::default();
         state.brightness_match = None;
+        state.retouch = None;
         if size_mode(&self.params) == SizeMode::LongestSide && self.crop.cropped() {
             state.crop.rect.width = self.crop.rect.width;
             state.crop.rect.height = self.crop.rect.height;
@@ -1366,5 +1383,23 @@ mod tests {
         assert!(!portra.is_empty() && portra.iter().all(|id| id.contains("portra")), "{portra:?}");
         assert!(ids("gold 400").is_empty());
         assert!(ids("slide").iter().all(|id| stocks.iter().any(|s| &s.id == id && s.positive)));
+    }
+}
+
+#[cfg(test)]
+mod retouch_look_tests {
+    use super::EditState;
+    use serde_json::json;
+
+    #[test]
+    fn only_the_grouped_look_exports() {
+        let mut state = EditState::default();
+        assert!(state.retouch_look().is_none());
+        state.retouch = Some(json!({"smooth": 0.4}));
+        assert!(state.retouch_look().is_none(), "a flat-only look cannot be rerun");
+        state.retouch = Some(json!({"smooth": 0.4, "engine": {"removals": true, "skin": {}}}));
+        assert!(state.retouch_look().is_some());
+        state.retouch = Some(json!({"engine": {}}));
+        assert!(state.retouch_look().is_none());
     }
 }

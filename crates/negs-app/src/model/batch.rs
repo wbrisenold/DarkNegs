@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::host;
 use super::{Model, Output, dirty, is_raw, library_map as map};
 use crate::batch::{self, Existing, Item, Journal, Options, Run, Status};
-use crate::engine::{self, EngineClient, EnginePaths, ExportHandle, ExportRequest};
+use crate::engine::{self, EngineClient, EnginePaths, ExportHandle, ExportRequest, ScratchSpace};
 use crate::retouch_engine::RetouchEngine;
 use crate::state::{self, EditState};
 use crate::json as js;
@@ -411,6 +411,44 @@ impl Model {
         self.mark(dirty::ERROR);
         false
     }
+}
+
+/// Develop one batch item to `destination` with its edits, no border.
+/// Used by the Carousel renderer, which composes the cropped photo itself.
+pub fn export_item_to(item: &Item, destination: PathBuf, options: &Options) -> Result<()> {
+    let paths = EnginePaths::locate()?;
+    let scratch = ScratchSpace::new()?;
+    let state = item.state.clone();
+    let mut params = state.params.clone();
+    js::set(&mut params, "settings.serial_grain", Value::Bool(options.low_memory));
+    let save = options.save();
+    let executable = options.export_engine().executable(&paths)?;
+    let mut request = ExportRequest {
+        executable,
+        engine: options.export_engine(),
+        data: paths.data.clone(),
+        scratch: scratch.directory.clone(),
+        source: item.photo.clone(),
+        destination,
+        film: state.film.clone(),
+        paper: state.paper.clone(),
+        params,
+        scan_film: js::boolean(state.value("io.scan_film")),
+        crop: state.crop.cropped().then_some(state.crop),
+        border: None,
+        size_arguments: options.size().arguments(),
+        save_arguments: save.arguments(),
+    };
+    let mut retouch = None;
+    let handle = ExportHandle::default();
+    if let Some(sharpened) = crate::erase_export::rerun(&request, save.space_name(), &handle, &mut retouch)? {
+        request.params = sharpened;
+    }
+    drop(retouch);
+    let result = engine::run_export(&request, &handle);
+    scratch.remove();
+    result?;
+    Ok(())
 }
 
 /// Stores a batch photograph's solved match with its edits, if they're

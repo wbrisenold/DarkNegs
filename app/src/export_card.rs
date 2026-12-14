@@ -3,22 +3,31 @@
 //! same card shows a running or finished export: its list, each
 //! photograph's seconds and the total. Choices and their words are pure
 //! (`Choices`); the card is drawn in the darkroom's ink.
+//! Screens: `photos`, `carousel_library`, `carousel_editor`, `shell`.
+
+mod carousel_editor;
+mod carousel_library;
+mod photos;
+mod shell;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
+use gpui::{AnyElement, Context, Window};
 use negs_app::batch::{self, Existing, Naming};
 use negs_app::engine::ExportEngine;
 use negs_app::inspector_view::output::{COLOR_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE};
 use negs_app::model::{Edge, ExportSize, Model, PIXEL_RANGE, SaveSettings};
 use negs_app::session::Preferences;
+use negs_app::social::{ProjectStore, SlideFormat};
 
 use crate::NegsApp;
 use crate::alert::{Alert, Button};
 use crate::export_preflight;
-use crate::widgets::controls::render_outlined_button;
-use crate::widgets::text_input::{InlineTextState, TextInputOutcome, TextInputStyle, render_text_input};
+use crate::widgets::text_input::InlineTextState;
+
+/// Page and card padding, shared by the sheet and its shell.
+const SHEET_PAD: f32 = 32.0;
 
 /// What the card is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +41,31 @@ pub enum Job {
     Batch { targets: Vec<negs_library::Item>, first: (String, String) },
     /// A batch that runs or has ended: the card's list and times.
     Progress,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportMode {
+    #[default]
+    Photos,
+    Carousel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Surface {
+    Progress,
+    CarouselEditor,
+    CarouselLibrary,
+    Photos,
+}
+
+fn surface(job: &Job, mode: ExportMode, project_open: bool) -> Surface {
+    if matches!(job, Job::Progress) {
+        Surface::Progress
+    } else if mode == ExportMode::Carousel {
+        if project_open { Surface::CarouselEditor } else { Surface::CarouselLibrary }
+    } else {
+        Surface::Photos
+    }
 }
 
 impl Job {
@@ -76,6 +110,8 @@ pub struct Choices {
     pub naming: Naming,
     pub custom: String,
     pub existing: Existing,
+    /// A named social frame; none for the usual full-size choices.
+    pub social: Option<SlideFormat>,
 }
 
 impl Choices {
@@ -93,6 +129,7 @@ impl Choices {
             naming: Naming::from_key(&p.batch_naming),
             custom: if p.batch_custom_name.is_empty() { "{name}_{film}".into() } else { p.batch_custom_name.clone() },
             existing: Existing::from_key(&p.batch_existing),
+            social: None,
         }
     }
 
@@ -143,21 +180,39 @@ impl Choices {
     }
 
     pub fn settings(&self) -> SaveSettings {
+        // A named social frame is the carousel's: 8-bit sRGB, whole photo.
+        if self.social.is_some() {
+            return SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: self.quality };
+        }
         let bit_depth = self.depth();
         SaveSettings { bit_depth, color_space: SaveSettings::effective_space(self.space, bit_depth), jpeg_quality: self.quality }
     }
 
     pub fn size(&self) -> ExportSize {
+        if let Some(format) = self.social {
+            let (width, height) = format.pixels();
+            return ExportSize { edge: Edge::Long, pixels: width.max(height) };
+        }
         ExportSize { edge: self.edge, pixels: self.pixels.clamp(PIXEL_RANGE.0, PIXEL_RANGE.1) }
+    }
+
+    /// Pick a named frame, or none for the usual edge choices.
+    pub fn set_social(&mut self, format: Option<SlideFormat>) {
+        self.social = format;
     }
 
     /// The words under the choices: what the engine does, what the save
     /// adds (`extras`, from `Model::save_extras`), then the size and colour.
     pub fn message(&self, job: &Job, extras: &str, preview_space: &str) -> String {
         if let Job::Batch { targets, .. } = job {
-            return batch::message(targets.len(), self.engine, self.size(), self.settings(), preview_space);
+            return batch::message(targets.len(), self.engine, self.size(), self.settings(), preview_space, self.social);
         }
         let lead = Model::save_lead(job.exports().then_some(self.engine));
+        if let Some(format) = self.social {
+            let (width, height) = format.pixels();
+            let quality = (self.format == OutputFormat::Jpeg).then(|| format!(", JPEG quality {}", self.quality)).unwrap_or_default();
+            return format!("{lead}{extras} Fits the whole photograph into a {width} × {height} {} frame on white, in 8-bit sRGB{quality}.", format.title());
+        }
         let size = self.size().summary().map(|s| format!(" {s}.")).unwrap_or_default();
         let space = self.settings().summary(job.exports(), preview_space).map(|s| format!(" {s}.")).unwrap_or_default();
         format!("{lead}{extras}{size}{space}")
@@ -182,6 +237,7 @@ impl Choices {
             custom: self.custom.clone(),
             existing: self.existing,
             low_memory,
+            social: self.social,
             lightroom: None,
         }
     }
@@ -212,11 +268,12 @@ pub fn destination(chosen: PathBuf, format: OutputFormat) -> (PathBuf, OutputFor
 /// The open card. It closes as the export starts: the status line carries
 /// progress, so the window stays usable.
 pub struct ExportCard {
+    pub mode: ExportMode,
     pub job: Job,
     pub choices: Choices,
     /// The export queue: photographs to write, before the run starts.
     queue: Vec<negs_library::Item>,
-    /// Where it writes, typed in the card: no save or folder dialog opens.
+    /// Where it writes: path text plus native folder picker.
     folder: InlineTextState,
     /// A single export's file name, before the format's extension.
     name: InlineTextState,
@@ -230,6 +287,16 @@ pub struct ExportCard {
 /// Opens the card for Save Preview (`export` false) or File › Export: the
 /// grid's selection exports as a batch.
 pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
+    open_with(app, export, false, cx);
+}
+
+/// The Retouch panel's Export: the open photograph alone, even when the
+/// strip or grid has another selection.
+pub fn open_photo(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    open_with(app, true, true, cx);
+}
+
+fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<NegsApp>) {
     if app.export_card.is_some() {
         return;
     }
@@ -238,9 +305,14 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
         open_progress(app, cx);
         return;
     }
+    if current && app.model.source.is_none() {
+        app.model.refuse("Open a photograph first.");
+        cx.notify();
+        return;
+    }
     let refusal = if !export {
         app.model.save_refusal()
-    } else if app.model.exports_single() {
+    } else if current || app.model.exports_single() {
         app.model.export_refusal()
     } else if app.model.export_targets().is_empty() {
         Some("Select photographs in the Library to export.")
@@ -253,13 +325,23 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
         return;
     }
     let model = &app.model;
-    let queue = if export { model.export_targets() } else { Vec::new() };
+    let queue = if !export {
+        Vec::new()
+    } else if current {
+        app.model.library_item().into_iter().collect()
+    } else {
+        model.export_targets()
+    };
     let job = if export { job_for(model, &queue) } else { Job::Preview };
     let choices = Choices::from_prefs(&model.prefs);
-    let extras = if matches!(job, Job::Batch { .. }) { String::new() } else { model.save_extras() };
+    let mut extras = if matches!(job, Job::Batch { .. }) { String::new() } else { model.save_extras() };
+    if matches!(job, Job::Export) && model.state.retouch_look().is_some() {
+        extras += " Reruns Retouch at the chosen export size.";
+    }
     let folder = default_folder(model);
     let name = model.default_name(choices.format);
     app.export_card = Some(ExportCard {
+        mode: if current { ExportMode::Photos } else { app.last_export_mode },
         queue,
         pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
         quality: InlineTextState::new(cx.focus_handle(), choices.quality.to_string()),
@@ -271,21 +353,16 @@ pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
         job,
         choices,
     });
-    cx.notify();
-}
-
-/// Opens the card with `targets` queued: the photographs right-clicked.
-pub fn open_targets(app: &mut NegsApp, targets: Vec<negs_library::Item>, cx: &mut Context<NegsApp>) {
-    open(app, true, cx);
-    if targets.is_empty() {
-        return;
-    }
-    if let Some(card) = app.export_card.as_mut()
-        && !matches!(card.job, Job::Preview | Job::Progress)
+    if !current
+        && app.last_export_mode == ExportMode::Carousel
+        && let Some(project_id) = app.social_project_id.clone()
+        && let Ok((project, _)) = ProjectStore::user_default().load(&project_id)
     {
-        card.queue = targets;
+        let slide_id = app.social_selected_slide_id.clone().or_else(|| project.slides.first().map(|slide| slide.id.clone()));
+        if let Some(slide_id) = slide_id {
+            crate::carousel_export::preview(app, &project_id, &slide_id, cx);
+        }
     }
-    retarget(app);
     cx.notify();
 }
 
@@ -299,6 +376,7 @@ fn default_folder(model: &Model) -> PathBuf {
 fn open_progress(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let choices = Choices::from_prefs(&app.model.prefs);
     app.export_card = Some(ExportCard {
+        mode: app.last_export_mode,
         job: Job::Progress,
         queue: Vec::new(),
         pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
@@ -374,6 +452,9 @@ pub fn key(app: &mut NegsApp, key: &str, window: &mut Window, cx: &mut Context<N
 }
 
 pub fn close(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    if let Some(card) = app.export_card.as_ref() {
+        app.last_export_mode = card.mode;
+    }
     app.export_card = None;
     cx.notify();
 }
@@ -406,7 +487,7 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     };
     window.focus(&app.focus_handle.clone(), cx);
     if folder.as_os_str().is_empty() {
-        app.model.refuse("Type the folder to write into.");
+        app.model.refuse("Choose a folder to write into.");
         cx.notify();
         return;
     }
@@ -415,12 +496,26 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         cx.notify();
         return;
     }
-    if matches!(job, Job::Batch { .. }) {
-        let options = choices.batch_options(app.model.prefs.low_memory_export);
+    let retouch_single = matches!(job, Job::Export) && app.model.state.retouch_look().is_some();
+    if matches!(job, Job::Batch { .. }) || choices.social.is_some() || retouch_single {
+        let mut options = choices.batch_options(app.model.prefs.low_memory_export);
+        // A single photo keeps the sheet's typed name; a batch uses its template.
+        let single_named = matches!(job, Job::Export) && queue.len() == 1 && (choices.social.is_some() || retouch_single);
+        let named = single_named
+            .then(|| {
+                let typed = if name.is_empty() { app.model.default_name(choices.format) } else { name.clone() };
+                let typed = Path::new(&typed).with_extension(options.output_format().extension());
+                typed.file_name().map(|name| name.to_string_lossy().into_owned())
+            })
+            .flatten();
+        // A single export numbers a taken name; only a batch asks Replace/Skip.
+        if single_named {
+            options.existing = Existing::Number;
+        }
         let items = app.model.batch_items(&queue, &options);
         let problems = export_preflight::problems(&items);
         if problems.is_empty() {
-            start_batch(app, &job, &choices, folder, queue, options, cx);
+            start_batch(app, &job, &choices, folder, queue, options, named, cx);
             return;
         }
         let flagged: HashSet<(PathBuf, Option<String>)> =
@@ -462,7 +557,7 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
                         .filter(|item| !flagged.contains(&(item.photo.clone(), item.variant.clone())))
                         .collect();
                     if !kept.is_empty() {
-                        start_batch(app, &job, &choices, folder, kept, options, cx);
+                        start_batch(app, &job, &choices, folder, kept, options, named, cx);
                     }
                 });
             })
@@ -528,6 +623,7 @@ fn start_batch(
     folder: PathBuf,
     queue: Vec<negs_library::Item>,
     options: batch::Options,
+    named: Option<String>,
     cx: &mut Context<NegsApp>,
 ) {
     if let Err(error) = std::fs::create_dir_all(&folder) {
@@ -539,7 +635,7 @@ fn start_batch(
     choices.store(&mut app.model.prefs, job, Some(folder.clone()));
     app.model.prefs.save();
     app.export_card = None;
-    app.model.export_batch(queue, folder, options, None);
+    app.model.export_batch(queue, folder, options, named);
     app.after_model_update(cx);
     cx.notify();
 }
@@ -633,509 +729,18 @@ pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     .detach();
 }
 
-fn field_key(app: &mut NegsApp, event: &KeyDownEvent, which: u8, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let Some(card) = app.export_card.as_mut() else { return };
-    let field = match which {
-        0 => &mut card.pixels,
-        1 => &mut card.quality,
-        3 => &mut card.folder,
-        4 => &mut card.name,
-        _ => &mut card.custom,
-    };
-    let outcome = field.handle_key_event(event, cx);
-    match outcome {
-        TextInputOutcome::Commit(_) => {
-            take_fields(card);
-            card.pixels.sync_external(card.choices.pixels.to_string());
-            card.quality.sync_external(card.choices.quality.to_string());
-            window.focus(&app.focus_handle.clone(), cx);
-        }
-        TextInputOutcome::Changed => take_fields(card),
-        TextInputOutcome::Cancel => {
-            card.pixels.sync_external(card.choices.pixels.to_string());
-            card.quality.sync_external(card.choices.quality.to_string());
-            card.custom.sync_external(card.choices.custom.clone());
-            window.focus(&app.focus_handle.clone(), cx);
-        }
-        _ => {}
-    }
-    cx.stop_propagation();
-    cx.notify();
-}
-
-/// The queue: each photograph, the seconds it last took, a way to take it
-/// out, and the running total of the times known.
-fn queue_section(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let Some(card) = app.export_card.as_ref() else {
-        return div().into_any_element();
-    };
-    let (paper, label, dim) = (theme.paper, theme.label, theme.dim);
-    let count = card.queue.len();
-    let mut rows = div().id("export-queue-list").flex().flex_col().gap(px(2.0)).max_h(px(168.0)).overflow_y_scroll();
-    let mut total = 0.0;
-    let mut known = 0;
-    for (i, target) in card.queue.iter().enumerate() {
-        let name = negs_app::model::file_name(&target.photo);
-        let seconds = app.model.batch_time(&target.photo);
-        if let Some(seconds) = seconds {
-            total += seconds;
-            known += 1;
-        }
-        let time = seconds.map(crate::batch_view::duration).unwrap_or_else(|| "—".to_string());
-        rows = rows.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .py(px(2.0))
-                .child(div().min_w_0().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(name))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .flex_shrink_0()
-                        .child(div().text_size(px(11.5)).text_color(dim).child(time))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("export-queue-remove-{i}")))
-                                .cursor_pointer()
-                                .px(px(4.0))
-                                .rounded(px(3.0))
-                                .text_size(px(12.5))
-                                .text_color(dim)
-                                .hover(move |s| s.text_color(paper))
-                                .child("×")
-                                .on_click(cx.listener(move |this, _, _w, cx| {
-                                    remove_from_queue(this, i);
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        );
-    }
-    let total = if known == 0 { "—".to_string() } else { crate::batch_view::duration(total) };
-    let photographs = if count == 1 { "1 photograph".to_string() } else { format!("{count} photographs") };
-    let add = render_outlined_button("export-queue-add", "Add Selection", true, Some("Adds the selected photographs to the queue.".into()), theme, cx, |this: &mut NegsApp, _w, cx| {
-        add_selection(this);
-        cx.notify();
-    });
-    div()
-        .flex()
-        .items_start()
-        .gap(px(12.0))
-        .py(px(5.0))
-        .child(div().w(px(96.0)).flex_shrink_0().pt(px(3.0)).font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(label).child("Queue"))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(div().text_size(px(12.0)).text_color(dim).child(photographs))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(div().text_size(px(11.5)).text_color(dim).child("Total"))
-                                .child(div().text_size(px(12.5)).text_color(paper).child(total)),
-                        ),
-                )
-                .child(rows)
-                .child(div().flex().items_center().gap(px(10.0)).child(add)),
-        )
-        .into_any_element()
-}
-
-/// The card over a dimmed window.
+/// The card over the current surface.
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     let theme = app.theme.clone();
     let card = app.export_card.as_ref()?;
-    if card.job == Job::Progress {
-        return Some(progress(app, &theme, cx));
-    }
-    let choices = card.choices.clone();
-    let job = card.job.clone();
-    let message = choices.message(&job, &card.extras, &card.preview_space);
-    let (word_font, word_size) = theme.serif_spec(14.5, 400.0, false);
-    let (italic_font, italic_size) = theme.serif_spec(13.5, 400.0, true);
-
-    // A row: its label, then words to choose from (the chosen one in paper,
-    // underlined), each `(title, chosen, enabled, on_click)`.
-    type Pick = Box<dyn Fn(&mut Choices)>;
-    let row = |id: &'static str, label: &'static str, words: Vec<(String, bool, bool, Pick)>, extra: Option<AnyElement>, cx: &mut Context<NegsApp>| {
-        let mut line = div().flex().flex_wrap().items_center().gap_x(px(14.0)).gap_y(px(4.0)).flex_1().min_w_0();
-        for (i, (title, chosen, enabled, pick)) in words.into_iter().enumerate() {
-            let pick = std::rc::Rc::new(pick);
-            line = line.child(
-                div()
-                    .id((id, i))
-                    .flex()
-                    .flex_col()
-                    .when(enabled, |d| d.cursor_pointer())
-                    .when(!enabled, |d| d.opacity(negs_app::theme::DISABLED_OPACITY))
-                    .when(enabled, |d| {
-                        let pick = pick.clone();
-                        d.on_click(cx.listener(move |this, _, _w, cx| {
-                            if let Some(card) = this.export_card.as_mut() {
-                                take_fields(card);
-                                pick(&mut card.choices);
-                            }
-                            cx.notify();
-                        }))
-                    })
-                    .relative()
-                    .pb(px(2.0))
-                    // Under the word, so Light Table's highlighter doesn't cover it.
-                    .when(chosen, |d| d.child(crate::crop_view::pencil_underline(&theme, 5.0, 1.0)))
-                    .child(div().font(word_font.clone()).text_size(px(word_size)).text_color(if chosen { theme.paper } else { theme.dim }).hover(|s| s.text_color(theme.label)).child(title)),
-            );
-        }
-        if let Some(extra) = extra {
-            line = line.child(extra);
-        }
-        div()
-            .flex()
-            .items_start()
-            .gap(px(12.0))
-            .py(px(5.0))
-            .child(div().w(px(96.0)).flex_shrink_0().pt(px(3.0)).font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child(label))
-            .child(line)
-            .into_any_element()
+    let surface = surface(&card.job, card.mode, app.social_project_id.is_some());
+    let content = match surface {
+        Surface::Progress => photos::progress(app, &theme, cx),
+        Surface::CarouselEditor => carousel_editor::view(app, &theme, window, cx),
+        Surface::CarouselLibrary => carousel_library::view(app, &theme, cx),
+        Surface::Photos => photos::view(app, &theme, window, cx)?,
     };
-
-    let mut body = div().flex().flex_col().w_full();
-    let formats = OutputFormat::ALL
-        .into_iter()
-        .map(|f| {
-            let pick: Pick = Box::new(move |c: &mut Choices| c.format = f);
-            (f.title().to_string(), f == choices.format, true, pick)
-        })
-        .collect();
-    body = body.child(row("export-format", "Format", formats, None, cx));
-    if job.exports() {
-        let engines = [ExportEngine::Fast, ExportEngine::Reference]
-            .into_iter()
-            .map(|e| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.engine = e);
-                (e.title().to_string(), e == choices.engine, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-engine", "Engine", engines, None, cx));
-    }
-    let style = TextInputStyle { width: 64.0, height: 22.0, font_size: 12.5, align_right: true, ..Default::default() };
-    let card = app.export_card.as_ref()?;
-    let pixels = if choices.edge != Edge::Full { Some({
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(render_text_input("export-pixels", &card.pixels, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 0, w, cx), |this, w, cx| {
-                if let Some(c) = &this.export_card {
-                    c.pixels.focus_handle.focus(w, cx)
-                }
-            }))
-            .child(div().text_size(px(12.0)).text_color(theme.dim).child("px"))
-            .into_any_element()
-    }) } else { None };
-    let edges = Edge::ALL
-        .into_iter()
-        .map(|e| {
-            let pick: Pick = Box::new(move |c: &mut Choices| c.edge = e);
-            (e.title().to_string(), e == choices.edge, true, pick)
-        })
-        .collect();
-    body = body.child(row("export-size", "Size", edges, pixels, cx));
-    let jpeg = choices.format == OutputFormat::Jpeg;
-    let depths = [8, 16]
-        .into_iter()
-        .map(|d| {
-            let pick: Pick = Box::new(move |c: &mut Choices| {
-                c.set_depth(d);
-                if !c.space_enabled(c.space) {
-                    c.space = negs_app::inspector_view::output::PROPHOTO_FALLBACK;
-                }
-            });
-            (format!("{d}-bit"), choices.depth() == d, !jpeg, pick)
-        })
-        .collect();
-    body = body.child(row("export-depth", "Bit depth", depths, None, cx));
-    let effective = choices.settings().color_space;
-    let spaces = (0..COLOR_SPACES.len())
-        .map(|i| {
-            let pick: Pick = Box::new(move |c: &mut Choices| c.space = i);
-            let title = if i == PROPHOTO { "ProPhoto RGB (16-bit)".to_string() } else { COLOR_SPACES[i].to_string() };
-            (title, i == effective, choices.space_enabled(i), pick)
-        })
-        .collect();
-    body = body.child(row("export-space", "Colour space", spaces, None, cx));
-    if jpeg {
-        let card = app.export_card.as_ref()?;
-        let field = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(render_text_input("export-quality", &card.quality, style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 1, w, cx), |this, w, cx| {
-                if let Some(c) = &this.export_card {
-                    c.quality.focus_handle.focus(w, cx)
-                }
-            }))
-            .child(div().text_size(px(12.0)).text_color(theme.dim).child(format!("({}–{})", QUALITY_RANGE.0, QUALITY_RANGE.1)))
-            .into_any_element();
-        body = body.child(row("export-quality-row", "JPEG quality", vec![], Some(field), cx));
-    }
-    if let Job::Batch { first, .. } = &job {
-        let card = app.export_card.as_ref()?;
-        let custom = if choices.naming == Naming::Custom { Some({
-            render_text_input("export-custom", &card.custom, TextInputStyle { width: 150.0, height: 22.0, font_size: 12.5, ..Default::default() }, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 2, w, cx), |this, w, cx| {
-                if let Some(c) = &this.export_card {
-                    c.custom.focus_handle.focus(w, cx)
-                }
-            })
-            .into_any_element()
-        }) } else { None };
-        let namings = Naming::ALL
-            .into_iter()
-            .map(|n| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.naming = n);
-                (n.title().to_string(), n == choices.naming, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-naming", "File name", namings, custom, cx));
-        body = body.child(div().pl(px(108.0)).pb(px(4.0)).font(italic_font.clone()).text_size(px(italic_size)).text_color(theme.dim).child(choices.example(first)));
-        let existing = Existing::ALL
-            .into_iter()
-            .map(|e| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.existing = e);
-                (e.title().to_string(), e == choices.existing, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-existing", "If a file exists", existing, None, cx));
-    }
-
-    if job.exports() {
-        body = body.child(queue_section(app, &theme, cx));
-    }
-
-    // Where it writes: typed here, so no second window opens.
-    let card = app.export_card.as_ref()?;
-    let folder_style = TextInputStyle { width: 320.0, height: 22.0, font_size: 12.5, ..Default::default() };
-    let folder = render_text_input("export-folder", &card.folder, folder_style.clone(), &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 3, w, cx), |this, w, cx| {
-        if let Some(c) = &this.export_card {
-            c.folder.focus_handle.focus(w, cx)
-        }
-    })
-    .into_any_element();
-    body = body.child(row("export-folder-row", "Folder", vec![], Some(folder), cx));
-    if !matches!(job, Job::Batch { .. }) {
-        let card = app.export_card.as_ref()?;
-        let name = render_text_input("export-name", &card.name, folder_style, &theme, window, cx, |this, e: &KeyDownEvent, w, cx| field_key(this, e, 4, w, cx), |this, w, cx| {
-            if let Some(c) = &this.export_card {
-                c.name.focus_handle.focus(w, cx)
-            }
-        })
-        .into_any_element();
-        body = body.child(row("export-name-row", "Save as", vec![], Some(name), cx));
-    }
-
-    // The alert sheet's dress (`AlertSheet`): r 10, padding 22/26/20/26,
-    // the title in serif 20 600, outlined capsules at the right; the
-    // default one in 650 with a `dim` border and ↩.
-    let (title_font, title_size) = theme.serif_spec(20.0, 600.0, false);
-    let (go_font, go_size) = theme.serif_spec(13.5, 650.0, false);
-    let (hover_bg, press_bg) = (theme.paper.opacity(0.04), theme.paper.opacity(0.09));
-    let go = div()
-        .id("export-go")
-        .h(px(23.0))
-        .min_w(px(52.0))
-        .px(px(12.0))
-        .pt(px(1.5))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.0))
-        .border_1()
-        .border_color(theme.dim)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .active(move |s| s.bg(press_bg))
-        .whitespace_nowrap()
-        .child(div().font(go_font).text_size(px(go_size)).text_color(theme.paper).child(job.button()))
-        .child(div().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(10.5)).text_color(theme.dim).child("↩"))
-        .on_click(cx.listener(|this, _, w, cx| confirm(this, w, cx)));
-    let card_el = div()
-        .id("export-card")
-        .w(px(520.0))
-        .max_w_full()
-        .flex()
-        .flex_col()
-        .bg(theme.panel)
-        .border_1()
-        .border_color(theme.line)
-        .rounded(px(10.0))
-        .shadow_lg()
-        .pl(px(26.0))
-        .pr(px(26.0))
-        .pt(px(22.0))
-        .pb(px(20.0))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).pb(px(12.0)).child(job.title()))
-        .child(body)
-        .child(div().w_full().min_w_0().pt(px(12.0)).font(italic_font).text_size(px(italic_size)).text_color(theme.label).child(message))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(10.0))
-                .pt(px(20.0))
-                .child(render_outlined_button("export-cancel", "Cancel", true, None, &theme, cx, |this: &mut NegsApp, _w, cx| close(this, cx)))
-                .child(go),
-        );
-    // The theme's dimming under the title band, as under an alert.
-    let (dim_hex, dim_alpha) = theme.tokens.dimming();
-    Some(
-        div()
-            .id("export-scrim")
-            .absolute()
-            .top(px(crate::titlebar::TITLEBAR_HEIGHT))
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(crate::theme_gpui::hex_alpha(dim_hex, dim_alpha))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _w, cx| close(this, cx)))
-            .child(card_el)
-            .into_any_element(),
-    )
-}
-
-/// The card for a batch under way or ended: the list, each photograph's
-/// seconds, the total, and what can be done from here.
-fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let Some(run) = app.model.batch.as_ref() else {
-        return div().into_any_element();
-    };
-    let (paper, label, dim, accent, track) = (theme.paper, theme.label, theme.dim, theme.accent, theme.track);
-    let (title_font, title_size) = theme.serif_spec(20.0, 600.0, false);
-    let (line_font, line_size) = theme.serif_spec(13.5, 400.0, true);
-    let (done, failed) = run.rule_parts();
-    // `BatchRule`: a track line, 2 of accent for what's exported, 1 of dim
-    // for what failed or was skipped; square ends.
-    let rule = div()
-        .relative()
-        .w_full()
-        .h(px(2.0))
-        .mt(px(12.0))
-        .child(div().absolute().left_0().right_0().top(px(0.5)).h(px(1.0)).bg(track))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .child(div().h(px(2.0)).bg(accent).w(gpui::relative(done as f32)))
-                .child(div().h(px(1.0)).bg(dim).w(gpui::relative(failed as f32))),
-        );
-    let mut card = div()
-        .id("export-progress")
-        .w(px(470.0))
-        .max_w_full()
-        .flex()
-        .flex_col()
-        .bg(theme.panel)
-        .border_1()
-        .border_color(theme.line)
-        .rounded(px(10.0))
-        .shadow_lg()
-        .pl(px(26.0))
-        .pr(px(26.0))
-        .pt(px(22.0))
-        .pb(px(20.0))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child(run.title()))
-        .child(rule)
-        .child(div().pt(px(10.0)).font(line_font.clone()).text_size(px(line_size)).text_color(label).child(run.progress_words()));
-    let mut list = div().flex().flex_col().gap(px(4.0)).pt(px(12.0));
-    for item in &run.journal.items {
-        let (text, colour) = match item.status {
-            negs_app::batch::Status::Done => (item.seconds.map(crate::batch_view::duration).unwrap_or_default(), label),
-            negs_app::batch::Status::Failed => ("failed".to_string(), dim),
-            negs_app::batch::Status::Skipped => ("skipped".to_string(), dim),
-            negs_app::batch::Status::Waiting => (String::new(), dim),
-        };
-        list = list.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(div().min_w_0().text_size(px(12.5)).text_color(label).map(crate::theme_gpui::one_line).child(item.title.clone()))
-                .child(div().flex_shrink_0().text_size(px(12.0)).text_color(colour).child(text)),
-        );
-    }
-    card = card.child(list).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pt(px(12.0))
-            .child(div().text_size(px(12.0)).text_color(dim).child(if run.running { "Total so far" } else { "Total" }))
-            .child(div().text_size(px(12.5)).text_color(paper).child(crate::batch_view::duration(if run.running { run.seconds() } else { run.done_seconds() }))),
-    );
-    if let Some(first) = run.failures().first().and_then(|i| i.reason.clone()) {
-        card = card.child(div().pt(px(10.0)).font(line_font).text_size(px(line_size)).text_color(dim).overflow_hidden().text_ellipsis().line_clamp(2).child(first));
-    }
-    let mut buttons = div().flex().items_center().justify_end().gap(px(10.0)).pt(px(18.0));
-    if run.running {
-        buttons = buttons.child(render_outlined_button("export-progress-cancel", "Cancel", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
-            this.model.cancel_batch();
-            this.after_model_update(cx);
-            cx.notify();
-        }));
-    } else if !run.failures().is_empty() {
-        buttons = buttons.child(render_outlined_button("export-progress-retry", "Retry Failed", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
-            this.model.retry_batch();
-            this.after_model_update(cx);
-            cx.notify();
-        }));
-    }
-    buttons = buttons
-        .child(render_outlined_button("export-progress-show", if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Files" }, true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
-            let (folder, written) = this.model.batch_written();
-            match written.first() {
-                Some(file) => cx.reveal_path(file),
-                None => cx.open_with_system(&folder),
-            }
-            cx.notify();
-        }))
-        .child(render_outlined_button("export-progress-close", "Close", true, None, theme, cx, |this: &mut NegsApp, _w, cx| close(this, cx)));
-    let (dim_hex, dim_alpha) = theme.tokens.dimming();
-    div()
-        .id("export-progress-scrim")
-        .absolute()
-        .top(px(crate::titlebar::TITLEBAR_HEIGHT))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(crate::theme_gpui::hex_alpha(dim_hex, dim_alpha))
-        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _w, cx| close(this, cx)))
-        .child(card.child(buttons))
-        .into_any_element()
+    Some(shell::view(app, &theme, content, surface == Surface::Photos, cx))
 }
 
 #[cfg(test)]
@@ -1144,6 +749,14 @@ mod tests {
 
     fn prefs() -> Preferences {
         Preferences::default()
+    }
+
+    #[test]
+    fn progress_wins_and_carousel_picks_its_surface() {
+        assert_eq!(surface(&Job::Progress, ExportMode::Carousel, true), Surface::Progress);
+        assert_eq!(surface(&Job::Export, ExportMode::Carousel, true), Surface::CarouselEditor);
+        assert_eq!(surface(&Job::Export, ExportMode::Carousel, false), Surface::CarouselLibrary);
+        assert_eq!(surface(&Job::Export, ExportMode::Photos, true), Surface::Photos);
     }
 
     #[test]
@@ -1228,6 +841,11 @@ mod tests {
         c.edge = Edge::Long;
         c.pixels = 2048;
         assert!(c.message(&Job::Export, "", "sRGB").ends_with(" Fits 2048 px on the long edge."));
+        c.social = Some(SlideFormat::Post);
+        assert!(c.message(&Job::Export, "", "sRGB").contains("1080 × 1350 Post frame"));
+        assert_eq!(c.size(), ExportSize { edge: Edge::Long, pixels: 1350 });
+        assert_eq!(c.settings().bit_depth, 8);
+        assert_eq!(c.settings().color_space, 0);
         let batch = Job::Batch { targets: vec![], first: ("DSC_1".into(), "kodak_gold_200".into()) };
         assert!(c.message(&batch, "", "sRGB").starts_with("The queue is empty: add photographs first."));
         assert_eq!(batch.title(), "Export Photographs");

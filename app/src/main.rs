@@ -11,6 +11,7 @@
 mod alert;
 mod bench;
 mod canvas;
+mod carousel_export;
 mod color_display;
 mod batch_view;
 mod compare_view;
@@ -259,6 +260,18 @@ pub struct NegsApp {
     /// Compare's pictures, frames and words.
     pub compare: compare_view::CompareView,
     pub export_card: Option<export_card::ExportCard>,
+    pub last_export_mode: export_card::ExportMode,
+    pub social_project_id: Option<String>,
+    pub social_selected_slide_id: Option<String>,
+    pub social_folder_filter: Option<String>,
+    pub social_caption: crate::widgets::text_input::InlineTextState,
+    pub social_project_name: crate::widgets::text_input::InlineTextState,
+    pub social_project_folder: crate::widgets::text_input::InlineTextState,
+    pub social_export_format: negs_app::social::SlideExportFormat,
+    pub social_preview: Option<carousel_export::Preview>,
+    pub social_preview_busy: bool,
+    pub social_preview_token: u64,
+    pub social_asset_warning: Option<String>,
     /// Copy Edits…'s open card, while it shows.
     pub copy_edits: Option<copy_edits::Card>,
     /// A one-second tick runs while an export or a batch does (its seconds, its rule).
@@ -477,6 +490,18 @@ impl NegsApp {
             crop_panel_track: (0.0, 1.0),
             compare: compare_view::CompareView::default(),
             export_card: None,
+            last_export_mode: export_card::ExportMode::Photos,
+            social_project_id: None,
+            social_selected_slide_id: None,
+            social_folder_filter: None,
+            social_caption: crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""),
+            social_project_name: crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""),
+            social_project_folder: crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""),
+            social_export_format: negs_app::social::SlideExportFormat::Png,
+            social_preview: None,
+            social_preview_busy: false,
+            social_preview_token: 0,
+            social_asset_warning: None,
             copy_edits: None,
             ticking: false,
             settings_window: None,

@@ -46,6 +46,7 @@ pub mod rendered_preview;
 pub mod reset;
 pub mod retouch_engine;
 pub mod session;
+pub mod social;
 pub mod sheet_rules;
 pub mod state;
 pub mod theme;
