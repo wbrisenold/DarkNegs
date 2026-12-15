@@ -70,8 +70,9 @@ appeared after film/paper development: scene-average metering and the film toe
 placed shadows low. Multiplying the RAW by a fixed camera-specific gain would
 mostly be canceled by the existing automatic meter.
 
-The correction therefore leaves the Apple 9 → Apple 8 → rawler decoding
-contract intact and places exposure through the actual selected film response.
+The Apple RAW 9 sample above predates FlashRaw and is historical. The correction
+leaves the FlashRaw decoding contract intact and places exposure through the
+actual selected film response.
 
 ## Photographic verification
 

@@ -331,8 +331,9 @@ impl Model {
         }
         let changed = picked + rejected;
         if changed > 0 {
-            self.library_remember_known();
-            self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
+            let mut marked = vec![best];
+            marked.extend(rejects);
+            self.after_browse_mark(&marked);
         }
         changed > 0
     }
@@ -359,8 +360,7 @@ impl Model {
             self.mark(dirty::ERROR);
         }
         if changed > 0 {
-            self.library_remember_known();
-            self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
+            self.after_browse_mark(&items);
         }
     }
 

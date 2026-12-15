@@ -11,7 +11,7 @@
 
 use crate::delete::{Bin, DeletePlan};
 use crate::edits::{decode_edits, encode_edits, EditDefaults, EditGroup, EditState, SavedEdits};
-use crate::filter::Filter;
+use crate::filter::{Filter, FilterCounts};
 use crate::folder::{self, PhotoFile};
 use crate::item::{file_name, flag_text, items_of, rating_text, Item, Summary};
 use crate::json::Json;
@@ -99,14 +99,43 @@ struct Open {
     edited_at_open: bool,
     /// The stored edits last read or sent; the same edits aren't written again.
     written: Option<Json>,
-    /// Why it isn't written: unreadable, from a newer Negs, unwritable.
-    blocked: Option<String>,
+    /// Why it isn't written: unreadable, from a newer Negs. Never written.
+    unreadable: Option<String>,
+    /// The last write failed; a retry may succeed, and is tried again.
+    write_failed: Option<String>,
     /// Film and paper it names that this version lacks, plus what is shown
     /// instead; written back while that stays chosen.
     missing_film: Option<(String, String)>,
     missing_paper: Option<(String, String)>,
     /// What it shows now.
     state: EditState,
+}
+
+/// `NEGS_SIDECAR_TRACE=1`: one stderr line per sidecar read, write, removal
+/// and refusal.
+fn trace(action: &str, photo: &Path, variant: &str, detail: impl FnOnce() -> String) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("NEGS_SIDECAR_TRACE").is_some()) {
+        return;
+    }
+    eprintln!("negs-sidecar {action} {} [{variant}] {}", photo.display(), detail());
+}
+
+/// The values stored edits keep, for the trace.
+fn edit_count(edits: &Option<Json>) -> usize {
+    fn leaves(json: &Json) -> usize {
+        match json {
+            Json::Object(map) => map.values().map(leaves).sum(),
+            Json::Array(items) => items.iter().map(leaves).sum(),
+            Json::Null => 0,
+            _ => 1,
+        }
+    }
+    edits.as_ref().map_or(0, leaves)
+}
+
+fn sidecar_bytes(photo: &Path) -> u64 {
+    std::fs::metadata(sidecar::sidecar_path(photo)).map_or(0, |m| m.len())
 }
 
 /// What opening a photograph needs from its sidecar (`SidecarRestore`).
@@ -409,14 +438,31 @@ impl Library {
     /// without stored edits or with an unreadable sidecar: exports as a new
     /// photograph would open.
     pub fn export_edits(&self, item: &Item) -> Option<ExportEdits> {
+        self.export_edits_checked(item).ok().flatten()
+    }
+
+    /// As `export_edits`, but says why a sidecar or a requested duplicate
+    /// cannot be read instead of treating it as never edited.
+    pub fn export_edits_checked(&self, item: &Item) -> Result<Option<ExportEdits>, String> {
         if !self.sidecars {
-            return None;
+            return Ok(None);
         }
-        let found = sidecar::read(&item.photo).ok()??;
-        let chosen = item.variant.as_deref().and_then(|id| found.variant(id)).or(found.variants.first())?;
-        let edits = chosen.edits.as_ref()?;
-        let table = self.tables.get(found.defaults_version).ok()?;
-        let saved = decode_edits(edits, &table).ok()?;
+        let name = item.file_name();
+        let found = match sidecar::read(&item.photo) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(None),
+            Err(problem) => return Err(problem.message(&name)),
+        };
+        let chosen = match item.variant.as_deref() {
+            Some(id) => found.variant(id).ok_or_else(|| format!("“{name}” no longer has the duplicate this export asked for."))?,
+            None => match found.variants.first() {
+                Some(first) => first,
+                None => return Ok(None),
+            },
+        };
+        let Some(edits) = chosen.edits.as_ref() else { return Ok(None) };
+        let table = self.tables.get(found.defaults_version).map_err(|_| format!("“{name}” has edits from a newer Negs."))?;
+        let saved = decode_edits(edits, &table).map_err(|error| format!("“{name}” has edits this version of Negs can’t read ({error})."))?;
         let state = self.defaults.restored(&saved.state);
         let d = &self.defaults;
         let mut missing = vec![];
@@ -427,7 +473,7 @@ impl Library {
             missing.push(format!("the paper “{}”", state.paper));
         }
         let look = crate::thumbnail::look(edits, found.defaults_version);
-        Some(ExportEdits { state, match_solved: saved.match_solved, missing, look })
+        Ok(Some(ExportEdits { state, match_solved: saved.match_solved, missing, look }))
     }
 
     /// Stores a brightness match a batch solved for `item`'s stored edits, as
@@ -487,6 +533,36 @@ impl Library {
 
     pub fn set_filter(&mut self, filter: Filter) {
         self.filter = filter;
+    }
+
+    /// Takes the rating and flag the catalog wrote into `item`'s summary,
+    /// without a sidecar write or read; works with sidecars off.
+    pub fn apply_mark(&mut self, item: &Item, rating: u8, flag: Option<Flag>) {
+        if !self.file_index.contains_key(&item.photo) {
+            return;
+        }
+        let summary = self.summaries.entry(item.clone()).or_default();
+        summary.rating = rating;
+        summary.flag = flag;
+    }
+
+    /// Each file's first-variant summary marks, as the catalog holds them.
+    pub fn item_marks(&self) -> impl Iterator<Item = (&Path, (u8, Option<Flag>))> + '_ {
+        self.summaries
+            .iter()
+            .filter(|(item, _)| item.variant.is_none())
+            .map(|(item, summary)| (item.photo.as_path(), (summary.rating, summary.flag)))
+    }
+
+    /// How many photographs each filter choice would show, under the other
+    /// choices as they are.
+    pub fn filter_counts(&self) -> FilterCounts {
+        self.filter.counts(self.items().into_iter().map(|item| self.summary(&item)))
+    }
+
+    /// How many photographs `filter` would show now.
+    pub fn filter_count(&self, filter: &Filter) -> usize {
+        self.items().into_iter().filter(|item| filter.includes(&self.summary(item))).count()
     }
 
     /// What strip and grid show: what the filter lets through, always
@@ -555,7 +631,7 @@ impl Library {
             next
         };
         let Some(open) = self.open.as_mut() else { return outcome };
-        if open.edited_at_open || open.blocked.is_some() {
+        if open.edited_at_open || open.unreadable.is_some() {
             return outcome;
         }
         if open.state.user_edits() != open.opened {
@@ -723,7 +799,7 @@ impl Library {
     /// The open photograph has edits its sidecar keeps: saved before, or
     /// made since it opened.
     pub fn open_edited(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.edited_at_open || o.state.user_edits() != o.opened)
+        self.open.as_ref().is_some_and(|o| o.edited_at_open || o.write_failed.is_some() || o.state.user_edits() != o.opened)
     }
 
     /// Opens `item`: saves the previously open photograph first, remembered for
@@ -761,13 +837,26 @@ impl Library {
         }
     }
 
+    /// The open photograph's sidecar can't be written now: a read problem or
+    /// a failed write. A read problem is never written; a failed write is
+    /// tried again by `save`.
+    pub fn open_blocked(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.unreadable.is_some() || open.write_failed.is_some())
+    }
+
+    /// Why the open photograph isn't saved: its sidecar can't be read, or the
+    /// last write failed.
+    pub fn open_problem(&self) -> Option<String> {
+        self.open.as_ref().and_then(|open| open.unreadable.clone().or_else(|| open.write_failed.clone()))
+    }
+
     /// Whether `save` would write: the open photograph has edits its
     /// sidecar doesn't have yet.
     pub fn unsaved(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.blocked.is_none() && self.edits_to_send(o).is_some())
+        self.open.as_ref().is_some_and(|o| o.unreadable.is_none() && self.edits_to_send(o).is_some())
     }
 
-    /// Writes the open photograph's edits if changed: a second after the last
+    /// Writes the open photograph's edits if changed: 250 ms after the last
     /// edit, on leaving, at quit. Back where it started, edits this visit saved
     /// are removed again (`flushSidecar`). An error says why, once per folder.
     pub fn save(&mut self) -> Result<(), String> {
@@ -775,10 +864,16 @@ impl Library {
             return Ok(());
         }
         let Some(open) = &self.open else { return Ok(()) };
-        if open.blocked.is_some() {
+        if open.unreadable.is_some() {
             return Ok(());
         }
-        let Some(edits) = self.edits_to_send(open) else { return Ok(()) };
+        let Some(edits) = self.edits_to_send(open) else {
+            // Nothing to send: the sidecar matches, so a failed write is over.
+            if let Some(open) = &mut self.open {
+                open.write_failed = None;
+            }
+            return Ok(());
+        };
         let table = self.tables.get(open.defaults_version)?;
         let patch = Patch {
             primary: open.variant_is_new || open.item.variant.is_none(),
@@ -789,12 +884,16 @@ impl Library {
         let photo = open.item.photo.clone();
         if let Err(reason) = self.write(&photo, &patch) {
             let mut outcome = Outcome::default();
+            let said = reason.clone();
             self.failed_write(&photo, reason, &mut outcome);
-            return Err(outcome.error.unwrap_or_default());
+            // The folder's problem is said once; a later refusal still has
+            // the reason.
+            return Err(outcome.error.unwrap_or(said));
         }
         self.reload(&photo);
         let open = self.open.as_mut().expect("open");
         open.written = edits;
+        open.write_failed = None;
         Ok(())
     }
 
@@ -921,14 +1020,19 @@ impl Library {
             opened: state.user_edits(),
             edited_at_open: restore.edits.is_some(),
             written: None,
-            blocked: restore.problem,
+            unreadable: restore.problem,
+            write_failed: None,
             missing_film,
             missing_paper,
             state: state.clone(),
         };
-        if open.edited_at_open && open.blocked.is_none() {
+        if open.edited_at_open && open.unreadable.is_none() {
             open.written = self.stored_edits(&state, &open);
         }
+        trace("read", &open.item.photo, &open.variant, || match &open.unreadable {
+            Some(reason) => format!("bytes={} edits=0 reason={reason}", sidecar_bytes(&open.item.photo)),
+            None => format!("bytes={} edits={}", sidecar_bytes(&open.item.photo), edit_count(&open.written)),
+        });
         self.open = Some(open);
         Opened { state, problem }
     }
@@ -938,14 +1042,17 @@ impl Library {
     fn sidecar_changed_on_disk(&mut self, interacting: bool) -> Outcome {
         let mut outcome = Outcome::default();
         let Some(open) = self.open.clone() else { return outcome };
-        if open.blocked.is_some() {
+        if open.unreadable.is_some() {
             return outcome;
         }
         let restore = self.restore(&open.item.photo, open.item.variant.as_deref());
         let current = self.open.as_mut().expect("open");
         if let Some(problem) = &restore.problem {
             // Never written over now.
-            current.blocked = Some(problem.clone());
+            current.unreadable = Some(problem.clone());
+            trace("read", &open.item.photo, &open.variant, || {
+                format!("bytes={} edits=0 reason={problem}", sidecar_bytes(&open.item.photo))
+            });
             return outcome;
         }
         if !restore.new_variant && current.variant_is_new {
@@ -980,18 +1087,27 @@ impl Library {
         if next == raw && raw.is_some() == sidecar::sidecar_path(photo).exists() {
             return Ok(());
         }
-        sidecar::write_raw(photo, next.as_ref()).map_err(|e| e.to_string())
+        let result = sidecar::write_raw(photo, next.as_ref()).map_err(|e| e.to_string());
+        if result.is_ok() {
+            let removed = patch.edits.as_ref().is_some_and(Option::is_none);
+            let count = patch.edits.as_ref().map_or(0, |e| edit_count(e));
+            trace(if removed { "remove" } else { "write" }, photo, &patch.variant, || {
+                format!("bytes={} edits={count}", sidecar_bytes(photo))
+            });
+        }
+        result
     }
 
-    /// Write failed: library shows what the file keeps, the open photograph's
-    /// sidecar isn't written again, the folder's problem is said once
-    /// (`sidecarFailed`).
+    /// Write failed: library shows what the file keeps, the next save tries
+    /// again, and the folder's problem is said once (`sidecarFailed`).
     fn failed_write(&mut self, photo: &Path, reason: String, outcome: &mut Outcome) {
+        let variant = self.open.as_ref().filter(|o| o.item.photo == photo).map(|o| o.variant.clone()).unwrap_or_default();
         if let Some(open) = &mut self.open
             && open.item.photo == photo
         {
-            open.blocked = Some(reason.clone());
+            open.write_failed = Some(reason.clone());
         }
+        trace("refused", photo, &variant, || format!("bytes=0 edits=0 reason={reason}"));
         self.reload(photo);
         let folder = photo.parent().unwrap_or(Path::new("")).to_path_buf();
         if self.unwritable.insert(folder.clone()) && outcome.error.is_none() {
@@ -1093,7 +1209,7 @@ impl Library {
         let flag = (after.flag != before.flag).then_some(after.flag);
         let photo = item.photo.clone();
         let patch = if let Some(open) = self.open.as_ref().filter(|o| o.item == *item) {
-            if open.blocked.is_some() {
+            if open.unreadable.is_some() {
                 return Err("Not saved: its .negs file can’t be changed".into());
             }
             if self.read_only_photo(&photo) {
@@ -1155,6 +1271,13 @@ impl Library {
         let Some(copied) = self.copied.clone() else { return Outcome::default() };
         let from_unedited = (!copied.edited).then(|| copied.groups.clone());
         self.change_edits(items, "Paste Edits", "Edits Pasted", false, from_unedited, |_, target| EditGroup::merge(&copied.groups, &copied.state, target))
+    }
+
+    /// Pastes a look kept for the Wedding Pass onto `items`, as a Copy Edits
+    /// of that look would. One undo step.
+    pub fn paste_edits_from(&mut self, items: &[Item], state: EditState, groups: BTreeSet<EditGroup>) -> Outcome {
+        self.copied = Some(CopiedEdits { state: state.user_edits(), groups, edited: true });
+        self.paste_edits(items)
     }
 
     /// Applies the last photograph left with edits, no copy step.
@@ -1236,7 +1359,9 @@ impl Library {
         let cant = "Not saved: its .negs file can’t be changed";
         for item in items {
             let photo = item.photo.clone();
-            if self.read_only_photo(&photo) {
+            // The open photograph still takes the reset in memory: its failed
+            // write stays pending, so a retry sends it.
+            if self.read_only_photo(&photo) && Some(item) != open_item.as_ref() {
                 unsaved.get_or_insert("Not saved: the folder is read-only".into());
                 continue;
             }
@@ -1249,7 +1374,7 @@ impl Library {
             };
             if Some(item) == open_item.as_ref() {
                 let open = self.open.as_ref().expect("open");
-                if open.blocked.is_some() {
+                if open.unreadable.is_some() {
                     unsaved.get_or_insert(cant.into());
                     continue;
                 }
@@ -1267,9 +1392,9 @@ impl Library {
                     let patch = Patch { primary: open.variant_is_new || open.item.variant.is_none(), edits: Some(None), ..Patch::new(&open.variant, open.defaults_version, &self.app) };
                     let open = self.open.as_mut().expect("open");
                     open.state = next;
-                    open.written = None;
                     open.edited_at_open = false;
-                    open.opened = open.state.user_edits();
+                    // Keep the old baseline until the reset reaches disk, so
+                    // a failed write stays pending and a retry sends it.
                     if let Err(reason) = self.write(&photo, &patch) {
                         self.failed_write(&photo, reason, &mut outcome);
                     }

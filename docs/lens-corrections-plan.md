@@ -1,5 +1,8 @@
 # Plan: lens corrections on macOS, Windows, and Linux
 
+> **Historical plan.** This describes Apple and rawler paths. FlashRaw now
+> develops every RAW; rawler is metadata-only.
+
 Prepared 2026-10-29 against Negs `17e8a8c`, on branch `lens-corrections`
 (worktree `~/Work/Negs-lens`).
 
@@ -166,9 +169,10 @@ rawler's TIFF/maker-note parsers instead of exiv2 (Phase 0 must check that
 rawler exposes the Sony `SubImage1` and Fujifilm tags; darktable copies some
 of them around itself, e.g. `exif.cc:3236` onward).
 
-**Licence:** darktable is GPL-3.0-or-later; Negs is GPL-3.0-only. Porting
-darktable code into Negs is allowed (we take it under v3). Keep darktable's
-copyright notices in the ported files and credit it in the README.
+**Licence:** darktable is GPL-3.0-or-later; Negs is AGPL-3.0-only. GPLv3
+section 13 allows combining darktable code into the AGPL work; the ported
+files stay GPL-3.0-or-later. Keep darktable's copyright notices in the ported
+files and credit it in the README.
 
 ### Lensfun
 
@@ -326,7 +330,7 @@ The old egui app (`crates/spektrafilm-gui`) is not maintained; skip it.
 4. Check darktable's current implementation of embedded corrections
    (`src/common/exif.cc`, `src/iop/lens.cc`) for the vendor formats and
    normalisations. darktable is GPL-3.0-or-later, so porting its parsers into
-   GPL-3.0-only Negs is licence-compatible; credit it in the source.
+   AGPL-3.0-only Negs is licence-compatible; credit it in the source.
 5. Write the result into this document: confirmed formats, the Apple
    decision, and any revision of the estimates.
 

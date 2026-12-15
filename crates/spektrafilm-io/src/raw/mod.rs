@@ -3,10 +3,8 @@
 //! photographic tone curve. Interactive previews may request a reduced RAW
 //! decode; settled renders and exports use full resolution.
 //!
-//! FlashRaw develops every RAW on native builds. The browser has no FlashRaw
-//! and keeps rawler (`crate::bounded`). The saved `io.raw_decoder` names are
-//! still read so older edits open, but every one of them develops with
-//! FlashRaw.
+//! FlashRaw develops every RAW. The saved `io.raw_decoder` names are still
+//! read so older edits open, but every one of them develops with FlashRaw.
 
 use std::{fmt, path::Path, str::FromStr};
 
@@ -18,12 +16,9 @@ use crate::{RawWhiteBalance, XTransDemosaic};
 
 mod dng;
 pub use dng::is_dng;
-#[cfg(not(target_arch = "wasm32"))]
 pub use dng::is_dng_file;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod flashraw_decoder;
-#[cfg(not(target_arch = "wasm32"))]
 pub use flashraw_decoder::{
     FlashRawDecoder, PreviewJpeg, decode_bytes, preview_jpeg, preview_shape, thumbnail_rgba,
 };
@@ -162,19 +157,10 @@ pub fn decode_raw(
     _preference: RawDecoderPreference,
 ) -> Result<DecodedRaw> {
     options.white_balance.validate()?;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let decoder = FlashRawDecoder;
-        decoder
-            .decode(path, options)
-            .map(|raw| DecodedRaw::new(raw, &decoder))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = path;
-        let _ = options;
-        bail!("RAW decoding requires a native build")
-    }
+    let decoder = FlashRawDecoder;
+    decoder
+        .decode(path, options)
+        .map(|raw| DecodedRaw::new(raw, &decoder))
 }
 
 #[cfg(test)]

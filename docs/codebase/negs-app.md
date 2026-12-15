@@ -16,6 +16,31 @@ saves it so a relaunch opens where the window was left. `Model::open` moves to
 Develop; `can_show_workspace` refuses Develop without a photograph and the
 Library while cropping.
 
+## Edit history
+
+`Model::history` turns the undo and redo stacks into the History list of edit
+steps: Original, then the done steps oldest first, then the undone steps nearest
+first, with the done count as the current index and each line carrying its
+stack position. `Model::travel_history` walks the same undo and redo the Edit
+menu uses until the position arrives. It refuses before moving when the next
+step is a mark or a move, or when the photograph changes. The Develop canvas capsule draws the list and the jump;
+it adds no edit state and no sidecar field. Steps carry the action name already
+recorded for the Edit menu.
+
+## Library facets
+
+`negs_library::browse` returns camera, lens and capture-year facets
+(`camera_facets`, `lens_facets`, `year_facets`) from the cull analysis cache:
+counts over the album, folder and search basis, count then name order, unknown
+camera last, years newest first with half-open day ranges on the sheet's
+`day_of` rule (EXIF day, else capture time, else file date). One cached
+projection per generation keeps the scan off the paint path. `set_camera_filter`,
+`set_lens_filter` and `set_days_filter` change one narrowing and leave the
+others, unlike the Statistics `apply_scope`, which replaces the whole scope.
+The sidebar keeps these under one closed **Gear & Date** disclosure; open it to
+draw five rows per group with a Show all control. Active camera, lens or date
+filters stay pinned at the top, open or closed.
+
 ## Library statistics
 
 `library_stats.rs` is the Statistics page's model (`LibraryStats.swift`):
@@ -49,6 +74,22 @@ all five in the preview picker: `facts::preview_space` lets DaVinci Wide Gamut
 develop the preview in its DaVinci Intermediate encoding, and the helper's
 display proxy (`DisplaySpace::Rec2020SrgbTransfer`) converts it for the screen
 so the photograph still looks normal. `SaveSettings::summary` says so.
+
+## Carousel save and export
+
+`social::ProjectStore` writes a carousel through a unique hidden temporary
+file. It copies the old `project.json` to `project.json.bak` only when that old
+file still reads, so saving a recovered project cannot overwrite the good
+backup with a corrupt main file. `list` and `load` fall back to the backup; the
+app shows a notice when it opens that recovery. The debounced save and
+`flush_social` share one save lock and generation counter, so an older snapshot
+cannot land after a newer flush.
+
+A carousel export writes canonical `<number>-<project>-<slide>.<ext>` names
+through a unique temporary file. A re-export replaces those files instead of
+making `-2` copies; higher-numbered stale files and old `-2` copies with the
+project prefix are removed. Asset and caption writes use their own unique
+temporary names.
 
 ## Exports
 
@@ -123,8 +164,35 @@ and back. The Develop pad reads and writes those positions.
 
 ## Retouch tab
 
-`edits::Tab::Retouch` is the sixth tab. The shared core holds no retouch rows:
-the look belongs to the GPUI app (`app/src/retouch.rs`), which drives the
-optional RapidRetouch sidecar; `edits::count` reports zero and
-`app/src/inspector.rs` draws the panel's sliders itself, like Masks. See
-`docs/retouch.md` for setup, the four models and the licence.
+`edits::Tab::Retouch` is the sixth tab. The look belongs to the GPUI app
+(`app/src/retouch.rs`), which draws the panel's sliders; the shared core owns
+the optional RapidRetouch sidecar (`retouch_engine.rs`) and the grouped look
+read that Quick Export reruns (`state::EditState::retouch_look`).
+`edits::count` reports zero and `app/src/inspector.rs` draws the rows itself,
+like Masks. See `docs/retouch.md` for setup, the four models and the licence.
+
+## Masks and the white-balance picker
+
+`negs_app::masks` owns the layer shape and the pixel maths. A layer's
+`selection` is a `MaskSource`: Subject, Background, Foreground, Other, Sky,
+Brush, the three depth bands and Heal. People reads an older Mac sidecar's
+layer; no Linux control makes one, because it would ask the same model as
+Subject and make the same mask. Sky is the only model-free selection:
+`negs_app::sky` scores colour, brightness and position, grows from the top
+edge and closes thin gaps. The rest of the model sources use the ONNX path;
+Brush, Heal and Clone use pixels only.
+
+`masks::erase_strokes` turns a painted layer into the optional retouch
+engine's brush strokes, one per disconnected area, and
+`masks::patch_from_preview` cuts the returned preview over the layer's bounds.
+The app stores that patch for display and keeps the strokes in `erase_strokes`.
+`negs_app::erase_export` reruns them at export: it renders a borderless
+full-size base, replays them through the engine, and writes a full-size patch
+into the export params. The main engine composites that patch on preview and
+export. See `docs/specs/retouch-studio.md`.
+
+The white-balance picker is `Model::pick_white_balance`: the shared model
+sends `estimate_neutral_white_balance` to the native helper with the click's
+source fractions, then sets Custom Kelvin and tint in one undo step. The
+click inverse lives with the mask brush in `app/src/canvas.rs`; the pad and
+its Pick button are in `app/src/inspector.rs`.

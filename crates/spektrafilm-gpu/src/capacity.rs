@@ -5,26 +5,40 @@
 
 const MIB: u64 = 1024 * 1024;
 const STATIC_RESERVE: u64 = 128 * MIB;
+const IMAGE_BYTES_PER_PIXEL: u64 = 12;
+const WORKING_MULTIPLIER: u64 = 4;
+/// Opt-in estimate for 24 MP on 1 GiB UHD 630. Default stays 4.
+const PROTOTYPE_24MP_MULTIPLIER: u64 = 3;
+const PROTOTYPE_24MP_PIXELS: u64 = 24_000_000;
 
 #[derive(Clone, Copy)]
 pub(crate) struct CapacityLimits {
     pub(crate) max_binding: u64,
     pub(crate) max_buffer: u64,
     pub(crate) memory_budget: Option<u64>,
+    pub(crate) prototype_24mp: bool,
 }
 
 impl CapacityLimits {
     pub(crate) fn image(&self, width: u32, height: u32) -> Result<u64, String> {
-        let bytes = u64::from(width)
+        let pixels = u64::from(width)
             .checked_mul(u64::from(height))
-            .and_then(|n| n.checked_mul(12))
+            .ok_or("image size overflow")?;
+        let multiplier = if self.prototype_24mp && pixels <= PROTOTYPE_24MP_PIXELS {
+            PROTOTYPE_24MP_MULTIPLIER
+        } else {
+            WORKING_MULTIPLIER
+        };
+        let bytes = pixels
+            .checked_mul(IMAGE_BYTES_PER_PIXEL)
             .ok_or("image size overflow")?;
         self.buffer(bytes, "RGB image")?;
-        // Input/output ping-pong plus the two shared effect buffers. Staging
-        // and readback are host-visible; reserve space for LUTs, parameters
-        // and the small segmented-blur state allocations separately.
+        // Input/output ping-pong plus two shared effect buffers. Prototype
+        // counts three for up to 24 MP; allocation stays four. Staging and
+        // readback are host-visible; reserve space for LUTs, parameters and
+        // small segmented-blur state separately.
         let estimate = bytes
-            .checked_mul(4)
+            .checked_mul(multiplier)
             .and_then(|n| n.checked_add(STATIC_RESERVE))
             .ok_or("image working-set overflow")?;
         self.working_set(estimate)?;
@@ -52,6 +66,27 @@ impl CapacityLimits {
             ));
         }
         Ok(())
+    }
+
+    /// Largest image pixel count admitted by both the binding and working-set
+    /// limits. Does not include effect buffers; callers still use the normal
+    /// admission check before rendering.
+    pub(crate) fn max_image_pixels(&self) -> u64 {
+        let binding = self.max_binding.min(self.max_buffer) / IMAGE_BYTES_PER_PIXEL;
+        let multiplier = if self.prototype_24mp {
+            PROTOTYPE_24MP_MULTIPLIER
+        } else {
+            WORKING_MULTIPLIER
+        };
+        let working = self.memory_budget.map_or(u64::MAX, |budget| {
+            budget.saturating_sub(STATIC_RESERVE) / (IMAGE_BYTES_PER_PIXEL * multiplier)
+        });
+        let pixels = binding.min(working).max(1);
+        if self.prototype_24mp {
+            pixels.min(PROTOTYPE_24MP_PIXELS)
+        } else {
+            pixels
+        }
     }
 }
 
@@ -105,6 +140,7 @@ pub(crate) fn vulkan_limits(adapter: &wgpu::Adapter) -> CapacityLimits {
         max_binding: u64::from(limits.max_storage_buffer_binding_size),
         max_buffer: limits.max_buffer_size,
         memory_budget,
+        prototype_24mp: std::env::var("SPEKTRAFILM_WGPU_24MP").ok().as_deref() == Some("1"),
     }
 }
 
@@ -116,6 +152,7 @@ pub(crate) fn browser_limits(adapter: &wgpu::Adapter) -> CapacityLimits {
         max_binding: u64::from(limits.max_storage_buffer_binding_size),
         max_buffer: limits.max_buffer_size,
         memory_budget: None,
+        prototype_24mp: false,
     }
 }
 
@@ -128,6 +165,7 @@ mod tests {
             max_binding: 2_147_483_647,
             max_buffer: 4 * 1024 * MIB,
             memory_budget: Some(6 * 1024 * MIB / 5 * 4),
+            prototype_24mp: false,
         }
     }
 
@@ -173,6 +211,34 @@ mod tests {
         let limits = CapacityLimits { memory_budget: Some(1024 * MIB), ..six_gib() };
         assert!(limits.image(4096, 2732).is_ok());
         assert!(limits.image(8192, 5464).unwrap_err().contains("working set"));
+    }
+
+    #[test]
+    fn the_pixel_budget_is_the_largest_admitted_frame() {
+        let limits = CapacityLimits {
+            memory_budget: Some(1024 * MIB),
+            ..six_gib()
+        };
+        let pixels = limits.max_image_pixels();
+        let side = (pixels as f64).sqrt().floor() as u32;
+        assert!(limits.image(side, side).is_ok());
+        assert!(limits.image(side + 1, side + 1).is_err());
+        assert!(
+            pixels < 24_000_000,
+            "a 24 MP frame must not fit the 1 GiB budget"
+        );
+    }
+
+    #[test]
+    fn prototype_24mp_is_scoped_to_24mp() {
+        let limits = CapacityLimits {
+            memory_budget: Some(1024 * MIB),
+            prototype_24mp: true,
+            ..six_gib()
+        };
+        assert!(limits.image(6000, 4000).is_ok());
+        assert!(limits.image(6001, 4000).is_err());
+        assert_eq!(limits.max_image_pixels(), 24_000_000);
     }
 
     #[test]

@@ -32,9 +32,8 @@ what was read and how (`colour/mod.rs`).
 | 5 | EXIF `ColorSpace` = 1, or interop index `R03` | sRGB, or Adobe RGB (1998) for R03 with ColorSpace = uncalibrated. |
 | 6 | Untagged | 8/16-bit integer files: sRGB. Float TIFFs: linear sRGB primaries. |
 
-RAW files are decoded by Apple's decoder (macOS) or rawler to scene-linear
-sRGB primaries, now without the per-channel floors that clipped colours outside
-sRGB, and rawler's highlight step no longer clips (`lib.rs`, `apple.rs`).
+RAW files are decoded by FlashRaw to scene-linear sRGB primaries. The frame
+stays unclamped, and FlashRaw reconstructs highlights (`lib.rs`).
 
 ### ICC profiles
 

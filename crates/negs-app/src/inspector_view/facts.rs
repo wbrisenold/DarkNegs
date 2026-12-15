@@ -321,6 +321,8 @@ pub struct InspectorFacts<'a> {
     pub source_size: (u32, u32),
     /// The preview's pixels over the export's, and whether a preview shows.
     pub preview_scale: f64,
+    /// The GPU's settled-preview cap, when it limited the frame.
+    pub preview_cap: Option<Size>,
     pub image_shown: bool,
     /// Why the Longest side typed can't be used.
     pub size_error: Option<&'a str>,

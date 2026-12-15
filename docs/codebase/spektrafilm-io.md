@@ -7,13 +7,9 @@ x86_64-apple-darwin -- -D warnings`. `make lint` leaves test targets out, so a
 lint inside a `#[cfg(test)]` module only shows up here; keep those modules last
 in their file (`clippy::items_after_test_module`).
 
-`calibrate` replaces rawler's Calibrate step: white balance, then camera RGB to
-linear sRGB through the camera's D65 matrix, unclamped. It does no highlight
-reconstruction; a pixel at the white level is blended toward the neutral of the
-same luminance, fully at the white level and not at all below
-`RAW_DESATURATE_FROM` (0.85). Decoders that reconstruct do it themselves — Apple
-in its RAW pipeline, FlashRaw through its `Highlights` option — before this
-crate sees the frame.
+FlashRaw develops every RAW to linear sRGB, unclamped. `white_balance` applies
+the photograph's temperature and tint; FlashRaw's `Highlights` option handles
+highlight reconstruction before this crate sees the frame.
 
 `export/` decides what an export writes, not how pixels are encoded (that is
 `save.rs`). `settings.rs` is the serialised settings model with the export

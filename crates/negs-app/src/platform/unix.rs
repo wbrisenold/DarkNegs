@@ -1,4 +1,4 @@
-//! Unix (macOS + Linux) implementations of the OS helpers in `crate::platform`.
+//! Linux implementations of the OS helpers in `crate::platform`.
 
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
@@ -17,8 +17,7 @@ pub fn replace_file(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Moves `from` to `to` without replacing a distinct existing file.
-/// Case-only renames of the same file (same dev+ino on case-insensitive APFS)
-/// are allowed and performed via `rename`.
+/// Case-only renames of the same file are performed via `rename`.
 pub fn move_no_replace(from: &Path, to: &Path) -> std::result::Result<(), MoveError> {
     if let (Some(a), Some(b)) = (file_identity(from), file_identity(to)) {
         if a == b {
@@ -39,7 +38,24 @@ pub fn move_no_replace(from: &Path, to: &Path) -> std::result::Result<(), MoveEr
             if to.exists() {
                 return Err(MoveError::Exists);
             }
-            std::fs::rename(from, to).map_err(|err| MoveError::Other(err.to_string()))
+            let mut source = std::fs::File::open(from).map_err(|err| MoveError::Other(err.to_string()))?;
+            let mut target = match std::fs::OpenOptions::new().write(true).create_new(true).open(to) {
+                Ok(file) => file,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Err(MoveError::Exists),
+                Err(err) => return Err(MoveError::Other(err.to_string())),
+            };
+            if let Err(err) = std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all()) {
+                drop(target);
+                let _ = std::fs::remove_file(to);
+                return Err(MoveError::Other(err.to_string()));
+            }
+            drop(target);
+            drop(source);
+            if let Err(err) = std::fs::remove_file(from) {
+                let _ = std::fs::remove_file(to);
+                return Err(MoveError::Other(err.to_string()));
+            }
+            Ok(())
         }
         Err(e) => Err(MoveError::Other(e.to_string())),
     }
@@ -66,46 +82,23 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Marks a file hidden (`UF_HIDDEN` on macOS; dot-prefix convention on Linux).
+/// Hides file by adding dot prefix.
 pub fn hide_file(path: &Path) {
-    #[cfg(target_os = "macos")]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        if let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) {
-            let flags = std::fs::metadata(path).map(|m| std::os::macos::fs::MetadataExt::st_flags(&m)).unwrap_or(0);
-            unsafe {
-                let _ = libc::chflags(cpath.as_ptr(), flags | libc::UF_HIDDEN);
-            }
-        }
+    let Some(name) = path.file_name() else { return };
+    let name = name.to_string_lossy();
+    if name.starts_with('.') {
+        return;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        // Linux hides a file by giving it a leading dot. Rename in place so
-        // `is_hidden` (and every file listing) sees it as hidden.
-        let Some(name) = path.file_name() else { return };
-        let name = name.to_string_lossy();
-        if name.starts_with('.') {
-            return;
-        }
-        let hidden = path.with_file_name(format!(".{name}"));
-        let _ = std::fs::rename(path, hidden);
-    }
+    let hidden = path.with_file_name(format!(".{name}"));
+    let _ = std::fs::rename(path, hidden);
 }
 
 pub fn is_hidden(path: &Path, metadata: &std::fs::Metadata) -> bool {
     if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
         return true;
     }
-    #[cfg(target_os = "macos")]
-    {
-        std::os::macos::fs::MetadataExt::st_flags(metadata) & libc::UF_HIDDEN != 0
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = metadata;
-        false
-    }
+    let _ = metadata;
+    false
 }
 
 pub fn normalize_nfc(text: &str) -> String {
@@ -137,40 +130,25 @@ pub fn settings_dir() -> PathBuf {
     if let Some(dir) = super::profile_override() {
         return dir;
     }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library").join("Application Support").join("Negs")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir().join(".config"))
-            .join("negs")
-    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".config"))
+        .join("negs")
 }
 
 pub fn cache_dir() -> PathBuf {
     if let Some(dir) = super::profile_override() {
         return dir.join("Cache");
     }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library").join("Caches").join("Negs")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        std::env::var_os("XDG_CACHE_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir().join(".cache"))
-            .join("negs")
-    }
+    std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".cache"))
+        .join("negs")
 }
 
 pub fn pictures_dir() -> PathBuf {
-    #[cfg(not(target_os = "macos"))]
     if let Some(dir) = std::env::var_os("XDG_PICTURES_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
     }
@@ -266,10 +244,9 @@ pub fn display_reset_since(_since: SystemTime) -> bool {
 }
 
 /// Calls `on_low` once per low-memory spell.
-/// Linux polls `MemAvailable` in `/proc/meminfo` every 5 s, under 10% of
-/// `MemTotal` counts as low, and it re-arms above 15%.
+/// Polls `MemAvailable` in `/proc/meminfo` every 5 s, under 10% counts as low,
+/// and re-arms above 15%.
 pub fn watch_memory_pressure(on_low: impl Fn() + Send + 'static) {
-    #[cfg(not(target_os = "macos"))]
     std::thread::Builder::new().name("memory-pressure".into()).spawn(move || {
         let mut low = false;
         loop {
@@ -287,15 +264,9 @@ pub fn watch_memory_pressure(on_low: impl Fn() + Send + 'static) {
             }
         }
     }).ok();
-    // No macOS poll yet: the shared app has no low-memory source there.
-    #[cfg(target_os = "macos")]
-    {
-        let _ = on_low;
-    }
 }
 
 /// `MemAvailable` and `MemTotal` in bytes from `/proc/meminfo`.
-#[cfg(not(target_os = "macos"))]
 fn mem_available() -> Option<(u64, u64)> {
     parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
@@ -313,38 +284,20 @@ fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
     Some((field("MemAvailable:")?, field("MemTotal:")?))
 }
 
-/// Active display's ICC profile bytes and label: CoreGraphics on macOS, the X11
-/// root window's `_ICC_PROFILE` elsewhere. Wayland has no equivalent core
-/// property, so an untagged display stays plain sRGB.
+/// Reads X11 root window `_ICC_PROFILE`; Wayland falls back to sRGB.
 pub fn monitor_icc_profile_bytes() -> Option<(Vec<u8>, PathBuf)> {
-    #[cfg(target_os = "macos")]
-    {
-        monitor_icc_macos(None)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        x11_icc_profile()
-    }
+    x11_icc_profile()
 }
 
-/// Monitor ICC bytes for a platform display id: macOS `CGDirectDisplayID`, else
-/// the X11 root window, which is per screen rather than per output.
+/// Reads X11 root profile; display id is unused.
 pub fn monitor_icc_profile_bytes_for_display(display_id: u32) -> Option<(Vec<u8>, PathBuf)> {
-    #[cfg(target_os = "macos")]
-    {
-        monitor_icc_macos(Some(display_id)).or_else(|| monitor_icc_macos(None))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = display_id;
-        x11_icc_profile()
-    }
+    let _ = display_id;
+    x11_icc_profile()
 }
 
 /// X11 root window `_ICC_PROFILE` (ICM blob).
 /// Loaded through `libX11` at run time, so a Wayland install needs no X11 build
 /// dependency and an absent X server just means plain sRGB.
-#[cfg(not(target_os = "macos"))]
 fn x11_icc_profile() -> Option<(Vec<u8>, PathBuf)> {
     use std::ffi::{CStr, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr;
@@ -433,48 +386,6 @@ fn x11_icc_profile() -> Option<(Vec<u8>, PathBuf)> {
         }
         let label = crate::icc::profile_name(&profile).unwrap_or_else(|| "display.icc".to_string());
         Some((profile, PathBuf::from(label)))
-    }
-}
-
-/// macOS CoreGraphics ICC lookup for a specific display ID (or the main display if `None`).
-#[cfg(target_os = "macos")]
-pub fn monitor_icc_macos(display_id: Option<u32>) -> Option<(Vec<u8>, PathBuf)> {
-    use std::ffi::c_void;
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CGMainDisplayID() -> u32;
-        fn CGDisplayCopyColorSpace(display: u32) -> *mut c_void;
-        fn CGColorSpaceCopyICCData(space: *const c_void) -> *const c_void;
-        fn CFDataGetLength(the_data: *const c_void) -> isize;
-        fn CFDataGetBytePtr(the_data: *const c_void) -> *const u8;
-        fn CFRelease(cf: *const c_void);
-    }
-
-    unsafe {
-        let id = display_id.unwrap_or_else(|| CGMainDisplayID());
-        let space = CGDisplayCopyColorSpace(id);
-        if space.is_null() {
-            return None;
-        }
-        let data = CGColorSpaceCopyICCData(space);
-        CFRelease(space);
-        if data.is_null() {
-            return None;
-        }
-        let len = CFDataGetLength(data);
-        let ptr = CFDataGetBytePtr(data);
-        let bytes = if len > 0 && !ptr.is_null() {
-            Some(std::slice::from_raw_parts(ptr, len as usize).to_vec())
-        } else {
-            None
-        };
-        CFRelease(data);
-        bytes.map(|b| {
-            let label = crate::icc::profile_name(&b).unwrap_or_else(|| format!("display-{id}.icc"));
-            (b, PathBuf::from(label))
-        })
     }
 }
 
@@ -593,7 +504,11 @@ fn snapshot(folder: &Path) -> Snapshot {
 
 /// A `.negs` file beside a photograph (`sidecar::sidecar_path`).
 fn is_sidecar(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(negs_library::sidecar::EXTENSION))
+    // A `.negs.bak` backup is sidecar class too: its write must not read as a
+    // folder tree change and cost a full listing.
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".negs.bak")
+        || name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(negs_library::sidecar::EXTENSION))
 }
 
 /// A hidden `.<name>.<pid>-<n>.tmp` a sidecar write goes through.
@@ -722,29 +637,15 @@ impl Drop for Events {
 }
 
 /// Linux has the events; elsewhere the timer reads the folder.
-#[cfg(not(target_os = "linux"))]
-struct Events;
-
-#[cfg(not(target_os = "linux"))]
-impl Events {
-    fn open(_folder: &Path) -> Option<Events> {
-        None
-    }
-
-    fn wait(&self, _wait: Duration) -> bool {
-        false
-    }
-}
-
 impl Drop for FolderWatch {
     fn drop(&mut self) {
-        let mut stopped = self.0.stopped.lock().unwrap();
+        let mut stopped = self.0.stopped.lock().unwrap_or_else(|error| error.into_inner());
         *stopped = true;
         self.0.condvar.notify_all();
     }
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

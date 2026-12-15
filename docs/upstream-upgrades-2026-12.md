@@ -109,14 +109,13 @@ already records.
 
 | Project | Current | What it adds | Fit here |
 | --- | --- | --- | --- |
-| **rawler** (dnglab) | 0.8.0, 30 Aug 2026 | X-Trans bilinear, PPG artefact fix (#722), CR3 lens resolver from aperture/focal length, new bodies (X-T30 III, A7 V, S5 II, OM-5 II), `process-raw` command ([release](https://github.com/dnglab/dnglab/releases/tag/v0.8.0)) | We vendor 0.8.0 already, plus DCB; nothing to rebase today. Our vendor patch is still the only modern Bayer demosaic in that crate |
-| **FlashRaw** | git `main` @ `144b28ea` (0.5.3), MIT/Apache-2.0 | Already integrated as `io.raw_decoder = flashraw` | Done |
-| **LibRaw** | 0.22.x | Unpacking fallback we already use | No change |
+| **rawler** (dnglab) | 0.8.0, 30 Aug 2026 | X-Trans bilinear, PPG artefact fix (#722), CR3 lens resolver from aperture/focal length, new bodies (X-T30 III, A7 V, S5 II, OM-5 II), `process-raw` command ([release](https://github.com/dnglab/dnglab/releases/tag/v0.8.0)) | crates.io 0.8.0 remains for TIFF/EXIF metadata only. FlashRaw develops every RAW; no vendor copy or patch |
+| **FlashRaw** | git `main`, MIT/Apache-2.0 | The Rust RAW decoder | The only RAW developer; every saved decoder name maps to it |
+| **LibRaw** | 0.22.x | Not used | Not used |
 | **lensfun-rs** | 0.7.0, pure Rust, LGPL-3.0-or-later | Port of LensFun 0.3.4 verified against the C++ original (1,640 A/B cases, max 4.9e-4 px), bundled ~5 MB database, no C toolchain ([crates.io](https://crates.io/crates/lensfun), [repo](https://github.com/vdavid/lensfun-rs)) | **Fits Phase 3** of [`lens-corrections-plan.md`](lens-corrections-plan.md) exactly (Nikon, Canon, everything without embedded metadata) |
 
-Note on FlashRaw's own benchmark page: it compares against rawler 0.8's **PPG**
-path. Negs runs DCB, so our decode-plus-demosaic comparison is not the one that
-page measures.
+FlashRaw's benchmark page compares against rawler 0.8's **PPG** path. Negs now
+uses FlashRaw for every RAW, so the comparison is reference only.
 
 ## 3. Demosaic and highlights — the two remaining quality gaps
 
@@ -124,16 +123,11 @@ These are already written down in [`raw-ingest-review.md`](raw-ingest-review.md)
 as F1/F3/F4 and issue [#72](https://github.com/wbrisenold/DarkNegs/issues/72);
 the 2026-12 news is that the licences line up for a direct port.
 
-- **RCD or AMaZE for Bayer.** rawler has bilinear, PPG and superpixel only; we
-  added DCB. RawTherapee (GPL-3) and darktable (GPL-3) both ship RCD/AMaZE, and
-  this repo is GPL-3, so a port is licence-clean with attribution — the same
-  arrangement DCB already has (BSD-3 notice kept in
-  `vendor/rawler/src/imgop/sensor/bayer/dcb.rs`). Measurable with the existing
-  develop-time probe (`crates/spektrafilm-io/tests/dcb_demosaic.rs`) plus a
-  high-frequency fixture.
-- **Highlight reconstruction.** Today: Apple recovers where it can, our rawler
-  path only desaturates near white, LibRaw inherits that — three policies for
-  one look (F4). Candidates: RawTherapee's colour propagation and darktable's
+- **RCD or AMaZE for Bayer.** FlashRaw owns demosaic now. RawTherapee (GPL-3)
+  and darktable (GPL-3) both ship RCD/AMaZE; a port belongs in FlashRaw, not in
+  the old rawler patch.
+- **Highlight reconstruction.** Today FlashRaw's `Highlights` option is the only
+  policy. Candidates: RawTherapee's colour propagation and darktable's
   guided-laplacians, both GPL-3. This closes an issue we opened ourselves and
   removes a preview/export divergence class rather than adding a feature.
 - **X-Trans 3-pass** is already implemented (`XTransDemosaic::Markesteijn3` by
@@ -271,8 +265,8 @@ are framed, not the manifest rule.
 | # | Change | Why now | Cost | Risk |
 | --- | --- | --- | --- | --- |
 | 1 | Port the 15 remaining Fotufilm profiles | Biggest visible win per day; reuses shipped tooling; no new engine | 3–5 days | Low (data + provenance + grain presets) |
-| 2 | RCD Bayer demosaic (port, keep DCB selectable) | Only modern-demosaic gap left; licence-clean; measurable | 4–6 days | Medium (new algorithm, artifact tests) |
-| 3 | One highlight-reconstruction policy across Apple/rawler/LibRaw (issue #72) | Removes a preview≠export class of bug | 5–8 days | Medium-high (touch all three paths) |
+| 2 | RCD Bayer demosaic in FlashRaw | Only modern-demosaic gap left; licence-clean; measurable | 4–6 days | Medium (new algorithm, artifact tests) |
+| 3 | One highlight-reconstruction policy in FlashRaw (issue #72) | Removes a preview≠export class of bug | 5–8 days | Medium-high (one backend path) |
 | 4 | lensfun-rs behind the existing lens toggle | Completes Nikon/Canon, already planned as Phase 3 | 1–2 weeks | Medium (DB size, coordinate mapping) |
 | 5 | Optional NAFNet denoise | New capability nobody else here has | 1–2 weeks incl. licensing/packaging | Medium-high (bundle size, CI, model provenance) |
 | 6 | JPEG XL export | Cheap, modern, uses the float render | 2–4 days | Low |

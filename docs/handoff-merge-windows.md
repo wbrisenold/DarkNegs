@@ -1,5 +1,8 @@
 # Handoff: validate the web-app merge on Windows
 
+> **Historical handoff.** The Windows tree is removed. FlashRaw now develops
+> every RAW; rawler is metadata-only.
+
 Prepared 2026-10-31 for an agent on Noah's Windows test box (Windows 10, Ryzen 5 3600,
 GTX 1660 SUPER on Vulkan; the desktop session, checkout `C:\Users\Noah\Projects\negs`).
 Linux has its own handoff, [handoff-merge-linux.md](handoff-merge-linux.md).

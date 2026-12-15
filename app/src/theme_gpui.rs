@@ -3,7 +3,7 @@
 //! `negs_app::theme::Tokens` to GPUI `Hsla` colors.
 
 use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui::{App, Font, FontFeatures, FontStyle, FontWeight, Hsla, SharedString, rgb};
 use negs_app::theme::{HIGHLIGHTER_INK, HIGHLIGHTER_OPACITY, ThemeName, Tokens, mix};
@@ -87,14 +87,10 @@ pub fn newsreader_family_for_weight(weight: f32) -> &'static str {
     }
 }
 
-/// Plain-theme size multiplier for system UI sans replacing Newsreader (`L2`,
-/// matching SwiftUI `Theme.swift:192` and Win32 `d2d.rs:412`).
+/// Plain-theme size multiplier for system UI sans replacing Newsreader.
 pub const PLAIN_SCALE: f32 = 0.95;
 
-static DETECTED_UI_FONT: OnceLock<&'static str> = OnceLock::new();
-
-/// Editorial type scale matching SwiftUI (`Theme.swift`, `InkControls.swift`)
-/// and Win32 (`ink.rs`, `titlebar.rs`, `view_switch.rs`) 1:1 (`L4`).
+/// Editorial type scale.
 #[allow(dead_code)]
 pub mod scale {
     pub const TAB: f32 = 21.0;
@@ -139,8 +135,7 @@ pub fn tabular_features() -> FontFeatures {
     ]))
 }
 
-/// Registers the embedded Newsreader regular and italic fonts with GPUI's text
-/// system, and detects Windows 11's `Segoe UI Variable` when available (`L5`).
+/// Registers embedded Newsreader regular and italic fonts with GPUI.
 pub fn register_fonts(cx: &App) -> anyhow::Result<()> {
     let res = cx.text_system().add_fonts(vec![
         Cow::Borrowed(NEWSREADER_400),
@@ -159,18 +154,6 @@ pub fn register_fonts(cx: &App) -> anyhow::Result<()> {
         Cow::Borrowed(JETBRAINS_MONO),
         Cow::Borrowed(JETBRAINS_MONO_ITALIC),
     ]);
-    #[cfg(target_os = "windows")]
-    {
-        let names = cx.text_system().all_font_names();
-        let chosen = if names.iter().any(|n| n.eq_ignore_ascii_case("Segoe UI Variable")) {
-            "Segoe UI Variable"
-        } else if names.iter().any(|n| n.eq_ignore_ascii_case("Segoe UI Variable Text")) {
-            "Segoe UI Variable Text"
-        } else {
-            "Segoe UI"
-        };
-        let _ = DETECTED_UI_FONT.set(chosen);
-    }
     res
 }
 
@@ -430,90 +413,8 @@ impl GpuiTheme {
 }
 
 pub fn system_ui_font() -> &'static str {
-    if let Some(detected) = DETECTED_UI_FONT.get() {
-        return detected;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        ".AppleSystemUIFont"
-    }
-    #[cfg(target_os = "windows")]
-    {
-        "Segoe UI"
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        "sans-serif"
-    }
+    "sans-serif"
 }
-
-/// Synchronizes macOS `NSWindow.appearance` (and `NSApp.appearance`) with the
-/// chosen Negs theme (`L6`, fixing SwiftUI's missing appearance sync so native
-/// scrollbars, sheets, and dialogs match Darkroom vs Light Table).
-#[cfg(target_os = "macos")]
-pub fn sync_window_appearance(window: &gpui::Window, dark: bool) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use std::ffi::{CStr, c_char, c_void};
-
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn objc_getClass(name: *const c_char) -> *mut c_void;
-        fn sel_registerName(name: *const c_char) -> *mut c_void;
-        fn objc_msgSend();
-    }
-
-    unsafe {
-        type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
-        type Msg1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
-        type MsgVoid1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
-        type MsgStr = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
-
-        let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const ());
-        let msg1: Msg1 = std::mem::transmute(objc_msgSend as *const ());
-        let msg_void1: MsgVoid1 = std::mem::transmute(objc_msgSend as *const ());
-        let msg_str: MsgStr = std::mem::transmute(objc_msgSend as *const ());
-
-        let ns_string_cls = objc_getClass(c"NSString".as_ptr());
-        let sel_utf8 = sel_registerName(c"stringWithUTF8String:".as_ptr());
-        let name: &CStr = if dark {
-            c"NSAppearanceNameDarkAqua"
-        } else {
-            c"NSAppearanceNameAqua"
-        };
-        let ns_name = msg_str(ns_string_cls, sel_utf8, name.as_ptr());
-        if ns_name.is_null() {
-            return;
-        }
-        let ns_appearance_cls = objc_getClass(c"NSAppearance".as_ptr());
-        let sel_named = sel_registerName(c"appearanceNamed:".as_ptr());
-        let appearance = msg1(ns_appearance_cls, sel_named, ns_name);
-        if appearance.is_null() {
-            return;
-        }
-
-        let sel_set_app = sel_registerName(c"setAppearance:".as_ptr());
-        let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
-        let sel_shared = sel_registerName(c"sharedApplication".as_ptr());
-        let ns_app = msg0(ns_app_cls, sel_shared);
-        if !ns_app.is_null() {
-            msg_void1(ns_app, sel_set_app, appearance);
-        }
-
-        if let Ok(handle) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-                let ns_view = appkit.ns_view.as_ptr();
-                let sel_window = sel_registerName(c"window".as_ptr());
-                let ns_window = msg0(ns_view, sel_window);
-                if !ns_window.is_null() {
-                    msg_void1(ns_window, sel_set_app, appearance);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn sync_window_appearance(_window: &gpui::Window, _dark: bool) {}
 
 #[cfg(test)]
 mod tests {

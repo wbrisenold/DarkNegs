@@ -660,6 +660,11 @@ pub(crate) fn develop_pre_grain_tiled(
     density_cmy
 }
 
+/// Fast CPU grain only outside precise Reference build.
+pub(crate) fn fast_grain_enabled(params: &RuntimeParams) -> bool {
+    params.settings.use_fast_stats && !cfg!(feature = "precision-f64")
+}
+
 pub(crate) fn develop_tiled(
     log_raw: ImageBuf,
     film: &Profile,
@@ -678,6 +683,7 @@ pub(crate) fn develop_tiled(
     if crate::grain::grain_active(params) {
         let t = Instant::now();
         let pixel_size_um = grain_pixel_size_um(params, phys_w, phys_h);
+        let fast = fast_grain_enabled(params);
         if let Some((fw, _, ox, oy)) = tile {
             density_cmy = spektrafilm_model::grain::apply_grain_tiled(
                 density_cmy,
@@ -687,18 +693,33 @@ pub(crate) fn develop_tiled(
                 film.is_positive(),
                 params.film_render.grain.monochrome,
                 (ox, oy, fw),
+                fast,
                 grain_usm_sums,
             );
         } else {
-            density_cmy = spektrafilm_model::grain::apply_grain(
-                density_cmy,
-                pixel_size_um,
-                &crate::grain::grain_settings(film, &params.film_render.grain),
-                &crate::grain::grain_curves(film),
-                film.is_positive(),
-                params.film_render.grain.monochrome,
-                params.settings.serial_grain,
-            );
+            let settings = crate::grain::grain_settings(film, &params.film_render.grain);
+            let curves = crate::grain::grain_curves(film);
+            density_cmy = if fast {
+                spektrafilm_model::grain::apply_grain_fast(
+                    density_cmy,
+                    pixel_size_um,
+                    &settings,
+                    &curves,
+                    film.is_positive(),
+                    params.film_render.grain.monochrome,
+                    params.settings.serial_grain,
+                )
+            } else {
+                spektrafilm_model::grain::apply_grain(
+                    density_cmy,
+                    pixel_size_um,
+                    &settings,
+                    &curves,
+                    film.is_positive(),
+                    params.film_render.grain.monochrome,
+                    params.settings.serial_grain,
+                )
+            };
         }
         print_stage_timing(stage_timings, "filming_develop.grain", t);
     }

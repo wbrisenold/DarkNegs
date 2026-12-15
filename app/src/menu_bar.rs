@@ -175,7 +175,7 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
                     .into_iter()
                     .map(|e| match e.command().cloned() {
                         None => Row::rule(),
-                        Some(command) => Row { label: e.label.to_string(), hint: None, enabled: e.enabled, checked: e.checked, act: Act::Command(command) },
+                        Some(command) => Row { label: e.label.to_string(), hint: e.hint.as_ref().map(|h| h.to_string()), enabled: e.enabled, checked: e.checked, act: Act::Command(command) },
                     })
                     .collect();
                 out.push(Row { label: menu.name.to_string(), hint: None, enabled: app.model.shelf.library.is_some(), checked: false, act: Act::Sub(rows) });
@@ -228,9 +228,6 @@ fn next_row(rows: &[Row], from: Option<usize>, step: isize) -> Option<usize> {
 
 /// Alt pressed and released on its own: the bar takes focus, or lets go.
 pub fn modifiers_changed(app: &mut NegsApp, modifiers: &gpui::Modifiers, window: &mut Window, cx: &mut Context<NegsApp>) {
-    if cfg!(target_os = "macos") {
-        return;
-    }
     let alt_only = modifiers.alt && !modifiers.control && !modifiers.shift && !modifiers.platform;
     if alt_only && !app.alt.down {
         app.alt = AltState { down: true, armed: true };
@@ -257,9 +254,6 @@ fn toggle_focus(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp
 
 /// The bar's keys; true if the key was the bar's.
 pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
-    if cfg!(target_os = "macos") {
-        return false;
-    }
     app.alt.armed = false;
     let key = event.keystroke.key.as_str();
     let m = &event.keystroke.modifiers;
@@ -269,7 +263,7 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
             toggle_focus(app, window, cx);
             return true;
         }
-        if m.alt && !m.control && !m.platform && app.export_card.is_none() {
+        if m.alt && !m.control && app.export_card.is_none() {
             let all = menus(app, window, cx);
             if let Some(i) = all.iter().position(|(name, _)| access_key(name).is_some_and(|k| key.len() == 1 && key.starts_with(k))) {
                 let hot = next_row(&all[i].1, None, 1);
@@ -368,7 +362,10 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
             }
         }
         k if k.chars().count() == 1 && !m.control && !m.platform => {
-            let letter = k.chars().next().unwrap().to_ascii_lowercase();
+            let letter = match k.chars().next() {
+                Some(letter) => letter.to_ascii_lowercase(),
+                None => return false,
+            };
             if !open.dropped {
                 if let Some(i) = all.iter().position(|(name, _)| access_key(name) == Some(letter)) {
                     open.menu = i;
@@ -430,9 +427,6 @@ fn words(label: &str, cues: bool) -> StyledText {
 
 /// The menus' words, for the title bar; nothing on the Mac.
 pub fn render_words(app: &NegsApp, window: &Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
-    if cfg!(target_os = "macos") {
-        return None;
-    }
     // Only the open menu's rows: asking what's enabled needs the last
     // frame's dispatch tree, which the first frame doesn't have.
     let all = cx.get_menus().unwrap_or_default();

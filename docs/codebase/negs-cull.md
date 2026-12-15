@@ -93,9 +93,8 @@ camera, lens, histogram and folder rows scope the sheet through
 `Browse::apply_scope` (`negs_library::browse::Scope`), within the page's
 range. The page's own numbers are unchanged by a scope.
 
-FlashRaw has no reduced read, so a RAW frame here is the embedded preview at
-1024 px, never a half-size develop. A full develop then resize would cost
-more than the preview it replaces.
+A RAW analysis frame here is the embedded preview at 1024 px, not a half-size
+develop: the JPEG needs no sensor read, and a cull sheet pays that per file.
 
 ## Deliberate deviations
 

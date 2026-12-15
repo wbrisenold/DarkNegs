@@ -1,8 +1,5 @@
 //! What the in-window menu bar shows for each item as it opens: enabled,
-//! ticked, and the titles that follow the model ("Undo Change Film", "Done
-//! Cropping", "Move 3 Photographs to Recycle Bin…"), as `windows/`'s
-//! `update_menu` and `library::update_menu` set them. GPUI 0.2.2's own menus
-//! (the Mac's menu bar) can't carry these; ours can.
+//! ticked and the titles that follow the model.
 
 use gpui::{Action, App, Window};
 use negs_app::model::{Pane, Workspace};
@@ -42,7 +39,6 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
     let summary = library.zip(model.rating_targets().first().cloned()).map(|(l, i)| l.summary(&i));
     let rating = if browsing { browse_current.map(|(stars, _)| stars as i64) } else { summary.as_ref().map(|s| s.rating as i64) };
     let flag = if browsing { browse_current.and_then(|(_, flag)| flag) } else { summary.as_ref().and_then(|s| s.flag) };
-    let windows = cfg!(target_os = "windows");
     macro_rules! is {
         ($t:ty) => {
             any.is::<$t>()
@@ -116,7 +112,7 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
     }
     if is!(TrashPhoto) {
         let count = if browsing { model.browse.targets().len() } else { model.delete_targets().len() };
-        let bin = if windows { "Recycle Bin" } else { "Trash" };
+        let bin = "Trash";
         let title = if count > 1 { format!("Move {count} Photographs to {bin}…") } else { format!("&Move to {bin}…") };
         let enabled = if browsing { count > 0 } else { can && count > 0 };
         return Some(State { enabled, checked: false, title: Some(title) });

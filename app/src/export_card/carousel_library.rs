@@ -11,10 +11,13 @@ use crate::alert::{Alert, Button};
 use crate::widgets::controls::render_outlined_button;
 
 pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let all_projects = ProjectStore::user_default().list().unwrap_or_default();
-    let folders = all_projects.iter().map(|project| project.folder_path.clone()).filter(|folder| !folder.is_empty()).collect::<std::collections::BTreeSet<_>>();
-    let has_projects = !all_projects.is_empty();
-    let projects = all_projects.iter().filter(|project| app.social_folder_filter.as_ref().is_none_or(|folder| &project.folder_path == folder)).cloned().collect::<Vec<_>>();
+    // Read the list when the mode opens, never on every paint.
+    if !app.social_projects_loaded {
+        app.refresh_social_projects();
+    }
+    let folders = app.social_projects.iter().map(|project| project.folder_path.clone()).filter(|folder| !folder.is_empty()).collect::<std::collections::BTreeSet<_>>();
+    let has_projects = !app.social_projects.is_empty();
+    let projects = app.social_projects.iter().filter(|project| app.social_folder_filter.as_ref().is_none_or(|folder| &project.folder_path == folder)).cloned().collect::<Vec<_>>();
     let empty = projects.is_empty();
     let (title_font, title_size) = theme.serif_spec(22.0, 500.0, false);
     let mut rows = div().flex().flex_col().gap(px(8.0)).pt(px(18.0));
@@ -26,11 +29,8 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
             .child(render_outlined_button("carousel-project-duplicate", "Duplicate", true, None, theme, cx, move |this: &mut NegsApp, _window, cx| {
                 match ProjectStore::user_default().duplicate(&project_for_copy) {
                     Ok(copy) => {
-                        this.social_project_id = Some(copy.id.clone());
-                        if let Some(slide) = copy.slides.first() {
-                            this.social_selected_slide_id = Some(slide.id.clone());
-                            crate::carousel_export::preview(this, &copy.id, &slide.id, cx);
-                        }
+                        this.open_social_project(&copy.id, cx);
+                        this.refresh_social_projects();
                     }
                     Err(error) => this.model.refuse(&format!("Could not duplicate carousel: {error}")),
                 }
@@ -42,7 +42,14 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
                 cx.spawn(async move |this, cx| {
                     if answer.recv().await.is_ok_and(|a| a.button == 0) {
                         let _ = this.update(cx, |this, cx| {
+                            if this.social.as_ref().is_some_and(|session| session.project.id == project_for_delete.id) {
+                                this.social = None;
+                                this.social_project_id = None;
+                                this.social_selected_slide_id = None;
+                                crate::carousel_export::clear(this);
+                            }
                             if let Err(error) = ProjectStore::user_default().delete(&project_for_delete) { this.model.refuse(&format!("Could not delete carousel: {error}")); }
+                            this.refresh_social_projects();
                             cx.notify();
                         });
                     }
@@ -52,14 +59,7 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
             .child(div().text_size(px(14.0)).text_color(theme.paper).child(project.name))
             .child(div().text_size(px(11.5)).text_color(theme.dim).child(format!("{} · {} slides · updated {}", if project.folder_path.is_empty() { "Unfiled" } else { &project.folder_path }, project.slides.len(), project.updated_at)))
             .on_click(cx.listener(move |this, _, _window, cx| {
-                this.social_project_id = Some(id.clone());
-                this.social_selected_slide_id = None;
-                if let Ok((project, _)) = ProjectStore::user_default().load(&id)
-                    && let Some(slide) = project.slides.first()
-                {
-                    this.social_selected_slide_id = Some(slide.id.clone());
-                    crate::carousel_export::preview(this, &id, &slide.id, cx);
-                }
+                this.open_social_project(&id, cx);
                 cx.notify();
             }));
         rows = rows.child(div().id(project.id.clone()).w_full().flex().items_center().justify_between().gap(px(12.0)).border_b_1().border_color(theme.line).py(px(12.0)).child(details).child(controls));
@@ -67,7 +67,10 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
     let new_project = render_outlined_button("carousel-create-empty", "New project", true, None, theme, cx, |this: &mut NegsApp, _window, cx| {
         let mut project = Project::new("Untitled Carousel");
         match ProjectStore::user_default().save(&mut project) {
-            Ok(()) => this.social_project_id = Some(project.id),
+            Ok(()) => {
+                this.open_social_project(&project.id, cx);
+                this.refresh_social_projects();
+            }
             Err(error) => this.model.refuse(&format!("Could not create carousel: {error}")),
         }
         cx.notify();
@@ -79,12 +82,8 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
         } else {
             match ProjectStore::user_default().create_from_photos("Untitled Carousel", &photos) {
                 Ok(project) => {
-                    let id = project.id.clone();
-                    this.social_project_id = Some(project.id);
-                    if let Some(slide) = project.slides.first() {
-                        this.social_selected_slide_id = Some(slide.id.clone());
-                        crate::carousel_export::preview(this, &id, &slide.id, cx);
-                    }
+                    this.open_social_project(&project.id, cx);
+                    this.refresh_social_projects();
                 }
                 Err(error) => this.model.refuse(&format!("Could not create carousel: {error}")),
             }

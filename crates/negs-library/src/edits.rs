@@ -45,6 +45,9 @@ pub struct EditState {
     pub border: Json,
     pub brightness_match: Option<BrightnessMatch>,
     pub roll: Option<Roll>,
+    /// Retouch slider values, keyed by `RetouchSlider::key`. Unknown keys
+    /// from a newer version stay in the object.
+    pub retouch: Option<Json>,
 }
 
 impl EditState {
@@ -58,6 +61,7 @@ impl EditState {
             border: table.border.clone(),
             brightness_match: None,
             roll: None,
+            retouch: None,
         }
     }
 
@@ -72,6 +76,7 @@ impl EditState {
             border: Json::object(),
             brightness_match: None,
             roll: None,
+            retouch: None,
         }
     }
 
@@ -231,6 +236,9 @@ pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable
         }
         edits.insert("roll".into(), Json::Object(stored));
     }
+    if let Some(retouch) = &state.retouch {
+        edits.insert("retouch".into(), retouch.clone());
+    }
     Json::Object(edits)
 }
 
@@ -265,6 +273,11 @@ pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, P
         solved = ev.is_some() && found.get("solved") != Some(&Json::Bool(false));
         brightness_match = Some(BrightnessMatch { ev, highlight_limited: found.get("highlightLimited").and_then(Json::as_bool).unwrap_or(false), solved });
     }
+    let retouch = match fields.get("retouch") {
+        None => None,
+        Some(stored @ Json::Object(_)) => Some(stored.clone()),
+        Some(_) => return Err(unreadable("retouch")),
+    };
     let mut roll = None;
     if let Some(stored) = fields.get("roll") {
         let id = stored.get("id").as_str().filter(|s| !s.is_empty()).ok_or_else(|| unreadable("roll"))?;
@@ -277,7 +290,7 @@ pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, P
         };
         roll = Some(Roll { id: id.to_string(), magenta, yellow, paper });
     }
-    let state = EditState { film, paper, params, crop, border, brightness_match, roll };
+    let state = EditState { film, paper, params, crop, border, brightness_match, roll, retouch };
     if !validate(&state) {
         return Err(unreadable("edits out of range"));
     }
@@ -295,16 +308,17 @@ pub enum EditGroup {
     Output,
     CropAndRotation,
     File,
+    Retouch,
 }
 
 impl EditGroup {
-    pub const ALL: [EditGroup; 7] =
-        [EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output, EditGroup::CropAndRotation, EditGroup::File];
+    pub const ALL: [EditGroup; 8] =
+        [EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output, EditGroup::CropAndRotation, EditGroup::File, EditGroup::Retouch];
 
     /// What a plain Copy Edits copies: crop and rotation, and how the file
     /// was read, belong to each photograph.
     pub fn standard() -> BTreeSet<EditGroup> {
-        BTreeSet::from([EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output])
+        BTreeSet::from([EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output, EditGroup::Retouch])
     }
 
     /// The tick box's words in Copy Edits….
@@ -317,6 +331,7 @@ impl EditGroup {
             EditGroup::Output => "Image size and output",
             EditGroup::CropAndRotation => "Crop, rotation and flip",
             EditGroup::File => "Lens correction and input interpretation",
+            EditGroup::Retouch => "Retouch",
         }
     }
 
@@ -330,6 +345,7 @@ impl EditGroup {
             EditGroup::Output => "output",
             EditGroup::CropAndRotation => "cropAndRotation",
             EditGroup::File => "file",
+            EditGroup::Retouch => "retouch",
         }
     }
 
@@ -370,6 +386,9 @@ impl EditGroup {
         }
         if groups.contains(&EditGroup::CropAndRotation) {
             merged.crop = source.crop.clone();
+        }
+        if groups.contains(&EditGroup::Retouch) {
+            merged.retouch = source.retouch.clone();
         }
         // Match camera brightness on or off goes with Prep; the match itself
         // is solved again for the photograph it lands on.
@@ -479,6 +498,7 @@ impl EditDefaults {
         next.crop = self.crop.clone();
         next.brightness_match = if self.match_new_photos { Some(BrightnessMatch::default()) } else { None };
         next.roll = None;
+        next.retouch = None;
         next
     }
 
@@ -652,6 +672,7 @@ mod tests {
             border: Json::object(),
             brightness_match: None,
             roll: None,
+            retouch: None,
         }
     }
 

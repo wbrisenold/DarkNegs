@@ -5,8 +5,9 @@
 //! `render` for the sliders. Stray hair (beta) is a second, one-shot pass
 //! through the engine's `flyaways` tool and LaMa after the render.
 //!
-//! Preview only: the engine opens the app's developed preview (2048 px), so
-//! the saved copy is that preview, not the full-resolution export.
+//! The preview opens the app's developed preview (2048 px). Quick Export
+//! opens the same engine on a full-size developed base and reruns the look
+//! through its `export` method, so the saved photograph is not the preview.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -119,6 +120,51 @@ impl RetouchSlider {
         id.checked_sub(SLIDER_BASE).and_then(|index| Self::ALL.get(index).copied())
     }
 
+    /// Stable sidecar key. Rename only with a migration.
+    pub fn key(self) -> &'static str {
+        match self {
+            RetouchSlider::Smooth => "smooth",
+            RetouchSlider::Blemishes => "blemishes",
+            RetouchSlider::Acne => "acne",
+            RetouchSlider::Even => "even",
+            RetouchSlider::Texture => "texture",
+            RetouchSlider::Pores => "pores",
+            RetouchSlider::Shine => "shine",
+            RetouchSlider::Forehead => "forehead",
+            RetouchSlider::Frown => "frown",
+            RetouchSlider::Smile => "smile",
+            RetouchSlider::Chin => "chin",
+            RetouchSlider::Whites => "whites",
+            RetouchSlider::Iris => "iris",
+            RetouchSlider::Catchlight => "catchlight",
+            RetouchSlider::DarkCircles => "dark_circles",
+            RetouchSlider::EyeBags => "eye_bags",
+            RetouchSlider::EyeWrinkles => "eye_wrinkles",
+            RetouchSlider::Veins => "veins",
+            RetouchSlider::Lashes => "lashes",
+            RetouchSlider::IrisSaturation => "iris_saturation",
+            RetouchSlider::IrisHue => "iris_hue",
+            RetouchSlider::Teeth => "teeth",
+            RetouchSlider::LipSaturation => "lip_saturation",
+            RetouchSlider::LipHue => "lip_hue",
+            RetouchSlider::LipSmooth => "lip_smooth",
+            RetouchSlider::Contour => "contour",
+            RetouchSlider::Highlights => "highlights",
+            RetouchSlider::Shadows => "shadows",
+            RetouchSlider::BackdropStrength => "backdrop_strength",
+            RetouchSlider::BackdropSmoothness => "backdrop_smoothness",
+            RetouchSlider::BackdropEvenness => "backdrop_evenness",
+            RetouchSlider::BackdropGrain => "backdrop_grain",
+            RetouchSlider::BackdropEdge => "backdrop_edge",
+            RetouchSlider::BackdropExposure => "backdrop_exposure",
+            RetouchSlider::Hair => "hair",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<RetouchSlider> {
+        Self::ALL.into_iter().find(|slider| slider.key() == key)
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             RetouchSlider::Smooth => "Smooth",
@@ -155,7 +201,7 @@ impl RetouchSlider {
             RetouchSlider::BackdropGrain => "Grain",
             RetouchSlider::BackdropEdge => "Edge protect",
             RetouchSlider::BackdropExposure => "Backdrop exposure",
-            RetouchSlider::Hair => "Stray hair (beta)",
+            RetouchSlider::Hair => "Stray hair (preview)",
         }
     }
 
@@ -248,6 +294,87 @@ pub const GROUPS: [(&str, &[RetouchSlider]); 7] = [
     ("Hair", &[RetouchSlider::Hair]),
 ];
 
+const BEAUTY_RECIPE: &[(RetouchSlider, f64)] = &[
+    (RetouchSlider::Smooth, 0.38),
+    (RetouchSlider::Blemishes, 0.42),
+    (RetouchSlider::Even, 0.30),
+    (RetouchSlider::Texture, 0.10),
+    (RetouchSlider::Pores, 0.20),
+];
+const PORTRAIT_RECIPE: &[(RetouchSlider, f64)] = &[
+    (RetouchSlider::Smooth, 0.52),
+    (RetouchSlider::Blemishes, 0.55),
+    (RetouchSlider::Even, 0.42),
+    (RetouchSlider::Texture, 0.14),
+    (RetouchSlider::Pores, 0.28),
+];
+const FULL_BODY_RECIPE: &[(RetouchSlider, f64)] = &[
+    (RetouchSlider::Smooth, 0.28),
+    (RetouchSlider::Blemishes, 0.30),
+    (RetouchSlider::Even, 0.35),
+    (RetouchSlider::Texture, 0.06),
+    (RetouchSlider::Pores, 0.12),
+];
+const DODGE_BURN_RECIPE: &[(RetouchSlider, f64)] = &[
+    (RetouchSlider::Contour, 0.30),
+    (RetouchSlider::Highlights, 0.20),
+    (RetouchSlider::Shadows, 0.25),
+];
+
+/// One-click starting points, modelled on the PM action pack.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RetouchPreset {
+    Beauty,
+    Portrait,
+    FullBody,
+    AutoDodgeBurn,
+}
+
+impl RetouchPreset {
+    pub const ALL: [RetouchPreset; 4] = [
+        RetouchPreset::Beauty,
+        RetouchPreset::Portrait,
+        RetouchPreset::FullBody,
+        RetouchPreset::AutoDodgeBurn,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            RetouchPreset::Beauty => "beauty",
+            RetouchPreset::Portrait => "portrait",
+            RetouchPreset::FullBody => "full-body",
+            RetouchPreset::AutoDodgeBurn => "auto-dodge-burn",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            RetouchPreset::Beauty => "Beauty",
+            RetouchPreset::Portrait => "Portrait",
+            RetouchPreset::FullBody => "Full body",
+            RetouchPreset::AutoDodgeBurn => "Auto D&B",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            RetouchPreset::Beauty => "Light skin recipe for a close portrait.",
+            RetouchPreset::Portrait => "Medium skin recipe for head and shoulders.",
+            RetouchPreset::FullBody => "Light skin recipe for a full-length frame.",
+            RetouchPreset::AutoDodgeBurn => "Sets the contour, highlight and shadow shape.",
+        }
+    }
+
+    fn recipe(self) -> &'static [(RetouchSlider, f64)] {
+        match self {
+            RetouchPreset::Beauty => BEAUTY_RECIPE,
+            RetouchPreset::Portrait => PORTRAIT_RECIPE,
+            RetouchPreset::FullBody => FULL_BODY_RECIPE,
+            RetouchPreset::AutoDodgeBurn => DODGE_BURN_RECIPE,
+        }
+    }
+}
+
 /// Every slider's value. Defaults follow the engine's own except the backdrop
 /// sub-sliders, whose engine defaults only apply once Backdrop is above zero.
 #[derive(Clone)]
@@ -278,12 +405,59 @@ impl RetouchLook {
         *self = Self::default();
     }
 
+    /// Sets recipe values. Other groups keep their values.
+    pub fn apply_preset(&mut self, preset: RetouchPreset) {
+        for &(slider, value) in preset.recipe() {
+            self.set(slider, value);
+        }
+    }
+
+    /// Reads known sliders from a sidecar object; unknown keys stay in `raw`.
+    pub fn from_json(raw: &Value) -> Self {
+        let mut look = Self::default();
+        if let Some(values) = raw.as_object() {
+            for slider in RetouchSlider::ALL {
+                if let Some(value) = values.get(slider.key()).and_then(Value::as_f64) {
+                    let (low, high, _) = slider.range();
+                    look.set(slider, value.clamp(low, high));
+                }
+            }
+        }
+        look
+    }
+
+    /// Writes known sliders into `raw`, removing defaults and keeping keys
+    /// this version does not know.
+    pub fn write_into(&self, raw: &mut Value) {
+        if !raw.is_object() {
+            *raw = json!({});
+        }
+        let values = raw.as_object_mut().expect("object");
+        for slider in RetouchSlider::ALL {
+            let value = self.get(slider);
+            if (value - slider.default()).abs() <= 1e-9 {
+                values.remove(slider.key());
+            } else {
+                values.insert(slider.key().into(), json!(value));
+            }
+        }
+    }
+
     /// How many sliders are off their defaults (the panel's count).
     pub fn edited(&self) -> usize {
         RetouchSlider::ALL
             .iter()
             .filter(|slider| (self.get(**slider) - slider.default()).abs() > 1e-9)
             .count()
+    }
+
+    /// Whether Quick Export has anything to rerun. Stray hair is a preview
+    /// pass, not an engine export setting.
+    pub fn exports(&self) -> bool {
+        RetouchSlider::ALL
+            .iter()
+            .filter(|slider| **slider != RetouchSlider::Hair)
+            .any(|slider| (self.get(*slider) - slider.default()).abs() > 1e-9)
     }
 
     /// The engine's `render` look. Only groups the user moved go out: the
@@ -400,6 +574,9 @@ pub struct RetouchState {
     engine_bin: Option<PathBuf>,
     pub look: RetouchLook,
     pub preview: Option<Picture>,
+    /// Shows the inverted grey skin check instead of the normal preview.
+    pub check: bool,
+    check_preview: Option<Picture>,
     /// The edit's picture id when the preview was made.
     source_id: Option<u64>,
     /// The photograph whose look is loaded.
@@ -418,6 +595,8 @@ impl Default for RetouchState {
             engine_bin: None,
             look: RetouchLook::default(),
             preview: None,
+            check: false,
+            check_preview: None,
             source_id: None,
             source_path: None,
             raw: json!({}),
@@ -431,17 +610,105 @@ impl Default for RetouchState {
 impl RetouchState {
     /// Hides the preview without stopping the engine.
     pub fn close(&mut self) {
-        self.preview = None;
+        self.check = false;
+        self.set_preview(None);
         self.source_id = None;
         self.dirty = false;
         self.status = Some("Retouch preview closed.".into());
     }
 
+    /// Turns the inverted skin check on or off. The normal preview stays.
+    pub fn set_check(&mut self, on: bool) {
+        self.check = on;
+        self.check_preview = if on { self.preview.as_ref().and_then(check_picture) } else { None };
+        self.status = Some(if on && self.check_preview.is_none() && self.preview.is_some() {
+            "The skin check needs the preview pixels. Open Retouch again.".into()
+        } else if on {
+            "Skin check. Uneven tone shows bright.".into()
+        } else {
+            "Normal retouch view.".into()
+        });
+    }
+
+    /// What the canvas paints: the skin check while it is on, else the preview.
+    pub fn display_preview(&self) -> Option<Picture> {
+        if self.check {
+            self.check_preview.clone().or_else(|| self.preview.clone())
+        } else {
+            self.preview.clone()
+        }
+    }
+
+    /// Render status, naming the check view when it is showing.
+    fn preview_status(&self) -> &'static str {
+        if self.check && self.check_preview.is_some() {
+            "Retouch preview. Skin check is on."
+        } else {
+            "Retouch preview. The canvas shows it."
+        }
+    }
+
+    fn set_preview(&mut self, preview: Option<Picture>) {
+        self.check_preview = if self.check { preview.as_ref().and_then(check_picture) } else { None };
+        self.preview = preview;
+    }
+
+    /// Loads the open photograph's look, and drops a preview from another
+    /// photograph. The engine stays.
+    pub fn sync(&mut self, model: &negs_app::model::Model) {
+        let source = model.source.clone();
+        let stored = model.state.retouch.clone().unwrap_or_else(|| json!({}));
+        if self.source_path != source {
+            self.source_path = source;
+            self.raw = stored;
+            self.look = RetouchLook::from_json(&self.raw);
+            self.check = false;
+            self.set_preview(None);
+            self.source_id = None;
+            self.dirty = false;
+        } else if !self.running && stored != self.raw {
+            self.raw = stored;
+            self.look = RetouchLook::from_json(&self.raw);
+            self.check = false;
+            self.set_preview(None);
+            self.source_id = None;
+            self.status = Some("Retouch changed. Open it again.".into());
+        }
+    }
+
+    /// Writes the look into the edit, so the sidecar keeps it and Quick
+    /// Export can rerun it. `engine` holds the grouped look the engine's
+    /// `export` takes; the flat sliders keep the panel's values.
+    pub fn persist(&mut self, model: &mut negs_app::model::Model) {
+        let stored = self.stored();
+        model.set_retouch(stored);
+    }
+
+    /// Persists a preset or reset as one undo step.
+    pub fn persist_undoable(&mut self, model: &mut negs_app::model::Model, action: &'static str) {
+        let stored = self.stored();
+        model.set_retouch_undoable(stored, action);
+    }
+
+    fn stored(&mut self) -> Option<Value> {
+        self.look.write_into(&mut self.raw);
+        if let Some(values) = self.raw.as_object_mut() {
+            if self.look.exports() {
+                values.insert("engine".into(), self.look.json());
+            } else {
+                values.remove("engine");
+            }
+        }
+        self.raw.as_object().is_some_and(|values| !values.is_empty()).then(|| self.raw.clone())
+    }
+
     /// The edit changed under the preview: drop it, keep the engine.
     pub fn forget_if_changed(&mut self, model: &negs_app::model::Model) {
+        self.sync(model);
         let current = model.image.as_ref().map(|picture| picture.id);
         if self.source_id.is_some() && self.source_id != current {
-            self.preview = None;
+            self.check = false;
+            self.set_preview(None);
             self.source_id = None;
             self.dirty = false;
             self.status = Some("The edit changed. Open it again in Retouch.".into());
@@ -463,6 +730,18 @@ fn ensure_engine(app: &mut NegsApp) -> Result<Arc<Mutex<RetouchEngine>>, String>
 /// Opens the current developed preview in the engine and renders the look.
 pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     if app.retouch.running {
+        return;
+    }
+    if app.model.comparison().is_some()
+        || matches!(
+            app.preview_compare,
+            crate::develop_capsule::PreviewCompare::VersionWipe
+                | crate::develop_capsule::PreviewCompare::ThreeUp
+        )
+        || app.model.shown_trial().is_some()
+    {
+        app.retouch.status = Some("Close Compare or the stock preview to use Retouch.".into());
+        cx.notify();
         return;
     }
     let Some(image) = app.model.image.clone() else {
@@ -506,6 +785,7 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         cx.notify();
         return;
     }
+    app.retouch.persist(&mut app.model);
     let look = app.retouch.look.json();
     let hair = app.retouch.look.get(RetouchSlider::Hair);
     let source_id = image.id;
@@ -516,8 +796,8 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let task = cx.background_executor().spawn(async move {
         let result = (|| -> Result<Vec<u8>, String> {
             let mut engine = engine.lock().map_err(|_| "The retouch engine is busy.".to_string())?;
-            engine.open(preview_file.path())?;
-            let response = engine.render(look)?;
+            engine.open(preview_file.path()).map_err(|error| format!("{error:#}"))?;
+            let response = engine.render(look).map_err(|error| format!("{error:#}"))?;
             let bytes = decode_preview(&response)?;
             if hair > 0.0 {
                 run_hair(&binary, &bytes, hair)
@@ -532,7 +812,7 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         let _ = this.update(cx, |app, cx| {
             app.retouch.running = false;
             if app.model.image.as_ref().map(|picture| picture.id) != Some(source_id) {
-                app.retouch.preview = None;
+                app.retouch.set_preview(None);
                 app.retouch.source_id = None;
                 app.retouch.status = Some("The edit changed while Retouch rendered. Open it again.".into());
                 cx.notify();
@@ -541,9 +821,9 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             match result {
                 Ok(bytes) => match decode_picture(&bytes) {
                     Some(picture) => {
-                        app.retouch.preview = Some(picture);
+                        app.retouch.set_preview(Some(picture));
                         app.retouch.source_id = Some(source_id);
-                        app.retouch.status = Some("Retouch preview. The canvas shows it.".into());
+                        app.retouch.status = Some(app.retouch.preview_status().into());
                     }
                     None => app.retouch.status = Some("The retouch preview could not be read.".into()),
                 },
@@ -587,7 +867,7 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let task = cx.background_executor().spawn(async move {
         (|| -> Result<Vec<u8>, String> {
             let mut engine = engine.lock().map_err(|_| "The retouch engine is busy.".to_string())?;
-            let response = engine.render(look)?;
+            let response = engine.render(look).map_err(|error| format!("{error:#}"))?;
             let bytes = decode_preview(&response)?;
             if hair > 0.0 {
                 run_hair(&binary, &bytes, hair)
@@ -603,7 +883,7 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             if app.retouch.source_id.is_none()
                 || app.model.image.as_ref().map(|picture| picture.id) != app.retouch.source_id
             {
-                app.retouch.preview = None;
+                app.retouch.set_preview(None);
                 app.retouch.source_id = None;
                 app.retouch.status = Some("The edit changed while Retouch rendered. Open it again.".into());
                 cx.notify();
@@ -612,8 +892,8 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             match result {
                 Ok(bytes) => match decode_picture(&bytes) {
                     Some(picture) => {
-                        app.retouch.preview = Some(picture);
-                        app.retouch.status = Some("Retouch preview. The canvas shows it.".into());
+                        app.retouch.set_preview(Some(picture));
+                        app.retouch.status = Some(app.retouch.preview_status().into());
                     }
                     None => app.retouch.status = Some("The retouch preview could not be read.".into()),
                 },
@@ -632,53 +912,7 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     .detach();
 }
 
-/// Saves the preview beside the original as `<name>-retouched.jpg`.
-pub fn save_copy(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    let Some(picture) = app.retouch.preview.clone() else {
-        app.retouch.status = Some("Render a retouch preview first.".into());
-        cx.notify();
-        return;
-    };
-    let Some(source) = app.model.source.clone() else {
-        app.retouch.status = Some("Open a photograph first.".into());
-        cx.notify();
-        return;
-    };
-    let Some((rgba, width, height)) = picture.shown_pixels_large(
-        &app.model.state.crop,
-        app.model.state.orientation(),
-        16_777_216,
-    ) else {
-        app.retouch.status = Some("The retouch preview is not in memory.".into());
-        cx.notify();
-        return;
-    };
-    let Some(image) = image::RgbaImage::from_raw(width as u32, height as u32, rgba) else {
-        app.retouch.status = Some("The retouch preview has invalid dimensions.".into());
-        cx.notify();
-        return;
-    };
-    let rgb = image::DynamicImage::ImageRgba8(image).to_rgb8();
-    let directory = source.parent().unwrap_or_else(|| Path::new("."));
-    let stem = source.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "retouched".into());
-    let mut path = directory.join(format!("{stem}-retouched.jpg"));
-    let mut number = 2;
-    while path.exists() {
-        path = directory.join(format!("{stem}-retouched-{number}.jpg"));
-        number += 1;
-    }
-    let result = File::create(&path)
-        .map_err(|error| error.to_string())
-        .and_then(|file| {
-            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(BufWriter::new(file), 92);
-            encoder.encode_image(&rgb).map_err(|error| error.to_string())
-        });
-    app.retouch.status = Some(match result {
-        Ok(()) => format!("Saved {}", path.display()),
-        Err(error) => format!("Could not save the retouch copy: {error}"),
-    });
-    cx.notify();
-}
+
 
 /// Installs the engine and its models with the repo's setup script.
 pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
@@ -751,7 +985,27 @@ pub(crate) fn decode_preview(response: &Value) -> Result<Vec<u8>, String> {
 fn decode_picture(bytes: &[u8]) -> Option<Picture> {
     let image = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
-    Some(Picture::new(image.into_raw(), width, height))
+    // Keep pixels for skin check.
+    Some(Picture::kept(image.into_raw(), width, height))
+}
+
+/// Inverted grey copy: uneven skin tone reads as bright blotches.
+fn check_picture(picture: &Picture) -> Option<Picture> {
+    let width = picture.width;
+    let height = picture.height;
+    let rgba = picture.with_pixels(check_pixels)?;
+    Some(Picture::new(rgba, width, height))
+}
+
+fn check_pixels(rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len());
+    for pixel in rgba.chunks_exact(4) {
+        let luma = 0.2126 * pixel[0] as f64 + 0.7152 * pixel[1] as f64 + 0.0722 * pixel[2] as f64;
+        // Invert luma; keep detail for uneven tone.
+        let gray = 255 - luma.round() as u8;
+        out.extend_from_slice(&[gray, gray, gray, 255]);
+    }
+    out
 }
 
 /// The beta hair pass: the engine's `flyaways` tool and LaMa in the engine's
@@ -818,6 +1072,15 @@ mod tests {
     }
 
     #[test]
+    fn hair_is_preview_only_for_export() {
+        let mut look = RetouchLook::default();
+        look.set(RetouchSlider::Hair, 0.5);
+        assert!(!look.exports());
+        look.set(RetouchSlider::Smooth, 0.5);
+        assert!(look.exports());
+    }
+
+    #[test]
     fn changed_sliders_reach_the_look() {
         let mut look = RetouchLook::default();
         look.set(RetouchSlider::Smooth, 0.5);
@@ -827,5 +1090,78 @@ mod tests {
         assert_eq!(json["skin"]["face"]["smooth"], 0.5);
         assert_eq!(json["mouth"]["teeth_whiten"], 0.4);
         assert_eq!(json["backdrop"]["strength"], 0.7);
+    }
+
+    #[test]
+    fn presets_keep_other_groups() {
+        let mut look = RetouchLook::default();
+        look.set(RetouchSlider::Whites, 0.4);
+        look.apply_preset(RetouchPreset::Portrait);
+        let json = look.json();
+        assert!(json["skin"]["face"]["smooth"].as_f64().is_some_and(|value| value > 0.0));
+        assert_eq!(json["eyes"]["whites"], 0.4);
+        assert!(look.get(RetouchSlider::Smooth) > look.get(RetouchSlider::Texture));
+    }
+
+    #[test]
+    fn portrait_is_stronger_than_full_body() {
+        let mut portrait = RetouchLook::default();
+        portrait.apply_preset(RetouchPreset::Portrait);
+        let mut full_body = RetouchLook::default();
+        full_body.apply_preset(RetouchPreset::FullBody);
+        for slider in [
+            RetouchSlider::Smooth,
+            RetouchSlider::Blemishes,
+            RetouchSlider::Even,
+            RetouchSlider::Texture,
+            RetouchSlider::Pores,
+        ] {
+            assert!(portrait.get(slider) > full_body.get(slider), "{}", slider.title());
+        }
+    }
+
+    #[test]
+    fn auto_dodge_burn_leaves_skin_alone() {
+        let mut look = RetouchLook::default();
+        look.apply_preset(RetouchPreset::AutoDodgeBurn);
+        assert_eq!(look.get(RetouchSlider::Smooth), 0.0);
+        let json = look.json();
+        assert!(json.get("skin").is_none());
+        assert_eq!(json["dodge_burn"]["contour"], 0.30);
+    }
+
+    #[test]
+    fn skin_check_inverts_luma() {
+        let checked = check_pixels(&[0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 255]);
+        assert_eq!(&checked[0..4], &[255, 255, 255, 255]);
+        assert_eq!(&checked[4..8], &[0, 0, 0, 255]);
+        assert_eq!(checked[8], checked[9]);
+        assert_eq!(checked[8], checked[10]);
+        assert_eq!(checked[11], 255);
+    }
+
+    #[test]
+    fn check_rebuilds_and_resets() {
+        let mut state = RetouchState::default();
+        state.set_preview(Some(Picture::new(vec![0, 0, 0, 255], 1, 1)));
+        state.set_check(true);
+        assert!(state.check);
+        assert_eq!(state.display_preview().unwrap().with_pixels(|p| p[0]), Some(255));
+        state.set_preview(Some(Picture::new(vec![255, 255, 255, 255], 1, 1)));
+        assert_eq!(state.display_preview().unwrap().with_pixels(|p| p[0]), Some(0));
+        state.close();
+        assert!(!state.check);
+        assert!(state.preview.is_none());
+    }
+
+    #[test]
+    fn preset_persist_is_one_undo_step() {
+        let mut model = negs_app::model::Model::new(Default::default());
+        let mut state = RetouchState::default();
+        state.look.apply_preset(RetouchPreset::Portrait);
+        state.persist_undoable(&mut model, "Retouch Preset");
+        assert!(model.state.retouch.is_some());
+        model.perform_undo();
+        assert!(model.state.retouch.is_none());
     }
 }

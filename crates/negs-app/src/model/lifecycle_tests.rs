@@ -720,6 +720,7 @@ fn fast_render(h: &Harness, state: &crate::state::EditState, destination: &std::
     let paths = m.paths.clone().unwrap();
     let mut params = state.params.clone();
     crate::json::set(&mut params, "settings.serial_grain", serde_json::Value::Bool(m.prefs.low_memory_export));
+    crate::json::set(&mut params, "settings.use_fast_stats", serde_json::Value::Bool(m.prefs.fast_grain));
     let photo = m.photo_size();
     let request = crate::engine::ExportRequest {
         executable: paths.fast_exporter.clone().expect("the Fast exporter is built"),
@@ -736,6 +737,7 @@ fn fast_render(h: &Harness, state: &crate::state::EditState, destination: &std::
         border: state.border.exported(photo.width as u32, photo.height as u32),
         size_arguments: vec![],
         save_arguments: save.arguments(),
+        tiled: false,
     };
     crate::engine::run_export(&request, &crate::engine::ExportHandle::default()).unwrap();
     std::fs::read(destination).unwrap()
@@ -2553,7 +2555,9 @@ lifecycle_test! {
 
         // Rating the current one out of the filter moves on in the grid,
         // without opening anything.
-        h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(2)));
+        h.edit(|m| {
+            m.library_key(super::library_map::LibraryKey::Rate(2));
+        });
         h.idle();
         assert_eq!(h.model().shelf.selection.current(), Some(&item(0)));
         assert_eq!(h.model().shown_items(), vec![item(0)]);
@@ -2588,7 +2592,11 @@ lifecycle_test! {
         // a open and selected; c right-clicked: c alone, a untouched.
         let targets = h.model().context_targets(&item(2));
         assert_eq!(targets, vec![item(2)]);
-        h.edit(|m| m.acting_on(targets, |m| m.library_key(super::library_map::LibraryKey::Rate(4))));
+        h.edit(|m| {
+            m.acting_on(targets, |m| {
+                m.library_key(super::library_map::LibraryKey::Rate(4));
+            });
+        });
         h.idle();
         assert_eq!((rating(&mut h, 0), rating(&mut h, 2)), (0, 4));
         assert_eq!(h.model().library_item(), Some(item(0)));
@@ -2642,7 +2650,9 @@ lifecycle_test! {
         let film = other(&h.model().state.film);
         h.edit(|m| m.choose_film(film));
         h.idle();
-        h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3)));
+        h.edit(|m| {
+            m.library_key(super::library_map::LibraryKey::Rate(3));
+        });
         h.idle();
 
         h.edit(|m| {
@@ -2813,6 +2823,514 @@ lifecycle_test! {
         let m = h.model();
         assert!(m.image.is_some() && m.stand_in.is_none(), "the develop replaces it");
         assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Edits made on one photograph are on disk before the next opens, and
+    /// come back when it is opened again.
+    fn edits_survive_moving_between_photographs() {
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-edits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(240, 160, image::imageops::FilterType::Triangle);
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        small.save(&a).unwrap();
+        small.save(&b).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&a);
+        assert!(h.model().shelf.library.is_some());
+        let film = other(&h.model().state.film);
+        h.edit(|m| m.choose_film(film));
+        let edited = h.model().state.clone();
+        h.open(&b);
+        let sidecar = std::fs::read_to_string(negs_library::sidecar::sidecar_path(&a)).unwrap_or_default();
+        assert!(sidecar.contains(edited.film.as_str()), "saved before the open: {sidecar}");
+        h.open(&a);
+        assert_eq!(h.model().state.film, edited.film, "edits return on reopen");
+        assert_eq!(h.model().state.paper, edited.paper, "paired paper returns");
+        // The same edit survives the grid and arrow-key routes too.
+        h.edit(|m| m.open_item(negs_library::Item::photo(&b)));
+        h.idle();
+        assert_eq!(h.model().source.as_deref(), Some(b.as_path()));
+        h.edit(|m| m.open_item(negs_library::Item::photo(&a)));
+        h.idle();
+        assert_eq!(h.model().state.film, edited.film, "grid open returns with the edit");
+        // Stepping to the neighbour away and back keeps the edit too.
+        let order = h.model().develop_items();
+        let index = order.iter().position(|item| item.photo == a).expect("A in the strip");
+        let by = if index + 1 < order.len() { 1 } else { -1 };
+        let neighbour = order[(index as isize + by) as usize].photo.clone();
+        h.edit(|m| m.step_photo(by));
+        h.idle();
+        assert_eq!(h.model().source.as_deref(), Some(neighbour.as_path()));
+        h.edit(|m| m.step_photo(-by));
+        h.idle();
+        assert_eq!(h.model().state.film, edited.film, "stepping returns with the edit");
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// The file's identity, not the path's spelling, decides which sidecar
+    /// belongs to the open photograph: a symlink saves and restores the same
+    /// edits.
+    fn edits_survive_a_symlinked_path() {
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(240, 160, image::imageops::FilterType::Triangle);
+        let (a, b, link) = (dir.join("a.png"), dir.join("b.png"), dir.join("link.png"));
+        small.save(&a).unwrap();
+        small.save(&b).unwrap();
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&link);
+        let film = other(&h.model().state.film);
+        h.edit(|m| m.choose_film(film));
+        h.open(&b);
+        // The link and its target are one file: the target's sidecar holds it.
+        let sidecar = std::fs::read_to_string(negs_library::sidecar::sidecar_path(&a)).unwrap_or_default();
+        assert!(sidecar.contains(film), "the file's own sidecar holds the edit: {sidecar}");
+        h.open(&link);
+        assert_eq!(h.model().state.film, film, "the symlink opens with the edit");
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// A failed save stops the open, keeping the photograph and its edit; the
+    /// bar says Not saved with the reason; Retry saves and opens the next.
+    fn a_failed_save_stops_the_open_and_retry_opens() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-refusal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(240, 160, image::imageops::FilterType::Triangle);
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        small.save(&a).unwrap();
+        small.save(&b).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&a);
+        assert_eq!(h.model().source.as_deref(), Some(a.as_path()));
+        assert_eq!(h.model().save_state(), crate::model::SaveState::Saved);
+        let film = other(&h.model().state.film);
+        h.edit(|m| m.choose_film(film));
+        assert_eq!(h.model().save_state(), crate::model::SaveState::Saving);
+        let edited = h.model().state.clone();
+        let before = h.model().source.clone();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        h.open(&b);
+        assert!(h.model().refused_open().is_some(), "the open is refused");
+        assert_eq!(h.model().source, before, "still on the edited photograph");
+        assert_eq!(h.model().state.film, edited.film, "its edit stays");
+        assert_eq!(h.model().save_state(), crate::model::SaveState::Blocked);
+        assert!(h.model().save_problem().is_some(), "the bar has the reason");
+        // A later failure still names the reason, though the folder's note is
+        // said once.
+        h.model().dismiss_refused_open();
+        assert!(h.model().library_flush().is_err());
+        h.open(&b);
+        let refusal = h.model().refused_open().expect("refused again");
+        assert!(refusal.reason.contains("Permission denied"), "{:?}", refusal.reason);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        h.model().retry_refused_open();
+        h.idle();
+        assert!(h.model().refused_open().is_none(), "retry opens: {:?}", h.model().error);
+        assert_eq!(h.model().source.as_deref(), Some(b.as_path()));
+        let sidecar = std::fs::read_to_string(negs_library::sidecar::sidecar_path(&a)).unwrap_or_default();
+        assert!(sidecar.contains(edited.film.as_str()), "retry wrote the edits: {sidecar}");
+        // The folder's note is said once; a later refusal still has its reason.
+        assert!(h.errors.first().is_some_and(|e| e.contains("can’t be saved beside them")), "{:?}", h.errors);
+        assert!(h.errors.last().is_some_and(|e| e.contains("Permission denied")), "{:?}", h.errors);
+        assert!(h.model().error.is_none(), "{:?}", h.model().error);
+        assert_eq!(h.model().save_state(), crate::model::SaveState::Saved);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// A mark filter narrows the strip to its photographs, counts each choice,
+    /// and the arrows step through the filtered order.
+    fn a_mark_filter_counts_and_steps_in_its_order() {
+        use std::collections::BTreeSet;
+        use negs_library::{Filter, Flag, FlagFilter};
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-mark-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..60).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos {
+            small.save(photo).unwrap();
+        }
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        let item = |i: usize| negs_library::Item::photo(&photos[i]);
+        // 40 picks: the first, then 2 to 40, so 1 is a gap to step over.
+        let picked: Vec<negs_library::Item> = std::iter::once(0).chain(2..41).map(item).collect();
+        h.model().shelf.library.as_mut().unwrap().set_flag(&picked, Some(Flag::Pick));
+        h.model().shelf.library.as_mut().unwrap().set_rating(&picked[..10], 3);
+        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() };
+        h.edit(|m| m.set_library_filter(filter.clone()));
+        assert_eq!(h.model().shown_items(), picked, "the strip shows the picks in folder order");
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!((counts.flags[0], counts.flags[1], counts.flags[2]), (40, 20, 0));
+        assert_eq!(counts.ratings[3], 10, "3 or more among the picks");
+        assert_eq!((counts.edited, counts.unedited), (0, 40));
+        // A key reaches the folder library and its counts while filtered.
+        h.edit(|m| m.open_item(item(11)));
+        h.idle();
+        h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(4)));
+        assert_eq!(h.model().shelf.library.as_ref().unwrap().summary(&item(11)).rating, 4, "the key's mark reaches the library");
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!(counts.ratings[4], 1, "4 or more among the picks");
+        // The arrows step through the picks, not the folder.
+        h.edit(|m| m.open_item(item(0)));
+        h.idle();
+        h.edit(|m| m.step_photo(1));
+        h.idle();
+        assert_eq!(h.model().source.as_deref(), Some(photos[2].as_path()), "skips the unpicked 1");
+        // Unmark 10: the count follows without a rescan.
+        h.edit(|m| m.open_item(item(11)));
+        h.idle();
+        h.model().shelf.library.as_mut().unwrap().set_flag(&picked[..10], None);
+        h.edit(|m| m.set_library_filter(filter.clone()));
+        assert_eq!(h.model().shown_items().len(), 30);
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!((counts.flags[0], counts.flags[1]), (30, 30));
+        // The filter survives a folder refresh.
+        h.model().library_refresh();
+        assert_eq!(h.model().shown_items().len(), 30);
+        assert_eq!(h.model().library_filter(), filter);
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Keys with no filter still reach the folder library, so the counts and
+    /// the filtered order are right when the filter turns on.
+    fn keys_before_the_filter_keep_the_library_counts_current() {
+        use std::collections::BTreeSet;
+        use negs_library::{Filter, Flag, FlagFilter};
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-keys-before-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..12).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        let all: Vec<negs_library::Item> = photos.iter().map(|p| negs_library::Item::photo(p)).collect();
+        for photo in &photos {
+            small.save(photo).unwrap();
+        }
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        assert!(h.model().catalog_shows_source(), "the catalog owns the open photograph");
+        // No filter: the keys take the catalog path. Pick 0, 2, 4, 6, 8; rate
+        // the first three 3 stars.
+        for index in [0, 2, 4, 6, 8] {
+            h.edit(|m| m.open_item(all[index].clone()));
+            h.idle();
+            assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Pick)));
+            if index < 6 {
+                h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3)));
+            }
+        }
+        assert!(!h.model().library_filter().active(), "no filter during marking");
+        // The folder library followed the catalog's marks.
+        let library = h.model().shelf.library.as_ref().unwrap();
+        assert_eq!(library.summary(&all[0]).flag, Some(Flag::Pick));
+        assert_eq!(library.summary(&all[0]).rating, 3);
+        assert_eq!(library.summary(&all[2]).rating, 3);
+        assert_eq!(library.summary(&all[8]).flag, Some(Flag::Pick));
+        assert_eq!(library.summary(&all[8]).rating, 0);
+        // Turn the filter on: the counts and the order come from those marks.
+        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() };
+        h.edit(|m| m.set_library_filter(filter));
+        let picked: Vec<negs_library::Item> = [0, 2, 4, 6, 8].iter().map(|&i| all[i].clone()).collect();
+        assert_eq!(h.model().shown_items(), picked, "the picks show in folder order");
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!((counts.flags[0], counts.flags[1], counts.flags[2]), (5, 7, 0));
+        assert_eq!(counts.ratings[3], 3, "3 or more among the picks");
+        assert_eq!(counts.ratings[6], 2, "unrated among the picks");
+        assert_eq!((counts.edited, counts.unedited), (0, 5));
+        // A star in the review rail (browse_mark) keeps them current too.
+        h.edit(|m| m.set_library_filter(Filter::default()));
+        h.edit(|m| m.browse_mark(std::slice::from_ref(&all[1]), super::library_map::LibraryKey::Reject));
+        let library = h.model().shelf.library.as_ref().unwrap();
+        assert_eq!(library.summary(&all[1]).flag, Some(Flag::Reject));
+        assert_eq!(library.filter_counts().flags[2], 1, "the rejected count follows");
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// A mark made while the filter is on reaches the catalog; clearing the
+    /// filter then raising the rating starts from it.
+    fn library_marks_keep_the_catalog_in_step() {
+        use std::collections::BTreeSet;
+        use negs_library::{Filter, FlagFilter};
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-catalog-in-step-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..4).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos {
+            small.save(photo).unwrap();
+        }
+        let item = negs_library::Item::photo(&photos[0]);
+        let browse_rating = |h: &mut Harness| {
+            h.model().browse.photos().iter().find(|p| p.file.path == photos[0]).map(|p| p.rating)
+        };
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Pick)));
+        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() };
+        h.edit(|m| m.set_library_filter(filter));
+        assert_eq!(h.model().shown_items(), vec![item.clone()]);
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3))), "the filtered key rates the open pick");
+        assert_eq!(h.model().shelf.library.as_ref().unwrap().summary(&item).rating, 3);
+        h.edit(|m| m.set_library_filter(Filter::default()));
+        assert_eq!(browse_rating(&mut h), Some(3), "the catalog took the library's rating");
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Raise)));
+        assert_eq!(h.model().shelf.library.as_ref().unwrap().summary(&item).rating, 4, "raise starts from 3");
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!((counts.ratings[3], counts.ratings[4], counts.ratings[5]), (1, 1, 0));
+        assert_eq!(browse_rating(&mut h), Some(4));
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// With sidecars off, keys in Develop still keep the folder library's
+    /// summaries and counts current.
+    fn keys_with_sidecars_off_keep_the_library_counts_current() {
+        use std::collections::BTreeSet;
+        use negs_library::{Filter, Flag, FlagFilter};
+        let mut prefs = harness::prefs(true);
+        prefs.library.sidecars = Some(false);
+        let Some(mut h) = Harness::start(prefs) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-sidecars-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..4).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos {
+            small.save(photo).unwrap();
+        }
+        let item = negs_library::Item::photo(&photos[0]);
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Pick)));
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(2))));
+        let library = h.model().shelf.library.as_ref().unwrap();
+        assert_eq!(library.summary(&item).flag, Some(Flag::Pick));
+        assert_eq!(library.summary(&item).rating, 2);
+        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() };
+        h.edit(|m| m.set_library_filter(filter));
+        assert_eq!(h.model().shown_items(), vec![item.clone()]);
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!((counts.flags[0], counts.flags[1]), (1, 3));
+        assert_eq!(counts.ratings[2], 1);
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Grid, no mark filter: keys act on grid's library selection, not
+    /// catalog's; counts follow.
+    fn the_grid_marks_its_library_selection_without_a_filter() {
+        use negs_library::{Filter, Flag, RatingFilter};
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-grid-selection-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..4).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos {
+            small.save(photo).unwrap();
+        }
+        let item = |i: usize| negs_library::Item::photo(&photos[i]);
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        assert!(h.model().catalog_shows_source(), "the catalog holds the open photograph");
+        // Open the grid and select 2 in the grid's own selection; the
+        // catalog's selection still holds the open 0.
+        h.edit(|m| {
+            m.shelf.in_grid = true;
+            m.shelf.selection.select(&item(2));
+        });
+        assert_eq!(h.model().rating_targets(), vec![item(2)]);
+        h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3)));
+        h.edit(|m| m.library_key(super::library_map::LibraryKey::Pick));
+        let library = h.model().shelf.library.as_ref().unwrap();
+        assert_eq!(library.summary(&item(2)).rating, 3, "the key rates the grid's selection");
+        assert_eq!(library.summary(&item(2)).flag, Some(Flag::Pick));
+        assert_eq!(library.summary(&item(0)).rating, 0, "the catalog's selection is not the grid's");
+        assert_eq!(library.summary(&item(0)).flag, None);
+        let browse = h.model().browse.photos().iter().find(|p| p.file.path == photos[2]).unwrap();
+        assert_eq!((browse.rating, browse.flag), (3, Some(Flag::Pick)), "the catalog follows");
+        let filter = Filter { rating: RatingFilter::AtLeast(3), ..Filter::default() };
+        h.edit(|m| m.set_library_filter(filter));
+        assert_eq!(h.model().shown_items(), vec![item(2)], "the filter keeps the rated pick");
+        assert_eq!(h.model().shelf.selection.current(), Some(&item(2)));
+        let counts = h.model().shelf.library.as_ref().unwrap().filter_counts();
+        assert_eq!((counts.ratings[3], counts.ratings[4], counts.ratings[0]), (1, 0, 4));
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// An empty filtered grid has no target: a mark or Trash cannot reach the
+    /// photograph hidden behind it.
+    fn an_empty_filtered_grid_has_no_targets() {
+        use std::collections::BTreeSet;
+        use negs_library::{Filter, FlagFilter};
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-empty-grid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..2).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos { small.save(photo).unwrap(); }
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        h.model().shelf.in_grid = true;
+        h.model().shelf.selection.select(&negs_library::Item::photo(&photos[0]));
+        h.edit(|m| m.set_library_filter(Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() }));
+        assert!(h.model().shown_items().is_empty());
+        assert!(h.model().rating_targets().is_empty(), "no hidden target");
+        assert!(h.model().delete_targets().is_empty(), "no hidden Trash target");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Trash in the grid selects the next visible frame, not the open one.
+    fn deleting_a_grid_frame_selects_the_next_visible() {
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-grid-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..3).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos { small.save(photo).unwrap(); }
+        h.model().shelf.enabled = true;
+        h.open(&photos[0]);
+        h.idle();
+        h.model().shelf.in_grid = true;
+        let second = negs_library::Item::photo(&photos[1]);
+        h.model().shelf.selection.select(&second);
+        let plan = h.model().delete_question(std::slice::from_ref(&second)).map(|(plan, _, _)| plan).expect("a plan");
+        h.edit(|m| m.delete_photos(plan));
+        h.idle();
+        assert_eq!(h.model().shelf.selection.current(), Some(&negs_library::Item::photo(&photos[2])), "the next visible frame");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// A duplicate opens as itself, not as the photograph it shares a file with.
+    fn a_duplicate_opens_as_itself() {
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-duplicate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("one.png");
+        image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle).save(&photo).unwrap();
+        std::fs::write(
+            negs_library::sidecar::sidecar_path(&photo),
+            r#"{"negs":1,"defaultsVersion":1,"variants":[{"id":"v1","rating":0},{"id":"v2","rating":0}]}"#,
+        ).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&photo);
+        h.idle();
+        let duplicate = negs_library::Item::duplicate(&photo, "v2");
+        h.edit(|m| m.open_item(duplicate.clone()));
+        h.idle();
+        assert_eq!(h.model().library_item(), Some(duplicate), "the duplicate is the open item");
+        assert_eq!(h.model().source.as_deref(), Some(photo.as_path()));
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// A Wedding Pass look is one undo step; undoing it leaves the rating.
+    fn a_pass_look_is_one_undo_step() {
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-pass-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("one.png");
+        image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle).save(&photo).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&photo);
+        h.idle();
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3))));
+        assert!(h.edit(|m| m.save_pass_look()).is_some());
+        h.edit(|m| m.set("prep.contrast", serde_json::json!(0.5)));
+        let before = h.model().state.clone();
+        assert!(h.edit(|m| m.apply_pass_look(0)), "the look applies");
+        assert_ne!(h.model().state, before);
+        h.edit(|m| m.perform_undo());
+        assert_eq!(h.model().state, before, "undo reverts only the look");
+        assert_eq!(h.model().shelf.library.as_ref().unwrap().summary(&negs_library::Item::photo(&photo)).rating, 3, "the rating stays");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// A mark that cannot be saved does not advance the pass.
+    fn a_failed_mark_does_not_advance_the_pass() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-failed-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let photos: Vec<std::path::PathBuf> = (0..3).map(|i| dir.join(format!("{i:02}.png"))).collect();
+        for photo in &photos { small.save(photo).unwrap(); }
+        h.model().shelf.enabled = true;
+        h.model().prefs.library.advance_after_rating = true;
+        h.open(&photos[0]);
+        h.idle();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(!h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3))), "the failed mark is not a change");
+        assert_eq!(h.model().source.as_deref(), Some(photos[0].as_path()), "the pass stays on the failed frame");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(h.edit(|m| m.library_key(super::library_map::LibraryKey::Rate(3))), "the retry writes");
+        assert_eq!(h.model().browse.photos().iter().find(|p| p.file.path == photos[0]).map(|p| p.rating), Some(3));
         drop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }

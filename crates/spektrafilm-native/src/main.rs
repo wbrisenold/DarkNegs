@@ -112,6 +112,13 @@ enum Command {
         params: Box<RuntimeParams>,
     },
     Catalog,
+    /// Build one tiny frame through the film pipeline while the app is idle,
+    /// so the first photograph skips the GPU shader warm-up.
+    WarmFilm {
+        film: String,
+        paper: String,
+        params: Box<RuntimeParams>,
+    },
     /// OpenPhotoCull's per-frame analysis over packed RGB8. Vision boxes come
     /// from the app; blur, exposure, subject focus and dHash are measured here.
     CullAnalyze {
@@ -1173,13 +1180,22 @@ impl Session {
                 .as_ref()
                 .is_some_and(|s| s.path == input && s.wb.effective() != wb.effective());
         if !own_decode {
+            // Reuse a decoded preview, never ask for a bigger one: a small tile
+            // does not need a full develop. With no source yet, half size is
+            // FlashRaw's cheap full-frame read.
+            let decode_scale = self
+                .source_cache
+                .source
+                .as_ref()
+                .filter(|source| source.path == input)
+                .map_or(0.5, |source| source.decode_scale);
             self.load_source(
                 &input,
                 source_generation,
                 wb,
                 lens,
                 interpretation.clone(),
-                1.0,
+                decode_scale,
                 None,
                 &params,
             )?;
@@ -1290,6 +1306,7 @@ impl Session {
             (working, self.source_cache.metering.clone())
         };
         let resampled = started.elapsed();
+        params.settings.fast_render = true;
         let key = preview_pipeline_cache_key(&film, &paper, &params);
         let (calibrated, cached) = self
             .pipelines
@@ -1443,6 +1460,24 @@ impl Session {
     fn handle(&mut self, request: Request, data: &Path) -> Result<Value> {
         match request.command {
             Command::Catalog => catalog(data),
+            Command::WarmFilm { film, paper, params } => {
+                let started = Instant::now();
+                let key = preview_pipeline_cache_key(&film, &paper, &params);
+                let (pipeline, cached) = self.pipelines.get_or_build(&key, false, || {
+                    build_pipeline(data, &film, &paper, &params)
+                })?;
+                let backend = self.backend.get_or_insert_with(spektrafilm_gpu::select_backend);
+                // 64 px is enough to compile and run every stage; output is dropped.
+                let warm = ImageBuf::from_data(64, 64, vec![0.18; 64 * 64 * 3]);
+                let (_, backend_name) = pipeline
+                    .try_process_with_backend(warm, backend.as_ref())
+                    .map_err(anyhow::Error::msg)?;
+                Ok(json!({
+                    "cached": cached,
+                    "backend": backend_name,
+                    "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+                }))
+            }
             Command::CullAnalyze {
                 image,
                 width,
@@ -2043,6 +2078,7 @@ impl Session {
                 target_tile_pixels,
                 max_halo,
             } => {
+                params.settings.fast_render = true;
                 // Release cached preview working copies & GPU film cache before
                 // full-resolution tiled export so low-RAM phones keep headroom.
                 self.source_cache.output = None;
@@ -2126,6 +2162,7 @@ impl Session {
                 scopes: scope_request,
             } => {
                 let started = Instant::now();
+                params.settings.fast_render = true;
                 ensure!(
                     params.io.upscale_factor.is_finite()
                         && (0.1..=1.0).contains(&params.io.upscale_factor),
@@ -2208,8 +2245,19 @@ impl Session {
                 // Photograph's preview, at most 12 MP if limited; an interactive
                 // render is a smaller frame, never enlarging the source. A bounded
                 // preview source also caps settled previews so a 4 MP working copy
-                // is never upscaled.
-                let photo_dimensions = preview_cap(size.working, limit_preview);
+                // is never upscaled. A non-RAW preview fits the GPU admission
+                // budget; exports keep the full size.
+                let input_is_raw = spektrafilm_io::is_raw(&input);
+                let requested_dimensions = preview_cap(size.working, limit_preview);
+                let gpu_cap = (!input_is_raw)
+                    .then(|| {
+                        let backend = self
+                            .backend
+                            .get_or_insert_with(spektrafilm_gpu::select_backend);
+                        gpu_preview_cap(requested_dimensions, params.as_ref(), backend.as_ref())
+                    })
+                    .flatten();
+                let photo_dimensions = gpu_cap.unwrap_or(requested_dimensions);
                 let dimensions = match interactive_scale.filter(|&s| s < 1.0) {
                     Some(s) => {
                         interactive_dimensions(photo_dimensions, s, (*source_width, *source_height))
@@ -2372,17 +2420,21 @@ impl Session {
                     .io
                     .effective_render_look()
                     .replaces_output_transform();
-                let (output, used_backend) = if requires_agx_output
+                let (output, used_backend, resident_gpu) = if requires_agx_output
                     || (pipeline.params.io.scan_film && pipeline.film.is_positive())
                 {
-                    pipeline.process_with_backend(working.clone(), backend.as_ref())
+                    let (output, name) =
+                        pipeline.process_with_backend(working.clone(), backend.as_ref());
+                    (output, name, false)
                 } else {
-                    pipeline
-                        .process_resident_borrowed(working, backend.as_ref())
-                        .map(|output| (output, backend.name()))
-                        .unwrap_or_else(|| {
-                            pipeline.process_with_backend(working.clone(), backend.as_ref())
-                        })
+                    match pipeline.process_resident_borrowed(working, backend.as_ref()) {
+                        Some(output) => (output, backend.name(), true),
+                        None => {
+                            let (output, name) =
+                                pipeline.process_with_backend(working.clone(), backend.as_ref());
+                            (output, name, false)
+                        }
+                    }
                 };
                 if stage_timings {
                     eprintln!(
@@ -2413,14 +2465,14 @@ impl Session {
                 // rendering again. The display proxy's limit doesn't matter:
                 // Save uses this float output.
                 let export_resolution = !source_reduced && (output.width, output.height) == size.working;
-                let response = json!({
+                let mut response = json!({
                     "width": width, "height": height, "output_width": output.width, "output_height": output.height,
                     "photo_width": photo_dimensions.0, "photo_height": photo_dimensions.1,
                     "working_width": size.working.0, "working_height": size.working.1,
                     "photo_crop_width": size.photo.0, "photo_crop_height": size.photo.1,
                     "source_width": source_width, "source_height": source_height,
                     "export_resolution": export_resolution,
-                    "raw": spektrafilm_io::is_raw(&input), "backend": used_backend,
+                    "raw": input_is_raw, "backend": used_backend,
                     "input_colour": input_colour,
                     "lens_correction_supported": lens_correction_supported,
                     "as_shot_wb_coefficients": as_shot_white_balance,
@@ -2430,6 +2482,12 @@ impl Session {
                     "film_histogram": histogram,
                     "cached_pipeline": cached_pipeline, "pipeline_ms": pipeline_ms,
                 });
+                if let Some((width, height)) = gpu_cap.filter(|_| {
+                    interactive_scale.is_none() && resident_gpu && backend.is_gpu()
+                }) {
+                    response["preview_cap_width"] = json!(width);
+                    response["preview_cap_height"] = json!(height);
+                }
                 self.source_cache.output = retain.then_some(Rendered {
                     id: request.id,
                     key: render_key,
@@ -2568,6 +2626,8 @@ fn working_source<'a>(
     dimensions: (u32, u32),
     resample: fn(&ImageBuf, (u32, u32)) -> ImageBuf,
 ) -> &'a ImageBuf {
+    // A RAW's sensor size can exceed the decoded preview buffer.
+    let dimensions = within(dimensions, source);
     if dimensions == (source.width, source.height) {
         *scaled = None;
         return source;
@@ -4124,6 +4184,8 @@ mod tests {
         let full = working_source(&source, &mut scaled, (4, 2), rescale_preview_input_fast);
         assert_eq!(full.data.as_ptr(), source.data.as_ptr());
         assert!(scaled.is_none());
+        let clamped = working_source(&source, &mut scaled, (8, 8), rescale_preview_input_fast);
+        assert_eq!((clamped.width, clamped.height), (4, 2), "never enlarge past the decoded buffer");
     }
     #[test]
     fn save_reads_the_apps_border_options() {

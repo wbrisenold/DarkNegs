@@ -11,7 +11,7 @@ commit="${RAPIDRETOUCH_COMMIT:-d6f9a848fa5ba5628239b568777c5be3e7851a8e}"
 
 cat <<'NOTICE'
 Retouch uses RapidRetouch, AGPL-3.0-only, installed separately from Negs
-(GPL-3.0). The model weights are permissive: BiRefNet HR (MIT), LaMa
+(AGPL-3.0-only). The model weights are permissive: BiRefNet HR (MIT), LaMa
 (Apache-2.0), MediaPipe Face Landmarker (Apache-2.0) and MediaPipe selfie
 multiclass (Apache-2.0). See docs/retouch.md.
 NOTICE

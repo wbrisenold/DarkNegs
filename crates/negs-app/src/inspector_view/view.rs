@@ -345,6 +345,12 @@ fn size_note(facts: &InspectorFacts) -> String {
     if let Some(Err(error)) = facts.resolved_size() {
         return error.to_string();
     }
+    if let Some(cap) = facts.preview_cap.filter(|_| facts.image_shown) {
+        return format!(
+            "The GPU caps the preview at {} × {} pixels. Exports develop all of them; inspect grain in an exported file.",
+            cap.width as u64, cap.height as u64
+        );
+    }
     if facts.preview_scale < 1.0 && facts.image_shown {
         return format!("The preview shows {} of these pixels. Exports develop all of them; inspect grain in an exported file.", percent(facts.preview_scale));
     }

@@ -37,9 +37,10 @@ Resizes before film simulation, including halation and grain.
   Original: the apps reset `io.upscale_factor` to 1 on restore.
 - **Reset Adjustments** keeps the Longest side, like the crop and border.
 - **Photograph** shows the exported photograph. When the preview has fewer
-  pixels than the export (the 12 MP limit, or the 8192 px display texture),
-  the inspector and the status bar say so ("shown at 68%"); inspect grain in
-  an exported file then. Viewport rendering at full resolution is not part of
+  pixels than the export (the 12 MP limit, the GPU admission budget for a
+  non-RAW file, or the 8192 px display texture), the inspector and the status
+  bar say so ("shown at 68%", "GPU cap 5418 × 3612"); inspect grain in an
+  exported file then. Viewport rendering at full resolution is not part of
   this change.
 - The crop panel shows the exported size of the crop being drawn. With a
   target, a smaller crop needs a larger frame; past the limit the panel shows
@@ -155,7 +156,8 @@ didn't clamp, constants 0/0.18/1/2.5, an impulse of 40, cubic overshoot above
 1, floored undershoot; f32 and f64 builds); placement (the pipeline's own
 resize equals preparing then rendering at factor 1; developing first and
 enlarging afterwards differs); physical scale (a 750 µm lens blur's edge width
-in pixels grows 1.85–2.15× at 2×); GPU capacity fallback with a target; LUT
+in pixels grows 1.85–2.15× at 2×); GPU capacity fallback with a target; the GPU preview
+pixel budget and its panorama cap; the cap status and inspector note; LUT
 export unchanged by a target; the helper (sizes, crop-pan reuse of the same
 render, drag frames inside the source, over-limit and mixed requests keeping
 the last render, Original never enlarging); macOS identity, startup cache,

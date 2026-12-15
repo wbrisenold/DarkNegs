@@ -46,6 +46,16 @@ crate reads no time zone, so a frame that has only a file date can differ from
 the page's count within the machine's offset of midnight. Every other frame
 matches the page exactly.
 
+## Sidecars
+
+`sidecar.rs` reads and writes the `.negs` file beside a photograph. Background
+masks ride in the edits as base64 PNGs, so `MAXIMUM_SIZE` is 128 MiB, matching
+the former Mac reader. Both `from_bytes` and `read_bytes` refuse a larger file,
+and `write_bytes` refuses to write one that the same build could not reopen.
+Writes go through a unique hidden temporary file and rename; a failed write
+removes its temporary. The fixtures in `docs/sidecar-fixtures` are the shared
+cross-app examples, and `LATEST_DEFAULTS` moves with `data/sidecar-defaults`.
+
 ## Linux folder watch
 
 `crates/negs-app/src/platform/unix.rs` watches the Library root with inotify

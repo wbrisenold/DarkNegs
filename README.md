@@ -21,23 +21,29 @@ not a screen pass.
 ### Known gaps
 
 - **Carousel.** The project library, slide formats, the shared photograph crop,
-  slides, captions, reordering and image-layer insertion exist. The canvas is a
-  placeholder. The text-layer editor, TikTok safe areas, video slides and the
-  export run are not wired. The project model and the slide writer exist with
-  tests; see the [tickets](docs/tickets/social-export/README.md).
-- **Masks.** There is no refine brush. Depth is near, middle and far, with no
-  range control and no depth preview. The ONNX models are installed by hand.
-  Repair is Heal and Clone; the Masks tab has no LaMa repair. See
+  slides, captions, reordering, image layers, a slide canvas, and all-slide and
+  single-slide export exist. A missing image asset stops the export by name.
+  The export has no progress, cancel or folder chooser yet. The text-layer
+  editor, TikTok safe areas and video slides are not wired. See the
+  [tickets](docs/tickets/social-export/README.md).
+- **Masks.** Subject, Background, Sky, depth, paint, Heal, Clone and Erase are
+  present. Erase needs the optional Retouch engine. It stores its strokes, so
+  Export reruns the fill at export size and a small object stays sharp; if the
+  engine is gone, Export says so. Subject finds the main
+  person or object with the installed segmentation model; a group gives the
+  main subject. A separate People button would make the same mask, so there is
+  one control. Sky is an estimate from colour and place: a warm sunset or a
+  white wall can need the brush, and it needs no model. There is no refine
+  brush for a model mask, and depth is near, middle and far with no range
+  control and no depth preview. The ONNX models are installed by hand. See
   [ONNX models](docs/onnx-models.md) and the
   [parity notes](docs/specs/linux-feature-parity.md).
-- **White balance.** The pad sets temperature and tint. There is no image
-  neutral picker and no camera-preset row.
+- **White balance.** The pad sets temperature and tint; **Pick** reads a
+  neutral patch from the RAW. There is no camera-preset row.
 - **Export.** The card shows the settings and saves the current preview. It does
   not show a finished-frame preview with the border and crop.
 - **Crop.** Ratios are set before the border, so a crop ratio does not account
   for the selected border.
-- **Library facets.** Camera, lens and date narrow through Statistics scopes.
-  They are not sidebar facet rows.
 
 ## Build and run
 
@@ -87,6 +93,7 @@ to `.negs` sidecars.
 | --- | --- |
 | Albums, folders, import, sets | [Library catalog](docs/codebase/negs-app.md#library-catalog), [catalog model](docs/codebase/negs-library.md#the-catalog) |
 | Search, filter chips, mosaic/grid, inspector, selection bar | [negs-library](crates/negs-library/README.md), [Library model](docs/codebase/negs-library.md) |
+| Camera, lens and capture-year facets beside the sheet | [Library facets](docs/specs/library-facets.md) |
 | Review page and Statistics page | [Library statistics](docs/codebase/negs-app.md#library-statistics), [statistics scope](docs/codebase/negs-library.md#statistics-scope) |
 | Ratings, flags, edits in sidecars | [Sidecar format](docs/sidecar-format.md) |
 | Culling analysis and verdicts | [negs-cull](crates/negs-cull/README.md), [cull port map](docs/codebase/negs-cull.md) |
@@ -103,10 +110,11 @@ to `.negs` sidecars.
 | Colour management, output spaces and the RAW white-balance pad | [Colour management](docs/colour-management.md) |
 | Output look: Original Tone, AgX · Blender Base, AgX · Referent Hue | [Referent LUT](data/luts/referent/README.md), [Colour management](docs/colour-management.md) |
 | Crop, guides, straighten, borders, print on sheet | [negs-app](docs/codebase/negs-app.md), [border textures](data/borders/README.md) |
-| Masks: subject, background, depth, paint, per-mask corrections (partial) | [ONNX models](docs/onnx-models.md), [parity notes](docs/specs/linux-feature-parity.md) |
+| Masks: subject, background, sky, depth, paint, heal, clone, erase (partial) | [ONNX models](docs/onnx-models.md), [Retouch studio](docs/specs/retouch-studio.md) |
 | Retouch tab (optional RapidRetouch sidecar) | [Retouch](docs/retouch.md) |
 | Scopes and overlays | [negs-scopes](crates/negs-scopes/README.md), [scopes in the app](docs/codebase/negs-app.md#scopes-and-overlays) |
 | Presets: import, export, apply | [Presets design](docs/presets-design.md) |
+| History: named steps, current marker, jump to a step | [Edit history](docs/specs/edit-history.md) |
 | Versions, compare, undo and global reset | [negs-app](docs/codebase/negs-app.md) |
 | Interactive preview speed | [Fast first preview](docs/specs/preview-develop-speed.md) |
 
@@ -153,6 +161,8 @@ details are in [docs/development.md](docs/development.md).
   the app drives as a helper.
 - [`crates/spektrafilm-cli/`](crates/spektrafilm-cli/) — command-line engine
   tool.
+- [`retouch-native/`](retouch-native/) — separate AGPL-3.0-only native Retouch
+  sidecar (protocol skeleton; Python is still the default).
 - [`data/`](data/) — film and paper profiles, borders and LUTs.
 - [`docs/`](docs/) — architecture, codebase pages, specs, tickets and decisions.
 
@@ -171,8 +181,10 @@ details are in [docs/development.md](docs/development.md).
 
 ## Credits and licences
 
-DarkNegs is GPL-3.0-only. It is a fork of
-[Negs](https://github.com/noahhaasis/negs).
+DarkNegs is AGPL-3.0-only. It is a fork of
+[Negs](https://github.com/noahhaasis/negs), which is GPL-3.0-only. Files
+from upstream stay under GPL-3.0; the combined work is distributed under
+AGPL-3.0-only. The GPL-3.0 text is in `LICENSE-GPL-3.0`.
 
 - The film model comes from [spektrafilm](https://github.com/andreavolpato/spektrafilm)
   by Andrea Volpato and its Rust port

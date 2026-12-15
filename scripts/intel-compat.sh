@@ -5,20 +5,11 @@ usage() {
     cat <<'EOF'
 Usage:
   scripts/intel-compat.sh <App.app | disk-image.dmg>
-  scripts/intel-compat.sh --build-negs
 
-Audit a macOS app/disk image for x86_64 executable code, or build this Negs
-checkout as the supported universal app. Release packages contain both
-architectures; use the cached debug launcher for Intel-only UI iteration.
+Audit a macOS app or disk image for x86_64 executable code. This checkout
+builds on Linux; the script only inspects bundles made elsewhere.
 EOF
 }
-
-if [[ "${1:-}" == "--build-negs" ]]; then
-    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-    cd "$repo_root"
-    bash scripts/package_macos_app.sh
-    exit
-fi
 
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
 input="$1"

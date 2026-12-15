@@ -1,8 +1,7 @@
-//! The reference for Prep › Match camera brightness, wherever ImageIO
-//! doesn't make it (macOS: `CameraBrightnessReference.swift`): a RAW's
-//! embedded camera preview, never a new development, as a small sRGB image
-//! that `exposure_placement::place_exposure` fits the developed photograph's
-//! brightness to. Windows and the browser share it.
+//! The reference for Prep › Match camera brightness: a RAW's embedded camera
+//! preview, never a new development, as a small sRGB image that
+//! `exposure_placement::place_exposure` fits the developed photograph's
+//! brightness to. FlashRaw supplies the preview and its orientation.
 
 use anyhow::Result;
 use spektrafilm_math::image::ImageBuf;
@@ -139,18 +138,24 @@ pub struct CameraPreview {
 impl CameraPreview {
     /// Most of [`camera_preview`]'s cost: the preview's decode and colour.
     pub fn read(file: &[u8]) -> Result<CameraPreview> {
-        let source = rawler::rawsource::RawSource::new_from_slice(file);
-        let Ok(decoder) = rawler::get_decoder(&source) else {
+        let Ok(raw) = flashraw::FlashRaw::open(file.to_vec()) else {
             return unusable("This RAW has no camera preview to match.");
         };
-        let params = rawler::decoders::RawDecodeParams::default();
-        let preview = decoder.preview_image(&source, &params).ok().flatten();
-        let from_thumbnail = preview.is_none();
-        let Some(image) = preview.or_else(|| decoder.thumbnail_image(&source, &params).ok().flatten()) else {
+        let Some(preview) = raw
+            .previews()
+            .iter()
+            .max_by_key(|p| (u64::from(p.width) * u64::from(p.height), p.length))
+        else {
             return unusable("This RAW has no camera preview to match.");
         };
-        let metadata = decoder.raw_metadata(&source, &params).ok();
-        let orientation = metadata.as_ref().and_then(|m| m.exif.orientation).unwrap_or(1);
+        let from_thumbnail = preview.kind == flashraw::PreviewKind::Thumbnail;
+        let Ok(bytes) = raw.preview_bytes(preview) else {
+            return unusable("This RAW has no camera preview to match.");
+        };
+        let Ok(image) = image::load_from_memory(bytes) else {
+            return unusable("This RAW has no camera preview to match.");
+        };
+        let orientation = preview.orientation.exif() as u16;
         let image = match orientation {
             2 => image.fliph(),
             3 => image.rotate180(),
@@ -164,7 +169,7 @@ impl CameraPreview {
         if image.width() < 64 || image.height() < 64 {
             return Ok(CameraPreview { rgba: None, supported: true });
         }
-        let declared = declared_for(file, from_thumbnail, metadata.as_ref().and_then(|m| m.exif.color_space));
+        let declared = declared_for(file, from_thumbnail);
         let mut rgba = image.to_rgba8();
         drop(image);
         let supported = match declared {
@@ -236,29 +241,20 @@ pub fn linear(rgb: image::RgbImage) -> Result<ImageBuf> {
 /// same rule on every platform. None when nothing says (read as sRGB) or
 /// when `file` has no camera preview.
 pub fn preview_colour_space(file: &[u8]) -> Option<Declared> {
-    let source = rawler::rawsource::RawSource::new_from_slice(file);
-    let decoder = rawler::get_decoder(&source).ok()?;
-    let params = rawler::decoders::RawDecodeParams::default();
-    let from_thumbnail = decoder
-        .preview_image(&source, &params)
-        .ok()
-        .flatten()
-        .is_none();
-    let exif = decoder
-        .raw_metadata(&source, &params)
-        .ok()
-        .and_then(|m| m.exif.color_space);
-    declared_for(file, from_thumbnail, exif)
+    let raw = flashraw::FlashRaw::open(file.to_vec()).ok()?;
+    let preview = raw
+        .previews()
+        .iter()
+        .max_by_key(|p| (u64::from(p.width) * u64::from(p.height), p.length))?;
+    let from_thumbnail = preview.kind == flashraw::PreviewKind::Thumbnail;
+    declared_for(file, from_thumbnail)
 }
 
-/// The camera's own declaration for its preview, if any (`exif`: the
-/// decoder's EXIF ColorSpace). A DNG's preview says first: Lightroom and DNG
-/// Converter render it themselves, whatever the camera was set to.
-fn declared_for(file: &[u8], from_thumbnail: bool, exif: Option<u16>) -> Option<Declared> {
-    dng_preview_colour_space(file, from_thumbnail).or_else(|| match exif {
-        Some(1) => Some(Declared::Srgb),
-        _ => declared_colour_space(file),
-    })
+/// The camera's own declaration for its preview, if any. A DNG's preview
+/// says first: Lightroom and DNG Converter render it themselves, whatever the
+/// camera was set to.
+fn declared_for(file: &[u8], from_thumbnail: bool) -> Option<Declared> {
+    dng_preview_colour_space(file, from_thumbnail).or_else(|| declared_colour_space(file))
 }
 
 /// The colour space a camera says its JPEGs and previews are in.
@@ -317,7 +313,7 @@ pub fn declared_colour_space(file: &[u8]) -> Option<Declared> {
 
 /// The colour space a DNG says its camera preview is in: PreviewColorSpace
 /// (0xC71A) in the preview's own IFD, as Lightroom and Adobe DNG Converter
-/// write it. The IFD is the one rawler's DNG decoder takes: the first SubIFD
+/// write it. The IFD is the one FlashRaw's DNG preview selection takes: the first SubIFD
 /// marked as a reduced-resolution image (`preview_image`), or else IFD0 when
 /// it is one (`thumbnail_image`, `from_thumbnail`). Gray gamma 2.2, ProPhoto
 /// and later values are [`Declared::Other`]; None for other files and for
@@ -325,7 +321,7 @@ pub fn declared_colour_space(file: &[u8]) -> Option<Declared> {
 pub fn dng_preview_colour_space(file: &[u8], from_thumbnail: bool) -> Option<Declared> {
     let tiff = Tiff::new(file, 0)?;
     let ifd0 = tiff.first()?;
-    tiff.entry(ifd0, 0xC612)?; // DNGVersion: rawler's DNG decoder read it
+    tiff.entry(ifd0, 0xC612)?; // DNGVersion: a DNG preview requires it
     let reduced = |ifd: usize| tiff.entry(ifd, 0x00FE).and_then(|e| tiff.number(e)) == Some(1);
     let ifd = if from_thumbnail {
         Some(ifd0).filter(|&ifd| reduced(ifd))

@@ -1,5 +1,8 @@
 # Apple RAW decoder: quality and performance
 
+> **Historical comparison.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 Measured 2026-10-19 on Apple M1 Pro, macOS 26.5.2. Implementation details and
 reproduction commands: [decoder architecture](apple-raw-decoder.md).
 Machine-readable results: [comparison JSON](raw-decoder-comparison-2026-10.json).
@@ -43,8 +46,8 @@ buffers, excluding unaccounted GPU allocations):
 
 The Apple path improves format support and several measured cases; the large
 DNG remains a regression in both latency and resident memory. The routing API
-retains an explicit rawler choice for callers, and the portable backend is not
-removed. Auto uses Apple on macOS rather than guessing the fastest backend per
+retained an explicit rawler choice for callers, and the portable backend was not
+removed. Auto used Apple on macOS rather than guessing the fastest backend per
 photograph, keeping colour processing consistent.
 
 ## Quality observations and checks

@@ -1,5 +1,8 @@
 # Next-session handoff: re-run the browser on all 18 preset cases after the preflash fix
 
+> **Historical handoff.** The web tree is removed. FlashRaw now develops every
+> RAW; rawler is metadata-only.
+
 ## Goal
 
 Confirm that the browser (Chrome, WebGPU) now matches native Reference CPU on

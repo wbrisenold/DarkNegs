@@ -1,7 +1,7 @@
 //! Social export project data and its on-disk store.
 
-use std::fs;
-use std::io::{self, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::atomic::AtomicBool;
@@ -35,31 +35,6 @@ pub fn export_stem(index: usize, project: &str, slide: &str) -> String {
     format!("{:02}-{}-{}", index.saturating_add(1), safe_filename(project), safe_filename(slide))
 }
 
-pub fn free_export_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
-    let mut path = folder.join(format!("{stem}.{extension}"));
-    let mut suffix = 2;
-    while path.exists() {
-        path = folder.join(format!("{stem}-{suffix}.{extension}"));
-        suffix += 1;
-    }
-    path
-}
-
-/// Remove only higher-numbered social exports for this project's prefix.
-pub fn remove_stale_exports(folder: &Path, project: &str, slide_count: usize) -> io::Result<()> {
-    if !folder.exists() { return Ok(()); }
-    let prefix = format!("{}-", safe_filename(project));
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() { continue; }
-        let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()).map(str::to_owned) else { continue; };
-        let Some((number, rest)) = stem.split_once('-') else { continue; };
-        let Ok(number) = number.parse::<usize>() else { continue; };
-        if number > slide_count && rest.starts_with(&prefix) { fs::remove_file(entry.path())?; }
-    }
-    Ok(())
-}
-
 pub fn captions_file(project: &Project) -> String {
     if project.caption.trim().is_empty() { return String::new(); }
     format!("01-{}\n{}\n", safe_filename(&project.name), project.caption.trim())
@@ -78,29 +53,167 @@ impl SlideExportFormat {
     }
 }
 
-/// Encode the already-rendered slide to a temporary file, then publish it atomically.
-pub fn write_bitmap_atomic(folder: &Path, stem: &str, format: SlideExportFormat, bitmap: &image::RgbaImage) -> io::Result<PathBuf> {
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct OwnedExport {
+    name: String,
+    sha256: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct ExportManifest {
+    #[serde(default)]
+    project_id: String,
+    #[serde(default)]
+    files: Vec<OwnedExport>,
+}
+
+fn manifest_path(folder: &Path, project: &Project) -> PathBuf {
+    folder.join(format!(".negs-carousel-{}.json", safe_id(&project.id)))
+}
+
+fn read_manifest(folder: &Path, project: &Project) -> ExportManifest {
+    let Ok(bytes) = fs::read(manifest_path(folder, project)) else { return ExportManifest::default() };
+    let Ok(manifest) = serde_json::from_slice::<ExportManifest>(&bytes) else { return ExportManifest::default() };
+    if manifest.project_id == project.id { manifest } else { ExportManifest::default() }
+}
+
+fn hash_file(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 { break; }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn owns(manifest: &ExportManifest, folder: &Path, name: &str) -> bool {
+    let Some(entry) = manifest.files.iter().find(|entry| entry.name == name) else { return false };
+    hash_file(&folder.join(name)).ok().as_deref() == Some(entry.sha256.as_str())
+}
+
+fn ensure_can_write(folder: &Path, manifest: &ExportManifest, name: &str) -> io::Result<()> {
+    let path = folder.join(name);
+    if path.exists() && !owns(manifest, folder, name) {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists and is not owned by this Carousel project; it was left unchanged.", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn create_temp_file(folder: &Path, label: &str) -> io::Result<(PathBuf, fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..128 {
+        let path = folder.join(format!(
+            ".negs-{label}-{}-{}-{}.tmp",
+            std::process::id(),
+            unix_seconds(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary file name"))
+}
+
+fn write_manifest(folder: &Path, project: &Project, manifest: &ExportManifest) -> io::Result<()> {
+    let path = manifest_path(folder, project);
+    let (temporary, mut file) = create_temp_file(folder, "manifest")?;
+    let bytes = serde_json::to_vec(manifest).map_err(io::Error::other)?;
+    let written = (|| {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, &path)
+    })();
+    if written.is_err() { let _ = fs::remove_file(&temporary); }
+    written
+}
+
+fn write_bitmap_file(
+    folder: &Path,
+    stem: &str,
+    format: SlideExportFormat,
+    bitmap: &image::RgbaImage,
+    manifest: Option<&ExportManifest>,
+) -> io::Result<(PathBuf, OwnedExport)> {
     fs::create_dir_all(folder)?;
-    let output = free_export_path(folder, stem, format.extension());
-    let temporary = output.with_file_name(format!(".{}.tmp", output.file_name().and_then(|name| name.to_str()).unwrap_or("slide")));
-    let mut file = fs::File::create(&temporary)?;
-    image::DynamicImage::ImageRgba8(bitmap.clone()).write_to(&mut file, format.image_format()).map_err(io::Error::other)?;
-    file.sync_all()?;
+    let name = format!("{stem}.{}", format.extension());
+    if let Some(manifest) = manifest {
+        ensure_can_write(folder, manifest, &name)?;
+    }
+    let output = folder.join(&name);
+    let (temporary, mut file) = create_temp_file(folder, "export")?;
+    let encoded = (|| {
+        image::DynamicImage::ImageRgba8(bitmap.clone()).write_to(&mut file, format.image_format()).map_err(io::Error::other)?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(error) = encoded {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
     if let Err(error) = fs::rename(&temporary, &output) {
         let _ = fs::remove_file(&temporary);
         return Err(error);
     }
-    Ok(output)
+    let sha256 = hash_file(&output)?;
+    Ok((output, OwnedExport { name, sha256 }))
+}
+
+/// Encode a slide to a unique temporary file, then publish it atomically at
+/// its canonical name. Callers that own the destination use the manifest path.
+pub fn write_bitmap_atomic(folder: &Path, stem: &str, format: SlideExportFormat, bitmap: &image::RgbaImage) -> io::Result<PathBuf> {
+    write_bitmap_file(folder, stem, format, bitmap, None).map(|(path, _)| path)
 }
 
 pub fn write_captions_atomic(folder: &Path, project: &Project) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let output = folder.join("captions.txt");
-    let temporary = folder.join("captions.txt.tmp");
-    let mut file = fs::File::create(&temporary)?;
-    file.write_all(captions_file(project).as_bytes())?;
-    file.sync_all()?;
-    fs::rename(temporary, output)
+    let (temporary, mut file) = create_temp_file(folder, "captions")?;
+    let written = (|| {
+        file.write_all(captions_file(project).as_bytes())?;
+        file.sync_all()
+    })();
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&temporary, &output));
+    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    result
+}
+
+fn merged_manifest(old: &ExportManifest, project: &Project, new: &[OwnedExport]) -> ExportManifest {
+    let mut manifest = old.clone();
+    manifest.project_id = project.id.clone();
+    for entry in new {
+        manifest.files.retain(|old| old.name != entry.name);
+        manifest.files.push(entry.clone());
+    }
+    manifest
+}
+
+fn check_project_collisions(
+    folder: &Path,
+    project: &Project,
+    manifest: &ExportManifest,
+    format: SlideExportFormat,
+    only: Option<usize>,
+    captions: bool,
+) -> io::Result<()> {
+    for (index, slide) in project.slides.iter().enumerate() {
+        if only.is_some_and(|only| only != index) { continue; }
+        let stem = export_stem(index, &project.name, &slide.name);
+        ensure_can_write(folder, manifest, &format!("{stem}.{}", format.extension()))?;
+    }
+    if captions && !captions_file(project).is_empty() {
+        ensure_can_write(folder, manifest, "captions.txt")?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -110,7 +223,7 @@ pub struct SocialExportReport {
 }
 
 /// Render and publish one slide. The number is its place in the project, so a
-/// single export matches the set and a later full export overwrites it.
+/// single export matches the set and a later full export replaces it.
 pub fn export_slide<F>(
     project: &Project,
     folder: &Path,
@@ -125,13 +238,18 @@ where
         io::Error::new(io::ErrorKind::InvalidInput, "Carousel has no slide at that position")
     })?;
     fs::create_dir_all(folder)?;
+    let old = read_manifest(folder, project);
+    check_project_collisions(folder, project, &old, format, Some(index), false)?;
     let bitmap = render(slide)?;
     let stem = export_stem(index, &project.name, &slide.name);
-    write_bitmap_atomic(folder, &stem, format, &bitmap)
+    let (path, entry) = write_bitmap_file(folder, &stem, format, &bitmap, Some(&old))?;
+    write_manifest(folder, project, &merged_manifest(&old, project, &[entry]))?;
+    Ok(path)
 }
 
 /// Render and publish a project in slide order. Each completed slide remains
-/// on disk if a later slide fails or the caller cancels the run.
+/// on disk if a later slide fails or the caller cancels the run. Only outputs
+/// recorded in this project's manifest can be replaced or retired.
 pub fn export_project<F, C>(
     project: &Project,
     folder: &Path,
@@ -147,7 +265,10 @@ where
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Carousel has no slides"));
     }
     fs::create_dir_all(folder)?;
+    let old = read_manifest(folder, project);
+    check_project_collisions(folder, project, &old, format, None, true)?;
     let mut report = SocialExportReport::default();
+    let mut written = Vec::new();
     for (index, slide) in project.slides.iter().enumerate() {
         if cancelled() {
             report.cancelled = true;
@@ -155,12 +276,29 @@ where
         }
         let bitmap = render(slide)?;
         let stem = export_stem(index, &project.name, &slide.name);
-        report.files.push(write_bitmap_atomic(folder, &stem, format, &bitmap)?);
+        let (path, entry) = write_bitmap_file(folder, &stem, format, &bitmap, Some(&old))?;
+        report.files.push(path);
+        written.push(entry);
+        write_manifest(folder, project, &merged_manifest(&old, project, &written))?;
     }
-    if !report.cancelled {
-        remove_stale_exports(folder, &project.name, project.slides.len())?;
+    if report.cancelled {
+        return Ok(report);
+    }
+    let caption_text = captions_file(project);
+    if !caption_text.is_empty() {
+        ensure_can_write(folder, &old, "captions.txt")?;
         write_captions_atomic(folder, project)?;
+        written.push(OwnedExport { name: "captions.txt".into(), sha256: hash_file(&folder.join("captions.txt"))? });
     }
+    let next = ExportManifest { project_id: project.id.clone(), files: written };
+    let keep: std::collections::HashSet<&str> = next.files.iter().map(|entry| entry.name.as_str()).collect();
+    for entry in &old.files {
+        if keep.contains(entry.name.as_str()) { continue; }
+        if owns(&old, folder, &entry.name) {
+            let _ = fs::remove_file(folder.join(&entry.name));
+        }
+    }
+    write_manifest(folder, project, &next)?;
     Ok(report)
 }
 
@@ -392,7 +530,14 @@ impl SlideFormat {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SlideSource {
-    Photo { path: PathBuf, size: u64, modified_ms: u128 },
+    Photo {
+        path: PathBuf,
+        size: u64,
+        modified_ms: u64,
+        /// The sidecar variant this Slide shows; None is the photograph.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variant: Option<String>,
+    },
     Solid { color: String },
     Video { path: PathBuf, duration_ms: u64 },
 }
@@ -415,7 +560,7 @@ pub struct Slide {
 pub enum SlideLayer { Text(TextLayer), Image(ImageLayer) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Frame { pub x: f32, pub y: f32, pub width: f32, pub height: f32 }
+pub struct Frame { pub(crate) x: f32, pub(crate) y: f32, pub(crate) width: f32, pub(crate) height: f32 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -495,12 +640,18 @@ impl Slide {
     }
 
     pub fn photo(path: PathBuf) -> io::Result<Self> {
+        Self::photo_item(&negs_library::Item::photo(path))
+    }
+
+    /// A Slide for one photograph or one of its duplicates.
+    pub fn photo_item(item: &negs_library::Item) -> io::Result<Self> {
+        let path = item.photo.clone();
         let metadata = fs::metadata(&path)?;
-        let modified_ms = metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+        let modified_ms = metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
         Ok(Self {
             id: new_id("slide"), format: None,
             name: path.file_stem().and_then(|s| s.to_str()).unwrap_or("Slide").to_owned(),
-            source: SlideSource::Photo { path, size: metadata.len(), modified_ms },
+            source: SlideSource::Photo { path, size: metadata.len(), modified_ms, variant: item.variant.clone() },
             background: white(), layers: Vec::new(),
         })
     }
@@ -534,6 +685,21 @@ impl Project {
     pub fn new(name: impl Into<String>) -> Self {
         let now = unix_seconds();
         Self { schema: 1, id: new_id("project"), name: name.into(), folder_path: String::new(), created_at: now, updated_at: now, revision: 0, format: SlideFormat::Post, caption: String::new(), slides: Vec::new(), assets: Vec::new(), fonts: Vec::new() }
+    }
+
+    /// A folder path of at most two safe levels, as the store saves it.
+    pub fn set_folder(&mut self, folder: &str) -> io::Result<()> {
+        let parts: Vec<_> = folder.split('/').filter(|part| !part.trim().is_empty()).collect();
+        if parts.len() > 2 || parts.iter().any(|part| *part == "." || *part == "..") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Carousel folders allow at most two safe levels"));
+        }
+        self.folder_path = parts.join("/");
+        Ok(())
+    }
+
+    /// What the preview and export cannot render, over every slide.
+    pub fn unsupported_notice(&self) -> Option<String> {
+        unsupported_notice_for(&self.slides)
     }
 }
 
@@ -586,10 +752,38 @@ pub fn copied_layers(layers: &[SlideLayer]) -> Vec<SlideLayer> {
     copied
 }
 
+/// What these slides cannot render, in one sentence for the editor notice
+/// and the export refusal. The layers stay in the project.
+pub fn unsupported_notice_for<'a>(slides: impl IntoIterator<Item = &'a Slide>) -> Option<String> {
+    let (mut text, mut video) = (0, 0);
+    for slide in slides {
+        text += slide.layers.iter().filter(|layer| matches!(layer, SlideLayer::Text(_))).count();
+        if matches!(&slide.source, SlideSource::Video { .. }) { video += 1; }
+    }
+    if text == 0 && video == 0 { return None; }
+    let mut parts = Vec::new();
+    if text > 0 { parts.push(format!("{text} text layer{}", if text == 1 { "" } else { "s" })); }
+    if video > 0 { parts.push(format!("{video} video slide{}", if video == 1 { "" } else { "s" })); }
+    let verb = if text + video == 1 { "stays" } else { "stay" };
+    Some(format!("{} {verb} in the project but are not in the preview or export. Remove them to export.", parts.join(" and ")))
+}
+
 impl SocialSession {
     pub fn new(project: Project) -> Self { Self { project, selected_slide: None, dirty_since: None, render_cache: Default::default(), cancelled: AtomicBool::new(false) } }
 
     pub fn mark_changed(&mut self) { self.dirty_since = Some(Instant::now()); }
+
+    /// True while edits still need a save.
+    pub fn pending(&self) -> bool { self.dirty_since.is_some() }
+
+    /// Take the saved revision without dropping newer edits. An older save
+    /// that finishes late must not roll the in-memory project backwards.
+    pub fn note_saved(&mut self, saved: &Project, clean: bool) {
+        if saved.revision < self.project.revision { return; }
+        self.project.revision = self.project.revision.max(saved.revision);
+        self.project.updated_at = saved.updated_at;
+        if clean { self.dirty_since = None; }
+    }
 
     pub fn save_if_due(&mut self, store: &ProjectStore, now: Instant) -> io::Result<bool> {
         if self.dirty_since.is_some_and(|since| now.duration_since(since) >= Duration::from_millis(400)) {
@@ -600,7 +794,11 @@ impl SocialSession {
     }
 
     pub fn flush(&mut self, store: &ProjectStore) -> io::Result<()> {
-        if self.dirty_since.take().is_some() { store.save(&mut self.project)?; }
+        if self.dirty_since.is_none() {
+            return Ok(());
+        }
+        store.save(&mut self.project)?;
+        self.dirty_since = None;
         Ok(())
     }
 
@@ -653,7 +851,10 @@ impl ProjectStore {
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             if !entry.file_type()?.is_dir() { continue; }
-            if let Ok(project) = read_project(&entry.path().join("project.json")) { projects.push(project); }
+            let dir = entry.path();
+            let project = read_project(&dir.join("project.json"))
+                .or_else(|_| read_project(&dir.join("project.json.bak")));
+            if let Ok(project) = project { projects.push(project); }
         }
         projects.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.name.cmp(&b.name)));
         Ok(projects)
@@ -677,11 +878,7 @@ impl ProjectStore {
     }
 
     pub fn move_to_folder(&self, project: &mut Project, folder: &str) -> io::Result<()> {
-        let parts: Vec<_> = folder.split('/').filter(|part| !part.trim().is_empty()).collect();
-        if parts.len() > 2 || parts.iter().any(|part| *part == "." || *part == "..") {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Carousel folders allow at most two safe levels"));
-        }
-        project.folder_path = parts.join("/");
+        project.set_folder(folder)?;
         self.save(project)
     }
 
@@ -696,14 +893,18 @@ impl ProjectStore {
         project.revision = project.revision.saturating_add(1);
         project.updated_at = unix_seconds();
         let path = dir.join("project.json");
-        let tmp = dir.join("project.json.tmp");
+        let tmp = dir.join(format!(".project.{}.tmp", new_id("save")));
         let bytes = serde_json::to_vec_pretty(project).map_err(io::Error::other)?;
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        if path.exists() { fs::copy(&path, dir.join("project.json.bak"))?; }
-        fs::rename(tmp, path)?;
-        Ok(())
+        let written = (|| {
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            // Never rotate an unreadable main file over the only good copy.
+            if read_project(&path).is_ok() { fs::copy(&path, dir.join("project.json.bak"))?; }
+            fs::rename(&tmp, &path)
+        })();
+        if written.is_err() { let _ = fs::remove_file(&tmp); }
+        written
     }
 
     pub fn load(&self, id: &str) -> io::Result<(Project, Recovery)> {
@@ -742,11 +943,15 @@ impl ProjectStore {
         let target = self.project_dir(&project.id).join("assets").join(&id);
         if !target.exists() {
             fs::create_dir_all(target.parent().expect("asset path has parent"))?;
-            let tmp = target.with_extension("tmp");
-            let mut file = fs::File::create(&tmp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(tmp, target)?;
+            let tmp = target.with_file_name(format!(".{id}.{}.tmp", new_id("asset")));
+            let written = (|| {
+                let mut file = fs::File::create(&tmp)?;
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+                fs::rename(&tmp, &target)
+            })();
+            if written.is_err() { let _ = fs::remove_file(&tmp); }
+            written?;
         }
         if !project.assets.contains(&id) { project.assets.push(id.clone()); }
         Ok(id)
@@ -782,9 +987,41 @@ fn new_id(kind: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::GenericImageView;
 
     fn temp_store() -> ProjectStore {
         ProjectStore::new(std::env::temp_dir().join(format!("negs-social-{}-{}", std::process::id(), new_id("test"))))
+    }
+
+    #[test]
+    fn a_slide_keeps_its_duplicate_variant() {
+        let path = std::env::temp_dir().join(format!("negs-slide-variant-{}.png", std::process::id()));
+        std::fs::write(&path, b"not an image").unwrap();
+        let item = negs_library::Item::duplicate(&path, "v2");
+        let slide = Slide::photo_item(&item).unwrap();
+        assert_eq!(slide.source, SlideSource::Photo { path: path.clone(), size: 12, modified_ms: slide_modified(&path), variant: Some("v2".into()) });
+        let json = serde_json::to_string(&slide).unwrap();
+        let back: Slide = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.source, slide.source);
+        let legacy: Slide = serde_json::from_str(r#"{"id":"s","name":"One","source":{"kind":"photo","path":"/p.jpg","size":0,"modified_ms":0}}"#).unwrap();
+        assert_eq!(legacy.source, SlideSource::Photo { path: PathBuf::from("/p.jpg"), size: 0, modified_ms: 0, variant: None });
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn slide_modified(path: &Path) -> u64 {
+        std::fs::metadata(path).unwrap().modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
+    }
+
+    #[test]
+    fn a_failed_flush_keeps_the_project_pending() {
+        let root = std::env::temp_dir().join(format!("negs-social-file-{}-{}", std::process::id(), new_id("test")));
+        fs::write(&root, b"not a folder").unwrap();
+        let store = ProjectStore::new(&root);
+        let mut session = SocialSession::new(Project::new("Trip"));
+        session.mark_changed();
+        assert!(session.flush(&store).is_err());
+        assert!(session.pending(), "a failed save must keep the project pending");
+        let _ = fs::remove_file(&root);
     }
 
     #[test]
@@ -839,21 +1076,75 @@ mod tests {
     }
 
     #[test]
-    fn export_names_are_safe_and_stale_numbers_are_limited_to_project_prefix() {
+    fn export_names_are_safe_and_only_owned_outputs_are_retired() {
         assert_eq!(safe_filename("Hello, World!"), "hello-world");
         assert_eq!(safe_filename("世界"), "slide");
         assert_eq!(export_stem(0, "My Trip", "Slide One"), "01-my-trip-slide-one");
         assert_eq!(export_stem(100, "Trip", "Slide"), "101-trip-slide");
-        let dir = std::env::temp_dir().join(format!("negs-social-names-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("01-trip-one.png"), b"x").unwrap();
-        assert_eq!(free_export_path(&dir, "01-trip-one", "png"), dir.join("01-trip-one-2.png"));
-        fs::write(dir.join("03-trip-old.tif"), b"x").unwrap();
-        fs::write(dir.join("03-other-old.tif"), b"x").unwrap();
-        remove_stale_exports(&dir, "Trip", 2).unwrap();
-        assert!(!dir.join("03-trip-old.tif").exists());
-        assert!(dir.join("03-other-old.tif").exists());
-        let _ = fs::remove_dir_all(dir);
+        let store = temp_store();
+        let folder = store.root().join("out");
+        let mut project = Project::new("Trip");
+        project.caption = "Cap".into();
+        project.slides = ["One", "Two"].into_iter().map(|name| Slide::solid(name, "#ffffff")).collect();
+        let bitmap = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        export_project(&project, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone())).unwrap();
+        assert!(folder.join("02-trip-two.png").exists());
+        assert!(folder.join("captions.txt").exists());
+        fs::write(folder.join("03-trip-old.tif"), b"unrelated").unwrap();
+        fs::write(folder.join("01-trip-one-2.png"), b"unrelated copy").unwrap();
+        project.slides.truncate(1);
+        project.caption.clear();
+        export_project(&project, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone())).unwrap();
+        assert!(!folder.join("02-trip-two.png").exists(), "owned stale slide retired");
+        assert!(!folder.join("captions.txt").exists(), "owned caption retired");
+        assert_eq!(fs::read(folder.join("03-trip-old.tif")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(folder.join("01-trip-one-2.png")).unwrap(), b"unrelated copy");
+        let _ = fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn unowned_outputs_are_preserved_and_reported_before_rendering() {
+        let store = temp_store();
+        let folder = store.root().join("out");
+        fs::create_dir_all(&folder).unwrap();
+        let mut project = Project::new("Trip");
+        project.caption = "Cap".into();
+        project.slides.push(Slide::solid("One", "#ffffff"));
+        fs::write(folder.join("01-trip-one.png"), b"unrelated").unwrap();
+        fs::write(folder.join("captions.txt"), b"unrelated captions").unwrap();
+        let bitmap = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let rendered = std::cell::Cell::new(0);
+        let result = export_project(&project, &folder, SlideExportFormat::Png, || false, |_| {
+            rendered.set(rendered.get() + 1);
+            Ok(bitmap.clone())
+        });
+        assert!(result.is_err());
+        assert_eq!(rendered.get(), 0, "collision checked before rendering");
+        assert_eq!(fs::read(folder.join("01-trip-one.png")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(folder.join("captions.txt")).unwrap(), b"unrelated captions");
+        fs::remove_file(folder.join("01-trip-one.png")).unwrap();
+        let result = export_project(&project, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone()));
+        assert!(result.is_err(), "unowned captions are a collision too");
+        assert_eq!(rendered.get(), 0);
+        assert_eq!(fs::read(folder.join("captions.txt")).unwrap(), b"unrelated captions");
+        let _ = fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn two_projects_with_the_same_name_do_not_replace_each_other() {
+        let store = temp_store();
+        let folder = store.root().join("out");
+        let mut first = Project::new("Trip");
+        first.slides.push(Slide::solid("One", "#ffffff"));
+        let mut second = Project::new("Trip");
+        second.slides.push(Slide::solid("One", "#000000"));
+        let bitmap = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        export_project(&first, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone())).unwrap();
+        let before = fs::read(folder.join("01-trip-one.png")).unwrap();
+        let result = export_project(&second, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone()));
+        assert!(result.is_err());
+        assert_eq!(fs::read(folder.join("01-trip-one.png")).unwrap(), before);
+        let _ = fs::remove_dir_all(store.root());
     }
 
     #[test]
@@ -873,7 +1164,7 @@ mod tests {
         let project = Project::new("Trip");
         let photo_slide = Slide {
             id: "photo".into(), format: None, name: "Photo".into(),
-            source: SlideSource::Photo { path: PathBuf::from("photo.jpg"), size: 0, modified_ms: 0 },
+            source: SlideSource::Photo { path: PathBuf::from("photo.jpg"), size: 0, modified_ms: 0, variant: None },
             background: "#0000ff".into(), layers: Vec::new(),
         };
         let photo = image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
@@ -913,21 +1204,73 @@ mod tests {
     }
 
     #[test]
-    fn export_encoders_write_complete_collision_safe_files_and_captions() {
+    fn export_encoders_replace_their_own_files_and_write_captions() {
         let store = temp_store();
         let folder = store.root().join("out");
         let bitmap = image::RgbaImage::from_pixel(2, 2, image::Rgba([12, 34, 56, 255]));
         for format in [SlideExportFormat::Png, SlideExportFormat::Jpeg, SlideExportFormat::Tiff] {
             let first = write_bitmap_atomic(&folder, "01-trip-one", format, &bitmap).unwrap();
             let second = write_bitmap_atomic(&folder, "01-trip-one", format, &bitmap).unwrap();
-            assert_ne!(first, second);
-            assert_eq!(image::open(first).unwrap().to_rgba8().dimensions(), (2, 2));
-            assert!(second.exists());
+            assert_eq!(first, second);
+            assert_eq!(image::open(&first).unwrap().to_rgba8().dimensions(), (2, 2));
+            assert!(!folder.join(format!("01-trip-one-2.{}", match format { SlideExportFormat::Png => "png", SlideExportFormat::Jpeg => "jpg", SlideExportFormat::Tiff => "tif" })).exists());
         }
         let mut project = Project::new("Trip");
         project.caption = "A caption".into();
         write_captions_atomic(&folder, &project).unwrap();
         assert_eq!(fs::read_to_string(folder.join("captions.txt")).unwrap(), "01-trip\nA caption\n");
+        let _ = fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn re_export_replaces_the_same_files() {
+        let store = temp_store();
+        let folder = store.root().join("out");
+        let mut project = Project::new("Trip");
+        project.slides.push(Slide::solid("One", "#ffffff"));
+        let bitmap = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+        let first = export_slide(&project, &folder, SlideExportFormat::Png, 0, |_| Ok(bitmap.clone())).unwrap();
+        let second = export_slide(&project, &folder, SlideExportFormat::Png, 0, |_| Ok(bitmap.clone())).unwrap();
+        assert_eq!(first, second);
+        assert!(!folder.join("01-trip-one-2.png").exists());
+        let _ = fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn full_export_preserves_unowned_duplicate_looking_copies() {
+        let store = temp_store();
+        let folder = store.root().join("out");
+        let mut project = Project::new("Trip");
+        project.slides.push(Slide::solid("One", "#ffffff"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("01-trip-one-2.png"), b"old").unwrap();
+        let bitmap = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+        export_project(&project, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone())).unwrap();
+        assert_eq!(fs::read(folder.join("01-trip-one-2.png")).unwrap(), b"old");
+        let _ = fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn cancelled_reexport_preserves_earlier_owned_outputs() {
+        let store = temp_store();
+        let folder = store.root().join("out");
+        let mut project = Project::new("Trip");
+        project.slides = ["First", "Second", "Third"]
+            .into_iter()
+            .map(|name| Slide::solid(name, "#ffffff"))
+            .collect();
+        let bitmap = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        export_project(&project, &folder, SlideExportFormat::Png, || false, |_| Ok(bitmap.clone())).unwrap();
+        let second = fs::read(folder.join("02-trip-second.png")).unwrap();
+        let third = fs::read(folder.join("03-trip-third.png")).unwrap();
+        let rendered = std::cell::Cell::new(0);
+        let report = export_project(&project, &folder, SlideExportFormat::Png, || rendered.get() == 1, |_| {
+            rendered.set(rendered.get() + 1);
+            Ok(bitmap.clone())
+        }).unwrap();
+        assert!(report.cancelled);
+        assert_eq!(fs::read(folder.join("02-trip-second.png")).unwrap(), second);
+        assert_eq!(fs::read(folder.join("03-trip-third.png")).unwrap(), third);
         let _ = fs::remove_dir_all(store.root());
     }
 
@@ -974,9 +1317,17 @@ mod tests {
         store.save(&mut project).unwrap();
         assert_eq!(project.revision, 2);
         fs::write(store.project_dir(&project.id).join("project.json"), b"broken").unwrap();
-        let (loaded, recovery) = store.load(&project.id).unwrap();
+        let (mut loaded, recovery) = store.load(&project.id).unwrap();
         assert_eq!(recovery, Recovery::Backup);
         assert_eq!(loaded.caption, "");
+        assert_eq!(store.list().unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec![project.id.as_str()]);
+        // Saving the recovered copy must keep the good backup for a later failure.
+        loaded.caption = "Recovered again".into();
+        store.save(&mut loaded).unwrap();
+        fs::write(store.project_dir(&project.id).join("project.json"), b"broken again").unwrap();
+        let (again, recovery) = store.load(&project.id).unwrap();
+        assert_eq!(recovery, Recovery::Backup);
+        assert_eq!(again.caption, "");
         let _ = fs::remove_dir_all(store.root());
     }
 
@@ -1081,6 +1432,30 @@ mod tests {
         let SlideLayer::Image(copied) = &copied[0] else { panic!("image layer expected") };
         assert_ne!(copied.id, "old");
         assert_eq!(copied.asset_id, "a");
+    }
+
+    #[test]
+    fn folder_paths_stay_two_safe_levels() {
+        let mut project = Project::new("Trip");
+        project.set_folder("Client/Account").unwrap();
+        assert_eq!(project.folder_path, "Client/Account");
+        assert!(project.set_folder("a/b/c").is_err());
+        assert!(project.set_folder("../x").is_err());
+        assert_eq!(project.folder_path, "Client/Account");
+    }
+
+    #[test]
+    fn unsupported_notice_counts_text_and_video_and_keeps_them() {
+        let mut project = Project::new("Trip");
+        let text = SlideLayer::Text(TextLayer { id:"text-1".into(), frame:Frame{x:0.1,y:0.2,width:0.8,height:0.2}, text:"Hello".into(), font:FontRef::Bundled{family:"TikTok Sans".into()}, weight:700, size:48.0, color:"#ffffff".into(), align:TextAlign::Center, rotation:0.0, opacity:1.0, style:TextStyle::Boxed, outline_width:0.0, box_shape:TextBoxShape::Lines, box_background:"#000000".into(), line_height:1.0, letter_spacing:0.0 });
+        project.slides.push(Slide { id:"slide-1".into(), format:None, name:"One".into(), source:SlideSource::Solid{color:"#ffffff".into()}, background:white(), layers:vec![text] });
+        let mut video = Slide::solid("Two", "#000000");
+        video.source = SlideSource::Video { path: std::path::PathBuf::from("/v.mp4"), duration_ms: 1000 };
+        project.slides.push(video);
+        let notice = project.unsupported_notice().unwrap();
+        assert!(notice.contains("1 text layer"));
+        assert!(notice.contains("1 video slide"));
+        assert_eq!(project.slides.len(), 2);
     }
 
     #[test]

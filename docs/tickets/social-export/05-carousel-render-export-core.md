@@ -23,10 +23,10 @@ single/all export core without the editor UI.
       selected Slide and neighbours are full size; the rest are bounded 270 px
       thumbnails.
 - [ ] Export names use the exact pattern `01-<project>-<slide>.png` (JPEG/TIFF
-      use the same stem), slide order, at least two digits, `a-z0-9-`, 40
-      characters and `-2` on collision. A re-export removes stale higher numbers
-      with the same prefix. `captions.txt` has one block per post on the cover
-      number.
+      use the same stem), slide order, at least two digits, `a-z0-9-` and 40
+      characters. A re-export replaces its own canonical file, not a `-2` copy,
+      and removes stale higher numbers and old `-2` copies with the same prefix.
+      `captions.txt` has one block per post on the cover number.
 - [ ] PNG, JPEG and TIFF use the existing encoders and choices. Files write to a
       temporary name and rename. Unit tests cover fit, format pixels, bitmap
       equality, names, captions, stale removal and cancel.

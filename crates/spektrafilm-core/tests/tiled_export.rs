@@ -207,6 +207,107 @@ fn cpu_tiled_fallback_is_byte_identical_across_tile_grids_with_grain_usm_and_gla
     );
 }
 
+#[cfg(not(feature = "precision-f64"))]
+#[test]
+fn cpu_fast_tiled_grain_is_seamless_across_tile_grids() {
+    let data = data_dir();
+    let img = synthetic_scene(520, 360);
+
+    let mut params = RuntimeParams::default();
+    params.io.apply_input_colour(&InputColour::raw("rawler"));
+    params.settings.serial_grain = false;
+    params.settings.use_fast_stats = true;
+    params.film_render.halation.active = false;
+    params.film_render.dir_couplers.active = false;
+    params.film_render.grain.active = true;
+    params.film_render.grain.mult_usm_amount = 0.5;
+    params.film_render.glare.active = true;
+    params.print_render.glare.active = true;
+    params.scanner.unsharp_mask = [1.0, 0.25];
+
+    let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+    let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+    let pipeline = Pipeline::new_with_spectral(film.clone(), paper.clone(), params.clone(), &data).unwrap();
+    let source = ExportSource::from_image(img);
+
+    let (_, _, fast_a, rep_a) = export_tiled_rgb8(
+        &source,
+        &pipeline,
+        &PostParams::default(),
+        &CpuBackend,
+        60_000,
+        DEFAULT_MAX_TILE_HALO,
+    )
+    .unwrap();
+    let (_, _, fast_b, rep_b) = export_tiled_rgb8(
+        &source,
+        &pipeline,
+        &PostParams::default(),
+        &CpuBackend,
+        100_000,
+        DEFAULT_MAX_TILE_HALO,
+    )
+    .unwrap();
+    assert!(rep_a.total_tiles > 1 && rep_b.total_tiles > 1);
+    assert_ne!(rep_a.total_tiles, rep_b.total_tiles);
+    assert!(rep_a.two_pass_usm && rep_b.two_pass_usm);
+
+    let (max_d, diff_px) = max_diff(&fast_a, &fast_b);
+    assert_eq!(
+        max_d, 0,
+        "Fast CPU tiled grain differed between grids ({} vs {} tiles): max_u8_diff={max_d}, diff_px={diff_px}",
+        rep_a.total_tiles, rep_b.total_tiles
+    );
+
+    params.settings.use_fast_stats = false;
+    let exact = Pipeline::new_with_spectral(film, paper, params, &data).unwrap();
+    let (_, _, exact_a, _) = export_tiled_rgb8(
+        &source,
+        &exact,
+        &PostParams::default(),
+        &CpuBackend,
+        60_000,
+        DEFAULT_MAX_TILE_HALO,
+    )
+    .unwrap();
+    let (max_d, diff_px) = max_diff(&fast_a, &exact_a);
+    assert!(
+        max_d > 0,
+        "Fast tile silently used exact grain: diff_px={diff_px}"
+    );
+}
+
+#[cfg(not(feature = "precision-f64"))]
+#[test]
+fn cpu_fast_tiled_pass1_uses_fast_grain() {
+    let data = data_dir();
+    let img = synthetic_scene(180, 120);
+
+    let mut params = RuntimeParams::default();
+    params.io.apply_input_colour(&InputColour::raw("rawler"));
+    params.settings.serial_grain = false;
+    params.settings.use_fast_stats = true;
+    params.film_render.halation.active = false;
+    params.film_render.dir_couplers.active = false;
+    params.film_render.grain.active = true;
+    params.film_render.grain.mult_usm_amount = 0.5;
+    params.film_render.grain.mult_usm_sigma = 1.0;
+    params.film_render.glare.active = false;
+    params.print_render.glare.active = false;
+
+    let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+    let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+    let fast = Pipeline::new_with_spectral(film.clone(), paper.clone(), params.clone(), &data).unwrap();
+    params.settings.use_fast_stats = false;
+    let exact = Pipeline::new_with_spectral(film, paper, params, &data).unwrap();
+    let source = ExportSource::from_image(img);
+    let tile = source.extract_rect(0, 0, 180, 120).unwrap();
+    let crop = (0, 0, 180, 120);
+    let fast_sums = fast.grain_usm_sums_cpu(tile.clone(), crop);
+    let exact_sums = exact.grain_usm_sums_cpu(tile, crop);
+    assert_ne!(fast_sums, exact_sums, "Pass 1 ignored Fast grain");
+}
+
 #[test]
 fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
     let backend = spektrafilm_gpu::select_backend();

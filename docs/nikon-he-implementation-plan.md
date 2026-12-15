@@ -1,5 +1,8 @@
 # Nikon HE/HE★ decoder implementation and acceptance plan
 
+> **Historical plan.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 **Direction update, 2026-10-19:** A subsequent test successfully decoded both
 local HE★ inputs with Apple's built-in `CIRAWFilter` on this Mac. The preferred
 macOS product path is now to integrate that existing decoder. See
@@ -39,7 +42,7 @@ scope changes, paid third-party contracts, or a public distribution decision.
 
 ## Evidence and provenance
 
-- Spektrafilm currently uses rawler 0.8.0 through `spektrafilm-io`.
+- Spektrafilm used rawler 0.8.0 through `spektrafilm-io` when this plan was written.
 - An isolated copy of rawler 0.8.0 with nine source files overlaid from upstream
   [PR #835](https://github.com/dnglab/dnglab/pull/835), commit
   `0f044c2c30d78c4ed5fcede6ab4e8db893d566f6`, decoded DSC_2533.NEF and DSC_1180.NEF.

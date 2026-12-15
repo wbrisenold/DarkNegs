@@ -204,7 +204,7 @@ impl DeletePlan {
             format!(", with {}", count(following, "duplicate"))
         };
         let files_go = match (self.companions.is_empty(), photos == 1) {
-            (true, true) => "the photograph’s file and its Negs rating and edits",
+            (true, true) => "the original photograph’s file and its Negs rating and edits",
             (true, false) => "the photograph files and their Negs ratings and edits",
             (false, true) => "the photograph’s file, its camera JPEG and its Negs rating and edits",
             (false, false) => "the photograph files, their camera JPEGs and their Negs ratings and edits",
@@ -321,11 +321,11 @@ mod tests {
         let one = DeletePlan::new(&[Item::photo("/p/c.jpg")], |_| vec![], |_| None);
         let q = one.question(name, false, "Trash");
         assert_eq!(q.message, "Move “c.jpg” to the Trash?");
-        assert_eq!(q.information, "The photograph’s file and its Negs rating and edits are moved to the Trash. You can put it back with Undo or from the Trash.");
+        assert_eq!(q.information, "The original photograph’s file and its Negs rating and edits are moved to the Trash. You can put it back with Undo or from the Trash.");
         assert_eq!(q.button, "Move to Trash");
         let q = one.question(name, true, "Trash");
         assert_eq!(q.message, "Delete “c.jpg” permanently?");
-        assert_eq!(q.information, "This volume has no Trash, so the photograph’s file and its Negs rating and edits are deleted at once. This can’t be undone.");
+        assert_eq!(q.information, "This volume has no Trash, so the original photograph’s file and its Negs rating and edits are deleted at once. This can’t be undone.");
         let copies = DeletePlan::new(std::slice::from_ref(&b2), ids, jpeg);
         assert_eq!(copies.action_name("Trash"), "Remove Duplicate");
         let q = copies.question(name, false, "Trash");

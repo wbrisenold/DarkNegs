@@ -114,6 +114,20 @@ pub struct BackgroundMaskLayer {
     /// Colour space used to develop the input given to LaMa.
     #[serde(default)]
     pub inpaint_color_space: String,
+    /// Brush strokes that made the repair patch, kept so an export reruns the
+    /// fill at its own size instead of upscaling a preview crop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erase_strokes: Vec<EraseStroke>,
+}
+
+/// One engine fill: points and radius as fractions of the frame, the same
+/// units `remove` takes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EraseStroke {
+    #[serde(default)]
+    pub points: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub radius: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

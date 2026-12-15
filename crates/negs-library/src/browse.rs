@@ -271,6 +271,33 @@ impl Days {
     }
 }
 
+/// A sidebar facet row: one camera or lens, its frames in the current album,
+/// folder and search, and whether it is the measured-but-unnamed camera.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GearFacet {
+    pub name: String,
+    pub count: usize,
+    pub unknown: bool,
+}
+
+/// A capture-year facet row: the four-digit year, its frames, and the
+/// half-open day range that filters the sheet to it. The year is the sheet's
+/// capture day (`day_of`), so applying it never shows an uncounted frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YearFacet {
+    pub year: i32,
+    pub count: usize,
+    pub days: Days,
+}
+
+/// The sidebar's facet rows, built once per generation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Facets {
+    pub cameras: Vec<GearFacet>,
+    pub lenses: Vec<GearFacet>,
+    pub years: Vec<YearFacet>,
+}
+
 /// A Statistics row's scope of the sheet (`LibraryStatsSelection`): the one
 /// camera, lens, histogram bar, folder, rail set, cull verdict or capture day
 /// it names, within the page's days. Applying one clears every other
@@ -300,18 +327,31 @@ pub enum Chip {
     Stat(String),
     Folder(String),
     Days(String),
-    Dated(String),
+    Dated,
     Search,
 }
 
 impl Chip {
+    pub const DATED_TITLE: &'static str = "Dated photographs";
+
+    /// A narrowing the chip row shows; a set and a search are not.
+    pub fn is_filter(&self) -> bool {
+        !matches!(self, Chip::Set(_) | Chip::Search)
+    }
+
+    /// A search or a scope narrows the sheet; a set and a folder are a place.
+    pub fn narrows(&self) -> bool {
+        !matches!(self, Chip::Set(_) | Chip::Folder(_))
+    }
+
     pub fn label(&self, search: &str) -> String {
         match self {
             Chip::Set(set) => set.title().to_string(),
             Chip::Camera(Camera::Named(name)) => name.clone(),
             Chip::Camera(Camera::Unknown) => "Unknown camera".into(),
             Chip::Lens(lens) => lens.clone(),
-            Chip::Stat(title) | Chip::Days(title) | Chip::Dated(title) => title.clone(),
+            Chip::Stat(title) | Chip::Days(title) => title.clone(),
+            Chip::Dated => Self::DATED_TITLE.into(),
             Chip::Folder(path) => {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 if name.is_empty() { "Library root".into() } else { name.to_string() }
@@ -333,7 +373,7 @@ impl ImportReport {
     pub fn summary(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         if self.imported > 0 {
-            parts.push(if self.imported == 1 { "Imported 1 photograph".into() } else { format!("Imported {} photographs", self.imported) });
+            parts.push(if self.imported == 1 { "Added 1 photograph to the Library; the originals stay in place".into() } else { format!("Added {} photographs to the Library; the originals stay in place", self.imported) });
         }
         if self.skipped > 0 {
             parts.push(format!("skipped {}", self.skipped));
@@ -344,7 +384,7 @@ impl ImportReport {
                 parts.push(format!("and {} more", self.failures.len() - 2));
             }
         }
-        if parts.is_empty() { "Nothing to import".into() } else { parts.join("; ") }
+        if parts.is_empty() { "Nothing to add".into() } else { parts.join("; ") }
     }
 }
 
@@ -382,9 +422,13 @@ pub struct Browse {
     /// Rendering, selection, thumbnails and culling ask repeatedly; warm list
     /// costs copy of indices.
     shown_cache: std::cell::RefCell<Option<(u64, Vec<usize>)>>,
+    /// The sidebar facets, with the stamp they were built from.
+    facet_cache: std::cell::RefCell<Option<(u64, Facets)>>,
     /// Bumped by every mutator `shown()` reads: tree, marks, analysis,
     /// narrowings, sort.
     generation: u64,
+    /// The preference the last scan used: marks stay in memory when off.
+    sidecars: bool,
 }
 
 impl Browse {
@@ -459,6 +503,28 @@ impl Browse {
         self.known = known;
     }
 
+    /// Takes marks another surface wrote into the photos, without writing
+    /// or reading sidecars.
+    pub fn apply_marks(&mut self, mark: impl Fn(&Path) -> Option<(u8, Option<Flag>)>) {
+        let mut changed = false;
+        for photo in &mut self.photos {
+            let Some((rating, flag)) = mark(&photo.file.path) else { continue };
+            if photo.rating != rating || photo.flag != flag {
+                photo.rating = rating;
+                photo.flag = flag;
+                changed = true;
+            }
+        }
+        if changed {
+            if self.sidecars {
+                for photo in &self.photos {
+                    self.known.set(&photo.file.path, photo.rating, photo.flag);
+                }
+            }
+            self.touch();
+        }
+    }
+
     /// Something the shown list reads changed: its cached list is stale.
     fn touch(&mut self) {
         self.generation = self.generation.wrapping_add(1);
@@ -495,6 +561,7 @@ impl Browse {
     /// longer on disk. Returns how many photographs were found. The selection
     /// is pruned to what is still shown.
     pub fn scan(&mut self, pairing: bool, sidecars: bool) -> Result<usize, String> {
+        self.sidecars = sidecars;
         // Before the list goes: the cache's indices point at it.
         self.touch();
         self.failure = None;
@@ -525,7 +592,11 @@ impl Browse {
                 let mark = self.known.mark(&path);
                 (mark.rating, mark.flag)
             } else {
-                self.known.set(&path, rating, flag);
+                // Sidecars off: the session shows defaults, but the last
+                // persisted offline mark stays in the table.
+                if sidecars {
+                    self.known.set(&path, rating, flag);
+                }
                 (rating, flag)
             };
             photos.push(Browsed {
@@ -659,28 +730,42 @@ impl Browse {
         indices.into_iter().map(|index| &self.photos[index]).collect()
     }
 
+    /// The search's words, lowercased.
+    fn search_tokens(&self) -> Vec<String> {
+        self.search.to_lowercase().split_whitespace().map(str::to_string).collect()
+    }
+
+    /// The album set, the folder scope and the search: the narrowings a facet
+    /// counts within, whatever the camera, lens or day filter is.
+    fn matches_base(&self, index: usize, tokens: &[String]) -> bool {
+        let photo = &self.photos[index];
+        if !photo.matches(self.set) {
+            return false;
+        }
+        if let Some(folder) = &self.folder
+            && !in_scope(&photo.folder, folder)
+        {
+            return false;
+        }
+        if !tokens.is_empty() {
+            let haystack = format!("{} {}", photo.file.name, photo.folder).to_lowercase();
+            if !tokens.iter().all(|token| haystack.contains(token)) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// `shown()`'s indices, in its order.
     fn shown_indices(&self) -> Vec<usize> {
-        let tokens: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_string).collect();
+        let tokens = self.search_tokens();
         // Each path's key made once: a sort comparison reads it, not a new
         // String per comparison.
         let keys: Vec<String> = self.photos.iter().map(|photo| key_of(&photo.file.path)).collect();
         let mut list: Vec<usize> = (0..self.photos.len())
             .filter(|&index| {
-                let photo = &self.photos[index];
-                if !photo.matches(self.set) {
+                if !self.matches_base(index, &tokens) {
                     return false;
-                }
-                if let Some(folder) = &self.folder
-                    && !in_scope(&photo.folder, folder)
-                {
-                    return false;
-                }
-                if !tokens.is_empty() {
-                    let haystack = format!("{} {}", photo.file.name, photo.folder).to_lowercase();
-                    if !tokens.iter().all(|token| haystack.contains(token)) {
-                        return false;
-                    }
                 }
                 if !self.review.is_empty() {
                     let Some(analysis) = self.analysis.get(&keys[index]) else { return false };
@@ -786,7 +871,7 @@ impl Browse {
             chips.push(Chip::Days(days.title.clone()));
         }
         if self.dated && self.days.is_none() {
-            chips.push(Chip::Dated("Dated photographs".into()));
+            chips.push(Chip::Dated);
         }
         if !self.search.trim().is_empty() {
             chips.push(Chip::Search);
@@ -821,12 +906,120 @@ impl Browse {
                 self.touch();
                 self.prune_selection();
             }
-            Chip::Dated(_) => {
+            Chip::Dated => {
                 self.dated = false;
                 self.touch();
                 self.prune_selection();
             }
             Chip::Search => self.set_search(""),
+        }
+    }
+
+    /// Every sidebar facet, built once per generation. The sidebar paints on
+    /// every scroll tick; the scan is not repeated.
+    pub fn facets(&self) -> std::cell::Ref<'_, Facets> {
+        let stamp = self.stamp();
+        let stale = self.facet_cache.borrow().as_ref().is_none_or(|(cached, _)| *cached != stamp);
+        if stale {
+            let built = self.build_facets();
+            *self.facet_cache.borrow_mut() = Some((stamp, built));
+        }
+        std::cell::Ref::map(self.facet_cache.borrow(), |cache| &cache.as_ref().expect("facet cache").1)
+    }
+
+    /// Counts cameras, lenses and years in one pass over the frames the
+    /// album, folder and search let through.
+    fn build_facets(&self) -> Facets {
+        let tokens = self.search_tokens();
+        let (mut cameras, mut lenses, mut years) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let mut unknown = 0;
+        for index in 0..self.photos.len() {
+            if !self.matches_base(index, &tokens) {
+                continue;
+            }
+            let photo = &self.photos[index];
+            let Some(analysis) = self.analysis.get(&key_of(&photo.file.path)) else { continue };
+            match Self::gear_name(analysis.camera.as_deref()) {
+                Some(name) => *cameras.entry(name.to_string()).or_default() += 1,
+                None => unknown += 1,
+            }
+            if let Some(name) = Self::gear_name(analysis.lens.as_deref()) {
+                *lenses.entry(name.to_string()).or_default() += 1;
+            }
+            if let Some(day) = day_of(Some(analysis), photo.file.modified) {
+                *years.entry(civil_from_days(day).0).or_default() += 1;
+            }
+        }
+        let mut camera_rows = Self::gear_rows(cameras);
+        if unknown > 0 {
+            camera_rows.push(GearFacet { name: "Unknown camera".into(), count: unknown, unknown: true });
+        }
+        Facets {
+            cameras: camera_rows,
+            lenses: Self::gear_rows(lenses),
+            years: years
+                .into_iter()
+                .rev()
+                .map(|(year, count)| YearFacet {
+                    year: year as i32,
+                    count,
+                    days: Days {
+                        start: stats::days_from_civil(year, 1, 1),
+                        end: stats::days_from_civil(year + 1, 1, 1),
+                        title: year.to_string(),
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    /// A trimmed camera or lens name; empty is no name.
+    fn gear_name(name: Option<&str>) -> Option<&str> {
+        name.map(str::trim).filter(|name| !name.is_empty())
+    }
+
+    /// Facet rows from counts: most used first, then by name.
+    fn gear_rows(counts: BTreeMap<String, usize>) -> Vec<GearFacet> {
+        let mut rows: Vec<GearFacet> = counts.into_iter().map(|(name, count)| GearFacet { name, count, unknown: false }).collect();
+        rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        rows
+    }
+
+    /// One camera facet, or none. Leaves the lens, day, album and search.
+    pub fn set_camera_filter(&mut self, camera: Option<Camera>) {
+        if self.camera != camera {
+            self.camera = camera;
+            self.touch();
+            self.prune_selection();
+        }
+    }
+
+    /// One lens facet, or none. Leaves the camera, day, album and search.
+    pub fn set_lens_filter(&mut self, lens: Option<String>) {
+        if self.lens != lens {
+            self.lens = lens;
+            self.touch();
+            self.prune_selection();
+        }
+    }
+
+    /// One capture-year facet, or none. Leaves the camera, lens, album and
+    /// search.
+    pub fn set_date_filter(&mut self, days: Option<Days>) {
+        if self.days != days {
+            self.days = days;
+            self.touch();
+            self.prune_selection();
+        }
+    }
+
+    /// Clears the capture-day scope.
+    pub fn clear_date_scope(&mut self) {
+        if self.days.is_some() || self.dated {
+            self.days = None;
+            self.dated = false;
+            self.touch();
+            self.prune_selection();
         }
     }
 
@@ -862,6 +1055,11 @@ impl Browse {
 
     pub fn date_filter(&self) -> Option<&Days> {
         self.days.as_ref()
+    }
+
+    /// Only frames with a capture day.
+    pub fn dated(&self) -> bool {
+        self.dated
     }
 
     /// Whether a Statistics row narrows the sheet.
@@ -1088,6 +1286,13 @@ impl Browse {
             if next_rating == photo.rating && next_flag == photo.flag {
                 continue;
             }
+            if !self.sidecars {
+                let photo = &mut self.photos[index];
+                photo.rating = next_rating;
+                photo.flag = next_flag;
+                changed += 1;
+                continue;
+            }
             let variant = photo.variant.clone().unwrap_or_else(new_variant_id);
             let patch = Patch {
                 primary: photo.variant.is_none(),
@@ -1173,11 +1378,11 @@ impl Browse {
     }
 
     /// Puts files Undo moved back where they were.
-    pub fn restore(&self, moved: &[(PathBuf, PathBuf)], bin: &mut dyn Bin) -> usize {
-        let mut back = 0;
+    pub fn restore(&self, moved: &[(PathBuf, PathBuf)], bin: &mut dyn Bin) -> Vec<(PathBuf, PathBuf)> {
+        let mut back = Vec::new();
         for (landed, original) in moved.iter().rev() {
             if bin.put_back(landed, original).is_ok() {
-                back += 1;
+                back.push((landed.clone(), original.clone()));
             }
         }
         back
@@ -1412,8 +1617,12 @@ mod tests {
         // The calendar's summary opens every dated frame in the page's range.
         browse.apply_scope(Scope { dated: true, ..Scope::default() });
         assert_eq!(browse.shown().len(), 4, "every browsed file has a day");
-        assert_eq!(browse.chips(), [Chip::Dated("Dated photographs".into())]);
-        browse.clear_chip(&Chip::Dated("Dated photographs".into()));
+        assert_eq!(browse.chips(), [Chip::Dated]);
+        assert_eq!(Chip::Dated.label(""), Chip::DATED_TITLE);
+        assert!(Chip::Search.narrows(), "a search narrows an empty sheet");
+        assert!(!Chip::Folder("Reel/a".into()).narrows(), "a folder is a place");
+        assert!(!Chip::Set(Set::Picks).narrows(), "a set is not a narrowing");
+        browse.clear_chip(&Chip::Dated);
         assert!(!browse.has_scope());
 
         std::fs::remove_dir_all(&root).unwrap();
@@ -1554,6 +1763,20 @@ mod tests {
     }
 
     #[test]
+    fn an_offline_photograph_keeps_its_last_persisted_marks() {
+        let (mut browse, root) = browsed("offline");
+        let two = Item::photo(root.join("shoot-a/two.jpg"));
+        assert_eq!(browse.set_rating(std::slice::from_ref(&two), 2, "test"), (1, None));
+        assert_eq!(browse.set_flag(std::slice::from_ref(&two), Some(Flag::Pick), "test"), (1, None));
+        std::fs::remove_file(&two.photo).unwrap();
+        browse.scan(true, true).unwrap();
+        let photo = browse.photos().iter().find(|p| p.file.path == two.photo).expect("missing row");
+        assert!(photo.missing);
+        assert_eq!((photo.rating, photo.flag), (2, Some(Flag::Pick)), "the known table keeps the latest marks");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_new_album_folder_and_an_import_keep_the_files_where_they_are() {
         let (mut browse, root) = browsed("import");
         assert_eq!(browse.new_album("Trip").unwrap(), "Trip");
@@ -1590,6 +1813,21 @@ mod tests {
     }
 
     #[test]
+    fn marks_with_sidecars_off_leave_the_file_byte_identical() {
+        let (mut browse, root) = browsed("marks-off");
+        browse.scan(true, false).unwrap();
+        let path = root.join("shoot-a/one.jpg");
+        let sidecar = root.join("shoot-a/one.jpg.negs");
+        let before = std::fs::read(&sidecar).unwrap();
+        let item = Item::photo(path.clone());
+        let (changed, failure) = browse.set_rating(std::slice::from_ref(&item), 5, "Negs");
+        assert_eq!((changed, failure), (1, None));
+        assert_eq!(std::fs::read(&sidecar).unwrap(), before);
+        assert_eq!(browse.photos().iter().find(|photo| photo.file.path == path).unwrap().rating, 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn deleting_moves_the_file_and_its_sidecar_and_undo_puts_them_back() {
         let (browse, root) = browsed("delete");
         let trash = std::env::temp_dir().join(format!("negs-browse-trash-{}", std::process::id()));
@@ -1605,7 +1843,7 @@ mod tests {
         assert_eq!(failure, None);
         assert_eq!(moved.len(), 2, "the photograph and its sidecar");
         assert!(!root.join("shoot-a/two.jpg").exists());
-        assert_eq!(browse.restore(&moved, &mut bin), 2);
+        assert_eq!(browse.restore(&moved, &mut bin).len(), 2);
         assert!(root.join("shoot-a/two.jpg").is_file());
         assert!(root.join("shoot-a/two.jpg.negs").is_file());
         assert!(browse.delete_plan(&[Item::photo(root.join("gone.jpg"))]).is_empty(), "a file not in the tree isn't deleted");
@@ -1622,5 +1860,64 @@ mod tests {
         assert_eq!(read, known);
         assert_eq!(read.mark(Path::new("/p/a.jpg")), KnownMark { rating: 3, flag: Some(Flag::Reject) });
         assert_eq!(Known::from_json(&Json::parse(b"{}").unwrap()), Known::default());
+    }
+
+    #[test]
+    fn gear_and_year_facets_count_analysed_frames_and_filter_independently() {
+        let (mut browse, root) = browsed("facets");
+        let one = root.join("shoot-a/one.jpg");
+        let two = root.join("shoot-a/two.jpg");
+        let three = root.join("shoot-a/three.cr3");
+        let four = root.join("shoot-b/four.jpg");
+        browse.set_analysis(&one, Analysis { camera: Some("Sony A7".into()), lens: Some("FE 24mm".into()), capture_day: Some("2026-03-01".into()), ..Default::default() });
+        browse.set_analysis(&two, Analysis { camera: Some("Sony A7".into()), lens: Some("FE 85mm".into()), capture_day: Some("2025-12-31".into()), ..Default::default() });
+        browse.set_analysis(&three, Analysis { capture_day: Some("2024-06-01".into()), ..Default::default() });
+        browse.set_analysis(&four, Analysis { camera: Some("Canon R5".into()), lens: Some("RF 50mm".into()), capture_day: Some("2026-03-02".into()), ..Default::default() });
+
+        let facets = browse.facets().clone();
+        let cameras: Vec<(&str, usize)> = facets.cameras.iter().map(|f| (f.name.as_str(), f.count)).collect();
+        assert_eq!(cameras, [("Sony A7", 2), ("Canon R5", 1), ("Unknown camera", 1)], "count first, letter next, unknown last");
+        let lenses: Vec<&str> = facets.lenses.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(lenses, ["FE 24mm", "FE 85mm", "RF 50mm"]);
+        let years: Vec<(i32, usize)> = facets.years.iter().map(|f| (f.year, f.count)).collect();
+        assert_eq!(years, [(2026, 2), (2025, 1), (2024, 1)], "newest first");
+        let march = facets.years[0].days.clone();
+        assert_eq!(march.start, crate::stats::parse_day("2026-01-01").unwrap());
+        assert_eq!(march.end, crate::stats::parse_day("2027-01-01").unwrap());
+
+        browse.set_camera_filter(Some(Camera::Named("Sony A7".into())));
+        assert_eq!(browse.shown().len(), 2);
+        browse.set_lens_filter(Some("FE 24mm".into()));
+        assert_eq!(browse.shown().len(), 1, "camera and lens combine");
+        browse.set_date_filter(Some(march));
+        assert_eq!(browse.shown().len(), 1);
+        assert_eq!(browse.facets().cameras[0].count, 2, "counts stay on the album basis");
+
+        browse.set_folder(Some("Reel/a".into()));
+        browse.set_search("one");
+        browse.clear_scope();
+        assert!(browse.camera_filter().is_none() && browse.lens_filter().is_none());
+        assert_eq!(browse.folder_filter(), Some("Reel/a"), "the folder stays");
+        assert_eq!(browse.search(), "one", "the search stays");
+        assert_eq!(browse.shown().len(), 1, "the folder and search stay");
+        browse.set_folder(None);
+        browse.set_search("");
+
+        let y2024 = browse.facets().years.iter().find(|f| f.year == 2024).unwrap().days.clone();
+        browse.set_date_filter(Some(y2024));
+        assert_eq!(browse.shown().len(), 1, "the year filter shows exactly what the row counted");
+        assert_eq!(browse.shown()[0].name(), "three.cr3");
+        browse.set_date_filter(None);
+
+        browse.set_search("three");
+        assert_eq!(browse.facets().cameras.iter().map(|f| f.count).sum::<usize>(), 1, "counts follow the search");
+
+        // A frame with no EXIF day takes its year from the capture time.
+        browse.set_search("");
+        let timestamp = crate::stats::days_from_civil(2023, 5, 1) * 86_400;
+        browse.set_analysis(&four, Analysis { capture_timestamp: Some(timestamp), ..Default::default() });
+        let years: Vec<(i32, usize)> = browse.facets().years.iter().map(|f| (f.year, f.count)).collect();
+        assert_eq!(years, [(2026, 1), (2025, 1), (2024, 1), (2023, 1)], "the capture time fills a missing day");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

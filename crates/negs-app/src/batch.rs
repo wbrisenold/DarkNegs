@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::engine::ExportEngine;
 use crate::model::{Edge, ExportSize, OutputFormat, SaveSettings};
+use crate::social::SlideFormat;
 use crate::state::{self, EditState};
 
 /// A batch file's name: `{name}_{film}` as a single export suggests,
@@ -93,6 +94,12 @@ pub struct Options {
     pub custom: String,
     pub existing: Existing,
     pub low_memory: bool,
+    /// Faster CPU grain, slightly different pattern.
+    #[serde(default)]
+    pub fast_grain: bool,
+    /// A named social frame to fit each developed photo into.
+    #[serde(default)]
+    pub social: Option<SlideFormat>,
     /// Handed to Lightroom when the batch ends (ticket 48): its key.
     pub lightroom: Option<String>,
 }
@@ -111,6 +118,8 @@ impl Default for Options {
             custom: "{name}_{film}".into(),
             existing: Existing::Number,
             low_memory: false,
+            fast_grain: false,
+            social: None,
             lightroom: None,
         }
     }
@@ -124,9 +133,21 @@ impl Options {
         ExportEngine::from_key(&self.engine)
     }
     pub fn size(&self) -> ExportSize {
+        if let Some(format) = self.social {
+            let (width, height) = format.pixels();
+            return ExportSize { edge: Edge::Long, pixels: width.max(height) };
+        }
         ExportSize { edge: Edge::from_key(&self.edge), pixels: self.pixels }
     }
+    /// Fast grain only on the Fast engine; Reference keeps exact grain.
+    pub fn use_fast_grain(&self) -> bool {
+        self.fast_grain && self.export_engine().allows_fast_grain()
+    }
+
     pub fn save(&self) -> SaveSettings {
+        if self.social.is_some() {
+            return SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: self.jpeg_quality };
+        }
         let bit_depth = if self.output_format() == OutputFormat::Jpeg { 8 } else { self.bit_depth };
         SaveSettings { bit_depth, color_space: SaveSettings::effective_space(self.color_space, bit_depth), jpeg_quality: self.jpeg_quality }
     }
@@ -429,7 +450,7 @@ pub fn exporting(finished: usize, total: usize, lightroom: Option<&str>) -> Stri
 
 /// The dialog's message: what the batch does, what the engine does, then
 /// the size and colour.
-pub fn message(count: usize, engine: ExportEngine, size: ExportSize, save: SaveSettings, preview_space: &str) -> String {
+pub fn message(count: usize, engine: ExportEngine, size: ExportSize, save: SaveSettings, preview_space: &str, social: Option<SlideFormat>) -> String {
     let what = if count == 0 {
         "The queue is empty: add photographs first.".to_string()
     } else if count == 1 {
@@ -441,7 +462,12 @@ pub fn message(count: usize, engine: ExportEngine, size: ExportSize, save: SaveS
         ExportEngine::Fast => "Fast looks the same as Reference, in a fraction of the time.",
         ExportEngine::Reference => "Reference is the most precise; about half a minute for each large photo.",
     };
-    let size = size.summary().map(|s| format!(" {s}.")).unwrap_or_default();
+    let size = if let Some(format) = social {
+        let (width, height) = format.pixels();
+        format!(" Fitted whole into a {width} × {height} {} frame on white, in 8-bit sRGB.", format.title())
+    } else {
+        size.summary().map(|s| format!(" {s}.")).unwrap_or_default()
+    };
     let space = save.summary(true, preview_space).map(|s| format!(" {s}.")).unwrap_or_default();
     format!("{what} {lead}{size}{space}")
 }
@@ -473,6 +499,25 @@ mod tests {
         assert_eq!(Naming::from_key("custom"), Naming::Custom);
         assert_eq!(Existing::from_key("skip"), Existing::Skip);
         assert_eq!(Existing::from_key("?"), Existing::Number);
+    }
+
+    #[test]
+    fn fast_grain_is_fast_engine_only() {
+        let mut options = Options { fast_grain: true, ..Options::default() };
+        options.engine = ExportEngine::Reference.key().into();
+        assert!(!options.use_fast_grain());
+        options.engine = ExportEngine::Fast.key().into();
+        assert!(options.use_fast_grain());
+    }
+
+    #[test]
+    fn a_social_frame_uses_the_frame_size_and_srgb_eight_bit() {
+        let mut options = Options { social: Some(SlideFormat::Post), ..Options::default() };
+        assert_eq!(options.size(), ExportSize { edge: Edge::Long, pixels: 1350 });
+        assert_eq!(options.save(), SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: options.jpeg_quality });
+        assert!(message(1, ExportEngine::Fast, options.size(), options.save(), "sRGB", options.social).contains("1080 × 1350 Post frame"));
+        options.social = Some(SlideFormat::Story);
+        assert_eq!(options.size().pixels, 1920);
     }
 
     fn item(name: &str, status: Status) -> Item {

@@ -1,6 +1,7 @@
 //! Shared preview calibration and resolution policy for desktop clients.
 use crate::params::RuntimeParams;
 use rayon::prelude::*;
+use spektrafilm_gpu::ComputeBackend;
 use spektrafilm_io::encoding::Encoding;
 use spektrafilm_math::colorspace::{self, RgbColourspace, SRGB};
 use spektrafilm_math::image::ImageBuf;
@@ -132,17 +133,97 @@ pub fn preview_dimensions(width: u32, height: u32, factor: f32, limited: bool) -
 /// at most [`PREVIEW_PIXEL_LIMIT`] pixels with its aspect ratio. Never larger
 /// than the working frame, and never the size an export develops at.
 pub fn preview_cap((width, height): (u32, u32), limited: bool) -> (u32, u32) {
+    if limited {
+        preview_cap_to((width, height), PREVIEW_PIXEL_LIMIT)
+    } else {
+        (width, height)
+    }
+}
+
+/// The preview of a `working` frame at most `max_pixels` pixels, keeping its
+/// aspect ratio. Never enlarges a frame already within the cap.
+pub fn preview_cap_to((width, height): (u32, u32), max_pixels: u64) -> (u32, u32) {
     let pixels = u64::from(width) * u64::from(height);
-    if !limited || pixels <= PREVIEW_PIXEL_LIMIT {
+    if max_pixels == 0 || pixels <= max_pixels {
         return (width, height);
     }
-    let scale = (PREVIEW_PIXEL_LIMIT as f64 / pixels as f64).sqrt();
+    let scale = (max_pixels as f64 / pixels as f64).sqrt();
     // Floor so rounding cannot exceed the cap. Bound each axis for the
     // degenerate case of a one-pixel-high or one-pixel-wide panorama.
-    (
-        ((width as f64 * scale).floor() as u32).clamp(1, PREVIEW_PIXEL_LIMIT as u32),
-        ((height as f64 * scale).floor() as u32).clamp(1, PREVIEW_PIXEL_LIMIT as u32),
-    )
+    let mut width = ((width as f64 * scale).floor() as u32).max(1);
+    let mut height = ((height as f64 * scale).floor() as u32).max(1);
+    // One-pixel clamping can still exceed the budget on a very thin frame;
+    // keep the short side and shrink the long side to the remaining pixels.
+    if u64::from(width) * u64::from(height) > max_pixels {
+        if width >= height {
+            width = (max_pixels / u64::from(height)).max(1) as u32;
+        } else {
+            height = (max_pixels / u64::from(width)).max(1) as u32;
+        }
+    }
+    (width, height)
+}
+
+/// Largest preview whose film chain fits the GPU budget with active effects.
+/// `None` when no cap is needed or the backend has no pixel cap.
+pub fn gpu_preview_cap(
+    dimensions: (u32, u32),
+    params: &RuntimeParams,
+    backend: &dyn ComputeBackend,
+) -> Option<(u32, u32)> {
+    if !backend.is_healthy() {
+        return None;
+    }
+    let max_pixels = backend.max_image_pixels()?;
+    let cap = largest_fitting_cap(dimensions, max_pixels, |candidate| {
+        film_chain_fits(candidate, params, backend)
+    })?;
+    (cap != dimensions).then_some(cap)
+}
+
+/// Largest aspect-preserving cap whose candidate frame satisfies `fits`.
+fn largest_fitting_cap(
+    dimensions: (u32, u32),
+    max_pixels: u64,
+    mut fits: impl FnMut((u32, u32)) -> bool,
+) -> Option<(u32, u32)> {
+    let base = preview_cap_to(dimensions, max_pixels);
+    if fits(base) {
+        return Some(base);
+    }
+    let mut low = 1;
+    let mut high = u64::from(base.0) * u64::from(base.1);
+    let mut best = None;
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let candidate = preview_cap_to(dimensions, mid);
+        if fits(candidate) {
+            best = Some(candidate);
+            low = mid + 1;
+        } else if mid == 1 {
+            break;
+        } else {
+            high = mid - 1;
+        }
+    }
+    best
+}
+
+/// Whether the resident film chain, with this frame's active effects, fits.
+fn film_chain_fits(
+    (width, height): (u32, u32),
+    params: &RuntimeParams,
+    backend: &dyn ComputeBackend,
+) -> bool {
+    if width == 0 || height == 0 {
+        return false;
+    }
+    let pix_um = crate::stages::filming::pixel_size_um(params.camera.film_format_mm, width, height);
+    let effects =
+        crate::pipeline::active_film_effects(params, pix_um, width, height, width, height);
+    backend
+        .film_chain_capacity_for(width, height, effects.film_chain_effects())
+        .is_ok()
 }
 
 /// The frame rendered while a slider moves: `scale` (screen pixels per
@@ -528,6 +609,61 @@ fn convert_linear(image: &mut ImageBuf, to: &RgbColourspace) {
 mod tests {
     use super::*;
     use crate::post::{BackgroundMaskLayer, PostParams, PostProcess};
+    use spektrafilm_gpu::FilmChainEffects;
+
+    struct EffectCapBackend;
+
+    impl ComputeBackend for EffectCapBackend {
+        fn max_image_pixels(&self) -> Option<u64> {
+            Some(12_000_000)
+        }
+
+        fn film_chain_capacity_for(
+            &self,
+            width: u32,
+            height: u32,
+            effects: FilmChainEffects<'_>,
+        ) -> Result<(), String> {
+            let limit = if effects.diffusion.is_some() {
+                8_000_000
+            } else {
+                12_000_000
+            };
+            if u64::from(width) * u64::from(height) > limit {
+                Err("effect workset exceeds test budget".into())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn colorspace_convert(&self, _: &ImageBuf, _: &[[f32; 3]; 3]) -> ImageBuf {
+            unreachable!("capacity-only test backend")
+        }
+
+        fn cctf_encode_srgb(&self, _: &ImageBuf) -> ImageBuf {
+            unreachable!("capacity-only test backend")
+        }
+
+        fn cctf_decode_srgb(&self, _: &ImageBuf) -> ImageBuf {
+            unreachable!("capacity-only test backend")
+        }
+
+        fn gaussian_blur(&self, _: &ImageBuf, _: f32) -> ImageBuf {
+            unreachable!("capacity-only test backend")
+        }
+
+        fn table_lookup(&self, _: &ImageBuf, _: &[f32], _: &[[f32; 3]]) -> ImageBuf {
+            unreachable!("capacity-only test backend")
+        }
+
+        fn lut3d_interp(&self, _: &ImageBuf, _: &spektrafilm_gpu::Lut3D) -> ImageBuf {
+            unreachable!("capacity-only test backend")
+        }
+
+        fn name(&self) -> &str {
+            "effect-cap test backend"
+        }
+    }
 
     #[test]
     fn area_downsample_averages_the_covered_pixels() {
@@ -556,6 +692,33 @@ mod tests {
         assert_eq!((w, h), (4242, 2828));
         assert_eq!(preview_cap((3000, 2000), true), (3000, 2000));
         assert_eq!(preview_dimensions(6000, 4000, 0.5, true), (3000, 2000));
+    }
+
+    #[test]
+    fn effect_budget_lowers_cap_to_largest_fitting_frame() {
+        let backend = EffectCapBackend;
+        let mut params = RuntimeParams::default();
+        assert_eq!(
+            gpu_preview_cap((6000, 4000), &params, &backend),
+            Some((4242, 2828))
+        );
+        assert_eq!(gpu_preview_cap((3000, 2000), &params, &backend), None);
+        params.camera.diffusion_filter.active = true;
+        assert_eq!(
+            gpu_preview_cap((6000, 4000), &params, &backend),
+            Some((3464, 2309))
+        );
+    }
+
+    #[test]
+    fn preview_pixel_cap_keeps_the_aspect_and_never_exceeds_the_budget() {
+        let (w, h) = preview_cap_to((6000, 4000), 19_000_000);
+        assert!(u64::from(w) * u64::from(h) <= 19_000_000);
+        assert_eq!((w, h), (5338, 3559));
+        assert_eq!(preview_cap_to((832, 1248), 19_000_000), (832, 1248));
+        assert_eq!(preview_cap_to((10_000, 1), 1), (1, 1));
+        assert_eq!(preview_cap_to((10_000, 1), 5000), (5000, 1));
+        assert_eq!(preview_cap_to((6000, 4000), 0), (6000, 4000));
     }
 
     #[test]

@@ -355,11 +355,7 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
                     div()
                         .id("status-zoom-fit")
                         .tooltip(crate::tooltip::tip(
-                            if cfg!(target_os = "macos") {
-                                "Fit photograph (⌘0)"
-                            } else {
-                                "Fit photograph (Ctrl+0)"
-                            },
+                            "Fit photograph (Ctrl+0)",
                             theme,
                         ))
                         .text_color(if fit_active { paper } else { dim })
@@ -376,11 +372,7 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
                     div()
                         .id("status-zoom-100")
                         .tooltip(crate::tooltip::tip(
-                            if cfg!(target_os = "macos") {
-                                "Actual size (⌘1)"
-                            } else {
-                                "Actual size (Ctrl+1)"
-                            },
+                            "Actual size (Ctrl+1)",
                             theme,
                         ))
                         .text_color(if !fit_active { paper } else { dim })

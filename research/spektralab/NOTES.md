@@ -51,7 +51,7 @@ Tags used below: **[read]** = seen in the repo; **[inferred]** = my conclusion, 
    4) restores the light that clipped highlights lost. Negs ships `cinestill_800t` and
    `cinestill_400d`. *Why it matters:* the stock Gaussian `no` preset does not look like CineStill
    (their own finding, from scans). *Effort:* medium (one new PSF path, plus headroom gating). The code
-   is GPL-3.0-or-later, so it can go into GPL-3.0-only Negs with credit. The constants were tuned on
+   is GPL-3.0-or-later, so it can go into AGPL-3.0-only Negs with credit. The constants were tuned on
    the owner's scans and an "LLM study" ("GPT Astra").
 
 4. **Checking grain by its distribution, not pixel by pixel.** `engine/tests/parity_grain.py`
@@ -295,10 +295,10 @@ cannot be rebuilt from the repo. [read]
 ## 5. Licences
 
 - **Code:** GPL-3.0-or-later (README "Credits and licence"; `LICENSE.txt` at the root added
-  `c1447c6` 2026-10-29; `license/LICENSE`; `CITATION.cff`). Negs is GPL-3.0-only (`Cargo.toml:19`),
+  `c1447c6` 2026-10-29; `license/LICENSE`; `CITATION.cff`). Negs is AGPL-3.0-only (`Cargo.toml:19`),
   so porting their code (halation PSF fit, camera-filter normalisation, test logic) is allowed,
-  with credit to Hanze Qiu / SpektraLab. [read; compatibility inferred: "or-later" code can be
-  used under GPL-3.0]
+  with credit to Hanze Qiu / SpektraLab. [read; compatibility inferred: GPLv3 section 13
+  allows combining it into the AGPL-3.0 work; the code stays GPL-3.0-or-later]
 - **Upstream profiles and LUTs:** CC BY-SA 4.0 (`license/SPEKTRAFILM_LICENSE.txt`, preamble v1.1
   2026-05-28). Their bundled `Profiles-and-LUTs-CHANGELOG.txt` says the profiles are "UNMODIFIED",
   yet `d04eccf` added `edr_tone_map` to the 8 papers. Their changelog is stale. That is their

@@ -2,37 +2,35 @@
 
 ## Stack
 
-- Rust workspace in `crates/`: `spektrafilm-core` (pipeline, film, print),
-  `spektrafilm-io` (RAW decode, metadata, gain maps), `negs-library`,
-  `negs-scopes`, plus CLI, GPU, native bridge and wasm
-  front-ends.
-- SwiftUI app in `macos/`, packaged by `scripts/package_macos_app.sh`.
-- `spektrafilm-native` is the JSON-lines bridge the app drives; it owns no
-  presentation.
-
-## Central abstractions
-
-- **Pipeline**: linear scene RGB → film exposure → density → print → scan,
-  parameterised by `params`.
-- **Preview scale**: `EditorModel.rawPreviewScale(requested:)` clamps interactive
-  work to 38% of source dimensions. Full-resolution export never goes through it.
+- `app/` is the Linux GPUI desktop application.
+- `crates/negs-app/` owns toolkit-independent editing, Library, export and
+  session behavior.
+- `crates/spektrafilm-core/` owns the film pipeline and tiled export.
+- `crates/spektrafilm-io/` owns image input/output, RAW development and
+  metadata. FlashRaw develops every camera RAW; rawler is used for TIFF/EXIF
+  metadata support.
+- `crates/spektrafilm-native/` exposes the image engine to the desktop app.
 
 ## Data flow
 
-RAW → `spektrafilm-io` decode (cached) → reduced-area preview pipeline →
-display. Export re-runs the same model at full resolution in tiles
-(`tiled_export.rs`).
+RAW input → FlashRaw decode → reduced-area interactive preview → GPUI canvas.
+Export develops the current edits at the requested size through the native
+engine and writes the selected output format. The saved photograph crop is
+shared by Develop and export.
+
+Social export is being implemented in the same GPUI app. Its design and
+implementation tickets live in [`social-export-design.md`](social-export-design.md)
+and [`tickets/social-export/`](tickets/social-export/README.md).
 
 ## Security and data
 
-Photographs never leave the machine: every edit, mask and export runs
-locally, with no account, telemetry or hosted service. The only network use is
-fetching public model weights on first use (LaMa repair, depth masks) and the
-optional update check. User photos and licensed LUTs
-never enter Git.
+Photographs, edits and exports stay on the local machine. Edits are stored in
+sidecars and the originals are not modified. Network access is limited to
+optional update checks and downloading explicitly requested model data.
 
 ## Constraints
 
-Intel macOS (`x86_64-apple-darwin`) is the active workstation target; Apple
-Silicon and the web build must keep compiling. Builds serialise, and the warm
-tree under `target/macos-app` is reused.
+Linux is the only supported desktop target. New desktop code belongs in the
+GPUI app and shared Rust crates. The crop remains one saved sidecar value; a
+format choice does not create another photograph crop. See
+[`adr/0001-linux-only-desktop.md`](adr/0001-linux-only-desktop.md).

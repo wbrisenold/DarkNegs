@@ -387,6 +387,164 @@ pub fn layer_particle_model(
     density
 }
 
+/// SplitMix64 finalizer. Counter-based: no carried state.
+#[inline]
+fn splitmix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Uniform in (0, 1) from `(pixel, stream, counter)`. Four independent
+/// counters per normal, unrolled as lanes.
+#[inline]
+fn counter_uniform(gidx: u32, stream: u32, counter: u64) -> f32 {
+    let key = ((gidx as u64) << 32) ^ stream as u64;
+    let z = splitmix64(key ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    ((z >> 40) as f32 + 0.5) * (1.0 / 16_777_216.0)
+}
+
+/// Mean 0, variance 1: four uniforms, exact moments, bounded tails.
+#[inline]
+fn normal_counter(gidx: u32, stream: u32, draw: u64) -> f32 {
+    let c = draw * 4;
+    let sum = counter_uniform(gidx, stream, c)
+        + counter_uniform(gidx, stream, c + 1)
+        + counter_uniform(gidx, stream, c + 2)
+        + counter_uniform(gidx, stream, c + 3);
+    (sum - 2.0) * 1.732_050_8
+}
+
+/// Poisson by normal approximation above λ = 10; exact inversion below.
+/// Thinning makes N ~ Poisson(npp·p / sat) directly, so one draw suffices.
+#[inline]
+fn poisson_counter(lambda: f32, gidx: u32, stream: u32) -> f32 {
+    if lambda >= 10.0 {
+        return (lambda + lambda.sqrt() * normal_counter(gidx, stream, 0))
+            .round()
+            .max(0.0);
+    }
+    let enlam = (-lambda).exp();
+    let mut x = 0.0;
+    let mut prod = 1.0;
+    let mut k = 0u64;
+    while prod > enlam {
+        prod *= counter_uniform(gidx, stream, k);
+        if prod > enlam {
+            x += 1.0;
+        }
+        k += 1;
+    }
+    x
+}
+
+/// Fast counterpart of `layer_particle_model`: counter-based uniforms,
+/// normal-approximated counts. Same mean and variance, different pattern.
+/// MT19937 stays in `layer_particle_model` for Reference.
+#[allow(clippy::too_many_arguments)]
+fn layer_particle_model_fast(
+    density: Vec<Scalar>,
+    width: u32,
+    height: u32,
+    density_max: f64,
+    n_particles_per_pixel: f64,
+    grain_uniformity: f64,
+    seed: u32,
+    dye_cloud_sigma_px: f64,
+) -> Vec<Scalar> {
+    layer_particle_model_fast_at(
+        density,
+        width,
+        height,
+        density_max,
+        n_particles_per_pixel,
+        grain_uniformity,
+        seed,
+        dye_cloud_sigma_px,
+        |idx| idx as u32,
+    )
+}
+
+/// Fast layer with global pixel index. Tiled CPU passes full-frame index,
+/// so counters stay seamless at tile edges.
+#[allow(clippy::too_many_arguments)]
+fn layer_particle_model_fast_at<F>(
+    mut density: Vec<Scalar>,
+    width: u32,
+    height: u32,
+    density_max: f64,
+    n_particles_per_pixel: f64,
+    grain_uniformity: f64,
+    seed: u32,
+    dye_cloud_sigma_px: f64,
+    pixel_index: F,
+) -> Vec<Scalar>
+where
+    F: Fn(usize) -> u32 + Sync,
+{
+    let dmax = density_max as f32;
+    let npp = n_particles_per_pixel as f32;
+    let gu = grain_uniformity as f32;
+    if !(n_particles_per_pixel.is_finite() && n_particles_per_pixel > 0.0) {
+        for d in &mut density {
+            let p = (to_f64(*d) as f32 / dmax).clamp(1e-6, 1.0 - 1e-6);
+            *d = from_f64(p as f64 * density_max);
+        }
+        return density;
+    }
+    let od_particle = dmax / npp;
+    density.par_iter_mut().enumerate().for_each(|(idx, d)| {
+        let p = (to_f64(*d) as f32 / dmax).clamp(1e-6, 1.0 - 1e-6);
+        let saturation = 1.0 - p * gu * (1.0 - 1e-6);
+        let developed = poisson_counter(npp * p / saturation, pixel_index(idx), seed);
+        *d = from_f64((developed * od_particle * saturation) as f64);
+    });
+    blur_plane(&mut density, width, height, dye_cloud_sigma_px);
+    density
+}
+
+/// Counter-based micro-structure for Fast grain. Global pixel index makes
+/// previews and tiles use same clump field.
+fn add_micro_structure_counter(
+    plane: &mut [Scalar],
+    width: u32,
+    height: u32,
+    micro_structure: [f64; 2],
+    pixel_size_um: f64,
+    lane: u32,
+    tile_origin: (u32, u32, u32),
+) {
+    let Some((sigma, blur_px)) = micro_structure_on(micro_structure, pixel_size_um) else {
+        return;
+    };
+    let (ox, oy, full_w) = tile_origin;
+    let sigma2 = (sigma * sigma).ln_1p();
+    let s = sigma2.sqrt();
+    let key = 1000u32 + lane * 2;
+    let mut clumping: Vec<Scalar> = (0..plane.len())
+        .into_par_iter()
+        .map(|idx| {
+            let lx = (idx as u32) % width;
+            let ly = (idx as u32) / width;
+            let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
+            let hash_u = |k: u32| -> f64 {
+                (((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0)) as f64
+            };
+            let u1 = hash_u(key);
+            let u2 = hash_u(key + 1);
+            let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+            from_f64((z * s - 0.5 * sigma2).exp())
+        })
+        .collect();
+    if blur_px > 0.4 {
+        blur_plane(&mut clumping, width, height, blur_px);
+    }
+    for (v, c) in plane.iter_mut().zip(&clumping) {
+        *v *= *c;
+    }
+}
+
 /// Upstream `add_micro_structure` on one channel: multiplicative lognormal
 /// clumping with mean 1, when the clumps are at least 5 % of a pixel.
 fn add_micro_structure(
@@ -482,6 +640,53 @@ pub fn apply_grain(
     monochrome: bool,
     serial_channels: bool,
 ) -> ImageBuf {
+    apply_grain_impl(
+        density_cmy,
+        pixel_size_um,
+        settings,
+        curves,
+        positive,
+        monochrome,
+        serial_channels,
+        false,
+    )
+}
+
+/// Fast CPU grain: counter-based uniforms and normal-approximated counts.
+/// Not for Reference; `apply_grain` keeps the exact MT19937 path.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_grain_fast(
+    density_cmy: ImageBuf,
+    pixel_size_um: f64,
+    settings: &GrainSettings,
+    curves: &GrainCurves,
+    positive: bool,
+    monochrome: bool,
+    serial_channels: bool,
+) -> ImageBuf {
+    apply_grain_impl(
+        density_cmy,
+        pixel_size_um,
+        settings,
+        curves,
+        positive,
+        monochrome,
+        serial_channels,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_grain_impl(
+    density_cmy: ImageBuf,
+    pixel_size_um: f64,
+    settings: &GrainSettings,
+    curves: &GrainCurves,
+    positive: bool,
+    monochrome: bool,
+    serial_channels: bool,
+    fast: bool,
+) -> ImageBuf {
     let stage_timings = stage_timings_enabled();
     let (w, h) = (density_cmy.width, density_cmy.height);
     let lp = layer_grain_params(curves, settings, pixel_size_um);
@@ -503,16 +708,31 @@ pub fn apply_grain(
                 from_f64(layer_density(curves, pos, l, ch)) + dmin_l
             })
             .collect();
-        let g = layer_particle_model(
-            layer,
-            w,
-            h,
-            lp.density_max_layers[l][ch],
-            lp.n_particles_per_pixel[l][ch],
-            settings.uniformity[ch],
-            (ch + 10 * l) as u32,
-            lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch),
-        );
+        let seed = (ch + 10 * l) as u32;
+        let sigma = lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch);
+        let g = if fast {
+            layer_particle_model_fast(
+                layer,
+                w,
+                h,
+                lp.density_max_layers[l][ch],
+                lp.n_particles_per_pixel[l][ch],
+                settings.uniformity[ch],
+                seed,
+                sigma,
+            )
+        } else {
+            layer_particle_model(
+                layer,
+                w,
+                h,
+                lp.density_max_layers[l][ch],
+                lp.n_particles_per_pixel[l][ch],
+                settings.uniformity[ch],
+                seed,
+                sigma,
+            )
+        };
         print_stage_timing(stage_timings, "grain.layer_particle_model", t);
         g
     };
@@ -528,14 +748,27 @@ pub fn apply_grain(
 
             // Upstream `_finalize_grain`, which is per channel throughout.
             let t = Instant::now();
-            add_micro_structure(
-                &mut grain,
-                w,
-                h,
-                settings.micro_structure,
-                pixel_size_um,
-                100 + ch as u32,
-            );
+            if fast {
+                let lane = if monochrome { 0 } else { ch as u32 };
+                add_micro_structure_counter(
+                    &mut grain,
+                    w,
+                    h,
+                    settings.micro_structure,
+                    pixel_size_um,
+                    lane,
+                    (0, 0, w),
+                );
+            } else {
+                add_micro_structure(
+                    &mut grain,
+                    w,
+                    h,
+                    settings.micro_structure,
+                    pixel_size_um,
+                    100 + ch as u32,
+                );
+            }
             blur_plane(&mut grain, w, h, settings.blur);
             if settings.mult_usm_amount > 0.0 && settings.mult_usm_sigma > 0.0 {
                 multiplicative_unsharp_mask(
@@ -808,11 +1041,50 @@ fn pcg_binomial(n: f64, p: f64, rng: &mut PixelPcg32) -> f64 {
     }
 }
 
-/// Tiled CPU grain with per-pixel PCG32 streams indexed by global coordinates
-/// `(ox + lx, oy + ly)` (matching `grain.wgsl` and `grain_micro.wgsl`), so CPU
-/// fallback tiles are seamless across boundaries. With
-/// `mult_usm_sums_override` as `Some([Σbefore_rgb, Σafter_rgb])`, applies that
-/// global renormalization ratio instead of a tile-local one.
+/// One Fast sub-layer of a tile. Counters index full frame, so tile fields
+/// join without seams.
+#[allow(clippy::too_many_arguments)]
+fn fast_layer_tiled(
+    density_cmy: &ImageBuf,
+    interp: &LayerInterp,
+    curves: &GrainCurves,
+    lp: &LayerGrainParams,
+    settings: &GrainSettings,
+    l: usize,
+    ch: usize,
+    tile_origin: (u32, u32, u32),
+) -> Vec<Scalar> {
+    let (w, h) = (density_cmy.width, density_cmy.height);
+    let (ox, oy, full_w) = tile_origin;
+    let dmin_l = from_f64(lp.density_min_layers[l][ch]);
+    let layer: Vec<Scalar> = density_cmy
+        .data
+        .par_chunks_exact(3)
+        .map(|px| {
+            let pos = interp.locate(to_f64(px[ch]));
+            from_f64(layer_density(curves, pos, l, ch)) + dmin_l
+        })
+        .collect();
+    layer_particle_model_fast_at(
+        layer,
+        w,
+        h,
+        lp.density_max_layers[l][ch],
+        lp.n_particles_per_pixel[l][ch],
+        settings.uniformity[ch],
+        (ch + l * 10) as u32,
+        lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch),
+        |idx| {
+            let lx = (idx as u32) % w;
+            let ly = (idx as u32) / w;
+            (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox)
+        },
+    )
+}
+
+/// Tiled CPU grain. Exact mode uses per-pixel PCG32 streams; Fast mode uses
+/// global counters. Both index full-frame coordinates, so tiles are seamless.
+/// `mult_usm_sums_override` supplies global USM ratio for pass 2.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_grain_tiled(
     density_cmy: ImageBuf,
@@ -822,6 +1094,7 @@ pub fn apply_grain_tiled(
     positive: bool,
     monochrome: bool,
     tile_origin: (u32, u32, u32),
+    fast: bool,
     mult_usm_sums_override: Option<[f32; 6]>,
 ) -> ImageBuf {
     let (w, h) = (density_cmy.width, density_cmy.height);
@@ -836,67 +1109,54 @@ pub fn apply_grain_tiled(
         let interp = &interps[ch];
         let mut grain = vec![ZERO; (w as usize) * (h as usize)];
         for l in 0..n_layers {
-            let dmin_l = lp.density_min_layers[l][ch];
-            let dmax = lp.density_max_layers[l][ch];
-            let npp = lp.n_particles_per_pixel[l][ch];
-            let gu = settings.uniformity[ch];
-            let seed_ch = if monochrome { 0 } else { ch };
-            let layer_seed = (seed_ch + l * 10) as u32;
-            let mut layer: Vec<Scalar> = density_cmy
-                .data
-                .par_chunks_exact(3)
-                .enumerate()
-                .map(|(idx, px)| {
-                    let pos = interp.locate(to_f64(px[ch]));
-                    let d = layer_density(curves, pos, l, ch) + dmin_l;
-                    let p = (d / dmax).clamp(1e-6, 1.0 - 1e-6);
-                    if !(npp.is_finite() && npp > 0.0) {
-                        return from_f64(p * dmax);
-                    }
-                    let sat = 1.0 - p * gu * (1.0 - 1e-6);
-                    let lx = (idx as u32) % w;
-                    let ly = (idx as u32) / w;
-                    let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
-                    let mut rng = PixelPcg32::new(layer_seed, gidx);
-                    let n_seeds = pcg_poisson(npp / sat, &mut rng);
-                    let developed = pcg_binomial(n_seeds, p, &mut rng);
-                    from_f64(developed * (dmax / npp) * sat)
-                })
-                .collect();
-            blur_plane(&mut layer, w, h, lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch));
+            let layer = if fast {
+                fast_layer_tiled(&density_cmy, interp, curves, &lp, settings, l, ch, tile_origin)
+            } else {
+                let dmin_l = lp.density_min_layers[l][ch];
+                let dmax = lp.density_max_layers[l][ch];
+                let npp = lp.n_particles_per_pixel[l][ch];
+                let gu = settings.uniformity[ch];
+                let seed_ch = if monochrome { 0 } else { ch };
+                let layer_seed = (seed_ch + l * 10) as u32;
+                let mut layer: Vec<Scalar> = density_cmy
+                    .data
+                    .par_chunks_exact(3)
+                    .enumerate()
+                    .map(|(idx, px)| {
+                        let pos = interp.locate(to_f64(px[ch]));
+                        let d = layer_density(curves, pos, l, ch) + dmin_l;
+                        let p = (d / dmax).clamp(1e-6, 1.0 - 1e-6);
+                        if !(npp.is_finite() && npp > 0.0) {
+                            return from_f64(p * dmax);
+                        }
+                        let sat = 1.0 - p * gu * (1.0 - 1e-6);
+                        let lx = (idx as u32) % w;
+                        let ly = (idx as u32) / w;
+                        let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
+                        let mut rng = PixelPcg32::new(layer_seed, gidx);
+                        let n_seeds = pcg_poisson(npp / sat, &mut rng);
+                        let developed = pcg_binomial(n_seeds, p, &mut rng);
+                        from_f64(developed * (dmax / npp) * sat)
+                    })
+                    .collect();
+                blur_plane(&mut layer, w, h, lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch));
+                layer
+            };
             for (s, v) in grain.iter_mut().zip(&layer) {
                 *s += *v;
             }
         }
 
-        // Micro-structure (matching `grain_micro.wgsl`).
-        if let Some((sigma, blur_px)) = micro_structure_on(settings.micro_structure, pixel_size_um) {
-            let sigma2 = (sigma * sigma).ln_1p();
-            let s = sigma2.sqrt();
-            let lane = if monochrome { 0u32 } else { ch as u32 };
-            let key = 1000u32 + lane * 2;
-            let mut clumping: Vec<Scalar> = (0..(w as usize) * (h as usize))
-                .into_par_iter()
-                .map(|idx| {
-                    let lx = (idx as u32) % w;
-                    let ly = (idx as u32) / w;
-                    let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
-                    let hash_u = |k: u32| -> f64 {
-                        (((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0)) as f64
-                    };
-                    let u1 = hash_u(key);
-                    let u2 = hash_u(key + 1);
-                    let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
-                    from_f64((z * s - 0.5 * sigma2).exp())
-                })
-                .collect();
-            if blur_px > 0.4 {
-                blur_plane(&mut clumping, w, h, blur_px);
-            }
-            for (v, c) in grain.iter_mut().zip(&clumping) {
-                *v *= *c;
-            }
-        }
+        let lane = if monochrome { 0 } else { ch as u32 };
+        add_micro_structure_counter(
+            &mut grain,
+            w,
+            h,
+            settings.micro_structure,
+            pixel_size_um,
+            lane,
+            tile_origin,
+        );
 
         blur_plane(&mut grain, w, h, settings.blur);
 
@@ -948,6 +1208,7 @@ pub fn apply_grain_tiled(
 /// Pass-1 CPU counterpart of `ChainOutput::GrainUsmSums`: tiled CPU grain
 /// through USM combine, returning exact 64-bit fixed-point (scale 2^16)
 /// `[Σbefore_rgb, Σafter_rgb]` over `crop = (crop_x, crop_y, crop_w, crop_h)`.
+/// `fast` uses same global counters and fields as pass 2.
 #[allow(clippy::too_many_arguments)]
 pub fn grain_usm_sums_tiled(
     density_cmy: &ImageBuf,
@@ -958,6 +1219,7 @@ pub fn grain_usm_sums_tiled(
     monochrome: bool,
     tile_origin: (u32, u32, u32),
     crop: (u32, u32, u32, u32),
+    fast: bool,
 ) -> [u64; 6] {
     let (w, h) = (density_cmy.width, density_cmy.height);
     let (ox, oy, full_w) = tile_origin;
@@ -974,65 +1236,53 @@ pub fn grain_usm_sums_tiled(
         let interp = &interps[ch];
         let mut grain = vec![ZERO; (w as usize) * (h as usize)];
         for l in 0..n_layers {
-            let dmin_l = lp.density_min_layers[l][ch];
-            let dmax = lp.density_max_layers[l][ch];
-            let npp = lp.n_particles_per_pixel[l][ch];
-            let gu = settings.uniformity[ch];
-            let seed_ch = if monochrome { 0 } else { ch };
-            let layer_seed = (seed_ch + l * 10) as u32;
-            let mut layer: Vec<Scalar> = density_cmy
-                .data
-                .par_chunks_exact(3)
-                .enumerate()
-                .map(|(idx, px)| {
-                    let pos = interp.locate(to_f64(px[ch]));
-                    let d = layer_density(curves, pos, l, ch) + dmin_l;
-                    let p = (d / dmax).clamp(1e-6, 1.0 - 1e-6);
-                    if !(npp.is_finite() && npp > 0.0) {
-                        return from_f64(p * dmax);
-                    }
-                    let sat = 1.0 - p * gu * (1.0 - 1e-6);
-                    let lx = (idx as u32) % w;
-                    let ly = (idx as u32) / w;
-                    let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
-                    let mut rng = PixelPcg32::new(layer_seed, gidx);
-                    let n_seeds = pcg_poisson(npp / sat, &mut rng);
-                    let developed = pcg_binomial(n_seeds, p, &mut rng);
-                    from_f64(developed * (dmax / npp) * sat)
-                })
-                .collect();
-            blur_plane(&mut layer, w, h, lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch));
+            let layer = if fast {
+                fast_layer_tiled(&density_cmy, interp, curves, &lp, settings, l, ch, tile_origin)
+            } else {
+                let dmin_l = lp.density_min_layers[l][ch];
+                let dmax = lp.density_max_layers[l][ch];
+                let npp = lp.n_particles_per_pixel[l][ch];
+                let gu = settings.uniformity[ch];
+                let seed_ch = if monochrome { 0 } else { ch };
+                let layer_seed = (seed_ch + l * 10) as u32;
+                let mut layer: Vec<Scalar> = density_cmy
+                    .data
+                    .par_chunks_exact(3)
+                    .enumerate()
+                    .map(|(idx, px)| {
+                        let pos = interp.locate(to_f64(px[ch]));
+                        let d = layer_density(curves, pos, l, ch) + dmin_l;
+                        let p = (d / dmax).clamp(1e-6, 1.0 - 1e-6);
+                        if !(npp.is_finite() && npp > 0.0) {
+                            return from_f64(p * dmax);
+                        }
+                        let sat = 1.0 - p * gu * (1.0 - 1e-6);
+                        let lx = (idx as u32) % w;
+                        let ly = (idx as u32) / w;
+                        let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
+                        let mut rng = PixelPcg32::new(layer_seed, gidx);
+                        let n_seeds = pcg_poisson(npp / sat, &mut rng);
+                        let developed = pcg_binomial(n_seeds, p, &mut rng);
+                        from_f64(developed * (dmax / npp) * sat)
+                    })
+                    .collect();
+                blur_plane(&mut layer, w, h, lp.dye_cloud_sigma(settings.blur_dye_clouds_um, l, ch));
+                layer
+            };
             for (s, v) in grain.iter_mut().zip(&layer) {
                 *s += *v;
             }
         }
-        if let Some((sigma, blur_px)) = micro_structure_on(settings.micro_structure, pixel_size_um) {
-            let sigma2 = (sigma * sigma).ln_1p();
-            let s = sigma2.sqrt();
-            let lane = if monochrome { 0u32 } else { ch as u32 };
-            let key = 1000u32 + lane * 2;
-            let mut clumping: Vec<Scalar> = (0..(w as usize) * (h as usize))
-                .into_par_iter()
-                .map(|idx| {
-                    let lx = (idx as u32) % w;
-                    let ly = (idx as u32) / w;
-                    let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
-                    let hash_u = |k: u32| -> f64 {
-                        (((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0)) as f64
-                    };
-                    let u1 = hash_u(key);
-                    let u2 = hash_u(key + 1);
-                    let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
-                    from_f64((z * s - 0.5 * sigma2).exp())
-                })
-                .collect();
-            if blur_px > 0.4 {
-                blur_plane(&mut clumping, w, h, blur_px);
-            }
-            for (v, c) in grain.iter_mut().zip(&clumping) {
-                *v *= *c;
-            }
-        }
+        let lane = if monochrome { 0 } else { ch as u32 };
+        add_micro_structure_counter(
+            &mut grain,
+            w,
+            h,
+            settings.micro_structure,
+            pixel_size_um,
+            lane,
+            tile_origin,
+        );
         blur_plane(&mut grain, w, h, settings.blur);
         for v in grain.iter_mut() {
             *v = v.max(ZERO);

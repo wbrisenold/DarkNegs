@@ -47,8 +47,7 @@ pub fn seconds_since_1970(time: SystemTime) -> f64 {
 /// file; `engine` identifies the helper and its data. Thumbnails are a
 /// cache per machine, so the path and time are this machine's.
 pub fn key(path: &str, size: Option<u64>, modified: f64, variant: Option<&str>, look: &str, engine: &str) -> String {
-    let size = size.map(|s| s as i64).unwrap_or(-1);
-    let text = format!("1|{path}|{size}|{}|{}|{look}|{engine}", swift_double_description(modified), variant.unwrap_or(""));
+    let text = format!("1|{path}|{}|{look}|{engine}", metadata_fields(size, modified, variant));
     digest16(text.as_bytes())
 }
 
@@ -56,9 +55,14 @@ pub fn key(path: &str, size: Option<u64>, modified: f64, variant: Option<&str>, 
 /// in after an update until the photograph is developed again
 /// (`EditedThumbnailStore.looseKey`).
 pub fn loose_key(path: &str, size: Option<u64>, modified: f64, variant: Option<&str>, look: &str) -> String {
-    let size = size.map(|s| s as i64).unwrap_or(-1);
-    let text = format!("loose|1|{path}|{size}|{}|{}|{look}", swift_double_description(modified), variant.unwrap_or(""));
+    let text = format!("loose|1|{path}|{}|{look}", metadata_fields(size, modified, variant));
     digest16(text.as_bytes())
+}
+
+/// The size, modified date and variant fields both names share.
+fn metadata_fields(size: Option<u64>, modified: f64, variant: Option<&str>) -> String {
+    let size = size.map(|s| s as i64).unwrap_or(-1);
+    format!("{size}|{}|{}", swift_double_description(modified), variant.unwrap_or(""))
 }
 
 #[cfg(test)]

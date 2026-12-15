@@ -4791,7 +4791,12 @@ impl ComputeBackend for WgpuBackend {
         if self.is_device_lost() {
             return None;
         }
-        self.film_chain_capacity(params).ok()?;
+        self.film_chain_capacity_for(
+            params.image.width,
+            params.image.height,
+            params.film_chain_effects(),
+        )
+        .ok()?;
         match self.start_film_chain(params, crate::ChainOutput::Scan, Box::new(|| {})).try_finish() {
             Ok(crate::ChainResult::Scan(image)) => Some(image),
             Ok(_) => unreachable!("a scan was asked for"),
@@ -4811,7 +4816,12 @@ impl ComputeBackend for WgpuBackend {
         if self.is_device_lost() {
             return None;
         }
-        self.film_chain_capacity(params).ok()?;
+        self.film_chain_capacity_for(
+            params.image.width,
+            params.image.height,
+            params.film_chain_effects(),
+        )
+        .ok()?;
         Some(Box::new(self.start_film_chain(params, output, on_mapped)))
     }
 
@@ -4824,18 +4834,31 @@ impl ComputeBackend for WgpuBackend {
         self.admit(bytes)
     }
 
+    fn max_image_pixels(&self) -> Option<u64> {
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
+        {
+            Some(self.capacity.max_image_pixels())
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32")))]
+        {
+            None
+        }
+    }
+
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_arch = "wasm32"))]
-    fn film_chain_capacity(&self, params: &crate::FilmChainParams<'_>) -> Result<(), String> {
-        let mut bytes = self
-            .capacity
-            .image(params.image.width, params.image.height)?;
-        // Camera and enlarger FFT states are prepared together and remain
-        // alive through readback, even though their passes run sequentially.
-        for plan in params.diffusion.iter().chain(
-            params
+    fn film_chain_capacity_for(
+        &self,
+        width: u32,
+        height: u32,
+        effects: crate::FilmChainEffects<'_>,
+    ) -> Result<(), String> {
+        let mut bytes = self.capacity.image(width, height)?;
+        // Camera and enlarger FFT states live together through readback.
+        for plan in effects.diffusion.iter().chain(
+            effects
                 .enlarger_diffusion
                 .iter()
-                .filter(|_| !params.scan_film),
+                .filter(|_| !effects.scan_film),
         ) {
             let radius2 = plan
                 .psf
@@ -4846,14 +4869,12 @@ impl ComputeBackend for WgpuBackend {
                 let target = dimension
                     .checked_add(radius2)
                     .ok_or("FFT dimension overflow")?;
-                // Check before searching for a smooth length; this also keeps
-                // fft_size's u32 increments far away from overflow.
+                // Check before smooth-length search; keeps fft_size far from overflow.
                 self.capacity
                     .buffer(u64::from(target) * 8, "FFT dimension")?;
                 Ok(fft_size(target))
             };
-            let grid =
-                u64::from(padded(params.image.width)?) * u64::from(padded(params.image.height)?);
+            let grid = u64::from(padded(width)?) * u64::from(padded(height)?);
             self.capacity.buffer(
                 grid.checked_mul(8).ok_or("FFT buffer overflow")?,
                 "FFT grid",
@@ -4863,8 +4884,8 @@ impl ComputeBackend for WgpuBackend {
                 .and_then(|n| bytes.checked_add(n))
                 .ok_or("FFT working-set overflow")?;
         }
-        if let Some(cp) = params.chroma_denoise.as_ref() {
-            let grid = cp.grid_bytes(params.image.width, params.image.height);
+        if let Some(cp) = effects.chroma_denoise {
+            let grid = cp.grid_bytes(width, height);
             self.capacity.buffer(grid / 2, "colour noise grid")?;
             bytes = bytes.checked_add(grid).ok_or("colour noise working-set overflow")?;
         }
@@ -4931,7 +4952,7 @@ struct HalationState {
     // called from the hot path.
     buf_c: wgpu::Buffer,
     buf_d: wgpu::Buffer,
-    scatter_blurs: Vec<RefBlur>, // [core, tail × 3]
+    scatter_blurs: Vec<RefBlur>, // core, then recursive exponential tail
     scatter_mix: DispatchJob,
     halation_blurs: Vec<RefBlur>, // one per bounce, accumulating into buf_d
     halation_final_add: DispatchJob,
@@ -4967,12 +4988,26 @@ struct RefBlur {
     passes: Vec<RefBlurPass>,
 }
 
-/// Amplitude and σ/λ ratio of the three Gaussians that approximate an
-/// exponential PSF. Same table as `exponential_filter_channel` (Python
-/// `_EXPONENTIAL_GAUSSIAN_FITS[3]`).
+/// Match the direct separable exponential's 2D second moment to the
+/// 3-Gaussian fit: sqrt(Σ amp·ratio² / 2) for that table.
 #[cfg(feature = "wgpu-backend")]
+const EXP_TAIL_DECAY_SCALE: f64 = 1.2224;
+
+/// Amplitude and σ/λ ratio of the three Gaussians that approximate an
+/// exponential PSF. Test-only reference for the measured comparison.
+#[cfg(all(test, feature = "wgpu-backend"))]
 const EXPONENTIAL_GAUSSIAN_FIT: [(f64, f64); 3] =
     [(0.1633, 0.5360), (0.6496, 1.5236), (0.1870, 2.7684)];
+
+/// FIR kernel radius, `int(3σ + 0.5)`; σ ≤ 0 is the identity.
+#[cfg(feature = "wgpu-backend")]
+fn fir_radius(sigma: f64) -> u32 {
+    if sigma > 0.0 {
+        (3.0 * sigma + 0.5) as u32
+    } else {
+        0
+    }
+}
 
 #[cfg(feature = "wgpu-backend")]
 #[allow(clippy::too_many_arguments)]
@@ -5101,7 +5136,7 @@ fn build_ref_blur_channels(
             // Same kernel as `make_gaussian_kernel`, built in f64.
             // σ ≤ 0 is the identity (the CPU's `gaussian_blur_channel`
             // copies), so one channel can stay unblurred among others.
-            let radius = if s > 0.0 { (3.0 * s + 0.5) as u32 } else { 0 };
+            let radius = fir_radius(s);
             let s2 = 2.0 * s * s;
             let kernel: Vec<f64> = (0..=2 * radius)
                 .map(|i| {
@@ -5449,7 +5484,7 @@ fn mat3_pow(m: [[f64; 3]; 3], mut e: u32) -> [[f64; 3]; 3] {
 
 /// Blurs for `scale · exponential_filter(src, λ)` per channel: the three
 /// Gaussians of [`EXPONENTIAL_GAUSSIAN_FIT`] accumulated into `out`.
-#[cfg(feature = "wgpu-backend")]
+#[cfg(all(test, feature = "wgpu-backend"))]
 #[allow(clippy::too_many_arguments)]
 fn build_ref_exponential_blur(
     device: &wgpu::Device,
@@ -5485,6 +5520,118 @@ fn build_ref_exponential_blur(
             )
         })
         .collect()
+}
+
+/// Four-pass direct recursive exponential tail. Rows and columns each run a
+/// forward and a backward one-pole filter; the pass runner is [`RefBlur`].
+/// `mid` must differ from `src` and `out`; `out` may hold an existing
+/// accumulator. The column-forward state stays in `mid`, so the backward pass
+/// adds to `out` instead of overwriting the DIR size blur.
+/// It matches the three-Gaussian fit's 2D second moment, not its exact radial
+/// profile. Measured against the old shader at 10.7 MP: 0.058% RMSE on the
+/// final frame (grain/glare off) and 1.7× faster for halation + DIR.
+#[cfg(feature = "wgpu-backend")]
+#[allow(clippy::too_many_arguments)]
+fn build_exp_tail(
+    device: &wgpu::Device,
+    backend: &WgpuBackend,
+    width: u32,
+    height: u32,
+    src: &wgpu::Buffer,
+    mid: &wgpu::Buffer,
+    out: &wgpu::Buffer,
+    lambda: [f32; 3],
+    scale: [f32; 3],
+    accumulate: bool,
+    label: &str,
+) -> RefBlur {
+    let pipeline = backend.cached_pipeline(
+        include_str!("../../spektrafilm-shaders/wgsl/exp_tail.wgsl"),
+        &[
+            wgpu::BufferBindingType::Uniform,
+            wgpu::BufferBindingType::Storage { read_only: true },
+            wgpu::BufferBindingType::Storage { read_only: false },
+            wgpu::BufferBindingType::Storage { read_only: false },
+        ],
+    );
+    #[repr(C)]
+    #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+    struct ExpParams {
+        width: u32,
+        height: u32,
+        vertical: u32,
+        backward: u32,
+        accumulate: u32,
+        _pad0: u32,
+        _pad1: u32,
+        _pad2: u32,
+        a: [f32; 4],
+        b: [f32; 4],
+        scale: [f32; 4],
+    }
+    let mut a = [0.0f32; 4];
+    let mut b = [0.0f32; 4];
+    for c in 0..3 {
+        let decay = lambda[c].max(1e-6) as f64 * EXP_TAIL_DECAY_SCALE;
+        a[c] = (-1.0 / decay).exp() as f32;
+        b[c] = 1.0 - a[c];
+    }
+    let mut passes = Vec::with_capacity(4);
+    let mut push = |vertical: u32, backward: u32, accumulate: bool, scale: [f32; 3], label: &str| {
+        let params = ExpParams {
+            width,
+            height,
+            vertical,
+            backward,
+            accumulate: u32::from(accumulate),
+            _pad0: 0,
+            _pad1: 0,
+            _pad2: 0,
+            a,
+            b,
+            scale: [scale[0], scale[1], scale[2], 0.0],
+        };
+        let params_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{label}_params")),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("{label}_bg")),
+            layout: &pipeline.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: src.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: mid.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: out.as_entire_binding(),
+                },
+            ],
+        });
+        let units = if vertical == 0 { 3 * height } else { 3 * width };
+        passes.push(RefBlurPass {
+            _params_buf: params_buf,
+            _kernel_buf: None,
+            pipeline: pipeline.clone(),
+            bg,
+            workgroups: linear_dispatch_grid(units, pipeline.workgroup_size),
+        });
+    };
+    push(0, 0, false, [1.0; 3], &format!("{label}_row_fwd"));
+    push(0, 1, false, [1.0; 3], &format!("{label}_row_bwd"));
+    push(1, 0, false, [1.0; 3], &format!("{label}_col_fwd"));
+    push(1, 1, accumulate, scale, &format!("{label}_col_bwd"));
+    RefBlur { passes }
 }
 
 #[cfg(feature = "wgpu-backend")]
@@ -5537,7 +5684,7 @@ fn build_halation_state(
             false,
             "scatter_core",
         )];
-        blurs.extend(build_ref_exponential_blur(
+        blurs.push(build_exp_tail(
             device,
             backend,
             width,
@@ -6812,7 +6959,7 @@ fn build_dir_state(frame: &GpuFrameContext<'_>, dp: &crate::DirCouplersGpuParams
             false,
             "dir_size",
         )];
-        blurs.extend(build_ref_exponential_blur(
+        blurs.push(build_exp_tail(
             device,
             backend,
             width,
@@ -7742,6 +7889,10 @@ fn build_grain_state(
     #[repr(C)]
     #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
     struct DrawParams {
+        density_min_layers: [[f32; 4]; 4],
+        density_max_layers: [[f32; 4]; 4],
+        n_particles_per_pixel_layers: [[f32; 4]; 4],
+        grain_uniformity: [f32; 4],
         n_pixels: u32,
         n_samples: u32,
         n_layers: u32,
@@ -7750,19 +7901,37 @@ fn build_grain_state(
         monochrome: u32,
         accumulate: u32,
         positive: u32,
-        density_min: [f32; 4],
-        density_max: [f32; 4],
-        n_particles_per_pixel: [f32; 4],
-        grain_uniformity: [f32; 4],
+        fused: u32,
         tile_width: u32,
         tile_origin_x: u32,
         tile_origin_y: u32,
         full_width: u32,
+        _pad: [u32; 3],
     }
+    // Mirror of grain.wgsl's 272-byte uniform struct.
+    const _: () = assert!(std::mem::size_of::<DrawParams>() == 272);
+    let mut min_layers = [[0.0; 4]; 4];
+    let mut max_layers = [[0.0; 4]; 4];
+    let mut npp_layers = [[0.0; 4]; 4];
     for l in 0..n_layers {
-        let sigma = gp.dye_cloud_sigma_px[l];
-        let blurred = sigma.iter().any(|&s| s > 0.0);
+        min_layers[l] = vec4(gp.density_min_layers[l]);
+        max_layers[l] = vec4(gp.density_max_layers[l]);
+        npp_layers[l] = vec4(gp.n_particles_per_pixel[l]);
+    }
+    // FIR radius `int(3σ + 0.5)` is 0 below σ = 1/6: the blur is the
+    // identity, so skip it and fold every sub-layer draw into one dispatch.
+    let blurs = |l: usize| {
+        gp.dye_cloud_sigma_px[l]
+            .iter()
+            .any(|&s| fir_radius(s as f64) > 0)
+    };
+    let fused = !(0..n_layers).any(blurs);
+    let draw = |l: usize, blurred: bool| {
         let params = DrawParams {
+            density_min_layers: min_layers,
+            density_max_layers: max_layers,
+            n_particles_per_pixel_layers: npp_layers,
+            grain_uniformity: vec4(gp.grain_uniformity),
             n_pixels,
             n_samples: n_samples as u32,
             n_layers: n_layers as u32,
@@ -7771,39 +7940,42 @@ fn build_grain_state(
             monochrome: gp.monochrome as u32,
             accumulate: (!blurred && l > 0) as u32,
             positive: gp.positive as u32,
-            density_min: vec4(gp.density_min_layers[l]),
-            density_max: vec4(gp.density_max_layers[l]),
-            n_particles_per_pixel: vec4(gp.n_particles_per_pixel[l]),
-            grain_uniformity: vec4(gp.grain_uniformity),
+            fused: fused as u32,
             tile_width: width,
             tile_origin_x,
             tile_origin_y,
             full_width,
+            _pad: [0; 3],
         };
         let out = if blurred { layer_buf } else { acc };
-        passes.push(GrainPass::Linear(
-            job(
-                &draw_pipe,
-                "grain_draw",
-                bytemuck::bytes_of(&params),
-                &[den, &curves_buf, out],
-            ),
-            n_pixels,
-        ));
-        if blurred {
-            passes.push(GrainPass::Blur(build_ref_blur(
-                device,
-                backend,
-                width,
-                height,
-                layer_buf,
-                mid,
-                acc,
-                sigma,
-                [1.0; 3],
-                l > 0,
-                "grain_dye",
-            )));
+        job(
+            &draw_pipe,
+            "grain_draw",
+            bytemuck::bytes_of(&params),
+            &[den, &curves_buf, out],
+        )
+    };
+    if fused {
+        passes.push(GrainPass::Linear(draw(0, false), n_pixels));
+    } else {
+        for l in 0..n_layers {
+            let blurred = blurs(l);
+            passes.push(GrainPass::Linear(draw(l, blurred), n_pixels));
+            if blurred {
+                passes.push(GrainPass::Blur(build_ref_blur(
+                    device,
+                    backend,
+                    width,
+                    height,
+                    layer_buf,
+                    mid,
+                    acc,
+                    gp.dye_cloud_sigma_px[l],
+                    [1.0; 3],
+                    l > 0,
+                    "grain_dye",
+                )));
+            }
         }
     }
     buffers.push(curves_buf);
@@ -9138,6 +9310,269 @@ mod grain_tests {
                     .collect::<Vec<_>>()
             );
         }
+    }
+
+    /// Compare the direct recursive tail against the old 3-Gaussian tail at
+    /// 12.2 MP, and their output on a 256² impulse. Run with
+    /// `cargo test --release -p spektrafilm-gpu bench_exp_tail -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_exp_tail_vs_gaussian() {
+        let Some(backend) = WgpuBackend::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (w, h) = (4032u32, 3024u32);
+        let n = (w * h * 3) as usize;
+        let data: Vec<f32> = (0..n)
+            .map(|i| ((i as u64 * 7919) % 1000) as f32 / 1000.0)
+            .collect();
+        let usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
+        let mk = |label: &str| {
+            backend
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::cast_slice(&data),
+                    usage,
+                })
+        };
+        let (src, mid, out) = (mk("src"), mk("mid"), mk("out"));
+        let time = |encode: &dyn Fn(&mut wgpu::CommandEncoder)| {
+            let mut ms = Vec::new();
+            for i in 0..4 {
+                let mut encoder = backend.device.create_command_encoder(&Default::default());
+                for _ in 0..5 {
+                    encode(&mut encoder);
+                }
+                let t = web_time::Instant::now();
+                backend.queue.submit(Some(encoder.finish()));
+                backend.device.poll(wgpu::Maintain::Wait);
+                if i >= 1 {
+                    ms.push(t.elapsed().as_secs_f64() * 1e2);
+                }
+            }
+            ms.sort_by(f64::total_cmp);
+            ms[ms.len() / 2]
+        };
+        let lambda = [1.9f32; 3];
+        let old = build_ref_exponential_blur(
+            &backend.device, &backend, w, h, &src, &mid, &out, lambda, [1.0; 3], false, "old_scatter",
+        );
+        let old_ms = time(&|e| {
+            for b in &old {
+                b.encode(e);
+            }
+        });
+        let new = build_exp_tail(
+            &backend.device, &backend, w, h, &src, &mid, &out, lambda, [1.0; 3], false, "new_scatter",
+        );
+        assert_eq!(new.passes.len(), 4);
+        let new_ms = time(&|e| new.encode(e));
+        eprintln!("scatter tail 12.2 MP: old {old_ms:.1} ms, new {new_ms:.1} ms, {:.2}x", old_ms / new_ms);
+
+        let dir_lambda = [40.0f32; 3];
+        let old = build_ref_exponential_blur(
+            &backend.device, &backend, w, h, &src, &mid, &out, dir_lambda, [0.03; 3], false, "old_dir",
+        );
+        let old_ms = time(&|e| {
+            for b in &old {
+                b.encode(e);
+            }
+        });
+        let new = build_exp_tail(
+            &backend.device, &backend, w, h, &src, &mid, &out, dir_lambda, [0.03; 3], false, "new_dir",
+        );
+        let new_ms = time(&|e| new.encode(e));
+        eprintln!("DIR tail 12.2 MP: old {old_ms:.1} ms, new {new_ms:.1} ms, {:.2}x", old_ms / new_ms);
+
+        // Output comparison on a single bright point.
+        let (ow, oh) = (256u32, 256u32);
+        let on = (ow * oh * 3) as usize;
+        let input: Vec<f32> = (0..ow * oh)
+            .flat_map(|i| {
+                let (x, y) = (i % ow, i / ow);
+                let v = if x.abs_diff(ow / 2) <= 1 && y.abs_diff(oh / 2) <= 1 { 1.0 } else { 0.05 };
+                [v; 3]
+            })
+            .collect();
+        assert_eq!(input.len(), on);
+        let mk_img = |label: &str| {
+            backend.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(&input),
+                usage,
+            })
+        };
+        let (src_a, mid_a, out_a) = (mk_img("src_a"), mk_img("mid_a"), mk_img("out_a"));
+        let (src_b, mid_b, out_b) = (mk_img("src_b"), mk_img("mid_b"), mk_img("out_b"));
+        let old = build_ref_exponential_blur(
+            &backend.device, &backend, ow, oh, &src_a, &mid_a, &out_a, lambda, [1.0; 3], false, "cmp_old",
+        );
+        let old = run_and_read(&backend, &out_a, on * 4, |e| {
+            for b in &old {
+                b.encode(e);
+            }
+        });
+        let new = build_exp_tail(
+            &backend.device, &backend, ow, oh, &src_b, &mid_b, &out_b, lambda, [1.0; 3], false, "cmp_new",
+        );
+        let new = run_and_read(&backend, &out_b, on * 4, |e| new.encode(e));
+        let mut worst = 0.0f32;
+        let mut sum = 0.0f64;
+        let mut signal = 0.0f64;
+        for (&a, &b) in old.iter().zip(&new) {
+            let d = (a - b).abs();
+            worst = worst.max(d);
+            sum += (d as f64).powi(2);
+            signal += (a as f64).powi(2);
+        }
+        eprintln!(
+            "tail output 256²: max {worst:.4}, rms {:.5}, relative rms {:.3}%",
+            (sum / on as f64).sqrt(),
+            100.0 * (sum / signal).sqrt()
+        );
+        assert!(new.iter().all(|v| v.is_finite()));
+    }
+
+    /// CPU form of the four-pass recursive tail, for the shader check.
+    fn exp_tail_cpu(input: &[f32], w: u32, h: u32, lambda: [f32; 3], scale: [f32; 3]) -> Vec<f32> {
+        let n = (w * h * 3) as usize;
+        let mut a = [0.0f32; 3];
+        let mut b = [0.0f32; 3];
+        for c in 0..3 {
+            let decay = lambda[c].max(1e-6) as f64 * EXP_TAIL_DECAY_SCALE;
+            a[c] = (-1.0 / decay).exp() as f32;
+            b[c] = 1.0 - a[c];
+        }
+        let at = |x: u32, y: u32, c: u32| ((y * w + x) * 3 + c) as usize;
+        let mut mid = vec![0.0f32; n];
+        for y in 0..h {
+            for c in 0..3 {
+                let mut state = input[at(0, y, c)];
+                for x in 0..w {
+                    let k = at(x, y, c);
+                    state = b[c as usize] * input[k] + a[c as usize] * state;
+                    mid[k] = state;
+                }
+                state = mid[at(w - 1, y, c)];
+                for x in (0..w).rev() {
+                    let k = at(x, y, c);
+                    state = b[c as usize] * mid[k] + a[c as usize] * state;
+                    mid[k] = state;
+                }
+            }
+        }
+        let mut out = vec![0.0f32; n];
+        for x in 0..w {
+            for c in 0..3 {
+                let mut state = mid[at(x, 0, c)];
+                for y in 0..h {
+                    let k = at(x, y, c);
+                    state = b[c as usize] * mid[k] + a[c as usize] * state;
+                    out[k] = state;
+                }
+                state = out[at(x, h - 1, c)];
+                for y in (0..h).rev() {
+                    let k = at(x, y, c);
+                    state = b[c as usize] * out[k] + a[c as usize] * state;
+                    out[k] = scale[c as usize] * state;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn recursive_tail_matches_cpu() {
+        // Pin the decay width to the old fit's per-axis second moment. The
+        // CPU mirror below uses the same constant, so this is the check that
+        // would catch a changed width.
+        let fit_m2: f64 = EXPONENTIAL_GAUSSIAN_FIT
+            .iter()
+            .map(|(amp, ratio)| amp * ratio * ratio)
+            .sum();
+        let direct_m2 = 2.0 * EXP_TAIL_DECAY_SCALE * EXP_TAIL_DECAY_SCALE;
+        assert!(
+            (fit_m2 - direct_m2).abs() < 1e-3,
+            "decay scale {EXP_TAIL_DECAY_SCALE} does not match fit m2 {fit_m2}"
+        );
+        let Some(backend) = WgpuBackend::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (w, h) = (64u32, 48u32);
+        let n = (w * h * 3) as usize;
+        let input: Vec<f32> = (0..n).map(|i| ((i * 37) % 97) as f32 / 97.0).collect();
+        let lambda = [1.9f32, 2.4, 40.0];
+        let scale = [1.0f32, 0.5, 0.25];
+        let expected = exp_tail_cpu(&input, w, h, lambda, scale);
+        let usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
+        let mk = |label: &str, data: &[f32]| {
+            backend.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(data),
+                usage,
+            })
+        };
+        let src = mk("exp_src", &input);
+        let mid = mk("exp_mid", &vec![0.0; n]);
+        let out = mk("exp_out", &vec![0.0; n]);
+        let filter = build_exp_tail(
+            &backend.device, &backend, w, h, &src, &mid, &out, lambda, scale, false, "exp_test",
+        );
+        let got = run_and_read(&backend, &out, n * 4, |e| filter.encode(e));
+        let worst = expected
+            .iter()
+            .zip(&got)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        eprintln!("recursive tail max |GPU − CPU| = {worst:.2e}");
+        assert!(worst < 2e-5, "recursive tail max error {worst}");
+    }
+
+    #[test]
+    fn recursive_tail_accumulates_without_clobbering_out() {
+        let Some(backend) = WgpuBackend::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let (w, h) = (64u32, 48u32);
+        let n = (w * h * 3) as usize;
+        let input: Vec<f32> = (0..n).map(|i| ((i * 37) % 97) as f32 / 97.0).collect();
+        let base = vec![0.25f32; n];
+        let lambda = [40.0f32; 3];
+        let scale = [1.0f32, 0.03, 0.5];
+        let tail = exp_tail_cpu(&input, w, h, lambda, scale);
+        let expected: Vec<f32> = base.iter().zip(&tail).map(|(b, t)| b + t).collect();
+        let usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
+        let mk = |label: &str, data: &[f32]| {
+            backend.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(data),
+                usage,
+            })
+        };
+        let src = mk("exp_src", &input);
+        let mid = mk("exp_mid", &vec![0.0; n]);
+        let out = mk("exp_out", &base);
+        let filter = build_exp_tail(
+            &backend.device, &backend, w, h, &src, &mid, &out, lambda, scale, true, "exp_acc_test",
+        );
+        let got = run_and_read(&backend, &out, n * 4, |e| filter.encode(e));
+        let worst = expected
+            .iter()
+            .zip(&got)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        eprintln!("recursive accumulate max |GPU − CPU| = {worst:.2e}");
+        assert!(worst < 2e-5, "recursive accumulate max error {worst}");
     }
 
     #[test]

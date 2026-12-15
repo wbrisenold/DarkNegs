@@ -1,5 +1,8 @@
 # Nikon HE★ decoding through Apple's RAW implementation
 
+> **Historical probe.** This records the Apple/rawler path. FlashRaw now develops
+> every RAW; rawler is metadata-only.
+
 Date: 2026-10-19. This records the initial feasibility probe. Integration was
 subsequently implemented and tested; see [the decoder architecture](apple-raw-decoder.md)
 and [the final quality/performance report](raw-decoder-comparison-2026-10.md).

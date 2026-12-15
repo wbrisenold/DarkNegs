@@ -65,5 +65,5 @@ of why vkdt is less accurate.
 
 ## Licence
 
-vkdt is BSD-2-Clause, with some GPL-3 files marked as such. We are GPL-3, so
+vkdt is BSD-2-Clause, with some GPL-3 files marked as such. We are AGPL-3, so
 borrowing ideas or code is fine. Keep the attribution.

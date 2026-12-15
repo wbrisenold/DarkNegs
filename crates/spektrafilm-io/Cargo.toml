@@ -13,7 +13,6 @@ spektrafilm-math.workspace = true
 image.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-web-time.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rawler = "0.8"
@@ -21,8 +20,6 @@ ab_glyph = "0.2.32"
 # Deflate for large TIFF strips (tag 8). Pure Rust; the same backend the PNG
 # encoder already uses in this build.
 flate2 = "1"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Pinned to the reviewed v0.7.0 release (b5894040), so a build repeats.
 # Moving it is a deliberate step: change the tag here and read the diff.
 flashraw = { git = "https://github.com/ybouane/flashraw", tag = "v0.7.0" }

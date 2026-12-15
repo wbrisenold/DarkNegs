@@ -1,7 +1,7 @@
 # Rating, filtering and the grid (macOS)
 
-The folder you choose is your library. **Import Photos…** copies photographs,
-folders and their `.negs` sidecars into it; the originals stay where they are.
+The folder you choose is your library. **Import Photos…** adds photographs and
+folders to the Library where they are; the originals stay in place.
 Each photograph remembers its own rating, flag and edits in a small file beside
 it, `IMG_0412.CR3.negs`, written only once you rate, flag or edit it
 ([format](sidecar-format.md)). Turn this off in Settings with *Save ratings and
@@ -33,34 +33,41 @@ The Library is one folder tree, not an album catalog. Choose a folder with
 changes the whole Library. The choice is remembered with a security-scoped
 bookmark.
 
-**New Folder…** in the sidebar creates a folder in the current folder, and
-**Import Photos…** copies photographs or whole folders into it. Both also
-appear when a folder is empty, in the Library toolbar's **+** menu and in a
-folder's context menu. Import accepts the same formats as the grid; a selected
-folder is recreated with only its photographs and `.negs` files, and its other
-files are left behind. A name already in the destination gets a number:
-`IMG_0412 (2).CR3`, with its sidecar. Importing never moves or rewrites an
-original, and the result is reported above the grid. Rescan reads the tree
-again; neither command changes ratings or flags.
+**Add** in the Library toolbar opens **Import Photos…**, **New Folder…** and
+**Rescan**. **New Folder…** creates a folder in the current folder; **Import
+Photos…** adds photographs or whole folders to the Library where they are.
+Import also appears when a folder is empty. **New Album…** at the Albums
+heading makes an album. Import accepts the same formats as the grid; a
+selected folder is listed with its photographs and `.negs` files, and its
+other files are left out. Importing never moves, copies or rewrites an
+original: the catalog references it where it is. **Move to Trash…** later
+moves that original file and its sidecar to the Trash. The result is reported
+above the grid. Rescan reads the tree again; neither command changes ratings
+or flags. Whether Import should also offer a managed copy is a separate
+question, tracked in #102.
 
 The sidebar has **All Assets**, **Review**, **Unflagged**, **Picks**,
-**Rejected** and **Unrated**, then every folder in the tree, face clusters
-under **People** once Analyze finds them, OpenPhotoCull's cull filters, and
-**Statistics**. **Missing** appears when files are offline.
-The search field matches file and folder names. The toolbar's filter button
-opens the **Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and
-**Duplicates** chips. Filters narrow what the grid shows; they never change a
-mark. A file that goes offline stays under **Missing** with the rating and flag
-it had, so a disconnected drive does not erase the decisions made on it.
+**Rejected** and **Unrated**, then every folder in the tree, and
+**Statistics**. **Missing** appears when files are offline. **Gear & Date**
+starts closed; open it to narrow by camera, lens or year. Active camera, lens
+or date filters stay pinned at the top, open or closed.
 
-The gallery is a justified contact sheet by default; **Grid** switches to equal
-squares, and **Waterfall** keeps fixed columns with the photographs' own
-heights. Click selects, ⌘-click toggles, ⇧-click extends a range, and
-double-click opens the photograph in Develop. The inspector shows the
-photograph, its folder, rating, flag, file metadata and, once analyzed, the
-cull verdicts, duplicate group, scene and face count.
+The search field matches file and folder names. **Filters** opens the
+**Blurry**, **Exposure**, **Closed Eyes**, **Back Focus** and **Duplicates**
+chips; active camera, lens, folder and date filters also show as chips.
+**Clear Filters** removes all filters and the search, but keeps the current set.
+Filters narrow what the grid shows; they never change a mark. A file that goes
+offline stays under **Missing** with the rating and flag it had, so a
+disconnected drive does not erase the decisions made on it.
 
-**Review** (sidebar, toolbar, or R) is a full-stage culling page: one photograph,
+The gallery is a justified contact sheet by default; **View** switches to
+equal squares, changes Grid thumbnail size, and shows or hides the inspector. Click
+selects, ⌘-click toggles, ⇧-click extends a range, and double-click opens the
+photograph in Develop. The inspector shows the photograph, its folder, rating,
+flag, file metadata and, once analyzed, the cull verdicts, duplicate group,
+scene and face count.
+
+**Review** (sidebar, View menu, or R) is a full-stage culling page: one photograph,
 its rating and flag controls, the cull verdicts, and a filmstrip of the filtered
 set. ← and → move; P, X and U mark; 0–5 rate; Return opens Develop; Esc returns
 to the gallery. The details rail hides automatically on narrow windows and can
@@ -213,8 +220,8 @@ none. Picks have no standard field. Adding it never changes the pixels.
 The Library's sidebar and filter row are described under [The Library](#the-library).
 The Develop toolbar's Filter button still filters the film strip and grid by
 rating, flag and edited state. Clear it from the menu or with ⌥⌘L. The
-Library's **Clear** button clears its search and every chip; it does not rate,
-flag or edit anything.
+Library's **Clear Filters** button clears its search and every filter chip, but
+keeps the current set; it does not rate, flag or edit anything.
 
 ## The grid
 

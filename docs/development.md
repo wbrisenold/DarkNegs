@@ -1,4 +1,4 @@
-# Developing Negs
+# Developing DarkNegs on Linux
 
 Build instructions, the CLI, numerical parity with the Python reference, performance notes and the source layout. For what Negs is and how to install it, see the [README](../README.md).
 
@@ -7,29 +7,31 @@ Build instructions, the CLI, numerical parity with the Python reference, perform
 The same spectral integration the original Python project does (RGB → film dye density → enlarger illuminant → print paper → scanner RGB), reimplemented in Rust with a GPU preview and a CPU export targeting numerical parity with a pinned Python reference at f64 precision.
 
 - **Spectral pipeline.** Hanatos2025 RGB→raw spectral upsampling, full 81-wavelength film/print/scanner spectral integration, density-curve interpolation, halation, DIR couplers, grain (bit-exact numpy `MT19937` port), glare, output CCTF encoding.
-- **Live interactive preview** on the GPU (wgpu / Metal on macOS) — slider drags update at 60 fps on a 6 MP working image.
+- **Live interactive preview** on the GPU through wgpu — slider drags update on a reduced-area working image.
 - **Reference-quality export** on the CPU at f64 — deterministic print-chain comparisons against Python main pass within `1e-6`; see [scope and measured results](upstream-sync.md).
-- **Decoupled preview + export.** GUI uses f32 GPU for iteration, then shells out to a CLI for the final write: the f32 GPU binary (Fast, the default in the macOS app), which [measures within ΔE00 0.02 of the reference](gpu-vs-cpu-quality.md), or the f64 CPU binary (Reference). The export runs in a worker thread with a cancel button and proper child-process lifecycle.
+- **Decoupled preview + export.** The GUI uses the f32 GPU path for iteration and offers Fast or Reference export. Exports run in a worker with cancellation.
 - **Profiles bundled.** 30+ film and paper profiles in `data/profiles/` — Kodak Gold/Portra/Ektar, Fuji Velvia/Provia, Kodak Endura papers, Fuji Crystal Archive papers.
 - **B&W stocks.** Updated upstream Double-X 5222, Tri-X Reversal 7266, and Kodak 2302 print-film calibrations, including development-time families. See [usage, provenance, and parity scope](handoff-bw-stocks.md).
 
 ## Build
 
-GitHub Actions is the only build host. Push `main`; the source-of-truth workflow runs the macOS package and regression gates.
+Build the Linux GPUI app locally with `./bin/tpl build`. Run the structural
+repository checks with `./bin/tpl check`; the Linux CI workflow runs the build
+and regression gates.
 
 ```sh
-rtk scripts/open_ci_app.sh
+./bin/tpl build
+./bin/tpl run
 ```
 
-Installer, app-only update ZIP and CLI binaries are CI outputs. Do not run local `cargo build`, `swift build` or `scripts/package_macos_app.sh`.
-
-Windows builds use the WGSL/wgpu backend by default. The CPU fallback path avoids requiring a system OpenBLAS install on Windows, while macOS and Unix-like targets still use native BLAS providers.
+`./bin/tpl build` is the supported local build command. Platform-specific
+packaging from older ports is no longer part of this repository.
 
 WGSL is the default GPU backend and can be selected explicitly with `SPEKTRAFILM_BACKEND=wgpu`. An experimental native CUDA backend can be built with `--features spektrafilm-gpu/cuda-backend` and selected with `SPEKTRAFILM_BACKEND=cuda`. It uses CUDA 12 driver/NVRTC bindings through dynamic loading, so the NVIDIA driver and NVRTC runtime DLLs must be available. Set `SPEKTRAFILM_CUDA_DEVICE=1` (or another zero-based index) to pick a non-default CUDA device. Both GPU paths have a resident preview implementation: front pass, highlight boost, camera diffusion, camera lens blur, halation, DIR couplers, grain, density curves, enlarger diffusion, print/scan spectral reductions, glare, output gamut compression, scanner lens blur, unsharp, and one readback.
 
 ## Build storage
 
-Each worktree has its own Rust and Swift build outputs. Development and test
+Each worktree has its own Rust build outputs. Development and test
 builds use limited debug information (`debug = 1`) to keep source locations and
 backtraces without full variable/type information for every dependency. Use
 `CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_TEST_DEBUG=2` for a debugging session
@@ -45,9 +47,7 @@ python3 scripts/cleanup_storage.py --debug --apply # also remove the complete de
 
 The cleanup keeps RAW inputs, source snapshots, scripts, logs, measurement JSON,
 release packages, and all other worktrees. It does not delete the whole `target/`
-directory: that also contains experiment inputs and handoff material. macOS
-packaging removes its temporary app copies on exit and saves the audit report in
-`dist/negs-macos/package-report.json` (or the configured `DIST_DIR`).
+directory: that also contains experiment inputs and handoff material.
 
 A full golden matrix retains roughly 6 GiB of dumps. Use
 [`run --hashes-only`](../scripts/golden/README.md) for repeat runs checked with
@@ -60,32 +60,11 @@ worktree is finished, review its status and merge ancestry, then retire it with
 
 ### GUI
 
-The macOS package uses a native **SwiftUI and AppKit interface** with a standard
-toolbar, adjustment inspector, menus, undo/redo, native file dialogs, and
-color-managed image display. Pinch to zoom, scroll or drag to pan, and double-click
-to fit (a fitted photograph's double-click shows the grid). Use **⌘O** to open,
-**⌘S** to save the preview, **⇧⌘E** to export,
-**⌘R** to rotate, **⌘0 / ⌘1** for fit / actual size, and **⌥⌘I** to toggle adjustments.
-Export remains cancellable and uses the original image at the selected working
-resolution. The export panel's **Engine** pop-up chooses **Fast (GPU)**, the
-default, which renders like the preview and is several times quicker (Q3 60 MP:
-about 6 s instead of 33 s), or **Reference (CPU, 64-bit)**. Fast matches the
-reference within ΔE00 0.02 at default settings, at most one 8-bit step; grain is
-statistically the same but drawn from different random numbers. The choice is
-remembered. When the preview is already at export size (not limited to 12 MP),
-a Fast export saves it directly instead of developing the photograph again,
-which is the same file byte for byte. If no GPU is available, Fast falls back to the 32-bit CPU engine and
-the status bar says so. All existing adjustment groups are available in the
-inspector.
-
-See the [native UI plan, architecture, and development guide](native-macos-ui.md).
-Release builds support **Negs → Check for Updates…** and automatic checks
-configured in Settings. Normal quit and update restart save the current photograph,
-adjustments, crop, rotation, and borders for the next launch. Undo history and work
-lost to a crash are not restored. Local builds without a feed/key disable updates.
-The app is ad-hoc signed, without paid Apple signing or notarization; downloaded
-builds may need **System Settings → Privacy & Security → Open Anyway** on first
-launch. See [macOS installation, versioning, and releases](macos-distribution.md).
+The Linux desktop UI is the GPUI application in `app/`. It hosts the photo
+canvas, editing inspector, Library, crop tools and export controls. Use the
+keyboard shortcuts shown in the app's menus; `Ctrl+O` opens a photograph and
+`Ctrl+Q` quits. The app stores edits in sidecars and leaves source photographs
+unchanged.
 
 ### CLI
 
@@ -177,11 +156,13 @@ spektrafilm-rs and Python spektrafilm at 24 and 60 MP, for the CPU reference
 What makes the CPU path fast:
 
 - **PCHIP LUTs** for the spectral integrations (enlarger + scanner) — same approximation Python uses, same accuracy budget. Optional: the app's Reference export leaves them off.
-- **`vForce vvpow`** for `10^x` on the spectral chain — Accelerate's SIMD pow, bit-identical to libm `pow(10, x)`.
-- **Accelerate BLAS dgemm** for the spectral reductions — a single `cblas_dgemm` per contraction, parallelised internally by Accelerate. (It is not safe to call concurrently from multiple threads, so the matmul is never split across rayon.)
+- **Vectorized power operations** for `10^x` on the spectral chain, with the
+  numerical behavior checked against the reference path.
+- **BLAS matrix products** for spectral reductions. Each contraction stays in
+  one call to the configured provider.
 - **Parallelised hot per-pixel loops** in the printing and scanning post-stages.
 
-GPU preview path uses wgpu compute shaders (`crates/spektrafilm-shaders/wgsl/`). All shaders are f32 (WGSL has no f64); the GPU path drives the live preview and the default *Fast* export, while *Reference* export runs the f64 CPU path. A full-resolution GPU render takes about 0.9 s at 24 MP and 2.1 s at 60 MP on an M1 Pro.
+GPU preview path uses wgpu compute shaders (`crates/spektrafilm-shaders/wgsl/`). WGSL shaders use f32; the Reference export runs the f64 CPU path. Performance depends on the Linux graphics stack and hardware.
 
 ## Layout
 
@@ -193,12 +174,12 @@ crates/
   spektrafilm-model/   stochastic + physical models (grain, halation, DIR couplers, glare)
   spektrafilm-core/    pipeline orchestration, profiles, stage definitions
   spektrafilm-gpu/     ComputeBackend trait + CPU (rayon + BLAS) and wgpu backends
-  spektrafilm-shaders/ WGSL / Metal / CUDA compute shaders
-  spektrafilm-io/      image + camera RAW loading (rawler) and PNG/JPEG/TIFF saving
+  spektrafilm-shaders/ WGSL and optional CUDA compute shaders
+  spektrafilm-io/      image + camera RAW loading (FlashRaw; rawler metadata) and PNG/JPEG/TIFF saving
                        with the source's camera EXIF, shared by the CLI and GUI
   spektrafilm-cli/     `spektrafilm` (process, list-profiles, gen-lut) + `decode_raw_gui`
-  spektrafilm-native/  persistent image-engine helper for the native macOS app
-macos/                SwiftUI interface, AppKit image canvas, and Swift tests
+  spektrafilm-native/  persistent image-engine helper used by the GPUI app
+app/                  Linux GPUI desktop interface
 data/
   profiles/            film + paper JSON profiles (spectral sensitivities, density curves, etc.)
   luts/                Hanatos2025 spectral basis + standard observer CMFs (.npy)

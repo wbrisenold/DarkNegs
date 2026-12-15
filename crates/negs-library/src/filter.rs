@@ -15,6 +15,19 @@ pub enum RatingFilter {
     Unrated,
 }
 
+impl RatingFilter {
+    /// In the menu's order.
+    pub const CHOICES: [RatingFilter; 7] = [
+        RatingFilter::Any,
+        RatingFilter::AtLeast(1),
+        RatingFilter::AtLeast(2),
+        RatingFilter::AtLeast(3),
+        RatingFilter::AtLeast(4),
+        RatingFilter::AtLeast(5),
+        RatingFilter::Unrated,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FlagFilter {
     Pick,
@@ -25,6 +38,14 @@ pub enum FlagFilter {
 impl FlagFilter {
     /// In the menu's order, with its words.
     pub const CHOICES: [(FlagFilter, &'static str); 3] = [(FlagFilter::Pick, "Picks"), (FlagFilter::Unflagged, "Unflagged"), (FlagFilter::Reject, "Rejected")];
+
+    fn of(flag: Option<Flag>) -> FlagFilter {
+        match flag {
+            Some(Flag::Pick) => FlagFilter::Pick,
+            Some(Flag::Reject) => FlagFilter::Reject,
+            None => FlagFilter::Unflagged,
+        }
+    }
 
     fn key(self) -> &'static str {
         match self {
@@ -52,6 +73,18 @@ pub struct Filter {
     pub edits: EditsFilter,
 }
 
+/// How many photographs each filter choice would show, under the other
+/// choices as they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilterCounts {
+    /// `RatingFilter::CHOICES` order.
+    pub ratings: [usize; RatingFilter::CHOICES.len()],
+    /// `FlagFilter::CHOICES` order.
+    pub flags: [usize; FlagFilter::CHOICES.len()],
+    pub edited: usize,
+    pub unedited: usize,
+}
+
 /// A part of the sheet's sentence: words, then an underlined one that
 /// opens the filter menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,30 +99,23 @@ impl Filter {
     }
 
     pub fn includes(&self, summary: &Summary) -> bool {
-        match self.rating {
-            RatingFilter::Any => {}
-            RatingFilter::AtLeast(stars) => {
-                if summary.rating < stars {
-                    return false;
-                }
-            }
-            RatingFilter::Unrated => {
-                if summary.rating != 0 {
-                    return false;
-                }
-            }
+        Self::rating_matches(self.rating, summary) && self.flag_matches(summary) && Self::edits_matches(self.edits, summary)
+    }
+
+    fn rating_matches(rating: RatingFilter, summary: &Summary) -> bool {
+        match rating {
+            RatingFilter::Any => true,
+            RatingFilter::AtLeast(stars) => summary.rating >= stars,
+            RatingFilter::Unrated => summary.rating == 0,
         }
-        if !self.flags.is_empty() {
-            let flag = match summary.flag {
-                Some(Flag::Pick) => FlagFilter::Pick,
-                Some(Flag::Reject) => FlagFilter::Reject,
-                None => FlagFilter::Unflagged,
-            };
-            if !self.flags.contains(&flag) {
-                return false;
-            }
-        }
-        match self.edits {
+    }
+
+    fn flag_matches(&self, summary: &Summary) -> bool {
+        self.flags.is_empty() || self.flags.contains(&FlagFilter::of(summary.flag))
+    }
+
+    fn edits_matches(edits: EditsFilter, summary: &Summary) -> bool {
+        match edits {
             EditsFilter::Any => true,
             EditsFilter::Edited => summary.edited,
             EditsFilter::Unedited => !summary.edited,
@@ -132,15 +158,51 @@ impl Filter {
         parts
     }
 
+    /// Counts each choice with the other dimensions as they are. A flag's
+    /// count is its own photographs, not the union with the other flags.
+    pub fn counts(&self, summaries: impl Iterator<Item = Summary>) -> FilterCounts {
+        let mut counts = FilterCounts::default();
+        for summary in summaries {
+            let rating = Self::rating_matches(self.rating, &summary);
+            let flags = self.flag_matches(&summary);
+            let edits = Self::edits_matches(self.edits, &summary);
+            if flags && edits {
+                for (index, choice) in RatingFilter::CHOICES.iter().enumerate() {
+                    if Self::rating_matches(*choice, &summary) {
+                        counts.ratings[index] += 1;
+                    }
+                }
+            }
+            if rating && edits
+                && let Some(index) = FlagFilter::CHOICES.iter().position(|(flag, _)| *flag == FlagFilter::of(summary.flag))
+            {
+                counts.flags[index] += 1;
+            }
+            if rating && flags {
+                if summary.edited {
+                    counts.edited += 1;
+                } else {
+                    counts.unedited += 1;
+                }
+            }
+        }
+        counts
+    }
+
     /// The rating items of the filter menu, in order, with what each sets.
     pub fn rating_choices() -> Vec<(RatingFilter, String)> {
-        let mut out = vec![(RatingFilter::Any, "Any Rating".to_string())];
-        for stars in 1..=5u8 {
-            let title = if stars == 5 { "★★★★★".to_string() } else { format!("≥ {}", "★".repeat(stars as usize)) };
-            out.push((RatingFilter::AtLeast(stars), title));
-        }
-        out.push((RatingFilter::Unrated, "Unrated Only".into()));
-        out
+        RatingFilter::CHOICES
+            .iter()
+            .map(|&rating| {
+                let title = match rating {
+                    RatingFilter::Any => "Any Rating".to_string(),
+                    RatingFilter::AtLeast(5) => "★★★★★".to_string(),
+                    RatingFilter::AtLeast(stars) => format!("≥ {}", "★".repeat(stars as usize)),
+                    RatingFilter::Unrated => "Unrated Only".to_string(),
+                };
+                (rating, title)
+            })
+            .collect()
     }
 
     /// As macOS keeps it in its settings (`LibraryFilter`'s Codable form).
@@ -229,6 +291,76 @@ mod tests {
         assert_eq!(all.map(|s| filter.includes(s)), [false, false, false, false, true]);
         let filter = Filter { edits: EditsFilter::Unedited, ..Filter::default() };
         assert_eq!(all.map(|s| filter.includes(s)), [true, true, true, true, false]);
+    }
+
+    #[test]
+    fn counts_each_choice_under_the_others() {
+        let summaries = [
+            Summary::default(),
+            Summary { rating: 3, flag: Some(Flag::Pick), edited: true, ..Summary::default() },
+            Summary { rating: 5, flag: Some(Flag::Reject), ..Summary::default() },
+        ];
+        let filter = Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() };
+        let counts = filter.counts(summaries.into_iter());
+        assert_eq!(counts.flags, [1, 1, 1], "each flag's own count");
+        assert_eq!(counts.ratings[0], 1, "any rating, picks only");
+        assert_eq!(counts.ratings[3], 1, "3 or more, picks only");
+        assert_eq!(counts.ratings[6], 0, "unrated, picks only");
+        assert_eq!((counts.edited, counts.unedited), (1, 0));
+    }
+
+    #[test]
+    fn counts_match_what_each_choice_would_show() {
+        let summaries = [
+            Summary::default(),
+            Summary { rating: 1, ..Summary::default() },
+            Summary { rating: 3, flag: Some(Flag::Pick), edited: true, ..Summary::default() },
+            Summary { rating: 5, flag: Some(Flag::Reject), edited: true, ..Summary::default() },
+            Summary { rating: 2, flag: None, ..Summary::default() },
+        ];
+        let filters = [
+            Filter::default(),
+            Filter { flags: BTreeSet::from([FlagFilter::Pick]), ..Filter::default() },
+            Filter { rating: RatingFilter::AtLeast(2), ..Filter::default() },
+            Filter {
+                rating: RatingFilter::Unrated,
+                flags: BTreeSet::from([FlagFilter::Unflagged, FlagFilter::Reject]),
+                edits: EditsFilter::Edited,
+            },
+            Filter { edits: EditsFilter::Unedited, ..Filter::default() },
+            Filter {
+                rating: RatingFilter::AtLeast(1),
+                flags: BTreeSet::from([FlagFilter::Pick, FlagFilter::Reject]),
+                ..Filter::default()
+            },
+        ];
+        let shown = |filter: &Filter| summaries.iter().filter(|summary| filter.includes(summary)).count();
+        for filter in &filters {
+            let counts = filter.counts(summaries.iter().cloned());
+            for (index, (rating, _)) in Filter::rating_choices().iter().enumerate() {
+                let choice = Filter { rating: *rating, ..filter.clone() };
+                assert_eq!(counts.ratings[index], shown(&choice), "{filter:?} rating {rating:?}");
+            }
+            for (index, (flag, _)) in FlagFilter::CHOICES.iter().enumerate() {
+                let choice = Filter { flags: BTreeSet::from([*flag]), ..filter.clone() };
+                assert_eq!(counts.flags[index], shown(&choice), "{filter:?} flag {flag:?}");
+            }
+            assert_eq!(counts.edited, shown(&Filter { edits: EditsFilter::Edited, ..filter.clone() }), "{filter:?} edited");
+            assert_eq!(counts.unedited, shown(&Filter { edits: EditsFilter::Unedited, ..filter.clone() }), "{filter:?} unedited");
+        }
+    }
+
+    #[test]
+    fn a_second_flag_widens_the_sheet() {
+        let summaries = [
+            Summary { flag: Some(Flag::Pick), ..Summary::default() },
+            Summary { flag: Some(Flag::Reject), ..Summary::default() },
+        ];
+        let mut filter = Filter::default();
+        filter.toggle_flag(FlagFilter::Pick);
+        assert_eq!(summaries.iter().filter(|summary| filter.includes(summary)).count(), 1);
+        filter.toggle_flag(FlagFilter::Reject);
+        assert_eq!(summaries.iter().filter(|summary| filter.includes(summary)).count(), 2, "flags combine");
     }
 
     #[test]

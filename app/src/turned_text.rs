@@ -80,13 +80,7 @@ fn newsreader_upright() -> &'static Face {
 fn ui_sans() -> &'static Face {
     static FACE: OnceLock<Option<Face>> = OnceLock::new();
     FACE.get_or_init(|| {
-        let candidates: &[&str] = if cfg!(target_os = "macos") {
-            &["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc"]
-        } else if cfg!(target_os = "windows") {
-            &["C:\\Windows\\Fonts\\SegUIVar.ttf", "C:\\Windows\\Fonts\\segoeui.ttf"]
-        } else {
-            &["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf"]
-        };
+        let candidates = ["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf"];
         candidates.iter().find_map(|p| std::fs::read(p).ok().and_then(|bytes| FontVec::try_from_vec(bytes).ok()).map(Face::Owned))
     })
     .as_ref()

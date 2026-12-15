@@ -640,7 +640,7 @@ Negs has no colour profile factory. `scripts/bw_expansion/` is B&W-only, and `to
 | Module | Content | Reuse |
 |---|---|---|
 | `extract_pdf.py` | PyMuPDF path selection, Bézier sampling, centreline for outlines, affine calibration and gates, `trace/*.csv`, hashes | the pattern of `scripts/bw_expansion/extract_sources.py` |
-| `creator/` | steps 1–8 ported **verbatim** from b2c7fe6 (`factory.py`, `reconstruct.py`, `balance.py`, `correct.py` minus the runtime parts; loader `utils/io.py`, `utils/measure.py`, `model/density_curves.py`), with a GPLv3 attribution header. The Negs licence is GPL-3, so this is compatible. | the b2c7fe6 snapshot (1,444 lines in all; about 800 needed) |
+| `creator/` | steps 1–8 ported **verbatim** from b2c7fe6 (`factory.py`, `reconstruct.py`, `balance.py`, `correct.py` minus the runtime parts; loader `utils/io.py`, `utils/measure.py`, `model/density_curves.py`), with a GPLv3 attribution header. The Negs licence is AGPL-3; GPLv3 section 13 allows the combination, and the copied files stay GPLv3. | the b2c7fe6 snapshot (1,444 lines in all; about 800 needed) |
 | `normalise.py` | §D5 | `tools/fotufilm_port/convert.py` balance (with a per-illuminant target), `negsmodel.py` |
 | `refine.py` | step 10 on the 28bf883 runtime | `scripts/derive_neutral_print_filters.py` imports, `scripts/parity/` tree hash |
 | `write_profile.py` | Negs JSON, metadata, rounding | `convert.py` `to_list` and its curve-model writer |

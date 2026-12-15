@@ -1,5 +1,8 @@
 # Handoff: validate the web-app merge on Linux
 
+> **Historical handoff.** The GTK tree is removed. FlashRaw now develops every
+> RAW; rawler is metadata-only.
+
 Prepared 2026-10-31 for an agent on Noah's Omarchy machine (`noah@192.168.178.33`;
 Ryzen 5 3600, GTX 1660 SUPER on Vulkan, NVIDIA driver; clone `~/Work/Negs`).
 Windows has its own handoff, [handoff-merge-windows.md](handoff-merge-windows.md).

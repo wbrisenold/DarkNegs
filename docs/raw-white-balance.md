@@ -1,10 +1,11 @@
 # RAW input white balance
 
+> **Native RAW development is FlashRaw now.** The rawler and Apple details
+> below are historical. rawler remains only for TIFF/EXIF metadata support.
+
 ## Decoder selection
 
-macOS now prefers Apple's `CIRAWFilter` RAW developer; other platforms retain
-rawler. Apple-unsupported profiles (including valid tiny/custom DNGs) fall back
-to rawler. Rendering and file-I/O errors are reported rather than silently
+Every native build now develops RAW files with FlashRaw. Rendering and file-I/O errors are reported rather than silently
 changing the colour processing. See [decoder architecture](apple-raw-decoder.md).
 
 Apple As Shot uses the stored camera white balance. Other modes develop at D65
@@ -119,8 +120,9 @@ the EOS R5 C is displayed and applied as G1, the second green gain Rawler
 expects. Camera presets force the Rawler backend because Apple RAW returns
 already-demosaiced pixels.
 
-This bundled data is GPL-3.0, matching this repository's license. Preserve
-the upstream attribution and pinned source when updating it.
+This bundled data is GPL-3.0 and is not relicensed. Negs is AGPL-3.0-only;
+the GPL-3.0 text is in `LICENSE-GPL-3.0`. Preserve the upstream attribution
+and pinned source when updating it.
 
 ## Python implementation investigated
 

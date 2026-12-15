@@ -1,4 +1,4 @@
-# Cross-platform GPUI desktop app for Negs.
+# Linux GPUI desktop app for Negs.
 # Standalone workspace so GPUI dependencies never affect the film engine's
 # root Cargo.toml / Cargo.lock.
 [workspace]
@@ -8,7 +8,7 @@ resolver = "2"
 name = "negs-gpui"
 version = "0.21.0"
 edition = "2024"
-license = "GPL-3.0-only"
+license = "AGPL-3.0-only"
 publish = false
 
 [[bin]]
@@ -18,18 +18,16 @@ path = "src/main.rs"
 [features]
 default = []
 # In-process ONNX Runtime for Masks › Subject and Depth. Off, the app falls
-# back to `python3` with its `onnxruntime` package. Not default: pyke ships no
-# ONNX Runtime for x86_64-apple-darwin (upstream dropped Intel macOS), and that
-# is the release target.
+# back to `python3` with its `onnxruntime` package. Not default: Linux packages
+# may not carry the prebuilt runtime.
 onnx = ["dep:ort"]
 
 [dependencies]
 # ONNX Runtime 1.31, statically linked from pyke's prebuilt archive at build
 # time. Optional: `--no-default-features` keeps the python3 path.
 ort = { version = "=2.0.0-rc.15", optional = true }
-# GPUI's own Windows manifest (windows-manifest) lacks longPathAware and the
-# supported-OS entry: app/build.rs embeds negs.manifest instead. `wayland` and
-# `x11` on this crate are empty: the backend comes from gpui_platform below.
+# `wayland` and `x11` on this crate are empty: the backend comes from
+# gpui_platform below.
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit"] }
 # The platform entry point: `gpui_platform::application()` replaced
 # `Application::new()` in GPUI 0.3. Its display backends are off by default
@@ -51,26 +49,6 @@ async-channel = "2"
 raw-window-handle = "0.6"
 ab_glyph = "0.2.32"
 
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = [
-    "Win32_Foundation",
-    "Win32_System_Com",
-    "Win32_System_DataExchange",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Threading",
-    "Win32_UI_Controls",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
-
-[build-dependencies]
-image = { version = "0.25", default-features = false, features = ["png", "ico"] }
-
-[patch.crates-io]
-rawler = { path = "../vendor/rawler" }
-# GPUI's zed-async-tar pins xattr 0.2.3, which no longer builds on Linux
-# against current libc (ENOATTR); see vendor/README.md.
-xattr = { path = "../vendor/xattr" }
 
 # Sprite rasterisation is timed by a unit test; like shipped builds, the test
 # target runs optimised so the measurement is of the code users get.

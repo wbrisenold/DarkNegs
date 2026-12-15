@@ -142,6 +142,7 @@ pub fn match_inputs(state: &EditState) -> Value {
     for path in [
         "prep", "enlarger.print_exposure", "post", "film_render.grain", "io.rotate_cw", "io.flip", "io.crop", "io.crop_center",
         "io.crop_size", "io.output_color_space", "io.output_cctf_encoding", "settings.serial_grain",
+        "settings.use_fast_stats",
     ] {
         json::set(&mut params, path, Value::Null);
     }
@@ -636,7 +637,7 @@ pub fn option_title(option: &str) -> String {
         "auto" => "Automatic",
         "apple" => "Apple RAW",
         "flashraw" => "FlashRaw",
-        "rawler" => "rawler",
+        "rawler" => "FlashRaw (legacy)",
         "blender_agx_base" => "AgX · Blender Base",
         "referent_agx" => "AgX · Referent Hue",
         "none" => "None",

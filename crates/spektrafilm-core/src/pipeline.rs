@@ -126,10 +126,81 @@ fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
     }
 }
 
+/// Fast f32 CPU fallback: LUTs replace per-pixel spectra. Reference f64 stays direct.
+fn enable_fast_cpu_luts(params: &mut RuntimeParams, backend: &dyn ComputeBackend) {
+    if params.settings.fast_render && !backend.is_gpu() && cfg!(not(feature = "precision-f64")) {
+        params.settings.use_enlarger_lut = true;
+        params.settings.use_scanner_lut = true;
+    }
+}
+
 use crate::enlarger;
 use crate::illuminants::{select_illuminant, select_illuminant_f64};
 use crate::params::RuntimeParams;
 use crate::profile::Profile;
+
+/// Active FFT and colour-noise allocations for resident chain.
+pub(crate) struct ActiveFilmEffects {
+    pub diffusion: Option<spektrafilm_gpu::DiffusionGpuPlan>,
+    pub enlarger_diffusion: Option<spektrafilm_gpu::DiffusionGpuPlan>,
+    pub chroma_denoise: Option<spektrafilm_gpu::chroma_denoise::ChromaDenoiseParams>,
+    pub scan_film: bool,
+}
+
+impl ActiveFilmEffects {
+    /// Borrow plans for admission checks.
+    pub(crate) fn film_chain_effects(&self) -> spektrafilm_gpu::FilmChainEffects<'_> {
+        spektrafilm_gpu::FilmChainEffects {
+            diffusion: self.diffusion.as_ref(),
+            enlarger_diffusion: self.enlarger_diffusion.as_ref(),
+            chroma_denoise: self.chroma_denoise.as_ref(),
+            scan_film: self.scan_film,
+        }
+    }
+}
+
+/// Build active effect plans once for render and preview cap.
+pub(crate) fn active_film_effects(
+    params: &RuntimeParams,
+    pix_um: f32,
+    frame_width: u32,
+    frame_height: u32,
+    chroma_width: u32,
+    chroma_height: u32,
+) -> ActiveFilmEffects {
+    let converting = params.workflow.converts_film();
+    let scan_film = params.io.scan_film && !converting;
+    let diffusion = if !converting && params.camera.diffusion_filter.active {
+        spektrafilm_model::diffusion::diffusion_gpu_plan(
+            &params.camera.diffusion_filter.to_model(),
+            pix_um as f64,
+            frame_width,
+            frame_height,
+        )
+    } else {
+        None
+    };
+    let enlarger_diffusion = if !scan_film && params.enlarger.diffusion_filter.active {
+        spektrafilm_model::diffusion::diffusion_gpu_plan(
+            &params.enlarger.diffusion_filter.to_model(),
+            pix_um as f64,
+            frame_width,
+            frame_height,
+        )
+    } else {
+        None
+    };
+    ActiveFilmEffects {
+        diffusion,
+        enlarger_diffusion,
+        chroma_denoise: crate::stages::scanning::chroma_denoise_params(
+            params,
+            chroma_width,
+            chroma_height,
+        ),
+        scan_film,
+    }
+}
 use crate::spectral_service;
 use crate::stages;
 
@@ -1013,6 +1084,7 @@ impl Pipeline {
             backend = &CPU;
         }
         let mut render_params = self.params.clone();
+        enable_fast_cpu_luts(&mut render_params, backend);
         let render_look = render_params.io.effective_render_look();
         let custom_output = render_look.replaces_output_transform();
         if custom_output {
@@ -1037,6 +1109,7 @@ impl Pipeline {
         if let Err(reason) = backend.image_capacity(image.width, image.height) {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
+            enable_fast_cpu_luts(&mut render_params, backend);
         }
         tracing::info!(backend = backend.name(), "pipeline: start");
 
@@ -1070,11 +1143,13 @@ impl Pipeline {
                     // stages next and hit the same allocation/binding failure.
                     tracing::warn!(%reason, "GPU effects exceed capacity; rendering on CPU");
                     backend = &CPU;
+                    enable_fast_cpu_luts(&mut render_params, backend);
                 }
                 Ok(None) => {
                     if !backend.is_healthy() {
                         tracing::warn!("GPU backend lost device during film chain; rendering on CPU");
                         backend = &CPU;
+                        enable_fast_cpu_luts(&mut render_params, backend);
                     }
                 }
             }
@@ -1230,6 +1305,7 @@ impl Pipeline {
             self.params.film_render.grain.monochrome,
             tile_origin,
             crop,
+            stages::filming::fast_grain_enabled(&self.params),
         )
     }
 
@@ -1237,6 +1313,7 @@ impl Pipeline {
     fn print_and_scan(
         &self,
         filmed: ImageBuf,
+        params: &RuntimeParams,
         backend: &dyn ComputeBackend,
         color_ref: &crate::color_reference::ColorReference,
     ) -> ImageBuf {
@@ -1248,7 +1325,7 @@ impl Pipeline {
             filmed,
             &self.film,
             &self.print,
-            &self.params,
+            params,
             backend,
             &self.print_illuminant,
             self.print_exposure_factor,
@@ -1263,7 +1340,7 @@ impl Pipeline {
         let result = stages::scanning::scan_tiled(
             printed,
             &self.print,
-            &self.params,
+            params,
             backend,
             color_ref,
             &self.output_gamut,
@@ -1303,6 +1380,8 @@ impl Pipeline {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
         }
+        let mut render_params = self.params.clone();
+        enable_fast_cpu_luts(&mut render_params, backend);
         let color_ref = crate::color_reference::ColorReference::compute(
             &self.film,
             &self.print,
@@ -1332,11 +1411,13 @@ impl Pipeline {
             Err(reason) => {
                 tracing::warn!(%reason, "GPU effects exceed capacity; rendering on CPU");
                 backend = &CPU;
+                enable_fast_cpu_luts(&mut render_params, backend);
             }
             Ok(None) => {
                 if !backend.is_healthy() {
                     tracing::warn!("GPU backend lost device during convert chain; rendering on CPU");
                     backend = &CPU;
+                    enable_fast_cpu_luts(&mut render_params, backend);
                 }
             }
         }
@@ -1346,7 +1427,10 @@ impl Pipeline {
         image.assert_size(work_w, work_h);
         dump_if_env("SPEKTRAFILM_DUMP_FILM_DENSITY", &image);
         tracing::info!("pipeline: converting complete");
-        Ok((self.print_and_scan(image, backend, &color_ref), backend.name()))
+        Ok((
+            self.print_and_scan(image, &render_params, backend, &color_ref),
+            backend.name(),
+        ))
     }
 
     /// The input (still in its CCTF) read back to film density, in place.
@@ -1380,7 +1464,7 @@ impl Pipeline {
             self.print_exposure_factor,
             self.preflash_raw,
         );
-        self.print_and_scan(cmy, &CPU, &color_ref)
+        self.print_and_scan(cmy, &self.params, &CPU, &color_ref)
     }
 
     /// Films and develops linear scene RGB `image` on the CPU as the
@@ -2174,31 +2258,14 @@ impl Pipeline {
             None
         };
 
-        // Camera diffusion filter plan (downsampled sum-of-Gaussians) for the
-        // resident chain. `None` when the filter is a no-op.
-        let diffusion = if film_effects && self.params.camera.diffusion_filter.active {
-            spektrafilm_model::diffusion::diffusion_gpu_plan(
-                &self.params.camera.diffusion_filter.to_model(),
-                pix_um as f64,
-                image.width,
-                image.height,
-            )
-        } else {
-            None
-        };
-
-        let enlarger_diffusion =
-            if !scan_film && self.params.enlarger.diffusion_filter.active {
-                spektrafilm_model::diffusion::diffusion_gpu_plan(
-                    &self.params.enlarger.diffusion_filter.to_model(),
-                    pix_um as f64,
-                    image.width,
-                    image.height,
-                )
-            } else {
-                None
-            };
-
+        let active_effects = active_film_effects(
+            &self.params,
+            pix_um,
+            image.width,
+            image.height,
+            phys_w,
+            phys_h,
+        );
         let params = spektrafilm_gpu::FilmChainParams {
             image,
             image_key,
@@ -2228,12 +2295,12 @@ impl Pipeline {
             glare,
             gamut: self.output_gamut.gpu_params(),
             unsharp,
-            chroma_denoise: stages::scanning::chroma_denoise_params(&self.params, phys_w, phys_h),
+            chroma_denoise: active_effects.chroma_denoise,
             camera_lens_blur_px,
             scanner_lens_blur_px,
             highlight_boost,
-            diffusion,
-            enlarger_diffusion,
+            diffusion: active_effects.diffusion,
+            enlarger_diffusion: active_effects.enlarger_diffusion,
             print_exposure_scale,
             // The GPU post-scan passes only know the sRGB curve; other
             // curves are encoded on the CPU (`gpu_encodes_output`).
@@ -2243,7 +2310,11 @@ impl Pipeline {
             )
             .rgb_to_rgb_self,
         };
-        backend.film_chain_capacity(&params)?;
+        backend.film_chain_capacity_for(
+            params.image.width,
+            params.image.height,
+            params.film_chain_effects(),
+        )?;
         Ok(run(&params))
     }
 

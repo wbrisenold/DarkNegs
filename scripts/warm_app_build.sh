@@ -39,14 +39,14 @@ esac
 [[ $# -le 1 ]] || usage
 
 # Sources newer than a binary make it stale. `-quit` stops at the first hit.
-# The helper reads the crates and vendor only; the app adds its own tree.
+# The helper reads the crates only; the app adds its own tree.
 newer_source() {
     local bin="$1" kind="$2" hit=""
     [[ -x "$bin" ]] || {
         echo "missing"
         return 0
     }
-    hit="$(find crates/*/src vendor/rawler vendor/xattr \
+    hit="$(find crates/*/src \
         crates/*/build.rs crates/*/Cargo.toml \
         Cargo.toml Cargo.lock \
         -type f -newer "$bin" -print -quit 2>/dev/null)" || true

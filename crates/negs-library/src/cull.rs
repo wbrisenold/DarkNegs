@@ -8,6 +8,7 @@
 //!
 //! No dependencies: the crate's own `Json` does the reading and writing.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -113,18 +114,29 @@ pub struct Analysis {
 }
 
 impl Analysis {
-    /// Camera trimmed for grouping: repeated brand word dropped.
-    pub fn camera_name(&self) -> Option<String> {
+    /// Camera trimmed for grouping: repeated brand word dropped. Borrows the
+    /// stored name when it needs no change.
+    pub fn camera_name(&self) -> Option<Cow<'_, str>> {
         let camera = self.camera.as_deref()?;
         let mut words: Vec<&str> = camera.split_whitespace().collect();
+        let mut dropped = false;
         while words.len() > 1 && words[0].eq_ignore_ascii_case(words[1]) {
             words.remove(0);
+            dropped = true;
         }
-        (!words.is_empty()).then(|| words.join(" "))
+        if words.is_empty() {
+            return None;
+        }
+        let clean = camera.split(' ').all(|part| !part.is_empty() && !part.chars().any(char::is_whitespace));
+        if !dropped && clean {
+            Some(Cow::Borrowed(camera))
+        } else {
+            Some(Cow::Owned(words.join(" ")))
+        }
     }
 
-    pub fn lens_name(&self) -> Option<String> {
-        self.lens.as_deref().map(str::trim).filter(|lens| !lens.is_empty()).map(str::to_string)
+    pub fn lens_name(&self) -> Option<&str> {
+        self.lens.as_deref().map(str::trim).filter(|lens| !lens.is_empty())
     }
 
     /// Nothing measured: not stored, so the frame is retried next time.
@@ -185,34 +197,63 @@ impl Analysis {
 
     /// Anything unreadable reads as nothing measured.
     pub fn from_json(json: &Json) -> Analysis {
-        let text = |key: &str| json.get(key).as_str().map(str::to_string);
-        let number = |key: &str| json.get(key).as_f64();
-        let integer = |key: &str| json.get(key).as_integer();
         Analysis {
             blur: non_null(json.get("blur")).map(Blur::from_json),
             exposure: non_null(json.get("exposure")).map(Exposure::from_json),
-            duplicate_group_id: text("duplicateGroupID"),
-            scene_group_id: text("sceneGroupID"),
+            duplicate_group_id: text(json, "duplicateGroupID"),
+            scene_group_id: text(json, "sceneGroupID"),
             closed_eyes: non_null(json.get("closedEyes")).map(ClosedEyes::from_json),
             subject_focus: non_null(json.get("subjectFocus")).map(SubjectFocus::from_json),
             faces: json.get("faces").as_array().map(|faces| faces.iter().map(Face::from_json).collect()),
-            phash: text("phash"),
-            capture_timestamp: integer("captureTimestamp"),
-            capture_day: text("captureDay"),
-            pixel_width: integer("pixelWidth").and_then(|v| u32::try_from(v).ok()),
-            pixel_height: integer("pixelHeight").and_then(|v| u32::try_from(v).ok()),
-            camera: text("camera"),
-            lens: text("lens"),
-            iso: integer("iso").and_then(|v| u32::try_from(v).ok()),
-            aperture: number("aperture"),
-            shutter_speed: text("shutterSpeed"),
-            focal_length_mm: number("focalLengthMM"),
+            phash: text(json, "phash"),
+            capture_timestamp: json.get("captureTimestamp").as_integer(),
+            capture_day: text(json, "captureDay"),
+            pixel_width: unsigned(json, "pixelWidth"),
+            pixel_height: unsigned(json, "pixelHeight"),
+            camera: text(json, "camera"),
+            lens: text(json, "lens"),
+            iso: unsigned(json, "iso"),
+            aperture: json.get("aperture").as_f64(),
+            shutter_speed: text(json, "shutterSpeed"),
+            focal_length_mm: json.get("focalLengthMM").as_f64(),
         }
     }
 }
 
 fn non_null(json: &Json) -> Option<&Json> {
     (!json.is_null()).then_some(json)
+}
+
+fn text(json: &Json, key: &str) -> Option<String> {
+    json.get(key).as_str().map(str::to_string)
+}
+
+fn text_or(json: &Json, key: &str, default: &str) -> String {
+    json.get(key).as_str().unwrap_or(default).to_string()
+}
+
+fn number_or(json: &Json, key: &str, default: f64) -> f64 {
+    json.get(key).as_f64().unwrap_or(default)
+}
+
+fn integer_or(json: &Json, key: &str, default: i64) -> i64 {
+    json.get(key).as_integer().unwrap_or(default)
+}
+
+fn unsigned(json: &Json, key: &str) -> Option<u32> {
+    json.get(key).as_integer().and_then(|v| u32::try_from(v).ok())
+}
+
+fn unsigned_or(json: &Json, key: &str, default: u32) -> u32 {
+    unsigned(json, key).unwrap_or(default)
+}
+
+fn bool_or(json: &Json, key: &str, default: bool) -> bool {
+    json.get(key).as_bool().unwrap_or(default)
+}
+
+fn array_or<T>(json: &Json, key: &str, read: fn(&Json) -> T) -> Vec<T> {
+    json.get(key).as_array().map(|items| items.iter().map(read).collect()).unwrap_or_default()
 }
 
 impl Blur {
@@ -231,17 +272,16 @@ impl Blur {
     }
 
     fn from_json(json: &Json) -> Blur {
-        let number = |key: &str| json.get(key).as_f64().unwrap_or(0.0);
         Blur {
-            laplacian_variance: number("laplacianVariance"),
-            mean_tile_variance: number("meanTileVariance"),
-            max_tile_variance: number("maxTileVariance"),
-            p95_tile_variance: number("p95TileVariance"),
-            sharp_tile_fraction: number("sharpTileFraction"),
-            largest_sharp_cluster: number("largestSharpCluster"),
-            bokeh_likely: json.get("bokehLikely").as_bool().unwrap_or(false),
-            shake_risk: json.get("shakeRisk").as_bool().unwrap_or(false),
-            is_blurry: json.get("isBlurry").as_bool().unwrap_or(true),
+            laplacian_variance: number_or(json, "laplacianVariance", 0.0),
+            mean_tile_variance: number_or(json, "meanTileVariance", 0.0),
+            max_tile_variance: number_or(json, "maxTileVariance", 0.0),
+            p95_tile_variance: number_or(json, "p95TileVariance", 0.0),
+            sharp_tile_fraction: number_or(json, "sharpTileFraction", 0.0),
+            largest_sharp_cluster: number_or(json, "largestSharpCluster", 0.0),
+            bokeh_likely: bool_or(json, "bokehLikely", false),
+            shake_risk: bool_or(json, "shakeRisk", false),
+            is_blurry: bool_or(json, "isBlurry", true),
         }
     }
 }
@@ -258,10 +298,10 @@ impl Exposure {
 
     fn from_json(json: &Json) -> Exposure {
         Exposure {
-            mean_luminance: json.get("meanLuminance").as_f64().unwrap_or(0.0),
-            pct_underexposed: json.get("pctUnderexposed").as_f64().unwrap_or(0.0),
-            pct_overexposed: json.get("pctOverexposed").as_f64().unwrap_or(0.0),
-            verdict: json.get("verdict").as_str().unwrap_or("Normal").to_string(),
+            mean_luminance: number_or(json, "meanLuminance", 0.0),
+            pct_underexposed: number_or(json, "pctUnderexposed", 0.0),
+            pct_overexposed: number_or(json, "pctOverexposed", 0.0),
+            verdict: text_or(json, "verdict", "Normal"),
         }
     }
 }
@@ -281,9 +321,9 @@ impl FaceEyes {
 
     fn from_json(json: &Json) -> FaceEyes {
         FaceEyes {
-            left_eye_open: json.get("leftEyeOpen").as_f64().unwrap_or(1.0),
-            right_eye_open: json.get("rightEyeOpen").as_f64().unwrap_or(1.0),
-            eyes_closed: json.get("eyesClosed").as_bool().unwrap_or(false),
+            left_eye_open: number_or(json, "leftEyeOpen", 1.0),
+            right_eye_open: number_or(json, "rightEyeOpen", 1.0),
+            eyes_closed: bool_or(json, "eyesClosed", false),
             bounding_box: box_of(json.get("boundingBox")),
         }
     }
@@ -306,9 +346,9 @@ impl ClosedEyes {
 
     fn from_json(json: &Json) -> ClosedEyes {
         ClosedEyes {
-            face_count: json.get("faceCount").as_integer().and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
-            faces: json.get("faces").as_array().map(|faces| faces.iter().map(FaceEyes::from_json).collect()).unwrap_or_default(),
-            has_closed_eyes: json.get("hasClosedEyes").as_bool().unwrap_or(false),
+            face_count: unsigned_or(json, "faceCount", 0),
+            faces: array_or(json, "faces", FaceEyes::from_json),
+            has_closed_eyes: bool_or(json, "hasClosedEyes", false),
         }
     }
 }
@@ -326,11 +366,11 @@ impl SubjectFocus {
 
     fn from_json(json: &Json) -> SubjectFocus {
         SubjectFocus {
-            subject_blur_variance: json.get("subjectBlurVariance").as_f64().unwrap_or(0.0),
-            background_blur_variance: json.get("backgroundBlurVariance").as_f64().unwrap_or(0.0),
-            focus_ratio: json.get("focusRatio").as_f64().unwrap_or(0.0),
-            verdict: json.get("verdict").as_str().unwrap_or("AllBlurry").to_string(),
-            subject_source: json.get("subjectSource").as_str().unwrap_or("face").to_string(),
+            subject_blur_variance: number_or(json, "subjectBlurVariance", 0.0),
+            background_blur_variance: number_or(json, "backgroundBlurVariance", 0.0),
+            focus_ratio: number_or(json, "focusRatio", 0.0),
+            verdict: text_or(json, "verdict", "AllBlurry"),
+            subject_source: text_or(json, "subjectSource", "face"),
         }
     }
 }
@@ -352,10 +392,10 @@ impl Face {
 
     fn from_json(json: &Json) -> Face {
         Face {
-            face_index: json.get("faceIndex").as_integer().and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            face_index: unsigned_or(json, "faceIndex", 0),
             bounding_box: box_of(json.get("boundingBox")).unwrap_or([0.0; 4]),
-            person_id: json.get("personID").as_str().map(str::to_string),
-            face_thumbnail_path: json.get("faceThumbnailPath").as_str().map(str::to_string),
+            person_id: text(json, "personID"),
+            face_thumbnail_path: text(json, "faceThumbnailPath"),
         }
     }
 }
@@ -389,10 +429,10 @@ impl Settings {
     pub fn from_json(json: &Json) -> Settings {
         let default = Settings::default();
         Settings {
-            blur_threshold: json.get("blurThreshold").as_f64().unwrap_or(default.blur_threshold).clamp(1.0, 5_000.0),
-            exposure_threshold: json.get("exposureThreshold").as_f64().unwrap_or(default.exposure_threshold).clamp(0.0, 1.0),
-            duplicate_threshold: json.get("duplicateThreshold").as_integer().unwrap_or(default.duplicate_threshold).clamp(0, 64),
-            scene_window_secs: json.get("sceneWindowSecs").as_integer().unwrap_or(default.scene_window_secs).clamp(0, 86_400),
+            blur_threshold: number_or(json, "blurThreshold", default.blur_threshold).clamp(1.0, 5_000.0),
+            exposure_threshold: number_or(json, "exposureThreshold", default.exposure_threshold).clamp(0.0, 1.0),
+            duplicate_threshold: integer_or(json, "duplicateThreshold", default.duplicate_threshold).clamp(0, 64),
+            scene_window_secs: integer_or(json, "sceneWindowSecs", default.scene_window_secs).clamp(0, 86_400),
         }
     }
 }
@@ -780,6 +820,13 @@ mod tests {
         assert_eq!(repeated.camera_name().as_deref(), Some("Canon EOS R5"), "the doubled brand drops once");
         let doubled = Analysis { camera: Some("Nikon Nikon Z 6".into()), ..Default::default() };
         assert_eq!(doubled.camera_name().as_deref(), Some("Nikon Z 6"));
+        assert!(matches!(analysis.camera_name(), Some(Cow::Borrowed("Nikon Z 6"))), "a clean name borrows");
+        let dirty = Analysis { camera: Some("  Nikon   Z 6 ".into()), ..Default::default() };
+        assert!(matches!(dirty.camera_name(), Some(Cow::Owned(name)) if name == "Nikon Z 6"));
+        let blank = Analysis { camera: Some("   ".into()), ..Default::default() };
+        assert_eq!(blank.camera_name(), None);
+        let lens = Analysis { lens: Some("  FE 24mm  ".into()), ..Default::default() };
+        assert_eq!(lens.lens_name(), Some("FE 24mm"));
     }
 
     #[test]

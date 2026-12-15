@@ -705,7 +705,7 @@ pub fn key_down(app: &mut NegsApp, event: &KeyDownEvent) -> bool {
     }
     let keystroke = &event.keystroke;
     let m = &keystroke.modifiers;
-    let command = if cfg!(target_os = "macos") { m.platform } else { m.control };
+    let command = m.control;
     let order = app.model.shown_items();
     let current = app.model.shelf.selection.current().and_then(|c| order.iter().position(|i| i == c)).or_else(|| app.grid.cells.iter().position(|c| c.open));
     let target = match keystroke.key.as_str() {
@@ -1185,7 +1185,7 @@ fn mouse_down(app: &mut NegsApp, event: &MouseDownEvent, window: &mut Window, cx
         None if y - TOP >= rules::SENTENCE && y - TOP < rules::SENTENCE + grid.viewport() => {
             // A band from the gaps: ⌘/Ctrl adds to what's selected.
             let sheet = (x, y - TOP - rules::SENTENCE + grid.scroll);
-            let adding = if cfg!(target_os = "macos") { event.modifiers.platform } else { event.modifiers.control };
+            let adding = event.modifiers.control;
             let base = if adding { app.model.shelf.selection.selected().clone() } else { HashSet::new() };
             grid.dragging = Some((sheet, sheet, base));
             if !adding {
@@ -1261,7 +1261,7 @@ fn scroll_wheel(app: &mut NegsApp, event: &ScrollEvent, _window: &mut Window, cx
     if app.grid.flight.is_some() {
         return;
     }
-    let sizing = if cfg!(target_os = "macos") { event.modifiers.platform } else { event.modifiers.control };
+    let sizing = event.modifiers.control;
     let (dy, notch) = match event.delta {
         ScrollDelta::Pixels(p) => (f32::from(p.y) as f64, false),
         ScrollDelta::Lines(l) => (l.y as f64, true),

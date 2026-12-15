@@ -1,5 +1,8 @@
 # Linux engine and integration validation
 
+> **Historical validation.** The rawler decode below predates FlashRaw. FlashRaw
+> now develops every RAW; rawler is metadata-only.
+
 For the current engine after merging main and correcting Vulkan border
 indexing, see [linux-post-main-validation.md](linux-post-main-validation.md).
 The measurements below preserve the earlier engine bring-up history.

@@ -18,7 +18,7 @@ pub mod xmp;
 pub use cull::{Analysis, Blur, Filter as CullFilter, Settings as CullSettings};
 pub use delete::{Bin, DeletePlan, FolderBin, Question};
 pub use edits::{BrightnessMatch, EditDefaults, EditGroup, EditState, Roll, SavedEdits};
-pub use filter::{EditsFilter, Filter, FlagFilter, RatingFilter};
+pub use filter::{EditsFilter, Filter, FilterCounts, FlagFilter, RatingFilter};
 pub use folder::{Listing, PhotoFile};
 pub use item::{Item, Summary};
 pub use json::Json;

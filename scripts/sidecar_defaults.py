@@ -4,9 +4,8 @@
 A sidecar stores only what differs from the table it names in
 `defaultsVersion`, so a table is never edited once released: when the engine's
 or the app's defaults change, write the next version and raise
-`SidecarDefaults.latest` in macos/Sources/NegsApp/Sidecar.swift. The macOS tests
-fail while the newest table differs from what the app starts with, and hash
-every table so an old one can't change unnoticed.
+`LATEST_DEFAULTS` in crates/negs-library/src/sidecar.rs. The Rust tests fail
+while the newest table differs from what the app starts with.
 
     scripts/sidecar_defaults.py --helper target/release/spektrafilm-native --version 2
 """
@@ -19,8 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # What a new photograph starts with besides the engine's parameters, as the
-# macOS app encodes `EditState()`, `BorderSettings()` and `CropSettings()`.
-# `SidecarDefaultsTests` checks these against the app.
+# app encodes `EditState()`, `BorderSettings()` and `CropSettings()`.
+# The sidecar defaults tests check these against the app.
 FILM = "kodak_gold_200"
 PAPER = "kodak_portra_endura"
 BORDER = {

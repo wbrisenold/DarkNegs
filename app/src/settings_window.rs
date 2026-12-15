@@ -52,6 +52,7 @@ pub enum Tick {
     Previews,
     LimitPreview,
     LowMemory,
+    FastGrain,
     AutoUpdates,
 }
 
@@ -62,6 +63,7 @@ pub enum List {
     NewPaper,
     FilmFormat,
     Spectral,
+    RenderLook,
     Fotufilm,
     Sheet,
     Quality,
@@ -96,12 +98,12 @@ pub enum Hint {
 const NEW_PHOTOS: &str = "A photo you haven’t edited opens with this film and paper, and its thumbnail shows them. Photos you’ve edited keep their own.";
 const SEPARATE_JPEGS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are two photos.";
 const PAIRED_JPEGS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are one photo: the RAW develops, the JPEG goes to the Trash with it, and Original can show it. A JPEG you’ve already rated or edited stays a photo of its own.";
-const PAIRED_JPEGS_WINDOWS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are one photo: the RAW develops, the JPEG goes to the Recycle Bin with it, and Original can show it. A JPEG you’ve already rated or edited stays a photo of its own.";
 const SIDECARS_ON: &str = "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the film and paper above, default Prep and Lab settings and no border; the Image Size and output colour stay.";
 const SIDECARS_OFF: &str = "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.";
 const LIGHTROOM_CLOUD: &str = "Open in Lightroom sends full-size 16-bit TIFFs. Each is deleted once Lightroom has copied it into its library, or after a week.";
 const LIGHTROOM_CLASSIC: &str = "Lightroom Classic adds the TIFFs in “Negs for Lightroom” in Pictures where they are, so Negs never deletes them. Delete them only once Classic no longer needs them.";
 const PREVIEW_QUALITY: &str = "The editor draws a RAW at this much of the Mac’s preview size: Standard is up to 38% of the photograph, 1080 px on its short edge. Lower is quicker and softer on screen. Exports always develop every pixel.";
+const FAST_GRAIN: &str = "Uses a faster CPU grain pattern for previews and Fast exports. Its average brightness and strength match exact grain, but the fine pattern looks slightly different. Reference always uses exact grain.";
 
 /// Settings › Preview quality: ids and titles; `quality_fraction` holds
 /// each one's part of the Mac's clamp.
@@ -112,6 +114,12 @@ const SPECTRAL: [(&str, &str); 3] = [
     ("arctic2026beta04", "Arctic 2026 (Beta 04)"),
     ("hanatos2025", "Hanatos 2025"),
     ("mallett2019", "Mallett 2019"),
+];
+/// Settings › Defaults › Output tone: `io.render_look` keys and names.
+const OUTPUT_TONES: [(&str, &str); 3] = [
+    ("off", "Original Tone"),
+    ("blender_agx_base", "AgX · Blender Base"),
+    ("referent_agx", "AgX · Referent Hue"),
 ];
 const KEEP_PAPER: &str = "Leave the paper as it is when you choose another film, instead of switching to the paper made for that film.";
 
@@ -161,6 +169,8 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::Hint(Hint::Text("The film frame’s long edge, in millimetres. It sets the scale of grain and halation: 35 mm is the engine’s default, 56 mm covers 6×4.5 and 6×6, 120 mm is 4×5. Existing edited photos keep their own.")),
             Row::List("Spectral upsampling", List::Spectral),
             Row::Hint(Hint::Text("Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method.")),
+            Row::List("Output tone", List::RenderLook),
+            Row::Hint(Hint::Text("The transform applied after the film scan for new photographs. Edited photos keep their own.")),
             Row::Tick("Match to camera brightness", Tick::MatchNew),
             Row::Hint(Hint::Text("New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself.")),
         ],
@@ -172,6 +182,8 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::Hint(Hint::Text("Show each film, paper and preset on your photograph. Turn off to use simple menus and lists on slower computers.")),
             Row::Tick("Limit preview to 12 MP", Tick::LimitPreview),
             Row::Hint(Hint::Text("Develops the preview faster on large photographs. Export keeps the full Image Size.")),
+            Row::Tick("Fast grain", Tick::FastGrain),
+            Row::Hint(Hint::Text(FAST_GRAIN)),
             Row::Section("Export"),
             Row::Tick("Use less memory for export", Tick::LowMemory),
             Row::Hint(Hint::Text("Develops the grain one colour at a time. Same result, less memory, longer export.")),
@@ -230,6 +242,7 @@ pub fn ticked(model: &negs_app::model::Model, tick: Tick) -> bool {
         Tick::Previews => prefs.previews,
         Tick::LimitPreview => prefs.limits_preview(),
         Tick::LowMemory => prefs.low_memory_export,
+        Tick::FastGrain => prefs.fast_grain,
         Tick::AutoUpdates => prefs.check_for_updates,
     }
 }
@@ -244,6 +257,7 @@ pub fn set_tick(model: &mut negs_app::model::Model, tick: Tick, on: bool) {
         Tick::Previews => model.set_previews(on),
         Tick::LimitPreview => model.set_limit_preview(on),
         Tick::LowMemory => model.set_low_memory_export(on),
+        Tick::FastGrain => model.set_fast_grain(on),
         Tick::AutoUpdates => {
             crate::updates::set_automatic(on);
             model.prefs.check_for_updates = on;
@@ -257,7 +271,6 @@ pub fn hint_text(model: &negs_app::model::Model, theme: ThemeName, hint: Hint) -
         Hint::Text(text) => text,
         Hint::NewPhotos => NEW_PHOTOS,
         Hint::Pairing if model.prefs.library.separate_camera_jpegs => SEPARATE_JPEGS,
-        Hint::Pairing if cfg!(target_os = "windows") => PAIRED_JPEGS_WINDOWS,
         Hint::Pairing => PAIRED_JPEGS,
         Hint::Sidecars if model.prefs.library.sidecars() => SIDECARS_ON,
         Hint::Sidecars => SIDECARS_OFF,
@@ -268,20 +281,9 @@ pub fn hint_text(model: &negs_app::model::Model, theme: ThemeName, hint: Hint) -
     }
 }
 
-/// "4.9 MB", as the Mac's `ByteCountFormatter` in its file style.
-/// The line under the swatches: on the Mac, SwiftUI's (`AppTheme.hint`),
-/// where Darkroom is the default; elsewhere the Windows app's.
+/// The line under the swatches.
 pub fn theme_hint(theme: ThemeName) -> &'static str {
-    if cfg!(target_os = "macos") {
-        match theme {
-            ThemeName::Darkroom => "Warm black, cream ink and the yellow pencil. The default.",
-            ThemeName::Plain => "Black on light grey in the system font, with plain blue marks. The easiest to read.",
-            ThemeName::PlainDark => "Plain in macOS’s dark greys: light words in the system font, blue marks.",
-            other => other.hint(),
-        }
-    } else {
-        theme.hint()
-    }
+    theme.hint()
 }
 
 pub fn byte_count(bytes: u64) -> String {
@@ -695,8 +697,8 @@ impl Render for SettingsView {
                     .h_full()
                     .flex()
                     .items_center()
-                    .pl(px(if cfg!(target_os = "macos") { 88.0 } else { 16.0 }))
-                    .when(!cfg!(target_os = "macos"), |d| d.window_control_area(gpui::WindowControlArea::Drag))
+                    .pl(px(16.0))
+                    .window_control_area(gpui::WindowControlArea::Drag)
                     .font(title_font)
                     .text_size(px(title_size))
                     .text_color(paper)
@@ -847,6 +849,11 @@ impl Render for SettingsView {
                             model.prefs.new_photo_spectral.clone(),
                             true,
                         ),
+                        List::RenderLook => (
+                            OUTPUT_TONES.iter().map(|(key, title)| (key.to_string(), title.to_string())).collect(),
+                            model.prefs.new_photo_render_look.clone(),
+                            true,
+                        ),
                     };
                     let shown_name = choices.iter().find(|(id, _)| *id == chosen).map(|(_, n)| n.clone()).unwrap_or_else(|| "—".into());
                     let open = self.open == Some(list);
@@ -929,6 +936,7 @@ impl Render for SettingsView {
                                                 }
                                             }
                                             List::Spectral => app.model.set_new_photo_spectral(&id),
+                                            List::RenderLook => app.model.set_new_photo_render_look(&id),
                                         });
                                     })),
                             );
@@ -1210,14 +1218,23 @@ mod tests {
     /// Reads only: the setters save the preferences, and `negs-app`'s
     /// test-profile guard isn't compiled into this crate's tests.
     #[test]
+    fn speed_offers_fast_grain_with_an_accuracy_note() {
+        let rows = rows(Tab::Speed);
+        assert!(rows.iter().any(|row| matches!(row, Row::Tick(_, Tick::FastGrain))));
+        assert!(rows.iter().any(|row| matches!(row, Row::Hint(Hint::Text(text)) if text.contains("Reference always uses exact grain"))));
+    }
+
+    #[test]
     fn ticks_read_the_preferences() {
         let mut prefs = negs_app::session::Preferences::default();
         prefs.match_new_photos = true;
         prefs.low_memory_export = false;
+        prefs.fast_grain = true;
         prefs.show_negs_built_films = true;
         let model = negs_app::model::Model::new(prefs);
         assert!(ticked(&model, Tick::MatchNew));
         assert!(!ticked(&model, Tick::LowMemory));
+        assert!(ticked(&model, Tick::FastGrain));
         assert!(ticked(&model, Tick::NegsBuilt));
     }
 

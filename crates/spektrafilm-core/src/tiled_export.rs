@@ -19,6 +19,7 @@
 //!   matching `spektrafilm_io::save::quantize_u8` / `quantize_u16`.
 //! - **Seamless CPU fallback**: tiled CPU renders index grain & glare RNG by
 //!   global coordinates `(ox + lx, oy + ly)` and honor global grain USM sums.
+//!   Fast CPU grain uses the same full-frame counters and Fast Pass 1 sums.
 //! - **Full finishing & metadata**: supports axis-aligned and straightened
 //!   crops (evaluated in `f32`/`f64` per tile without a full-frame `f32`
 //!   buffer), flip, quarter-turn rotation, borders + Instagram extension, fit
@@ -37,7 +38,6 @@ use spektrafilm_io::{
         BorderOptions, BorderStyle, add_border, add_border_rgb8_with, extend_for_instagram,
         extend_for_instagram_rgb8,
     },
-    bounded::CompactRawSensor,
     colour::FileColour,
     crop::Crop,
     encoding::Encoding,
@@ -50,7 +50,7 @@ use spektrafilm_math::{
     image::ImageBuf,
     precision::{from_f32, from_f64, to_f32, to_f64},
 };
-use web_time::Instant;
+use std::time::Instant;
 
 use crate::{
     image_size,
@@ -86,7 +86,6 @@ pub const DEFAULT_MAX_TILE_HALO: u32 = 384;
 /// cost less than indirection on every access to the full-frame buffer.
 #[allow(clippy::large_enum_variant)]
 pub enum ExportSource {
-    CompactRaw(CompactRawSensor),
     RasterRgb8 {
         img: image::RgbImage,
         info: FileColour,
@@ -131,7 +130,7 @@ impl ExportSource {
     pub fn open_bytes(
         bytes: &[u8],
         wb: RawWhiteBalance,
-        xtrans_bilinear_above: usize,
+        _xtrans_bilinear_above: usize,
         _compact_min_pixels: usize,
     ) -> Result<(Self, InputColour)> {
         if !spektrafilm_io::raw::is_dng(bytes)
@@ -140,29 +139,14 @@ impl ExportSource {
             return Ok(result);
         }
         wb.validate()?;
-        // The banded sensor is the browser's: it keeps rawler's memory down
-        // there. Native builds have FlashRaw only, which develops the whole
-        // frame, so they take the full decode below.
-        #[cfg(target_arch = "wasm32")]
-        if let Some(sensor) = CompactRawSensor::try_open_bytes(bytes, wb, _compact_min_pixels)? {
-            let colour = InputColour::raw(sensor.decoder_name());
-            return Ok((Self::CompactRaw(sensor), colour));
-        }
-        let xtrans = |sensor_pixels| {
-            if sensor_pixels > xtrans_bilinear_above {
-                spektrafilm_io::XTransDemosaic::Bilinear
-            } else {
-                spektrafilm_io::XTransDemosaic::Markesteijn
-            }
-        };
-        let (image, exif) = spektrafilm_io::load_raw_bytes_unoriented_with(bytes, wb, xtrans)?;
-        let decoder = if cfg!(target_arch = "wasm32") { "rawler" } else { "flashraw" };
-        Ok((Self::Full(image.oriented(exif)), InputColour::raw(decoder)))
+        let (image, exif) = spektrafilm_io::load_raw_bytes_unoriented_with(bytes, wb, |_| {
+            spektrafilm_io::XTransDemosaic::default()
+        })?;
+        Ok((Self::Full(image.oriented(exif)), InputColour::raw("flashraw")))
     }
 
     pub fn full_size(&self) -> (u32, u32) {
         match self {
-            Self::CompactRaw(s) => s.full_size(),
             Self::RasterRgb8 { img, .. } => img.dimensions(),
             Self::Full(buf) => (buf.width, buf.height),
         }
@@ -170,7 +154,6 @@ impl ExportSource {
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::CompactRaw(s) => s.kind(),
             Self::RasterRgb8 { .. } => "raster-rgb8",
             Self::Full(_) => "full-f32",
         }
@@ -179,7 +162,6 @@ impl ExportSource {
     /// Extract an upright `(w × h)` linear sRGB `ImageBuf` starting at `(ox, oy)`.
     pub fn extract_rect(&self, ox: u32, oy: u32, w: u32, h: u32) -> Result<ImageBuf> {
         match self {
-            Self::CompactRaw(sensor) => sensor.extract_upright_rect(ox, oy, w, h),
             Self::RasterRgb8 { img, info, png, interpretation } => {
                 let (fw, fh) = img.dimensions();
                 let (fw, fh) = (fw as usize, fh as usize);

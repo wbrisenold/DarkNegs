@@ -449,6 +449,21 @@ impl MaskStack {
         json::set(params, LEGACY_SELECTION_PATH, Value::String(String::new()));
     }
 
+    /// Active masks and repairs whose pixels cannot be read. Rendering them
+    /// would silently drop the adjustment.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for layer in &self.layers {
+            if !layer.png.is_empty() && layer.decode().is_none() {
+                problems.push(format!("The mask “{}” has unreadable pixels.", layer.id));
+            }
+            if !layer.inpaint_png.is_empty() && decode_mask(&layer.inpaint_png).is_none() {
+                problems.push(format!("The repair on “{}” has an unreadable patch.", layer.id));
+            }
+        }
+        problems
+    }
+
     pub fn layer(&self, id: &str) -> Option<&MaskLayer> {
         self.layers.iter().find(|layer| layer.id == id)
     }
@@ -1103,6 +1118,16 @@ mod tests {
         assert_eq!(loaded.layers.len(), 1);
         assert_eq!(loaded.layer(&id).unwrap().exposure_ev, 1.5);
         assert_eq!(loaded.layer(&id).unwrap().decode().unwrap(), mask(&[0, 255], 2, 1));
+    }
+
+    #[test]
+    fn unreadable_mask_pixels_are_named() {
+        let mut stack = MaskStack::default();
+        stack.layers.push(MaskLayer { id: "m".into(), png: "not a png".into(), ..Default::default() });
+        assert!(stack.problems().iter().any(|p| p.contains("unreadable pixels")), "{:?}", stack.problems());
+        stack.layers[0].png.clear();
+        stack.layers[0].inpaint_png = "not a png".into();
+        assert!(stack.problems().iter().any(|p| p.contains("unreadable patch")), "{:?}", stack.problems());
     }
 
     #[test]

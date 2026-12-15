@@ -171,6 +171,10 @@ enum Commands {
         /// its short edge. Never enlarges.
         #[arg(long)]
         short_edge: Option<u32>,
+        /// Render full resolution in tiles, so peak memory stays bounded.
+        /// Not used for the convert route or the bench/debug paths.
+        #[arg(long)]
+        tiled: bool,
         /// Run the pipeline N times in the same process. Each iteration is
         /// timed individually so you can see cold-start vs warm-cache speed.
         /// Default: 1 (no repetition).
@@ -254,6 +258,7 @@ fn main() -> Result<()> {
             instagram,
             long_edge,
             short_edge,
+            tiled,
             iters,
             data_dir,
         } => {
@@ -300,6 +305,7 @@ fn main() -> Result<()> {
                 &border_options,
                 instagram,
                 fit,
+                tiled,
                 iters,
                 data_dir.as_path(),
             )?;
@@ -399,6 +405,7 @@ fn cmd_process(
     border_options: &spektrafilm_io::border::BorderOptions,
     instagram: bool,
     fit: Option<Fit>,
+    tiled: bool,
     iters: usize,
     data_dir: &Path,
 ) -> Result<()> {
@@ -429,6 +436,10 @@ fn cmd_process(
     } else {
         RuntimeParams::default()
     };
+    #[cfg(not(feature = "precision-f64"))]
+    {
+        params.settings.fast_render = true;
+    }
     params.io.scan_film = scan_film;
     if negative.on {
         params.workflow.route = spektrafilm_core::params::ROUTE_CONVERT_PRINT.into();
@@ -468,6 +479,72 @@ fn cmd_process(
         .into();
     save_options.linear = !encoded;
     save_options.check(output)?;
+
+    // Tiled export keeps peak memory bounded on large frames. The convert
+    // route reads its base from the whole frame, and the bench/debug paths
+    // need the whole-frame result, so those stay whole-frame.
+    if tiled
+        && !params.workflow.converts_film()
+        && raw_out.is_none()
+        && iters <= 1
+        && spektrafilm_core::flat_field::requested(&params).is_none()
+    {
+        let finish = spektrafilm_core::tiled_export::ExportFinish {
+            post: std::mem::take(&mut params.post),
+            crop,
+            crop_after_post: true,
+            flip,
+            rotate_cw,
+            border,
+            border_options: *border_options,
+            instagram,
+            fit,
+            save_options,
+        };
+        let backend = spektrafilm_gpu::select_backend();
+        let target_tile_pixels = if backend.is_gpu() {
+            spektrafilm_core::tiled_export::DEFAULT_GPU_TILE_PIXELS
+        } else {
+            spektrafilm_core::tiled_export::DEFAULT_CPU_TILE_PIXELS
+        };
+        let report = spektrafilm_core::tiled_export::export_tiled_to_file(
+            input,
+            output,
+            film_name,
+            &print_stock,
+            params,
+            finish,
+            data_dir,
+            backend.as_ref(),
+            target_tile_pixels,
+            spektrafilm_core::tiled_export::DEFAULT_MAX_TILE_HALO,
+        )?;
+        eprintln!("Backend: {}", report.backend);
+        eprintln!(
+            "Saved: {} ({}x{}), {} ms",
+            output.display(),
+            report.output_width,
+            report.output_height,
+            report.elapsed_ms
+        );
+        if show_timings {
+            eprintln!(
+                "Tiles: {} ({}x{}, halo {}), pass1 {:.0} ms, render {:.0} ms, finish {:.0} ms, total {} ms",
+                report.total_tiles,
+                report.tile_width,
+                report.tile_height,
+                report.halo,
+                report.pass1_ms,
+                report.render_ms,
+                report.finish_ms,
+                total_start.elapsed().as_millis()
+            );
+        }
+        return Ok(());
+    }
+    if tiled {
+        eprintln!("Tiled export not used for this mode; rendering the whole frame.");
+    }
 
     // Load image
     let t = Instant::now();

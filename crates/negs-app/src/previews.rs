@@ -121,23 +121,23 @@ pub fn render_order<P>(presets: Vec<P>, raw: bool, white_balance: impl Fn(&P) ->
     let mut ranked: Vec<(usize, usize, P)> = presets
         .into_iter()
         .enumerate()
-        .map(|(index, preset)| {
-            let rank = match white_balance(&preset) {
-                Some(wb) if needs_own_decode(&wb, photo) => {
-                    let effective = effective_white_balance(&wb);
-                    let group = groups.iter().position(|g| *g == effective).unwrap_or_else(|| {
-                        groups.push(effective);
-                        groups.len() - 1
-                    });
-                    1 + group
-                }
-                _ => 0,
-            };
-            (rank, index, preset)
-        })
+        .map(|(index, preset)| (decode_rank(&mut groups, white_balance(&preset), photo), index, preset))
         .collect();
     ranked.sort_by_key(|(rank, index, _)| (*rank, *index));
     ranked.into_iter().map(|(_, _, preset)| preset).collect()
+}
+
+/// 0 when the photo's decode serves this white balance, else 1 + its group.
+fn decode_rank(groups: &mut Vec<Value>, white_balance: Option<Value>, photo: &Value) -> usize {
+    let Some(wb) = white_balance.filter(|wb| needs_own_decode(wb, photo)) else { return 0 };
+    let effective = effective_white_balance(&wb);
+    match groups.iter().position(|group| *group == effective) {
+        Some(group) => 1 + group,
+        None => {
+            groups.push(effective);
+            groups.len()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

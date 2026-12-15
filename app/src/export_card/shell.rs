@@ -22,6 +22,17 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
             .text_color(if selected { theme.paper } else { theme.label }).text_size(px(12.5)).child(label)
             .on_click(cx.listener(move |this, _, _window, cx| {
                 if let Some(card) = this.export_card.as_mut() { card.mode = mode; }
+                this.last_export_mode = mode;
+                if mode == ExportMode::Carousel {
+                    if !this.social_projects_loaded {
+                        this.refresh_social_projects();
+                    }
+                    if let Some(id) = this.social_project_id.clone()
+                        && this.social.is_none()
+                    {
+                        let _ = this.open_social_project(&id, cx);
+                    }
+                }
                 cx.notify();
             })));
     }

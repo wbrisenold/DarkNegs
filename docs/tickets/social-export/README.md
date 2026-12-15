@@ -1,13 +1,17 @@
 # Social export tickets
 
+> Shell note: the Photos/Carousel switch and the Carousel library/editor are
+> replaced by the [linear export flow](../../specs/linear-export-flow.md)
+> (ADR-0005). Treat the screen steps in 02, 03, 06, 07 and 14 as superseded.
+> The model, renderer, store and export tickets still apply.
+
 Spec: [`docs/specs/social-export.md`](../../specs/social-export.md).
 Design: [`docs/social-export-design.md`](../../social-export-design.md).
 Glossary: [`GLOSSARY.md`](../../../GLOSSARY.md).
 
-Work the frontier: any ticket whose blockers are done. The first delivery is
-01 Linux-only cleanup, then 02 shell and 03 Photos mode. Carousel tickets follow
-in dependency order. These files are local; do not publish them to GitHub until
-the owner asks.
+The shell tickets 02, 03, 06, 07 and 14 are superseded by the linear export
+flow. The model, renderer, store and export tickets still apply. These files
+are local; do not publish them to GitHub until the owner asks.
 
 | # | Ticket | Blocked by |
 |---|---|---|

@@ -239,8 +239,8 @@ mod tests {
 
     /// The mean mask value inside one rectangle, 0..1.
     fn mean(mask: &GrayImage, x0: u32, y0: u32, x1: u32, y1: u32) -> f32 {
-        let mut sum = 0.0;
-        let mut count = 0.0;
+        let mut sum = 0.0f32;
+        let mut count = 0.0f32;
         for y in y0..y1.min(mask.height()) {
             for x in x0..x1.min(mask.width()) {
                 sum += f32::from(mask.get_pixel(x, y).0[0]);

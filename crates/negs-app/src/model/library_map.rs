@@ -60,6 +60,7 @@ pub fn to_library(win: &EditState) -> negs_library::EditState {
         border: to_json(&serde_json::to_value(win.border).unwrap_or(Value::Null)),
         brightness_match,
         roll,
+        retouch: win.retouch.as_ref().map(to_json),
     }
 }
 
@@ -77,6 +78,7 @@ pub fn from_library(edits: &negs_library::EditState, limit_preview: bool) -> Res
         crop,
         brightness_match: None,
         roll: edits.roll.as_ref().map(|r| state::Roll { id: r.id.clone(), magenta: r.magenta, yellow: r.yellow, paper: r.paper.clone() }),
+        retouch: edits.retouch.as_ref().map(to_value),
     };
     if let Some(found) = &edits.brightness_match {
         let inputs = (found.solved && found.ev.is_some()).then(|| state::match_inputs(&win));

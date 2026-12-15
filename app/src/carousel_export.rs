@@ -10,7 +10,7 @@ use gpui::{Context, RenderImage};
 use image::RgbaImage;
 use negs_app::batch::{self, Existing, Item, Naming, Options};
 use negs_app::engine::ExportEngine;
-use negs_app::social::{self, Project, ProjectStore, Slide, SlideExportFormat, SlideLayer, SlideSource};
+use negs_app::social::{self, Project, ProjectStore, Slide, SlideExportFormat, SlideSource};
 
 use crate::NegsApp;
 use crate::color_display::bgra_to_render_image;
@@ -25,10 +25,15 @@ pub struct Preview {
 
 /// Render a slide preview at the export size, then downscale it.
 pub fn preview(app: &mut NegsApp, project_id: &str, slide_id: &str, cx: &mut Context<NegsApp>) {
-    clear(app);
-    let token = app.social_preview_token;
     let store = ProjectStore::user_default();
-    let Ok((project, _)) = store.load(project_id) else { return };
+    // The session is ahead of the disk while edits wait for their save.
+    let project = app
+        .social
+        .as_ref()
+        .filter(|session| session.project.id == project_id)
+        .map(|session| session.project.clone())
+        .or_else(|| store.load(project_id).ok().map(|(project, _)| project));
+    let Some(project) = project else { return };
     let Some(slide) = project.slides.iter().find(|slide| slide.id == slide_id).cloned() else { return };
     let warning = {
         let missing = social::missing_assets(&project, &slide, |id| store.read_asset(&project, id).is_some());
@@ -41,13 +46,16 @@ pub fn preview(app: &mut NegsApp, project_id: &str, slide_id: &str, cx: &mut Con
             app.social_asset_warning = warning;
             cx.notify();
         }
-        SlideSource::Photo { path, .. } => {
+        SlideSource::Photo { path, variant, .. } => {
             let options = options(1080);
-            let Some(item) = app.model.batch_items(&[negs_library::Item::photo(path.clone())], &options).into_iter().next() else {
+            let target = negs_library::Item { photo: path.clone(), variant: variant.clone() };
+            let Some(item) = app.model.batch_items(&[target], &options).into_iter().next() else {
                 app.model.refuse("Open the Library before previewing a carousel photo.");
                 cx.notify();
                 return;
             };
+            app.social_preview_token = app.social_preview_token.wrapping_add(1);
+            let token = app.social_preview_token;
             app.social_preview_busy = true;
             cx.notify();
             let store = store.clone();
@@ -83,7 +91,7 @@ pub fn preview(app: &mut NegsApp, project_id: &str, slide_id: &str, cx: &mut Con
 /// What an export needs after its checks pass.
 struct Prepared {
     options: Options,
-    items: HashMap<PathBuf, Item>,
+    items: HashMap<(PathBuf, Option<String>), Item>,
     temporary: PathBuf,
 }
 
@@ -128,6 +136,11 @@ fn prepare(app: &mut NegsApp, project: &Project, only: Option<usize>, cx: &mut C
         Some(index) => vec![project.slides.get(index)?],
         None => project.slides.iter().collect(),
     };
+    if let Some(notice) = social::unsupported_notice_for(slides.iter().copied()) {
+        app.model.refuse(&notice);
+        cx.notify();
+        return None;
+    }
     for slide in &slides {
         match &slide.source {
             SlideSource::Photo { path, .. } if !path.is_file() => {
@@ -135,17 +148,7 @@ fn prepare(app: &mut NegsApp, project: &Project, only: Option<usize>, cx: &mut C
                 cx.notify();
                 return None;
             }
-            SlideSource::Video { .. } => {
-                app.model.refuse("Video slides are not supported yet.");
-                cx.notify();
-                return None;
-            }
             _ => {}
-        }
-        if slide.layers.iter().any(|layer| matches!(layer, SlideLayer::Text(_))) {
-            app.model.refuse("Text layers are not supported yet. Remove them before exporting the carousel.");
-            cx.notify();
-            return None;
         }
     }
     let store = ProjectStore::user_default();
@@ -225,7 +228,7 @@ pub fn clear(app: &mut NegsApp) {
 
 fn run_export(
     project: Project,
-    items: HashMap<PathBuf, Item>,
+    items: HashMap<(PathBuf, Option<String>), Item>,
     folder: PathBuf,
     format: SlideExportFormat,
     options: Options,
@@ -236,8 +239,8 @@ fn run_export(
     let mut serial = 0usize;
     let mut render = |slide: &Slide| -> std::io::Result<RgbaImage> {
         let photo = match &slide.source {
-            SlideSource::Photo { path, .. } => {
-                let item = items.get(path).ok_or_else(|| {
+            SlideSource::Photo { path, variant, .. } => {
+                let item = items.get(&(path.clone(), variant.clone())).ok_or_else(|| {
                     std::io::Error::new(std::io::ErrorKind::NotFound, format!("No edits for {}.", path.display()))
                 })?;
                 let exported = temporary.join(format!("{serial:02}.png"));
@@ -297,14 +300,15 @@ fn render_photo(
     result
 }
 
-fn photo_items(app: &NegsApp, slides: &[&Slide], options: &Options) -> Result<HashMap<PathBuf, Item>, String> {
+fn photo_items(app: &NegsApp, slides: &[&Slide], options: &Options) -> Result<HashMap<(PathBuf, Option<String>), Item>, String> {
     let mut seen = HashSet::new();
     let mut targets = Vec::new();
     for slide in slides {
-        if let SlideSource::Photo { path, .. } = &slide.source
-            && seen.insert(path.clone())
-        {
-            targets.push(negs_library::Item::photo(path.clone()));
+        if let SlideSource::Photo { path, variant, .. } = &slide.source {
+            let target = negs_library::Item { photo: path.clone(), variant: variant.clone() };
+            if seen.insert((target.photo.clone(), target.variant.clone())) {
+                targets.push(target);
+            }
         }
     }
     if targets.is_empty() { return Ok(HashMap::new()); }
@@ -317,7 +321,7 @@ fn photo_items(app: &NegsApp, slides: &[&Slide], options: &Options) -> Result<Ha
             return Err(item.reason.clone().unwrap_or_else(|| "A slide’s photograph can’t be exported.".into()));
         }
     }
-    Ok(items.into_iter().map(|item| (item.photo.clone(), item)).collect())
+    Ok(items.into_iter().map(|item| ((item.photo.clone(), item.variant.clone()), item)).collect())
 }
 
 fn load_asset(store: &ProjectStore, project: &Project, id: &str) -> Option<RgbaImage> {
@@ -352,6 +356,7 @@ fn options(pixels: u32) -> Options {
         custom: String::new(),
         existing: Existing::Number,
         low_memory: false,
+        fast_grain: false,
         social: None,
         lightroom: None,
     }

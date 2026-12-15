@@ -21,6 +21,9 @@ use crate::overlay::{self, Overlay};
 use crate::inspector_view;
 use crate::json;
 use crate::picture::Picture;
+
+/// The badge while a RAW's embedded camera JPEG stands in.
+pub const CAMERA_PREVIEW: &str = "Camera preview";
 use crate::presets::{self, PresetFile, Status as PresetStatus};
 use crate::previews::{self, Previews, Target};
 use crate::session::{CatalogCache, EditorSession, Preferences};
@@ -44,11 +47,13 @@ mod browse;
 mod wb;
 mod cull;
 mod library;
+mod pass;
 pub mod lightroom;
 pub mod library_map;
 mod recycle_bin;
 pub use library::Shelf;
 pub use library_map::{LibraryKey, LibraryPreferences, Step};
+pub use pass::{PassProgress, PassStage};
 
 pub mod dirty {
     pub const CANVAS: u32 = 1;
@@ -215,11 +220,64 @@ impl ExportSize {
     }
 }
 
+/// Fast tiled renders cap cropped working frame at twice fitted long edge.
+pub(crate) const FAST_TILED_WORKING_FACTOR: f64 = 2.0;
+
+/// Cap Fast tiled export's cropped working frame at twice fitted long edge.
+/// Never enlarge: heavy crop keeps source resolution.
+pub(crate) fn cap_fast_tiled_working_size(
+    params: &mut Value,
+    size: ExportSize,
+    source: (u32, u32),
+    crop: Option<(f64, f64)>,
+) {
+    if size.edge == Edge::Full || source.0 == 0 || source.1 == 0 {
+        return;
+    }
+    let (crop_w, crop_h) = crop.map_or((1.0, 1.0), |(w, h)| (w.clamp(0.0, 1.0), h.clamp(0.0, 1.0)));
+    if crop_w <= 0.0 || crop_h <= 0.0 {
+        return;
+    }
+    let (crop_width, crop_height) = (source.0 as f64 * crop_w, source.1 as f64 * crop_h);
+    let (long, short) = (crop_width.max(crop_height), crop_width.min(crop_height));
+    let aspect = if short > 0.0 { (long / short).max(1.0) } else { return };
+    let fitted_long = match size.edge {
+        Edge::Long => size.pixels as f64,
+        Edge::Short => size.pixels as f64 * aspect,
+        Edge::Full => return,
+    };
+    let cap = (fitted_long * FAST_TILED_WORKING_FACTOR).round().max(1.0);
+    // Engine scales whole frame until crop reaches target.
+    // Target above crop's source size enlarges whole frame.
+    let target = cap.min(long).max(1.0) as u64;
+    let current = json::get(params, "io.photo_long_side_px").as_u64();
+    let working = current.map_or(target, |current| current.min(target)).max(1);
+    json::set(params, "io.photo_long_side_px", json!(working));
+    json::set(params, "io.upscale_factor", json!(1.0));
+}
+
 /// One undo step: the state to restore, or a library action, and the
 /// action's name.
 struct UndoStack {
     undo: Vec<(Step, Cow<'static, str>)>,
     redo: Vec<(Step, Cow<'static, str>)>,
+}
+
+/// One line of the History list: the step's name, as the Edit menu says it,
+/// and its position in the undo stack, which `travel_history` takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryLine {
+    pub title: String,
+    pub position: usize,
+}
+
+/// The open photograph's edit steps: Original first, then done steps, then
+/// undone ones. `current` indexes the state on screen. A new edit drops the
+/// lines after `current`. Non-edit undo steps (marks, moves) are not listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub lines: Vec<HistoryLine>,
+    pub current: usize,
 }
 
 /// What a finished render brings back to the UI thread.
@@ -541,6 +599,8 @@ pub struct Model {
     pub image: Option<Picture>,
     /// The unprocessed photograph, shown while the first render develops.
     pub placeholder: Option<Picture>,
+    /// The placeholder came from the camera's embedded JPEG, not a develop.
+    pub placeholder_from_camera: bool,
     /// The photograph's developed thumbnail, shown as it opens until the
     /// kept develop or the camera's preview is read (`standIn`): cropped,
     /// turned and bordered already.
@@ -573,6 +633,8 @@ pub struct Model {
     /// when limited or larger than the display proxy. Temporary drag frames
     /// leave this unchanged so the Image Size notice doesn't move the rows.
     pub preview_scale: f64,
+    /// The GPU's settled-preview cap, when it limited the frame.
+    pub preview_cap: Option<Size>,
     /// Why the last typed Longest side wasn't used.
     pub size_error: Option<String>,
     pub placeholder_size: Size,
@@ -638,6 +700,10 @@ pub struct Model {
     last_interaction: Option<EditState>,
     closing: bool,
     explicit_open_requested: bool,
+    /// The open refused because the current photograph couldn't be saved.
+    refused_open: Option<RefusedOpen>,
+    /// One open goes ahead after Open Anyway, discarding unsaved edits.
+    open_anyway: bool,
     /// The catalog arrived; the session restoration is still loading.
     awaiting_restoration: bool,
     restoration: Option<Result<Option<EditorSession>>>,
@@ -656,6 +722,9 @@ pub struct Model {
     /// When the app started and when the first developed photograph went on
     /// screen, for the startup report.
     pub first_render_shown: bool,
+    /// Idle pipeline warm-up scheduled; send once.
+    warm_scheduled: bool,
+    warm_requested: bool,
     pub preset_library: presets::Library,
     /// The Presets folder as last listed, in the user's order.
     pub presets: Vec<PresetFile>,
@@ -770,6 +839,31 @@ pub enum Pane {
     Presets,
 }
 
+/// How the open photograph's edits stand against its sidecar, for the pass
+/// bar. A projection of the library's open record, never a second record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SaveState {
+    /// No photograph, or no library for it.
+    #[default]
+    Idle,
+    Saved,
+    /// Changed in memory: the write is due, or running.
+    Saving,
+    /// The sidecar can't be written: the edits stay in memory only.
+    Blocked,
+}
+
+/// An open refused because the open photograph's edits could not be saved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefusedOpen {
+    /// What was going to open.
+    pub item: negs_library::Item,
+    /// The photograph whose edits are not saved.
+    pub photo: String,
+    /// Why the write failed.
+    pub reason: String,
+}
+
 /// The one window's two surfaces (`EditorWorkspace` in `EditorModel.swift`):
 /// the Library's browse, and Develop's edit. The model owns it, so the title
 /// bar's switcher and the session only read it.
@@ -816,6 +910,7 @@ impl Model {
             source: None,
             image: None,
             placeholder: None,
+            placeholder_from_camera: false,
             stand_in: None,
             kept: None,
             original: None,
@@ -829,6 +924,7 @@ impl Model {
             source_size: (0, 0),
             working_size: Size::ZERO,
             preview_scale: 1.0,
+            preview_cap: None,
             size_error: None,
             placeholder_size: Size::ZERO,
             is_raw: false,
@@ -875,6 +971,8 @@ impl Model {
             last_interaction: None,
             closing: false,
             explicit_open_requested: false,
+            refused_open: None,
+            open_anyway: false,
             awaiting_restoration: false,
             restoration: None,
             catalog_arrived: false,
@@ -886,6 +984,8 @@ impl Model {
             tone_curve_pending: false,
             tone_curve_stale: false,
             first_render_shown: false,
+            warm_scheduled: false,
+            warm_requested: false,
             preset_library: presets::Library::default(),
             presets: vec![],
             preset_status: HashMap::new(),
@@ -1196,6 +1296,63 @@ impl Model {
         self.undo.redo.last().map(|u| u.1.as_ref())
     }
 
+    /// The History list: Original, the done edit steps oldest first, then the
+    /// undone edit steps nearest first. Marks and moves are skipped, so a
+    /// click can never change them. Reads the undo stack; records nothing.
+    pub fn history(&self) -> History {
+        let mut lines = Vec::with_capacity(self.undo.undo.len() + self.undo.redo.len() + 1);
+        lines.push(HistoryLine { title: "Original".into(), position: 0 });
+        let mut done = 0;
+        for (index, (step, action)) in self.undo.undo.iter().enumerate() {
+            if matches!(step, Step::Edit(_)) {
+                lines.push(HistoryLine { title: action.to_string(), position: index + 1 });
+                done += 1;
+            }
+        }
+        let base = self.undo.undo.len();
+        for (index, (step, action)) in self.undo.redo.iter().rev().enumerate() {
+            if matches!(step, Step::Edit(_)) {
+                lines.push(HistoryLine { title: action.to_string(), position: base + index + 1 });
+            }
+        }
+        History { lines, current: done }
+    }
+
+    /// Travels to the edit step at `position` (a `HistoryLine` position), using
+    /// the same undo and redo the menu does. Checks the whole path first, so a
+    /// mark or a trash move on it refuses before anything moves; a crop that
+    /// blocks Undo stops it too. Returns whether it arrived.
+    pub fn travel_history(&mut self, position: usize) -> bool {
+        let target = position.min(self.undo.undo.len() + self.undo.redo.len());
+        let back = target.min(self.undo.undo.len());
+        let blocked = self.undo.undo[back..].iter().any(|(step, _)| !matches!(step, Step::Edit(_)))
+            || self
+                .undo
+                .redo
+                .iter()
+                .rev()
+                .take(target - back)
+                .any(|(step, _)| !matches!(step, Step::Edit(_)));
+        if blocked {
+            return false;
+        }
+        while self.undo.undo.len() > target {
+            let before = self.undo.undo.len();
+            self.perform_undo();
+            if self.undo.undo.len() >= before {
+                return false;
+            }
+        }
+        while self.undo.undo.len() < target {
+            let before = self.undo.undo.len();
+            self.perform_redo();
+            if self.undo.undo.len() <= before {
+                return false;
+            }
+        }
+        true
+    }
+
     // MARK: Starting
 
     /// Starts the helper and asks for its catalog at once, so both load while
@@ -1279,6 +1436,11 @@ impl Model {
         }
         self.ready = true;
         self.check_presets();
+        if !self.warm_scheduled {
+            self.warm_scheduled = true;
+            // Idle: no photo, no editor work. 1.5 s keeps startup itself cheap.
+            host::after(Duration::from_millis(1500), |model: &mut Model| model.warm_film_pipeline());
+        }
         if self.source.is_none() && self.status == "Starting…" {
             self.status.clear();
         }
@@ -1286,6 +1448,27 @@ impl Model {
         if self.source.is_some() {
             self.changed_with_cache(false);
         }
+    }
+
+    /// Runs one tiny film frame while no photograph is open, so the helper's
+    /// GPU and shaders are warm before the first one. Silent on failure.
+    fn warm_film_pipeline(&mut self) {
+        if self.warm_requested || !self.ready || self.source.is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else { return };
+        self.warm_requested = true;
+        let (film, paper, params) = (self.state.film.clone(), self.state.paper.clone(), self.state.params.clone());
+        engine.request(
+            json!({"command": "warm_film", "film": film, "paper": paper, "params": params}),
+            engine::timeout_for("warm_film"),
+            |result| {
+                crate::trace::event("film_warm", || match result {
+                    Ok((_, reply)) => json!({"ok": true, "elapsed_ms": reply["elapsed_ms"], "cached": reply["cached"]}),
+                    Err(error) => json!({"ok": false, "error": format!("{error:#}")}),
+                });
+            },
+        );
     }
 
     fn apply_catalog(&mut self, catalog: Value) {
@@ -1517,6 +1700,27 @@ impl Model {
         let mut next = self.state.clone();
         self.set_in(&mut next, path, value);
         self.apply(next, "Change Adjustment");
+    }
+
+    /// Retouch look, saved in the edit. It does not re-render the film, and
+    /// slider drags do not make one undo step each.
+    pub fn set_retouch(&mut self, retouch: Option<Value>) {
+        if self.state.retouch != retouch {
+            self.state.retouch = retouch;
+            self.library_edited();
+            self.mark(dirty::INSPECTOR | dirty::CHROME);
+        }
+    }
+
+    /// Retouch look as one undo step, for a preset or reset.
+    pub fn set_retouch_undoable(&mut self, retouch: Option<Value>, action: impl Into<Cow<'static, str>>) {
+        if self.state.retouch != retouch {
+            let previous = self.state.clone();
+            self.state.retouch = retouch;
+            self.register_undo(previous, action);
+            self.library_edited();
+            self.mark(dirty::INSPECTOR | dirty::CHROME);
+        }
     }
 
     /// `set` on a state of one's own, to change several values in one step.
@@ -1789,13 +1993,14 @@ impl Model {
         self.mark(dirty::INSPECTOR);
     }
 
-    /// The parameters a photograph without saved edits opens with: the
-    /// engine's defaults, plus Settings › Defaults' film format and spectral
-    /// upsampling. Reset Adjustments never reads this.
+    /// Parameters a photograph without saved edits opens with: engine
+    /// defaults, plus Settings › Defaults' film format, spectral upsampling
+    /// and output tone. Reset Adjustments never reads this.
     fn new_photo_params(&self) -> Value {
         let mut params = self.defaults.clone();
         json::set(&mut params, "camera.film_format_mm", json::num(self.prefs.new_photo_film_format));
         json::set(&mut params, "settings.rgb_to_raw_method", Value::String(self.prefs.new_photo_spectral.clone()));
+        json::set(&mut params, "io.render_look", Value::String(self.prefs.new_photo_render_look.clone()));
         params
     }
 
@@ -1829,6 +2034,17 @@ impl Model {
         if self.prefs.low_memory_export != enabled {
             self.prefs.low_memory_export = enabled;
             self.prefs.save();
+        }
+    }
+
+    /// Settings › Fast grain: faster CPU grain, slightly different pattern.
+    pub fn set_fast_grain(&mut self, enabled: bool) {
+        if self.prefs.fast_grain != enabled {
+            self.prefs.fast_grain = enabled;
+            self.prefs.save();
+            if self.source.is_some() {
+                self.changed();
+            }
         }
     }
 
@@ -1952,7 +2168,7 @@ impl Model {
             let command = json!({
                 "command": "render", "input": source, "source_generation": generation,
                 "film": state.film, "paper": state.paper, "params": state.params,
-                "limit_preview": state.limit_preview, "preview_path": buffer,
+                "limit_preview": self.prefs.limits_preview(), "preview_path": buffer,
             });
             let engine = engine.clone();
             std::thread::spawn(move || {
@@ -2411,6 +2627,9 @@ impl Model {
             return false;
         }
         if self.workspace != workspace {
+            if self.workspace == Workspace::Develop {
+                let _ = self.library_flush();
+            }
             self.workspace = workspace;
             if workspace == Workspace::Library {
                 self.hold_original(false);
@@ -2801,6 +3020,7 @@ impl Model {
                 self.register_undo(previous, "Crop");
             }
             self.replace_state(next);
+            let _ = self.library_flush();
         } else if !json::same(self.state.value("io.rotate_cw"), &rotation) || !json::same(self.state.value(state::FLIP), &flip) {
             let mut next = self.state.clone();
             json::set(&mut next.params, "io.rotate_cw", rotation);
@@ -2829,7 +3049,55 @@ impl Model {
         // (`EditorModel.open(_:restoring:)`).
         self.workspace = Workspace::Develop;
         self.mark(dirty::CHROME | dirty::LAYOUT);
+        // Already open: keep its view and history. A real reopen resets fit.
+        // A duplicate of the same file is a different photograph.
+        let same_item = match (self.library_opening_item(), self.library_item()) {
+            (Some(opening), Some(current)) => &current == opening,
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        if same_item && self.source.as_deref().is_some_and(|source| crate::session::same_path(source, path)) {
+            self.end_tray(true);
+            return;
+        }
         self.open_restoring(path, None);
+    }
+
+    /// The open waiting on a failed save, if any.
+    pub fn refused_open(&self) -> Option<&RefusedOpen> {
+        self.refused_open.as_ref()
+    }
+
+    /// Tries the refused open again: saves first, and refuses again if the
+    /// write still fails.
+    pub fn retry_refused_open(&mut self) {
+        let Some(refusal) = self.refused_open.take() else { return };
+        if self.error.as_deref() == Some(refusal.reason.as_str()) {
+            self.error = None;
+            self.mark(dirty::ERROR);
+        }
+        self.open_item(refusal.item);
+    }
+
+    /// Opens the refused photograph and discards the unsaved edits.
+    pub fn open_refused_anyway(&mut self) {
+        let Some(refusal) = self.refused_open.take() else { return };
+        self.open_anyway = true;
+        self.open_item(refusal.item);
+        self.open_anyway = false;
+        self.error = Some(format!("The edits to “{}” were not saved.", refusal.photo));
+        self.status = format!("Opened without saving “{}”", refusal.photo);
+        self.mark(dirty::ERROR | dirty::STATUS | dirty::CHROME);
+    }
+
+    /// Closes the refused-open prompt and stays on the photograph.
+    pub fn dismiss_refused_open(&mut self) {
+        if let Some(refusal) = self.refused_open.take()
+            && self.error.as_deref() == Some(refusal.reason.as_str())
+        {
+            self.error = None;
+            self.mark(dirty::ERROR);
+        }
     }
 
     fn open_restoring(&mut self, path: &Path, session: Option<EditorSession>) {
@@ -2840,6 +3108,11 @@ impl Model {
             self.prefs.save();
             self.error = Some(format!("“{}” can’t be opened. It may have been moved or deleted.", file_name(path)));
             self.mark(dirty::ERROR | dirty::CHROME);
+            return;
+        }
+        // The photograph before is saved before anything changes: a failed
+        // write stops the open, keeping its edits and the request.
+        if self.library_flush_before_open(path).is_err() {
             return;
         }
         // Its folder joins catalog; Library shows it from then on.
@@ -2873,9 +3146,11 @@ impl Model {
         self.image = None;
         self.shown_frame = None;
         self.placeholder = None;
+        self.placeholder_from_camera = false;
         self.source_size = (0, 0);
         self.working_size = Size::ZERO;
         self.preview_scale = 1.0;
+        self.preview_cap = None;
         self.size_error = None;
         self.preview_current = false;
         self.showing_cached_preview = false;
@@ -2964,6 +3239,7 @@ impl Model {
             }
             self.state = self.with_preferences(self.state.clone());
         }
+        self.library_note_pending();
         self.is_raw = is_raw(path);
         // Changes to several photographs (Paste Edits, Duplicate) stay undoable.
         library_map::drop_editor_steps(&mut self.undo.undo);
@@ -2987,8 +3263,10 @@ impl Model {
             if let Some(picture) = stand_in_key.and_then(|(key, loose)| stand_in(&key, loose.as_deref())) {
                 host::post(move |model: &mut Model| model.show_stand_in(picture, generation));
             }
-            if let Some((picture, size)) = kept_key.and_then(|(key, loose)| KeptDevelop::load(&key, loose.as_deref())).or_else(|| crate::thumbnail::placeholder(&path)) {
-                host::post(move |model: &mut Model| model.show_placeholder(picture, size, generation));
+            if let Some((picture, size)) = kept_key.and_then(|(key, loose)| KeptDevelop::load(&key, loose.as_deref())) {
+                host::post(move |model: &mut Model| model.show_placeholder(picture, size, generation, false));
+            } else if let Some((picture, size, from_camera)) = crate::thumbnail::placeholder(&path) {
+                host::post(move |model: &mut Model| model.show_placeholder(picture, size, generation, from_camera));
             }
         };
         if restoring && let Some(paths) = self.paths.clone() {
@@ -3093,12 +3371,13 @@ impl Model {
         self.mark(dirty::CANVAS);
     }
 
-    fn show_placeholder(&mut self, picture: Picture, size: Size, generation: u64) {
+    fn show_placeholder(&mut self, picture: Picture, size: Size, generation: u64, from_camera: bool) {
         if generation != self.source_generation || self.image.is_some() {
             return;
         }
         self.stand_in = None;
         self.placeholder_size = size;
+        self.placeholder_from_camera = from_camera;
         self.placeholder = Some(picture);
         self.mark(dirty::CANVAS | dirty::INSPECTOR);
     }
@@ -3425,6 +3704,7 @@ impl Model {
     pub fn render_state(&self) -> EditState {
         let mut state = self.state.clone();
         json::set(&mut state.params, "io.output_color_space", Value::String(self.preview_space().into()));
+        json::set(&mut state.params, "settings.use_fast_stats", Value::Bool(self.prefs.fast_grain));
         state
     }
 
@@ -3789,6 +4069,8 @@ impl Model {
         let current_frame = kind == FrameKind::Settled || !rendered.interactive;
         if current_frame {
             self.preview_scale = if self.working_size.width > 0.0 { (json::number(&result["width"]) / self.working_size.width).min(1.0) } else { 1.0 };
+            let cap = (json::number(&result["preview_cap_width"]), json::number(&result["preview_cap_height"]));
+            self.preview_cap = (cap.0 > 0.0 && cap.1 > 0.0).then(|| Size::new(cap.0, cap.1));
         }
         self.showing_interactive_frame = rendered.interactive;
         self.image = Some(rendered.picture);
@@ -3851,7 +4133,8 @@ impl Model {
             // has fewer pixels: inspect grain in an export when it does.
             let photograph = self.state.crop.size_of(self.working_size);
             let shown = if self.preview_scale < 1.0 { format!(" · shown at {}", percent(self.preview_scale)) } else { String::new() };
-            format!("{} × {}{shown} · {time}{backend}", photograph.width as u64, photograph.height as u64)
+            let cap = self.preview_cap.map_or_else(String::new, |cap| format!(" · GPU cap {} × {}", cap.width as u64, cap.height as u64));
+            format!("{} × {}{shown}{cap} · {time}{backend}", photograph.width as u64, photograph.height as u64)
         };
         self.mark(dirty::CANVAS | dirty::STATUS | dirty::INSPECTOR | dirty::CROP);
         // Between a quick frame and its settled render the helper has nothing
@@ -4068,17 +4351,18 @@ impl Model {
         if self.shows_camera_jpeg() { "Loading camera JPEG" } else { "Loading original" }
     }
 
-    /// The tag at the top of the canvas (`DevelopTagTitle`): Developing,
-    /// Loading original while a held original is still being decoded, or
-    /// Updating. A held original once in shows no tag, as on the Mac: the
-    /// tag's running line says something is on its way, and the caption
-    /// under the print already says Original.
+    /// The tag at the top of the canvas (`DevelopTagTitle`): Camera preview
+    /// while a RAW's embedded JPEG stands in, Developing, Loading original
+    /// while a held original is still being decoded, or Updating. A held
+    /// original once in shows no tag, as on the Mac: the tag's running line
+    /// says something is on its way, and the caption under the print already
+    /// says Original.
     pub fn badge(&self) -> Option<&'static str> {
         if self.source.is_none() || self.render_failed {
             return None;
         }
         if self.image.is_none() {
-            return Some("Developing");
+            return Some(if self.is_raw && self.placeholder_from_camera { CAMERA_PREVIEW } else { "Developing" });
         }
         if self.holding_original && self.original.is_none() {
             return Some(self.loading_original_title());
@@ -4127,7 +4411,7 @@ impl Model {
     /// Saves the current preview with the crop, rotation, border, and size.
     fn save_command(&self, output: &Path, size: ExportSize, save: SaveSettings) -> Value {
         let mut command = json!({"command": "save", "render_id": self.render_id, "output": output, "rotate_cw": self.rotation(),
-            "flip": self.state.flip(), "save_options": save.json()});
+            "flip": self.state.flip(), "save_options": save.json(), "crop_after_post": true});
         if self.state.crop.cropped() {
             let r = self.state.crop.rect;
             command["crop"] = json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "angle": self.state.crop.angle});
@@ -4293,6 +4577,7 @@ impl Model {
             photo_size: self.photo_size(),
             source_size: self.source_size,
             preview_scale: self.preview_scale,
+            preview_cap: self.preview_cap,
             image_shown: self.image.is_some(),
             size_error: self.size_error.as_deref(),
             custom_film_format: self.custom_film_format,
@@ -4725,6 +5010,10 @@ impl Model {
             self.refuse(reason);
             return;
         }
+        if let Some(problem) = self.mask_stack().problems().first() {
+            self.refuse(problem);
+            return;
+        }
         if !self.check_destination(&destination) {
             return;
         }
@@ -4763,9 +5052,22 @@ impl Model {
         });
     }
 
+    /// Whether Fast export may save current preview instead of developing.
+    fn fast_export_uses_preview(&self, engine_choice: ExportEngine, save: SaveSettings) -> bool {
+        engine_choice == ExportEngine::Fast
+            && save.space_name() == self.rendered_space
+            && self.can_save()
+            && self.render_at_export_size
+            && !crate::masks::has_erase_strokes(&self.state.params)
+    }
+
     fn export_now(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
         if let Some(reason) = self.export_refusal() {
             self.refuse(reason);
+            return;
+        }
+        if let Some(problem) = self.mask_stack().problems().first() {
+            self.refuse(problem);
             return;
         }
         if !self.check_destination(&destination) {
@@ -4773,12 +5075,8 @@ impl Model {
         }
         self.export_folder = destination.parent().map(Path::to_path_buf);
         self.export_started = Instant::now();
-        if engine_choice == ExportEngine::Fast
-            && save.space_name() == self.rendered_space
-            && self.can_save()
-            && self.render_at_export_size
-            && !crate::masks::has_erase_strokes(&self.state.params)
-        {
+        let uses_preview = self.fast_export_uses_preview(engine_choice, save);
+        if uses_preview {
             if let Some(engine) = self.engine.clone() {
                 self.saving = true;
                 self.mark(dirty::CHROME);
@@ -4818,34 +5116,67 @@ impl Model {
         self.run_export(destination, engine_choice, size, save);
     }
 
-    fn run_export(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
-        let (Some(source), Some(engine), Some(paths)) = (self.source.clone(), self.engine.clone(), self.paths.clone()) else {
-            self.refuse("The image engine is not available. Restart Negs.");
-            return;
-        };
-        let executable = match engine_choice.executable(&paths) {
-            Ok(executable) => executable,
-            Err(error) => return self.report(&error),
-        };
+    /// The full-resolution export request for the current edit. Retouch
+    /// uses it to render the base before the sidecar retouches it.
+    pub fn export_request(&self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) -> Result<ExportRequest> {
+        let source = self.source.clone().ok_or_else(|| anyhow!("The image engine is not available. Restart Negs."))?;
+        let engine = self.engine.clone().ok_or_else(|| anyhow!("The image engine is not available. Restart Negs."))?;
+        let paths = self.paths.clone().ok_or_else(|| anyhow!("The image engine is not available. Restart Negs."))?;
+        let executable = engine_choice.executable(&paths)?;
         let photo = self.photo_size();
         let mut params = self.state.params.clone();
         json::set(&mut params, "settings.serial_grain", Value::Bool(self.prefs.low_memory_export));
-        let request = ExportRequest {
+        // Reference exporter keeps exact grain.
+        json::set(
+            &mut params,
+            "settings.use_fast_stats",
+            Value::Bool(self.prefs.fast_grain && engine_choice.allows_fast_grain()),
+        );
+        // JPEG is 8-bit; 16-bit intermediate only costs time.
+        let mut save = save;
+        if destination.extension().is_some_and(|extension| {
+            let extension = extension.to_string_lossy();
+            extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg")
+        }) {
+            save.bit_depth = 8;
+        }
+        let crop = self.state.crop.cropped().then_some(self.state.crop);
+        let crop_fraction = crop.as_ref().map(|crop| (crop.rect.width, crop.rect.height));
+        let tiled = engine_choice.tiles(self.source_size.0 as u64 * self.source_size.1 as u64);
+        if tiled {
+            let source = if self.source_size.0 > 0 && self.source_size.1 > 0 {
+                (self.source_size.0 as u32, self.source_size.1 as u32)
+            } else {
+                (self.image_size.width.max(0.0) as u32, self.image_size.height.max(0.0) as u32)
+            };
+            cap_fast_tiled_working_size(&mut params, size, source, crop_fraction);
+        }
+        Ok(ExportRequest {
             executable,
             engine: engine_choice,
             data: paths.data.clone(),
             scratch: engine.directory().to_path_buf(),
             source,
-            destination: destination.clone(),
+            destination,
             film: self.state.film.clone(),
             paper: self.state.paper.clone(),
             params,
             scan_film: json::boolean(self.state.value("io.scan_film")),
-            crop: self.state.crop.cropped().then_some(self.state.crop),
+            crop,
             border: self.state.border.exported(photo.width as u32, photo.height as u32),
             size_arguments: size.arguments(),
             save_arguments: save.arguments(),
+            tiled,
+        })
+    }
+
+    fn run_export(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
+        let space = save.space_name().to_string();
+        let request = match self.export_request(destination.clone(), engine_choice, size, save) {
+            Ok(request) => request,
+            Err(error) => return self.report(&error),
         };
+        let written = request.destination.clone();
         let handle = ExportHandle::default();
         self.export = Some(handle.clone());
         self.exporting = true;
@@ -4854,10 +5185,20 @@ impl Model {
         self.mark(dirty::CHROME | dirty::STATUS);
         let rating = self.export_rating();
         std::thread::spawn(move || {
-            let outcome = engine::run_export(&request, &handle);
+            // Erase reruns its fill on a full-size base, so a small object is
+            // not an upscaled preview crop.
+            let mut retouch = None;
+            let outcome = crate::erase_export::rerun(&request, &space, &handle, &mut retouch).and_then(|sharpened| {
+                let mut request = request;
+                if let Some(params) = sharpened {
+                    request.params = params;
+                }
+                drop(retouch);
+                engine::run_export(&request, &handle)
+            });
             // The rating, as Lightroom writes it (`xmp:Rating`); the pixels stay.
             let outcome = outcome.and_then(|done| match rating {
-                Some(rating) => negs_library::xmp::embed_in_file(&request.destination, rating).map(|_| done).map_err(anyhow::Error::from),
+                Some(rating) => negs_library::xmp::embed_in_file(&written, rating).map(|_| done).map_err(anyhow::Error::from),
                 None => Ok(done),
             });
             host::post(move |model: &mut Model| {
@@ -4904,6 +5245,17 @@ impl Model {
 
     pub fn shutdown(&mut self) {
         self.library_close_quietly();
+        self.shutdown_rest();
+    }
+
+    /// Quit after the photographer chose to lose unsaved edits: the library
+    /// is dropped without writing its sidecar.
+    pub fn shutdown_discarding(&mut self) {
+        self.library_discard();
+        self.shutdown_rest();
+    }
+
+    fn shutdown_rest(&mut self) {
         self.closing = true;
         self.cancel_brightness_match();
         self.drop_held("close");
@@ -5328,6 +5680,82 @@ mod tests {
         }
     }
 
+    /// A GPU-capped settled frame is not export resolution, so Fast export
+    /// must develop the full frame instead of saving the preview.
+    #[test]
+    fn a_gpu_capped_preview_is_not_reused_for_a_fast_export() {
+        let mut model = Model::new(Preferences::default());
+        model.source = Some(PathBuf::from("/photos/DSC_1.NEF"));
+        let (revision, generation) = (model.revision, model.source_generation);
+        let mut frame = rendered(&model, 1800, false);
+        frame.result["export_resolution"] = json!(false);
+        frame.result["preview_cap_width"] = json!(1800);
+        frame.result["preview_cap_height"] = json!(1200);
+        frame.result["output_color_space"] = json!("sRGB");
+        model.render_finished(Ok(frame), revision, generation, FrameKind::Settled);
+        assert_eq!(model.preview_cap, Some(crate::crop::Size::new(1800.0, 1200.0)));
+        assert!(!model.render_at_export_size, "a GPU cap is not export resolution");
+        let save = SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: 90 };
+        assert!(
+            !model.fast_export_uses_preview(ExportEngine::Fast, save),
+            "the capped preview must not stand in for a full-size Fast export"
+        );
+        let paths = EnginePaths {
+            helper: PathBuf::from("/bin/true"),
+            exporter: Some(PathBuf::from("/bin/true")),
+            data: PathBuf::from("data"),
+            fast_exporter: Some(PathBuf::from("/bin/true")),
+        };
+        model.engine = Some(Arc::new(EngineClient::start(paths.clone()).unwrap()));
+        model.paths = Some(paths);
+        model.ready = true;
+        model.export_now(
+            std::env::temp_dir().join(format!("negs-capped-fast-{}.jpg", std::process::id())),
+            ExportEngine::Fast,
+            ExportSize::FULL,
+            save,
+        );
+        assert!(!model.saving, "capped preview must not take save branch");
+        assert!(model.exporting, "Fast export must develop full frame");
+        model.render_at_export_size = true;
+        assert!(
+            model.fast_export_uses_preview(ExportEngine::Fast, save),
+            "an export-size preview can stand in"
+        );
+    }
+
+    /// Fast grain reaches previews and Fast exports; Reference stays exact.
+    #[test]
+    fn fast_grain_reaches_previews_and_fast_exports_only() {
+        let mut model = Model::new(Preferences { fast_grain: true, ..Preferences::default() });
+        model.source = Some(PathBuf::from("/photos/DSC_1.NEF"));
+        assert_eq!(json::get(&model.render_state().params, "settings.use_fast_stats"), &json!(true));
+        let paths = EnginePaths {
+            helper: PathBuf::from("/bin/true"),
+            exporter: Some(PathBuf::from("/bin/true")),
+            data: PathBuf::from("data"),
+            fast_exporter: Some(PathBuf::from("/bin/true")),
+        };
+        model.engine = Some(Arc::new(EngineClient::start(paths.clone()).unwrap()));
+        model.paths = Some(paths);
+        let save = SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: 90 };
+        let destination = std::env::temp_dir().join(format!("negs-fast-grain-{}.jpg", std::process::id()));
+        let fast = model.export_request(destination.clone(), ExportEngine::Fast, ExportSize::FULL, save).unwrap();
+        assert_eq!(json::get(&fast.params, "settings.use_fast_stats"), &json!(true));
+        let reference = model.export_request(destination, ExportEngine::Reference, ExportSize::FULL, save).unwrap();
+        assert_eq!(json::get(&reference.params, "settings.use_fast_stats"), &json!(false));
+    }
+
+    #[test]
+    fn turning_fast_grain_on_drops_the_preview() {
+        let mut model = Model::new(Preferences::default());
+        model.source = Some(PathBuf::from("/photos/DSC_1.NEF"));
+        model.preview_current = true;
+        model.set_fast_grain(true);
+        assert!(model.prefs.fast_grain);
+        assert!(!model.preview_current, "the cached frame used the old grain");
+    }
+
     /// A settled RAW frame is a clamped proxy: still the current frame, badge
     /// cleared, and the Image Size notice reads its percent (the Mac's
     /// interactive branch of the show closure).
@@ -5341,6 +5769,19 @@ mod tests {
         assert!(model.showing_interactive_frame);
         assert!(!model.render_at_export_size, "the shown proxy is not the export frame");
         assert!((model.preview_scale - 985.0 / 2400.0).abs() < 1e-9, "{}", model.preview_scale);
+    }
+
+    /// A GPU-capped settled preview names its cap in the status line.
+    #[test]
+    fn a_gpu_capped_preview_names_its_cap() {
+        let mut model = Model::new(Preferences::default());
+        let (revision, generation) = (model.revision, model.source_generation);
+        let mut frame = rendered(&model, 1600, false);
+        frame.result["preview_cap_width"] = json!(1600);
+        frame.result["preview_cap_height"] = json!(1066);
+        model.render_finished(Ok(frame), revision, generation, FrameKind::Settled);
+        assert_eq!(model.preview_cap, Some(Size::new(1600.0, 1066.0)));
+        assert!(model.status.contains("GPU cap 1600 × 1066"), "{}", model.status);
     }
 
     /// The tone graph's histogram is the shown photograph's: each render
@@ -5495,6 +5936,16 @@ mod tests {
         assert_eq!((s.rotation(), s.crop), (0, CropSettings::default()));
         assert_eq!(s.brightness_match, None);
         assert!((json::number(s.value(state::PREP_EXPOSURE)) - 0.5).abs() < 1e-9, "Only the exposure above the match carries");
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// Settings › Defaults › Output tone reaches a new photograph.
+    #[test]
+    fn new_photographs_open_with_the_default_output_tone() {
+        let file = photo("tone");
+        let mut model = catalog_model(Preferences { new_photo_render_look: "referent_agx".into(), ..Preferences::default() });
+        model.open(&file);
+        assert_eq!(model.value("io.render_look"), &json!("referent_agx"));
         let _ = std::fs::remove_file(file);
     }
 
@@ -6281,5 +6732,59 @@ mod preset_tests {
         let other = model.papers().into_iter().map(|s| s.id.clone()).find(|id| *id != model.state.paper).unwrap();
         model.choose_paper(&other);
         assert!(!model.tone_curve_current());
+    }
+
+    /// History names the undo stack's steps, marks the state on screen and
+    /// travels with the same undo and redo the menu uses.
+    #[test]
+    fn history_names_each_step_and_travels_through_the_stack() {
+        let mut model = Model::new(Preferences::default());
+        for (index, action) in ["Change Film", "Exposure", "Crop"].iter().enumerate() {
+            let previous = model.state.clone();
+            model.register_undo(previous, *action);
+            model.state.film = format!("film-{index}");
+        }
+        let history = model.history();
+        assert_eq!(history.current, 3);
+        assert_eq!(history.lines.iter().map(|line| line.title.as_str()).collect::<Vec<_>>(), ["Original", "Change Film", "Exposure", "Crop"]);
+        assert_eq!(history.lines.iter().map(|line| line.position).collect::<Vec<_>>(), [0, 1, 2, 3]);
+
+        assert!(model.travel_history(1));
+        assert_eq!(model.history().current, 1);
+        assert_eq!(model.state.film, "film-0");
+        assert_eq!(model.history().lines.len(), 4, "undone steps stay listed");
+        assert_eq!(model.redo_title(), Some("Exposure"), "nearest undone first");
+
+        assert!(model.travel_history(3));
+        assert_eq!(model.state.film, "film-2");
+        assert!(model.travel_history(0));
+        assert_eq!(model.undo_title(), None);
+        assert_eq!(model.history().current, 0);
+
+        assert!(model.travel_history(99), "capped at the end of the stack");
+        assert_eq!(model.history().current, 3);
+        assert_eq!(model.state.film, "film-2");
+
+        // A mark sits on top of the stack: it is not listed, and a jump across
+        // it refuses before moving anything.
+        model.undo.undo.push((Step::Library { before: None, after: None }, "Rate".into()));
+        let history = model.history();
+        assert_eq!(history.lines.len(), 4, "the mark is not an edit step");
+        assert_eq!(history.current, 3);
+        assert!(!model.travel_history(1), "refuses to cross the mark");
+        assert_eq!(model.state.film, "film-2");
+
+        // A mark under a later edit: the path check refuses before moving.
+        model.undo.undo.clear();
+        model.undo.redo.clear();
+        model.register_undo(model.state.clone(), "Change Film");
+        model.state.film = "film-a".into();
+        model.undo.undo.push((Step::Library { before: None, after: None }, "Rate".into()));
+        model.register_undo(model.state.clone(), "Exposure");
+        model.state.film = "film-b".into();
+        assert_eq!(model.history().current, 2);
+        assert!(!model.travel_history(1), "the buried mark blocks the whole jump");
+        assert_eq!(model.state.film, "film-b", "nothing moved");
+        assert_eq!(model.undo.undo.len(), 3, "the stack is untouched");
     }
 }

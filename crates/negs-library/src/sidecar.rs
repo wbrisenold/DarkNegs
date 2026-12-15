@@ -1,5 +1,4 @@
-//! The `.negs` file beside each photograph (`docs/sidecar-format.md`),
-//! as `Sidecar.swift` reads, patches and writes it.
+//! The `.negs` file beside each photograph (`docs/sidecar-format.md`).
 
 use crate::json::Json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -11,14 +10,16 @@ use std::sync::{Arc, Mutex};
 /// The schema this version reads and writes.
 pub const SCHEMA: i64 = 1;
 pub const EXTENSION: &str = "negs";
-/// A larger file isn't Negs's and is left alone.
-pub const MAXIMUM_SIZE: usize = 1_048_576;
+/// A larger file isn't Negs's and is left alone. Background masks are
+/// base64 PNGs inside the edits, so this must stay well above ordinary
+/// JSON; the Mac reader used the same 128 MiB cap.
+pub const MAXIMUM_SIZE: usize = 134_217_728;
 /// New sidecars are stored against this defaults table
 /// (`SidecarDefaults.latest`). `tests/fixtures.rs` fails when
 /// `data/sidecar-defaults` gets a newer one.
 pub const LATEST_DEFAULTS: i64 = 3;
 /// The `edits` keys this version reads and writes; others are kept as found.
-pub const EDIT_KEYS: [&str; 7] = ["film", "paper", "params", "crop", "border", "brightnessMatch", "roll"];
+pub const EDIT_KEYS: [&str; 8] = ["film", "paper", "params", "crop", "border", "brightnessMatch", "roll", "retouch"];
 /// What the top of a file may hold for a write to remove it once its one
 /// variant holds nothing.
 const PLAIN_TOP_KEYS: [&str; 4] = ["negs", "app", "defaultsVersion", "variants"];
@@ -225,12 +226,30 @@ pub fn write_bytes(photo: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
             other => other,
         };
     };
+    if bytes.len() > MAXIMUM_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("sidecar is {} bytes, above the {MAXIMUM_SIZE}-byte limit; it could not be reopened", bytes.len()),
+        ));
+    }
+    // The copy before the replace is the only copy of the edits if the new
+    // write is wrong. A failed copy never blocks the write.
+    if file.is_file() {
+        let _ = std::fs::copy(&file, backup_path(photo));
+    }
     let temporary = temporary_path(photo);
     let result = std::fs::write(&temporary, bytes).and_then(|_| std::fs::rename(&temporary, &file));
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
     result
+}
+
+/// The previous sidecar, kept beside it as `IMG_0412.CR3.negs.bak`.
+pub fn backup_path(photo: &Path) -> PathBuf {
+    let mut name = sidecar_path(photo).into_os_string();
+    name.push(".bak");
+    PathBuf::from(name)
 }
 
 /// Writes the file's JSON (`None` removes it), as `SidecarStore` does.
@@ -514,6 +533,22 @@ mod tests {
         assert!(first(&cleared).as_object().unwrap().get("edits").is_some());
         let sidecar = Sidecar::from_raw(flagged).unwrap();
         assert_eq!((sidecar.variants[0].rating, sidecar.variants[0].flag), (3, Some(Flag::Reject)));
+    }
+
+    #[test]
+    fn a_write_keeps_the_previous_sidecar_as_bak() {
+        let dir = std::env::temp_dir().join(format!("negs-sidecar-bak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("IMG_0001.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+        let first = json(r#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "v1", "rating": 2}]}"#);
+        let second = json(r#"{"negs": 1, "defaultsVersion": 1, "variants": [{"id": "v1", "rating": 5}]}"#);
+        write_raw(&photo, Some(&first)).unwrap();
+        assert!(!backup_path(&photo).exists(), "first write: nothing to keep");
+        write_raw(&photo, Some(&second)).unwrap();
+        let kept = Json::parse(&std::fs::read(backup_path(&photo)).unwrap()).unwrap();
+        assert_eq!(kept, first, "previous edits survive a wrong new write");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

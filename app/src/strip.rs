@@ -236,10 +236,10 @@ fn scan(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The cells the model shows: the catalog's, then the library's, else the
+/// Cells model shows: catalog's while it owns strip, then library's, else
 /// folder's files.
 pub fn cells(model: &Model, files: &[PathBuf]) -> Vec<Cell> {
-    if model.catalog_shows_source() {
+    if model.catalog_owns_strip() {
         let unedited = thumbs::unedited_look(model);
         let open = model.source.clone();
         let selected = model.browse.selection().selected();
@@ -298,10 +298,12 @@ pub fn sync(app: &mut NegsApp) {
         return;
     }
     let folder = app.model.source.as_ref().and_then(|s| s.parent()).map(Path::to_path_buf);
-    if app.model.shelf.library.is_none() && folder.is_some() && app.strip.listed != folder {
-        app.strip.listed = folder.clone();
+    if app.model.shelf.library.is_none()
+        && let Some(folder) = folder
+        && app.strip.listed != Some(folder.clone())
+    {
+        app.strip.listed = Some(folder.clone());
         app.strip.files.clear();
-        let folder = folder.unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(scan(&folder));
@@ -445,7 +447,7 @@ pub fn open_neighbour(app: &mut NegsApp, step: isize) {
 /// the strip, opens it.
 pub fn click(model: &mut Model, item: &Item, modifiers: &Modifiers, open: bool) {
     let order = model.develop_items();
-    let changed = if model.catalog_shows_source() {
+    let changed = if model.catalog_owns_strip() {
         click_selection(model.browse.selection_mut(), item, modifiers, &order)
     } else {
         click_selection(&mut model.shelf.selection, item, modifiers, &order)
@@ -458,7 +460,7 @@ pub fn click(model: &mut Model, item: &Item, modifiers: &Modifiers, open: bool) 
 
 /// A click's change to the selection; true for a plain click (it opens).
 pub fn click_selection(selection: &mut Selection, item: &Item, modifiers: &Modifiers, order: &[Item]) -> bool {
-    let toggle = if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control };
+    let toggle = modifiers.control;
     if toggle {
         selection.toggle(item, Some(order));
     } else if modifiers.shift {
@@ -708,17 +710,7 @@ pub fn render_strip_leader(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<A
     } else {
         app.theme.film_label
     };
-    let tip = if strip_open {
-        if cfg!(target_os = "macos") {
-            "Hide Film Strip (⌥⌘F)"
-        } else {
-            "Hide Film Strip (F6)"
-        }
-    } else if cfg!(target_os = "macos") {
-        "Show Film Strip (⌥⌘F)"
-    } else {
-        "Show Film Strip (F6)"
-    };
+    let tip = if strip_open { "Hide Film Strip (F6)" } else { "Show Film Strip (F6)" };
 
     let leader_canvas = canvas(
         |_b, _w, _cx| {},
@@ -960,7 +952,7 @@ mod tests {
         let items: Vec<Item> = (0..5).map(|i| Item::photo(format!("/roll/DSC_{i:04}.NEF"))).collect();
         let mut selection = Selection::default();
         let plain = Modifiers::default();
-        let toggle = if cfg!(target_os = "macos") { Modifiers { platform: true, ..Default::default() } } else { Modifiers { control: true, ..Default::default() } };
+        let toggle = Modifiers { control: true, ..Default::default() };
         let shift = Modifiers { shift: true, ..Default::default() };
         assert!(click_selection(&mut selection, &items[1], &plain, &items), "a plain click opens");
         assert!(!click_selection(&mut selection, &items[3], &toggle, &items), "a toggle doesn't");

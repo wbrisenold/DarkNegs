@@ -16,7 +16,6 @@ on:
       - 'crates/spektrafilm-model/**'
       - 'crates/spektrafilm-native/**'
       - 'data/**'
-      - 'vendor/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
   pull_request:
@@ -25,7 +24,6 @@ on:
       - 'app/**'
       - 'crates/**'
       - 'data/**'
-      - 'vendor/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
 

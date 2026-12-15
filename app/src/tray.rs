@@ -325,11 +325,7 @@ impl TrayState {
         cx: &mut Context<NegsApp>,
     ) {
         let key = event.keystroke.key.as_str();
-        let cmd = if cfg!(target_os = "macos") {
-            event.keystroke.modifiers.platform
-        } else {
-            event.keystroke.modifiers.control
-        };
+        let cmd = event.keystroke.modifiers.control;
 
         if key == "enter" {
             model.tray_submit();

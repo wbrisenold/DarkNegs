@@ -50,7 +50,6 @@ pub fn is_dng(bytes: &[u8]) -> bool {
 
 /// File-path variant of [`is_dng`] that reads only the 8-byte TIFF header and
 /// IFD0 entries (~500 bytes), avoiding a full-file read for non-DNG RAWs.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn is_dng_file(path: &std::path::Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     fn identify(path: &std::path::Path) -> Option<bool> {

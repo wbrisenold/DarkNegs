@@ -119,6 +119,11 @@ fn base_request(
     destination: PathBuf,
     color_space: &str,
 ) -> ExportRequest {
+    // Strokes are source fractions: the temporary render must not turn or
+    // flip the frame before they are replayed.
+    let mut params = params;
+    crate::json::set(&mut params, "io.rotate_cw", json!(0));
+    crate::json::set(&mut params, crate::state::FLIP, Value::Bool(false));
     ExportRequest {
         executable: request.executable.clone(),
         engine: request.engine,
@@ -139,6 +144,7 @@ fn base_request(
             "--color-space".into(),
             color_space.into(),
         ],
+        tiled: request.tiled,
     }
 }
 
@@ -207,8 +213,11 @@ mod tests {
             border: None,
             size_arguments: vec!["--long-edge".into(), "2000".into()],
             save_arguments: vec![],
+            tiled: false,
         };
-        let base = base_request(&request, json!({}), PathBuf::from("base.tif"), "Display P3");
+        let base = base_request(&request, json!({"io": {"rotate_cw": 1, "flip": true}}), PathBuf::from("base.tif"), "Display P3");
+        assert_eq!(base.params["io"]["rotate_cw"], 0.0);
+        assert_eq!(base.params["io"]["flip"], false);
         assert!(base.crop.is_none(), "post runs on the uncropped source");
         assert!(base.border.is_none());
         assert!(base.size_arguments.is_empty());

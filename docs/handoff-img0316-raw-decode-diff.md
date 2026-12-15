@@ -1,5 +1,8 @@
 # Next-session handoff: IMG_0316 web vs native RAW difference
 
+> **Historical handoff.** FlashRaw now develops every RAW; rawler is
+> metadata-only. The rawler recommendation below is historical.
+
 ## Goal
 
 Make the **web** render of the Canon RAW `IMG_0316.CR2` match **native

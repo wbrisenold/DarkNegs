@@ -8,4 +8,4 @@ The ME deSatch density controls adapt the cone-coordinate desaturation and densi
 
 The upstream source credits cone-model work by Juan Pablo Zambrano, base spherical coordinate transformation work by Quinn Leiho, and modifications inspired by work from Steve Yedlin and Matthias Stoopman, with additional thanks listed in the upstream source.
 
-This Rust adaptation is modified for Negs' finished-scan pipeline. See the repository root `LICENSE` for GPL-3.0 terms.
+This Rust adaptation is modified for Negs' finished-scan pipeline. See the repository root `LICENSE` for AGPL-3.0 terms. The upstream file remains GPL-3.0; its text is in `LICENSE-GPL-3.0`.

@@ -159,6 +159,16 @@ impl SessionStore {
     }
 }
 
+/// A look kept for the Wedding Pass: the edits a photograph was saved with,
+/// under a name, so a later photograph can take them after a restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLook {
+    pub name: String,
+    /// The editor's state when the look was kept.
+    pub state: EditState,
+}
+
 /// Preferences, like the macOS app's UserDefaults: one JSON object in
 /// `settings.json`, read once at launch and written when a value changes.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -253,6 +263,12 @@ pub struct Preferences {
     /// becomes film exposure.
     #[serde(default = "spectral_default")]
     pub new_photo_spectral: String,
+    /// Settings › Defaults › Output tone: new photographs' `io.render_look`.
+    #[serde(default = "render_look_default")]
+    pub new_photo_render_look: String,
+    /// Wedding Pass looks, oldest first. Empty for a file that never saved one.
+    #[serde(default)]
+    pub looks: Vec<SavedLook>,
     /// Settings › Preview quality: the editor's RAW frame as a fraction of
     /// the Mac's clamp. None is the Mac's own (at most 38% of the photo,
     /// 1080 px on its short edge). Exports keep full resolution.
@@ -261,6 +277,10 @@ pub struct Preferences {
     /// Settings › Use less memory for export: grain channels one at a time.
     /// Only exports read it; previews always develop the channels together.
     pub low_memory_export: bool,
+    /// Settings › Fast grain: faster CPU grain with a slightly different
+    /// pattern. Reference exports always use exact grain.
+    #[serde(default)]
+    pub fast_grain: bool,
     /// Where Lightroom and Lightroom Classic were last found (ticket 48), so
     /// the menus are right before detection runs after launch.
     pub lightroom_cloud: Option<PathBuf>,
@@ -343,6 +363,9 @@ fn film_format_default() -> f64 {
 fn spectral_default() -> String {
     "hanatos2025".into()
 }
+fn render_look_default() -> String {
+    "off".into()
+}
 
 fn mask_overlay_default() -> bool {
     true
@@ -403,8 +426,11 @@ impl Default for Preferences {
             limit_preview: None,
             new_photo_film_format: 35.0,
             new_photo_spectral: "hanatos2025".into(),
+            new_photo_render_look: "off".into(),
+            looks: Vec::new(),
             preview_quality: None,
             low_memory_export: false,
+            fast_grain: false,
             lightroom_cloud: None,
             lightroom_classic: None,
             lab_all_controls: false,
@@ -534,8 +560,17 @@ impl Preferences {
 }
 
 /// Paths compare case-insensitively on Windows.
+/// Whether two paths name the same file: the same spelling, or the same file
+/// once symlinks and `..` are resolved. A path that doesn't exist matches
+/// only its own spelling.
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// The helper's last catalog, keyed by the helper binary and data folder, so a
@@ -725,7 +760,10 @@ mod tests {
     #[test]
     fn settings_from_before_prep_take_the_new_defaults() {
         let old: Preferences = serde_json::from_str(r#"{"inspectorTab": "Post"}"#).unwrap();
-        assert!(old.fresh_edits && old.match_new_photos && !old.low_memory_export && !old.lab_all_controls);
+        assert!(old.fresh_edits && old.match_new_photos && !old.low_memory_export && !old.fast_grain && !old.lab_all_controls);
+        let mut fast = old.clone();
+        fast.fast_grain = true;
+        assert!(serde_json::to_string(&fast).unwrap().contains(r#""fastGrain":true"#));
         assert_eq!((old.tab(), old.limit_preview, old.scope_height), ("Export", None, 88.0));
         let lab: Preferences = serde_json::from_str(r#"{"inspectorTab": "Lab"}"#).unwrap();
         assert_eq!(lab.tab(), "Light", "Every file saved Lab as the default");

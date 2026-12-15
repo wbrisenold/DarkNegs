@@ -1,5 +1,21 @@
 # Third-party notices
 
+## GPL-3.0 files
+
+Some upstream and adapted files stay under GPL-3.0, only or later as marked.
+They include
+`crates/spektrafilm-core/src/post.rs`, `crates/spektrafilm-core/src/tone_curve.rs`,
+`crates/spektrafilm-core/src/color_shaping.rs`,
+`crates/negs-app/src/tone_graph.rs`, `tools/film_profiles/creator/upstream.py`,
+`tools/film_profiles/creator/upstream_positive.py`, the Hoya filter curves in
+`data/filters/colored/hoya/`, and the raw white-balance data described in
+`docs/raw-white-balance.md`. Any other file whose header says GPL-3.0 or that
+is marked as GPL-derived stays under that licence.
+
+The GPL-3.0 text is in `LICENSE-GPL-3.0`. The rest of Negs is AGPL-3.0-only;
+the combined work is distributed under AGPL-3.0-only. GPLv3 section 13 permits
+the combination, and the GPL-3.0 parts keep their terms.
+
 ## Ponytail
 
 - Source: <https://github.com/DietrichGebert/ponytail>
@@ -17,6 +33,18 @@ Apache-2.0; the bundled engine is BUSL-1.1. See <https://github.com/rtk-ai/rtk>.
 
 `.agents/skills/caveman` came with this repository before the template layer;
 its source and pin are recorded in `skills-lock.json`.
+
+## FlashRaw
+
+- Source: <https://github.com/ybouane/flashraw>
+- Licence: MIT OR Apache-2.0
+- Role: the native RAW developer for every RAW file.
+
+## rawler
+
+- Source: <https://github.com/dnglab/dnglab>
+- Licence: LGPL-2.1
+- Role: TIFF/EXIF metadata support only; it is not a RAW developer here.
 
 ## Referent Viewing LUT
 

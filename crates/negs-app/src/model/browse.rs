@@ -208,16 +208,16 @@ impl Model {
 
     /// A rating or flag key, or its menu item, in the Library: the whole
     /// selection, or the current photograph, written to their sidecars.
-    pub fn browse_key(&mut self, key: LibraryKey) {
+    pub fn browse_key(&mut self, key: LibraryKey) -> bool {
         let targets = self.browse.targets();
-        self.browse_mark(&targets, key);
+        self.browse_mark(&targets, key)
     }
 
     /// A rating or flag chosen for `items` alone: the inspector's stars, the
     /// Review rail's buttons.
-    pub fn browse_mark(&mut self, items: &[Item], key: LibraryKey) {
+    pub fn browse_mark(&mut self, items: &[Item], key: LibraryKey) -> bool {
         if items.is_empty() {
-            return;
+            return false;
         }
         let (changed, failure) = match key {
             LibraryKey::Rate(stars) => self.browse.set_rating(items, stars, APP),
@@ -232,9 +232,21 @@ impl Model {
             self.mark(dirty::ERROR);
         }
         if changed > 0 {
-            self.library_remember_known();
-            self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
+            self.after_browse_mark(items);
         }
+        changed > 0
+    }
+
+    /// After a catalog mark: the folder library follows, the known table
+    /// keeps the marks, and the chrome redraws.
+    pub(super) fn after_browse_mark(&mut self, items: &[Item]) {
+        self.library_marks_written(items);
+        self.library_remember_known();
+        if self.library_filter().active() {
+            let order = self.shown_items();
+            self.move_on(items, &order);
+        }
+        self.mark(dirty::CHROME | dirty::STRIP | dirty::STATUS);
     }
 
     // MARK: Deleting
@@ -291,7 +303,9 @@ impl Model {
         let mut bin = super::recycle_bin::RecycleBin;
         let restored = if undoing {
             let back = self.browse.restore(&moved, &mut bin);
-            self.undo.redo.push((Step::BrowseTrash { moved: moved.clone() }, action));
+            if !back.is_empty() {
+                self.undo.redo.push((Step::BrowseTrash { moved: back.clone() }, action));
+            }
             back
         } else {
             let mut again = Vec::new();
@@ -300,12 +314,13 @@ impl Model {
                     again.push((landed, original.clone()));
                 }
             }
-            let back = again.len();
-            self.undo.undo.push((Step::BrowseTrash { moved: again }, action));
-            back
+            if !again.is_empty() {
+                self.undo.undo.push((Step::BrowseTrash { moved: again.clone() }, action));
+            }
+            again
         };
         let _ = self.library_read();
-        if restored > 0 && let Some((_, original)) = moved.first() {
+        if let Some((_, original)) = restored.first() {
             let item = self.browse.photos().iter().find(|photo| &photo.file.path == original).map(|photo| photo.item());
             if let Some(item) = item {
                 self.browse.selection_mut().select(&item);
@@ -444,6 +459,46 @@ mod tests {
                 assert!(!model.exports_single(), "a batch of three, not a single export");
                 model.set_acting_on(None);
                 assert_eq!(model.export_targets().len(), 3, "File › Export takes the grid too");
+
+                let _ = std::fs::remove_dir_all(&dir);
+            },
+        );
+    }
+
+    /// Export takes the Develop filmstrip's selection too, not just the open
+    /// photograph.
+    #[test]
+    fn export_takes_the_develop_strip_selection() {
+        crate::model::harness::isolated(
+            concat!(module_path!(), "::export_takes_the_develop_strip_selection"),
+            || {
+                let dir = std::env::temp_dir().join(format!("negs-export-strip-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let photos: Vec<_> = (1..=3).map(|n| dir.join(format!("frame{n}.jpg"))).collect();
+                for photo in &photos {
+                    std::fs::write(photo, b"jpeg").unwrap();
+                }
+
+                let mut model = Model::new(crate::session::Preferences::default());
+                model.library_new_album("Trip").unwrap();
+                model.library_import(&photos).unwrap();
+                model.source = Some(photos[1].clone());
+                model.library_ensure(&photos[1]);
+                model.workspace = Workspace::Develop;
+                model.prefs.filmstrip_visible = true;
+                let items: Vec<Item> = model.develop_items();
+                assert_eq!(items.len(), 3, "three photographs on the strip");
+                model.browse.selection_mut().select_all_of(&items);
+
+                assert_eq!(model.edit_targets().len(), 3, "the strip's selection");
+                assert_eq!(model.export_targets().len(), 3, "Export takes the strip too");
+                assert!(!model.exports_single(), "three photographs, not one");
+
+                let one = items.iter().find(|item| item.photo != photos[1]).cloned().unwrap();
+                model.browse.selection_mut().select(&one);
+                assert_eq!(model.export_targets(), vec![one], "a one-photo strip selection is not the open photo");
+                assert!(!model.exports_single(), "the selected photo is not open");
 
                 let _ = std::fs::remove_dir_all(&dir);
             },

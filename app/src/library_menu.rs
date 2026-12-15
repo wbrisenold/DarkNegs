@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Point, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, Window, deferred, div, px,
 };
+use negs_app::library_layout::{TILE_STEP, clamp_tile};
 use negs_app::model::LibraryKey;
 use negs_library::{EditsFilter, Filter, Flag, FlagFilter, Item, RatingFilter};
 use negs_library::browse::Sort;
@@ -44,6 +45,8 @@ pub enum Command {
     FilterUnedited,
     /// "Export 3 Photographs…": the export card (ticket 48).
     Export,
+    /// "New Carousel…": the selection into a fresh project.
+    NewCarousel,
     Lightroom(negs_app::lightroom::Kind),
     /// The `index`th entry of the film's or paper's stock menu, with the
     /// tiles off (`stock_entries`); `read_as`: Read as's films.
@@ -67,10 +70,15 @@ pub enum Command {
     LibraryRegroup,
     LibraryRejectBlurry,
     LibraryCullSettings,
-    /// The selected photograph's analysis, from the selection bar.
+    /// The selected photographs' analysis, from the Analyze menu.
     LibraryAnalyzeSelection,
     LibrarySort(usize),
     LibraryRate(i64),
+    /// The View menu.
+    LibraryMosaic(bool),
+    LibraryTile(i8),
+    LibraryInspector(bool),
+    LibraryReview,
     /// The develop rail's output look (`io.render_look`).
     RenderLook(usize),
 }
@@ -242,13 +250,13 @@ impl MenuState {
 const TYPE_PAUSE: Duration = Duration::from_millis(1000);
 
 fn modifier() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" }
+    "Ctrl+"
 }
 
 /// Shortcuts at the right: the Windows app's context menu shows them, the
 /// Mac's (SwiftUI's) doesn't.
 fn hint(text: &str) -> Option<&str> {
-    (!cfg!(target_os = "macos")).then_some(text)
+    Some(text)
 }
 
 /// A photograph's context menu (`LibraryContextMenu`), for `targets`: in
@@ -290,6 +298,7 @@ pub fn context_entries(app: &NegsApp, targets: &[Item], in_grid: bool, offer: &n
     out.push(rule());
     // Ticket 48: the batch card for these, and Lightroom when installed.
     out.push(entry(if count > 1 { format!("Export {count} Photographs…") } else { "Export…".into() }, None, model.can_export_any(), false, Command::Export));
+    out.push(entry(if count > 1 { format!("New Carousel from {count} Photographs…") } else { "New Carousel…".into() }, None, count > 0, false, Command::NewCarousel));
     for kind in model.lightroom_kinds() {
         out.push(entry(negs_app::lightroom::menu_title(kind, count), None, model.can_open_in_lightroom(kind), false, Command::Lightroom(kind)));
     }
@@ -297,11 +306,11 @@ pub fn context_entries(app: &NegsApp, targets: &[Item], in_grid: bool, offer: &n
     out.push(entry(if count > 1 { format!("Duplicate {count} Photographs") } else { "Duplicate".into() }, hint(&format!("{m}D")), can, false, Command::Duplicate));
     out.push(entry(if count > 1 { format!("Reset Edits of {count} Photographs") } else { "Reset Edits".into() }, None, can, false, Command::ResetEdits));
     out.push(rule());
-    let trash = if cfg!(target_os = "macos") { "Trash" } else { "Recycle Bin" };
+    let trash = "Trash";
     let title = if count > 1 { format!("Move {count} Photographs to {trash}…") } else { format!("Move to {trash}…") };
     out.push(entry(title, hint("Del"), can && count > 0, false, Command::Trash));
     out.push(rule());
-    out.push(entry(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Explorer" }, None, count > 0, false, Command::Reveal));
+    out.push(entry("Show in Files", None, count > 0, false, Command::Reveal));
     out
 }
 
@@ -348,19 +357,35 @@ pub fn stock_menu(model: &negs_app::model::Model, paper: bool, read_as: bool) ->
 /// The Filter submenu's items (also the grid sentence's menu).
 pub fn filter_entries(app: &NegsApp) -> Vec<Entry> {
     let model = &app.model;
-    let on = model.shelf.library.is_some();
+    // The mark filter narrows Develop's strip and grid. The Library sheet has
+    // its own search and chips, so the control is not offered there.
+    let on = model.shelf.library.is_some() && model.workspace != negs_app::model::Workspace::Library;
     let filter = model.library_filter();
+    // Each choice's count: how many photographs it would show now.
+    let counts = model.shelf.library.as_ref().map(|library| library.filter_counts());
     let mut out = vec![];
     for (i, (rating, title)) in Filter::rating_choices().iter().enumerate() {
-        out.push(entry(title.clone(), None, on, filter.rating == *rating, Command::FilterRating(i)));
+        let hint = counts.as_ref().map(|c| c.ratings[i].to_string());
+        out.push(entry(title.clone(), hint.as_deref(), on, filter.rating == *rating, Command::FilterRating(i)));
     }
     out.push(rule());
     for (i, (flag, title)) in FlagFilter::CHOICES.iter().enumerate() {
-        out.push(entry(*title, None, on, filter.flags.contains(flag), Command::FilterFlag(i)));
+        // The hint is what clicking would show: flags combine, so a second
+        // flag can widen the sheet.
+        let mut next = filter.clone();
+        next.toggle_flag(*flag);
+        let hint = model.shelf.library.as_ref().map(|library| library.filter_count(&next).to_string());
+        out.push(entry(*title, hint.as_deref(), on, filter.flags.contains(flag), Command::FilterFlag(i)));
     }
     out.push(rule());
-    out.push(entry("Edited", None, on, filter.edits == EditsFilter::Edited, Command::FilterEdited));
-    out.push(entry("Unedited", None, on, filter.edits == EditsFilter::Unedited, Command::FilterUnedited));
+    let mut edited_filter = filter.clone();
+    edited_filter.toggle_edits(EditsFilter::Edited);
+    let edited = model.shelf.library.as_ref().map(|library| library.filter_count(&edited_filter).to_string());
+    out.push(entry("Edited", edited.as_deref(), on, filter.edits == EditsFilter::Edited, Command::FilterEdited));
+    let mut unedited_filter = filter.clone();
+    unedited_filter.toggle_edits(EditsFilter::Unedited);
+    let unedited = model.shelf.library.as_ref().map(|library| library.filter_count(&unedited_filter).to_string());
+    out.push(entry("Unedited", unedited.as_deref(), on, filter.edits == EditsFilter::Unedited, Command::FilterUnedited));
     out.push(rule());
     out.push(entry("Clear Filter", None, filter.active(), false, Command::ClearFilter));
     out
@@ -466,14 +491,35 @@ impl NegsApp {
                 return;
             }
             Command::LibraryNewAlbum => {
-                self.library.new_album = true;
-                self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
-                cx.notify();
+                self.begin_new_album(cx);
+                return;
+            }
+            Command::NewCarousel => {
+                crate::export_card::open_carousel_selection(self, cx);
                 return;
             }
             Command::LibraryCullSettings => {
                 self.library.cull_settings = Some(self.model.browse.settings().clone());
                 cx.notify();
+                return;
+            }
+            Command::LibraryMosaic(mosaic) => {
+                self.library.mosaic = *mosaic;
+                cx.notify();
+                return;
+            }
+            Command::LibraryTile(step) => {
+                self.library.tile = clamp_tile(self.library.tile + f64::from(*step) * TILE_STEP);
+                cx.notify();
+                return;
+            }
+            Command::LibraryInspector(show) => {
+                self.library.inspector = *show;
+                cx.notify();
+                return;
+            }
+            Command::LibraryReview => {
+                crate::library_shell::begin_review(self, window, cx);
                 return;
             }
             _ => {}
@@ -487,13 +533,12 @@ impl NegsApp {
         let model = &mut self.model;
         match command {
             Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..)
-            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum
-            | Command::LibraryCullSettings => {}
+            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum | Command::NewCarousel
+            | Command::LibraryCullSettings | Command::LibraryMosaic(..) | Command::LibraryTile(..) | Command::LibraryInspector(..)
+            | Command::LibraryReview => {}
             Command::Export => {
-                // The photographs right-clicked go in the queue: the one card,
-                // the same as File › Export.
-                let targets = self.menu.as_ref().and_then(|m| m.targets.clone()).unwrap_or_default();
-                return crate::export_card::open_targets(self, targets, cx);
+                // Menu targets already in `acting_on`; same card as File › Export.
+                return crate::export_card::open(self, true, cx);
             }
             Command::Lightroom(kind) => model.open_in_lightroom(kind),
             Command::Negative => model.choose_negative(),
@@ -508,12 +553,24 @@ impl NegsApp {
                     }
                 }
             }
-            Command::Rate(stars) => model.library_key(LibraryKey::Rate(stars)),
-            Command::Raise => model.library_key(LibraryKey::Raise),
-            Command::Lower => model.library_key(LibraryKey::Lower),
-            Command::Pick => model.library_key(LibraryKey::Pick),
-            Command::Reject => model.library_key(LibraryKey::Reject),
-            Command::Unflag => model.library_key(LibraryKey::Unflag),
+            Command::Rate(stars) => {
+                model.library_key(LibraryKey::Rate(stars));
+            }
+            Command::Raise => {
+                model.library_key(LibraryKey::Raise);
+            }
+            Command::Lower => {
+                model.library_key(LibraryKey::Lower);
+            }
+            Command::Pick => {
+                model.library_key(LibraryKey::Pick);
+            }
+            Command::Reject => {
+                model.library_key(LibraryKey::Reject);
+            }
+            Command::Unflag => {
+                model.library_key(LibraryKey::Unflag);
+            }
             Command::CopyEdits => model.copy_edits(from, None),
             Command::PasteEdits => model.paste_edits(),
             Command::PastePrevious => model.paste_from_previous(),
@@ -556,7 +613,9 @@ impl NegsApp {
                     model.library_sort(*sort);
                 }
             }
-            Command::LibraryRate(stars) => model.browse_key(LibraryKey::Rate(stars)),
+            Command::LibraryRate(stars) => {
+                model.browse_key(LibraryKey::Rate(stars));
+            }
             Command::RenderLook(i) => {
                 if let Some(look) = negs_app::state::RENDER_LOOKS.get(i) {
                     model.set("io.render_look", serde_json::Value::String((*look).to_string()));
@@ -618,27 +677,11 @@ impl NegsApp {
     }
 }
 
-/// Shows the photographs' files in Finder (Explorer): their folder with
+/// Shows the photographs' files in the file manager: their folder with
 /// them selected.
 fn reveal(items: &[Item]) {
     let files: Vec<std::path::PathBuf> = items.iter().map(|i| i.photo.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    if files.is_empty() {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg("-R").args(&files).spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", files[0].display())).spawn();
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    {
-        if let Some(folder) = files[0].parent() {
-            let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
-        }
-    }
+    crate::reveal::show(&files);
 }
 
 /// The open menu over everything, and its submenu when one is open; a

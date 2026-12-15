@@ -940,6 +940,7 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                         .text_size(px(cancel_size))
                         .text_color(theme.paper)
                         .on_click(cx.listener(|this, _, _w, cx| {
+                            this.recrop_return = false;
                             this.model.end_crop(false);
                             this.after_model_update(cx);
                             cx.notify();
@@ -965,8 +966,12 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                         .text_size(px(done_size))
                         .text_color(theme.on_fill)
                         .on_click(cx.listener(|this, _, _w, cx| {
+                            let recrop_return = std::mem::take(&mut this.recrop_return);
                             this.model.end_crop(true);
                             this.after_model_update(cx);
+                            if recrop_return {
+                                crate::export_card::open_photo(this, cx);
+                            }
                             cx.notify();
                         }))
                         .child("Done"),

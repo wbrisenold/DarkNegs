@@ -2,7 +2,9 @@
 //! working-size rescale exactly once (checked at the enlarged size), and
 //! avoid all GPU stage allocations.
 use spektrafilm_core::{params::RuntimeParams, pipeline::Pipeline, profile};
-use spektrafilm_gpu::{ComputeBackend, FilmChainParams, Lut3D, cpu_backend::CpuBackend};
+use spektrafilm_gpu::{
+    ComputeBackend, FilmChainEffects, FilmChainParams, Lut3D, cpu_backend::CpuBackend,
+};
 use spektrafilm_math::{image::ImageBuf, precision::from_f64};
 use std::{
     path::Path,
@@ -23,7 +25,12 @@ impl ComputeBackend for RejectGpu {
             Ok(())
         }
     }
-    fn film_chain_capacity(&self, _: &FilmChainParams<'_>) -> Result<(), String> {
+    fn film_chain_capacity_for(
+        &self,
+        _: u32,
+        _: u32,
+        _: FilmChainEffects<'_>,
+    ) -> Result<(), String> {
         Err("FFT exceeds test budget".into())
     }
     fn try_run_film_chain(&self, _: &FilmChainParams<'_>) -> Option<ImageBuf> {

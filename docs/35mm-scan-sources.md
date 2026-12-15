@@ -26,9 +26,10 @@ scratchpad only.
 ## Licensing notes
 
 - CC BY-SA 4.0 is one-way compatible with GPL-3.0 (Creative Commons, 2015),
-  and `data/` already ships CC BY-SA 4.0 profiles. A texture made from a
-  CC BY-SA scan must itself be CC BY-SA, with an attribution line in
-  `data/borders/README.md`.
+  and `data/` already ships CC BY-SA 4.0 profiles. The data is not relicensed
+  under AGPL-3.0; check the compatibility basis for the combined work. A
+  texture made from a CC BY-SA scan must itself be CC BY-SA, with an
+  attribution line in `data/borders/README.md`.
 - CC BY-SA 3.0 (unported) lets adaptations be licensed under a later
   version, so a cropped and masked texture can ship as CC BY-SA 4.0.
 - Every Commons license below was read from the file's own metadata

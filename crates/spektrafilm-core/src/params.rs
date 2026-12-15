@@ -1068,6 +1068,9 @@ pub struct SettingsParams {
     pub lut_resolution: u32,
     #[serde(default)]
     pub use_fast_stats: bool,
+    /// Fast f32 engine. CPU fallback may use spectral LUTs. Not serialized.
+    #[serde(skip)]
+    pub fast_render: bool,
     #[serde(default = "default_640")]
     pub preview_max_size: u32,
     #[serde(default)]
@@ -1137,6 +1140,7 @@ impl Default for SettingsParams {
             serial_grain: false,
             lut_resolution: 17,
             use_fast_stats: false,
+            fast_render: false,
             preview_max_size: 640,
             preview_mode: false,
             neutral_print_filters_from_database: true,

@@ -132,8 +132,7 @@ fn a_write_keeps_unknown_keys_and_other_fields() {
 }
 
 /// Each defaults table up to the newest reads; a newer one in the data
-/// folder means `LATEST_DEFAULTS` must move with the Mac's
-/// `SidecarDefaults.latest`.
+/// folder means `LATEST_DEFAULTS` must move with it.
 #[test]
 fn the_defaults_tables_are_there_up_to_the_newest() {
     for version in 1..=LATEST_DEFAULTS {
@@ -142,8 +141,6 @@ fn the_defaults_tables_are_there_up_to_the_newest() {
         assert_eq!(EditState::from_table(&table).params, table.params);
     }
     assert!(!DefaultsTable::path(&root().join("data"), LATEST_DEFAULTS + 1).exists(), "a newer table: update LATEST_DEFAULTS");
-    let mac = std::fs::read_to_string(root().join("macos/Sources/NegsApp/Sidecar.swift")).unwrap();
-    assert!(mac.contains(&format!("static let latest = {LATEST_DEFAULTS}\n")), "the Mac's SidecarDefaults.latest moved");
 }
 
 #[test]

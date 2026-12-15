@@ -7,7 +7,7 @@ pkgrel=1
 pkgdesc="Spectral film simulation darkroom with a project Library (shared GPUI app)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/wbrisenold/DarkNegs"
-license=('GPL-3.0-only')
+license=('AGPL-3.0-only' 'GPL-3.0-only')
 depends=(
   'gcc-libs'
   'glibc'
@@ -52,4 +52,5 @@ package() {
   install -Dm644 assets/negs-icon.png "${pkgdir}/usr/share/pixmaps/negs.png"
   install -Dm644 packaging/arch/negs.desktop "${pkgdir}/usr/share/applications/negs.desktop"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 LICENSE-GPL-3.0 "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-GPL-3.0"
 }

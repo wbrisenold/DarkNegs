@@ -1,8 +1,5 @@
-//! Quiet darkroom title band (`L6`–`L11`): `38 px` tall in `bg`, showing the
-//! inline menu bar off the Mac, the middle-truncated filename in Newsreader
-//! 15 pt 600, bare italic Newsreader 17 pt `Grid · Photo · Compare` view
-//! switch with grease-pencil underline or Light Table highlighter, and custom
-//! vector window caption buttons off the Mac.
+//! Quiet darkroom title band with inline menus, workspace switcher, filename
+//! and custom vector window caption buttons.
 
 use gpui::{
     AnyElement, App, Bounds, Context, Font, FontWeight, InteractiveElement, IntoElement, MouseButton,
@@ -20,24 +17,17 @@ use crate::theme_gpui::{GpuiTheme, hex, scale};
 /// Win32 `titlebar::HEIGHT`).
 pub const TITLEBAR_HEIGHT: f32 = 44.0;
 
-/// Width of each Windows/Linux caption button (`46 × 38 DIP`, Win32 `titlebar.rs:43`).
+/// Width of each caption button.
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.0;
 
-/// Left inset before the inline menu bar off the Mac (`Win32 titlebar.rs:45`).
+/// Left inset before the inline menu bar.
 const MENU_INSET: f32 = 6.0;
 
-/// Gap between the menu bar (or macOS traffic lights) and the title (`14 pt`).
+/// Gap between the menu bar and the title.
 const NAME_GAP: f32 = 14.0;
 
 /// The `Library | Develop` switcher's width, kept out of the title's room.
 pub const WORKSPACE_SWITCHER_WIDTH: f32 = 136.0;
-
-/// Left inset on macOS in windowed mode (matches SwiftUI's `88 pt` = traffic
-/// lights ending at `74 pt` + `14 pt` gap).
-const MAC_TRAFFIC_LIGHT_CLEARANCE: f32 = 88.0;
-
-/// Left inset on macOS in fullscreen mode (`Theme.Size.gutter`).
-const MAC_FULLSCREEN_INSET: f32 = 22.0;
 
 /// Resolves the window's title text (`L8`), matching SwiftUI
 /// `EditorWindowController.swift:395-404` and Win32 `mod.rs:693-712`.
@@ -130,30 +120,18 @@ fn fitted_middle(title: &str, font: &Font, font_size: f32, room: f32, window: &W
 /// Computes available horizontal DIP room for the title string.
 pub fn title_room(
     viewport_w: f32,
-    is_mac: bool,
     fullscreen: bool,
     has_photo: bool,
     menu_bar_width: f32,
     switcher_w: f32,
 ) -> f32 {
-    let left_used = if is_mac {
-        if fullscreen {
-            MAC_FULLSCREEN_INSET
-        } else {
-            MAC_TRAFFIC_LIGHT_CLEARANCE
-        }
-    } else {
-        MENU_INSET + menu_bar_width + NAME_GAP
-    };
+    let left_used = MENU_INSET + menu_bar_width + NAME_GAP;
     let left_used = left_used + (if switcher_w > 0.0 { switcher_w + 2.0 * NAME_GAP } else { 0.0 });
-    // The Mac's current band has no Grid · Photo · Compare switch; only
-    // Export (and Adjustments while the column is shut) take the right.
-    let captions_w = if !is_mac && !fullscreen {
+    let captions_w = if !fullscreen {
         3.0 * CAPTION_BUTTON_WIDTH
     } else {
         0.0
     };
-    // The Mac's Export and Adjustments keep their room on the right.
     let right_gap = if has_photo { 214.0 } else { 16.0 };
     (viewport_w - left_used - captions_w - right_gap).max(0.0)
 }
@@ -326,29 +304,14 @@ pub fn render_titlebar(
 ) -> impl IntoElement {
     let theme = &app.theme;
     let active = window.is_window_active();
-    let is_mac = cfg!(target_os = "macos");
     let fullscreen = window.is_fullscreen();
     let has_photo = app.model.source.is_some();
 
-    let left_pad = if is_mac {
-        if fullscreen {
-            MAC_FULLSCREEN_INSET
-        } else {
-            MAC_TRAFFIC_LIGHT_CLEARANCE
-        }
-    } else {
-        MENU_INSET
-    };
-
-    // The Mac's title name is `Theme.textFont(13, weight: 600)`: JetBrains
-    // Mono, not the editorial serif.
     let (title_font, title_size) = (theme.mono_font(FontWeight::SEMIBOLD), 13.0);
     let raw_title = title_text(app);
-    // Approximate menu bar width off-Mac: 5 words (`File Edit Photo View Help`).
-    let menu_bar_approx = if is_mac { 0.0 } else { 232.0 };
+    let menu_bar_approx = 232.0;
     let room = title_room(
         f32::from(window.viewport_size().width),
-        is_mac,
         fullscreen,
         has_photo,
         menu_bar_approx,
@@ -364,7 +327,7 @@ pub fn render_titlebar(
         .items_center()
         .w_full()
         .h(px(TITLEBAR_HEIGHT))
-        .pl(px(left_pad))
+        .pl(px(MENU_INSET))
         .bg(theme.canvas)
         .font(theme.ui_font(FontWeight::NORMAL))
         .on_mouse_down(
@@ -376,7 +339,7 @@ pub fn render_titlebar(
                 }
             }),
         )
-        // Left: off-Mac inline menu bar (directly at x=6) + filename
+        // Inline menu bar and filename.
         .children(crate::menu_bar::render_words(app, window, cx))
         .child(
             div()
@@ -384,7 +347,7 @@ pub fn render_titlebar(
                 .flex_none()
                 .items_center()
                 .h_full()
-                .when(!is_mac, |d| d.pl(px(NAME_GAP)))
+                .pl(px(NAME_GAP))
                 .pr(px(NAME_GAP))
                 .child(workspace_switcher(app, theme, cx)),
         )
@@ -411,22 +374,16 @@ pub fn render_titlebar(
                 .h_full()
                 .window_control_area(WindowControlArea::Drag),
         )
-        // Right: the Mac's Export, and Adjustments while the column is shut.
-        .when(has_photo, |d| d.child(studio_controls(app, theme, is_mac, cx)))
+        .when(has_photo, |d| d.child(studio_controls(app, theme, cx)))
         .children(caption_buttons(theme, window, false))
 }
 
-/// The Mac title band's `Export` and `Adjustments` buttons
-/// (`TitleBar.swift`'s `configureToolbarButton`): small mono words in a
-/// bordered panel pill.
 fn studio_controls(
     app: &NegsApp,
     theme: &GpuiTheme,
-    is_mac: bool,
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
-    // A batch run turns the button into `Progress` (`TitleBar.swift`, the
-    // Mac's `exportTitle`): it opens the one export card, with the list.
+    // A batch run opens its progress journal.
     let export_title = if app.model.batch.is_some() { "Progress" } else { "Export" };
     let can_export = app.model.can_export() || app.model.batch.is_some();
     let reopen = !app.model.inspector_visible && !app.model.cropping();
@@ -435,7 +392,7 @@ fn studio_controls(
         .flex()
         .items_center()
         .gap(px(8.0))
-        .pr(px(if is_mac { 22.0 } else { 10.0 }))
+        .pr(px(10.0))
         .h_full()
         .when(reopen, |d| {
             d.child(studio_button(
@@ -458,7 +415,13 @@ fn studio_controls(
             "↑",
             can_export,
             theme,
-            cx.listener(|this, _, _window, cx| crate::export_card::open(this, true, cx)),
+            cx.listener(|this, _, _window, cx| {
+                if this.model.batch.is_some() {
+                    this.toggle_progress(cx);
+                } else {
+                    crate::export_card::open_last(this, cx);
+                }
+            }),
         ))
         .into_any_element()
 }
@@ -565,15 +528,14 @@ fn paint_caption_glyph(
     }
 }
 
-/// Custom-drawn vector Minimise, Maximise, and Close caption buttons off the
-/// Mac (`46 × 38 DIP`, `L11`, matching Win32 `windows/src/ui/titlebar.rs:440-479`).
-/// Hidden in fullscreen. Settings passes `close_only: true`.
+/// Custom-drawn vector Minimise, Maximise and Close buttons. Hidden in
+/// fullscreen. Settings passes `close_only: true`.
 pub fn caption_buttons(
     theme: &GpuiTheme,
     window: &Window,
     close_only: bool,
 ) -> Option<AnyElement> {
-    if cfg!(target_os = "macos") || window.is_fullscreen() {
+    if window.is_fullscreen() {
         return None;
     }
     let active = window.is_window_active();
@@ -646,16 +608,13 @@ mod tests {
     }
 
     #[test]
-    fn title_room_accounts_for_platform_chrome_and_view_switch() {
-        let mac_room = title_room(1280.0, true, false, true, 0.0, 0.0);
-        let mac_empty = title_room(1280.0, true, false, false, 0.0, 0.0);
-        assert!(mac_empty > mac_room + 180.0);
-        // The switcher keeps its width out of the title's room, either platform.
-        let mac_switched = title_room(1280.0, true, false, true, 0.0, WORKSPACE_SWITCHER_WIDTH);
-        assert!((mac_room - mac_switched - WORKSPACE_SWITCHER_WIDTH - 2.0 * NAME_GAP).abs() < 1e-3);
-
-        let win_room = title_room(1280.0, false, false, true, 232.0, 0.0);
-        let win_full = title_room(1280.0, false, true, true, 232.0, 0.0);
-        assert!((win_full - win_room - 3.0 * CAPTION_BUTTON_WIDTH).abs() < 1e-3);
+    fn title_room_accounts_for_linux_chrome_and_workspace_switcher() {
+        let room = title_room(1280.0, false, true, 232.0, 0.0);
+        let empty = title_room(1280.0, false, false, 232.0, 0.0);
+        assert!(empty > room + 180.0);
+        let switched = title_room(1280.0, false, true, 232.0, WORKSPACE_SWITCHER_WIDTH);
+        assert!((room - switched - WORKSPACE_SWITCHER_WIDTH - 2.0 * NAME_GAP).abs() < 1e-3);
+        let fullscreen = title_room(1280.0, true, true, 232.0, 0.0);
+        assert!((fullscreen - room - 3.0 * CAPTION_BUTTON_WIDTH).abs() < 1e-3);
     }
 }

@@ -1,16 +1,9 @@
-//! Small OS helpers shared by `negs-app` across Windows, macOS, and Linux.
+//! Small OS helpers shared by `negs-app` on Linux.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use self::windows::*;
-
-#[cfg(not(windows))]
 mod unix;
-#[cfg(not(windows))]
 pub use self::unix::*;
 
 /// Error returned by [`move_no_replace`].

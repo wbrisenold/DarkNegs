@@ -11,6 +11,13 @@ visibly sharper, with less halation glow), and grain drifted in a
 low-particle regime. All three were shortcuts in the GPU code. They are fixed,
 and the whole matrix was re-measured:
 
+> **Update, 14 December 2026.** The wgpu halation and DIR tails are now a direct
+> four-pass recursive exponential (`exp_tail.wgsl`), not the three-Gaussian
+> approximation. It matches the fit's 2D second moment, not its exact profile.
+> On a 10.7 MP frame the old/new difference is 0.058% RMSE and the two stages
+> together are 1.7× faster; see [Direct recursive exponential
+tail](#direct-recursive-exponential-tail-december-2026).
+
 | Part of the pipeline (wgpu backend) | Before (18 Oct) | After (19 Oct) |
 |---|---|---|
 | Colour pipeline, 42 cases | Worst pixel ΔE00 0.13 | Unchanged (code not touched) |
@@ -125,17 +132,18 @@ Ablation on DSC_5009 / Portra 400:
 Cause: shortcuts in the GPU halation and DIR passes
 (`crates/spektrafilm-core/src/pipeline.rs`, `HalationGpuParams` and
 `DirCouplersGpuParams` construction; `crates/spektrafilm-gpu/src/wgpu_backend.rs`,
-`build_halation_state` and the DIR state):
+`build_halation_state` and the DIR state). At the time:
 
-1. **Scatter tail is one Gaussian.** CPU and Python use an exponential PSF (a
+1. **Scatter tail was one Gaussian.** CPU and Python use an exponential PSF (a
    sum of three Gaussians with σ = 0.536, 1.524, 2.768 × λ;
-   `exponential_filter_channel`). The GPU blurs once with σ = λ.
+   `exponential_filter_channel`). The GPU blurred once with σ = λ.
 2. **Scatter core and tail sizes are averaged over R, G, B.** The CPU uses the
    per-channel values (core 2.2 / 2.0 / 1.6 µm, tail 9.3 / 9.7 / 9.1 µm).
 3. **Halation bounce σ is averaged over channels.** This makes no difference
    with the defaults (65 µm for all three), only for profiles with unequal σ.
-4. **The DIR diffusion tail is one Gaussian**, where the CPU uses the
-   exponential filter.
+4. **The DIR diffusion tail was one Gaussian**, where the CPU uses the
+exponential filter. December 2026 replaced both tails with a recursive
+exponential; see below.
 5. The GPU blur is a 3σ FIR everywhere; the CPU uses Young–van Vliet IIR for
    σ > 3. This is a minor, low-frequency difference.
 
@@ -205,10 +213,10 @@ deviation is 0.127 vs 0.128, and neighbour correlation 0.502 vs 0.503.
 
    It can scale its result and add it to the output, so weighted sums need no
    extra full-size buffer.
-2. **Halation/scatter:** per-channel core σ, an exponential tail made of three
-   Gaussians with per-channel λ, and per-channel bounce σ computed in f64. The
-   CPU's gating is mirrored: no scatter when `scatter_amount` is 0, and no
-   halation when no channel has strength.
+2. **Halation/scatter:** per-channel core σ, an exponential tail (at the time,
+   three Gaussians with per-channel λ), and per-channel bounce σ computed in
+   f64. The CPU's gating is mirrored: no scatter when `scatter_amount` is 0,
+   and no halation when no channel has strength.
 3. **DIR diffusion:** `(1 − w)·G(σ) + w·exp_filter(λ)` like the CPU, skipped when
    σ is 0.
 4. **Grain:** the GPU now draws Poisson and binomial counts with numpy's exact
@@ -563,3 +571,171 @@ python3 scripts/gpu_cpu_quality/summarize.py results.txt target/gpu-cpu-quality/
 ```
 
 Machine-readable results: [gpu-vs-cpu-quality-results.json](gpu-vs-cpu-quality-results.json).
+
+## Direct recursive exponential tail (December 2026)
+
+Halation scatter and the DIR diffusion tail now use `exp_tail.wgsl`: a
+symmetric four-pass one-pole recursion (`y = a·y_prev + (1 − a)·x`), forward
+and backward along rows, then along columns. `a = exp(−1/λ)` with
+`EXP_TAIL_DECAY_SCALE = 1.2224`, which matches the old three-Gaussian fit's 2D
+second moment. The CPU and Python reference still use
+`exponential_filter_channel`; this is an approximation, not exact parity.
+
+Measured on 14 December 2026, Intel UHD Graphics 630 (Vulkan, Mesa 26.3.1),
+`Window Portrait.jpg`, Portra 400 → Portra Endura, resized to 2667×4000
+(10.7 MP). Stage times are `SPEKTRAFILM_GPU_PROFILE=1`; the whole-pipeline
+rows are without the profiler, grain and glare off. Warm shader cache; the
+first process after a shader change pays a one-time pipeline compile.
+
+| Measurement | Old three-Gaussian | Recursive exponential | Speed-up |
+|---|---:|---:|---:|
+| Scatter tail, isolated, 4032×3024 | 143.9–167.1 ms | 35.1–36.7 ms | 4.1–4.6× |
+| DIR tail, isolated, 4032×3024 | 190.8–206.8 ms | 35.1–36.8 ms | 5.4–5.6× |
+| Halation stage, 10.7 MP | 760–765 ms | 521–524 ms | 1.46× |
+| DIR stage, 10.7 MP | 460.6–462.9 ms | 197.8–197.9 ms | 2.33× |
+| All GPU stages, 10.7 MP | 2602.6–2613.5 ms | 2069.0–2071.9 ms | 1.26× |
+| Whole pipeline, 10.7 MP | 2817–2846 ms | 1674–1700 ms | 1.68× |
+
+The isolated tail benchmark also compares the 256² impulse response (λ = 1.9,
+scatter): maximum absolute difference 0.0135, RMS 0.00033, relative RMS 0.649%.
+The direct kernel is not a close radial match to the old fit: over a 30λ
+radius its normalized 2D kernel has 16.2% relative RMS error at λ = 1.9 and
+16.5% at λ = 40. That shape difference is visible at the kernel level. On the
+full frame it is much smaller because the tails are one part of the effect
+(DIR's tail weight is 0.03, for example):
+
+| Old vs new, 16-bit TIFF | RMSE | MAE | Max error | Pixels differing |
+|---|---:|---:|---:|---:|
+| DIR only | 7.37 / 65535 (0.0112%) | 3.03 | 512 / 65535 (0.78%) | 493 (0.0046%) |
+| Halation + DIR, grain/glare off | 38.25 / 65535 (0.0584%) | 15.39 | 1393 / 65535 (2.13%) | 2505 (0.0235%) |
+
+At 8-bit display precision the maximum full-frame difference is about 5 levels
+and the RMS difference is well below one level. The recursive tail is still a
+visible change at the kernel level: do not use the impulse metric to claim it
+reproduces the three-Gaussian reference exactly. The measurements above are for
+the wgpu backend only; the CUDA backend still has its old tails
+(`cuda_backend.rs` TODO).
+
+## Grain dispatch fusion and Fast CPU grain (December 2026)
+
+**GPU.** `build_grain_state` normally draws each sub-layer in its own
+`grain.wgsl` dispatch. A dye-cloud blur with FIR radius `int(3σ + 0.5) = 0` is
+the identity (σ < 1/6 px). When no sub-layer needs a real blur, the host now
+issues one draw for all sub-layers and sums them in sub-layer order. Real
+blurs keep the per-layer draw + blur path. The shader carries per-layer
+uniform arrays and a `fused` flag; `MAX_SUB_LAYERS` is still four.
+
+On `Window Portrait.jpg`, Portra 400 → Portra Endura, 2667×4000 (10.7 MP),
+Intel UHD Graphics 630, warm shader cache, `SPEKTRAFILM_GPU_PROFILE=1`:
+
+| GPU stage | Per-layer draws | Fused draw | Change |
+|---|---:|---:|---:|
+| Grain | 765.4–769.6 ms | 628.7–645.1 ms | 1.19–1.22× faster |
+| All GPU stages | 2301.6–2369.8 ms | 2160.0–2258.9 ms | 4.7–6.2% faster |
+
+The preview RGBA buffer is byte-identical to the per-layer build. Forced real
+blurs (20 µm dye clouds, 1333×2000) and a mixed case (3000 px long side, some
+sub-layers real and some identity) also give byte-identical buffers, so the
+fallback path is unchanged.
+
+**CPU.** Settings › Speed › Fast grain sets `settings.use_fast_stats` (off by
+default) and selects `apply_grain_fast` on the full-frame CPU path. Its note
+says the pattern looks slightly different while average brightness and
+strength match. The `precision-f64` Reference build ignores it and keeps
+`apply_grain` and MT19937. Fast mode uses a
+stateless SplitMix64 counter hash keyed by pixel and sub-layer, four uniforms
+per normal, and a normal approximation for the marginal Poisson developed-
+count (`npp·p / sat`). Counts below λ = 10 use counter-based inversion. The
+pattern differs; mean and variance match. Tiled CPU export uses the same
+full-frame counters, including micro-structure, and Pass 1 computes the Fast
+grain and USM sums used by Pass 2. The `precision-f64` Reference path stays
+exact.
+
+At 1333×2000 (2.5 MP), CPU backend, `SPEKTRAFILM_STAGE_TIMINGS=1`:
+
+| Grain stage | Runs |
+|---|---:|
+| Exact MT19937 | 801–885 ms |
+| Fast counter RNG | 263–423 ms |
+
+The fast first run is the slow end; repeated runs are near 263–326 ms
+(2.1–3.1× in run order; 1.9–3.4× across the extremes). This is a shared
+machine: later runs under load reached 1.8 s exact and 1.26 s Fast, so use the
+quiet-run range, not a single sample. A 1.5 px high-pass RMS differs by at most 0.001 of 255 levels
+between the two images; the pixel difference RMS is 1.19–1.68 levels, as
+expected for a different noise pattern. This is a prototype: it is not tested
+on the f64 CLI build, CUDA, or an NVIDIA GPU. CPU tiled exports are covered by
+`tiled_export.rs`.
+
+## Fast CPU fallback LUTs (December 2026)
+
+Fast f32 image commands mark `settings.fast_render` internally (not serialized):
+thumbnail preview, Render and ExportTiled. Utility commands such as
+PlaceExposure and ToneCurve stay direct. When a marked render uses the CPU
+backend, `pipeline.rs` enables `use_enlarger_lut` and `use_scanner_lut` for its
+stages. A healthy GPU render keeps the direct spectral path and is
+byte-identical to before. The `precision-f64` Reference build ignores the
+marker and stays direct.
+
+Paired 24 MP render: `Window Portrait.jpg`, Portra 400 → Portra Endura,
+4000×6000, Intel Core i7-9750H, release build, native helper on `CPU (rayon)`.
+Two back-to-back pairs ran under host load 7.7–12.8. Load rose during the final
+pair, slowing its unaffected stages 3.4×; its whole-render gain is therefore a
+lower bound. The steadier pair gave 1.84× whole-render, 10.2× printing and 5.3×
+scanning. Final-code table:
+
+| Stage | Direct | LUT fallback | Change |
+|---|---:|---:|---:|
+| Filming expose | 3.73 s | 12.53 s | load-dependent |
+| Filming develop | 10.29 s | 35.44 s | load-dependent |
+| Printing | 29.11 s | 1.26 s | 23.1× faster |
+| Scanning | 40.75 s | 9.25 s | 4.4× faster |
+| Whole render | 84.46 s | 59.30 s | 1.42×, lower bound |
+
+The LUT and direct 8-bit previews differ by RMS 0.25 / 0.18 / 0.12 levels
+(R/G/B) and at most one level. The f64 CLI, tiled export and app UI were not
+run for this change.
+
+## GPU-sized non-RAW previews (December 2026)
+
+A settled non-RAW preview now uses at most the GPU admission budget
+(`ComputeBackend::max_image_pixels`). The cap is the largest frame for which
+`film_chain_capacity_for` admits the RGB images plus the active camera/enlarger
+FFT grids and colour-noise grid; a 24 MP JPEG on a 1 GiB shared-memory GPU
+caps at 5418 × 3612 with no active effects. RAW previews keep their 38% /
+1080 px cap. The cap is shown in the status line and the Image Size note only
+when the capped frame actually ran on the GPU. Exports keep the full frame;
+`export_resolution` is false for a capped preview, so Fast Export develops
+again instead of reusing it.
+
+Measured on a temporary 6000 × 4000 JPEG made from `Window Portrait.jpg`,
+release native helper, Intel Core i7-9750H with UHD Graphics 630, Linux. The
+helper was warmed with `warm_film` first. The uncapped preview stayed at
+6000 × 4000 and fell back to `CPU (rayon)`; the capped preview stayed on
+`wgpu (GPU)` at 5418 × 3612. With camera diffusion and 100% chroma noise
+reduction active, the same source capped at 3716 × 2477 and stayed on
+`wgpu (GPU)`. Warmed whole-render times were 63.18 s uncapped and 4.68 s and
+20.95 s capped in two runs; the effect run took 9.74 s under the same load.
+Host load and shared GPU memory made times vary. A 24 MP tiled GPU export lost
+the graphics device on this host, so export behavior was not measured; the
+export path does not use the preview cap.
+
+### 24 MP prototype (opt-in)
+
+Set `SPEKTRAFILM_WGPU_24MP=1` to admit a frame of at most 24,000,000 pixels
+with a three-buffer estimate instead of four. The resident chain still
+allocates four full-image buffers at peak (two ping-pong and two effect
+scratch); the estimate is not a reduction in allocation. Default behavior
+keeps the four-buffer estimate and the 5418 × 3612 cap.
+
+On the UHD 630, full 6000 × 4000 GPU renders reported `wgpu (GPU)` and took
+5.0–6.2 s in successful runs. A retained render followed by Fast Save wrote a
+full 6000 × 4000 JPEG. Repeated normal-load renders were byte-identical. One
+high-load run lost the device on its second render after a 23.31 s first
+render; another produced a dark retained frame (mean 35) that a normal-load
+rerun did not reproduce. The path is not proven stable under load. A CPU
+render of the same frame took 71.96 s. The raw RGBA display buffers differ:
+mean absolute difference 2.10 levels, maximum 34, 57.35% of bytes differ,
+alpha identical. This is GPU f32 approximation against the CPU reference, not
+byte parity. A 24 MP tiled GPU export still lost the device; the small sample
+export did too, so that failure is not specific to 24 MP or to this estimate.

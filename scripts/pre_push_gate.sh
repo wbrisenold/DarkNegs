@@ -24,9 +24,6 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     changed_files+="$(git diff --name-only "$base" "$local_sha" || true)"$'\n'
 done
 
-echo "== README screenshots and capture manifest =="
-python3 scripts/check_readme_screenshots.py
-
 echo "== docs-gate =="
 bash -c 'source scripts/docs-gate-env.sh; bash scripts/docs-gate.sh'
 

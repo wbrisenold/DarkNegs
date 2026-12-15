@@ -164,31 +164,17 @@ mod tests {
     use super::*;
     use crate::state::{ADJUSTMENT_GROUPS, Adjustment, PREP_COLOR, PREP_DETAIL, PREP_TONE};
 
-    /// The `"key": "text"` pairs of a Swift dictionary literal.
-    fn swift_pairs(source: &str, name: &str) -> Vec<(String, String)> {
-        let start = source.find(&format!("static let {name}")).unwrap();
-        let body = &source[start..source[start..].find("\n    ]").unwrap() + start];
-        body.lines()
-            .filter_map(|line| {
-                let line = line.trim().trim_end_matches(',');
-                let (key, text) = line.strip_prefix('"')?.split_once("\": \"")?;
-                Some((key.to_string(), text.strip_suffix('"')?.to_string()))
-            })
-            .collect()
-    }
-
-    /// The same texts as the macOS app, so the two can't drift.
+    /// Every native help table entry has a unique key and non-empty text.
     #[test]
-    fn the_texts_are_the_macs() {
-        let swift = include_str!("../../../macos/Sources/NegsApp/ControlHelp.swift");
-        let own = |table: &[(&str, &str)]| table.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
-        assert_eq!(swift_pairs(swift, "paths"), own(PATHS));
-        assert_eq!(swift_pairs(swift, "groups"), own(GROUPS));
-        // The Mac keeps the paper with a lock by "printed on"; here it's
-        // still the Settings toggle, so only the clause before "unless" is shared.
-        let paper = PAPER.split(", unless").next().unwrap();
-        assert!(swift.contains(&format!("static let film = \"{FILM}\"")) && swift.contains(&format!("static let paper = \"{paper}, unless ")));
-        assert!(swift.contains(&format!("static let paperLock = \"{PAPER_LOCK}\"")) && swift.contains(&format!("static let paperKept = \"{PAPER_KEPT}\"")));
+    fn help_tables_are_well_formed() {
+        for table in [PATHS, GROUPS] {
+            let mut keys = std::collections::HashSet::new();
+            for (key, text) in table {
+                assert!(keys.insert(key), "duplicate help key: {key}");
+                assert!(!text.trim().is_empty(), "empty help text: {key}");
+            }
+        }
+        assert!(!FILM.is_empty() && !PAPER.is_empty() && !PAPER_LOCK.is_empty() && !PAPER_KEPT.is_empty());
     }
 
     /// Every inspector control and group explains itself (`ControlHelpTests`).

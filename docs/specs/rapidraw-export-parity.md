@@ -18,13 +18,14 @@ inline as `path:line`.
 
 ### Licence gate
 
-RapidRAW is **AGPL-3.0**. Its export sources cannot be copied into Negs, and
-"1:1" in this spec means **behavioural** parity: the same controls, defaults,
-maths, file outputs and edge-case decisions, written independently in this
-repo's crates and SwiftUI. A user who knows RapidRAW's export must not be able
-to tell the difference in results or in what the panel offers; the code is not
-the same code. This is the same constraint that rejected the `flim` DCTL
-earlier.
+RapidRAW is **AGPL-3.0**, and Negs is now **AGPL-3.0-only**, so its export
+sources can be used under AGPL-3.0 when its source-disclosure and notice
+terms are met. This spec still describes
+**behavioural** parity: the same controls, defaults, maths, file outputs and
+edge-case decisions, written independently in this repo's crates and SwiftUI.
+A user who knows RapidRAW's export must not be able to tell the difference in
+results or in what the panel offers; the code is not the same code. Keeping
+the reimplementation independent keeps the provenance clear.
 
 The UI is likewise reimplemented with Negs' ink-and-paper controls. Layout,
 section order, labels, defaults and conditional visibility are the parity

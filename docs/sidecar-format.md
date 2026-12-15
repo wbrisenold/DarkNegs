@@ -4,7 +4,7 @@ Negs remembers each photo's rating, flag and edits in a small JSON file beside
 it. There is no catalog: the folder is the library, and the sidecars travel
 with it (Dropbox, a friend's Mac, the Windows and Linux builds). Design and
 decisions: [tickets/30-library-design.md](../tickets/30-library-design.md).
-macOS implementation: `macos/Sources/NegsApp/Sidecar.swift`. Example files,
+Linux implementation: `crates/negs-library/src/sidecar.rs`. Example files,
 which every reader is tested against: [sidecar-fixtures/](sidecar-fixtures/).
 
 ## Name and place
@@ -44,7 +44,7 @@ which every reader is tested against: [sidecar-fixtures/](sidecar-fixtures/).
   it still counts, so a file with two variants stays.
 - Keys are written sorted, two-space indented, with a final newline, so the
   same content gives the same bytes.
-- At most 1 MB; a larger file isn't Negs's and is left alone.
+- At most 128 MB; a larger file isn't Negs's and is left alone.
 
 ## Contents
 
@@ -126,8 +126,8 @@ saved with, so this works like Lightroom's process versions:
 
 - Tables are **frozen**: a release that changes a default ships the next
   table (`scripts/sidecar_defaults.py --version <n>`) and never edits an old
-  one. The macOS tests hash every table and fail if one changes, and fail
-  while the newest table differs from the engine's current defaults.
+  one. The tests read every table and fail while the newest table differs
+  from the engine's current defaults.
 - New sidecars get the newest table. A writer keeps a file's
   `defaultsVersion` and stores its diffs against that table. Old photos
   move to newer defaults only by an explicit *Update to current defaults*

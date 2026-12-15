@@ -375,7 +375,7 @@ impl Model {
     /// edits as opening it, so its solve is the one opening it looks up.
     fn compared_state(&self, item: &Item) -> Option<(EditState, bool)> {
         let library = self.shelf.library.as_ref()?;
-        let limit = self.state.limit_preview;
+        let limit = self.prefs.limits_preview();
         let raw = is_raw(&item.photo);
         let matchable = |s: &EditState| s.brightness_match.is_some() && (raw || json::string(s.value("io.input_interpretation.mode")) == "auto");
         let (stored, solved) = match library.export_edits(item) {
@@ -434,7 +434,7 @@ impl Model {
                     Some((Shown::of(&rgba, w, h, None, Default::default(), false)?, "thumbnail"))
                 })
                 .or_else(|| {
-                    let (rgba, w, h, _) = crate::thumbnail::placeholder_pixels(&photo)?;
+                    let (rgba, w, h, _, _) = crate::thumbnail::placeholder_pixels(&photo)?;
                     Some((as_shown((rgba, w, h), false, true)?, "embedded"))
                 });
             crate::trace::event("compare_stand_in", || json!({"for": format!("{target:?}"), "shown": shown.as_ref().map(|(_, kind)| *kind)}));

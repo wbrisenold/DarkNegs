@@ -4,7 +4,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Layout
 
-Single-context repo: one `GLOSSARY.md` and one `docs/adr/` at the repo root. Neither exists yet.
+Single-context repo: one `GLOSSARY.md` and one `docs/adr/` at the repo root. Both exist.
 
 ## Before exploring, read these
 

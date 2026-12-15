@@ -18,6 +18,22 @@ use gpui::{
 
 use crate::NegsApp;
 
+/// First sentence as instruction, the rest as content, and a log after the
+/// first line. The old Windows dialog used this split; keep the same words.
+fn split_error(message: &str) -> (String, String, Option<String>) {
+    let (first, log) = message.split_once('\n').unwrap_or((message, ""));
+    let first = first.trim();
+    let (instruction, content) = match first.find(". ") {
+        Some(end) if !first[end + 2..].trim().is_empty() => (
+            first[..=end].trim_end_matches('.').to_string(),
+            first[end + 2..].trim().to_string(),
+        ),
+        _ => (first.to_string(), String::new()),
+    };
+    let log = log.trim();
+    (instruction, content, (!log.is_empty()).then(|| log.to_string()))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Plain,
@@ -70,7 +86,7 @@ impl Alert {
     /// One of the app's error messages: its first sentence the heading, the
     /// rest the detail; an exporter's log, its last lines, below.
     pub fn error(message: &str) -> Self {
-        let (title, content, log) = crate::win::split_error(message);
+        let (title, content, log) = split_error(message);
         let mut detail = content;
         if let Some(log) = log {
             let tail: Vec<&str> = log.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();

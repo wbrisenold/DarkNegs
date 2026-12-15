@@ -169,7 +169,7 @@ impl Model {
             Ending::Step(before, action) => {
                 self.register_undo(before, action);
                 // The kept stock reaches the sidecar now, once.
-                self.library_edited();
+                let _ = self.library_flush();
             }
             Ending::Restore(before) => self.replace_state(before),
         }

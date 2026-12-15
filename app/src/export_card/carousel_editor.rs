@@ -17,14 +17,19 @@ use crate::widgets::controls::render_outlined_button;
 use crate::widgets::text_input::{TextInputOutcome, TextInputStyle, render_text_input};
 
 pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
-    let store = ProjectStore::user_default();
-    let project = app.social_project_id.as_deref().and_then(|id| store.load(id).ok().map(|(project, _)| project));
-    let Some(project) = project else {
+    // A restored id loads once; after that the session is the only source.
+    if app.social.is_none()
+        && let Some(id) = app.social_project_id.clone()
+    {
+        let _ = app.open_social_project(&id, cx);
+    }
+    let Some(project) = app.social.as_ref().map(|session| &session.project) else {
         let message = div().flex().flex_col().items_center().justify_center().gap(px(14.0)).min_h(px(280.0))
             .child(div().text_size(px(14.0)).text_color(theme.label).child("This carousel project is missing or unreadable."))
-            .child(render_outlined_button("carousel-editor-back", "Back to projects", true, None, theme, cx, |this: &mut NegsApp, _w, cx| { this.social_project_id = None; cx.notify(); }));
+            .child(render_outlined_button("carousel-editor-back", "Back to projects", true, None, theme, cx, |this: &mut NegsApp, _w, cx| this.close_social_project(cx)));
         return message.into_any_element();
     };
+    let unsupported = project.unsupported_notice();
     if !app.social_caption.is_focused(window) { app.social_caption.sync_external(project.caption.clone()); }
     if !app.social_project_name.is_focused(window) { app.social_project_name.sync_external(project.name.clone()); }
     if !app.social_project_folder.is_focused(window) { app.social_project_folder.sync_external(project.folder_path.clone()); }
@@ -55,7 +60,8 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     let canvas_height = canvas_width * height as f32 / width as f32;
     let canvas_label = selected.map(|slide| slide.name.clone()).unwrap_or_else(|| "Add a photo or solid slide".into());
     let busy = app.social_preview_busy;
-    let preview = selected_id.as_deref().and_then(|id| app.social_preview.as_ref().filter(|preview| preview.slide_id == id));
+    // While the next slide renders, the last frame stays; it beats a blank box.
+    let preview = selected_id.as_deref().and_then(|id| app.social_preview.as_ref().filter(|preview| preview.slide_id == id || busy));
     let canvas = div().id("carousel-slide-canvas").w(px(canvas_width)).h(px(canvas_height.min(620.0))).bg(theme.panel)
         .border_1().border_color(theme.line).flex().items_center().justify_center();
     let canvas = if let Some(preview) = preview {
@@ -71,6 +77,8 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     } else {
         canvas.child(div().text_size(px(12.0)).text_color(theme.dim).child(if busy { "Rendering slide…".to_owned() } else { canvas_label }))
     };
+    let stage = div().flex().flex_col().items_center().gap(px(6.0)).child(canvas)
+        .when(busy, |d| d.child(div().text_size(px(10.5)).text_color(theme.dim).child("Rendering slide…")));
     let mut formats = div().flex().flex_wrap().gap(px(5.0));
     for format in SlideFormat::ALL {
         let label = match format { SlideFormat::Cover => "Cover", SlideFormat::Post => "Post", SlideFormat::Square => "Square", SlideFormat::Portrait => "Portrait", SlideFormat::Story => "Story", SlideFormat::Tiktok => "TikTok", SlideFormat::Pin => "Pin", SlideFormat::Landscape => "Landscape", SlideFormat::Link => "Link", SlideFormat::Custom { .. } => "Custom" };
@@ -80,13 +88,12 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
         formats = formats.child(div().id(format!("carousel-format-{}", label.to_ascii_lowercase())).px(px(6.0)).py(px(4.0)).bg(if chosen { theme.track } else { theme.canvas }).cursor_pointer()
             .text_size(px(10.5)).text_color(theme.label).child(label)
             .on_click(cx.listener(move |this, _, _window, cx| {
-                let store = ProjectStore::user_default();
-                if let Ok((mut project, _)) = store.load(&project_id) {
+                if let Some(session) = this.social.as_mut() {
                     if let Some(slide_id) = &selected_slide {
-                        if let Some(slide) = project.slides.iter_mut().find(|slide| &slide.id == slide_id) { slide.format = Some(format); }
-                    } else { project.format = format; }
-                    if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not save carousel: {error}")); }
+                        if let Some(slide) = session.project.slides.iter_mut().find(|slide| &slide.id == slide_id) { slide.format = Some(format); }
+                    } else { session.project.format = format; }
                 }
+                this.social_changed(cx);
                 if let Some(slide_id) = this.social_selected_slide_id.clone() {
                     crate::carousel_export::preview(this, &project_id, &slide_id, cx);
                 }
@@ -100,16 +107,16 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
         .bg(if custom_chosen { theme.track } else { theme.canvas }).cursor_pointer()
         .text_size(px(10.5)).text_color(theme.label).child("Custom · 1080 × 1350")
         .on_click(cx.listener(move |this, _, _window, cx| {
-            if let Ok((mut project, _)) = ProjectStore::user_default().load(&project_id) {
+            if let Some(session) = this.social.as_mut() {
                 if let Some(slide_id) = &selected_slide {
-                    if let Some(slide) = project.slides.iter_mut().find(|slide| &slide.id == slide_id) {
+                    if let Some(slide) = session.project.slides.iter_mut().find(|slide| &slide.id == slide_id) {
                         slide.format = Some(SlideFormat::Custom { height: 1350 });
                     }
                 } else {
-                    project.format = SlideFormat::Custom { height: 1350 };
+                    session.project.format = SlideFormat::Custom { height: 1350 };
                 }
-                if let Err(error) = ProjectStore::user_default().save(&mut project) { this.model.refuse(&format!("Could not save carousel: {error}")); }
             }
+            this.social_changed(cx);
             if let Some(slide_id) = selected_slide.clone() {
                 crate::carousel_export::preview(this, &project_id, &slide_id, cx);
             }
@@ -127,12 +134,12 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
             };
             if dimensions.0 == 0 || dimensions.1 == 0 {
                 this.model.refuse("Open this photograph in Develop to use its source shape.");
-            } else if let Ok((mut project, _)) = ProjectStore::user_default().load(&project_id) {
-                if let Some(slide) = project.slides.iter_mut().find(|slide| slide.id == slide_id) {
+            } else if let Some(session) = this.social.as_mut() {
+                if let Some(slide) = session.project.slides.iter_mut().find(|slide| slide.id == slide_id) {
                     slide.format = Some(SlideFormat::custom_for_photo(dimensions.0, dimensions.1));
-                    if let Err(error) = ProjectStore::user_default().save(&mut project) { this.model.refuse(&format!("Could not save carousel: {error}")); }
                 }
             }
+            this.social_changed(cx);
             crate::carousel_export::preview(this, &project_id, &slide_id, cx);
             cx.notify();
         }));
@@ -149,21 +156,20 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
             cx.spawn(async move |this, cx| {
                 if let Ok(Ok(Some(paths))) = receiver.await {
                     let _ = this.update(cx, |this, cx| {
-                        let store = ProjectStore::user_default();
-                        match store.load(&id) {
-                            Ok((mut project, _)) => {
-                                for path in paths.into_iter().filter(|path| negs_app::model::is_photo(path)) {
-                                    match Slide::photo(path) {
-                                        Ok(slide) => { this.social_selected_slide_id = Some(slide.id.clone()); project.slides.push(slide); }
-                                        Err(error) => this.model.refuse(&format!("Could not add photo: {error}")),
-                                    }
-                                }
-                                if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not save carousel: {error}")); }
-                                if let Some(slide_id) = this.social_selected_slide_id.clone() {
-                                    crate::carousel_export::preview(this, &id, &slide_id, cx);
-                                }
+                        let Some(session) = this.social.as_mut() else {
+                            this.model.refuse("Open a carousel project first.");
+                            cx.notify();
+                            return;
+                        };
+                        for path in paths.into_iter().filter(|path| negs_app::model::is_photo(path)) {
+                            match Slide::photo(path) {
+                                Ok(slide) => { this.social_selected_slide_id = Some(slide.id.clone()); session.project.slides.push(slide); }
+                                Err(error) => this.model.refuse(&format!("Could not add photo: {error}")),
                             }
-                            Err(error) => this.model.refuse(&format!("Could not open carousel: {error}")),
+                        }
+                        this.social_changed(cx);
+                        if let Some(slide_id) = this.social_selected_slide_id.clone() {
+                            crate::carousel_export::preview(this, &id, &slide_id, cx);
                         }
                         cx.notify();
                     });
@@ -172,35 +178,28 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
         }))
         .child(render_outlined_button("carousel-add-photos", "Add selected photos", true, None, theme, cx, move |this: &mut NegsApp, _w, cx| {
             let Some(id) = this.social_project_id.clone() else { return };
-            let store = ProjectStore::user_default();
-            match store.load(&id) {
-                Ok((mut project, _)) => {
-                    for item in this.model.export_targets() {
-                        match Slide::photo(item.photo) {
-                            Ok(slide) => { this.social_selected_slide_id = Some(slide.id.clone()); project.slides.push(slide); }
-                            Err(error) => this.model.refuse(&format!("Could not add photo: {error}")),
-                        }
-                    }
-                    if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not save carousel: {error}")); }
-                    if let Some(slide_id) = this.social_selected_slide_id.clone() {
-                        crate::carousel_export::preview(this, &id, &slide_id, cx);
-                    }
+            let Some(session) = this.social.as_mut() else { return };
+            for item in this.model.export_targets() {
+                match Slide::photo_item(&item) {
+                    Ok(slide) => { this.social_selected_slide_id = Some(slide.id.clone()); session.project.slides.push(slide); }
+                    Err(error) => this.model.refuse(&format!("Could not add photo: {error}")),
                 }
-                Err(error) => this.model.refuse(&format!("Could not open carousel: {error}")),
+            }
+            this.social_changed(cx);
+            if let Some(slide_id) = this.social_selected_slide_id.clone() {
+                crate::carousel_export::preview(this, &id, &slide_id, cx);
             }
             cx.notify();
         }))
         .child(render_outlined_button("carousel-add-solid", "Add solid slide", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
             let Some(id) = this.social_project_id.clone() else { return };
-            let store = ProjectStore::user_default();
-            if let Ok((mut project, _)) = store.load(&id) {
-                let slide = Slide::solid(format!("Slide {}", project.slides.len() + 1), "#ffffff");
-                this.social_selected_slide_id = Some(slide.id.clone());
-                project.slides.push(slide);
-                if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not save carousel: {error}")); }
-                if let Some(slide_id) = this.social_selected_slide_id.clone() {
-                    crate::carousel_export::preview(this, &id, &slide_id, cx);
-                }
+            let Some(session) = this.social.as_mut() else { return };
+            let slide = Slide::solid(format!("Slide {}", session.project.slides.len() + 1), "#ffffff");
+            this.social_selected_slide_id = Some(slide.id.clone());
+            session.project.slides.push(slide);
+            this.social_changed(cx);
+            if let Some(slide_id) = this.social_selected_slide_id.clone() {
+                crate::carousel_export::preview(this, &id, &slide_id, cx);
             }
             cx.notify();
         }));
@@ -220,41 +219,37 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     }));
     let slide_id = app.social_selected_slide_id.clone().or_else(|| selected_id.clone());
     let move_up = render_outlined_button("carousel-slide-up", "Move slide up", slide_id.is_some(), None, theme, cx, move |this: &mut NegsApp, _window, cx| {
-        if let (Some(project_id), Some(slide_id)) = (this.social_project_id.clone(), slide_id.clone()) {
-            reorder_slide(&project_id, &slide_id, -1, this);
+        if let Some(slide_id) = slide_id.clone() {
+            reorder_slide(&slide_id, -1, this, cx);
         }
         cx.notify();
     });
     let slide_id = app.social_selected_slide_id.clone().or_else(|| selected_id.clone());
     let delete_slide = slide_id.clone();
     let move_down = render_outlined_button("carousel-slide-down", "Move slide down", slide_id.is_some(), None, theme, cx, move |this: &mut NegsApp, _window, cx| {
-        if let (Some(project_id), Some(slide_id)) = (this.social_project_id.clone(), slide_id.clone()) {
-            reorder_slide(&project_id, &slide_id, 1, this);
+        if let Some(slide_id) = slide_id.clone() {
+            reorder_slide(&slide_id, 1, this, cx);
         }
         cx.notify();
     });
-    let delete_project = project.id.clone();
     let delete_slide_button = render_outlined_button("carousel-slide-delete", "Delete slide…", delete_slide.is_some(), None, theme, cx, move |this: &mut NegsApp, _window, cx| {
         let Some(slide_id) = delete_slide.clone() else { return };
-        let project_id = delete_project.clone();
         let answer = this.ask(Alert::new("Delete this slide?", None, vec![Button::destructive("Delete"), Button::cancel("Cancel")]), cx);
         cx.spawn(async move |this, cx| {
             if answer.recv().await.is_ok_and(|answer| answer.button == 0) {
                 let _ = this.update(cx, |this, cx| {
-                    let store = ProjectStore::user_default();
-                    match store.load(&project_id) {
-                        Ok((mut project, _)) => {
-                            project.slides.retain(|slide| slide.id != slide_id);
-                            if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not delete slide: {error}")); }
-                            let next = project.slides.first().map(|slide| slide.id.clone());
-                            this.social_selected_slide_id = next.clone();
-                            if let Some(slide_id) = next {
-                                crate::carousel_export::preview(this, &project_id, &slide_id, cx);
-                            } else {
-                                crate::carousel_export::clear(this);
-                            }
-                        }
-                        Err(error) => this.model.refuse(&format!("Could not open carousel: {error}")),
+                    let next = if let Some(session) = this.social.as_mut() {
+                        session.project.slides.retain(|slide| slide.id != slide_id);
+                        session.project.slides.first().map(|slide| slide.id.clone())
+                    } else {
+                        None
+                    };
+                    this.social_selected_slide_id = next.clone();
+                    this.social_changed(cx);
+                    if let (Some(project_id), Some(slide_id)) = (this.social_project_id.clone(), next) {
+                        crate::carousel_export::preview(this, &project_id, &slide_id, cx);
+                    } else {
+                        crate::carousel_export::clear(this);
                     }
                     cx.notify();
                 });
@@ -279,14 +274,13 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
             backgrounds = backgrounds.child(render_outlined_button(
                 format!("carousel-background-{}", name.to_ascii_lowercase()), name, true, None, theme, cx,
                 move |this: &mut NegsApp, _window, cx| {
-                    let store = ProjectStore::user_default();
-                    if let Ok((mut project, _)) = store.load(&project_id) {
-                        if let Some(slide) = project.slides.iter_mut().find(|slide| slide.id == slide_id) {
+                    if let Some(session) = this.social.as_mut() {
+                        if let Some(slide) = session.project.slides.iter_mut().find(|slide| slide.id == slide_id) {
                             slide.background = color.clone();
                             if let negs_app::social::SlideSource::Solid { color: solid } = &mut slide.source { *solid = color.clone(); }
-                            if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not save slide background: {error}")); }
                         }
                     }
+                    this.social_changed(cx);
                     crate::carousel_export::preview(this, &project_id, &slide_id, cx);
                     cx.notify();
                 },
@@ -352,14 +346,15 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
             })));
     let (title_font, title_size) = theme.serif_spec(17.0, 500.0, false);
     div().id("carousel-editor-shell").w_full().flex().flex_col().gap(px(12.0)).py(px(18.0))
-        .child(div().flex().items_center().justify_between().child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).child(project.name))
-            .child(render_outlined_button("carousel-editor-back", "Projects", true, None, theme, cx, |this: &mut NegsApp, _w, cx| { this.social_project_id = None; this.social_selected_slide_id = None; cx.notify(); })))
+        .child(div().flex().items_center().justify_between().child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).child(project.name.clone()))
+            .child(render_outlined_button("carousel-editor-back", "Projects", true, None, theme, cx, |this: &mut NegsApp, _w, cx| this.close_social_project(cx))))
+        .when_some(unsupported, |d, notice| d.child(div().px(px(10.0)).py(px(7.0)).bg(theme.panel).border_1().border_color(theme.warn).text_size(px(11.0)).text_color(theme.warn).child(notice)))
         .child(div().flex().items_center().gap(px(8.0)).child(div().text_size(px(11.0)).text_color(theme.dim).child("Name")).child(project_name).child(div().text_size(px(11.0)).text_color(theme.dim).child("Folder")).child(project_folder))
         .child(div().flex().justify_center().gap(px(14.0)).text_size(px(11.5)).text_color(theme.dim).child("Photos  ·  Format  ·  Crop  ·  Text  ·  Export"))
         .child(add)
         .child(div().flex().gap(px(6.0)).child(move_up).child(move_down).child(delete_slide_button))
         .when_some(crop, |d, crop| d.child(crop))
-        .child(div().w_full().flex().gap(px(16.0)).min_h_0().child(rail).child(div().flex_1().min_w_0().flex().items_center().justify_center().bg(theme.canvas).child(canvas)).child(inspector))
+        .child(div().w_full().flex().gap(px(16.0)).min_h_0().child(rail).child(div().flex_1().min_w_0().flex().items_center().justify_center().bg(theme.canvas).child(stage)).child(inspector))
         .into_any_element()
 }
 
@@ -392,27 +387,30 @@ fn prompt_add_image_layer(project_id: String, slide_id: String, format: SlideFor
             && let Some(path) = paths.into_iter().next()
         {
             let _ = this.update(cx, |this, cx| {
-                let store = ProjectStore::user_default();
                 let opened = image::open(&path);
-                match (store.load(&project_id), opened) {
-                    (Ok((mut project, _)), Ok(source)) => {
+                let Some(session) = this.social.as_mut() else {
+                    this.model.refuse("Open a carousel project first.");
+                    cx.notify();
+                    return;
+                };
+                match opened {
+                    Ok(source) => {
                         let dimensions = source.dimensions();
-                        match store.add_asset(&mut project, &path) {
+                        match ProjectStore::user_default().add_asset(&mut session.project, &path) {
                             Ok(asset_id) => {
-                                let z = project.slides.iter().find(|slide| slide.id == slide_id).map_or(0, |slide| {
+                                let z = session.project.slides.iter().find(|slide| slide.id == slide_id).map_or(0, |slide| {
                                     slide.layers.iter().filter_map(|layer| match layer { SlideLayer::Image(layer) => Some(layer.z), SlideLayer::Text(_) => None }).max().unwrap_or(-1) + 1
                                 });
-                                if let Some(slide) = project.slides.iter_mut().find(|slide| slide.id == slide_id) {
+                                if let Some(slide) = session.project.slides.iter_mut().find(|slide| slide.id == slide_id) {
                                     slide.layers.push(SlideLayer::Image(ImageLayer::centered(asset_id, format, dimensions, z)));
-                                    if let Err(error) = store.save(&mut project) { this.model.refuse(&format!("Could not save image layer: {error}")); }
-                                    crate::carousel_export::preview(this, &project_id, &slide_id, cx);
                                 }
+                                this.social_changed(cx);
+                                crate::carousel_export::preview(this, &project_id, &slide_id, cx);
                             }
                             Err(error) => this.model.refuse(&format!("Could not import image layer: {error}")),
                         }
                     }
-                    (Err(error), _) => this.model.refuse(&format!("Could not open carousel: {error}")),
-                    (_, Err(error)) => this.model.refuse(&format!("Image format is not supported: {error}")),
+                    Err(error) => this.model.refuse(&format!("Image format is not supported: {error}")),
                 }
                 cx.notify();
             });
@@ -420,26 +418,23 @@ fn prompt_add_image_layer(project_id: String, slide_id: String, format: SlideFor
     }).detach();
 }
 
-fn reorder_slide(project_id: &str, slide_id: &str, offset: isize, app: &mut NegsApp) {
-    let store = ProjectStore::user_default();
-    let Ok((mut project, _)) = store.load(project_id) else { return };
-    let Some(index) = project.slides.iter().position(|slide| slide.id == slide_id) else { return };
+fn reorder_slide(slide_id: &str, offset: isize, app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    let Some(session) = app.social.as_mut() else { return };
+    let Some(index) = session.project.slides.iter().position(|slide| slide.id == slide_id) else { return };
     let target = index as isize + offset;
-    if !(0..project.slides.len() as isize).contains(&target) { return; }
-    project.slides.swap(index, target as usize);
-    if let Err(error) = store.save(&mut project) { app.model.refuse(&format!("Could not save carousel: {error}")); }
+    if !(0..session.project.slides.len() as isize).contains(&target) { return; }
+    session.project.slides.swap(index, target as usize);
+    app.social_changed(cx);
 }
 
 fn caption_key(app: &mut NegsApp, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
     let outcome = app.social_caption.handle_key_event(event, cx);
     if matches!(outcome, TextInputOutcome::Changed | TextInputOutcome::Commit(_)) {
-        if let Some(id) = app.social_project_id.clone() {
-            let store = ProjectStore::user_default();
-            if let Ok((mut project, _)) = store.load(&id) {
-                project.caption = app.social_caption.text().to_owned();
-                if let Err(error) = store.save(&mut project) { app.model.refuse(&format!("Could not save caption: {error}")); }
-            }
+        let caption = app.social_caption.text().to_owned();
+        if let Some(session) = app.social.as_mut() {
+            session.project.caption = caption;
         }
+        app.social_changed(cx);
         cx.notify();
     }
 }
@@ -447,18 +442,26 @@ fn caption_key(app: &mut NegsApp, event: &KeyDownEvent, _window: &mut Window, cx
 fn project_field_key(app: &mut NegsApp, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<NegsApp>, name: bool) {
     let outcome = if name { app.social_project_name.handle_key_event(event, cx) } else { app.social_project_folder.handle_key_event(event, cx) };
     if matches!(outcome, TextInputOutcome::Changed | TextInputOutcome::Commit(_)) {
-        if let Some(id) = app.social_project_id.clone() {
-            let store = ProjectStore::user_default();
-            match store.load(&id) {
-                Ok((mut project, _)) => {
-                    let result = if name {
-                        let value = app.social_project_name.text().trim();
-                        if value.is_empty() { Ok(()) } else { store.rename(&mut project, value) }
-                    } else { store.move_to_folder(&mut project, app.social_project_folder.text()) };
-                    if let Err(error) = result { app.model.refuse(&format!("Could not update carousel: {error}")); }
+        let value = if name {
+            app.social_project_name.text().trim().to_owned()
+        } else {
+            app.social_project_folder.text().trim().to_owned()
+        };
+        let mut changed = false;
+        if let Some(session) = app.social.as_mut() {
+            if name {
+                if !value.is_empty() {
+                    session.project.name = value;
+                    changed = true;
                 }
-                Err(error) => app.model.refuse(&format!("Could not open carousel: {error}")),
+            } else if let Err(error) = session.project.set_folder(&value) {
+                app.model.refuse(&format!("Could not update carousel: {error}"));
+            } else {
+                changed = true;
             }
+        }
+        if changed {
+            app.social_changed(cx);
         }
         cx.notify();
     }

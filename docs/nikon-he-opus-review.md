@@ -1,5 +1,8 @@
 # Independent review of the Nikon HE implementation plan
 
+> **Historical review.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 Date: 2026-10-19. Requested reviewer: Claude Opus 5.5.
 The Claude Code response metadata records `claude-opus-5-5`; exit status was 0,
 `is_error` was false, and no tool permission denials were reported.
@@ -135,7 +138,7 @@ The plan's overall structure is sound: an oracle first, exact parity, a bounded 
 
 **F13. Licensing.**
 - [O] The PR files say `LGPL-2.1, Copyright 2026` with no copyright holder named (`mct.rs:1-2`). Record the provenance.
-- [O] The app is GPL-3.0 (root `Cargo.toml:17`). LGPL-2.1 code can be used in a GPL-3.0 program, so the code licence is not a blocker.
+- [O] The app is AGPL-3.0 (root `Cargo.toml`). LGPL-2.1 code can be used in an AGPL-3.0 program, so the code licence is not a blocker.
 - Implement the published formula from its description; don't copy LibRaw code.
 - The codec patent question (JPEG XS, intoPIX) stays open, as the plan already says.
 - Put HE decoding behind a Cargo feature that is off by default, so stock builds don't ship the codec before the owner makes a distribution decision.

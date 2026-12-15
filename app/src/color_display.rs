@@ -5,7 +5,7 @@
 //!    (Lanczos-3 in linear light) to resample the photo to exact physical
 //!    screen pixels (`(viewport_dips * scale_factor).round()`), eliminating
 //!    bilinear grain shimmer and moiré.
-//! 2. **Unified Color Management (macOS Display P3 & Windows/Linux ICC):**
+//! 2. **Unified Color Management (Linux ICC):**
 //!    Transforms linear sRGB or unclipped Rec. 2020 proxies through the active
 //!    display's ICC 3×3 matrix + 4096-entry tone-curve LUT into GPUI's BGRA8
 //!    `RenderImage` format (`[b, g, r, 255]`).
@@ -43,65 +43,8 @@ impl Default for DisplayColorProfile {
 pub fn active_display_profile(window: &Window, cx: &App) -> DisplayColorProfile {
     let display_id = window.display(cx).map(|d| u64::from(d.id()));
     let display_key = display_id.map(u64::from).unwrap_or(0);
-
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows::Win32::Foundation::HWND;
-
-        let hwnd = HasWindowHandle::window_handle(window)
-            .ok()
-            .and_then(|h| match h.as_raw() {
-                RawWindowHandle::Win32(win) => Some(HWND(win.hwnd.get() as *mut _)),
-                _ => None,
-            });
-        if let Some(hwnd) = hwnd {
-            if let Some(path) = icc::monitor_profile(hwnd) {
-                let bytes = std::fs::read(&path).ok();
-                let name = bytes
-                    .as_deref()
-                    .and_then(icc::profile_name)
-                    .or_else(|| {
-                        path.file_stem()
-                            .and_then(|s| s.to_str())
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                    })
-                    .unwrap_or_else(|| "ICC".to_string());
-                let transform = bytes
-                    .as_deref()
-                    .and_then(icc::parse)
-                    .and_then(|p| p.transform(&path))
-                    .map(Arc::new);
-                let label = if transform.is_some() {
-                    name
-                } else {
-                    format!("{name} (sRGB)")
-                };
-                return DisplayColorProfile {
-                    transform,
-                    label,
-                    display_key,
-                };
-            }
-        }
-        let (transform, label) = icc::describe_display(None);
-        return DisplayColorProfile {
-            transform: transform.map(Arc::new),
-            label,
-            display_key,
-        };
-    }
-
-    #[cfg(not(windows))]
-    {
-        let (transform, label) = icc::describe_display(display_id.map(|id| id as u32));
-        DisplayColorProfile {
-            transform: transform.map(Arc::new),
-            label,
-            display_key,
-        }
-    }
+    let (transform, label) = icc::describe_display(display_id.map(|id| id as u32));
+    DisplayColorProfile { transform: transform.map(Arc::new), label, display_key }
 }
 
 /// A pixel rectangle within the oriented, cropped source photograph.

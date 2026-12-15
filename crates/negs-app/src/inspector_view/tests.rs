@@ -499,6 +499,8 @@ fn output_rows_follow_the_size_and_the_border() {
     f.image_shown = true;
     f.preview_scale = 0.5;
     assert_eq!(row_of(&f.view(), |k| *k == Kind::Note(Note::Size)).hint, "The preview shows 50% of these pixels. Exports develop all of them; inspect grain in an exported file.");
+    f.preview_cap = Some(Size::new(5417.0, 3611.0));
+    assert_eq!(row_of(&f.view(), |k| *k == Kind::Note(Note::Size)).hint, "The GPU caps the preview at 5417 × 3611 pixels. Exports develop all of them; inspect grain in an exported file.");
     // The export foot follows the last save.
     f.output_format = "jpeg".into();
     f.jpeg_quality = 120;

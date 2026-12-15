@@ -37,8 +37,9 @@ const FAST_EXPORTER_EXE: &str = "spektrafilm";
 #[derive(Clone, Debug)]
 pub struct EnginePaths {
     pub helper: PathBuf,
-    /// The reference exporter, `spektrafilm-f64`.
-    pub exporter: PathBuf,
+    /// The reference exporter, `spektrafilm-f64`. The app starts without it;
+    /// only a Reference export then fails.
+    pub exporter: Option<PathBuf>,
     pub data: PathBuf,
     /// The f32 command-line tool `spektrafilm`, for Fast (GPU) export. The
     /// app still starts without it; only a fast export then fails.
@@ -75,7 +76,7 @@ impl EnginePaths {
         };
         Ok(Self {
             helper: find(HELPER_EXE, "SPEKTRAFILM_NATIVE_HELPER", true)?,
-            exporter: find(EXPORTER_EXE, "SPEKTRAFILM_F64_CLI", true)?,
+            exporter: find(EXPORTER_EXE, "SPEKTRAFILM_F64_CLI", true).ok(),
             data: find("data", "SPEKTRAFILM_DATA_DIR", false)?,
             fast_exporter: find(FAST_EXPORTER_EXE, "SPEKTRAFILM_F32_CLI", true).ok(),
         })
@@ -86,6 +87,11 @@ fn unique_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{:x}-{:x}-{:x}", std::process::id(), nanos, COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+/// A poisoned lock still holds usable state; recover it instead of panicking.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// Temporary files live in per-launch folders under `%TEMP%\Negs`, each beside
@@ -118,14 +124,21 @@ impl ScratchSpace {
 
     /// Deletes the folder. The engine calls this when it stops.
     pub fn remove(&self) {
-        if self.lock.lock().unwrap().take().is_some() {
-            let _ = std::fs::remove_dir_all(&self.directory);
-            let _ = std::fs::remove_file(&self.lock_path);
+        if lock(&self.lock).take().is_some() {
+            if remove_scratch_folder("scratch_cleanup", &self.directory) {
+                remove_lock_file("scratch_cleanup", &self.lock_path);
+            }
         }
     }
 
     fn sweep(root: &Path) {
-        let Ok(entries) = std::fs::read_dir(root) else { return };
+        let entries = match std::fs::read_dir(root) {
+            Ok(entries) => entries,
+            Err(error) => {
+                trace_error("scratch_sweep", root, &error);
+                return;
+            }
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("lock") {
@@ -135,9 +148,11 @@ impl ScratchSpace {
             let Ok(file) = platform::open_exclusive_lock(&path, false) else { continue };
             let folder = path.with_extension("");
             ExportRecord::abandon(&folder);
-            let _ = std::fs::remove_dir_all(&folder);
+            let removed = remove_scratch_folder("scratch_sweep", &folder);
             drop(file);
-            let _ = std::fs::remove_file(&path);
+            if removed {
+                remove_lock_file("scratch_sweep", &path);
+            }
         }
     }
 }
@@ -145,6 +160,31 @@ impl ScratchSpace {
 impl Drop for ScratchSpace {
     fn drop(&mut self) {
         self.remove();
+    }
+}
+
+/// Writes a cleanup failure to the trace instead of dropping it.
+fn trace_error(event: &str, path: &Path, error: &std::io::Error) {
+    crate::trace::event(event, || json!({"path": path, "error": error.to_string()}));
+}
+
+/// Removes a scratch folder. False when it stays (kept lock retries next launch).
+fn remove_scratch_folder(event: &str, folder: &Path) -> bool {
+    match std::fs::remove_dir_all(folder) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            trace_error(event, folder, &error);
+            false
+        }
+    }
+}
+
+fn remove_lock_file(event: &str, path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        trace_error(event, path, &error);
     }
 }
 
@@ -159,12 +199,31 @@ impl ExportRecord {
     const FILE: &'static str = "export.json";
 
     fn abandon(folder: &Path) {
-        let Ok(jobs) = std::fs::read_dir(folder) else { return };
+        let jobs = match std::fs::read_dir(folder) {
+            Ok(jobs) => jobs,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                trace_error("scratch_abandon", folder, &error);
+                return;
+            }
+        };
         for job in jobs.flatten() {
-            let Ok(data) = std::fs::read(job.path().join(Self::FILE)) else { continue };
+            let path = job.path().join(Self::FILE);
+            let data = match std::fs::read(&path) {
+                Ok(data) => data,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    trace_error("scratch_abandon", &path, &error);
+                    continue;
+                }
+            };
             let Ok(record) = serde_json::from_slice::<ExportRecord>(&data) else { continue };
             if record.staging.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(".negs-")) {
-                let _ = std::fs::remove_file(&record.staging);
+                if let Err(error) = std::fs::remove_file(&record.staging)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    trace_error("scratch_abandon", &record.staging, &error);
+                }
             }
         }
     }
@@ -289,27 +348,27 @@ impl EngineClient {
     /// and its reply.
     pub fn helper_epoch(&self) -> u64 {
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let running = (*self.child.lock().unwrap()).is_some_and(pid_running);
+        let running = (*lock(&self.child)).is_some_and(pid_running);
         if running { epoch } else { epoch + 1 }
     }
 
     /// A helper process runs now (a request wouldn't start one).
     pub fn helper_running(&self) -> bool {
-        (*self.child.lock().unwrap()).is_some_and(pid_running)
+        (*lock(&self.child)).is_some_and(pid_running)
     }
 
     /// Tests: kills the running helper, as a crash would; the next request
     /// starts another.
     #[cfg(test)]
     pub fn kill_helper(&self) {
-        if let Some(pid) = *self.child.lock().unwrap() {
+        if let Some(pid) = *lock(&self.child) {
             kill_pid(pid);
         }
     }
 
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
-        if let Some(pid) = *self.child.lock().unwrap() {
+        if let Some(pid) = *lock(&self.child) {
             kill_pid(pid);
         }
         let _ = self.sender.send(Message::Stop);
@@ -364,8 +423,8 @@ impl Worker {
     }
 
     fn start(&mut self) -> Result<&mut Helper> {
-        if self.helper.as_mut().is_some_and(|h| matches!(h.child.try_wait(), Ok(None))) {
-            return Ok(self.helper.as_mut().unwrap());
+        if self.helper.as_mut().is_some_and(|helper| matches!(helper.child.try_wait(), Ok(None))) {
+            return self.helper.as_mut().ok_or_else(|| anyhow!("The running image engine helper is gone."));
         }
         self.close();
         let log = std::fs::OpenOptions::new()
@@ -388,10 +447,13 @@ impl Worker {
             .spawn()
             .with_context(|| format!("Could not start the image engine ({})", self.paths.helper.display()))?;
         Job::get().assign(&child);
-        *self.pid.lock().unwrap() = Some(child.id());
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("The image engine started without its pipes.");
+        };
+        *lock(&self.pid) = Some(child.id());
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
         let (sender, lines) = mpsc::channel();
         std::thread::Builder::new().name("engine-reader".into()).spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -409,20 +471,20 @@ impl Worker {
             let _ = helper.child.kill();
             let _ = helper.child.wait();
         }
-        *self.pid.lock().unwrap() = None;
+        *lock(&self.pid) = None;
     }
 
     fn exchange(&mut self, mut command: Value, timeout: Duration) -> Result<(u64, Value)> {
         self.sequence += 1;
-        let id = self.sequence;
-        command["id"] = json!(id);
+        let request_id = self.sequence;
+        command["id"] = json!(request_id);
         #[cfg(test)]
-        self.commands.lock().unwrap().push(command.clone());
+        lock(&self.commands).push(command.clone());
         let mut line = serde_json::to_vec(&command)?;
         line.push(b'\n');
         let helper = self.start()?;
         let sent = crate::trace::enabled().then(Instant::now);
-        crate::trace::event("helper_send", || json!({"request": id, "command": command["command"]}));
+        crate::trace::event("helper_send", || json!({"request": request_id, "command": command["command"]}));
         let reply = (|| -> Result<String> {
             helper.stdin.write_all(&line).map_err(|_| anyhow!(STOPPED))?;
             helper.stdin.flush().map_err(|_| anyhow!(STOPPED))?;
@@ -435,7 +497,7 @@ impl Worker {
                 ),
             }
         })();
-        crate::trace::event("helper_reply", || json!({"request": id, "command": command["command"], "ok": reply.is_ok(), "ms": sent.map(elapsed_ms)}));
+        crate::trace::event("helper_reply", || json!({"request": request_id, "command": command["command"], "ok": reply.is_ok(), "ms": sent.map(elapsed_ms)}));
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
@@ -444,14 +506,14 @@ impl Worker {
             }
         };
         let reply: Value = serde_json::from_str(&reply).context("The image engine sent an invalid response.")?;
-        if reply["id"].as_u64() != Some(id) {
+        if reply["id"].as_u64() != Some(request_id) {
             self.close();
             bail!("Image engine response is out of sequence.");
         }
         if let Some(error) = reply["error"].as_str().filter(|e| !e.is_empty()) {
             bail!("{error}");
         }
-        Ok((id, reply["result"].clone()))
+        Ok((request_id, reply["result"].clone()))
     }
 }
 
@@ -481,6 +543,11 @@ impl ExportEngine {
         }
     }
 
+    /// Fast grain is Fast-only; Reference stays exact.
+    pub fn allows_fast_grain(self) -> bool {
+        self == Self::Fast
+    }
+
     pub fn from_key(key: &str) -> Self {
         if key == "reference" { Self::Reference } else { Self::Fast }
     }
@@ -495,7 +562,9 @@ impl ExportEngine {
 
     pub fn executable(self, paths: &EnginePaths) -> Result<PathBuf> {
         match self {
-            Self::Reference => Ok(paths.exporter.clone()),
+            Self::Reference => paths.exporter.clone().ok_or_else(|| {
+                anyhow!("Reference export needs {EXPORTER_EXE} next to Negs (or SPEKTRAFILM_F64_CLI). Export with Fast (GPU), or install Negs again.")
+            }),
             Self::Fast => paths.fast_exporter.clone().ok_or_else(|| {
                 anyhow!("Fast (GPU) export needs {FAST_EXPORTER_EXE} next to Negs (or SPEKTRAFILM_F32_CLI). Export with Reference (CPU, 64-bit) instead, or install Negs again.")
             }),
@@ -512,7 +581,16 @@ impl ExportEngine {
     pub fn ran_on_gpu(backend: &str) -> bool {
         backend.starts_with("wgpu")
     }
+
+    /// Fast tiles large frames; Reference stays whole-frame exact.
+    pub fn tiles(self, source_pixels: u64) -> bool {
+        self == Self::Fast && source_pixels >= TILED_MIN_PIXELS
+    }
 }
+
+/// Above this many source pixels, a Fast export tiles so a whole-frame
+/// render cannot exhaust memory. Below it, whole-frame is faster.
+pub const TILED_MIN_PIXELS: u64 = 20_000_000;
 
 /// An export's request, everything the exporter's command line needs.
 pub struct ExportRequest {
@@ -530,6 +608,8 @@ pub struct ExportRequest {
     pub border: Option<crate::border::BorderSettings>,
     pub size_arguments: Vec<String>,
     pub save_arguments: Vec<String>,
+    /// Render in tiles on this export (large Fast frames).
+    pub tiled: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -550,7 +630,7 @@ pub struct ExportHandle {
 impl ExportHandle {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
-        if let Some(pid) = *self.child.lock().unwrap() {
+        if let Some(pid) = *lock(&self.child) {
             kill_pid(pid);
         }
     }
@@ -577,6 +657,67 @@ impl std::error::Error for Cancelled {}
 pub fn staging_path(destination: &Path) -> PathBuf {
     let ext = destination.extension().and_then(|e| e.to_str()).unwrap_or("png");
     destination.with_file_name(format!(".negs-{}.{ext}", unique_id()))
+}
+
+/// The exporter command: `process`, the request's options, and its log.
+fn export_command(request: &ExportRequest, params: &Path, staging: &Path, log: &std::fs::File) -> Result<Command> {
+    let mut command = Command::new(&request.executable);
+    command
+        .arg("process")
+        .arg(&request.source)
+        .arg("-o")
+        .arg(staging)
+        .args(["--film", &request.film, "--paper", &request.paper])
+        .arg("--params")
+        .arg(params)
+        .arg("--data-dir")
+        .arg(&request.data);
+    if request.tiled {
+        // Peak memory stays bounded on large frames.
+        command.arg("--tiled");
+    }
+    if request.scan_film {
+        command.arg("--scan-film");
+    }
+    if let Some(crop) = request.crop {
+        let r = crop.rect;
+        command.args(["--crop".to_string(), format!("{},{},{},{},{}", r.x, r.y, r.width, r.height, crop.angle)]);
+    }
+    if let Some(border) = request.border {
+        command.args(border.arguments());
+    }
+    command.args(&request.size_arguments);
+    command.args(&request.save_arguments);
+    command
+        .env("SPEKTRAFILM_BACKEND", request.engine.backend())
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log.try_clone()?));
+    Ok(command)
+}
+
+/// Waits for the exporter, killing it on cancel or after `limit` seconds.
+fn wait_for_export(child: &mut Child, handle: &ExportHandle, started: SystemTime, limit: u64) -> Result<std::process::ExitStatus> {
+    let deadline = started + Duration::from_secs(limit);
+    loop {
+        if handle.cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            *lock(&handle.child) = None;
+            return Err(Cancelled.into());
+        }
+        if let Some(status) = child.try_wait()? {
+            *lock(&handle.child) = None;
+            return Ok(status);
+        }
+        if SystemTime::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            *lock(&handle.child) = None;
+            bail!("The export stopped responding after {} minutes. If it used Fast (GPU), the graphics driver may have reset.", limit / 60);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 /// Runs the exporter to completion on the calling (worker) thread.
@@ -608,34 +749,7 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
         std::fs::write(&params, serde_json::to_vec(&request.params)?)?;
         let log_path = work.join("export.log");
         let log = std::fs::File::create(&log_path)?;
-        let mut command = Command::new(&request.executable);
-        command
-            .arg("process")
-            .arg(&request.source)
-            .arg("-o")
-            .arg(&staging)
-            .args(["--film", &request.film, "--paper", &request.paper])
-            .arg("--params")
-            .arg(&params)
-            .arg("--data-dir")
-            .arg(&request.data);
-        if request.scan_film {
-            command.arg("--scan-film");
-        }
-        if let Some(crop) = request.crop {
-            let r = crop.rect;
-            command.args(["--crop".to_string(), format!("{},{},{},{},{}", r.x, r.y, r.width, r.height, crop.angle)]);
-        }
-        if let Some(border) = request.border {
-            command.args(border.arguments());
-        }
-        command.args(&request.size_arguments);
-        command.args(&request.save_arguments);
-        command
-            .env("SPEKTRAFILM_BACKEND", request.engine.backend())
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(log.try_clone()?))
-            .stderr(Stdio::from(log));
+        let mut command = export_command(request, &params, &staging, &log)?;
         platform::configure_command_no_window(&mut command);
         if handle.cancelled() {
             return Err(Cancelled.into());
@@ -643,35 +757,20 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
         let started = SystemTime::now();
         let mut child = command.spawn().with_context(|| format!("Could not start {}", request.executable.display()))?;
         Job::get().assign(&child);
-        *handle.child.lock().unwrap() = Some(child.id());
+        *lock(&handle.child) = Some(child.id());
         // A GPU reset can leave the exporter waiting forever; bound it.
-        let deadline = started + std::time::Duration::from_secs(900);
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if handle.cancelled() {
-                let _ = child.kill();
-                let _ = child.wait();
-                *handle.child.lock().unwrap() = None;
-                return Err(Cancelled.into());
-            }
-            if SystemTime::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                *handle.child.lock().unwrap() = None;
-                bail!("The export stopped responding after 15 minutes. If it used Fast (GPU), the graphics driver may have reset; export with Reference (CPU, 64-bit).");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        };
-        *handle.child.lock().unwrap() = None;
+        // A tiled CPU export of a large frame can pass 15 minutes.
+        let limit = if request.tiled { 1800 } else { 900 };
+        let status = wait_for_export(&mut child, handle, started, limit)?;
         if handle.cancelled() {
             return Err(Cancelled.into());
         }
         let diagnostic = std::fs::read_to_string(&log_path).unwrap_or_default();
         if !status.success() {
-            let hint = if request.engine == ExportEngine::Fast {
+            let hint = if request.engine == ExportEngine::Fast && !request.tiled {
                 " If the GPU ran out of memory, export with Reference (CPU, 64-bit) instead."
+            } else if request.engine == ExportEngine::Fast {
+                " If memory ran out, close other apps or export a smaller size."
             } else {
                 ""
             };
@@ -701,6 +800,7 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
 pub fn timeout_for(command: &str) -> Duration {
     match command {
         "catalog" => Duration::from_secs(60),
+        "warm_film" => Duration::from_secs(60),
         _ => Duration::from_secs(20 * 60),
     }
 }
@@ -731,6 +831,74 @@ mod tests {
         assert!(!second.directory.exists());
         drop(live);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn export_command_carries_the_requests_options() {
+        let log = std::env::temp_dir().join(format!("negs-export-log-{}.txt", unique_id()));
+        let log_file = std::fs::File::create(&log).unwrap();
+        let request = ExportRequest {
+            executable: PathBuf::from("spektrafilm"),
+            engine: ExportEngine::Fast,
+            data: PathBuf::from("/data"),
+            scratch: PathBuf::from("/tmp"),
+            source: PathBuf::from("/photos/a.RAW"),
+            destination: PathBuf::from("/out/a.png"),
+            film: "gold".into(),
+            paper: "endura".into(),
+            params: json!({}),
+            scan_film: true,
+            crop: None,
+            border: None,
+            size_arguments: vec!["--long-edge".into(), "2048".into()],
+            save_arguments: vec!["--bit-depth".into(), "8".into()],
+            tiled: true,
+        };
+        let command = export_command(&request, Path::new("/tmp/p.json"), Path::new("/tmp/s.png"), &log_file).unwrap();
+        let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[0], "process");
+        assert_eq!(args[1], "/photos/a.RAW");
+        assert_eq!(&args[2..4], ["-o", "/tmp/s.png"]);
+        assert!(args.windows(2).any(|pair| pair == ["--film", "gold"]));
+        assert!(args.windows(2).any(|pair| pair == ["--paper", "endura"]));
+        assert!(args.windows(2).any(|pair| pair == ["--params", "/tmp/p.json"]));
+        assert!(args.contains(&"--tiled".to_string()));
+        assert!(args.contains(&"--scan-film".to_string()));
+        assert!(args.ends_with(&["--bit-depth".into(), "8".into()]));
+        let envs: Vec<_> = command
+            .get_envs()
+            .map(|(key, value)| (key.to_string_lossy().into_owned(), value.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert!(envs.contains(&("SPEKTRAFILM_BACKEND".into(), Some(ExportEngine::Fast.backend().into()))));
+        let _ = std::fs::remove_file(&log);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_for_export_cancels_and_clears_the_child() {
+        let mut child = Command::new("sleep").arg("30").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let handle = ExportHandle::default();
+        *lock(&handle.child) = Some(child.id());
+        let cancelling = handle.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            cancelling.cancel();
+        });
+        let error = wait_for_export(&mut child, &handle, SystemTime::now(), 30).unwrap_err();
+        assert!(error.is::<Cancelled>());
+        assert!(lock(&handle.child).is_none());
+        canceller.join().unwrap();
+    }
+
+    #[test]
+    fn a_poisoned_lock_still_works() {
+        let mutex = Mutex::new(7);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison the lock");
+        }));
+        assert!(mutex.is_poisoned());
+        assert_eq!(*lock(&mutex), 7);
     }
 
     #[test]

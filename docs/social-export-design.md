@@ -1,6 +1,6 @@
 # Social export design
 
-Status: design agreed; implementation spec: [social-export](specs/social-export.md); tickets: [social-export](tickets/social-export/README.md). ADR-0001 (Linux only), ADR-0002 (one photo crop), ADR-0003 (Carouselbot port), and ADR-0004 (two export modes) are the decisions.
+Status: design history. The Photos/Carousel switch and the Carouselbot three-pane editor are replaced by the linear export flow (ADR-0005). The model, one crop, renderer, project store and export core remain. Implementation history: [social-export](specs/social-export.md); tickets: [social-export](tickets/social-export/README.md). ADR-0001 (Linux only), ADR-0002 (one photo crop), ADR-0003 (Carouselbot port) and ADR-0005 (linear export flow) are the decisions.
 
 ## Goal
 
@@ -17,7 +17,7 @@ The Export command opens a full-window workspace with a Photos/Carousel switch.
 | `Job::Preview` (Save Preview) | Photos mode, Save Preview |
 | `Job::Export` (one photograph) | Photos mode, Export |
 | `Job::Batch` | Photos mode, Export All |
-| `Job::Progress` | Photos mode progress panel (`batch_view`) |
+| Batch progress | A floating panel over either mode (`batch_view`); never a surface |
 | Export LUT | Menu, unchanged |
 | Preflight | Photos and Carousel, before start |
 

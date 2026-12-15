@@ -1,5 +1,8 @@
 # Task: RAW white balance in the web editor
 
+> **Historical handoff.** The web tree is removed. FlashRaw now develops every
+> RAW; rawler is metadata-only.
+
 Assignment: a separate **Sol 6.1** agent with reasoning **xhigh**.
 Status: **approved scope; ready for implementation**. This is step 1 of
 [web-presets-design.md](web-presets-design.md), the full approved implementation

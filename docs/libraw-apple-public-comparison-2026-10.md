@@ -1,7 +1,11 @@
 # Apple and LibRaw: public evidence
 
+> **Historical research.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 Research date: 2026-10-19. This is a public-source comparison, not a new local
-benchmark or an integration of LibRaw. Apple's path remains selected on macOS.
+benchmark or an integration of LibRaw. Apple's path was selected on macOS when
+this research ran.
 Highlight reconstruction remains enabled where supported, without a user option.
 
 ## Support

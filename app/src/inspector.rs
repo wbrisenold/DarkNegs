@@ -405,6 +405,8 @@ pub fn handle_root_mouse_up(
     if let Some(drag) = app.inspector.active_slider_drag.take() {
         let pos = drag.last_position.unwrap_or(0);
         dispatch_row(app, drag.row_id, RowAction::Track(pos, Track::End), window, cx);
+        // The gesture is over: its edit reaches the sidecar now.
+        let _ = app.model.library_flush();
         return true;
     }
 
@@ -3023,6 +3025,7 @@ fn apply_retouch_row(app: &mut NegsApp, row_id: RowId, action: RowAction, cx: &m
         action,
         RowAction::Track(_, Track::End | Track::Step) | RowAction::Set(_) | RowAction::Reset { .. }
     ) {
+        app.retouch.persist(&mut app.model);
         crate::retouch::render(app, cx);
     }
     cx.notify();
@@ -3168,14 +3171,27 @@ fn render_retouch_panel(
         ));
     } else {
         actions = actions.child(render_word_button(
-            "retouch-save",
-            "Save copy",
+            "retouch-export",
+            "Export…",
             12.5,
             true,
-            Some("Writes <name>-retouched.jpg beside the original.".into()),
+            Some("Opens Quick Export for this photograph. The retouch rerenders at the chosen export size.".into()),
             theme,
             cx,
-            |this, _window, cx| crate::retouch::save_copy(this, cx),
+            |this, _window, cx| crate::export_card::open_photo(this, cx),
+        ));
+        actions = actions.child(render_word_button(
+            "retouch-check",
+            if app.retouch.check { "Normal view" } else { "Check skin" },
+            12.5,
+            true,
+            Some("Shows an inverted grey view that makes uneven skin tone easier to see.".into()),
+            theme,
+            cx,
+            |this, _window, cx| {
+                this.retouch.set_check(!this.retouch.check);
+                cx.notify();
+            },
         ));
         actions = actions.child(render_word_button(
             "retouch-reset",
@@ -3187,6 +3203,7 @@ fn render_retouch_panel(
             cx,
             |this, _window, cx| {
                 this.retouch.look.reset();
+                this.retouch.persist_undoable(&mut this.model, "Reset Retouch");
                 crate::retouch::render(this, cx);
             },
         ));
@@ -3205,6 +3222,45 @@ fn render_retouch_panel(
         ));
     }
     out.push(actions.into_any_element());
+    out.push(mask_heading("Pro presets", true, theme, window));
+    let mut presets = div().w_full().px(px(GUTTER)).pb(px(6.0)).flex().flex_wrap().gap(px(6.0));
+    for preset in crate::retouch::RetouchPreset::ALL {
+        presets = presets.child(render_outlined_button(
+            format!("retouch-preset-{}", preset.key()),
+            preset.title(),
+            preview && !app.retouch.running,
+            Some(preset.help().into()),
+            theme,
+            cx,
+            move |this, _window, cx| {
+                this.retouch.look.apply_preset(preset);
+                this.retouch.persist_undoable(&mut this.model, "Retouch Preset");
+                crate::retouch::render(this, cx);
+                cx.notify();
+            },
+        ));
+    }
+    out.push(presets.into_any_element());
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(8.0))
+            .font(theme.ui_font(FontWeight::NORMAL))
+            .text_size(px(11.0))
+            .line_height(px(15.0))
+            .text_color(theme.dim)
+            .child(if preview {
+                "One click sets a starting point. Tune the sliders below; your other groups stay."
+            } else if !installed {
+                "Set up Retouch, then open this edit to use presets."
+            } else if app.model.image.is_none() {
+                "Open a photograph first."
+            } else {
+                "Open this edit to use presets."
+            })
+            .into_any_element(),
+    );
     out.push(
         div()
             .w_full()
@@ -3241,8 +3297,8 @@ fn render_retouch_panel(
             ))
             .into_any_element(),
     );
-    for (index, (title, sliders)) in crate::retouch::GROUPS.iter().enumerate() {
-        out.push(mask_heading(*title, index == 0, theme, window));
+    for (title, sliders) in crate::retouch::GROUPS.iter() {
+        out.push(mask_heading(*title, false, theme, window));
         for slider in sliders.iter() {
             out.push(retouch_slider(app, *slider, theme, window, cx));
         }
@@ -3261,7 +3317,7 @@ fn render_retouch_panel(
                         .text_size(px(11.0))
                         .line_height(px(15.0))
                         .text_color(theme.dim)
-                        .child("The saved copy is the 2048 px preview; the normal Export stays full resolution."),
+                        .child("Quick Export rerenders these settings at the chosen export size. Stray hair stays a preview pass."),
                 )
                 .into_any_element(),
         );

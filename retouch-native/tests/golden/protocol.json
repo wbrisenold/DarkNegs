@@ -1,0 +1,127 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "ping",
+      "params": {}
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "cuda": "<bool>",
+        "device": "<device>"
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "models",
+      "params": {}
+    },
+    "response": {
+      "id": 2,
+      "result": [
+        {
+          "id": "birefnet_hr",
+          "name": "BiRefNet HR",
+          "task": "subject_mask",
+          "licence": "MIT",
+          "licence_url": "https://huggingface.co/ZhengPeng7/BiRefNet_HR",
+          "commercial_use": true,
+          "default": true,
+          "accepted": true,
+          "badges": [
+            "High-resolution subject masking, good on hair"
+          ],
+          "note": "High-resolution subject masking, good on hair"
+        },
+        {
+          "id": "face_landmarker",
+          "name": "MediaPipe Face Landmarker",
+          "task": "face_landmarks",
+          "licence": "Apache-2.0",
+          "licence_url": "https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker#models",
+          "commercial_use": true,
+          "default": true,
+          "accepted": true,
+          "badges": [
+            "478 landmarks per face; locates eyes and skin for the face tools"
+          ],
+          "note": "478 landmarks per face; locates eyes and skin for the face tools"
+        },
+        {
+          "id": "lama",
+          "name": "LaMa",
+          "task": "inpaint",
+          "licence": "Apache-2.0",
+          "licence_url": "https://github.com/advimman/lama/blob/main/LICENSE",
+          "commercial_use": true,
+          "default": true,
+          "accepted": true,
+          "badges": [
+            "Fast, texture-aware fill for spots and small objects"
+          ],
+          "note": "Fast, texture-aware fill for spots and small objects"
+        },
+        {
+          "id": "selfie_multiclass",
+          "name": "MediaPipe Multi-class Selfie Segmentation",
+          "task": "person_parts",
+          "licence": "Apache-2.0",
+          "licence_url": "https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Multiclass%20Segmentation.pdf",
+          "commercial_use": true,
+          "default": true,
+          "accepted": true,
+          "badges": [
+            "labels each pixel background / hair / body skin / face skin / clothes / accessories at 256 px; tells skin from skin-coloured clothes"
+          ],
+          "note": "labels each pixel background / hair / body skin / face skin / clothes / accessories at 256 px; tells skin from skin-coloured clothes"
+        }
+      ]
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "accept_licence",
+      "params": {
+        "model_id": "lama"
+      }
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "accepted": "lama"
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "forget",
+      "params": {
+        "path": "/tmp/negs-golden.jpg"
+      }
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "forgotten": "/tmp/negs-golden.jpg"
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "does_not_exist",
+      "params": {}
+    },
+    "response": {
+      "id": 5,
+      "error": {
+        "message": "unknown method 'does_not_exist'"
+      }
+    }
+  }
+]

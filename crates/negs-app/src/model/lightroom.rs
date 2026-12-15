@@ -85,6 +85,8 @@ impl Model {
             custom: lightroom::NAMING.into(),
             existing: Existing::Number,
             low_memory: self.prefs.low_memory_export,
+            fast_grain: self.prefs.fast_grain,
+            social: None,
             lightroom: Some(kind.key().into()),
         }
     }

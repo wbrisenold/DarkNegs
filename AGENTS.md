@@ -1,33 +1,34 @@
 # Negs project guidance
 
-## Top rule: build locally, then push
+## Project target
 
-- On Linux, build the GPUI app locally first: `./bin/tpl build`, then open `app/target/release/Negs` and fix build errors. GitHub failures come after this local pass.
-- Every change lands on `origin` `main` with a push. `upstream` stays read-only. Unpushed work is not done.
-- CI remains the release gate for all platforms. Use it after the local build, not instead of it.
+- Linux GPUI desktop in `app/` is the only supported application. Shared behavior
+  belongs in the Rust crates. The app builds as `app/target/release/Negs`.
+- FlashRaw develops every RAW. rawler is TIFF/EXIF metadata-only. Preserve the
+  existing sidecar shape and export behavior unless a task changes them.
+- Social export decisions live in `docs/social-export-design.md`, the spec and
+  `docs/tickets/social-export/`.
 
-## Verification: local build first, CI second
+## Verification
 
-- On Linux, `scripts/warm_app_build.sh` (through `./bin/tpl build`) is the first build gate. No raw local Cargo, SwiftPM or package builds. `scripts/package_macos_app.sh` refuses outside GitHub Actions. `scripts/run_cached_debug_app.sh` is a compatibility shim that opens the CI artifact.
-- After the local build passes, push `main`; `.github/workflows/source-of-truth-macos.yml` lints, runs the regression gates, packages and verifies the Intel app. Open the verified macOS artifact with `rtk scripts/open_ci_app.sh [sha]`; on Linux, open `app/target/release/Negs`. Read failures with `gh run view <id> -R wbrisenold/DarkNegs --log-failed`.
-- The user verifies the app: opens it, tries the change. Ask; wait for verdict.
+- `./bin/tpl build` and `./bin/tpl check` are the local gates named by project
+  tasks. CI targets Linux. Do not push unless the user asks.
+- The user verifies app behavior by opening the built Linux app. Do not drive or
+  screenshot the app; report UI checks as unrun until the user verifies them.
 - Say what each CI result proves. Behaviour stays unverified until the user tests it. A build, a passing test or a screenshot you took is not a UI pass.
 - Never drive the app: no CUA Driver, no accessibility-tree reads or screenshots of the running app, no `osascript` or System Events, no synthetic clicks, drags or keystrokes. A check only UI automation could run stays unrun, reported as such.
 
-## Targets and repository boundaries
+## Repository boundaries
 
-- Only Negs checkout on macOS: `/Users/A1990/Downloads/negs-main-source-truth`; on this Linux host: `/home/ken/Work/DarkNegs`. Branch `main`, one Git worktree. `scripts/ensure_canonical_checkout.py` accepts the host's canonical root and holds the full rule: debug builds may carry local uncommitted changes; release packaging needs a clean pushed commit.
-- Codebase-memory graph alias: `negs-source-truth`. Use the alias with graph tools, not the filesystem path.
-- Two apps share this repo. The one the user runs is the GPUI app: source `app/`, binary `app/target/release/Negs`, built by `scripts/warm_app_build.sh`. `linux/` is a separate GTK4 port (`negs-linux`, `linux/build.sh`, `linux/run.sh`). A request about "the app" means `app/`; touch `linux/` only when the user names the GTK app.
-- Workstation target: Intel macOS (`x86_64-apple-darwin`). Keep Intel build, preview and packaging paths working in native changes.
+- Work in the current checkout and preserve unrelated working-tree changes.
 - `origin` is this fork (`wbrisenold/DarkNegs`); `upstream` stays `noahhaasis/negs`. Fork work goes to `origin`, never upstream `main`.
-- Core image processing belongs in the Rust crates. SwiftUI owns macOS presentation and interaction. Preserve CLI, web and non-macOS builds unless a task narrows scope.
-- Keep generated output (`target/`, `.build/`, `/dist/`), personal image assets and locally licensed LUTs out of Git. No user photos or local app bundles in commits.
+- Core image processing belongs in the Rust crates; GPUI owns presentation and interaction.
+- Keep generated output (`target/`, `app/target/`, `/dist/`), personal image assets and locally licensed LUTs out of Git. No user photos or local app bundles in commits.
 - Issues and pull requests: [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md).
 
 ## Steering files
 
-- Build recipes belong in [`docs/macos-app-build.md`](docs/macos-app-build.md), not here or `CLAUDE.md`. Copied recipes go stale every time this repository checked: `--dev` packaging, `swift test` and worktree seeding all survived months after their gates rejected them.
+- Linux build workflow lives in [`docs/development.md`](docs/development.md). Keep this file focused on durable agent rules.
 
 ## Always-on working skills
 
@@ -37,7 +38,7 @@
 
 ## Code comments
 
-- Write every new or edited comment terse, in the caveman register: drop articles (`a`, `an`, `the`), filler and hedging, let fragments stand. Covers `//`, `///` and `//!` alike, Rust and Swift.
+- Write every new or edited comment terse, in the caveman register: drop articles (`a`, `an`, `the`), filler and hedging, let fragments stand. Covers `//`, `///` and `//!` alike.
 - Keep technical substance exact. Never drop `not`, `never`, `no`, `only` or `except`; keep numbers, units, code symbols, API names and error strings unchanged. Changing meaning is worse than saving words.
 - State each fact once. A comment that explains why may run a sentence longer than the code it describes; never a paragraph.
 - `// SAFETY:` comments, and anything about data loss, destructive actions or security, stay full unambiguous prose.
@@ -53,56 +54,55 @@
 - `repoclean`: optional MIT GitHub CLI, https://github.com/dotcommander/repoclean (`~/.local/bin/repoclean`). Start `repoclean --path "$PWD" --report --findings`; inspect actions with `--apply` (dry-run).
 - Its Go Git reader can't open a checkout with `extensions.worktreeConfig` set, and then reports every file untracked; keep it unset (`git config --unset extensions.worktreeConfig`). Verify tracked status with Git itself before acting on a finding.
 - Never pass `--confirm` here. Its rules flag required scientific CSV data and active specs; its delete plan removes `target/**/incremental`, `target/**/examples` and `.fingerprint` entries, warm-build state, not junk. Apply only individually verified changes.
-- Protected: `target/`, `macos/.build/`, `dist/`, fixtures, licensed assets, user files. Record remaining candidates and why they stay.
+- Protected: `target/`, `app/target/`, `dist/`, fixtures, licensed assets, user files. Record remaining candidates and why they stay.
 
 ## Library
 
-- One root folder tree, recursively read. There are no albums, projects, smart collections or catalog database: `MediaLibrary.swift` owns the root bookmark, listing, filters, selection, folder creation, import and cull results. **Import Photos** copies files and `.negs` sidecars into the tree; originals stay put. `docs/library.md` is the behaviour reference.
-- Ratings and flags live only in each photograph's `.negs` sidecar. `MediaLibrary.setFlag`/`setRating` queue the same `SidecarPatch` the editor uses, then mirror the values into `FolderPhotoLibrary`; Develop mirrors its own changes back. Never add a second store or a migration catalog.
-- The Library is a three-pane Lumina-style surface: sidebar facets, justified mosaic or grid, inspector, filter chips, selection bar and keyboard. The root persists and a cached analysis is reused; selection does not.
-- Missing files are remembered paths under the root, not catalog rows; their last rating and flag stay in the root's known-mark table. Choosing another root starts separate known tables. A root's scan never moves, copies or imports a photograph.
+- Read [`docs/library.md`](docs/library.md) for Library behaviour. Keep ratings and flags in `.negs` sidecars; do not add a second catalog or mark store.
+- Keep Library data and interaction in the Rust crates and GPUI app. Preserve originals during import and keep selection separate from persistent photo facts.
 
 ## Culling
 
-- The Library's cull surface is OpenPhotoCull 1:1 (`zwoodard/OpenPhotoCull@8824c83`, MIT): same thresholds, verdicts, grouping, chips and keyboard. `crates/negs-cull` holds the pure maths; `spektrafilm-native` bridges `cull_analyze`, `cull_regroup`, `cull_cluster`; Vision stays in `CullAnalyzer.swift`; no second model.
-- `MediaCull.swift` drives frames through `CullFrameAnalyzer`, writes `CullAnalysis` into `MediaLibrary`, and stores the cache in `MediaCull.json`, keyed by path, size and modification date. Ratings and flags stay in the `.negs` sidecars: keep → picked, delete → rejected, unmark → none. Never add a cull-only mark store.
+- The cull surface follows OpenPhotoCull 1:1 (`zwoodard/OpenPhotoCull@8824c83`, MIT): same thresholds, verdicts, grouping, chips and keyboard. `crates/negs-cull` owns the pure maths; `spektrafilm-native` bridges the analysis commands; no second model.
+- Keep cull analysis keyed by source path, size and modification date. Ratings and flags stay in `.negs` sidecars: keep → picked, delete → rejected, unmark → none. Never add a cull-only mark store.
 - Grouping uses stored timestamp + dHash only, so duplicate/scene threshold changes regroup without decoding; blur/exposure thresholds refilter instantly.
 - Port map and deviations: [`docs/codebase/negs-cull.md`](docs/codebase/negs-cull.md). Keep the deliberate deviations listed there.
 
 ## Preview performance contract
 
-- Interactive RAW previews at or below 38% of source dimensions. `EditorModel.rawPreviewScale(requested:)` is the single clamp: requested quality may be lower, never higher. Full-resolution export stays separate from the interactive preview path.
+- Interactive RAW previews stay at or below 38% of source dimensions. Keep full-resolution export separate from interactive preview.
 - Expensive full-frame exposure metering stays on the reduced-area meter path; don't restore a full-resolution wide-kernel blur for the meter. Keep preview work async and coalesced, and reuse cached decoded data, so slider changes never block the main thread.
-- Performance is regression-gated. `.github/workflows/release.yml` runs the 12 MP meter test with a 500 ms ceiling and the interactive preview-quality check on the `x86_64-apple-darwin` path; keep both there.
-- The workflow runs those checks on the `x86_64-apple-darwin` path. Do not reproduce them locally.
+- Performance changes must retain the focused regression checks defined by the Linux CI workflows.
 - Report timings with host, build mode, image dimensions, preview scale, and whether the number is engine-only or end-to-end. CI is one host, not a general performance promise; verify user-visible RAW behaviour apart from tests.
 
 ## Build workflow
 
-- Local artifact trees are disposable. Reclaim them with `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping downloads; this removes `target/macos-app`, `target/x86_64-apple-darwin` and `target/debug`, preserving `target/release` and `dist/`.
-- Linux: `./bin/tpl build` builds `app/target/release/Negs`; open that binary. macOS: `rtk scripts/open_ci_app.sh [sha]` waits for the CI run, downloads `negs-macos-intel-<sha>` into `dist/ci`, verifies the revision and `x86_64` slice, then opens it.
-- Do not run raw `cargo build`, `scripts/package_macos_app.sh`, or the old debug builder. `swift build` is a compile check only; do not package or launch a local macOS build.
+- Local artifact trees are disposable. Reclaim them with
+  `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping
+  downloads; review the dry-run output first.
+- Build the Linux app with `./bin/tpl build`, then open
+  `app/target/release/Negs` when the user requests a UI check.
 - `.githooks/pre-push` is a no-op locally. Build locally first; if CI fails after that, fix on `main` and push again.
 
 ## Local warm build gate
 
 - This is the first build step on Linux, before any GitHub failure work. Linux checkouts build the GPUI app through `scripts/warm_app_build.sh` only: release app binary plus `spektrafilm-native`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
 - `scripts/warm_build_gate.py` is a PreToolUse hook that blocks every other `cargo build`, `check`, `clippy`, `test`, `run`, `bench`, `fix`, `doc`, `install` and `package`, and passes all other commands. Registered as a standing tool rule, so it holds in every session.
-- Never widen the warm build: no `--all-targets`, no examples, benchmarks, debug profile or extra packages. CI covers those. macOS packaging stays CI-only.
+- Keep the warm build limited to its configured packages and release profile.
 
 ## Checks before a push
 
 - Build the Linux GPUI app first: `./bin/tpl build`, then `./bin/tpl check`. Push `main` to `origin` after both pass; CI then runs the README screenshot check, Python lint and format, Rust clippy, regression tests and the Intel package gate.
 - A green local build or CI app build proves compilation and packaging, not behaviour. The user covers the screen.
-- Read [`docs/macos-app-build.md`](docs/macos-app-build.md) before opening Negs; it owns the CI artifact path. Its UI acceptance section is the user's to run; [`docs/native-macos-ui.md`](docs/native-macos-ui.md) is reference for what they look at.
-- No XCTest here; this workstation has Command Line Tools only. `scripts/check_stats.sh` runs the Swift Testing statistics and Library file-operation checks locally; CI runs no `swift test`. Never report an XCTest run as missing or pending verification.
+- Read [`docs/development.md`](docs/development.md) for the Linux build path. The user performs UI acceptance; a build is not a screen pass.
+- Run only focused checks required by the task or repository instructions.
 
 ## Build and package
 
-- Linux builds the GPUI app locally through `./bin/tpl build`. CI builds and packages the Intel macOS app; local macOS package builds are refused. Public CI and release builds stay reproducible without local files, external LUTs or developer credentials.
+- Linux CI builds the GPUI application. Keep builds reproducible without local
+  files, personal photographs or locally licensed LUTs.
 - Reclaim build-cache space only through `scripts/cleanup_storage.py`, never by hand with `rm` over `target/`. Never reclaim during a running download.
-- Fork release publishing (debug-bundle assets, `gh` target, note requirements): [`docs/agents/fork-release.md`](docs/agents/fork-release.md).
-- README captures and the capture manifest: [`docs/agents/readme-captures.md`](docs/agents/readme-captures.md).
+- Keep README images aligned with the Linux app.
 
 ## Template layer
 
@@ -139,9 +139,8 @@ This checkout also carries the host-native engineering layer from
   Read `docs/agents/security.md` before loading an agent, MCP server or SDK.
   The optional Codebuff SDK contract is `docs/agents/sdk-adapter.md`; it is not
   installed or required.
-- Structural gate: `./bin/tpl check` runs `scripts/validate.sh`. It proves the
-  layer's structure, not the app; the macOS CI workflow still builds and
-  packages.
+- Structural gate: `./bin/tpl check` runs `scripts/validate.sh`. It checks
+  repository structure; it does not prove app behavior.
 - Autonomous work: `scripts/ralph.sh`, one `ready-for-agent` issue per
   iteration, progress in `docs/automation/progress.md`. Its prompt loads the
   audit, context and routing rules and writes a local checkpoint. It never

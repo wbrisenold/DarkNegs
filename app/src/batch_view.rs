@@ -87,8 +87,7 @@ pub fn render_words(app: &NegsApp, words: Words, cx: &mut Context<NegsApp>) -> A
                     .hover(move |s| s.text_color(label))
                     .child("Progress")
                     .on_click(cx.listener(|this, _, _w, cx| {
-                        crate::export_card::open(this, true, cx);
-                        cx.notify();
+                        this.toggle_progress(cx);
                     })),
             )
         })
@@ -120,6 +119,10 @@ pub fn offer_resume(app: &mut NegsApp, window: &mut gpui::Window, cx: &mut Conte
         let resume = answer.recv().await.is_ok_and(|a| a.button == 0);
         let _ = this.update(cx, |app, cx| {
             app.model.resume_batch(journal, resume);
+            if resume && app.model.batch.is_some() {
+                app.progress_open = true;
+                app.model.batch_popover_shown = true;
+            }
             app.after_model_update(cx);
             cx.notify();
         });

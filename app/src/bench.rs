@@ -187,7 +187,7 @@ pub fn note_sync(wall: f64, cpu: f64) {
     });
 }
 
-/// The one-minute load average (Mac and Linux).
+/// The one-minute load average.
 fn load_average() -> Option<f64> {
     #[cfg(unix)]
     {
@@ -213,25 +213,10 @@ pub fn thread_cpu() -> Option<f64> {
         unsafe extern "C" {
             fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
         }
-        #[cfg(target_os = "macos")]
-        const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
-        #[cfg(not(target_os = "macos"))]
         const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
         let mut t = Timespec { sec: 0, nsec: 0 };
         (unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0).then(|| t.sec as f64 + t.nsec as f64 * 1e-9)
     }
-    #[cfg(windows)]
-    {
-        use windows::Win32::Foundation::FILETIME;
-        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
-        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-        unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
-        let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 * 1e-7;
-        Some(ticks(kernel) + ticks(user))
-    }
-    #[cfg(not(any(unix, windows)))]
-    None
 }
 
 impl Bench {
@@ -316,9 +301,7 @@ impl Bench {
             steps.extend([Settings(Some(Tab::Photographs)), Settings(None), Hold(400)]);
             // With the tiles off, the film's name opens the stock menu.
             steps.extend([StockMenu(true), Hold(500), Shot("stock-menu-tiles-off"), StockMenu(false)]);
-            if !cfg!(target_os = "macos") {
-                steps.extend([MenuBar(Some(("Photo", Some(2)))), Hold(500), Shot("menu-photo-rating"), MenuBar(Some(("File", None))), Hold(400), Shot("menu-file"), MenuBar(None)]);
-            }
+            steps.extend([MenuBar(Some(("Photo", Some(2)))), Hold(500), Shot("menu-photo-rating"), MenuBar(Some(("File", None))), Hold(400), Shot("menu-file"), MenuBar(None)]);
             steps.push(Write);
             return Some(Bench::with_steps(out, shots, steps));
         }

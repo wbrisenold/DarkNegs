@@ -3,7 +3,7 @@
 Source: github.com/andreavolpato/spektrafilm (then "agx-emulsion") at commit b2c7fe6
 (2026-02-27), the last public version whose full chain runs. The same functions are at
 src/profiles_factory/* in 9428440 (2026-03-16). Copyright (c) Andrea Volpato, GPLv3;
-Negs is GPLv3 as well. Every function below is copied unchanged (generated with Python's
+Negs is AGPLv3 as well. Every function below is copied unchanged (generated with Python's
 ast module, function by function); only the imports and the data loaders at the end of
 this header are new. Plotting and the unused fitting models of the original files are
 left out, and so are functions this tool does not call.

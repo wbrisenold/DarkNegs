@@ -8,18 +8,15 @@ members = [
     "crates/spektrafilm-io",
     "crates/spektrafilm-cli",
     "crates/spektrafilm-native",
-    "crates/spektrafilm-wasm",
-    "crates/negs-borders-wasm",
     "crates/negs-library",
     "crates/negs-scopes",
     "crates/negs-cull",
 ]
-exclude = ["vendor"]
 
 [workspace.package]
 version = "0.21.0"
 edition = "2024"
-license = "GPL-3.0-only"
+license = "AGPL-3.0-only"
 rust-version = "1.89"
 
 [workspace.dependencies]
@@ -46,7 +43,7 @@ anyhow = "1"
 byteorder = "1"
 libm = "0.2"
 rustfft = "6"
-# std::time on native; performance.now() in the browser, where std panics.
+# std::time on native; GPU timing uses it.
 web-time = "1"
 
 # Keep source locations and backtraces without full type/variable debug info
@@ -54,7 +51,7 @@ web-time = "1"
 [profile.dev]
 debug = 1
 
-# Shipping settings (CI, web/build.sh). Claude sessions build --release without
+# Shipping settings (CI). Claude sessions build --release without
 # LTO, with 16 codegen units and incremental (.claude/settings.json): ~10× faster
 # rebuilds, byte-identical renders (all 496 golden renders, 2026-11-17), and
 # render times within 1%. Benchmark against shipped speed with those unset.
@@ -63,7 +60,7 @@ lto = "thin"
 codegen-units = 1
 opt-level = 3
 
-# Fast iterative macOS app builds keep release-level optimization without the
+# Fast iterative app builds keep release-level optimization without the
 # single-unit/LTO compile cost. The app runner uses this profile only.
 [profile.intel-debug]
 inherits = "release"
@@ -72,8 +69,5 @@ lto = false
 codegen-units = 16
 incremental = true
 
-# rawler with web_time::Instant, so RAW decoding doesn't panic in the browser.
-# Drop once upstream takes the change (see vendor/README.md).
 [patch.crates-io]
-rawler = { path = "vendor/rawler" }
 block = { git = "https://github.com/Dicklesworthstone/rust-block", rev = "b39ae859d1ee8e8cb5eef6a516471f1578d26b96" }

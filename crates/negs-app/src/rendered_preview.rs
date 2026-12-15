@@ -4,7 +4,8 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,26 +15,28 @@ use crate::state::EditState;
 
 const MAX_PIXELS: usize = 8192 * 8192 * 4;
 
+/// One cached startup frame. Fields stay inside this crate: the model reads
+/// them through the cache, and no outside caller needs them.
 #[derive(Serialize, Deserialize)]
 pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    pub photo_width: f64,
-    pub photo_height: f64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) photo_width: f64,
+    pub(crate) photo_height: f64,
     /// For Image Size readouts: the decoded source and the uncapped working
     /// frame. Required, so records from before them never restore.
-    pub source_width: f64,
-    pub source_height: f64,
-    pub working_width: f64,
-    pub working_height: f64,
-    pub raw: bool,
+    pub(crate) source_width: f64,
+    pub(crate) source_height: f64,
+    pub(crate) working_width: f64,
+    pub(crate) working_height: f64,
+    pub(crate) raw: bool,
     /// The helper's `display_color_space`; records from before it are sRGB.
     #[serde(default)]
-    pub display_space: String,
+    pub(crate) display_space: String,
     /// Shows the Lens corrections switch before the first render.
-    pub lens_correction_supported: bool,
+    pub(crate) lens_correction_supported: bool,
     #[serde(skip)]
-    pub pixels: Vec<u8>,
+    pub(crate) pixels: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +50,8 @@ type Work = Box<dyn FnOnce(&Path) + Send>;
 
 pub struct RenderedPreviewCache {
     sender: Sender<Work>,
+    ack: Sender<()>,
+    pings: Mutex<Receiver<()>>,
 }
 
 impl Default for RenderedPreviewCache {
@@ -63,7 +68,8 @@ impl RenderedPreviewCache {
                 work(&file);
             }
         });
-        Self { sender }
+        let (ack, pings) = mpsc::channel();
+        Self { sender, ack, pings: Mutex::new(pings) }
     }
 
     pub fn invalidate(&self) {
@@ -73,15 +79,12 @@ impl RenderedPreviewCache {
     }
 
     pub fn flush(&self) {
-        let (tx, rx) = mpsc::channel();
-        if self
-            .sender
-            .send(Box::new(move |_| {
-                let _ = tx.send(());
-            }))
-            .is_ok()
-        {
-            let _ = rx.recv();
+        // Hold the receiver lock across send and recv, so a concurrent flush
+        // cannot take this call's completion ping.
+        let pings = self.pings.lock().unwrap_or_else(|e| e.into_inner());
+        let ack = self.ack.clone();
+        if self.sender.send(Box::new(move |_| { let _ = ack.send(()); })).is_ok() {
+            let _ = pings.recv();
         }
     }
 
@@ -208,6 +211,29 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_flushes_wait_for_queued_work() {
+        let dir = std::env::temp_dir().join(format!("negs-preview-flush-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = std::sync::Arc::new(RenderedPreviewCache::new(dir.join("frame.cache")));
+        let started = std::time::Instant::now();
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let cache = cache.clone();
+                std::thread::spawn(move || {
+                    let queued = cache.sender.send(Box::new(|_| std::thread::sleep(std::time::Duration::from_millis(60))));
+                    assert!(queued.is_ok());
+                    cache.flush();
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(started.elapsed() >= std::time::Duration::from_millis(120), "each flush waited for its queued work");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn identity_tracks_render_settings_source_engine_and_profiles() {
         let dir = std::env::temp_dir().join(format!("negs-preview-key-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -217,7 +243,7 @@ mod tests {
         for file in [&source, &helper, &profile] {
             std::fs::write(file, b"original").unwrap();
         }
-        let paths = EnginePaths { helper: helper.clone(), exporter: helper.clone(), data: dir.join("data"), fast_exporter: None };
+        let paths = EnginePaths { helper: helper.clone(), exporter: Some(helper.clone()), data: dir.join("data"), fast_exporter: None };
         let mut state = EditState::default();
         state.params = serde_json::json!({"io": {"rotate_cw": 0}, "exposure": 1.0});
         let original = key(&source, &state, &paths).unwrap();

@@ -909,70 +909,6 @@ pub mod machine {
         std::thread::available_parallelism().map_or(4, |n| n.get())
     }
 
-    #[cfg(target_os = "macos")]
-    pub fn memory() -> u64 {
-        use std::ffi::{c_char, c_int, c_void};
-        unsafe extern "C" {
-            fn sysctlbyname(name: *const c_char, oldp: *mut c_void, oldlenp: *mut usize, newp: *mut c_void, newlen: usize) -> c_int;
-        }
-        let mut bytes: u64 = 0;
-        let mut len = std::mem::size_of::<u64>();
-        let ok = unsafe { sysctlbyname(c"hw.memsize".as_ptr(), (&mut bytes as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
-        if ok && bytes > 0 { bytes } else { 8 << 30 }
-    }
-
-    #[cfg(windows)]
-    #[allow(non_snake_case)]
-    #[repr(C)]
-    struct MemoryStatusEx {
-        dwLength: u32,
-        dwMemoryLoad: u32,
-        ullTotalPhys: u64,
-        ullAvailPhys: u64,
-        ullTotalPageFile: u64,
-        ullAvailPageFile: u64,
-        ullTotalVirtual: u64,
-        ullAvailVirtual: u64,
-        ullAvailExtendedVirtual: u64,
-    }
-
-    #[cfg(windows)]
-    #[allow(non_snake_case)]
-    #[repr(C)]
-    #[derive(Default)]
-    struct SystemPowerStatus {
-        ACLineStatus: u8,
-        BatteryFlag: u8,
-        BatteryLifePercent: u8,
-        SystemStatusFlag: u8,
-        BatteryLifeTime: u32,
-        BatteryFullLifeTime: u32,
-    }
-
-    #[cfg(windows)]
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32;
-        fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
-    }
-
-    #[cfg(windows)]
-    pub fn memory() -> u64 {
-        let mut status = MemoryStatusEx {
-            dwLength: std::mem::size_of::<MemoryStatusEx>() as u32,
-            dwMemoryLoad: 0,
-            ullTotalPhys: 0,
-            ullAvailPhys: 0,
-            ullTotalPageFile: 0,
-            ullAvailPageFile: 0,
-            ullTotalVirtual: 0,
-            ullAvailVirtual: 0,
-            ullAvailExtendedVirtual: 0,
-        };
-        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 { status.ullTotalPhys } else { 8 << 30 }
-    }
-
-    #[cfg(not(any(windows, target_os = "macos")))]
     pub fn memory() -> u64 {
         std::fs::read_to_string("/proc/meminfo")
             .ok()
@@ -980,16 +916,7 @@ pub mod machine {
             .map_or(8 << 30, |kb| kb * 1024)
     }
 
-    /// Windows' energy saver (battery saver) is on: Low Power, as the Mac's.
-    #[cfg(windows)]
-    pub fn low_power() -> bool {
-        let mut status = SystemPowerStatus::default();
-        unsafe { GetSystemPowerStatus(&mut status) != 0 && status.SystemStatusFlag == 1 }
-    }
-
-    /// macOS Low Power Mode needs `NSProcessInfo` (Phase 7b); Linux has no
-    /// common signal. Never Low Power for now.
-    #[cfg(not(windows))]
+    /// Linux exposes no portable battery-saver signal here.
     pub fn low_power() -> bool {
         false
     }

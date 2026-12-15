@@ -1,5 +1,8 @@
 # RAW ingest review: decoding, demosaic and colour before the film engine
 
+> **Historical review.** This records the pre-FlashRaw ingest path. FlashRaw now
+> develops every RAW; rawler is metadata-only.
+
 Question: before a photograph reaches the Spektrafilm engine, is the ingest path
 the best available — decoder, demosaic, white balance, colour conversion — or is
 quality being lost before the film model ever runs?
@@ -14,7 +17,7 @@ The engine receives **linear light, sRGB primaries, D65, unclamped** (negative
 and >1 values survive), documented in [`colour-management.md`](colour-management.md).
 Every finding below is about how that image is produced.
 
-## The path today
+## The pre-FlashRaw path
 
 | Stage | What runs | Where |
 | --- | --- | --- |

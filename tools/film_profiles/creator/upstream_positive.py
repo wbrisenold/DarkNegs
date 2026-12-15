@@ -1,7 +1,7 @@
 """Verbatim port of the parts of spektrafilm's public-era creator that only slides need.
 
 Source: github.com/andreavolpato/spektrafilm (then "agx-emulsion") at commit b2c7fe6
-(2026-02-27), copyright (c) Andrea Volpato, GPLv3 (Negs is GPLv3 as well), as for
+(2026-02-27), copyright (c) Andrea Volpato, GPLv3 (Negs is AGPLv3 as well), as for
 creator/upstream.py. balance_metameric_neutral is copied unchanged from
 agx_emulsion/profiles/balance.py:62; the loader is agx_emulsion/utils/io.py:151
 load_agx_emulsion_data restricted to its type='positive' branch, reading from a folder

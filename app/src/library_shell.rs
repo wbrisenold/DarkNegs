@@ -19,7 +19,7 @@ use gpui::{
     ParentElement, Pixels, ScrollDelta, ScrollEvent, SharedString, Styled, Window, canvas,
     div, point, prelude::*, px, relative, size,
 };
-use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT, TILE_STEP, clamp_tile};
+use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT};
 use negs_app::library_stats::{self, Bucket, Gear, Metric, Range, Stats};
 use negs_app::model::{LibraryKey, Workspace};
 use negs_app::sheet_rules::ThumbSize;
@@ -109,6 +109,12 @@ pub struct LibraryState {
     pub stats_all_lenses: bool,
     pub stats_all_folders: bool,
     pub stats_all_months: bool,
+    /// The sidebar facets showing every value rather than the first five.
+    pub facets_all_cameras: bool,
+    pub facets_all_lenses: bool,
+    pub facets_all_years: bool,
+    /// The sidebar's Gear & Date disclosure.
+    pub gear_open: bool,
 }
 
 impl LibraryState {
@@ -136,6 +142,10 @@ impl LibraryState {
             stats_all_lenses: false,
             stats_all_folders: false,
             stats_all_months: false,
+            facets_all_cameras: false,
+            facets_all_lenses: false,
+            facets_all_years: false,
+            gear_open: false,
         }
     }
 }
@@ -184,7 +194,8 @@ fn cards(app: &NegsApp) -> Vec<Card> {
 
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let theme = app.theme.clone();
-    let height = (f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT).max(120.0);
+    let pass = if app.pass.on { crate::pass_bar::PASS_HEIGHT } else { 0.0 };
+    let height = (f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT - pass).max(120.0);
     let width = f32::from(window.viewport_size().width);
     if app.library.page == Page::Review {
         return review(app, &theme, width, height, window, cx);
@@ -199,10 +210,11 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     let chips = app.model.browse.chips();
     let selected = app.model.browse.selection().selected().len();
     // The Mac shows its chip row only while the filter control is open, or
-    // while a filter is on so it can be read and cleared.
+    // while a filter is on so it can be read and cleared. A set and a search
+    // are not filters: the rail and the field already show them.
     let filtering = app.library.showing_filters
-        || !chips.is_empty()
-        || !app.model.browse.review_filters().is_empty();
+        || !app.model.browse.review_filters().is_empty()
+        || chips.iter().any(Chip::is_filter);
     let chips_h = if filtering { CHIPS } else { 0.0 };
     let selection_h = if selected > 0 { SELECTION } else { 0.0 };
     let folder_h = if app.library.new_folder.is_some() { SELECTION } else { 0.0 };
@@ -243,7 +255,7 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     app.library.layout = layout.clone();
 
     let sidebar_el = sidebar(app, &theme, cx);
-    let centre_el = centre(app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, chips_h, selected, window, cx);
+    let centre_el = centre(app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, filtering, selected, window, cx);
     let inspector_el = if app.library.inspector {
         inspector(app, &theme, preview, height, cx)
     } else {
@@ -274,6 +286,54 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
     let note_font = ui.clone();
     let note_size = 9.5;
     let browse = &app.model.browse;
+    let facets = browse.facets();
+    let (cameras, lenses, years) = (&facets.cameras, &facets.lenses, &facets.years);
+    let active_camera = browse.camera_filter();
+    let active_lens = browse.lens_filter();
+    let active_days = browse.date_filter();
+    let dated_only = browse.dated() && active_days.is_none();
+    let active_facets = usize::from(active_camera.is_some())
+        + usize::from(active_lens.is_some())
+        + usize::from(active_days.is_some())
+        + usize::from(dated_only);
+    let camera_listed: Vec<_> = cameras
+        .iter()
+        .filter(|facet| match active_camera {
+            Some(Camera::Named(name)) => facet.unknown || facet.name.as_str() != name.as_str(),
+            Some(Camera::Unknown) => !facet.unknown,
+            None => true,
+        })
+        .collect();
+    let lens_listed: Vec<_> = lenses
+        .iter()
+        .filter(|facet| active_lens != Some(facet.name.as_str()))
+        .collect();
+    let year_listed: Vec<_> = years
+        .iter()
+        .filter(|facet| active_days != Some(&facet.days))
+        .collect();
+    let camera_shown = if app.library.facets_all_cameras { camera_listed.len() } else { camera_listed.len().min(5) };
+    let lens_shown = if app.library.facets_all_lenses { lens_listed.len() } else { lens_listed.len().min(5) };
+    let year_shown = if app.library.facets_all_years { year_listed.len() } else { year_listed.len().min(5) };
+    let gear_open = app.library.gear_open;
+    // One disclosure head, then pinned active rows and the open lists.
+    let closed_rows = 1 + active_facets;
+    let mut open_rows = closed_rows;
+    if cameras.is_empty() && lenses.is_empty() {
+        open_rows += 1;
+    } else {
+        for (len, shown) in [(camera_listed.len(), camera_shown), (lens_listed.len(), lens_shown)] {
+            if len > 0 {
+                open_rows += 1 + shown + usize::from(len > 5);
+            }
+        }
+    }
+    if !year_listed.is_empty() {
+        open_rows += 1 + year_shown + usize::from(year_listed.len() > 5);
+    } else if years.is_empty() && active_days.is_none() && !dated_only {
+        open_rows += 2; // Years subhead and note.
+    }
+    let facet_rows = if gear_open { open_rows } else { closed_rows };
     let root_name = match browse.catalog().albums.len() {
         0 => "No album".to_string(),
         1 => browse.catalog().albums[0].name.clone(),
@@ -294,7 +354,9 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         }
     }
 
-    let mut folders = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(section_head(theme, "ALBUMS"));
+    let albums_head = div().w_full().flex().items_center().justify_between().child(section_head(theme, "ALBUMS"))
+        .child(word_button(theme, "library-new-album-heading", "New Album…", false, cx, |this, _window, cx| this.begin_new_album(cx)));
+    let mut folders = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(albums_head);
     if browse.folders().is_empty() {
         folders = folders.child(
             div()
@@ -352,51 +414,201 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         }
     }
 
-    // OpenPhotoCull's rail section: each chip with its count, the credibility
-    // controls, and how much of the tree has been measured (`CULL`).
-    let mut cull_section = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(section_head(theme, "CULL"));
-    for filter in CullFilter::ALL {
-        let count = browse.count_cull(filter);
-        let active = browse.review_filters().contains(&filter);
-        let row_font = theme.ui_font(FontWeight::NORMAL);
-        let count_font = row_font.clone();
-        let (row_size, count_size) = (12.0, 9.0);
-        cull_section = cull_section.child(
+    // Gear and capture years under one disclosure. Closed, keeps active filters
+    // visible.
+    let mut facets_panel = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .pt(px(15.0))
+        .child(
             div()
-                .id(SharedString::from(format!("library-cull-row-{}", filter.key())))
+                .id("library-gear-date")
                 .h(px(ROW))
                 .w_full()
-                .rounded(px(4.0))
-                .px(px(7.0))
                 .flex()
                 .items_center()
-                .justify_between()
+                .gap(px(6.0))
+                .rounded(px(4.0))
                 .cursor_pointer()
-                .when(active, |el| el.bg(theme.subtle_active))
+                .hover(|el| el.bg(theme.subtle_hover))
+                .child(div().flex_1().child(section_head(theme, "GEAR & DATE")))
+                .children((active_facets > 0).then(|| {
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(8.5))
+                        .text_color(theme.accent)
+                        .child(active_facets.to_string())
+                }))
                 .child(
-                    one_line(
-                        div()
-                            .font(row_font)
-                            .text_size(px(row_size))
-                            .text_color(if active { theme.warn } else { theme.label })
-                            .child(filter.title()),
-                    ),
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(theme.dim)
+                        .child(if gear_open { "▾" } else { "▸" }),
                 )
-                .child(div().font(count_font).text_size(px(count_size)).text_color(theme.dim).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.library.page = Page::Photos;
-                    this.model.cull_toggle(filter);
-                    this.after_model_update(cx);
+                    this.library.gear_open = !this.library.gear_open;
+                    let rows = if this.library.gear_open { open_rows } else { closed_rows };
+                    let content = (this.model.browse.folders().len() + rows + 6) as f64 * (ROW + 1.0) as f64 + 60.0;
+                    let max = (content - this.library.sidebar_viewport).max(0.0);
+                    this.library.sidebar_scroll = this.library.sidebar_scroll.clamp(0.0, max);
                     cx.notify();
                 })),
         );
+
+    // Active filters stay visible with the disclosure closed or open.
+    if let Some(camera) = active_camera {
+        let (label, count) = match camera {
+            Camera::Named(name) => {
+                let count = cameras
+                    .iter()
+                    .find(|facet| facet.name.as_str() == name.as_str())
+                    .map_or_else(|| browse.visible_count(), |facet| facet.count);
+                (name.clone(), count)
+            }
+            Camera::Unknown => {
+                let count = cameras
+                    .iter()
+                    .find(|facet| facet.unknown)
+                    .map_or_else(|| browse.visible_count(), |facet| facet.count);
+                ("Unknown camera".to_string(), count)
+            }
+        };
+        facets_panel = facets_panel.child(facet_row(
+            theme,
+            "library-active-camera".to_string(),
+            &label,
+            count,
+            true,
+            cx,
+            |this| this.model.browse_mut().set_camera_filter(None),
+        ));
     }
-    if browse.has_review_filters() {
-        cull_section = cull_section.child(word_button(theme, "library-clear-cull", "Clear Cull Filters", false, cx, |this, _window, cx| {
-            this.model.cull_clear_filters();
-            this.after_model_update(cx);
-            cx.notify();
-        }));
+    if let Some(lens) = active_lens {
+        let count = lenses
+            .iter()
+            .find(|facet| facet.name.as_str() == lens)
+            .map_or_else(|| browse.visible_count(), |facet| facet.count);
+        facets_panel = facets_panel.child(facet_row(
+            theme,
+            "library-active-lens".to_string(),
+            lens,
+            count,
+            true,
+            cx,
+            |this| this.model.browse_mut().set_lens_filter(None),
+        ));
+    }
+    if let Some(days) = active_days {
+        let count = years
+            .iter()
+            .find(|facet| &facet.days == days)
+            .map_or_else(|| browse.visible_count(), |facet| facet.count);
+        facets_panel = facets_panel.child(facet_row(
+            theme,
+            "library-active-year".to_string(),
+            &days.title,
+            count,
+            true,
+            cx,
+            |this| this.model.browse_mut().clear_date_scope(),
+        ));
+    }
+    if dated_only {
+        facets_panel = facets_panel.child(facet_row(
+            theme,
+            "library-active-dated".to_string(),
+            Chip::DATED_TITLE,
+            browse.visible_count(),
+            true,
+            cx,
+            |this| this.model.browse_mut().clear_chip(&Chip::Dated),
+        ));
+    }
+
+    if gear_open {
+        if cameras.is_empty() && lenses.is_empty() {
+            facets_panel = facets_panel.child(empty_note(theme, "Analyze frames to read camera and lens names."));
+        } else {
+            if !camera_listed.is_empty() {
+                facets_panel = facets_panel.child(facet_subhead(theme, "Cameras"));
+                for facet in &camera_listed[..camera_shown] {
+                    let value = if facet.unknown { Camera::Unknown } else { Camera::Named(facet.name.clone()) };
+                    facets_panel = facets_panel.child(facet_row(
+                        theme,
+                        format!("library-camera-{}", facet.name),
+                        &facet.name,
+                        facet.count,
+                        false,
+                        cx,
+                        move |this| {
+                            let next = if this.model.browse.camera_filter() == Some(&value) { None } else { Some(value.clone()) };
+                            this.model.browse_mut().set_camera_filter(next);
+                        },
+                    ));
+                }
+                if camera_listed.len() > 5 {
+                    let expanded = app.library.facets_all_cameras;
+                    facets_panel = facets_panel.child(more_button(theme, "library-cameras-more", expanded, camera_listed.len(), cx, |this| {
+                        this.library.facets_all_cameras = !this.library.facets_all_cameras;
+                    }));
+                }
+            }
+            if !lens_listed.is_empty() {
+                facets_panel = facets_panel.child(facet_subhead(theme, "Lenses"));
+                for facet in &lens_listed[..lens_shown] {
+                    let value = facet.name.clone();
+                    facets_panel = facets_panel.child(facet_row(
+                        theme,
+                        format!("library-lens-{}", facet.name),
+                        &facet.name,
+                        facet.count,
+                        false,
+                        cx,
+                        move |this| {
+                            let next = if this.model.browse.lens_filter() == Some(value.as_str()) { None } else { Some(value.clone()) };
+                            this.model.browse_mut().set_lens_filter(next);
+                        },
+                    ));
+                }
+                if lens_listed.len() > 5 {
+                    let expanded = app.library.facets_all_lenses;
+                    facets_panel = facets_panel.child(more_button(theme, "library-lenses-more", expanded, lens_listed.len(), cx, |this| {
+                        this.library.facets_all_lenses = !this.library.facets_all_lenses;
+                    }));
+                }
+            }
+        }
+
+        if !year_listed.is_empty() {
+            facets_panel = facets_panel.child(facet_subhead(theme, "Years"));
+            for facet in &year_listed[..year_shown] {
+                let days = facet.days.clone();
+                facets_panel = facets_panel.child(facet_row(
+                    theme,
+                    format!("library-year-{}", facet.year),
+                    &facet.year.to_string(),
+                    facet.count,
+                    false,
+                    cx,
+                    move |this| {
+                        let next = if this.model.browse.date_filter() == Some(&days) { None } else { Some(days.clone()) };
+                        this.model.browse_mut().set_date_filter(next);
+                    },
+                ));
+            }
+            if year_listed.len() > 5 {
+                let expanded = app.library.facets_all_years;
+                facets_panel = facets_panel.child(more_button(theme, "library-years-more", expanded, year_listed.len(), cx, |this| {
+                    this.library.facets_all_years = !this.library.facets_all_years;
+                }));
+            }
+        } else if years.is_empty() && active_days.is_none() && !dated_only {
+            facets_panel = facets_panel.child(facet_subhead(theme, "Years"));
+            facets_panel = facets_panel.child(empty_note(theme, "No capture dates yet. Analyze frames to fill them."));
+        }
     }
 
     // Insights: the Statistics page, once there is a folder to count.
@@ -444,13 +656,13 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .w_full()
         .min_h_0()
         .overflow_hidden()
-        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+        .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
             let (dy, notch) = match event.delta {
                 ScrollDelta::Pixels(p) => (f32::from(p.y) as f64, false),
                 ScrollDelta::Lines(l) => (l.y as f64, true),
             };
             let step = if notch { dy * 40.0 } else { dy };
-            let content = (this.model.browse.folders().len() + CullFilter::ALL.len() + 6) as f64 * (ROW + 1.0) as f64 + 40.0;
+            let content = (this.model.browse.folders().len() + facet_rows + 6) as f64 * (ROW + 1.0) as f64 + 60.0;
             let max = (content - this.library.sidebar_viewport).max(0.0);
             this.library.sidebar_scroll = (this.library.sidebar_scroll - step).clamp(0.0, max);
             cx.notify();
@@ -466,7 +678,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .flex_col()
                 .child(rows)
                 .child(folders)
-                .child(cull_section)
+                .child(facets_panel)
                 .child(insights),
         );
 
@@ -503,23 +715,7 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .gap(px(4.0))
         .border_t_1()
         .border_color(theme.line)
-        .child(analyzed)
-        .child(div().flex_1())
-        .child(square_button(theme, "library-import", "↓", "Import Photos…", false, cx, |this, window, cx| {
-            this.import_into_library(window, cx)
-        }))
-        .child(square_button(theme, "library-new-folder", "+", "New Folder…", false, cx, |this, _window, cx| {
-            this.library.new_album = false;
-            this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
-            cx.notify()
-        }))
-        .child(square_button(theme, "library-rescan", "↻", "Rescan", false, cx, |this, _window, cx| {
-            if let Err(reason) = this.model.library_read() {
-                this.library.report = Some(reason);
-            }
-            this.after_model_update(cx);
-            cx.notify()
-        }));
+        .child(analyzed);
 
     div()
         .id("library-sidebar")
@@ -669,6 +865,62 @@ fn word_button(
         .into_any_element()
 }
 
+/// One gear or year facet row: its value, count and whether it narrows the
+/// sheet. A click toggles it and never leaves the Photos page.
+fn facet_row(
+    theme: &GpuiTheme,
+    id: String,
+    label: &str,
+    count: usize,
+    active: bool,
+    cx: &mut Context<NegsApp>,
+    toggle: impl Fn(&mut NegsApp) + 'static,
+) -> AnyElement {
+    let font = theme.ui_font(FontWeight::NORMAL);
+    let count_font = font.clone();
+    div()
+        .id(SharedString::from(id))
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(4.0))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .when(active, |el| el.bg(theme.subtle_active))
+        .hover(|el| el.bg(theme.subtle_hover))
+        .child(
+            one_line(
+                div()
+                    .font(font)
+                    .text_size(px(12.0))
+                    .text_color(if active { theme.paper } else { theme.label })
+                    .child(label.to_string()),
+            ),
+        )
+        .child(div().font(count_font).text_size(px(9.0)).text_color(theme.dim).child(count.to_string()))
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            toggle(this);
+            this.library.page = Page::Photos;
+            this.after_model_update(cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+fn facet_subhead(theme: &GpuiTheme, word: &'static str) -> AnyElement {
+    div()
+        .px(px(7.0))
+        .pt(px(4.0))
+        .pb(px(1.0))
+        .text_size(px(8.0))
+        .text_color(theme.dim.opacity(0.75))
+        .child(word)
+        .into_any_element()
+}
+
 /// A 28 pt toolbar control (`LibraryToolbar`'s card buttons).
 fn toolbar_button(
     theme: &GpuiTheme,
@@ -703,8 +955,7 @@ fn toolbar_button(
         .into_any_element()
 }
 
-/// A 20 pt quiet square control in the rail's foot, Mac's SF-symbol size
-/// (`LibrarySidebarView`'s import, folder and rescan buttons).
+/// A 20 pt quiet square control.
 fn square_button(
     theme: &GpuiTheme,
     id: &'static str,
@@ -736,6 +987,41 @@ fn square_button(
         .into_any_element()
 }
 
+/// A labeled 28 pt toolbar control.
+fn toolbar_text(
+    theme: &GpuiTheme,
+    id: &'static str,
+    word: &'static str,
+    tip: &'static str,
+    active: bool,
+    cx: &mut Context<NegsApp>,
+    on_click: impl Fn(&mut NegsApp, &mut Window, &mut Context<NegsApp>) + 'static,
+) -> AnyElement {
+    let font = theme.ui_font(FontWeight::MEDIUM);
+    let (label, paper, accent) = (theme.label, theme.paper, theme.accent);
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(9.0))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(6.0))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(if active { accent.opacity(0.5) } else { theme.line })
+        .font(font)
+        .text_size(px(10.0))
+        .text_color(if active { accent } else { label })
+        .cursor_pointer()
+        .hover(move |style| style.text_color(paper))
+        .tooltip(crate::tooltip::tip(tip, theme))
+        .child(word)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .into_any_element()
+}
+
 /// A section head: the Mac's tracked 8.5 pt bold label (`Theme.text`).
 fn section_head(theme: &GpuiTheme, word: &'static str) -> AnyElement {
     let head_font = theme.ui_font(FontWeight::BOLD);
@@ -761,7 +1047,7 @@ fn centre(
     layout: &LibraryLayout,
     sheet_w: f64,
     sheet_h: f64,
-    chips_h: f32,
+    filtering: bool,
     selected: usize,
     window: &mut Window,
     cx: &mut Context<NegsApp>,
@@ -771,6 +1057,8 @@ fn centre(
     let word_font = note_font.clone();
     let (title_size, note_size, word_size) = (13.0, 9.5, 11.0);
     let browse = &app.model.browse;
+    let compact = sheet_w < 760.0;
+    let search_w = if compact { 88.0 } else { 140.0 };
 
     let review = browse.review_filters();
     let title = if let Some(camera) = browse.camera_filter() {
@@ -786,6 +1074,8 @@ fn centre(
         if folder.is_empty() { "Library root".to_string() } else { folder.rsplit('/').next().unwrap_or(folder).to_string() }
     } else if review.len() == 1 {
         review[0].title().to_string()
+    } else if chips.iter().any(|chip| matches!(chip, Chip::Dated)) {
+        Chip::DATED_TITLE.to_string()
     } else if !browse.search().trim().is_empty() {
         "Search".to_string()
     } else {
@@ -796,7 +1086,7 @@ fn centre(
         "library-search",
         &app.library.search,
         TextInputStyle {
-            width: 140.0,
+            width: search_w,
             height: 26.0,
             font_size: 10.5,
             placeholder: SharedString::from("Search"),
@@ -833,14 +1123,39 @@ fn centre(
     );
 
     let sort_word = browse.sort().title();
-    let filtering = app.library.showing_filters || !chips.is_empty() || !review.is_empty();
+    let search_box = {
+        let mut box_el = div()
+            .h(px(28.0))
+            .w(px(search_w + if compact { 16.0 } else { 28.0 }))
+            .px(px(8.0))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(6.0))
+            .bg(theme.canvas)
+            .border_1()
+            .border_color(theme.line);
+        if !compact {
+            box_el = box_el.child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(10.0))
+                    .text_color(theme.dim)
+                    .child("⌕"),
+            );
+        }
+        box_el.child(search)
+    };
     let toolbar = div()
         .h(px(TOOLBAR))
         .flex_shrink_0()
-        .px(px(12.0))
+        .min_w_0()
+        .overflow_hidden()
+        .px(px(if compact { 8.0 } else { 12.0 }))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(if compact { 4.0 } else { 8.0 }))
         .border_b_1()
         .border_color(theme.line)
         .child(
@@ -848,67 +1163,36 @@ fn centre(
                 .flex()
                 .items_center()
                 .gap(px(7.0))
+                .min_w_0()
+                .max_w(px(if compact { 72.0 } else { 200.0 }))
                 .child(
                     div()
+                        .min_w_0()
                         .font(title_font)
                         .text_size(px(title_size))
                         .text_color(theme.paper)
                         .child(one_line(div().child(title))),
                 )
-                .child(
+                .children((!compact).then(|| {
                     div()
                         .font(word_font.clone())
                         .text_size(px(word_size))
                         .text_color(theme.dim)
-                        .child(format!("· {}", cards.len())),
-                ),
+                        .child(format!("· {}", cards.len()))
+                })),
         )
         .child(div().flex_1())
-        .child(toolbar_button(theme, "library-add", "+", "Add to Library", false, cx, |this, window, cx| {
+        .child(toolbar_text(theme, "library-add", "Add ▾", "Add photos, a folder or rescan", false, cx, |this, window, cx| {
             open_add_menu(this, window, cx)
         }))
-        .child(sort_button(theme, sort_word, cx))
-        .child(
-            div()
-                .h(px(28.0))
-                .w(px(168.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .bg(theme.canvas)
-                .border_1()
-                .border_color(theme.line)
-                .child(
-                    div()
-                        .font(note_font.clone())
-                        .text_size(px(10.0))
-                        .text_color(theme.dim)
-                        .child("⌕"),
-                )
-                .child(search),
-        )
-        .child(toolbar_button(theme, "library-filter", "≡", "Filters", filtering, cx, |this, _window, cx| {
+        .child(sort_button(theme, sort_word, compact, cx))
+        .child(search_box)
+        .child(toolbar_text(theme, "library-filter", if compact { "Filter" } else { "Filters" }, "Show filters", filtering, cx, |this, _window, cx| {
             this.library.showing_filters = !this.library.showing_filters;
             cx.notify();
         }))
-        .child(toolbar_button(theme, "library-review", "▤", "Review photographs (R)", app.library.page == Page::Review, cx, |this, window, cx| {
-            begin_review(this, window, cx)
-        }))
-        .child(mode_group(theme, app.library.mosaic, cx))
-        .children((!app.library.mosaic).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(size_word(theme, "library-smaller", "−", cx, -1.0))
-                .child(size_word(theme, "library-larger", "+", cx, 1.0))
-                .into_any_element()
-        }))
-        .child(toolbar_button(theme, "library-inspector-toggle", "▥", if app.library.inspector { "Hide Inspector" } else { "Show Inspector" }, app.library.inspector, cx, |this, _window, cx| {
-            this.library.inspector = !this.library.inspector;
-            cx.notify();
+        .child(toolbar_text(theme, "library-view", "View ▾", "Layout, Grid thumbnail size and inspector", false, cx, |this, window, cx| {
+            open_view_menu(this, window, cx)
         }))
         .child(analyze_control(app, theme, cx));
 
@@ -1005,7 +1289,9 @@ fn centre(
 
         let chip_row = filtering.then(|| {
         let mut row = div()
-            .h(px(chips_h))
+            .h(px(CHIPS))
+            .w_full()
+            .min_w_0()
             .flex_shrink_0()
             .px(px(12.0))
             .py(px(6.0))
@@ -1014,43 +1300,53 @@ fn centre(
             .gap(px(5.0))
             .border_b_1()
             .border_color(theme.line);
+        let mut chips_area = div()
+            .id("library-chips")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .overflow_x_scroll();
 
-        let has_any = !chips.is_empty() || !review.is_empty();
-        row = row.child(chip_button(theme, "library-chip-all", "All", browse.visible_count(), !has_any && browse.set() == Set::All, false, cx, |this, _window, cx| {
-            this.model.browse_mut().clear_filters();
-            this.model.cull_clear_filters();
-            this.library.search.sync_external("");
-            this.after_model_update(cx);
-            cx.notify();
-        }));
+        let has_any = chips.iter().any(Chip::is_filter)
+            || !review.is_empty()
+            || !browse.search().trim().is_empty();
         if let Some(camera) = browse.camera_filter() {
             let word = match camera {
                 Camera::Named(name) => name.clone(),
                 Camera::Unknown => "Unknown camera".to_string(),
             };
-            row = row.child(chip_button(theme, "library-chip-camera", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-camera", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
                 this.model.browse_mut().clear_scope();
                 this.after_model_update(cx);
                 cx.notify();
             }));
         }
         if let Some(lens) = browse.lens_filter() {
-            row = row.child(chip_button(theme, "library-chip-lens", lens.to_string(), browse.visible_count(), true, false, cx, |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-lens", lens.to_string(), browse.visible_count(), true, false, cx, |this, _window, cx| {
                 this.model.browse_mut().clear_scope();
                 this.after_model_update(cx);
                 cx.notify();
             }));
         }
         if let Some(stat) = browse.stat_filter() {
-            row = row.child(chip_button(theme, "library-chip-stat", stat.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-stat", stat.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
                 this.model.browse_mut().clear_scope();
                 this.after_model_update(cx);
                 cx.notify();
             }));
         }
         if let Some(days) = browse.date_filter() {
-            row = row.child(chip_button(theme, "library-chip-days", days.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-days", days.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
                 this.model.browse_mut().clear_scope();
+                this.after_model_update(cx);
+                cx.notify();
+            }));
+        }
+        if chips.iter().any(|chip| matches!(chip, Chip::Dated)) {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-dated", Chip::DATED_TITLE, browse.visible_count(), true, false, cx, |this, _window, cx| {
+                this.model.browse_mut().clear_chip(&Chip::Dated);
                 this.after_model_update(cx);
                 cx.notify();
             }));
@@ -1061,83 +1357,82 @@ fn centre(
             } else {
                 folder.rsplit('/').next().unwrap_or(folder).to_string()
             };
-            row = row.child(chip_button(theme, "library-chip-folder", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-folder", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
                 this.model.library_folder(None);
                 this.after_model_update(cx);
                 cx.notify();
             }));
         }
         if !browse.search().trim().is_empty() {
-            row = row.child(chip_button(theme, "library-chip-search", format!("“{}”", browse.search().trim()), browse.visible_count(), true, false, cx, |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, "library-chip-search", format!("“{}”", browse.search().trim()), browse.visible_count(), true, false, cx, |this, _window, cx| {
                 this.library.search.sync_external("");
                 this.model.library_search("");
                 this.after_model_update(cx);
                 cx.notify();
             }));
         }
-        for set in [Set::Unflagged, Set::Picks, Set::Rejected, Set::Unrated] {
-            let active = browse.set() == set;
-            row = row.child(chip_button(theme, SharedString::from(format!("library-chip-set-{}", set.key())), set.title(), browse.count(set), active, false, cx, move |this, _window, cx| {
-                this.model.library_set(set);
-                this.after_model_update(cx);
-                cx.notify();
-            }));
-        }
-        row = row.child(div().w(px(1.0)).h(px(16.0)).flex_shrink_0().bg(theme.line));
-        // OpenPhotoCull's review chips, independent of the rail's set.
+        // Cull filters, independent of the rail's set.
         for filter in CullFilter::ALL {
             let active = review.contains(&filter);
             let count = browse.count_cull(filter);
-            row = row.child(chip_button(theme, SharedString::from(format!("library-cull-chip-{}", filter.key())), filter.title(), count, active, true, cx, move |this, _window, cx| {
+            chips_area = chips_area.child(chip_button(theme, SharedString::from(format!("library-cull-chip-{}", filter.key())), filter.title(), count, active, true, cx, move |this, _window, cx| {
                 this.model.cull_toggle(filter);
                 this.after_model_update(cx);
                 cx.notify();
             }));
         }
+        row = row.child(chips_area);
         if has_any {
-            row = row.child(word_button(theme, "library-clear-chips", "Clear", false, cx, |this, _window, cx| {
-                this.model.browse_mut().clear_filters();
-                this.model.cull_clear_filters();
-                this.library.search.sync_external("");
-                this.after_model_update(cx);
-                cx.notify()
+            row = row.child(word_button(theme, "library-clear-filters", "Clear Filters", false, cx, |this, _window, cx| {
+                clear_library_filters(this, cx);
             }));
         }
-        row.child(div().flex_1())
-            .child(square_button(theme, "library-hide-filters", "✕", "Hide filters", false, cx, |this, _window, cx| {
-                this.library.showing_filters = false;
-                cx.notify();
-            }))
+        row
     });
 
     let body = if !app.model.browse.has_catalog() {
         first_run_state(theme, cx)
     } else if cards.is_empty() {
-        let narrowed = !chips.is_empty() || !app.model.browse.review_filters().is_empty();
-        let album = app.model.browse.folder_filter().is_some_and(|scope| !scope.contains('/'));
-        empty_state(
-            theme,
-            if narrowed { "Nothing matches" } else { "No photographs here" },
-            if narrowed {
-                "Clear filters to see the rest of the Library."
-            } else if album {
-                "This album has no photographs. Import adds a Photos folder."
-            } else {
-                "This folder has no supported photographs."
-            },
-            if narrowed { "Clear Filters" } else { "Import Photos…" },
-            cx,
-            move |this, window, cx| {
-                if narrowed {
-                    this.model.browse_mut().clear_filters();
-                    this.library.search.sync_external("");
+        // A folder is a place, not a filter: an empty folder gets its own note.
+        let narrowed = chips.iter().any(Chip::narrows)
+            || !app.model.browse.review_filters().is_empty();
+        if narrowed {
+            empty_state(
+                theme,
+                "Nothing matches",
+                "Clear filters to see the rest of the Library.",
+                "Clear Filters",
+                cx,
+                |this, _window, cx| clear_library_filters(this, cx),
+            )
+        } else if app.model.browse.set() != Set::All {
+            empty_state(
+                theme,
+                "No photographs in this set",
+                "Choose another set, or show every photograph.",
+                "Show All Photos",
+                cx,
+                |this, _window, cx| {
+                    this.model.library_set(Set::All);
                     this.after_model_update(cx);
                     cx.notify();
+                },
+            )
+        } else {
+            let album = app.model.browse.folder_filter().is_some_and(|scope| !scope.is_empty() && !scope.contains('/'));
+            empty_state(
+                theme,
+                "No photographs here",
+                if album {
+                    "This album has no photographs. Import adds a Photos folder."
                 } else {
-                    this.import_into_library(window, cx);
-                }
-            },
-        )
+                    "This folder has no supported photographs."
+                },
+                "Import Photos…",
+                cx,
+                |this, window, cx| this.import_into_library(window, cx),
+            )
+        }
     } else {
         sheet(app, theme, cards, layout, sheet_w, sheet_h, cx)
     };
@@ -1212,6 +1507,7 @@ fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
         .h(px(28.0))
         .px(px(9.0))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .gap(px(5.0))
         .rounded(px(6.0))
@@ -1253,10 +1549,26 @@ fn open_add_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsAp
     let entries = vec![
         menu_entry("Import Photos…", Command::LibraryImport, has_album, false),
         menu_entry("New Folder…", Command::LibraryNewFolder, has_album, false),
-        menu_entry("New Album…", Command::LibraryNewAlbum, true, false),
         menu_rule(),
         menu_entry("Rescan", Command::LibraryRescan, has_album, false),
     ];
+    open_menu(app, window, entries, cx);
+}
+
+fn open_view_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+    let grid = !app.library.mosaic;
+    let mut entries = vec![
+        menu_entry("Mosaic", Command::LibraryMosaic(true), true, app.library.mosaic),
+        menu_entry("Grid", Command::LibraryMosaic(false), true, !app.library.mosaic),
+        menu_rule(),
+        menu_entry("Larger Thumbnails", Command::LibraryTile(1), grid, false),
+        menu_entry("Smaller Thumbnails", Command::LibraryTile(-1), grid, false),
+        menu_rule(),
+        menu_entry("Inspector", Command::LibraryInspector(!app.library.inspector), true, app.library.inspector),
+    ];
+    let mut review = menu_entry("Review", Command::LibraryReview, app.model.browse.visible_count() > 0, false);
+    review.hint = Some("R".into());
+    entries.push(review);
     open_menu(app, window, entries, cx);
 }
 
@@ -1272,15 +1584,19 @@ fn open_sort_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsA
 
 fn open_analyze_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     let has_root = app.model.browse.has_catalog();
-    let entries = vec![
-        menu_entry("Analyze New", Command::LibraryAnalyzeNew, has_root, false),
-        menu_entry("Analyze All Again", Command::LibraryAnalyzeAll, has_root, false),
-        menu_rule(),
-        menu_entry("Regroup Duplicates & Scenes", Command::LibraryRegroup, has_root, false),
-        menu_entry("Reject Blurry Frames", Command::LibraryRejectBlurry, has_root, false),
-        menu_rule(),
-        menu_entry("Cull Settings…", Command::LibraryCullSettings, true, false),
-    ];
+    let has_selection = !app.model.browse.selection().selected().is_empty();
+    let mut entries = Vec::new();
+    if has_selection {
+        entries.push(menu_entry("Analyze Selected", Command::LibraryAnalyzeSelection, has_root && !app.model.cull.running, false));
+        entries.push(menu_rule());
+    }
+    entries.push(menu_entry("Analyze New", Command::LibraryAnalyzeNew, has_root, false));
+    entries.push(menu_entry("Analyze All Again", Command::LibraryAnalyzeAll, has_root, false));
+    entries.push(menu_rule());
+    entries.push(menu_entry("Regroup Duplicates & Scenes", Command::LibraryRegroup, has_root, false));
+    entries.push(menu_entry("Reject Blurry Frames", Command::LibraryRejectBlurry, has_root, false));
+    entries.push(menu_rule());
+    entries.push(menu_entry("Cull Settings…", Command::LibraryCullSettings, true, false));
     open_menu(app, window, entries, cx);
 }
 
@@ -1417,13 +1733,14 @@ fn step_word(
         .into_any_element()
 }
 
-fn sort_button(theme: &GpuiTheme, title: &str, cx: &mut Context<NegsApp>) -> AnyElement {
+fn sort_button(theme: &GpuiTheme, title: &str, compact: bool, cx: &mut Context<NegsApp>) -> AnyElement {
     let font = theme.ui_font(FontWeight::MEDIUM);
-    div()
+    let mut button = div()
         .id("library-sort")
         .h(px(28.0))
         .px(px(9.0))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .gap(px(5.0))
         .rounded(px(6.0))
@@ -1434,68 +1751,27 @@ fn sort_button(theme: &GpuiTheme, title: &str, cx: &mut Context<NegsApp>) -> Any
         .font(font)
         .text_size(px(10.0))
         .text_color(theme.label)
-        .tooltip(crate::tooltip::tip("Sort", theme))
-        .child("↕")
-        .child(title.to_string())
+        .tooltip(crate::tooltip::tip("Sort", theme));
+    if compact {
+        button = button.child("Sort");
+    } else {
+        button = button.child("↕").child(title.to_string());
+    }
+    button
         .child("▾")
         .on_click(cx.listener(|this, _, window, cx| open_sort_menu(this, window, cx)))
         .into_any_element()
 }
 
-fn mode_group(theme: &GpuiTheme, mosaic: bool, cx: &mut Context<NegsApp>) -> AnyElement {
-    div()
-        .h(px(28.0))
-        .p(px(2.0))
-        .flex()
-        .items_center()
-        .gap(px(1.0))
-        .rounded(px(6.0))
-        .bg(theme.panel)
-        .border_1()
-        .border_color(theme.line)
-        .child(mode_word(theme, "Mosaic", true, mosaic, cx))
-        .child(mode_word(theme, "Grid", false, mosaic, cx))
-        .into_any_element()
-}
-
-fn mode_word(theme: &GpuiTheme, word: &'static str, mosaic: bool, current: bool, cx: &mut Context<NegsApp>) -> AnyElement {
-    let font = theme.ui_font(FontWeight::MEDIUM);
-    let selected = current == mosaic;
-    div()
-        .id(SharedString::from(format!("library-mode-{word}")))
-        .cursor_pointer()
-        .h(px(24.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .rounded(px(4.5))
-        .when(selected, |el| el.bg(theme.panel))
-        .font(font)
-        .text_size(px(10.0))
-        .text_color(if selected { theme.paper } else { theme.dim })
-        .child(word)
-        .on_click(cx.listener(move |this, _, _window, cx| {
-            this.library.mosaic = mosaic;
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
-fn size_word(theme: &GpuiTheme, id: &'static str, word: &'static str, cx: &mut Context<NegsApp>, step: f64) -> AnyElement {
-    let font = theme.ui_font(FontWeight::MEDIUM);
-    div()
-        .id(id)
-        .cursor_pointer()
-        .px(px(3.0))
-        .font(font)
-        .text_size(px(11.0))
-        .text_color(theme.dim)
-        .child(word)
-        .on_click(cx.listener(move |this, _, _window, cx| {
-            this.library.tile = clamp_tile(this.library.tile + step * TILE_STEP);
-            cx.notify();
-        }))
-        .into_any_element()
+/// Clears the scope, search and cull filters; the rail's set stays.
+fn clear_library_filters(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    let set = app.model.browse.set();
+    app.model.browse_mut().clear_filters();
+    app.model.browse_mut().set_set(set);
+    app.library.search.sync_external("");
+    app.model.library_search("");
+    app.after_model_update(cx);
+    cx.notify();
 }
 
 /// One filter chip (`LibraryFilterBar`'s capsule): the scope, a set or a cull
@@ -1512,13 +1788,16 @@ fn chip_button(
 ) -> AnyElement {
     let font = theme.ui_font(FontWeight::MEDIUM);
     let tint = if warn { theme.warn } else { theme.accent };
+    let word: SharedString = word.into();
     div()
         .id(id.into())
         .h(px(21.0))
         .px(px(8.0))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .gap(px(5.0))
+        .max_w(px(180.0))
         .rounded(px(11.0))
         .border_1()
         .border_color(if active { tint.opacity(0.5) } else { theme.line })
@@ -1527,7 +1806,7 @@ fn chip_button(
         .text_size(px(9.5))
         .text_color(if active { tint } else { theme.label })
         .cursor_pointer()
-        .child(word.into())
+        .child(one_line(div().child(word)))
         .child(div().text_size(px(8.5)).text_color(theme.dim).child(count.to_string()))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .into_any_element()
@@ -1627,9 +1906,7 @@ fn first_run_state(theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
                     this.open_sample_library(window, cx)
                 }))
                 .child(empty_link(theme, "library-empty-action", "New Album…", cx, |this, _window, cx| {
-                    this.library.new_album = true;
-                    this.library.new_folder = Some(InlineTextState::new(cx.focus_handle(), ""));
-                    cx.notify();
+                    this.begin_new_album(cx);
                 })),
         )
         .into_any_element()
@@ -1909,7 +2186,6 @@ fn sheet(
 fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Context<NegsApp>) -> AnyElement {
     let font = theme.ui_font(FontWeight::MEDIUM);
     let rating = app.model.browse.current().map(|photo| photo.rating).unwrap_or(0);
-    let can_analyze = !app.model.cull.running;
     div()
         .h(px(SELECTION))
         .flex_shrink_0()
@@ -1944,19 +2220,11 @@ fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Contex
             cx.notify();
         }))
         .child(rating_button(theme, rating, cx))
-        .child(bar_button(theme, "library-selection-analyze", "Analyze", false, cx, move |this, _window, cx| {
-            if !can_analyze {
-                return;
-            }
-            this.model.cull_analyze_selection();
-            this.after_model_update(cx);
-            cx.notify();
-        }))
         .child(div().flex_1())
         .child(bar_button(theme, "library-selection-trash", "Move to Trash…", true, cx, |this, window, cx| {
             this.request_library_delete(None, window, cx)
         }))
-        .child(word_button(theme, "library-selection-clear", "Clear", false, cx, |this, _window, cx| {
+        .child(word_button(theme, "library-selection-deselect", "Deselect", false, cx, |this, _window, cx| {
             this.model.browse.selection_mut().deselect_all();
             cx.notify()
         }))
@@ -2246,13 +2514,7 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
         .child(cull_block(theme, card, settings, cx))
         .child(div().h(px(1.0)).w_full().bg(theme.line))
         .child(open_button(theme, card, cx))
-        .child(
-            div()
-                .flex()
-                .gap(px(6.0))
-                .child(analyze_button(theme, card, cx))
-                .child(reveal_button(theme, card, cx)),
-        )
+        .child(reveal_button(theme, card, cx))
         .child(trash_button(theme, card, cx))
         .children(review_hint.then(|| {
             div()
@@ -2397,19 +2659,6 @@ fn detail_row(theme: &GpuiTheme, label: &'static str, value: String) -> AnyEleme
         .into_any_element()
 }
 
-fn analyze_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
-    let missing = card.missing;
-    let mut button = detail_action(theme, "library-analyze-photo", "Analyze", false);
-    if !missing {
-        button = button.cursor_pointer().on_click(cx.listener(move |this, _, _window, cx| {
-            this.model.cull_analyze_selection();
-            this.after_model_update(cx);
-            cx.notify();
-        }));
-    }
-    button.into_any_element()
-}
-
 fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> AnyElement {
     let font = theme.ui_font(FontWeight::SEMIBOLD);
     let item = card.item();
@@ -2460,8 +2709,8 @@ fn reveal_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> A
     let missing = card.missing;
     let mut button = detail_action(theme, "library-reveal", "Show in Folder", false);
     if !missing {
-        button = button.cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
-            cx.reveal_path(&path);
+        button = button.cursor_pointer().on_click(cx.listener(move |_, _, _, _cx| {
+            crate::reveal::show(std::slice::from_ref(&path));
         }));
     }
     button.into_any_element()
@@ -2736,7 +2985,7 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(calendar_card)
-            .child(more_button(theme, expanded, stats.calendar_months.len(), cx, |this| {
+            .child(more_button(theme, "stats-months-more", expanded, stats.calendar_months.len(), cx, |this| {
                 this.library.stats_all_months = !this.library.stats_all_months;
             }))
             .into_any_element();
@@ -2760,7 +3009,7 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(cameras_card)
-            .child(more_button(theme, expanded, stats.cameras.len(), cx, |this| {
+            .child(more_button(theme, "stats-cameras-more", expanded, stats.cameras.len(), cx, |this| {
                 this.library.stats_all_cameras = !this.library.stats_all_cameras;
             }))
             .into_any_element();
@@ -2789,7 +3038,7 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(lenses_card)
-            .child(more_button(theme, expanded, stats.lenses.len(), cx, |this| {
+            .child(more_button(theme, "stats-lenses-more", expanded, stats.lenses.len(), cx, |this| {
                 this.library.stats_all_lenses = !this.library.stats_all_lenses;
             }))
             .into_any_element();
@@ -2978,7 +3227,7 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(folders_card)
-            .child(more_button(theme, expanded, stats.folders.len(), cx, |this| {
+            .child(more_button(theme, "stats-folders-more", expanded, stats.folders.len(), cx, |this| {
                 this.library.stats_all_folders = !this.library.stats_all_folders;
             }))
             .into_any_element();
@@ -3203,10 +3452,10 @@ fn empty_note(theme: &GpuiTheme, text: &str) -> AnyElement {
 }
 
 /// "Show all N" / "Show less", as the Mac's cards carry it.
-fn more_button(theme: &GpuiTheme, expanded: bool, total: usize, cx: &mut Context<NegsApp>, toggle: impl Fn(&mut NegsApp) + 'static) -> AnyElement {
+fn more_button(theme: &GpuiTheme, id: &'static str, expanded: bool, total: usize, cx: &mut Context<NegsApp>, toggle: impl Fn(&mut NegsApp) + 'static) -> AnyElement {
     let font = theme.ui_font(FontWeight::NORMAL);
     div()
-        .id(SharedString::from(format!("stats-more-{total}-{expanded}")))
+        .id(id)
         .cursor_pointer()
         .font(font)
         .text_size(px(9.0))
@@ -3548,6 +3797,13 @@ fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: 
 // MARK: Actions
 
 impl NegsApp {
+    /// The one album-name flow: the heading, the add menu and File use it.
+    pub fn begin_new_album(&mut self, cx: &mut Context<Self>) {
+        self.library.new_album = true;
+        self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
+        cx.notify();
+    }
+
     /// First run: unpack the samples into app data, add them to the catalog
     /// and open the first in Develop. The Library keeps them for later.
     pub fn open_sample_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3646,9 +3902,9 @@ pub fn open_in_develop(app: &mut NegsApp, item: Item, window: &mut Window, cx: &
     cx.notify();
 }
 
-/// Review (R, the rail, the toolbar): the current photograph first in the
+/// Review (R, the rail, the View menu): the current photograph first in the
 /// filtered set, with its details rail.
-fn begin_review(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+pub(crate) fn begin_review(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     if app.model.browse.visible_count() == 0 {
         return;
     }
@@ -3768,7 +4024,7 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
                 true
             }
             "escape" => {
-                if app.model.browse.chips().is_empty() {
+                if app.model.browse.chips().is_empty() && app.model.browse.review_filters().is_empty() {
                     return false;
                 }
                 app.model.browse_mut().clear_filters();

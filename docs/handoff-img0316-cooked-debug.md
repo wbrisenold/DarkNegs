@@ -1,5 +1,8 @@
 # Next-session handoff: debug IMG_0316 + COOKED first
 
+> **Historical handoff.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 ## Resolution (2026-10-31)
 
 **Pair and symptom.** The user confirmed that native Reference CPU and web CPU are

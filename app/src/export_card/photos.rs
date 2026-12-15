@@ -1,8 +1,10 @@
 //! Photos export surface: destination, named frames, queue and batch progress.
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, Bounds, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    Pixels, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px, size,
     prelude::FluentBuilder,
 };
 use negs_app::batch::{Existing, Naming};
@@ -27,6 +29,7 @@ const ROW_LABEL: f32 = 104.0;
 const ROW_GAP: f32 = 8.0;
 const SIZE_W: f32 = 132.0;
 const SIZE_H: f32 = 52.0;
+const PREVIEW_H: f32 = 240.0;
 
 fn field_key(app: &mut NegsApp, event: &KeyDownEvent, which: u8, window: &mut Window, cx: &mut Context<NegsApp>) {
     let Some(card) = app.export_card.as_mut() else { return };
@@ -358,6 +361,20 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     let (word_ink, hover_fill) = (theme.paper, theme.subtle_hover);
     let heading = if job.exports() { "Quick Export" } else { "Save Preview" };
     let subtitle = if job.exports() { job.title() } else { "The preview, as shown.".to_string() };
+    // The card previews the photo on screen, never an older export. A batch
+    // shows it only when that photo is one of the queue's.
+    let previews_open = matches!(&job, Job::Export | Job::Preview)
+        || app.model.library_item().is_some_and(|item| card.queue.contains(&item));
+    let preview = previews_open.then(|| current_preview(app, theme, PREVIEW_H)).flatten();
+    let recrop = matches!(&job, Job::Export).then(|| {
+        sheet_secondary("export-recrop", "Recrop", theme, cx, |this, _window, cx| {
+            this.recrop_return = true;
+            close(this, cx);
+            this.model.begin_crop();
+            this.after_model_update(cx);
+            cx.notify();
+        })
+    });
 
     // A labelled row of word choices. Chosen: paper ink, track wash, pencil underline.
     type Pick = Box<dyn Fn(&mut Choices)>;
@@ -694,8 +711,11 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
                 .items_center()
                 .gap(px(12.0))
                 .child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).child(heading))
-                .child(div().font(sub_font).text_size(px(sub_size)).text_color(theme.dim).child(subtitle)),
+                .child(div().font(sub_font).text_size(px(sub_size)).text_color(theme.dim).child(subtitle))
+                .child(div().flex_1())
+                .when_some(recrop, |d, button| d.child(button)),
         )
+        .when_some(preview, |d, preview| d.child(div().pt(px(12.0)).child(preview)))
         .child(destination)
         .child(div().w_full().h(px(1.0)).bg(theme.line).mt(px(SHEET_RULE)))
         .child(body)
@@ -714,6 +734,111 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     Some(card_el.into_any_element())
 }
 
+/// The last finished frame, once it matches the batch's last written file.
+fn finished_preview(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, height: f32) -> Option<AnyElement> {
+    if app.model.exporting {
+        return None;
+    }
+    let path = if let Some(path) = app.export_destination.as_ref().filter(|path| path.is_file()) {
+        path
+    } else {
+        let run = app.model.batch.as_ref()?;
+        run.journal.items.iter().rev().find_map(|item| item.written.as_ref())?
+    };
+    if app.export_preview_path.as_ref() != Some(path) {
+        return None;
+    }
+    let preview = app.export_preview.as_ref()?;
+    // The image may still be the one before this file finished loading.
+    if preview.slide_id != path.display().to_string() {
+        return None;
+    }
+    let image = preview.image.clone();
+    let (width, height_px) = (preview.width, preview.height);
+    Some(preview_frame(image, width, height_px, theme, height, "Exported"))
+}
+
+/// The open photograph as cropped now, before export.
+fn current_preview(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, height: f32) -> Option<AnyElement> {
+    if app.model.source.is_none() || app.model.cropping() {
+        return None;
+    }
+    // Never a placeholder or a stand-in: the developed frame, or none.
+    let picture = app.model.image.as_ref()?;
+    if let Some(image) = app.canvas.whole_image_at(app.model.revision()) {
+        let dimensions = image.size(0);
+        let (width, height_px) = (dimensions.width.0 as u32, dimensions.height.0 as u32);
+        return Some(preview_frame(image, width, height_px, theme, height, "Current crop"));
+    }
+    // A border is part of the exported frame; a borderless preview would lie.
+    if app.model.state.border.enabled {
+        return None;
+    }
+    // Zoomed, or not painted yet: the model's frame still has the crop, turned.
+    let (rgba, width, height_px) = picture.shown_pixels(&app.model.state.crop, app.model.state.orientation(), 520 * 360)?;
+    let mut bgra = Vec::with_capacity(rgba.len());
+    for pixel in rgba.chunks_exact(4) {
+        bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+    }
+    let image = crate::color_display::bgra_to_render_image(bgra, width as u32, height_px as u32);
+    Some(preview_frame(image, width as u32, height_px as u32, theme, height, "Current crop"))
+}
+
+fn preview_frame(
+    image: Arc<RenderImage>,
+    width: u32,
+    height_px: u32,
+    theme: &crate::theme_gpui::GpuiTheme,
+    height: f32,
+    label: &'static str,
+) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(div().text_size(px(10.5)).text_color(theme.dim).child(label))
+        .child(
+            div()
+                .w_full()
+                .h(px(height))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(theme.line)
+                .bg(theme.canvas)
+                .overflow_hidden()
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds: Bounds<Pixels>, _, window, _| {
+                            let area = preview_area(bounds, width, height_px);
+                            let _ = window.paint_image(area, area, Default::default(), image.clone(), 0, false);
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
+        .into_any_element()
+}
+
+fn preview_area(frame: Bounds<Pixels>, image_width: u32, image_height: u32) -> Bounds<Pixels> {
+    let width = f32::from(frame.size.width);
+    let height = f32::from(frame.size.height);
+    if width <= 0.0 || height <= 0.0 || image_width == 0 || image_height == 0 {
+        return frame;
+    }
+    let scale = (width / image_width as f32).min(height / image_height as f32);
+    let draw_width = image_width as f32 * scale;
+    let draw_height = image_height as f32 * scale;
+    Bounds {
+        origin: point(
+            px(f32::from(frame.origin.x) + (width - draw_width) * 0.5),
+            px(f32::from(frame.origin.y) + (height - draw_height) * 0.5),
+        ),
+        size: size(px(draw_width), px(draw_height)),
+    }
+}
+
 /// The card for a batch under way or ended: the list, each photograph's
 /// seconds or estimate, the total, and what can be done from here.
 pub(super) fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
@@ -724,6 +849,7 @@ pub(super) fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
     let (title_font, title_size) = theme.serif_spec(20.0, 600.0, false);
     let (line_font, line_size) = theme.serif_spec(13.5, 400.0, true);
     let (done, failed) = run.rule_parts();
+    let finished = finished_preview(app, theme, 150.0);
     let fallback = estimate_base(app, run.journal.options.export_engine(), run.journal.options.social.is_some());
     let elapsed = run.current_started.map(|start| start.elapsed().as_secs_f64()).unwrap_or(0.0);
     let mut left = 0.0;
@@ -812,6 +938,9 @@ pub(super) fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
     if let Some(first) = run.failures().first().and_then(|i| i.reason.clone()) {
         card = card.child(div().pt(px(10.0)).font(line_font).text_size(px(line_size)).text_color(dim).overflow_hidden().text_ellipsis().line_clamp(2).child(first));
     }
+    if let Some(preview) = finished {
+        card = card.child(div().pt(px(12.0)).child(preview));
+    }
     let mut buttons = div().flex().items_center().justify_end().gap(px(10.0)).pt(px(18.0));
     if run.running {
         buttons = buttons.child(render_outlined_button("export-progress-cancel", "Cancel", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
@@ -829,13 +958,16 @@ pub(super) fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
     buttons = buttons
         .child(render_outlined_button("export-progress-show", "Show in Files", true, None, theme, cx, |this: &mut NegsApp, _w, cx| {
             let (folder, written) = this.model.batch_written();
-            match written.first() {
-                Some(file) => cx.reveal_path(file),
-                None => cx.open_with_system(&folder),
+            if !written.is_empty() {
+                crate::reveal::show(&written);
+            } else if let Some(path) = this.export_destination.as_ref().filter(|path| path.is_file()) {
+                crate::reveal::show(std::slice::from_ref(path));
+            } else {
+                crate::reveal::open_folder(&folder);
             }
             cx.notify();
         }))
-        .child(render_outlined_button("export-progress-close", "Close", true, None, theme, cx, |this: &mut NegsApp, _w, cx| close(this, cx)));
+        .child(render_outlined_button("export-progress-close", "Close", true, None, theme, cx, |this: &mut NegsApp, _w, cx| this.close_progress(cx)));
     div()
         .id("export-progress-panel")
         .w(px(600.0)).max_w(gpui::relative(0.92))

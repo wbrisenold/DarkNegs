@@ -9,16 +9,26 @@
 // its statistics do not. Same `base_seed` + same image dimensions reproduce
 // the same noise.
 //
-// The host dispatches it once per sub-layer. Each pixel locates its density
-// on the total curve, reads the sub-layer's density there, adds the
-// sub-layer's floor, draws the grain and writes it to `out` (or adds it, with
-// `accumulate`). The dye-cloud blur, the micro-structure, the pixel blur, the
-// unsharp mask and the floor removal are later passes.
+// The host dispatches it once per sub-layer when a dye-cloud blur is real,
+// and once for all sub-layers when every blur is the identity (`fused`).
+// Each pixel locates its density on the total curve, reads each sub-layer's
+// density there, adds that sub-layer's floor, draws the grain and writes it
+// to `out` (or adds it, with `accumulate`). The dye-cloud blur, the
+// micro-structure, the pixel blur, the unsharp mask and the floor removal are
+// later passes.
+
+const MAX_SUB_LAYERS: u32 = 4u;
 
 struct Params {
+    // Per-sub-layer fields, .xyz = channels.
+    density_min_layers: array<vec4<f32>, MAX_SUB_LAYERS>,
+    density_max_layers: array<vec4<f32>, MAX_SUB_LAYERS>,
+    n_particles_per_pixel_layers: array<vec4<f32>, MAX_SUB_LAYERS>,
+    grain_uniformity: vec4<f32>,
     n_pixels: u32,
     n_samples: u32,
     n_layers: u32,
+    // Sub-layer for a per-layer dispatch; ignored when `fused` is 1.
     layer: u32,
     base_seed: u32,
     // 1 = B&W monochrome grain: all lanes share the channel-0 RNG stream,
@@ -29,14 +39,15 @@ struct Params {
     // 1 = positive film: densities are negated to locate them on the
     // (negated, rising) total curve.
     positive: u32,
-    density_min: vec4<f32>,            // this sub-layer's floor, .xyz
-    density_max: vec4<f32>,            // this sub-layer's absolute maximum
-    n_particles_per_pixel: vec4<f32>,  // 0 = noise-free (RMS granularity 0)
-    grain_uniformity: vec4<f32>,
+    // 1 = draw every sub-layer in this dispatch and sum into `out`.
+    fused: u32,
     tile_width: u32,
     tile_origin_x: u32,
     tile_origin_y: u32,
     full_width: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -267,11 +278,11 @@ fn sample_binomial(n: f32, p: f32, rng: ptr<function, Rng>) -> f32 {
 
 // Upstream `fast_interp`: the end samples outside the curve, else a binary
 // search for the last sample at or below `x` (`searchsorted(side='right')`).
-fn layer_density(x: f32, ch: u32) -> f32 {
+fn layer_density(x: f32, layer: u32, ch: u32) -> f32 {
     let k = params.n_samples;
     let layers_base = 6u * k;
     let stride = params.n_layers * 3u;
-    let off = params.layer * 3u + ch;
+    let off = layer * 3u + ch;
     if x <= curves[ch] {
         return curves[layers_base + off];
     }
@@ -314,39 +325,47 @@ fn main(
     let gidx = (ly + params.tile_origin_y) * params.full_width + (lx + params.tile_origin_x);
     let base = idx * 3u;
     let sign = select(1.0, -1.0, params.positive != 0u);
+    // Fused: every sub-layer in one dispatch, summed in sub-layer order so the
+    // result is bit-identical to the per-layer draws. Per-layer: one layer.
+    let first = select(params.layer, 0u, params.fused != 0u);
+    let last = select(params.layer + 1u, params.n_layers, params.fused != 0u);
 
-    for (var ch: u32 = 0u; ch < 3u; ch++) {
-        let dmax = params.density_max[ch];
-        let npp = params.n_particles_per_pixel[ch];
-        let gu = params.grain_uniformity[ch];
+    for (var l = first; l < last; l++) {
+        for (var ch: u32 = 0u; ch < 3u; ch++) {
+            let dmax = params.density_max_layers[l][ch];
+            let npp = params.n_particles_per_pixel_layers[l][ch];
+            let gu = params.grain_uniformity[ch];
 
-        let d_in = layer_density(sign * density_cmy[base + ch], ch) + params.density_min[ch];
-        let p = clamp(d_in / dmax, 1e-6, 1.0 - 1e-6);
-        var value: f32;
-        if npp <= 0.0 {
-            // Noise-free limit: infinitely many grains develop the mean.
-            value = p * dmax;
-        } else {
-            let od_particle = dmax / npp;
-            let saturation = 1.0 - p * gu * (1.0 - 1e-6);
-            let lambda = npp / saturation;
-            // The CPU's stream split, seed = ch + 10·sub-layer, mixed with the
-            // pixel index; SplitMix decorrelates the small integers before they
-            // are combined. Monochrome (B&W) shares channel 0's stream.
-            var seed_ch = ch;
-            if params.monochrome != 0u {
-                seed_ch = 0u;
+            let d_in = layer_density(sign * density_cmy[base + ch], l, ch)
+                + params.density_min_layers[l][ch];
+            let p = clamp(d_in / dmax, 1e-6, 1.0 - 1e-6);
+            var value: f32;
+            if npp <= 0.0 {
+                // Noise-free limit: infinitely many grains develop the mean.
+                value = p * dmax;
+            } else {
+                let od_particle = dmax / npp;
+                let saturation = 1.0 - p * gu * (1.0 - 1e-6);
+                let lambda = npp / saturation;
+                // The CPU's stream split, seed = ch + 10·sub-layer, mixed with the
+                // pixel index; SplitMix decorrelates the small integers before they
+                // are combined. Monochrome (B&W) shares channel 0's stream.
+                var seed_ch = ch;
+                if params.monochrome != 0u {
+                    seed_ch = 0u;
+                }
+                let layer_seed = seed_ch + l * 10u + params.base_seed;
+                var rng = Rng(splitmix32(layer_seed) ^ splitmix32(gidx), (splitmix32(gidx ^ 0x9e3779b9u) << 1u) | 1u);
+                let n_seeds = sample_poisson(lambda, &rng);
+                let developed = sample_binomial(n_seeds, p, &rng);
+                value = developed * od_particle * saturation;
             }
-            let layer_seed = seed_ch + params.layer * 10u + params.base_seed;
-            var rng = Rng(splitmix32(layer_seed) ^ splitmix32(gidx), (splitmix32(gidx ^ 0x9e3779b9u) << 1u) | 1u);
-            let n_seeds = sample_poisson(lambda, &rng);
-            let developed = sample_binomial(n_seeds, p, &rng);
-            value = developed * od_particle * saturation;
-        }
-        if params.accumulate != 0u {
-            out[base + ch] = out[base + ch] + value;
-        } else {
-            out[base + ch] = value;
+            let accumulate = params.fused != 0u && l > 0u || params.accumulate != 0u;
+            if accumulate {
+                out[base + ch] = out[base + ch] + value;
+            } else {
+                out[base + ch] = value;
+            }
         }
     }
 }

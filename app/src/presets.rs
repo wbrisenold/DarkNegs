@@ -455,29 +455,8 @@ impl PresetsState {
     pub fn show_presets_folder(target: Option<&Path>) {
         let folder = Library::default().folder;
         let _ = std::fs::create_dir_all(&folder);
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(file) = target.filter(|p| p.exists()) {
-                let _ = Command::new("open").arg("-R").arg(file).spawn();
-            } else {
-                let _ = Command::new("open").arg(&folder).spawn();
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if let Some(file) = target.filter(|p| p.exists()) {
-                let _ = Command::new("explorer.exe")
-                    .arg(format!("/select,{}", file.display()))
-                    .spawn();
-            } else {
-                let _ = Command::new("explorer.exe").arg(&folder).spawn();
-            }
-        }
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        {
-            let _ = target;
-            let _ = Command::new("xdg-open").arg(&folder).spawn();
-        }
+        let _ = target;
+        let _ = Command::new("xdg-open").arg(&folder).spawn();
     }
 
     fn handle_rename_key(
@@ -488,11 +467,7 @@ impl PresetsState {
         cx: &mut Context<NegsApp>,
     ) {
         let key = event.keystroke.key.as_str();
-        let cmd = if cfg!(target_os = "macos") {
-            event.keystroke.modifiers.platform
-        } else {
-            event.keystroke.modifiers.control
-        };
+        let cmd = event.keystroke.modifiers.control;
 
         if key == "enter" {
             self.commit_rename(model, window, cx);
@@ -809,11 +784,6 @@ fn render_preset_tile(
 ) -> impl IntoElement + use<> {
     let is_invalid = matches!(detail, PresetDetail::Invalid(_));
     let is_valid = matches!(detail, PresetDetail::Valid { .. });
-    let is_renaming = app
-        .presets
-        .renaming
-        .as_ref()
-        .is_some_and(|r| r.file.path == file.path);
     let is_drag_source = drag_state.is_some_and(|d| d.from == index);
     let hovering = app.presets.hovered == Some(index);
 
@@ -884,8 +854,7 @@ fn render_preset_tile(
     });
 
     let (name_font, name_size) = theme.serif_spec(15.0, if applied { 600.0 } else { 400.0 }, false);
-    let name_block = if is_renaming {
-        let rename = app.presets.renaming.as_ref().unwrap();
+    let name_block = if let Some(rename) = app.presets.renaming.as_ref().filter(|rename| rename.file.path == file.path) {
         let (before, after) = rename.before_and_after_cursor();
         let before = before.to_string();
         let after = after.to_string();
@@ -1145,7 +1114,7 @@ fn render_empty_state(
     let (title_font, title_size) = theme.serif_spec(21.0, 500.0, false);
     let (body_font, body_size) = theme.serif_spec(14.0, 400.0, true);
     let (new_font, _) = theme.serif_spec(14.0, 400.0, false);
-    let shortcut = if cfg!(target_os = "macos") { "⇧⌘O" } else { "Ctrl+Shift+O" };
+    let shortcut = "Ctrl+Shift+O";
     div()
         .flex_1()
         .w_full()

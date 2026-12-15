@@ -19,6 +19,8 @@ pub struct Decoded {
     pub height: u32,
     /// The photograph's full size, oriented.
     pub full: Size,
+    /// RAW pixels came from the camera's embedded JPEG, not a develop.
+    pub from_camera: bool,
 }
 
 #[cfg(windows)]
@@ -123,7 +125,7 @@ mod backend {
             converter.GetSize(&mut ow, &mut oh)?;
             let mut rgba = vec![0u8; ow as usize * oh as usize * 4];
             converter.CopyPixels(std::ptr::null(), ow * 4, &mut rgba)?;
-            Ok(Decoded { rgba, width: ow, height: oh, full })
+            Ok(Decoded { rgba, width: ow, height: oh, full, from_camera: false })
         }
     }
 
@@ -206,7 +208,7 @@ mod backend {
         }
         let rgba = image.to_rgba8();
         let (ow, oh) = rgba.dimensions();
-        Ok(Decoded { rgba: rgba.into_raw(), width: ow, height: oh, full })
+        Ok(Decoded { rgba: rgba.into_raw(), width: ow, height: oh, full, from_camera: false })
     }
 
     pub fn decode_file(path: &Path, max_pixels: u32, _color_managed: bool) -> Result<Decoded> {
@@ -262,28 +264,29 @@ pub fn raw_preview(path: &Path, max_pixels: u32) -> Result<Decoded> {
             serde_json::json!({"fast": true, "find_ms": ms(found), "decode_ms": ms(started.elapsed() - found), "preview": [preview.width, preview.height], "ok": decoded.is_ok()})
         });
         if let Ok(decoded) = decoded {
-            return Ok(Decoded { full: Size::new(decoded.width as f64, decoded.height as f64), ..decoded });
+            return Ok(Decoded { full: Size::new(decoded.width as f64, decoded.height as f64), from_camera: true, ..decoded });
         }
     }
     let (rgba, width, height) = spektrafilm_io::raw::thumbnail_rgba(path, max_pixels)?;
     if width == 0 || height == 0 {
         bail!("Empty preview");
     }
-    Ok(Decoded { rgba, width, height, full: Size::new(width as f64, height as f64) })
+    Ok(Decoded { rgba, width, height, full: Size::new(width as f64, height as f64), from_camera: false })
 }
 
 /// The photograph at once, laid out at its full size so the canvas doesn't
-/// jump when the developed render arrives. RAW: the embedded preview.
-pub fn placeholder(path: &Path) -> Option<(Picture, Size)> {
-    let (rgba, width, height, full) = placeholder_pixels(path)?;
-    Some((Picture::new(rgba, width, height), full))
+/// jump when the developed render arrives. RAW: the embedded JPEG, else a
+/// FlashRaw develop; the flag says which.
+pub fn placeholder(path: &Path) -> Option<(Picture, Size, bool)> {
+    let (rgba, width, height, full, from_camera) = placeholder_pixels(path)?;
+    Some((Picture::new(rgba, width, height), full, from_camera))
 }
 
 /// `placeholder`'s RGBA pixels, kept on the CPU (Compare's stand-in).
-pub fn placeholder_pixels(path: &Path) -> Option<(Vec<u8>, u32, u32, Size)> {
+pub fn placeholder_pixels(path: &Path) -> Option<(Vec<u8>, u32, u32, Size, bool)> {
     com_thread();
     let decoded = if is_raw(path) { raw_preview(path, 2048).ok()? } else { decode_file(path, 2048, false).ok()? };
-    Some((decoded.rgba, decoded.width, decoded.height, decoded.full))
+    Some((decoded.rgba, decoded.width, decoded.height, decoded.full, decoded.from_camera))
 }
 
 /// Show Original for JPEG, PNG and TIFF: the file itself with its colour

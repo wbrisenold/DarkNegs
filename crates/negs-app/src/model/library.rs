@@ -7,7 +7,7 @@
 //! undo steps share the editor's undo stack; another app's changes show when
 //! the folder changes or the window is activated.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -31,14 +31,19 @@ pub struct Shelf {
     /// A photograph opened before the catalog: the library opens it when the
     /// catalog arrives, as the Mac's `readoptSidecarEdits` does.
     pending: bool,
+    pending_base: Option<crate::state::EditState>,
     /// The edits a session from before the library kept, for `pending`.
     legacy: Option<crate::state::EditState>,
+    /// The editor state a before-catalog open started with: edits made since
+    /// are kept when the catalog arrives.
     /// The open item whose edits the editor couldn't show: never synced.
     blocked: Option<Item>,
     /// The newest defaults table's film and paper, read once.
     table_stocks: std::cell::OnceCell<(String, String)>,
     save_due: Option<Instant>,
     save_timer: bool,
+    /// The last save error shown, cleared when a later save succeeds.
+    save_failure: Option<String>,
     /// The note in the status line ("★★★", "Edits Pasted"), and its serial.
     pub note: Option<(Note, u64)>,
     serial: u64,
@@ -60,11 +65,13 @@ impl Default for Shelf {
             generation: 0,
             opening: None,
             pending: false,
+            pending_base: None,
             legacy: None,
             blocked: None,
             table_stocks: std::cell::OnceCell::new(),
             save_due: None,
             save_timer: false,
+            save_failure: None,
             note: None,
             serial: 0,
             enabled: !cfg!(test),
@@ -75,7 +82,7 @@ impl Default for Shelf {
 }
 
 /// The edits of a photograph left alone a second are saved.
-const SAVE_DELAY: Duration = Duration::from_secs(1);
+const SAVE_DELAY: Duration = Duration::from_millis(250);
 
 impl Model {
     // MARK: What the strip and menus show
@@ -104,10 +111,16 @@ impl Model {
         self.source.as_ref().is_some_and(|source| self.browse.photos().iter().any(|photo| &photo.file.path == source))
     }
 
-    /// The strip's photographs: the catalog's when the open one is in it, else
-    /// the folder library's.
+    /// Catalog owns Develop strip: open photograph in it, no mark filter on
+    /// folder library, grid (always folder library's) closed.
+    pub fn catalog_owns_strip(&self) -> bool {
+        !self.shelf.in_grid && self.catalog_shows_source() && self.shelf.library.as_ref().is_none_or(|library| !library.filter().active())
+    }
+
+    /// Strip's photographs: catalog's while it owns strip, else folder
+    /// library's (filtered when mark filter on).
     pub fn develop_items(&self) -> Vec<Item> {
-        if self.catalog_shows_source() {
+        if self.catalog_owns_strip() {
             return self.browse.shown().iter().map(|photo| photo.item()).collect();
         }
         self.shown_items()
@@ -132,12 +145,29 @@ impl Model {
             return targets;
         }
         if self.shelf.in_grid {
-            let targets = self.shelf.selection.ordered(&self.shown_items());
-            if !targets.is_empty() {
-                return targets;
-            }
+            // An empty grid has no visible target: never fall back to the
+            // open photograph behind it.
+            return self.shelf.selection.ordered(&self.shown_items());
         }
         self.library_item().into_iter().collect()
+    }
+
+    /// A mark written through the catalog: the folder library takes the
+    /// written values into its summaries, so counts and the filter follow.
+    pub(super) fn library_marks_written(&mut self, items: &[Item]) {
+        let Some(library) = self.shelf.library.as_mut() else { return };
+        for item in items {
+            let Some(photo) = self.browse.photos().iter().find(|p| p.file.path == item.photo) else { continue };
+            library.apply_mark(item, photo.rating, photo.flag);
+        }
+    }
+
+    /// The library wrote marks: the catalog takes the new values into its
+    /// photos, so strip marks and Raise/Lower read the true rating.
+    pub(super) fn catalog_marks_updated(&mut self) {
+        let Some(library) = self.shelf.library.as_ref() else { return };
+        let marks: HashMap<&Path, (u8, Option<Flag>)> = library.item_marks().collect();
+        self.browse.apply_marks(|path| marks.get(path).copied());
     }
 
     /// A context menu's targets while its command runs, else nothing.
@@ -161,11 +191,22 @@ impl Model {
         if let Some(targets) = &self.shelf.acting_on {
             return targets.clone();
         }
-        let Some(open) = self.library_item() else { return vec![] };
-        if !(self.prefs.filmstrip_visible || self.shelf.in_grid) || self.shelf.selection.selected().is_empty() {
+        let Some(open) = self.library_item().or_else(|| {
+            let source = self.source.as_ref()?;
+            self.browse.photos().iter().find(|photo| &photo.file.path == source).map(|photo| photo.item())
+        }) else { return vec![] };
+        if !(self.prefs.filmstrip_visible || self.shelf.in_grid) {
             return vec![open];
         }
-        let targets = self.shelf.selection.ordered(&self.shown_items());
+        // Develop strip is catalog's selection, not Library grid's, while
+        // catalog owns it.
+        let catalog_strip = self.catalog_owns_strip();
+        let selection = if catalog_strip { self.browse.selection() } else { &self.shelf.selection };
+        if selection.selected().is_empty() {
+            return vec![open];
+        }
+        let order = self.develop_items();
+        let targets = selection.ordered(&order);
         if targets.is_empty() { vec![open] } else { targets }
     }
 
@@ -216,8 +257,16 @@ impl Model {
 
     // MARK: Opening
 
-    /// Opens a photograph or one of its duplicates.
+    /// Opens a photograph or one of its duplicates. One already open stays
+    /// as it is, with its zoom and its history.
     pub fn open_item(&mut self, item: Item) {
+        if self.library_item().as_ref() == Some(&item) {
+            // As a click outside the tray: the stock being tried is kept.
+            self.end_tray(true);
+            self.workspace = super::Workspace::Develop;
+            self.mark(dirty::CHROME | dirty::LAYOUT);
+            return;
+        }
         let photo = item.photo.clone();
         self.shelf.opening = Some(item);
         self.open(&photo);
@@ -386,8 +435,8 @@ impl Model {
         true
     }
 
-    /// What the library measures edits from: the catalog's defaults, films
-    /// and papers, and Settings › New photographs.
+    /// What the library measures edits from: catalog defaults, films, papers,
+    /// and Settings › New photographs, including output tone.
     fn library_defaults(&self, library: &Library) -> negs_library::EditDefaults {
         let library_prefs = &self.prefs.library;
         let base = negs_library::EditDefaults {
@@ -395,9 +444,11 @@ impl Model {
             table_paper: library.defaults().table_paper.clone(),
             ..library.defaults().clone()
         };
+        let mut params = self.defaults.clone();
+        crate::json::set(&mut params, "io.render_look", serde_json::Value::String(self.prefs.new_photo_render_look.clone()));
         map::edit_defaults(
             &base,
-            &self.defaults,
+            &params,
             &self.nullable_paths,
             &self.stocks,
             (library_prefs.new_photo_film.as_deref(), library_prefs.new_photo_paper.as_deref()),
@@ -422,6 +473,9 @@ impl Model {
         }
         let Some(library) = &self.shelf.library else { return };
         let defaults = self.library_defaults(library);
+        // A crop being drawn and the editor's state reach the library before
+        // it opens the photograph again.
+        self.library_sync();
         let library = self.shelf.library.as_mut().expect("library");
         library.set_defaults(defaults);
         let item = match (library.open_item().cloned(), &self.source) {
@@ -433,6 +487,25 @@ impl Model {
         if let Some(problem) = opened.problem.clone() {
             self.error = Some(problem);
             self.mark(dirty::ERROR);
+        }
+        // Edits made before the catalog arrived are not thrown away: only
+        // the fields the photographer changed go over the saved edits.
+        let pending_edit = self.shelf.pending_base.take().and_then(|base| {
+            let mut now = self.previews.tray.as_ref().map_or_else(|| self.state.clone(), |t| t.before.clone());
+            if let Some(session) = &self.crop_session {
+                now.crop = session.settings();
+            }
+            if now == base {
+                return None;
+            }
+            let saved = map::from_library(&opened.state, self.prefs.limits_preview()).ok()?;
+            Some(merge_pending_edits(&base, &now, &saved))
+        });
+        if opened.problem.is_none()
+            && let Some(edits) = &pending_edit
+        {
+            let library = self.shelf.library.as_mut().expect("library");
+            library.edit(map::to_library(edits));
         }
         // A session from before the library: its edits go to a sidecar without any.
         if let Some(legacy) = self.shelf.legacy.take().filter(|_| opened.problem.is_none()) {
@@ -449,7 +522,10 @@ impl Model {
         self.negative.opening = true;
         self.show_library_state();
         self.negative.opening = false;
-        if self.shelf.library.as_ref().is_some_and(Library::unsaved) {
+        if pending_edit.is_some() {
+            // Edits made before the catalog arrived are written now.
+            let _ = self.library_flush();
+        } else if self.shelf.library.as_ref().is_some_and(Library::unsaved) {
             self.library_edited();
         }
         self.mark(dirty::STRIP);
@@ -475,7 +551,7 @@ impl Model {
     pub(super) fn library_sync(&mut self) {
         let Some(library) = self.shelf.library.as_mut() else { return };
         let Some(open) = library.open_item() else { return };
-        if !self.source.as_ref().is_some_and(|s| *s == open.photo) {
+        if !self.source.as_ref().is_some_and(|s| crate::platform::same_file(s, &open.photo)) {
             return;
         }
         // Edits this editor can't show are never replaced by what it shows.
@@ -491,10 +567,18 @@ impl Model {
         library.edit(map::to_library(&state));
     }
 
-    /// An edit: saved a second after the last one.
+    /// An edit: saved 250 ms after the last one. Nothing is scheduled when
+    /// the library already has what the editor shows.
     pub(super) fn library_edited(&mut self) {
         if self.shelf.library.as_ref().and_then(Library::open_item).is_none() {
             return;
+        }
+        // The first change of a gesture syncs; later ones only reschedule.
+        if self.shelf.save_due.is_none() {
+            self.library_sync();
+            if !self.shelf.library.as_ref().is_some_and(Library::unsaved) {
+                return;
+            }
         }
         self.shelf.save_due = Some(Instant::now() + SAVE_DELAY);
         if !self.shelf.save_timer {
@@ -525,20 +609,108 @@ impl Model {
         }
     }
 
-    /// Writes the open photograph's edits now, if they changed.
-    pub fn library_save(&mut self) {
+    /// How the open photograph's edits stand against its sidecar.
+    pub fn save_state(&self) -> super::SaveState {
+        let Some(library) = &self.shelf.library else { return super::SaveState::Idle };
+        if library.open_item().is_none() {
+            return super::SaveState::Idle;
+        }
+        if self.shelf.blocked.is_some() || library.open_blocked() {
+            return super::SaveState::Blocked;
+        }
+        if self.shelf.save_due.is_some() || library.unsaved() {
+            return super::SaveState::Saving;
+        }
+        super::SaveState::Saved
+    }
+
+    /// Why the open photograph isn't saved, for the bar: its edits can't be
+    /// read here, or the last write failed.
+    pub fn save_problem(&self) -> Option<String> {
+        if self.shelf.blocked.is_some() {
+            return Some("its edits can’t be read by this version".into());
+        }
+        self.shelf.library.as_ref().and_then(Library::open_problem)
+    }
+
+    /// Pastes kept edits onto the strip's targets, the open one in place, as
+    /// Copy Edits then Paste Edits does.
+    pub fn apply_look_state(&mut self, state: crate::state::EditState) -> bool {
+        let targets = self.edit_targets();
+        if targets.is_empty() || !self.can_change_library() {
+            return false;
+        }
+        self.library_action(
+            |library| library.paste_edits_from(&targets, map::to_library(&state), EditGroup::standard()),
+            None,
+        )
+    }
+
+    /// Writes the open photograph's edits now, if they changed. Err is the
+    /// reason the write failed; the edits stay in memory and the next save
+    /// tries again.
+    pub fn library_flush(&mut self) -> Result<(), String> {
         self.shelf.save_due = None;
         self.library_sync();
-        let Some(library) = self.shelf.library.as_mut() else { return };
+        let Some(library) = self.shelf.library.as_mut() else { return Ok(()) };
         let was_edited = library.open_item().map(|i| library.summary(i).edited);
-        if let Err(error) = library.save() {
-            self.error = Some(error);
-            self.mark(dirty::ERROR);
-        }
+        let result = library.save();
         let library = self.shelf.library.as_ref().expect("library");
         if library.open_item().map(|i| library.summary(i).edited) != was_edited {
             self.mark(dirty::STRIP);
         }
+        match result {
+            Ok(()) => {
+                // A write that failed before and succeeded now clears its error.
+                if let Some(old) = self.shelf.save_failure.take()
+                    && self.error.as_deref() == Some(old.as_str())
+                {
+                    self.error = None;
+                    self.mark(dirty::ERROR);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.shelf.save_failure = Some(error.clone());
+                self.error = Some(error.clone());
+                self.mark(dirty::ERROR);
+                Err(error)
+            }
+        }
+    }
+
+    /// Writes the open photograph's edits now, if they changed.
+    pub fn library_save(&mut self) {
+        let _ = self.library_flush();
+    }
+
+    /// Before another photograph opens: saves this one and verifies the write.
+    /// Err refuses the open and keeps the request for Retry or Open Anyway.
+    pub(super) fn library_flush_before_open(&mut self, path: &Path) -> Result<(), String> {
+        if std::mem::take(&mut self.open_anyway) {
+            self.shelf.save_due = None;
+            return Ok(());
+        }
+        let Some((photo, name)) = self.shelf.library.as_ref().and_then(|l| l.open_item().map(|o| (o.photo.clone(), o.file_name()))) else {
+            return Ok(());
+        };
+        if !self.source.as_ref().is_some_and(|s| crate::platform::same_file(s, &photo)) {
+            return Ok(());
+        }
+        if let Err(reason) = self.library_flush() {
+            let item = self.shelf.opening.take().unwrap_or_else(|| Item::photo(path));
+            self.refused_open = Some(super::RefusedOpen { item, photo: name, reason: reason.clone() });
+            self.error = Some(reason.clone());
+            self.mark(dirty::ERROR | dirty::CHROME);
+            return Err(reason);
+        }
+        Ok(())
+    }
+
+    /// After `open_restoring`: remembers the state a before-catalog open
+    /// started with, so edits made before the catalog arrives are kept.
+    pub(super) fn library_note_pending(&mut self) {
+        self.shelf.pending_base = self.shelf.pending.then(|| self.state.clone());
     }
 
     /// Saves and closes the library before another folder's.
@@ -549,6 +721,18 @@ impl Model {
     /// At quit: a sidecar that can't be written is left unsaid.
     pub fn library_close_quietly(&mut self) {
         self.library_close_saying(false);
+    }
+
+    /// The item an open is about to show, if one is waiting.
+    pub(super) fn library_opening_item(&self) -> Option<&Item> {
+        self.shelf.opening.as_ref()
+    }
+
+    /// Drops the folder library without writing its sidecar.
+    pub fn library_discard(&mut self) {
+        self.shelf.save_due = None;
+        self.shelf.watch = None;
+        self.shelf.library = None;
     }
 
     fn library_close_saying(&mut self, say: bool) {
@@ -721,6 +905,9 @@ impl Model {
             self.undo.redo.clear();
         }
         self.library_outcome(outcome, next);
+        if stepped {
+            self.catalog_marks_updated();
+        }
         self.update_library_step(stepped);
         stepped
     }
@@ -737,19 +924,20 @@ impl Model {
         self.mark(dirty::CHROME);
     }
 
-    /// A rating or flag key, or its menu item.
-    pub fn library_key(&mut self, key: LibraryKey) {
-        // Library, and catalog photo in Develop: marks are browse's; sidecars
-        // may lie in any folder of the tree.
-        if self.workspace == super::Workspace::Library || self.catalog_shows_source() {
-            self.browse_key(key);
-            return;
+    /// Rating or flag key. True when a mark actually changed.
+    pub fn library_key(&mut self, key: LibraryKey) -> bool {
+        // Library, and catalog strip in Develop: marks are browse's; sidecars
+        // may lie in any folder of tree. Context menu acts on targets through
+        // folder library, so summaries and counts follow.
+        if self.workspace == super::Workspace::Library || (self.catalog_owns_strip() && self.shelf.acting_on.is_none()) {
+            return self.browse_key(key);
         }
         let targets = self.rating_targets();
         if targets.is_empty() || !self.can_change_library() {
-            return;
+            return false;
         }
         let order = self.shown_items();
+        let before_error = self.error.clone();
         let stepped = self.library_action(
             |library| match key {
                 LibraryKey::Rate(stars) => library.set_rating(&targets, stars),
@@ -761,15 +949,19 @@ impl Model {
             },
             None,
         );
-        self.move_on(&targets, &order);
+        let failed = self.error.is_some() && self.error != before_error;
+        if !failed {
+            self.move_on(&targets, &order);
+        }
         self.update_library_step(stepped);
+        stepped && !failed
     }
 
     /// After rating or flagging: a photograph the filter now leaves out goes
     /// from the strip and the grid, and the next one shown opens (in the
     /// grid, becomes current), or the one before at the end. Advance After
     /// Rating opens the next one anyway (`moveOn`).
-    fn move_on(&mut self, targets: &[Item], order: &[Item]) {
+    pub(super) fn move_on(&mut self, targets: &[Item], order: &[Item]) {
         let Some(library) = &self.shelf.library else { return };
         let filter = library.filter().clone();
         let dropped: HashSet<Item> = if filter.active() { targets.iter().filter(|i| !filter.includes(&library.summary(i))).cloned().collect() } else { HashSet::new() };
@@ -780,6 +972,7 @@ impl Model {
                     Some(next) => self.shelf.selection.select(&next),
                     None => self.shelf.selection = Default::default(),
                 }
+                self.prune_selection();
                 self.mark(dirty::STRIP | dirty::CHROME);
                 return;
             }
@@ -804,7 +997,7 @@ impl Model {
             return;
         }
         let order = self.develop_items();
-        let current = self.source.as_deref().map(Item::photo).or_else(|| self.library_item());
+        let current = self.library_item().or_else(|| self.source.as_deref().map(Item::photo));
         let Some(current) = current else { return };
         let Some(index) = order.iter().position(|i| *i == current) else { return };
         let next = index as isize + by;
@@ -912,15 +1105,32 @@ impl Model {
                 }
             }
         }
-        // The next one shown, else the next in the folder (the filter hides the rest).
+        // The next one shown. In the grid the filter hides the rest, so a
+        // hidden frame never becomes the selection. Elsewhere the folder's
+        // next frame keeps the edit view filled.
         let everything = self.shelf.library.as_ref().map(Library::items).unwrap_or_default();
-        let next = self.library_item().and_then(|current| selection::next_after(&current, &order, &gone).or_else(|| selection::next_after(&current, &everything, &gone)));
+        let current = if self.shelf.in_grid {
+            self.shelf.selection.current().cloned().or_else(|| self.library_item())
+        } else {
+            self.library_item()
+        };
+        let next = current.and_then(|current| {
+            selection::next_after(&current, &order, &gone).or_else(|| {
+                (!self.shelf.in_grid).then(|| selection::next_after(&current, &everything, &gone)).flatten()
+            })
+        });
         // A duplicate that takes its photograph's place is that photograph now.
         let next = next.map(|n| plan.after(&n));
         let renamed = plan.renamed.clone();
-        if self.library_action(|library| library.delete(&plan), next) {
+        if self.library_action(|library| library.delete(&plan), next.clone()) {
             for (from, to) in &renamed {
                 self.shelf.selection.rename(from, to);
+            }
+            if self.shelf.in_grid {
+                match next {
+                    Some(next) => self.shelf.selection.select(&next),
+                    None => self.shelf.selection = Default::default(),
+                }
             }
         }
         self.prune_selection();
@@ -941,6 +1151,7 @@ impl Model {
         let step = Step::Library { before: before.clone(), after: after.clone() };
         if undoing { self.undo.redo.push((step, action)) } else { self.undo.undo.push((step, action)) }
         self.library_outcome(outcome, None);
+        self.catalog_marks_updated();
         let (from, to) = if undoing { (after, before) } else { (before, after) };
         let current = self.library_item();
         if current == from && to != current {
@@ -1062,6 +1273,22 @@ impl Model {
         self.set_new_photo_stocks(film, paper.to_string());
     }
 
+    /// Settings › Defaults › Output tone: new photographs' `io.render_look`.
+    pub fn set_new_photo_render_look(&mut self, look: &str) {
+        if !crate::state::RENDER_LOOKS.contains(&look) || self.prefs.new_photo_render_look == look {
+            return;
+        }
+        self.prefs.new_photo_render_look = look.to_string();
+        self.prefs.save();
+        if self.shelf.library.is_some() {
+            self.library_sync();
+            let library = self.shelf.library.as_ref().expect("library");
+            let defaults = self.library_defaults(library);
+            let _ = self.shelf.library.as_mut().expect("library").set_defaults(defaults);
+        }
+        self.mark(dirty::INSPECTOR);
+    }
+
     /// Keeps the choice under the Mac's keys. The library measures from it,
     /// and an open photograph without edits of its own follows it, without
     /// an undo step and without writing anything (`followNewPhotoStocks`).
@@ -1089,5 +1316,152 @@ impl Model {
     pub fn export_rating(&self) -> Option<i32> {
         let library = self.shelf.library.as_ref()?;
         negs_library::xmp::export_rating(&library.summary(library.open_item()?))
+    }
+}
+
+/// `saved` with only the fields `now` changed from `base` laid over it.
+fn merge_pending_edits(
+    base: &crate::state::EditState,
+    now: &crate::state::EditState,
+    saved: &crate::state::EditState,
+) -> crate::state::EditState {
+    let mut merged = saved.clone();
+    if now.film != base.film { merged.film = now.film.clone(); }
+    if now.paper != base.paper { merged.paper = now.paper.clone(); }
+    if now.crop != base.crop { merged.crop = now.crop; }
+    if now.border != base.border { merged.border = now.border; }
+    if now.brightness_match != base.brightness_match { merged.brightness_match = now.brightness_match.clone(); }
+    if now.roll != base.roll { merged.roll = now.roll.clone(); }
+    if now.retouch != base.retouch { merged.retouch = now.retouch.clone(); }
+    merged.params = merge_changed(&base.params, &now.params, &saved.params);
+    merged
+}
+
+fn merge_changed(base: &serde_json::Value, now: &serde_json::Value, saved: &serde_json::Value) -> serde_json::Value {
+    if crate::json::same(now, base) {
+        return saved.clone();
+    }
+    match (base, now, saved) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(now), serde_json::Value::Object(saved)) => {
+            let mut out = saved.clone();
+            for (key, value) in now {
+                let merged = match base.get(key) {
+                    Some(base) => merge_changed(base, value, saved.get(key).unwrap_or(&serde_json::Value::Null)),
+                    None => value.clone(),
+                };
+                out.insert(key.clone(), merged);
+            }
+            serde_json::Value::Object(out)
+        }
+        (serde_json::Value::Array(base), serde_json::Value::Array(now), serde_json::Value::Array(saved))
+            if base.len() == now.len() && now.len() == saved.len() =>
+        {
+            serde_json::Value::Array(
+                now.iter()
+                    .zip(base)
+                    .zip(saved)
+                    .map(|((now, base), saved)| merge_changed(base, now, saved))
+                    .collect(),
+            )
+        }
+        (serde_json::Value::Array(base), serde_json::Value::Array(now), serde_json::Value::Array(saved)) => {
+            merge_array_by_id(base, now, saved).unwrap_or_else(|| serde_json::Value::Array(now.clone()))
+        }
+        _ => now.clone(),
+    }
+}
+
+/// Layers with ids (masks, repairs): merge by id so a layer added or removed
+/// during load keeps the saved layers and their edits.
+fn merge_array_by_id(base: &[serde_json::Value], now: &[serde_json::Value], saved: &[serde_json::Value]) -> Option<serde_json::Value> {
+    let ids = |items: &[serde_json::Value]| -> Option<Vec<String>> {
+        items.iter().map(|item| item.get("id")?.as_str().map(str::to_owned)).collect()
+    };
+    let base_ids = ids(base)?;
+    let now_ids = ids(now)?;
+    let saved_ids = ids(saved)?;
+    let mut unique = saved_ids.clone();
+    unique.sort();
+    unique.dedup();
+    if unique.len() != saved_ids.len() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (index, saved_item) in saved.iter().enumerate() {
+        let id = saved_ids[index].as_str();
+        let in_base = base_ids.iter().any(|known| known == id);
+        let in_now = now_ids.iter().any(|known| known == id);
+        if in_base && !in_now {
+            continue;
+        }
+        match (layer_by_id(base, id), layer_by_id(now, id)) {
+            (Some(base_item), Some(now_item)) => out.push(merge_changed(base_item, now_item, saved_item)),
+            (None, Some(now_item)) => out.push(now_item.clone()),
+            (Some(_), None) => {}
+            (None, None) => out.push(saved_item.clone()),
+        }
+    }
+    for (index, now_item) in now.iter().enumerate() {
+        let id = now_ids[index].as_str();
+        if !base_ids.iter().any(|known| known == id) && !saved_ids.iter().any(|known| known == id) {
+            out.push(now_item.clone());
+        }
+    }
+    Some(serde_json::Value::Array(out))
+}
+
+fn layer_by_id<'a>(items: &'a [serde_json::Value], id: &str) -> Option<&'a serde_json::Value> {
+    items.iter().find(|item| item.get("id").and_then(serde_json::Value::as_str) == Some(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pending_edits_keep_saved_fields_and_apply_only_changes() {
+        let base = crate::state::EditState {
+            params: json!({"prep": {"exposure_ev": 0.0, "shadows": 0.0}, "io": {"scan_film": false}}),
+            film: "gold".into(),
+            paper: "endura".into(),
+            ..Default::default()
+        };
+        let now = crate::state::EditState {
+            params: json!({"prep": {"exposure_ev": 1.0, "shadows": 0.0}, "io": {"scan_film": false}}),
+            ..base.clone()
+        };
+        let saved = crate::state::EditState {
+            params: json!({"prep": {"exposure_ev": -2.0, "shadows": 30.0}, "io": {"scan_film": true}}),
+            film: "portra".into(),
+            paper: "portra_endura".into(),
+            ..Default::default()
+        };
+        let merged = merge_pending_edits(&base, &now, &saved);
+        assert_eq!(merged.film, "portra");
+        assert_eq!(merged.paper, "portra_endura");
+        assert_eq!(merged.params["prep"]["exposure_ev"], 1.0);
+        assert_eq!(merged.params["prep"]["shadows"], 30.0);
+        assert_eq!(merged.params["io"]["scan_film"], true);
+    }
+
+    #[test]
+    fn no_pending_change_keeps_the_saved_edits_exactly() {
+        let saved = crate::state::EditState { params: json!({"prep": {"exposure_ev": -2.0}}), ..Default::default() };
+        assert_eq!(merge_pending_edits(&saved, &saved, &saved), saved);
+    }
+
+    #[test]
+    fn pending_mask_layers_merge_by_id() {
+        let base = json!({"post": {"background_masks": [{"id": "a", "exposure": 0.0}]}});
+        let now = json!({"post": {"background_masks": [{"id": "a", "exposure": 1.0}, {"id": "b", "exposure": 0.5}]}});
+        let saved = json!({"post": {"background_masks": [{"id": "a", "exposure": 0.0}, {"id": "c", "exposure": -1.0}]}});
+        let merged = merge_changed(&base, &now, &saved);
+        let masks = merged["post"]["background_masks"].as_array().unwrap();
+        let ids: Vec<_> = masks.iter().map(|mask| mask["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "c", "b"]);
+        assert_eq!(masks[0]["exposure"], 1.0);
+        assert_eq!(masks[1]["exposure"], -1.0);
+        assert_eq!(masks[2]["exposure"], 0.5);
     }
 }

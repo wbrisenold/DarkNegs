@@ -2,15 +2,15 @@
 
 ## One-line pitch
 
-Negs is a film-simulation photo editor for macOS that models film, print and
+Negs is a film-simulation photo editor for Linux that models film, print and
 scan physically instead of applying looks.
 
 ## What it is
 
 Negs exposes a RAW file as scene light, runs it through spectral film
 sensitivities and characteristic curves, then through a print and scan model.
-The macOS app owns presentation and interaction; the Rust crates own the image
-processing that the CLI, web build and tests share.
+The Linux GPUI app in `app/` owns presentation and interaction; the shared Rust
+crates own image processing, the Library and export.
 
 This is a fork (`wbrisenold/DarkNegs`) of `noahhaasis/negs`. Fork work lands on
 `origin`; upstream stays read-only.
@@ -24,12 +24,12 @@ This is a fork (`wbrisenold/DarkNegs`) of `noahhaasis/negs`. Fork work lands on
 
 ## Target users
 
-Photographers who scan or shoot digital and want a physically-grounded film
-look, on Intel and Apple Silicon macOS, with a CLI for batch work.
+Photographers on Linux, on X11 or Wayland, who shoot digital or scan film and
+want a physically grounded film look.
 
 ## Business model
 
-Open source. No account, no telemetry.
+Open source under AGPL-3.0-only. No account, no telemetry.
 
 ## Success metrics
 
@@ -38,9 +38,11 @@ Open source. No account, no telemetry.
 
 ## Open decisions
 
-- Fotufilm export parity scope.
+- Carousel workspace completion; see the
+  [tickets](tickets/social-export/README.md).
+- How optional mask and retouch models are packaged.
 
 ## Out of scope
 
-- Windows and Linux app shells (CLI and web stay buildable).
-- Cloud sync, accounts, or hosted processing.
+- macOS, Windows, Android and web apps.
+- Cloud sync, accounts or hosted processing.

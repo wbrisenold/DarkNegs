@@ -55,6 +55,15 @@ pub trait MaybeSendSync {}
 #[cfg(target_arch = "wasm32")]
 impl<T: ?Sized> MaybeSendSync for T {}
 
+/// Extra resident-chain allocations, independent of image pixels.
+#[derive(Clone, Copy)]
+pub struct FilmChainEffects<'a> {
+    pub diffusion: Option<&'a DiffusionGpuPlan>,
+    pub enlarger_diffusion: Option<&'a DiffusionGpuPlan>,
+    pub chroma_denoise: Option<&'a chroma_denoise::ChromaDenoiseParams>,
+    pub scan_film: bool,
+}
+
 /// Compute backend abstraction. Each method corresponds to a GPU-friendly
 /// operation in the film simulation pipeline.
 ///
@@ -67,9 +76,21 @@ pub trait ComputeBackend: MaybeSendSync {
         Ok(())
     }
 
-    /// Additional resident-chain allocations (for example padded FFT grids).
-    fn film_chain_capacity(&self, params: &FilmChainParams<'_>) -> Result<(), String> {
-        self.image_capacity(params.image.width, params.image.height)
+    /// Largest image pixel count the admission budget accepts, when the
+    /// backend has one. GPU callers use it to size previews before a whole
+    /// frame would fall back to the CPU.
+    fn max_image_pixels(&self) -> Option<u64> {
+        None
+    }
+
+    /// Additional chain allocations for a candidate frame, before image exists.
+    fn film_chain_capacity_for(
+        &self,
+        width: u32,
+        height: u32,
+        _effects: FilmChainEffects<'_>,
+    ) -> Result<(), String> {
+        self.image_capacity(width, height)
     }
 
     fn colorspace_convert(&self, img: &ImageBuf, matrix: &[[f32; 3]; 3]) -> ImageBuf;
@@ -505,6 +526,16 @@ pub struct FilmChainParams<'a> {
 }
 
 impl FilmChainParams<'_> {
+    /// Active FFT and colour-noise allocations.
+    pub fn film_chain_effects(&self) -> FilmChainEffects<'_> {
+        FilmChainEffects {
+            diffusion: self.diffusion.as_ref(),
+            enlarger_diffusion: self.enlarger_diffusion.as_ref(),
+            chroma_denoise: self.chroma_denoise.as_ref(),
+            scan_film: self.scan_film,
+        }
+    }
+
     /// `output_encode_matrix` minus the identity, rows padded to four, for
     /// the post-scan pass: it adds `delta · rgb` in f32, which keeps the
     /// ~1e-5 entries exact where the full matrix would round them.

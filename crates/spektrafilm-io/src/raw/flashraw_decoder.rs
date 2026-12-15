@@ -5,8 +5,10 @@
 //! so the film model still sees sensor noise. Its lens handling is opcode-based
 //! (shading), never geometric, so lens corrections are reported unsupported.
 //!
-//! FlashRaw has no reduced read: the whole frame is developed, then turned and
-//! shrunk to the requested long side here, so a preview costs a full develop.
+//! FlashRaw has no reduced read: the whole frame is read, then turned and
+//! shrunk to the requested long side here. A reduced read asks for its 2x2
+//! binning, which decodes no slower than the full frame and yields the half
+//! resolution an editor preview shows.
 
 use std::path::Path;
 
@@ -59,8 +61,21 @@ fn develop(
         _ => WhiteBalanceMode::Daylight,
     };
     decode.color_space = ColorSpace::Srgb;
-    // Auto resolves to AHD on Bayer and edge-aware on X-Trans.
-    decode.demosaic = flashraw::Demosaic::Auto;
+    let metadata = raw.metadata();
+    let full_size = (metadata.width, metadata.height);
+    let half_size = half_size_read(
+        metadata.width.max(metadata.height),
+        options.decode_scale,
+        options.max_long_side,
+    );
+    // Auto resolves to AHD on Bayer and edge-aware on X-Trans. Binning is
+    // FlashRaw's fastest full-frame read; a preview that shows at most half
+    // the sensor loses no visible detail, and exports keep the full demosaic.
+    decode.demosaic = if half_size {
+        flashraw::Demosaic::HalfSize
+    } else {
+        flashraw::Demosaic::Auto
+    };
     decode.noise_reduction = NoiseReduction::Off;
     decode.luma_noise_reduction = 0.0;
     decode.chroma_noise_reduction = 0.0;
@@ -101,7 +116,17 @@ fn develop(
     };
     let image = ImageBuf::from_data(width, height, data).oriented(pending);
     // `reduced_from` is the whole frame upright, as the engine reports it.
-    let full = (image.width, image.height);
+    // A binned read is half the default crop, so FlashRaw's own crop size is
+    // the photograph's; the x2 fallback covers a file that reports none.
+    let full = if half_size {
+        let (mut w, mut h) = full_size;
+        if w == 0 || h == 0 {
+            (w, h) = (image.width * 2, image.height * 2);
+        }
+        if pending >= 5 { (h, w) } else { (w, h) }
+    } else {
+        (image.width, image.height)
+    };
     // FlashRaw has no reduced read: shrink the whole develop here.
     let long = full.0.max(full.1);
     let requested = if options.max_long_side > 0 {
@@ -115,13 +140,21 @@ fn develop(
         long
     };
     let target = requested.min(scaled);
-    let (image, reduced_from) = if target < long {
+    let size = if target < long {
         let ratio = f64::from(target) / f64::from(long);
-        let size = (
+        (
             ((full.0 as f64 * ratio).round() as u32).max(1),
             ((full.1 as f64 * ratio).round() as u32).max(1),
-        );
+        )
+    } else {
+        (image.width, image.height)
+    };
+    // A binned read already is half size, so a half-size request needs no
+    // resample of its own.
+    let (image, reduced_from) = if size != (image.width, image.height) {
         (crate::resize::catmull_rom(&image, size), Some(full))
+    } else if size != full {
+        (image, Some(full))
     } else {
         (image, None)
     };
@@ -136,6 +169,16 @@ fn develop(
         orientation,
         full,
     ))
+}
+
+/// Whether a reduced read should ask for 2x2 binning: the target long side is
+/// at most half the photograph's. `scale` is the requested fraction, `limit` an
+/// optional long-side cap.
+fn half_size_read(long: u32, scale: f32, limit: u32) -> bool {
+    let long = long.max(1);
+    let by_scale = scale > 0.0 && scale <= 0.5;
+    let by_limit = limit > 0 && limit.saturating_mul(2) <= long;
+    by_scale || by_limit
 }
 
 fn ensure_size(len: usize, count: usize) -> Result<()> {
@@ -322,4 +365,22 @@ fn shrink_rgba(
         image::imageops::FilterType::Triangle,
     );
     Ok((shrunk.into_raw(), size.0, size.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::half_size_read;
+
+    #[test]
+    fn a_preview_at_or_below_half_asks_for_binning() {
+        assert!(half_size_read(6000, 0.27, 0));
+        assert!(half_size_read(6000, 0.5, 0));
+        assert!(half_size_read(6000, 1.0, 1080));
+        assert!(half_size_read(6000, 1.0, 3000));
+        assert!(!half_size_read(6000, 1.0, 0));
+        assert!(!half_size_read(6000, 0.9, 0));
+        assert!(!half_size_read(6000, 1.0, 3001));
+        assert!(!half_size_read(6000, f32::NAN, 0));
+        assert!(!half_size_read(0, 1.0, 0));
+    }
 }

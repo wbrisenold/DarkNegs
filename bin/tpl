@@ -1,33 +1,25 @@
 #!/usr/bin/env bash
-# Host-native command surface for Negs. App builds and packages stay in CI.
+# Host-native command surface for the Linux Negs app.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root" || exit 1
 
 say() { printf '%s\n' "$*"; }
-rtk_ready() { command -v rtk >/dev/null 2>&1 && rtk gain >/dev/null 2>&1; }
-with_rtk() {
-  if rtk_ready; then
-    rtk "$@"
-  else
-    "$@"
-  fi
-}
 
 usage() {
   cat <<'TXT'
-Host-native command surface. macOS builds and packages stay in CI.
+Host-native command surface for the Linux app.
 
   bootstrap      install RTK when missing
-  build          warm GPUI app build (Linux checkouts, scripts/warm_app_build.sh)
+  build          warm GPUI app build (scripts/warm_app_build.sh)
   build-clean    refused: local clean builds are disabled
   build-release  refused: local release builds are disabled
-  run            download and open the latest CI app (rtk scripts/open_ci_app.sh)
+  run            open app/target/release/Negs
   open           same as run
-  test           macOS-only Swift statistics check; skipped elsewhere
-  lint           CI-only (ruff, clippy); says so and exits 0
-  format         CI-only; says so and exits 0
-  typecheck      not configured
+  test           not run locally; CI runs the app and shared-crate tests
+  lint           not run locally; clippy runs in CI
+  format         not run locally; formatting is checked in CI
+  typecheck      not configured; Rust checks run in CI
   handoff        write, resume, show or check a YAML handoff
   ledger         append or read the local continuity ledger
   map            print a token-lean structural code map
@@ -48,33 +40,30 @@ case "$command" in
     exec "$root/scripts/rtk.sh" ensure
     ;;
   build)
-    if [ "$(uname -s)" = Darwin ]; then
-      say "refused: the canonical macOS checkout does not build locally; CI builds"
-      exit 1
-    fi
     exec "$root/scripts/warm_app_build.sh" "$@"
     ;;
   build-clean|build-release)
-    say "refused: CI builds and packages the app; local clean and release builds are disabled"
+    say "refused: local clean and release builds are disabled; CI builds"
     exit 1
     ;;
   run|open)
-    with_rtk "$root/scripts/open_ci_app.sh" "$@"
+    if [ ! -x "$root/app/target/release/Negs" ]; then
+      say "missing app/target/release/Negs; run ./bin/tpl build"
+      exit 1
+    fi
+    exec "$root/app/target/release/Negs" "$@"
     ;;
   test)
-    if [ "$(uname -s)" = Darwin ]; then
-      exec "$root/scripts/check_stats.sh"
-    fi
-    say "not run: Swift tests are macOS-only; CI covers them"
+    say "not run locally: app and shared-crate tests run in CI"
     ;;
   lint)
-    say "not run locally: ruff and clippy run in CI"
+    say "not run locally: clippy runs in CI"
     ;;
   format)
     say "not run locally: formatting is checked in CI"
     ;;
   typecheck)
-    say "typecheck: not configured (Rust and Swift checks run in CI)"
+    say "typecheck: not configured; Rust checks run in CI"
     ;;
   handoff)
     exec "$root/scripts/handoff.sh" "$@"

@@ -1,8 +1,8 @@
-//! Canvas capsule (`NegsApp.swift:494-539`): Format, Compare and Frame at the
-//! canvas's top right, the Mac's floating stock of controls. Format opens the
-//! film-format `ChoiceRow` and its menu, Compare the preview modes and the two
-//! saved-version slots, Frame a viewer-only border; none of the three is
-//! saved as an edit.
+//! Canvas capsule (`NegsApp.swift:494-539`): Format, Compare, Frame and
+//! History at the canvas's top right, the Mac's floating stock of controls.
+//! Format opens the film-format `ChoiceRow` and its menu, Compare the preview
+//! modes and the two saved-version slots, Frame a viewer-only border, History
+//! the named edit steps. None of the four is saved as an edit.
 
 use gpui::{
     AnyElement, Context, IntoElement, MouseButton, ParentElement, SharedString,
@@ -50,6 +50,7 @@ const MODES: [PreviewCompare; 4] = [
 pub enum CapsuleMenu {
     Format,
     Compare,
+    History,
 }
 
 /// The capsule. The Mac shows it whenever a photograph is open and Crop is
@@ -123,11 +124,33 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
                 app.canvas.invalidate_images();
                 cx.notify();
             },
+        ))
+        .child(capsule_divider(theme))
+        .child(capsule_button(
+            "capsule-history",
+            3,
+            &app.capsule_focus[3],
+            Icon::History,
+            "History",
+            "Review this photo’s edit steps and jump to any of them",
+            if app.capsule_menu == Some(CapsuleMenu::History) { theme.accent } else { theme.label },
+            theme,
+            window,
+            cx,
+            |app, cx| {
+                app.format_list = false;
+                if app.capsule_menu != Some(CapsuleMenu::History) {
+                    app.history_scroll = crate::history::scroll_to_current(app);
+                }
+                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::History) { None } else { Some(CapsuleMenu::History) };
+                cx.notify();
+            },
         ));
 
     let popover = match app.capsule_menu {
         Some(CapsuleMenu::Format) => Some(format_panel(app, theme, cx)),
         Some(CapsuleMenu::Compare) => Some(compare_panel(app, theme, cx)),
+        Some(CapsuleMenu::History) => Some(crate::history::render(app, theme, cx)),
         None => None,
     };
 
@@ -198,6 +221,7 @@ enum Icon {
     Format,
     Compare,
     Frame,
+    History,
 }
 
 fn capsule_button(
@@ -269,6 +293,14 @@ fn icon_element(icon: Icon, color: gpui::Hsla) -> AnyElement {
             .justify_center()
             .child(div().w(px(1.0)).h_full().bg(color)),
         // SF's viewfinder: four corner brackets, no sides.
+        Icon::History => div()
+            .relative()
+            .size(px(10.0))
+            .rounded_full()
+            .border_1()
+            .border_color(color)
+            .child(div().absolute().top(px(2.0)).left(px(4.0)).w(px(1.0)).h(px(3.0)).bg(color))
+            .child(div().absolute().top(px(4.0)).left(px(4.0)).w(px(3.0)).h(px(1.0)).bg(color)),
         Icon::Frame => div()
             .relative()
             .size(px(10.0))

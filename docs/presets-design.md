@@ -87,7 +87,7 @@ Why it works:
 | `load_raw.white_balance` (+ `temperature`, `tint` when `custom`) | `io.raw_white_balance` |
 | `input_image` io fields, `convert`, `display`, saving and workflow fields | ignored: they describe the source image, film-convert, display or saving, not the look |
 | `grain.micro_sublayers` | ignored (unused upstream) |
-| settings the mapper forces (`use_enlarger_lut`, `use_scanner_lut`, `lut_resolution`, `use_fast_stats`, `preview_max_size`) | ignored: they trade accuracy for GUI speed; Negs computes exactly |
+| settings the mapper forces (`use_enlarger_lut`, `use_scanner_lut`, `lut_resolution`, `use_fast_stats`, `preview_max_size`) | ignored on import: they trade accuracy for GUI speed, and Negs keeps its own settings |
 
 ### Writing a file
 

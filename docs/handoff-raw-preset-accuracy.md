@@ -1,5 +1,8 @@
 # Handoff: RAW routing fix → comparison site → close the accuracy gap
 
+> **Historical handoff.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 ## Mandate and sequencing
 
 The user wants the web and macOS outputs to be the same for two supplied RAWs and all nine supplied presets. After the first accuracy run they requested three separate tasks:

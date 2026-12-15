@@ -1,6 +1,10 @@
 # Social export workspace
 
-Status: ready for implementation. Source design:
+Status: implementation history. The Photos/Carousel shell is replaced by the
+[linear export flow](linear-export-flow.md) (ADR-0005). The Carousel model,
+one crop, renderer, store and export core decisions still apply.
+
+Source design:
 [`docs/social-export-design.md`](../social-export-design.md). Decisions:
 [ADR-0001](../adr/0001-linux-only-desktop.md),
 [ADR-0002](../adr/0002-one-photo-crop.md),
@@ -181,8 +185,8 @@ no MCP. Carouselbot is ported with attribution where its behaviour applies.
   Library selection can open Photos for a batch or Carousel for a new set.
 - Photos keeps the existing `Job`, `Choices`, `batch::Options`, `Journal`,
   `export_preflight` and `batch_view` contracts. The workspace binds them; it
-  does not reimplement them. `Job::Preview`, `Job::Export`, `Job::Batch` and
-  `Job::Progress` move into Photos.
+  does not reimplement them. `Job::Preview`, `Job::Export` and `Job::Batch`
+  move into Photos; batch progress is a floating panel over either mode.
 - The old Export card, its batch card and the "Export N Photographs" modal are
   removed as separate surfaces. Export LUT stays in the menu and moves out of
   the card module.
@@ -235,10 +239,10 @@ no MCP. Carouselbot is ported with attribution where its behaviour applies.
   copied into the project's `assets/fonts/`; a system font is a family
   reference. A missing family blocks export with "Font missing". One shaper
   (`rustybuzz` shaping, `ab_glyph` outlines) lays out preview and export.
-- Saves are atomic: write `project.json.tmp`, copy the old file to
-  `project.json.bak`, then rename. A corrupt main file loads the backup and
-  says so. Save after a 400 ms debounce and on quit; `revision` increases on
-  each save.
+- Saves are atomic: write a unique hidden temporary file, copy the readable
+  old file to `project.json.bak`, then rename. A corrupt main file loads the
+  backup and says so. Save after a 400 ms debounce and on quit; `revision`
+  increases on each save.
 - Assets are content-addressed, so duplicate copies assets safely. Missing
   photos show Relink. A project's asset library is part of the project, not a
   second global catalog.
@@ -276,9 +280,10 @@ no MCP. Carouselbot is ported with attribution where its behaviour applies.
   uses `01-...mp4` in phase 2. `captions.txt` has one block per post on the
   cover number.
 - Names use a port of Carouselbot's `safeFilename`: lower case, `a-z0-9-`, fall
-  back to `slide`, 40 characters, `-2` on collision. The number has at least two
-  digits and grows with the set. A re-export removes older numbered files with
-  the same prefix. Files use a temporary name and rename.
+  back to `slide`, 40 characters. The number has at least two digits and grows
+  with the set. A re-export replaces its own canonical files instead of making
+  `-2` copies, and removes older higher-numbered files and old `-2` copies
+  with the same prefix. Files use a temporary name and rename.
 - Preflight runs on every source photo (looks and masks). The batch journal and
   progress model are reused; items are Slides. Cancel stops after the current
   Slide and keeps finished files. "Show in Files" opens the folder.

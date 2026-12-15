@@ -44,7 +44,7 @@ whose `info.support` is `"film"`. They include:
 
 ## Licensing is the hard constraint
 
-The project is GPL-3.0, and `data/` ships inside the app.
+The project is AGPL-3.0, and `data/` ships inside the app.
 
 - **Shippable:**
   - CC0 or public domain;

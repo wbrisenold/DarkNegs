@@ -10,11 +10,12 @@
 //! Prep's pickers take the next click; hold T to see it upside down.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
+    Animation, AnimationExt, BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
-    Window, canvas, div, fill, point, prelude::*, px, size,
+    Window, canvas, div, ease_out_quint, fill, point, prelude::*, px, size,
 };
 use negs_app::border::{BorderSettings, BorderStyle};
 use negs_app::crop::{CropSession, CropSettings, Orientation, Point as CropPoint, Rect, Size as CropSize};
@@ -29,6 +30,8 @@ use crate::crop_view::{self, CropDrag, CropImages, CropTarget};
 use crate::print::{self, PrintWords, Target};
 use crate::sheet::{self, SheetInk, ViewerSheet};
 use crate::theme_gpui::{hex, hex_alpha};
+/// The camera JPEG's fade over the first developed frame.
+const DEVELOP_FADE_MS: u64 = 180;
 const MIN_ZOOM: f64 = 0.05;
 const MAX_ZOOM: f64 = 16.0;
 const SPLIT_HIT_HALF_WIDTH: f32 = 12.0;
@@ -113,6 +116,15 @@ impl DisplayCacheKey {
     }
 }
 
+/// The canvas's place in a photograph: fit, or a zoom and pan. Kept per
+/// photograph so coming back to one shows it as it was left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasView {
+    pub fit: bool,
+    pub zoom: f64,
+    pub pan: (f64, f64),
+}
+
 /// Interactive viewport, zoom/pan, split-screen, and `RenderImage` cache state.
 pub struct CanvasState {
     pub fit: bool,
@@ -172,6 +184,12 @@ pub struct CanvasState {
     pub zoomed: bool,
     /// Cached exact-fit or zoomed-tile `RenderImage` for the primary (developed/placeholder) image.
     cached_primary: Option<(DisplayCacheKey, PreparedImage)>,
+    /// The model revision the cached whole image was prepared for.
+    whole_revision: u64,
+    /// Placeholder's picture id last painted; fade source when developed frame lands.
+    placeholder_id: Option<u64>,
+    /// Prepared camera JPEG fading over the first developed frame.
+    fade_from: Option<FadeFrom>,
     /// Cached exact-fit or zoomed-tile `RenderImage` for the Original ("Before") image.
     cached_original: Option<(DisplayCacheKey, PreparedImage)>,
     /// Old `RenderImage` handles queued for `window.drop_image(...)` to keep GPU VRAM clean.
@@ -202,6 +220,16 @@ struct OverlayKey {
     picture_id: u64,
     revision: u64,
     mode: String,
+}
+
+#[derive(Clone)]
+struct FadeFrom {
+    image: PreparedImage,
+    bounds: Bounds<Pixels>,
+    clip: Rect,
+    id: u64,
+    /// The placeholder was the camera's embedded JPEG.
+    camera: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,6 +279,9 @@ impl Default for CanvasState {
             image_only: false,
             zoomed: false,
             cached_primary: None,
+            whole_revision: 0,
+            placeholder_id: None,
+            fade_from: None,
             cached_original: None,
             pending_drops: Vec::new(),
             mask_stroke: None,
@@ -271,6 +302,7 @@ impl CanvasState {
 
     /// Queues any cached GPU images for VRAM cleanup (`window.drop_image`).
     pub fn invalidate_images(&mut self) {
+        self.clear_loading_fade();
         if let Some((_, old)) = self.cached_primary.take() {
             self.pending_drops.push(old.render_image);
         }
@@ -287,6 +319,14 @@ impl CanvasState {
         self.crop_images.clear();
     }
 
+    /// Drops the camera-JPEG fade layer, if one is on screen.
+    pub fn clear_loading_fade(&mut self) {
+        if let Some(fade) = self.fade_from.take() {
+            self.pending_drops.push(fade.image.render_image);
+        }
+        self.placeholder_id = None;
+    }
+
     /// Releases any replaced `RenderImage`s from GPUI's sprite atlas.
     pub fn flush_drops(&mut self, window: &mut Window) {
         for img in self.pending_drops.drain(..).chain(self.crop_images.drops.drain(..)) {
@@ -298,6 +338,24 @@ impl CanvasState {
     /// grid's flight from it.
     pub fn whole_image(&self) -> Option<Arc<RenderImage>> {
         self.cached_primary.as_ref().filter(|(_, p)| p.region.is_none()).map(|(_, p)| p.render_image.clone())
+    }
+
+    /// The whole photograph, only when it was painted for `revision`: a
+    /// preview never shows edits the canvas has not drawn yet.
+    pub fn whole_image_at(&self, revision: u64) -> Option<Arc<RenderImage>> {
+        (self.whole_revision == revision).then(|| self.whole_image()).flatten()
+    }
+
+    /// The view now, for another photograph or for after the Export card.
+    pub fn view(&self) -> CanvasView {
+        CanvasView { fit: self.fit, zoom: self.zoom, pan: self.pan }
+    }
+
+    /// Puts back a view `view` took. The next paint prepares its tiles.
+    pub fn restore_view(&mut self, view: CanvasView) {
+        self.fit = view.fit;
+        self.zoom = view.zoom;
+        self.pan = view.pan;
     }
 
     /// Resets view to fit-to-canvas with centered pan.
@@ -321,7 +379,7 @@ impl CanvasState {
 
     /// Computes fit zoom (`physical_pixels_per_doc_pixel`, capped at 1.0 so small images aren't blurred).
     pub fn compute_fit_zoom(&self, doc_w: f64, doc_h: f64) -> f64 {
-        fit_zoom(rect_of(self.last_canvas_bounds), self.scale_factor, doc_w, doc_h)
+        fit_zoom(rect_of(self.last_canvas_bounds), self.scale_factor, doc_w, doc_h, doc_w, doc_h)
     }
 
     /// Computes the live physical screen pixels per photo pixel to report via `Host::canvas_scale()`.
@@ -844,15 +902,55 @@ fn pinch_over_canvas(app: &NegsApp, event: &PinchEvent) -> bool {
         })
 }
 
+/// The shown print's document and fitted zoom: its pixels, cropped and
+/// bordered, fitted in the band but never past the photograph's own `frame`.
+/// A reduced preview fills the same print, so only its softness shows.
+#[allow(clippy::too_many_arguments)]
+fn print_fit(
+    canvas: Rect,
+    sf: f32,
+    picture: (u32, u32),
+    frame: Option<(u32, u32)>,
+    orientation: Orientation,
+    crop: &CropSettings,
+    border: Option<BorderSettings>,
+    film: &str,
+) -> ((u32, u32), f64) {
+    let document = |w: u32, h: u32| match border {
+        Some(b) => b.document(w, h, film),
+        None => (w, h),
+    };
+    let (ow, oh) = oriented_cropped_dimensions(picture.0, picture.1, orientation, crop);
+    let (doc_w, doc_h) = document(ow, oh);
+    let (full_w, full_h) = frame.map_or((doc_w, doc_h), |(fw, fh)| {
+        let (ow, oh) = oriented_cropped_dimensions(fw, fh, orientation, crop);
+        document(ow, oh)
+    });
+    let zoom = fit_zoom(canvas, sf, doc_w as f64, doc_h as f64, full_w as f64, full_h as f64);
+    ((doc_w, doc_h), zoom)
+}
+
 /// Physical pixels per document pixel that fit the print in the band
-/// between the caption and the label, never past 1:1.
-pub fn fit_zoom(canvas: Rect, sf: f32, doc_w: f64, doc_h: f64) -> f64 {
-    if doc_w <= 0.0 || doc_h <= 0.0 {
+/// between the caption and the label, never past `frame`'s 1:1: the
+/// photograph's own pixels, which a reduced preview still fits.
+pub fn fit_zoom(
+    canvas: Rect,
+    sf: f32,
+    doc_w: f64,
+    doc_h: f64,
+    frame_w: f64,
+    frame_h: f64,
+) -> f64 {
+    if doc_w <= 0.0 || doc_h <= 0.0 || frame_w <= 0.0 || frame_h <= 0.0 {
         return 1.0;
     }
     let sf = sf.max(1.0) as f64;
     let (aw, ah) = print::fit_room(canvas);
-    ((aw.max(64.0) * sf) / doc_w).min((ah.max(64.0) * sf) / doc_h).min(1.0).max(MIN_ZOOM)
+    ((aw.max(64.0) * sf) / doc_w)
+        .min((ah.max(64.0) * sf) / doc_h)
+        .min(frame_w / doc_w)
+        .min(frame_h / doc_h)
+        .clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
 /// Zoomed in or out from fitting, not a zoom that happens to match the fit.
@@ -902,7 +1000,7 @@ struct Scene {
     plain: bool,
     theme_paper: u32,
     cropping: Option<CropSession>,
-    /// The developed picture crop mode shows.
+    /// The picture the canvas shows: the Retouch preview, else the developed image.
     developed: Option<Picture>,
     image_only: bool,
     upside_down: bool,
@@ -919,6 +1017,44 @@ struct Scene {
     overlay: Option<PreparedImage>,
 }
 
+/// Starts the camera-JPEG fade when the first developed frame replaces the
+/// placeholder. Only the frame that painted the placeholder can start it.
+fn begin_loading_fade(app: &mut NegsApp, cx: &mut Context<NegsApp>) -> Option<FadeFrom> {
+    if app.model.image.is_none() {
+        app.canvas.clear_loading_fade();
+        app.canvas.placeholder_id = app.model.placeholder.as_ref().map(|picture| picture.id);
+        return None;
+    }
+    if app.canvas.fade_from.is_some() {
+        return app.canvas.fade_from.clone();
+    }
+    let Some(id) = app.canvas.placeholder_id.take() else { return None; };
+    let bounds = app.canvas.last_photo_bounds;
+    let Some(clip) = app.canvas.print_rect else { return None; };
+    if f32::from(bounds.size.width) <= 0.0 || f32::from(bounds.size.height) <= 0.0 {
+        return None;
+    }
+    if app.canvas.cached_primary.as_ref().is_none_or(|(key, image)| key.picture_id != id || image.region.is_some()) {
+        return None;
+    }
+    let Some((_, image)) = app.canvas.cached_primary.take() else { return None; };
+    let fade = FadeFrom { image, bounds, clip, id, camera: app.model.placeholder_from_camera };
+    app.canvas.fade_from = Some(fade.clone());
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(Duration::from_millis(DEVELOP_FADE_MS + 40)).await;
+        let _ = this.update(cx, |app, cx| {
+            if app.canvas.fade_from.as_ref().is_some_and(|fade| fade.id == id) {
+                if let Some(fade) = app.canvas.fade_from.take() {
+                    app.canvas.pending_drops.push(fade.image.render_image);
+                }
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+    Some(fade)
+}
+
 /// Renders either the darkroom empty state or the live color-managed photo canvas.
 pub fn render_canvas(
     app: &mut NegsApp,
@@ -931,6 +1067,7 @@ pub fn render_canvas(
     let ink = sheet::ink(app.canvas.sheet, &theme.tokens);
 
     if app.model.source.is_none() {
+        app.canvas.clear_loading_fade();
         return render_empty_state(app, &ink, window, cx).into_any_element();
     }
 
@@ -938,6 +1075,7 @@ pub fn render_canvas(
         return render_compare(app, ink, cx).into_any_element();
     }
 
+    let fade = begin_loading_fade(app, cx);
     let (photo_name, _, _) = app.current_marks();
 
     let entity = cx.entity().clone();
@@ -951,11 +1089,16 @@ pub fn render_canvas(
     let shown_print = app.canvas.print_rect.map(|r| Rect::new(r.x - canvas_origin.x, r.y - canvas_origin.y, r.width, r.height));
     let hide_photo = app.canvas.hide_photo;
     let cropping = app.model.crop_session.clone();
-    let badge = app.model.badge().filter(|_| {
-        cropping.is_none()
-            && !dropping
-            && app.preview_compare != crate::develop_capsule::PreviewCompare::VersionWipe
-    });
+    let can_fade = cropping.is_none() && !hide_photo;
+    let badge = app
+        .model
+        .badge()
+        .or(fade.as_ref().filter(|fade| fade.camera).map(|_| negs_app::model::CAMERA_PREVIEW))
+        .filter(|_| {
+            cropping.is_none()
+                && !dropping
+                && app.preview_compare != crate::develop_capsule::PreviewCompare::VersionWipe
+        });
     let picking = app.model.negative_pick().is_some();
     let cursor = if let Some(_) = &cropping {
         crop_view::cursor_for(app.canvas.crop_hover)
@@ -999,7 +1142,7 @@ pub fn render_canvas(
         plain: theme.tokens.plain,
         theme_paper: theme.tokens.hex.paper,
         cropping,
-        developed: app.retouch.preview.clone().or_else(|| app.model.image.clone()),
+        developed: app.retouch.display_preview().or_else(|| app.model.image.clone()),
         image_only: app.canvas.image_only,
         upside_down: app.canvas.upside_down,
         croppable: app.model.image.is_some() && !app.model.render_failed,
@@ -1061,6 +1204,7 @@ pub fn render_canvas(
                     is_developed_frame,
                     is_trial_stand_in,
                     trial_photo_dims,
+                    photo_frame,
                     orientation,
                     crop,
                     border,
@@ -1118,14 +1262,25 @@ pub fn render_canvas(
                             (Some(trial.picture.clone()), false, true, dims)
                         } else {
                             let is_dev = this.model.image.is_some();
-                            let primary = this
-                                .model
-                                .image
+                            // `scene.developed` is the Retouch preview when one is open;
+                            // reading `model.image` here skipped it.
+                            let primary = scene
+                                .developed
                                 .clone()
                                 .or_else(|| this.model.placeholder.clone())
                                 .or_else(|| this.model.stand_in.clone());
                             (primary, is_dev, false, (0.0, 0.0))
                         };
+                    // The developed photograph's own frame, which the print
+                    // fits even when Preview quality hands over fewer pixels.
+                    let photo_frame = is_dev
+                        .then(|| {
+                            (
+                                this.model.image_size.width.round() as u32,
+                                this.model.image_size.height.round() as u32,
+                            )
+                        })
+                        .filter(|(w, h)| *w > 0 && *h > 0);
                     let version_wipe = this.preview_compare == crate::develop_capsule::PreviewCompare::VersionWipe;
                     let three_up = this.preview_compare == crate::develop_capsule::PreviewCompare::ThreeUp;
                     if three_up {
@@ -1147,6 +1302,7 @@ pub fn render_canvas(
                         is_dev,
                         is_trial,
                         photo_dims,
+                        photo_frame,
                         orientation,
                         crop,
                         border,
@@ -1167,6 +1323,9 @@ pub fn render_canvas(
                 let Some(primary_pic) = developed_pic else {
                     return;
                 };
+                // A version wipe and the three-up sheet draw pictures of
+                // their own, not the photograph's frame.
+                let photo_frame = if version_wipe || three_up { None } else { photo_frame };
 
                 // Stock trial stand-ins are already cropped by the engine (only unturned),
                 // and scale to the photograph's oriented cropped size until full-res finishes.
@@ -1199,14 +1358,36 @@ pub fn render_canvas(
                 });
                 // The print's edge: its border's colour, or the photograph's own.
                 let light_edge = sheet::light_table::edge(border.and_then(|b| b.shown(oriented_w, oriented_h)).as_ref());
-                let (doc_w, doc_h) = match active_border {
-                    Some(b) => b.document(oriented_w, oriented_h, &film),
-                    None => (oriented_w, oriented_h),
-                };
-
                 // Effective zoom (physical pixels per document pixel): fitted
-                // between the caption's and the label's bands.
-                let fitted_zoom = fit_zoom(canvas_rect, sf, doc_w as f64, doc_h as f64);
+                // between the caption's and the label's bands. The print fits
+                // the photograph's own frame even when Preview quality gave
+                // the canvas fewer pixels, so its softness alone changes.
+                let ((doc_w, doc_h), fitted_zoom) = if is_trial_stand_in {
+                    let doc = match active_border {
+                        Some(b) => b.document(oriented_w, oriented_h, &film),
+                        None => (oriented_w, oriented_h),
+                    };
+                    let zoom = fit_zoom(
+                        canvas_rect,
+                        sf,
+                        doc.0 as f64,
+                        doc.1 as f64,
+                        doc.0 as f64,
+                        doc.1 as f64,
+                    );
+                    (doc, zoom)
+                } else {
+                    print_fit(
+                        canvas_rect,
+                        sf,
+                        (primary_pic.width, primary_pic.height),
+                        photo_frame,
+                        orientation,
+                        &crop,
+                        active_border,
+                        &film,
+                    )
+                };
                 let effective_zoom = if fit { fitted_zoom } else { zoom };
                 let zoomed = is_zoomed(fit, effective_zoom, fitted_zoom);
 
@@ -1306,6 +1487,9 @@ pub fn render_canvas(
                     } else {
                         None
                     };
+                    if prim.as_ref().is_some_and(|prepared| prepared.region.is_none()) {
+                        this.canvas.whole_revision = this.model.revision();
+                    }
 
                     let orig = if need_original {
                         original_pic.as_ref().and_then(|orig_pic| {
@@ -1621,6 +1805,35 @@ pub fn render_canvas(
             }
         }))
         .child(photo_canvas)
+        // Camera JPEG fades over the first developed frame, so the change is seen.
+        .when_some(fade.filter(|_| can_fade), |el, fade| {
+            let bounds = fade.bounds;
+            let clip = fade.clip;
+            let id = fade.id as usize;
+            let image = fade.image.render_image.clone();
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                let _ = window.with_content_mask(Some(ContentMask { bounds: print::bounds(clip) }), |window| {
+                                    let _ = window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false);
+                                });
+                            },
+                        )
+                        .w_full()
+                        .h_full(),
+                    )
+                    .with_animation(
+                        ("develop-fade", id),
+                        Animation::new(Duration::from_millis(DEVELOP_FADE_MS)).with_easing(ease_out_quint()),
+                        |el, k| el.opacity(1.0 - k),
+                    ),
+            )
+        })
         // Couldn't develop: said where the photograph would be.
         .when_some(failure.filter(|_| !dropping), |el, reason| el.child(develop_failure(&photo_name, reason, &ink, &theme, cx)))
         // Files over the canvas: the photograph gives way to where it'd go.
@@ -2068,7 +2281,7 @@ fn render_empty_state(app: &NegsApp, ink: &SheetInk, window: &mut Window, cx: &m
     let (tag_font, tag_size) = theme.serif_spec(16.0, 400.0, true);
     let (drop_font, drop_size) = theme.serif_spec(14.0, 400.0, true);
     let (track, dim) = (hex(ink.track), hex(ink.dim));
-    let open_help = if cfg!(target_os = "macos") { "Open a photograph or a folder (⌘O)" } else { "Open a photograph or a folder (Ctrl+O)" };
+    let open_help = "Open a photograph or a folder (Ctrl+O)";
     // The words, centred on the whole canvas, 24 in from its sides.
     root = root.child(
         div()
@@ -2185,13 +2398,74 @@ mod tests {
     fn fitting_never_enlarges_past_one_to_one_and_leaves_the_bands() {
         let canvas = Rect::new(0.0, 0.0, 1000.0, 722.0);
         // A small photograph stays 1:1.
-        assert_eq!(fit_zoom(canvas, 2.0, 300.0, 200.0), 1.0);
+        assert_eq!(fit_zoom(canvas, 2.0, 300.0, 200.0, 300.0, 200.0), 1.0);
         // A large one fits 904 × 640 DIPs at 2×: the width binds.
-        let z = fit_zoom(canvas, 2.0, 6000.0, 4000.0);
+        let z = fit_zoom(canvas, 2.0, 6000.0, 4000.0, 6000.0, 4000.0);
         assert!((z - (904.0 * 2.0 / 6000.0)).abs() < 1e-9, "{z}");
         assert!(!is_zoomed(true, 5.0, z));
         assert!(!is_zoomed(false, z * 1.004, z));
         assert!(is_zoomed(false, z * 1.25, z));
+    }
+
+    #[test]
+    fn a_soft_preview_prints_at_the_photographs_frame() {
+        let canvas = Rect::new(0.0, 0.0, 1000.0, 722.0);
+        let (fw, fh) = (6000.0, 4000.0);
+        let fitted = 904.0 * 2.0; // The band's width at 2× binds.
+        // Standard and Low previews of one photograph print at one size.
+        let standard = fit_zoom(canvas, 2.0, 1620.0, 1080.0, fw, fh);
+        let low = fit_zoom(canvas, 2.0, 810.0, 540.0, fw, fh);
+        assert!((standard * 1620.0 - fitted).abs() < 1e-6, "{}", standard * 1620.0);
+        assert!((low * 810.0 - fitted).abs() < 1e-6, "{}", low * 810.0);
+        // A photograph smaller than the band prints at its own pixels.
+        let small = fit_zoom(canvas, 2.0, 76.0, 50.0, 300.0, 200.0);
+        assert!((small * 76.0 - 300.0).abs() < 1e-6, "{}", small * 76.0);
+    }
+
+    #[test]
+    fn a_soft_preview_fits_one_print_with_a_border_and_a_turn() {
+        let canvas = Rect::new(0.0, 0.0, 1000.0, 722.0);
+        let crop = CropSettings::default();
+        let border = Some(BorderSettings {
+            enabled: true,
+            style: BorderStyle::Solid,
+            ..BorderSettings::default()
+        });
+        let printed = |picture, orientation, border| {
+            let (doc, zoom) = print_fit(
+                canvas,
+                2.0,
+                picture,
+                Some((6000, 4000)),
+                orientation,
+                &crop,
+                border,
+                "gold",
+            );
+            doc.0 as f64 * zoom
+        };
+        for (orientation, border) in [
+            (Orientation::default(), None),
+            (Orientation::default(), border),
+            (Orientation::new(1, false), None),
+            (Orientation::new(1, false), border),
+        ] {
+            let standard = printed((1620, 1080), orientation, border);
+            let low = printed((810, 540), orientation, border);
+            assert!((standard - low).abs() < 1e-6, "{standard} != {low}");
+        }
+        // A photograph smaller than the band prints at its own pixels.
+        let (_, small) = print_fit(
+            canvas,
+            2.0,
+            (76, 50),
+            Some((300, 200)),
+            Orientation::default(),
+            &crop,
+            None,
+            "gold",
+        );
+        assert!((small * 76.0 - 300.0).abs() < 1e-6);
     }
 
     #[test]

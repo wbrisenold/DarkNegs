@@ -25,8 +25,8 @@ pipeline order: `SPEKTRAFILM_DUMP_FILM_SENSITIVITY`, `_TC_LUT`, `_FILM_RAW`,
 
 ## Inputs
 
-Photos are decoded with **rawler** (never Apple's decoder), shrunk by an
-integer box filter to at most 1024 px, and written as linear 32-bit float
+Photos are decoded with **FlashRaw**, shrunk by an integer box filter to at most
+1024 px, and written as linear 32-bit float
 TIFFs, which load without any gamma maths. Four synthetic patterns (ramp,
 gamut, noise, edges) use integer arithmetic and a fixed order of IEEE
 operations.
@@ -41,7 +41,7 @@ target/release/golden_inputs target/golden/inputs \
 
 On another machine, copy the Mac's `target/golden/inputs` rather than
 regenerating: `compare` refuses manifests whose input hashes differ.
-Regenerating and diffing the hashes separately tests rawler.
+Regenerating and diffing the hashes separately tests FlashRaw.
 
 ## Matrix (188 cases, 496 renders)
 
@@ -437,7 +437,7 @@ explicitly marked failed after matching Windows' display-reset events.
 
 ## Not covered yet
 
-RAW decoding (rawler vs Apple), PNG and integer TIFF inputs, JPEG/PNG output,
+RAW decoding (FlashRaw), PNG and integer TIFF inputs, JPEG/PNG output,
 alternate colour spaces, post adjustments, quarter-turn rotations, odd and
 full-resolution sizes, and the GPU's grain against the CPU's statistically
 (`scripts/gpu_cpu_quality/grain.py` does that).

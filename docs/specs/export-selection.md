@@ -60,6 +60,10 @@ They already carry a list of photographs; the list was one item long.
   on an unselected tile still exports that tile alone. Without `acting_on`, the
   Library grid wins over the film strip, so File › Export and the titlebar and
   inspector buttons take the visible selection.
+- The context menu calls `export_card::open` directly. `choose` stores the menu's
+  targets in `acting_on` before it runs `Command::Export` and clears them after,
+  so the card reads the queue from the model; the old `open_targets` wrapper and
+  queue override were dead.
 - `edit_targets`, which Paste Edits, Paste from Previous, Reset Edits and
   Duplicate use, is unchanged. This fix is about Export; the other commands keep
   their current rules.
@@ -89,9 +93,6 @@ They already carry a list of photographs; the list was one item long.
 - Export names, destination, format, size and quality.
 - The single-photograph export card and the Lightroom handoff.
 - Paste Edits, Paste from Previous, Reset Edits and Duplicate targets.
-- Removing `open_targets`' unused queue override: `choose` takes the menu before
-  `run_command`, so `Command::Export` always passes an empty list and the live
-  path is `acting_on`. It is dead scaffolding, not the bug.
 - Develop's film strip and its selection rules.
 - Any change to the batch loop, the journal or the resume path.
 - Social export and video.
@@ -103,10 +104,6 @@ menu's `targets` become `acting_on` around the chosen command; Export then reads
 them through `export_targets`. A one-item target list produced a one-item batch
 even though the File menu's path would have returned the three selected
 photographs.
-
-`open_targets` takes a target list, but its only caller reads the already-taken
-menu, so the list is empty and its queue override never runs. The spec does not
-rely on that path; ticket 01 leaves it in place.
 
 The same helper now feeds the rating commands, which already read the Library
 grid. The two paths can no longer disagree.

@@ -6,7 +6,7 @@
 //! it (the match cache too), and the match is stored with its edits. The
 //! journal keeps an unfinished batch for the next launch.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -39,7 +39,7 @@ impl Control {
         } else {
             self.cancelled.store(true, Ordering::SeqCst);
         }
-        if let Some(handle) = &*self.export.lock().unwrap() {
+        if let Some(handle) = &*self.export.lock().unwrap_or_else(|error| error.into_inner()) {
             handle.cancel();
         }
     }
@@ -96,11 +96,9 @@ impl Model {
         if let Some(targets) = self.library_grid_targets() {
             return targets;
         }
+        // One selected strip photo is still the strip's target, not the open photo.
         let targets = self.edit_targets();
-        if targets.len() > 1 {
-            return targets;
-        }
-        self.rating_targets()
+        if targets.is_empty() { self.rating_targets() } else { targets }
     }
 
     /// Export is single when it acts on the open photograph alone.
@@ -170,31 +168,53 @@ impl Model {
                 let matchable =
                     |s: &EditState| s.brightness_match.is_some() && (raw || js::string(s.value("io.input_interpretation.mode")) == "auto");
                 if open.as_ref() == Some(target) {
-                    // As on screen, its match settled.
-                    let size = if self.image.is_some() { self.image_size } else { self.placeholder_size };
+                    // The source size, not the capped preview, so a large
+                    // frame still tiles when it exports.
+                    let size = if self.source_size.0 > 0 {
+                        crate::crop::Size::new(self.source_size.0 as f64, self.source_size.1 as f64)
+                    } else if self.image.is_some() {
+                        self.image_size
+                    } else {
+                        self.placeholder_size
+                    };
                     item.size = (!size.is_zero()).then_some((size.width, size.height));
-                } else if let Some(stored) = library.export_edits(target) {
-                    match map::from_library(&stored.state, limit) {
-                        Ok(state) => item.state = state,
-                        Err(error) => {
+                } else {
+                    match library.export_edits_checked(target) {
+                        Ok(Some(stored)) => {
+                            match map::from_library(&stored.state, limit) {
+                                Ok(state) => item.state = state,
+                                Err(error) => {
+                                    item.status = Status::Failed;
+                                    item.reason = Some(format!("Edited with settings this version of Negs can’t read ({error})."));
+                                }
+                            }
+                            item.needs_match = !stored.match_solved && matchable(&item.state);
+                            item.stores_match = true;
+                            item.look = Some(stored.look);
+                            if !stored.missing.is_empty() {
+                                item.status = Status::Failed;
+                                item.reason = Some(format!("Edited with {}, which this version of Negs doesn’t have.", stored.missing.join(" and ")));
+                            }
+                        }
+                        Ok(None) => {
+                            // Never edited: as opening it now would show it.
+                            let fresh = library.defaults().new_photo_state(&previous);
+                            if let Ok(state) = map::from_library(&fresh, limit) {
+                                item.state = state;
+                            }
+                            item.needs_match = matchable(&item.state);
+                        }
+                        Err(reason) => {
                             item.status = Status::Failed;
-                            item.reason = Some(format!("Edited with settings this version of Negs can’t read ({error})."));
+                            item.reason = Some(reason);
                         }
                     }
-                    item.needs_match = !stored.match_solved && matchable(&item.state);
-                    item.stores_match = true;
-                    item.look = Some(stored.look);
-                    if !stored.missing.is_empty() {
-                        item.status = Status::Failed;
-                        item.reason = Some(format!("Edited with {}, which this version of Negs doesn’t have.", stored.missing.join(" and ")));
-                    }
-                } else {
-                    // Never edited: as opening it now would show it.
-                    let fresh = library.defaults().new_photo_state(&previous);
-                    if let Ok(state) = map::from_library(&fresh, limit) {
-                        item.state = state;
-                    }
-                    item.needs_match = matchable(&item.state);
+                }
+                if item.status != Status::Failed
+                    && let Some(problem) = crate::masks::MaskStack::load(&item.state.params).problems().first()
+                {
+                    item.status = Status::Failed;
+                    item.reason = Some(problem.clone());
                 }
                 item.file_name = options.file_name(&batch::batch_name(&target.photo, &title), &item.state.film);
                 item
@@ -232,18 +252,24 @@ impl Model {
         if let (Some(named), [item]) = (named, items.as_mut_slice()) {
             item.file_name = named;
         }
-        // Replacing a photograph's own file is refused, as for a single export.
-        if options.existing == Existing::Replace && items.iter().any(|i| crate::platform::same_file(&folder.join(&i.file_name), &i.photo)) {
-            self.error = Some("Choose a different folder or file name to preserve the original photographs.".into());
+        // Replacing any photograph in the set is refused, as for a single export.
+        let journal = Journal::new(folder, options, items);
+        if let Some(reason) = batch_collision(&journal) {
+            self.error = Some(reason);
             self.mark(dirty::ERROR);
             return false;
         }
-        self.start_batch(Journal::new(folder, options, items))
+        self.start_batch(journal)
     }
 
     fn start_batch(&mut self, journal: Journal) -> bool {
         if !self.can_start_batch() {
             self.refuse(self.batch_refusal().unwrap_or("The export cannot start now."));
+            return false;
+        }
+        if let Some(reason) = batch_collision(&journal) {
+            self.error = Some(reason);
+            self.mark(dirty::ERROR);
             return false;
         }
         self.batch = Some(Run { journal, current: None, running: false, cancelled: false, current_started: None });
@@ -315,11 +341,13 @@ impl Model {
             // The journal stays for the next launch.
             return;
         }
-        let Some(run) = self.batch.as_mut() else { return };
-        run.running = false;
-        run.current = None;
+        {
+            let Some(run) = self.batch.as_mut() else { return };
+            run.running = false;
+            run.current = None;
+        }
         Journal::remove(&self.batch_journal);
-        let run = self.batch.as_ref().unwrap();
+        let Some(run) = self.batch.as_ref() else { return };
         self.status = run.finished_words();
         crate::trace::event("batch_finished", || json!({"exported": run.exported(), "failed": run.failures().len(), "skipped": run.skipped(), "cancelled": run.cancelled}));
         let lightroom = run.journal.options.lightroom.as_deref().map(crate::lightroom::Kind::from_key);
@@ -407,10 +435,18 @@ impl Model {
         if self.start_batch(journal) {
             return true;
         }
-        self.error = Some("The export couldn’t resume yet. Try again once Negs has started.".into());
-        self.mark(dirty::ERROR);
+        if self.error.is_none() {
+            self.error = Some("The export couldn’t resume yet. Try again once Negs has started.".into());
+            self.mark(dirty::ERROR);
+        }
         false
     }
+}
+
+/// The grain switches both batch export paths send to the engine.
+fn set_grain_params(params: &mut Value, options: &Options) {
+    js::set(params, "settings.serial_grain", Value::Bool(options.low_memory));
+    js::set(params, "settings.use_fast_stats", Value::Bool(options.use_fast_grain()));
 }
 
 /// Develop one batch item to `destination` with its edits, no border.
@@ -420,35 +456,72 @@ pub fn export_item_to(item: &Item, destination: PathBuf, options: &Options) -> R
     let scratch = ScratchSpace::new()?;
     let state = item.state.clone();
     let mut params = state.params.clone();
-    js::set(&mut params, "settings.serial_grain", Value::Bool(options.low_memory));
-    let save = options.save();
+    set_grain_params(&mut params, options);
     let executable = options.export_engine().executable(&paths)?;
+    // The source's own header, or large for a RAW whose header has no size.
+    let source = item
+        .size
+        .or_else(|| image::image_dimensions(&item.photo).ok().map(|(w, h)| (w as f64, h as f64)));
+    let source_pixels = source.map_or(u64::MAX, |(w, h)| (w.max(0.0) * h.max(0.0)) as u64);
+    let tiled = options.export_engine().tiles(source_pixels);
+    let crop = state.crop.cropped().then_some(state.crop);
+    if tiled {
+        let source = source.map_or((0, 0), |(w, h)| (w.max(0.0) as u32, h.max(0.0) as u32));
+        let crop_fraction = crop.as_ref().map(|crop| (crop.rect.width, crop.rect.height));
+        crate::model::cap_fast_tiled_working_size(&mut params, options.size(), source, crop_fraction);
+    }
+    // Retouch reruns its look on the developed base, then saves the chosen format.
+    let retouch = state.retouch_look().cloned();
+    if retouch.is_some() && crate::retouch_engine::engine_binary().is_none() {
+        return Err(anyhow!("Retouch is not installed. Set it up in the Retouch tab, then export again."));
+    }
+    let source_temp = retouch.as_ref().map(|_| OwnedTemp::reserve_beside(&destination, "retouch-source", "tif")).transpose()?;
+    let retouched_temp = retouch.as_ref().map(|_| OwnedTemp::reserve_retouch(&destination)).transpose()?;
+    let developed = source_temp.as_ref().map_or_else(|| destination.clone(), |temp| temp.path().to_path_buf());
+    let save = if retouch.is_some() {
+        crate::model::SaveSettings {
+            bit_depth: if options.low_memory { 8 } else { 16 },
+            ..options.save()
+        }
+    } else {
+        options.save()
+    };
     let mut request = ExportRequest {
         executable,
         engine: options.export_engine(),
         data: paths.data.clone(),
         scratch: scratch.directory.clone(),
         source: item.photo.clone(),
-        destination,
+        destination: developed.clone(),
         film: state.film.clone(),
         paper: state.paper.clone(),
         params,
         scan_film: js::boolean(state.value("io.scan_film")),
-        crop: state.crop.cropped().then_some(state.crop),
+        crop,
         border: None,
         size_arguments: options.size().arguments(),
         save_arguments: save.arguments(),
+        tiled,
     };
-    let mut retouch = None;
+    let mut erase_engine = None;
     let handle = ExportHandle::default();
-    if let Some(sharpened) = crate::erase_export::rerun(&request, save.space_name(), &handle, &mut retouch)? {
+    if let Some(sharpened) = crate::erase_export::rerun(&request, save.space_name(), &handle, &mut erase_engine)? {
         request.params = sharpened;
     }
-    drop(retouch);
-    let result = engine::run_export(&request, &handle);
+    drop(erase_engine);
+    let result = engine::run_export(&request, &handle).and_then(|_| {
+        let (Some(look), Some(retouched)) = (retouch.as_ref(), retouched_temp.as_ref()) else { return Ok(()) };
+        let binary = crate::retouch_engine::engine_binary().ok_or_else(|| anyhow!(
+            "Retouch is not installed. Set it up in the Retouch tab, then export again."
+        ))?;
+        let mut engine = RetouchEngine::start(&binary)?;
+        engine.open(&developed)?;
+        engine.export(retouched.path(), look.clone())?;
+        drop(engine);
+        save_retouched(retouched.path(), &destination, options)
+    });
     scratch.remove();
-    result?;
-    Ok(())
+    result
 }
 
 /// Stores a batch photograph's solved match with its edits, if they're
@@ -464,6 +537,8 @@ fn store_match(model: &mut Model, item: &Item) {
 /// The worker: what's waiting, one photograph at a time.
 fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
     let mut helper: Option<EngineClient> = None;
+    // One retouch engine for the batch: its models load once, at the first
+    // retouched photograph.
     let mut retouch: Option<RetouchEngine> = None;
     let generation = AtomicU64::new(0);
     for (index, item) in journal.items.iter().enumerate() {
@@ -486,6 +561,7 @@ fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
     if let Some(helper) = helper {
         helper.stop();
     }
+    // `retouch` drops here and stops its engine.
     host::post(|model: &mut Model| model.batch_ended());
 }
 
@@ -528,18 +604,22 @@ fn export_item(
         }
     }
     let destination = folder.join(&name);
-    if crate::platform::same_file(&destination, &item.photo) {
-        return failed(item, "It would replace the photograph’s own file.".into());
+    if destination_collides(&destination, &journal.items) {
+        return failed(item, "It would replace a photograph in this export.".into());
     }
     let mut state = item.state.clone();
     let mut size = item.size;
     let border = state.border;
-    let needs_size = size.is_none() && border.enabled && border.export && border.style == crate::border::BorderStyle::Film35;
+    let border_needs_size = size.is_none() && border.enabled && border.export && border.style == crate::border::BorderStyle::Film35;
+    // A Fast export with no known size may be large: read it, and if that
+    // fails, tile rather than risk a whole-frame OOM.
+    let tiling_needs_size = size.is_none() && options.export_engine() == crate::engine::ExportEngine::Fast;
+    let needs_size = border_needs_size || tiling_needs_size;
     if item.needs_match || needs_size {
         if helper.is_none() {
             match EngineClient::start(setup.paths.clone()) {
                 Ok(started) => *helper = Some(started),
-                Err(error) if needs_size => return failed(item, format!("{error:#}")),
+                Err(error) if border_needs_size => return failed(item, format!("{error:#}")),
                 Err(_) => {}
             }
         }
@@ -551,7 +631,7 @@ fn export_item(
                     size = Some((decoded.0 as f64, decoded.1 as f64));
                 }
                 // Unmatched, as the photograph would open; a 35mm border needs the size.
-                Err(error) if needs_size => return failed(item, format!("{error:#}")),
+                Err(error) if border_needs_size => return failed(item, format!("{error:#}")),
                 Err(_) => {}
             }
         }
@@ -564,50 +644,172 @@ fn export_item(
         Err(error) => return failed(item, format!("{error:#}")),
     };
     let photo = state.crop.size_of(size.map_or(crate::crop::Size::ZERO, |(w, h)| crate::crop::Size { width: w, height: h }));
+    // Unknown after a failed size read: assume large, so a Fast export tiles.
+    let source_pixels = size.map_or(
+        if tiling_needs_size { u64::MAX } else { 0 },
+        |(w, h)| (w.max(0.0) * h.max(0.0)) as u64,
+    );
+    let tiled = options.export_engine().tiles(source_pixels);
     let mut params = state.params.clone();
-    js::set(&mut params, "settings.serial_grain", Value::Bool(options.low_memory));
+    set_grain_params(&mut params, options);
+    let crop = state.crop.cropped().then_some(state.crop);
+    if tiled {
+        let source = size.map_or((0, 0), |(w, h)| (w.max(0.0) as u32, h.max(0.0) as u32));
+        let crop_fraction = crop.as_ref().map(|crop| (crop.rect.width, crop.rect.height));
+        crate::model::cap_fast_tiled_working_size(&mut params, options.size(), source, crop_fraction);
+    }
+    // Retouch reruns its look on a lossless full-size base before the final
+    // encode: the preview's 2048 px JPEG is never the exported photograph.
+    let retouch = state.retouch_look().cloned();
+    // A missing engine is known before the base is developed: do not spend a
+    // full render on a photograph that cannot be retouched.
+    if retouch.is_some() && crate::retouch_engine::engine_binary().is_none() {
+        return failed(item, "Retouch is not installed. Set it up in the Retouch tab, then export again.".into());
+    }
+    // Social frames compose from a lossless developed temp, then encode once.
+    let social = options.social;
+    let extension = destination.extension().and_then(|extension| extension.to_str()).unwrap_or("png");
+    let final_temp = match OwnedTemp::reserve_beside(&destination, "export", extension) {
+        Ok(temp) => temp,
+        Err(error) => return failed(item, format!("{error:#}")),
+    };
+    let retouch_source = if retouch.is_some() {
+        match OwnedTemp::reserve_beside(&destination, "retouch-source", "tif") {
+            Ok(temp) => Some(temp),
+            Err(error) => return failed(item, format!("{error:#}")),
+        }
+    } else {
+        None
+    };
+    let social_source = if retouch.is_none() && social.is_some() {
+        match OwnedTemp::reserve_beside(&destination, "social-source", "png") {
+            Ok(temp) => Some(temp),
+            Err(error) => return failed(item, format!("{error:#}")),
+        }
+    } else {
+        None
+    };
+    let engine_destination = retouch_source
+        .as_ref()
+        .or(social_source.as_ref())
+        .map_or_else(|| final_temp.path().to_path_buf(), |temp| temp.path().to_path_buf());
+    let retouched_temp = if retouch.is_some() {
+        match OwnedTemp::reserve_retouch(&destination) {
+            Ok(temp) => Some(temp),
+            Err(error) => return failed(item, format!("{error:#}")),
+        }
+    } else {
+        None
+    };
+    let retouched = retouched_temp.as_ref().map(|temp| temp.path().to_path_buf());
+    let retouched_sidecar = retouched.as_ref().map(|path| retouch_sidecar(path));
+    // The engine reads and writes 16-bit TIFF; the final file gets the chosen
+    // depth, quality and colour space below.
+    let save = if retouch.is_some() {
+        crate::model::SaveSettings {
+            bit_depth: if options.low_memory { 8 } else { 16 },
+            ..options.save()
+        }
+    } else {
+        options.save()
+    };
     let mut request = ExportRequest {
         executable,
         engine: options.export_engine(),
         data: setup.paths.data.clone(),
         scratch: setup.scratch.clone(),
         source: item.photo.clone(),
-        destination: destination.clone(),
+        destination: engine_destination.clone(),
         film: state.film.clone(),
         paper: state.paper.clone(),
         params,
         scan_film: js::boolean(state.value("io.scan_film")),
-        crop: state.crop.cropped().then_some(state.crop),
+        crop,
         border: state.border.exported(photo.width as u32, photo.height as u32),
         size_arguments: options.size().arguments(),
-        save_arguments: options.save().arguments(),
+        save_arguments: save.arguments(),
+        tiled,
     };
+    // A small erased object reruns its fill at export size, not through an
+    // upscaled preview patch. Retouch later reuses the same engine session.
     let handle = ExportHandle::default();
-    *control.export.lock().unwrap() = Some(handle.clone());
+    *control.export.lock().unwrap_or_else(|error| error.into_inner()) = Some(handle.clone());
     if control.stopped() {
         handle.cancel();
     }
-    // A small erased object reruns its fill at export size, not through an
-    // upscaled preview patch.
-    match crate::erase_export::rerun(&request, options.save().space_name(), &handle, retouch_engine) {
+    match crate::erase_export::rerun(&request, save.space_name(), &handle, retouch_engine) {
         Ok(Some(sharpened)) => request.params = sharpened,
         Ok(None) => {}
         Err(error) if error.is::<engine::Cancelled>() => {
-            *control.export.lock().unwrap() = None;
+            *control.export.lock().unwrap_or_else(|error| error.into_inner()) = None;
             return item;
         }
         Err(error) => {
             // A failed engine must not serve every later item.
             *retouch_engine = None;
-            *control.export.lock().unwrap() = None;
+            *control.export.lock().unwrap_or_else(|error| error.into_inner()) = None;
             return failed(item, format!("{error:#}"));
         }
     }
-    let outcome = engine::run_export(&request, &handle).and_then(|done| match item.rating {
-        Some(rating) => negs_library::xmp::embed_in_file(&destination, rating).map(|_| done).map_err(anyhow::Error::from),
+    let outcome = match engine::run_export(&request, &handle) {
+        Ok(done) => {
+            let finished = (|| -> Result<()> {
+                if control.stopped() {
+                    return Err(anyhow::Error::new(engine::Cancelled));
+                }
+                if let (Some(look), Some(retouched)) = (retouch.as_ref(), retouched.as_ref()) {
+                    if retouch_engine.is_none() {
+                        let binary = crate::retouch_engine::engine_binary().ok_or_else(|| anyhow!(
+                            "Retouch is not installed. Set it up in the Retouch tab, then export again."
+                        ))?;
+                        *retouch_engine = Some(RetouchEngine::start(&binary)?);
+                    }
+                    let engine = retouch_engine.as_mut().expect("the retouch engine started");
+                    engine.open(&engine_destination)?;
+                    engine.export(retouched, look.clone())?;
+                    if control.stopped() {
+                        return Err(anyhow::Error::new(engine::Cancelled));
+                    }
+                    if let Some(format) = social {
+                        crate::social::compose_export(retouched, final_temp.path(), format, options.jpeg_quality)
+                            .map_err(anyhow::Error::msg)?;
+                    } else {
+                        save_retouched(retouched, final_temp.path(), options)?;
+                    }
+                } else if let Some(format) = social {
+                    crate::social::compose_export(&engine_destination, final_temp.path(), format, options.jpeg_quality)
+                        .map_err(anyhow::Error::msg)?;
+                }
+                Ok(())
+            })();
+            match finished {
+                Ok(()) => Ok(done),
+                Err(error) => {
+                    // A crashed or failed sidecar must not be reused for the next item.
+                    *retouch_engine = None;
+                    Err(error)
+                }
+            }
+        }
+        Err(error) => Err(error),
+    };
+    let outcome = outcome.and_then(|done| match item.rating {
+        Some(rating) => negs_library::xmp::embed_in_file(final_temp.path(), rating).map(|_| done).map_err(anyhow::Error::from),
         None => Ok(done),
     });
-    *control.export.lock().unwrap() = None;
+    *control.export.lock().unwrap_or_else(|error| error.into_inner()) = None;
+    if let Some(sidecar) = &retouched_sidecar {
+        let _ = std::fs::remove_file(sidecar);
+    }
+    let outcome = outcome.and_then(|done| {
+        if control.stopped() {
+            return Err(anyhow::Error::new(engine::Cancelled));
+        }
+        if destination_collides(&destination, &journal.items) {
+            return Err(anyhow!("The export would replace another photograph in this set. Choose a different folder or file name."));
+        }
+        final_temp.publish(&destination).map(|()| done)
+    });
     match outcome {
         Ok(_) => {
             item.state = state;
@@ -618,6 +820,151 @@ fn export_item(
         }
         Err(error) if error.is::<engine::Cancelled>() || control.stopped() => item,
         Err(error) => failed(item, format!("{error:#}")),
+    }
+}
+
+/// A hidden temporary file beside its destination. `create_new` reserves the
+/// name and proves this run owns it, so cleanup never removes another file.
+struct OwnedTemp {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl OwnedTemp {
+    fn reserve_beside(destination: &Path, tag: &str, extension: &str) -> Result<Self> {
+        let folder = destination.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let stem = destination.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+        for serial in 0..1024u64 {
+            let path = folder.join(format!(".{stem}.negs-{tag}-{}-{serial}.{extension}", std::process::id()));
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self { path, keep: false }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(anyhow!("Could not reserve {}: {error}", path.display())),
+            }
+        }
+        Err(anyhow!("Could not reserve a temporary file beside {}", destination.display()))
+    }
+
+    fn reserve_retouch(destination: &Path) -> Result<Self> {
+        let folder = destination.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let stem = destination.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+        for serial in 0..1024u64 {
+            let path = folder.join(format!(".{stem}.negs-retouch-{}-{serial}.tif", std::process::id()));
+            if retouch_sidecar(&path).exists() {
+                continue;
+            }
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self { path, keep: false }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(anyhow!("Could not reserve {}: {error}", path.display())),
+            }
+        }
+        Err(anyhow!("Could not reserve a Retouch temporary file beside {}", destination.display()))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn publish(mut self, destination: &Path) -> Result<()> {
+        crate::platform::replace_file(&self.path, destination)?;
+        self.keep = true;
+        Ok(())
+    }
+}
+
+impl Drop for OwnedTemp {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn retouch_sidecar(path: &Path) -> PathBuf {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_file_name(format!("{name}.retouch.json"))
+}
+
+fn destination_collides(destination: &Path, items: &[Item]) -> bool {
+    items.iter().any(|item| crate::platform::same_file(destination, &item.photo))
+}
+
+fn planned_name(folder: &Path, options: &Options, item: &Item) -> Option<String> {
+    let taken = |name: &str| folder.join(name).exists();
+    let mut name = item.file_name.clone();
+    if taken(&name) {
+        match options.existing {
+            Existing::Skip => return None,
+            Existing::Number => name = batch::numbered(&name, taken),
+            Existing::Replace => {}
+        }
+    }
+    Some(name)
+}
+
+fn batch_collision(journal: &Journal) -> Option<String> {
+    for item in journal.items.iter().filter(|item| item.status == Status::Waiting) {
+        let Some(name) = planned_name(&journal.destination, &journal.options, item) else { continue };
+        let destination = journal.destination.join(name);
+        if destination_collides(&destination, &journal.items) {
+            return Some(format!(
+                "The export would replace {}. Choose a different folder or file name to preserve the original photographs.",
+                destination.display()
+            ));
+        }
+    }
+    None
+}
+
+/// Write the engine's retouched TIFF as the chosen file: the card's format,
+/// bit depth, colour space and JPEG quality. The engine's metadata comes along.
+fn save_retouched(source: &Path, destination: &Path, options: &Options) -> Result<()> {
+    let decoded = image::open(source)
+        .map_err(|error| anyhow!("The retouched photograph could not be read: {error}"))?;
+    let save = options.save();
+    let metadata = spektrafilm_io::read_metadata(source);
+    let settings = spektrafilm_io::save::SaveOptions {
+        jpeg_quality: save.jpeg_quality.clamp(1, 100) as u8,
+        bit_depth: Some(save.bit_depth as u8),
+        color_space: save.space_name().into(),
+        ..Default::default()
+    };
+    if save.bit_depth == 16 {
+        let rgb = match decoded {
+            image::DynamicImage::ImageRgb16(rgb) => rgb,
+            image::DynamicImage::ImageRgba16(rgba) => {
+                let mut rgb: image::ImageBuffer<image::Rgb<u16>, Vec<u16>> =
+                    image::ImageBuffer::new(rgba.width(), rgba.height());
+                for (source, pixel) in rgba.pixels().zip(rgb.pixels_mut()) {
+                    pixel.0 = [source.0[0], source.0[1], source.0[2]];
+                }
+                rgb
+            }
+            other => {
+                let rgb = other.to_rgb8();
+                let mut wide: image::ImageBuffer<image::Rgb<u16>, Vec<u16>> =
+                    image::ImageBuffer::new(rgb.width(), rgb.height());
+                for (source, pixel) in rgb.pixels().zip(wide.pixels_mut()) {
+                    pixel.0 = [
+                        u16::from(source.0[0]) * 257,
+                        u16::from(source.0[1]) * 257,
+                        u16::from(source.0[2]) * 257,
+                    ];
+                }
+                wide
+            }
+        };
+        spektrafilm_io::save::save_rgb16_with_options(
+            rgb.as_raw(), rgb.width(), rgb.height(), destination, metadata.as_ref(), &settings,
+        )
+        .map_err(|error| anyhow!("Could not write {}: {error:#}", destination.display()))
+    } else {
+        let rgb = decoded.to_rgb8();
+        spektrafilm_io::save::save_rgb8_with_options(
+            rgb.as_raw(), rgb.width(), rgb.height(), destination, metadata.as_ref(), &settings,
+        )
+        .map_err(|error| anyhow!("Could not write {}: {error:#}", destination.display()))
     }
 }
 
@@ -691,4 +1038,172 @@ pub(super) fn solve_match(
     };
     let matched = batch::matched(edits, ev, limited, state::match_inputs(edits)).unwrap_or_else(|| edits.clone());
     Ok((matched, size))
+}
+
+#[cfg(test)]
+mod grain_tests {
+    use super::{Options, set_grain_params};
+    use crate::json;
+    use serde_json::json;
+
+    #[test]
+    fn batch_writes_fast_grain_only_for_fast() {
+        let mut options = Options { fast_grain: true, ..Options::default() };
+        options.engine = "reference".into();
+        let mut params = json!({});
+        set_grain_params(&mut params, &options);
+        assert_eq!(json::get(&params, "settings.use_fast_stats"), &json!(false));
+        options.engine = "fast".into();
+        set_grain_params(&mut params, &options);
+        assert_eq!(json::get(&params, "settings.use_fast_stats"), &json!(true));
+    }
+}
+
+#[cfg(test)]
+mod retouch_save_tests {
+    use super::{Options, save_retouched};
+    use image::{ImageBuffer, Rgb};
+
+    #[test]
+    fn the_engine_tiff_saves_as_each_format() {
+        let dir = std::env::temp_dir().join(format!("negs-retouch-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.tif");
+        let rgb: ImageBuffer<Rgb<u16>, Vec<u16>> = ImageBuffer::from_fn(32, 24, |x, y| {
+            Rgb([x as u16 * 1000, y as u16 * 1000, 30000])
+        });
+        spektrafilm_io::save::save_rgb16_with_options(
+            rgb.as_raw(), 32, 24, &source, None,
+            &spektrafilm_io::save::SaveOptions { bit_depth: Some(16), ..Default::default() },
+        ).unwrap();
+        for (format, depth, extension) in [("jpeg", 8, "jpg"), ("png", 16, "png"), ("tiff", 16, "tif")] {
+            let destination = dir.join(format!("out.{extension}"));
+            let mut options = Options::default();
+            options.format = format.into();
+            options.bit_depth = depth;
+            save_retouched(&source, &destination, &options).unwrap();
+            let saved = image::open(&destination).unwrap();
+            assert_eq!((saved.width(), saved.height()), (32, 24), "{format} keeps the size");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use crate::json;
+    use crate::model::{Edge, ExportSize, cap_fast_tiled_working_size};
+    use serde_json::json;
+
+    fn capped(params: &serde_json::Value) -> u64 {
+        json::get(params, "io.photo_long_side_px").as_u64().unwrap()
+    }
+
+    #[test]
+    fn fast_tiled_working_size_caps_at_twice_the_fit() {
+        let long = ExportSize { edge: Edge::Long, pixels: 1440 };
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), None);
+        assert_eq!(capped(&params), 2880);
+        assert_eq!(json::get(&params, "io.upscale_factor"), &json!(1.0));
+
+        let mut params = json!({"io": {"photo_long_side_px": 2000}});
+        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), None);
+        assert_eq!(capped(&params), 2000, "smaller Image Size stays");
+
+        let mut params = json!({"io": {"photo_long_side_px": 6000}});
+        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), None);
+        assert_eq!(capped(&params), 2880, "larger Image Size is capped");
+
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, ExportSize { edge: Edge::Full, pixels: 1440 }, (8192, 5464), None);
+        assert!(json::get(&params, "io.photo_long_side_px").is_null(), "full size stays full");
+
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, ExportSize { edge: Edge::Short, pixels: 1440 }, (8192, 5464), None);
+        assert!((2880..=8192).contains(&capped(&params)), "short-edge fit keeps the wider aspect");
+
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, long, (1000, 800), None);
+        assert_eq!(capped(&params), 1000, "never enlarges small source");
+    }
+
+    #[test]
+    fn a_heavy_crop_never_enlarges_the_frame() {
+        let long = ExportSize { edge: Edge::Long, pixels: 1440 };
+        // 25% crop: 2048 px cropped long edge. 2880 target would
+        // scale whole 8192 px frame; keep crop's own size.
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), Some((0.25, 0.25)));
+        assert_eq!(capped(&params), 2048);
+
+        // 75% wide crop: 2880 below crop's 6144 px long edge.
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), Some((0.75, 1.0)));
+        assert_eq!(capped(&params), 2880);
+
+        let mut params = json!({});
+        cap_fast_tiled_working_size(&mut params, long, (0, 0), None);
+        assert!(json::get(&params, "io.photo_long_side_px").is_null(), "unknown source is not guessed");
+    }
+}
+
+#[cfg(test)]
+mod safety_tests {
+    use super::{Item, Journal, Options, OwnedTemp, Status, batch_collision, destination_collides};
+    use crate::state::EditState;
+    use std::path::Path;
+
+    fn item(photo: &Path, name: &str) -> Item {
+        Item {
+            photo: photo.to_path_buf(),
+            variant: None,
+            title: name.into(),
+            state: EditState::default(),
+            needs_match: false,
+            stores_match: false,
+            rating: None,
+            file_name: name.into(),
+            size: None,
+            look: None,
+            status: Status::Waiting,
+            reason: None,
+            written: None,
+            seconds: None,
+        }
+    }
+
+    #[test]
+    fn every_source_is_protected_from_every_destination() {
+        let dir = std::env::temp_dir().join(format!("negs-batch-collision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("A.jpg");
+        let b = dir.join("B.jpg");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        let items = vec![item(&a, "A.jpg"), item(&b, "B.jpg")];
+        assert!(destination_collides(&b, &items));
+        assert!(!destination_collides(&dir.join("C.jpg"), &items));
+        let mut options = Options::default();
+        options.existing = super::Existing::Replace;
+        let journal = Journal::new(dir.clone(), options, vec![item(&a, "B.jpg"), item(&b, "B.jpg")]);
+        let reason = batch_collision(&journal).expect("the planned B.jpg would replace the original B.jpg");
+        assert!(reason.contains("B.jpg"), "{reason}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_publish_keeps_the_old_destination() {
+        let dir = std::env::temp_dir().join(format!("negs-batch-publish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let destination = dir.join("out.jpg");
+        std::fs::write(&destination, b"old").unwrap();
+        let temp = OwnedTemp::reserve_beside(&destination, "export", "jpg").unwrap();
+        std::fs::remove_file(temp.path()).unwrap();
+        assert!(temp.publish(&destination).is_err(), "a missing temp cannot publish");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"old", "the old file stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1,7 +1,8 @@
 # ONNX models for Masks
 
-Masks › Subject and Masks › Depth run a model on the photograph's preview.
-Weights are not in the repository and never in a sidecar.
+Masks › Subject, Background and Depth run a model on the photograph's
+preview. Masks › Sky is estimated in the app and needs no model. Weights are
+not in the repository and never in a sidecar.
 
 ## Where a model goes
 
@@ -15,8 +16,14 @@ The app takes the first file it finds, in this folder order:
 
 | Source | File name, best first | Input | Output |
 | --- | --- | --- | --- |
-| Subject | `mobile_sam_vit_t.onnx`, then `u2net.onnx` | NCHW float RGB, ImageNet mean and deviation; the graph's own side, else 320 | any tensor whose first plane is the mask |
+| Subject (person or object) | `mobile_sam_vit_t.onnx`, then `u2net.onnx` | NCHW float RGB, ImageNet mean and deviation; the graph's own side, else 320 | any tensor whose first plane is the mask |
 | Depth | `depth_anything.onnx` | same, side 518 | as above |
+
+The segmentation model returns the salient subject, which is the person on a
+portrait and the main subject in a group. That is why there is one Subject
+control and no People button: the same model would make the same mask. An
+older Mac sidecar's `people` layer still reads and shows as People. Sky needs
+no model; see [the retouch studio spec](specs/retouch-studio.md).
 
 A prompt-free graph is what the app feeds: one image in, one mask out. A
 MobileSAM export that wants point or box prompts is a different graph and

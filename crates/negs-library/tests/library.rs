@@ -443,3 +443,43 @@ fn a_batch_reads_stored_edits_and_stores_the_match_it_solved() {
     assert_eq!(missing.missing, ["the film “no_such_film”"]);
     assert_eq!(missing.state.film, "no_such_film", "not replaced");
 }
+
+#[test]
+fn a_batch_reports_unreadable_edits_and_an_absent_duplicate() {
+    let folder = Folder::new("batch-bad", &["a.jpg"]);
+    let library = folder.library();
+    let a = Item::photo(folder.photo("a.jpg"));
+    let path = negs_library::sidecar::sidecar_path(&folder.photo("a.jpg"));
+    std::fs::write(&path, "not json").unwrap();
+    assert!(library.export_edits_checked(&a).is_err(), "an unreadable sidecar is not a new photograph");
+    assert_eq!(library.export_edits(&a), None);
+    std::fs::write(&path, r#"{"negs":1,"defaultsVersion":1,"variants":[{"id":"v1","rating":0}]}"#).unwrap();
+    let gone = Item::duplicate(folder.photo("a.jpg"), "v2");
+    let reason = library.export_edits_checked(&gone).unwrap_err();
+    assert!(reason.contains("no longer has the duplicate"), "{reason}");
+}
+
+/// A reset that cannot write stays pending; the retry writes the reset.
+#[test]
+fn a_failed_reset_stays_pending_and_the_retry_writes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("reset-retry", &["a.jpg"]);
+    let mut library = folder.library();
+    let a = Item::photo(folder.photo("a.jpg"));
+    library.open(&a);
+    library.edit(with_contrast(library.state().unwrap(), 0.4));
+    library.save().unwrap();
+    assert!(folder.raw("a.jpg").unwrap().at("variants.0.edits.params.prep.contrast").as_f64().is_some());
+    std::fs::set_permissions(folder.photo("a.jpg"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::set_permissions(sidecar_path(&folder.photo("a.jpg")), std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::set_permissions(folder.photos(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let outcome = library.reset_edits(std::slice::from_ref(&a));
+    assert!(outcome.error.is_some(), "the reset reports the failed write: {outcome:?}");
+    assert!(library.open_edited(), "the reset is still pending");
+    std::fs::set_permissions(folder.photos(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(folder.photo("a.jpg"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(sidecar_path(&folder.photo("a.jpg")), std::fs::Permissions::from_mode(0o644)).unwrap();
+    library.save().unwrap();
+    assert!(!library.open_edited(), "the retry wrote the reset");
+    assert_eq!(folder.sidecar("a.jpg"), None, "the reset removed the edits");
+}

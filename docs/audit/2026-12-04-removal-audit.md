@@ -1,5 +1,8 @@
 # App audit — 2026-12-04
 
+> **Historical audit.** FlashRaw now develops every RAW; rawler is
+> metadata-only.
+
 ## Pass 0 — removal surfaces
 
 Run right after the unattended loop was removed. Checked: `make help` lists only the
