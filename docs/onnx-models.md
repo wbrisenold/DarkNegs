@@ -16,8 +16,13 @@ The app takes the first file it finds, in this folder order:
 
 | Source | File name, best first | Input | Output |
 | --- | --- | --- | --- |
-| Subject (person or object) | `mobile_sam_vit_t.onnx`, then `u2net.onnx` | NCHW float RGB, ImageNet mean and deviation; the graph's own side, else 320 | any tensor whose first plane is the mask |
-| Depth | `depth_anything.onnx` | same, side 518 | as above |
+| Subject (person or object) | `ben3/ben3.onnx`, then `mobile_sam_vit_t.onnx`, then `u2net.onnx` | BEN3: NCHW float RGB 0–1 at 1024. Older graphs: ImageNet mean and deviation at the graph's side, else 320 | any tensor whose first plane is the mask |
+| Depth | `depth_anything.onnx` | ImageNet mean and deviation, side 518 | as above |
+
+BEN3 is the background matte: one image in, one alpha matte out. Background
+inverts it. The SAM 2.1 encoder and decoder in
+`sam2.1-hiera-tiny/` are promptable graphs and do not load through this
+one-image path; point, path and box prompts are not enabled yet.
 
 The segmentation model returns the salient subject, which is the person on a
 portrait and the main subject in a group. That is why there is one Subject

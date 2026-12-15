@@ -9,10 +9,10 @@ use rayon::prelude::*;
 /// Interpolate a single value from sorted arrays.
 #[inline]
 pub fn interp_1d(x: &[f32], y: &[f32], xq: f32) -> f32 {
-    debug_assert_eq!(x.len(), y.len());
-    debug_assert!(!x.is_empty());
-
-    let n = x.len();
+    if x.is_empty() || y.is_empty() {
+        return 0.0;
+    }
+    let n = x.len().min(y.len());
     if n == 1 {
         return y[0];
     }
@@ -23,7 +23,7 @@ pub fn interp_1d(x: &[f32], y: &[f32], xq: f32) -> f32 {
         return y[n - 1];
     }
 
-    let i = match x.binary_search_by(|v| v.partial_cmp(&xq).unwrap()) {
+    let i = match x.binary_search_by(|v| v.total_cmp(&xq)) {
         Ok(i) => return y[i],
         Err(i) => i - 1,
     };

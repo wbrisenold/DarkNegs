@@ -245,8 +245,10 @@ pub fn render_trailer(file: &[u8]) -> Option<((f64, f64), String)> {
     if n < 26 || &file[n - 8..] != TRAILER {
         return None;
     }
-    let number = |at: usize| f64::from_le_bytes(file[at..at + 8].try_into().unwrap());
-    let (w, h) = (number(n - 24), number(n - 16));
+    let number = |at: usize| -> Option<f64> {
+        Some(f64::from_le_bytes(file.get(at..at + 8)?.try_into().ok()?))
+    };
+    let (w, h) = (number(n - 24)?, number(n - 16)?);
     let len = u16::from_le_bytes([file[n - 26], file[n - 25]]) as usize;
     let space = std::str::from_utf8(file.get(n - 26 - len..n - 26)?).ok()?.to_string();
     (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some(((w, h), space))

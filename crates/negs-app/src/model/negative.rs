@@ -116,7 +116,7 @@ impl Asker {
         });
         let reply = rx.recv().map_err(|_| anyhow!("The helper stopped"))??.1;
         if !reply["flat_field"].is_null() {
-            *self.flat.lock().unwrap() = Some(reply["flat_field"].clone());
+            *self.flat.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply["flat_field"].clone());
         }
         Ok(reply)
     }
@@ -127,7 +127,7 @@ impl Asker {
             let reply = self.ask("negative_base", &[], &[])?;
             self.note_survey(&reply);
         }
-        Ok(self.survey.as_ref().expect("surveyed"))
+        self.survey.as_ref().ok_or_else(|| anyhow!("the negative survey is missing"))
     }
 
     /// A detection without a point is this reading's survey too.

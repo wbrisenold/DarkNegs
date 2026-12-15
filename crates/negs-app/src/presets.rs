@@ -70,7 +70,7 @@ pub mod name {
         }
         // Device names, also with an extension: "NUL.json" is NUL.
         let stem = name.split('.').next().unwrap_or("").trim().to_uppercase();
-        let numbered = |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && ('1'..='9').contains(&n.chars().next().unwrap()));
+        let numbered = |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && n.chars().next().is_some_and(|c| ('1'..='9').contains(&c)));
         if ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || numbered("COM") || numbered("LPT") {
             return Some(format!("“{name}” is reserved on Windows."));
         }

@@ -809,11 +809,12 @@ impl Library {
         let mut previous = EditState::empty();
         if self.open.is_some() {
             let _ = self.save();
-            let open = self.open.as_ref().expect("still open");
-            if open.written.is_some() {
-                self.previous = Some(open.state.user_edits());
+            if let Some(open) = self.open.as_ref() {
+                if open.written.is_some() {
+                    self.previous = Some(open.state.user_edits());
+                }
+                previous = open.state.clone();
             }
-            previous = open.state.clone();
         }
         let restore = self.restore(&item.photo, item.variant.as_deref());
         self.adopt(item, restore, &previous)
@@ -891,7 +892,9 @@ impl Library {
             return Err(outcome.error.unwrap_or(said));
         }
         self.reload(&photo);
-        let open = self.open.as_mut().expect("open");
+        let Some(open) = self.open.as_mut() else {
+            return Err("The photograph closed while saving".into());
+        };
         open.written = edits;
         open.write_failed = None;
         Ok(())
@@ -1046,7 +1049,7 @@ impl Library {
             return outcome;
         }
         let restore = self.restore(&open.item.photo, open.item.variant.as_deref());
-        let current = self.open.as_mut().expect("open");
+        let Some(current) = self.open.as_mut() else { return outcome };
         if let Some(problem) = &restore.problem {
             // Never written over now.
             current.unreadable = Some(problem.clone());
@@ -1060,7 +1063,7 @@ impl Library {
             current.variant_is_new = false;
         }
         let ours = open.written.as_ref().and_then(|w| self.tables.get(open.defaults_version).ok().and_then(|t| decode_edits(w, &t).ok()));
-        let open = self.open.clone().expect("open");
+        let Some(open) = self.open.clone() else { return outcome };
         if (restore.edits == ours && restore.defaults_version == open.defaults_version) || interacting || self.edits_to_send(&open).is_some() {
             return outcome;
         }
@@ -1373,7 +1376,7 @@ impl Library {
                 }
             };
             if Some(item) == open_item.as_ref() {
-                let open = self.open.as_ref().expect("open");
+                let Some(open) = self.open.as_ref() else { continue };
                 if open.unreadable.is_some() {
                     unsaved.get_or_insert(cant.into());
                     continue;
@@ -1390,7 +1393,7 @@ impl Library {
                     // Without edits it shows what a new photograph does now.
                     let next = self.defaults.new_photo_state(&open.state);
                     let patch = Patch { primary: open.variant_is_new || open.item.variant.is_none(), edits: Some(None), ..Patch::new(&open.variant, open.defaults_version, &self.app) };
-                    let open = self.open.as_mut().expect("open");
+                    let Some(open) = self.open.as_mut() else { continue };
                     open.state = next;
                     open.edited_at_open = false;
                     // Keep the old baseline until the reset reaches disk, so
@@ -1399,7 +1402,8 @@ impl Library {
                         self.failed_write(&photo, reason, &mut outcome);
                     }
                 } else {
-                    self.open.as_mut().expect("open").state = pasted;
+                    let Some(open) = self.open.as_mut() else { continue };
+                    open.state = pasted;
                     if let Err(error) = self.save() {
                         outcome.error.get_or_insert(error);
                     }

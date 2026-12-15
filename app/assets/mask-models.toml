@@ -1,0 +1,28 @@
+# AI mask models; weights stay outside Git.
+
+[sam21_hiera_tiny_encoder]
+title = "SAM 2.1 Hiera Tiny · Encoder"
+url = "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/resolve/12bdf0f712731bd0b52ccbff807683ce49b726b9/encoder.onnx"
+file = "sam2.1-hiera-tiny/encoder.onnx"
+sha256 = "4fda6e68561e27808cedffa8689749a622bba5f11ba66f4ca4e3a8a9f6360db5"
+license = "Apache-2.0"
+source = "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX"
+bytes = 109473919
+
+[sam21_hiera_tiny_decoder]
+title = "SAM 2.1 Hiera Tiny · Decoder"
+url = "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/resolve/12bdf0f712731bd0b52ccbff807683ce49b726b9/decoder.onnx"
+file = "sam2.1-hiera-tiny/decoder.onnx"
+sha256 = "0ae944e08e55814c19afa4d143ef07b1a3dbad2decd77c15ec3ab220b9f57247"
+license = "Apache-2.0"
+source = "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX"
+bytes = 20655795
+
+[ben3]
+title = "BEN3 · Subject & Background"
+url = "https://huggingface.co/PramaLLC/BEN3/resolve/65375e59851e9ce58ca5033bfa44f4ff75aa00d5/ben3.onnx"
+file = "ben3/ben3.onnx"
+sha256 = "a8aee342cb7742e95cf1a3251201608e0978701c6ddc39598ca1b6fce7ccd4f3"
+license = "MIT; bundled DINOv3 encoder state; review third-party terms"
+source = "https://huggingface.co/PramaLLC/BEN3"
+bytes = 431727379

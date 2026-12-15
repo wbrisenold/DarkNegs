@@ -942,7 +942,10 @@ impl ProjectStore {
         let id = format!("{:x}", Sha256::digest(&bytes));
         let target = self.project_dir(&project.id).join("assets").join(&id);
         if !target.exists() {
-            fs::create_dir_all(target.parent().expect("asset path has parent"))?;
+            let Some(parent) = target.parent() else {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "asset path has no parent"));
+            };
+            fs::create_dir_all(parent)?;
             let tmp = target.with_file_name(format!(".{id}.{}.tmp", new_id("asset")));
             let written = (|| {
                 let mut file = fs::File::create(&tmp)?;

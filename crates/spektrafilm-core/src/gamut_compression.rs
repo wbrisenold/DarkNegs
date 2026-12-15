@@ -590,11 +590,12 @@ fn cmax_table_cached(space: Space, cs: &'static RgbColourspace) -> Arc<Vec<f64>>
     };
     let key = (key, cs.name);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(table) = cache.lock().unwrap().get(&key) {
-        return table.clone();
+    let cached = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    if let Some(table) = cached {
+        return table;
     }
     let table = Arc::new(build_cmax_table(space, cs));
-    cache.lock().unwrap().insert(key, table.clone());
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, table.clone());
     table
 }
 

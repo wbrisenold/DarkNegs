@@ -133,7 +133,7 @@ pub struct TestHost;
 
 impl Host for TestHost {
     fn post(&self, task: ModelTask) {
-        testing::QUEUE.lock().unwrap().push_back(task);
+        testing::QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(task);
     }
 
     fn after(&self, delay: Duration, task: TimedModelTask) {
@@ -157,7 +157,7 @@ pub mod testing {
 
     /// Runs the oldest posted task with `model`. Returns `false` when empty.
     pub fn run_posted(model: &mut Model) -> bool {
-        let task = QUEUE.lock().unwrap().pop_front();
+        let task = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         match task {
             Some(task) => {
                 task(model);
@@ -168,7 +168,7 @@ pub mod testing {
     }
 
     pub fn posted() -> usize {
-        QUEUE.lock().unwrap().len()
+        QUEUE.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Runs the earliest timed task due by `horizon` (on this thread).
@@ -229,7 +229,7 @@ pub mod testing {
 
     /// Drops queued posted and timed tasks.
     pub fn clear() {
-        QUEUE.lock().unwrap().clear();
+        QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
         TIMED.with(|t| t.borrow_mut().clear());
     }
 }

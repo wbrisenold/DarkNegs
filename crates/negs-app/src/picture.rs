@@ -97,7 +97,7 @@ impl Picture {
     /// Uploads the pixels if a GPU uploader is registered and ready; a no-op otherwise.
     pub fn upload(&self) {
         let Some(upload) = UPLOADER.get() else { return };
-        let mut cpu = self.inner.cpu.lock().unwrap();
+        let mut cpu = self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(rgba) = cpu.as_ref() {
             if self.inner.gpu_slot.get().is_none() {
                 let Some(image) = upload(rgba, self.width, self.height) else { return };
@@ -111,21 +111,21 @@ impl Picture {
 
     /// The pixels are in memory (`with_pixels` has them).
     pub fn has_pixels(&self) -> bool {
-        self.inner.cpu.lock().unwrap().is_some()
+        self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     /// A kept picture lets its pixels go once it is on the GPU; until then
     /// (no GPU yet, the software canvas) they stay.
     pub fn release_kept(&self) {
         if self.inner.gpu_slot.get().is_some() {
-            *self.inner.cpu.lock().unwrap() = None;
+            *self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 
     /// Tests, which have no GPU: what an upload leaves in memory.
     pub fn as_if_uploaded(&self) {
         if !self.inner.keep {
-            *self.inner.cpu.lock().unwrap() = None;
+            *self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 
@@ -144,7 +144,7 @@ impl Picture {
 
     /// Borrows retained pixels for software or CPU-exact-fit presentation.
     pub fn with_pixels<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-        let cpu = self.inner.cpu.lock().unwrap();
+        let cpu = self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner());
         cpu.as_deref().map(f)
     }
 
@@ -213,7 +213,7 @@ impl Picture {
     /// Like `shown_pixels`, but from the full-resolution pixels when they are
     /// still in memory: the Retouch saved copy uses this.
     pub fn shown_pixels_large(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(Vec<u8>, usize, usize)> {
-        let cpu = self.inner.cpu.lock().unwrap();
+        let cpu = self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner());
         let (rgba, width, height) = match cpu.as_deref() {
             Some(rgba) => (rgba, self.width as usize, self.height as usize),
             None => {
@@ -335,7 +335,7 @@ pub fn borders() -> Option<&'static BorderTextures> {
 /// first time it's asked for.
 pub fn strip(film: &str, format: crate::border::FilmFormat) -> Option<Picture> {
     let borders = BORDERS.get()?;
-    let mut strips = borders.strips.lock().unwrap();
+    let mut strips = borders.strips.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, picture)) = strips.iter().find(|(f, fmt, _)| f == film && *fmt == format) {
         return (picture.width > 0).then(|| picture.clone());
     }
@@ -344,8 +344,8 @@ pub fn strip(film: &str, format: crate::border::FilmFormat) -> Option<Picture> {
     let (film, data) = (film.to_string(), borders.data.clone());
     std::thread::spawn(move || {
         let loaded = crate::border::FilmStripTexture::load(&data, &film, format);
-        let borders = BORDERS.get().unwrap();
-        let mut strips = borders.strips.lock().unwrap();
+        let Some(borders) = BORDERS.get() else { return };
+        let mut strips = borders.strips.lock().unwrap_or_else(|e| e.into_inner());
         strips.retain(|(f, fmt, _)| !(f == &film && *fmt == format));
         match loaded {
             Some(strip) => {

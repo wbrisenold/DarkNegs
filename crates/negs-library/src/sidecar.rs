@@ -342,7 +342,7 @@ impl Patch {
             variants.push(Json::from_pairs([("id", Json::string(&self.variant))]));
             index = Some(variants.len() - 1);
         }
-        let index = index.expect("a variant");
+        let Some(index) = index else { return Ok(raw.cloned()) };
         top.insert("app".into(), Json::string(&self.app));
         let mut fields = variants[index].as_object().cloned().unwrap_or_default();
         if let Some(expected) = &self.only_if_edits

@@ -44,7 +44,10 @@ impl Pipelines {
         }
         self.entries.push(entry);
         self.evict(CAPACITY);
-        Ok((&self.entries.last().unwrap().1, cached.is_some()))
+        let Some((_, pipeline)) = self.entries.last() else {
+            return Err(anyhow::anyhow!("pipeline cache lost its entry"));
+        };
+        Ok((pipeline, cached.is_some()))
     }
 
     /// The cached pipeline for `key`, without building or reordering.

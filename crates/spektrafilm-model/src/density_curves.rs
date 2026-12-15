@@ -13,10 +13,15 @@ pub fn interpolate_density(
     log_exp: f32,
     gamma: f32,
 ) -> [f32; 3] {
+    if log_exposure_axis.is_empty() {
+        return [0.0; 3];
+    }
+    let x_min = log_exposure_axis[0];
+    let x_max = log_exposure_axis.last().copied().unwrap_or(x_min);
     if (gamma - 1.0).abs() < 1e-6 {
         interp::interp_uniform_3ch(
-            log_exposure_axis[0],
-            *log_exposure_axis.last().unwrap(),
+            x_min,
+            x_max,
             density_curves,
             log_exp,
         )
@@ -24,8 +29,6 @@ pub fn interpolate_density(
         // Per-channel gamma: scale x-axis by 1/gamma per channel.
         // Python: log_exposure[:,None]/gamma_factor[None,:]
         // Query at log_exp but on a stretched x-axis.
-        let x_min = log_exposure_axis[0];
-        let x_max = *log_exposure_axis.last().unwrap();
         [
             interp::interp_uniform(
                 x_min / gamma,

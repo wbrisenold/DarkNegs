@@ -107,7 +107,8 @@ fn buffer(image: &RgbaImage) -> ImageBuf {
 
 fn rgba(buffer: &ImageBuf) -> RgbaImage {
     let pixels = buffer.data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2]].map(|v| (to_f32(v).clamp(0.0, 1.0) * 255.0).round() as u8).into_iter().chain([255])).collect();
-    RgbaImage::from_raw(buffer.width, buffer.height, pixels).expect("buffer size")
+    RgbaImage::from_raw(buffer.width, buffer.height, pixels)
+        .unwrap_or_else(|| RgbaImage::new(buffer.width, buffer.height))
 }
 
 #[cfg(test)]

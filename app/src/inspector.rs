@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString,
-    TextRun, Window, canvas, div, point, prelude::*, px, size,
+    AnyElement, BorderStyle, Bounds, Context, Corners, Edges, Focusable, FontWeight, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
+    Pixels, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, TextRun, Window, canvas, div, fill,
+    point, prelude::*, px, quad, size,
 };
 use negs_app::border::BorderColor;
 use negs_app::edits::{self, MoreAction, Tab};
@@ -15,7 +16,7 @@ use negs_app::inspector_view::{
     self, EditChoice, Effect, Expanded, InspectorUi, InspectorView, Kind, NegativeAction,
     RowAction, RowId, RowView, SliderValue, Track, When, schema,
 };
-use negs_app::masks::{MaskField, MaskSource};
+use negs_app::masks::{MaskField, MaskSource, PromptMode, PromptPolarity, RangeParam};
 use negs_app::model::{Model, Pane, dirty};
 use negs_app::overlay::Overlay;
 use negs_app::negative::Pick;
@@ -107,6 +108,16 @@ pub struct OpenColorPicker {
 }
 
 /// All interactive UI state for the right-hand Inspector column.
+#[derive(Clone, Copy, Debug)]
+pub struct MaskRangeDrag {
+    pub kind: u8,
+    /// 0 low handle, 1 high handle, 2 body.
+    pub part: u8,
+    pub press_x: f32,
+    pub start_low: f32,
+    pub start_high: f32,
+}
+
 pub struct InspectorState {
     pub scroll_handle: ScrollHandle,
     pub scope_height: f64,
@@ -130,6 +141,16 @@ pub struct InspectorState {
     pub wb_dragging: bool,
     /// True while the eyedropper waits for a click on the photograph.
     pub wb_picking: bool,
+    /// The Masks tab's two range bars: track bounds and the handle being dragged.
+    pub mask_luma_bounds: Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>,
+    pub mask_hue_bounds: Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>,
+    pub mask_range_drag: Option<MaskRangeDrag>,
+    pub mask_range_focus: gpui::FocusHandle,
+    /// Handle the arrow keys move: (kind, 0 low or 1 high).
+    pub mask_range_focus_part: Option<(u8, u8)>,
+    /// Four numeric fields: luma low/high, hue low/high.
+    pub mask_range_fields: std::cell::RefCell<[InlineTextState; 4]>,
+    pub mask_range_synced: std::cell::RefCell<[String; 4]>,
 }
 
 impl InspectorState {
@@ -154,6 +175,18 @@ impl InspectorState {
             wb_bounds: Rc::new(std::cell::RefCell::new(None)),
             wb_dragging: false,
             wb_picking: false,
+            mask_luma_bounds: Rc::new(std::cell::RefCell::new(None)),
+            mask_hue_bounds: Rc::new(std::cell::RefCell::new(None)),
+            mask_range_drag: None,
+            mask_range_focus: cx.focus_handle(),
+            mask_range_focus_part: None,
+            mask_range_fields: std::cell::RefCell::new([
+                InlineTextState::new(cx.focus_handle(), "0.0"),
+                InlineTextState::new(cx.focus_handle(), "100.0"),
+                InlineTextState::new(cx.focus_handle(), "0.0"),
+                InlineTextState::new(cx.focus_handle(), "360.0"),
+            ]),
+            mask_range_synced: std::cell::RefCell::new(Default::default()),
         }
     }
 
@@ -162,6 +195,7 @@ impl InspectorState {
             || self.active_scope_drag.is_some()
             || self.tone_graph.is_dragging()
             || self.wb_dragging
+            || self.mask_range_drag.is_some()
     }
 
     pub fn close_popovers(&mut self) {
@@ -2339,11 +2373,32 @@ pub fn render_inspector_column(
 const MASK_FIELD_ROW: RowId = 20_000;
 const MASK_OPACITY_ROW: RowId = 20_100;
 const MASK_BRUSH_ROW: RowId = 20_101;
+const MASK_RANGE_ROW: RowId = 20_200;
+const MASK_RANGE_PARAMS: [RangeParam; 3] = [
+    RangeParam::LuminanceSoftness,
+    RangeParam::HueSoftness,
+    RangeParam::MinChroma,
+];
+
+fn mask_range_param(row_id: RowId) -> Option<RangeParam> {
+    row_id
+        .checked_sub(MASK_RANGE_ROW)
+        .and_then(|index| MASK_RANGE_PARAMS.get(index).copied())
+}
+
+/// UI scale for a range parameter: luma softness and chroma show percent.
+fn range_param_scale(param: RangeParam) -> f64 {
+    match param {
+        RangeParam::LuminanceSoftness | RangeParam::MinChroma => 100.0,
+        RangeParam::HueSoftness => 1.0,
+    }
+}
 
 fn mask_row(row_id: RowId) -> bool {
     (MASK_FIELD_ROW..MASK_FIELD_ROW + MaskField::ALL.len()).contains(&row_id)
         || row_id == MASK_OPACITY_ROW
         || row_id == MASK_BRUSH_ROW
+        || mask_range_param(row_id).is_some()
 }
 
 fn mask_field(row_id: RowId) -> Option<MaskField> {
@@ -2361,6 +2416,17 @@ fn mask_slider_value(
         let layer = selected?;
         let (low, high, step) = field.range();
         (layer.field(field) as f64, 0.0, low, high, step)
+    } else if let Some(param) = mask_range_param(row_id) {
+        let layer = selected?;
+        let (low, high, step, default) = param.range();
+        let scale = range_param_scale(param);
+        (
+            layer.range_param(param) as f64 * scale,
+            default as f64 * scale,
+            low as f64 * scale,
+            high as f64 * scale,
+            step as f64 * scale,
+        )
     } else if row_id == MASK_OPACITY_ROW {
         (app.model.prefs.mask_opacity, 60.0, 0.0, 100.0, 1.0)
     } else if row_id == MASK_BRUSH_ROW {
@@ -2381,7 +2447,8 @@ fn mask_slider_value(
 
 fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
     let field = mask_field(row_id);
-    let selected = field.and_then(|_| app.model.selected_mask());
+    let range_param = mask_range_param(row_id);
+    let selected = (field.is_some() || range_param.is_some()).then(|| app.model.selected_mask()).flatten();
     let Some(slider) = mask_slider_value(app, row_id, selected.as_ref()) else { return };
     let value = match action {
         RowAction::Set(value) => value.clamp(slider.low, slider.high),
@@ -2391,7 +2458,8 @@ fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
         RowAction::Reset { .. } => slider.default,
         _ => return,
     };
-    if field.is_some()
+    let adjust = field.is_some() || range_param.is_some();
+    if adjust
         && matches!(
             action,
             RowAction::Track(_, Track::Drag) | RowAction::Track(_, Track::Step)
@@ -2403,6 +2471,11 @@ fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
         if let Some(layer) = &selected {
             app.model.set_mask_field(&layer.id, field, value);
         }
+    } else if let Some(param) = range_param {
+        if let Some(layer) = &selected {
+            let stored = (value / range_param_scale(param)) as f32;
+            app.model.set_mask_range_param(&layer.id, param, stored, "Adjust Mask Range");
+        }
     } else if row_id == MASK_OPACITY_ROW {
         app.model.prefs.mask_opacity = value;
         app.model.prefs.save();
@@ -2411,13 +2484,13 @@ fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
         app.model.prefs.mask_brush_radius = value;
         app.model.prefs.save();
     }
-    if field.is_some()
+    if adjust
         && matches!(
             action,
             RowAction::Track(_, Track::End) | RowAction::Track(_, Track::Step)
         )
     {
-        app.model.end_interaction("Adjust Mask");
+        app.model.end_interaction("Adjust Mask Range");
     }
 }
 
@@ -2519,9 +2592,10 @@ fn render_masks_panel(
         .gap(px(6.0));
     let actions = actions.children([
         ("New brush", MaskSource::Brush, "Starts an empty mask for painting."),
-        ("Subject", MaskSource::Subject, "Finds the main subject: a person, an animal or an object. One person on a portrait; a group gives the main subject. Needs mobile_sam_vit_t.onnx or u2net.onnx."),
+        ("Subject", MaskSource::Subject, "Finds the main subject: a person, an animal or an object. One person on a portrait; a group gives the main subject. Needs ben3/ben3.onnx, mobile_sam_vit_t.onnx or u2net.onnx."),
         ("Background", MaskSource::Background, "Everything except the main subject."),
         ("Sky", MaskSource::Sky, "Finds a blue or overcast sky from its colour and place. No model needed; a warm sunset may need the brush."),
+        ("People", MaskSource::People, "Finds people with the BEN3 matte on this build. For several people use Select object."),
         ("Depth near", MaskSource::DepthNear, "The nearest depth band. Needs depth_anything.onnx."),
         ("Depth mid", MaskSource::DepthMiddle, "The middle depth band."),
         ("Depth far", MaskSource::DepthFar, "The farthest depth band."),
@@ -2554,6 +2628,214 @@ fn render_masks_panel(
         )
     }));
     out.push(actions.into_any_element());
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(8.0))
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .child(render_outlined_button(
+                "mask-undo",
+                "Undo mask",
+                app.model.mask_can_undo(),
+                Some("Undoes the last mask edit only.".into()),
+                theme,
+                cx,
+                |this, _window, cx| {
+                    if this.model.undo_mask() {
+                        this.canvas.cancel_mask_stroke();
+                        this.after_model_update(cx);
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(render_outlined_button(
+                "mask-redo",
+                "Redo mask",
+                app.model.mask_can_redo(),
+                Some("Redoes the last undone mask edit.".into()),
+                theme,
+                cx,
+                |this, _window, cx| {
+                    if this.model.redo_mask() {
+                        this.canvas.cancel_mask_stroke();
+                        this.after_model_update(cx);
+                        cx.notify();
+                    }
+                },
+            ))
+            .into_any_element(),
+    );
+
+    out.push(mask_heading("Select object", false, theme, window));
+    let selecting = app.mask_selecting;
+    let mut prompt_row = div().w_full().px(px(GUTTER)).pb(px(6.0)).flex().flex_wrap().gap(px(6.0));
+    prompt_row = prompt_row.child(render_outlined_button(
+        "mask-select-object",
+        if selecting { "Selecting…" } else { "Select object" },
+        has_image,
+        Some("Clicks on the photograph become SAM 2.1 prompts and run at once.".into()),
+        theme,
+        cx,
+        |this, _window, cx| {
+            this.mask_selecting = !this.mask_selecting;
+            if this.mask_selecting {
+                this.canvas.cancel_mask_stroke();
+            }
+            cx.notify();
+        },
+    ));
+    for mode in [PromptMode::Point, PromptMode::Path, PromptMode::Box] {
+        let current = app.mask_prompt.mode == mode;
+        prompt_row = prompt_row.child(render_outlined_button(
+            format!("mask-prompt-{}", mode.title().to_ascii_lowercase()),
+            if current { format!("✓ {}", mode.title()) } else { mode.title().into() },
+            has_image,
+            Some(match mode {
+                PromptMode::Point => "Each click adds one positive or negative point.".into(),
+                PromptMode::Path => "Drag a line over the object.".into(),
+                PromptMode::Box => "Drag a box around the object.".into(),
+            }),
+            theme,
+            cx,
+            move |this, _window, cx| {
+                crate::masks_ai::snapshot_prompt(this);
+                this.mask_prompt.mode = mode;
+                this.mask_selecting = true;
+                this.mask_prompt.clear();
+                this.mask_candidate = None;
+                this.mask_candidate_source = None;
+                this.mask_candidate_revision = this.mask_candidate_revision.wrapping_add(1);
+                cx.notify();
+            },
+        ));
+    }
+    for polarity in [PromptPolarity::Add, PromptPolarity::Subtract] {
+        let current = app.mask_prompt.polarity == polarity;
+        prompt_row = prompt_row.child(render_outlined_button(
+            format!("mask-polarity-{}", polarity.title().to_ascii_lowercase()),
+            if current { format!("✓ {}", polarity.title()) } else { polarity.title().into() },
+            has_image,
+            Some(match polarity {
+                PromptPolarity::Add => "Clicks add this area to the selection.".into(),
+                PromptPolarity::Subtract => "Clicks remove this area from the selection.".into(),
+            }),
+            theme,
+            cx,
+            move |this, _window, cx| {
+                crate::masks_ai::snapshot_prompt(this);
+                this.mask_prompt.polarity = polarity;
+                cx.notify();
+            },
+        ));
+    }
+    for level in 0..3u8 {
+        let label = negs_app::masks::CLICK_LEVELS[level as usize].0;
+        let current = app.mask_prompt.level == level;
+        prompt_row = prompt_row.child(render_outlined_button(
+            format!("mask-level-{}", label.to_ascii_lowercase()),
+            if current { format!("✓ {label}") } else { label.into() },
+            has_image,
+            Some(match level {
+                0 => "Small region around the click.".into(),
+                1 => "Medium region around the click.".into(),
+                _ => "Large region around the click.".into(),
+            }),
+            theme,
+            cx,
+            move |this, _window, cx| {
+                crate::masks_ai::snapshot_prompt(this);
+                this.mask_prompt.level = level;
+                this.mask_candidate = None;
+                this.mask_candidate_source = None;
+                this.mask_candidate_revision = this.mask_candidate_revision.wrapping_add(1);
+                cx.notify();
+            },
+        ));
+    }
+    prompt_row = prompt_row
+        .child(render_outlined_button(
+            "mask-prompt-clear",
+            "Clear",
+            app.mask_prompt.has_prompts() || app.mask_candidate.is_some() || !app.mask_tool_undo.is_empty(),
+            Some("Removes all prompts for the next object.".into()),
+            theme,
+            cx,
+            |this, _window, cx| {
+                crate::masks_ai::snapshot_prompt(this);
+                this.mask_prompt.clear();
+                this.mask_candidate = None;
+                this.mask_candidate_source = None;
+                this.mask_candidate_revision = this.mask_candidate_revision.wrapping_add(1);
+                cx.notify();
+            },
+        ))
+        .child(render_outlined_button(
+            "mask-prompt-undo",
+            "Undo",
+            !app.mask_tool_undo.is_empty(),
+            Some("Undoes the last prompt step in this tool.".into()),
+            theme,
+            cx,
+            |this, _window, cx| {
+                crate::masks_ai::undo_prompt(this);
+                cx.notify();
+            },
+        ))
+        .child(render_outlined_button(
+            "mask-prompt-redo",
+            "Redo",
+            !app.mask_tool_redo.is_empty(),
+            Some("Redoes the last undone prompt step.".into()),
+            theme,
+            cx,
+            |this, _window, cx| {
+                crate::masks_ai::redo_prompt(this);
+                cx.notify();
+            },
+        ));
+    out.push(prompt_row.into_any_element());
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(6.0))
+            .flex()
+            .gap(px(6.0))
+            .child(render_outlined_button(
+                "mask-confirm",
+                "Confirm",
+                app.mask_candidate.is_some() && !app.masks_ai.running,
+                Some("Adds the selected object to the mask list as one undo step.".into()),
+                theme,
+                cx,
+                |this, _window, cx| crate::masks_ai::confirm_candidate(this, cx),
+            ))
+            .into_any_element(),
+    );
+    let prompt_count = app.mask_prompt.points.len()
+        + app.mask_prompt.path.len()
+        + usize::from(app.mask_prompt.box_start.is_some());
+    let prompt_hint = if app.mask_candidate.is_some() {
+        "Object ready. Press Confirm to add it.".to_string()
+    } else if app.masks_ai.running {
+        "SAM 2.1 is running…".to_string()
+    } else if selecting {
+        format!(
+            "{} · {} · {} · {prompt_count} prompt{} — SAM runs on each click or drag.",
+            app.mask_prompt.mode.title(),
+            app.mask_prompt.polarity.title(),
+            app.mask_prompt.level_title(),
+            if prompt_count == 1 { "" } else { "s" }
+        )
+    } else {
+        "Select object to click a point or drag a path or box on the photograph.".to_string()
+    };
+    out.push(
+        div().w_full().px(px(GUTTER)).pb(px(8.0)).text_size(px(11.0)).text_color(theme.dim).child(prompt_hint).into_any_element(),
+    );
 
     if let Some(layer) = &selected {
         out.push(
@@ -2745,6 +3027,35 @@ fn render_masks_panel(
             )
             .into_any_element(),
     );
+    out.push(
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(render_tick_box(
+                "mask-show-selection".into(),
+                app.model.prefs.mask_show_selection,
+                true,
+                theme,
+                cx,
+                |this, on, _window, cx| {
+                    this.model.prefs.mask_show_selection = on;
+                    this.model.prefs.save();
+                    cx.notify();
+                },
+            ))
+            .child(
+                div()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(12.0))
+                    .text_color(theme.label)
+                    .child("Show selection"),
+            )
+            .into_any_element(),
+    );
     out.push(mask_slider(app, MASK_OPACITY_ROW, "Opacity", selected.as_ref(), theme, window, cx));
 
     out.push(mask_heading("Repair", false, theme, window));
@@ -2800,9 +3111,21 @@ fn render_masks_panel(
     }
 
     if selected.is_some() {
+        out.push(mask_heading("Edge", false, theme, window));
+        for field in MaskField::EDGE {
+            let index = MaskField::ALL.iter().position(|it| *it == field).unwrap_or(0);
+            out.push(mask_slider(app, MASK_FIELD_ROW + index as RowId, field.title(), selected.as_ref(), theme, window, cx));
+        }
+        out.push(mask_heading("Range", false, theme, window));
+        out.push(mask_range_bar(app, theme, window, 0, cx));
+        out.push(mask_slider(app, MASK_RANGE_ROW, RangeParam::LuminanceSoftness.title(), selected.as_ref(), theme, window, cx));
+        out.push(mask_range_bar(app, theme, window, 1, cx));
+        out.push(mask_slider(app, MASK_RANGE_ROW + 1, RangeParam::HueSoftness.title(), selected.as_ref(), theme, window, cx));
+        out.push(mask_slider(app, MASK_RANGE_ROW + 2, RangeParam::MinChroma.title(), selected.as_ref(), theme, window, cx));
         out.push(mask_heading("Adjustments", false, theme, window));
-        for (index, field) in MaskField::ALL.into_iter().enumerate() {
-            out.push(mask_slider(app, MASK_FIELD_ROW + index, field.title(), selected.as_ref(), theme, window, cx));
+        for field in MaskField::ADJUST {
+            let index = MaskField::ALL.iter().position(|it| *it == field).unwrap_or(0);
+            out.push(mask_slider(app, MASK_FIELD_ROW + index as RowId, field.title(), selected.as_ref(), theme, window, cx));
         }
     } else {
         out.push(
@@ -2811,7 +3134,7 @@ fn render_masks_panel(
                 .pt(px(12.0))
                 .text_size(px(12.0))
                 .text_color(theme.dim)
-                .child("New brush starts a mask. Sky needs no model; Subject and Background use an ONNX model in the models folder.")
+                .child("New brush starts a mask. Subject and Background use the local BEN3 matte. Select object uses SAM 2.1 with clicks on the photograph.")
                 .into_any_element(),
         );
     }
@@ -2825,6 +3148,468 @@ fn render_masks_panel(
             .into_any_element(),
     );
     out
+}
+
+const MASK_RANGE_INSET: f32 = 7.0;
+
+fn mask_range_kind_bounds(app: &InspectorState, kind: u8) -> Bounds<Pixels> {
+    let bounds = if kind == 0 {
+        app.mask_luma_bounds.borrow().as_ref().copied()
+    } else {
+        app.mask_hue_bounds.borrow().as_ref().copied()
+    };
+    bounds.unwrap_or_default()
+}
+
+fn smooth_range(edge0: f32, edge1: f32, value: f32) -> f32 {
+    if edge1 <= edge0 {
+        return if value < edge0 { 0.0 } else { 1.0 };
+    }
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Selection weight at one track value, as the engine gates the mask.
+fn range_weight(kind: u8, value: f32, low: f32, high: f32, soft: f32) -> f32 {
+    if kind == 0 {
+        if low <= 0.0 && high >= 1.0 {
+            return 1.0;
+        }
+        let soft = soft.max(0.001);
+        smooth_range(low - soft, low, value) * (1.0 - smooth_range(high, high + soft, value))
+    } else if low <= 0.0 && high >= 360.0 {
+        1.0
+    } else {
+        let width = if high >= low { high - low } else { 360.0 - low + high };
+        let offset = (value - low).rem_euclid(360.0);
+        let distance = if offset <= width { 0.0 } else { (offset - width).min(360.0 - offset) };
+        1.0 - smooth_range(0.0, soft.max(0.01), distance)
+    }
+}
+
+fn range_span(kind: u8) -> f32 {
+    if kind == 0 { 1.0 } else { 360.0 }
+}
+
+fn range_values(app: &NegsApp, kind: u8) -> Option<(f32, f32, f32)> {
+    let layer = app.model.selected_mask()?;
+    if kind == 0 {
+        Some((layer.luminance_range[0], layer.luminance_range[1], layer.luminance_softness))
+    } else {
+        Some((layer.hue_range[0], layer.hue_range[1], layer.hue_softness))
+    }
+}
+
+fn apply_range(app: &mut NegsApp, kind: u8, low: f32, high: f32, action: &'static str) {
+    let Some(layer) = app.model.selected_mask() else { return };
+    let (mut luma, mut hue) = (layer.luminance_range, layer.hue_range);
+    if kind == 0 {
+        let low = low.clamp(0.0, 1.0);
+        let high = high.clamp(0.0, 1.0);
+        luma = [low.min(high), low.max(high)];
+    } else {
+        hue = [low.clamp(0.0, 360.0), high.clamp(0.0, 360.0)];
+    }
+    app.model.set_mask_range(&layer.id, luma, hue, action);
+}
+
+fn mask_range_value_at(bounds: Bounds<Pixels>, kind: u8, x: f32) -> f32 {
+    let width = f32::from(bounds.size.width).max(1.0);
+    (((x - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0)) * range_span(kind)
+}
+
+fn mask_range_down(app: &mut NegsApp, kind: u8, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) {
+    cx.stop_propagation();
+    app.inspector.close_popovers();
+    window.focus(&app.inspector.mask_range_focus, cx);
+    let Some((low, high, _)) = range_values(app, kind) else { return };
+    let bounds = mask_range_kind_bounds(&app.inspector, kind);
+    if event.click_count >= 2 {
+        let (luma, hue) = if kind == 0 { ([0.0, 1.0], app.model.selected_mask().map(|l| l.hue_range).unwrap_or([0.0, 360.0])) } else { (app.model.selected_mask().map(|l| l.luminance_range).unwrap_or([0.0, 1.0]), [0.0, 360.0]) };
+        if let Some(layer) = app.model.selected_mask() {
+            app.model.set_mask_range(&layer.id, luma, hue, "Reset Mask Range");
+            app.after_model_update(cx);
+            cx.notify();
+        }
+        return;
+    }
+    let width = f32::from(bounds.size.width).max(1.0);
+    let x0 = f32::from(bounds.origin.x);
+    let cursor = f32::from(event.position.x);
+    let span = range_span(kind);
+    let lx = x0 + (low / span).clamp(0.0, 1.0) * width;
+    let hx = x0 + (high / span).clamp(0.0, 1.0) * width;
+    let value = mask_range_value_at(bounds, kind, cursor);
+    let near_low = (cursor - lx).abs();
+    let near_high = (cursor - hx).abs();
+    let inside = if kind == 0 { cursor >= lx && cursor <= hx } else if high >= low { cursor >= lx && cursor <= hx } else { cursor >= lx || cursor <= hx };
+    let part = if near_low <= 8.0 && near_low <= near_high {
+        0
+    } else if near_high <= 8.0 {
+        1
+    } else if inside && !(kind == 0 && low <= 0.0 && high >= 1.0) && !(kind == 1 && low <= 0.0 && high >= 360.0) {
+        2
+    } else if (value - low).abs() <= (value - high).abs() {
+        0
+    } else {
+        1
+    };
+    app.inspector.mask_range_drag = Some(MaskRangeDrag { kind, part, press_x: cursor, start_low: low, start_high: high });
+    app.inspector.mask_range_focus_part = Some((kind, if part == 0 || (part == 2 && near_low <= near_high) { 0 } else { 1 }));
+    app.model.begin_interaction();
+    cx.notify();
+}
+
+fn mask_range_move(app: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<NegsApp>) {
+    let Some(drag) = app.inspector.mask_range_drag else { return };
+    if event.pressed_button.is_none() {
+        return;
+    }
+    let kind = drag.kind;
+    let bounds = mask_range_kind_bounds(&app.inspector, kind);
+    let width = f32::from(bounds.size.width).max(1.0);
+    let fine = if event.modifiers.shift { 0.1 } else { 1.0 };
+    let delta = (f32::from(event.position.x) - drag.press_x) / width * range_span(kind) * fine;
+    let (low, high) = if kind == 0 {
+        let gap = 0.01;
+        match drag.part {
+            0 => ((drag.start_low + delta).clamp(0.0, drag.start_high - gap), drag.start_high),
+            1 => (drag.start_low, (drag.start_high + delta).clamp(drag.start_low + gap, 1.0)),
+            _ => {
+                let shift = delta.clamp(-drag.start_low, 1.0 - drag.start_high);
+                (drag.start_low + shift, drag.start_high + shift)
+            }
+        }
+    } else {
+        match drag.part {
+            0 => ((drag.start_low + delta).clamp(0.0, 360.0), drag.start_high),
+            1 => (drag.start_low, (drag.start_high + delta).clamp(0.0, 360.0)),
+            _ => {
+                if drag.start_low > drag.start_high {
+                    (((drag.start_low + delta).rem_euclid(360.0)), ((drag.start_high + delta).rem_euclid(360.0)))
+                } else {
+                    let shift = delta.clamp(-drag.start_low, 360.0 - drag.start_high);
+                    (drag.start_low + shift, drag.start_high + shift)
+                }
+            }
+        }
+    };
+    apply_range(app, kind, low, high, "Adjust Mask Range");
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+fn mask_range_up(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    if app.inspector.mask_range_drag.take().is_some() {
+        app.model.end_interaction("Adjust Mask Range");
+        cx.notify();
+    }
+}
+
+fn mask_range_step(app: &mut NegsApp, kind: u8, part: u8, steps: f32, cx: &mut Context<NegsApp>) {
+    let Some((low, high, _)) = range_values(app, kind) else { return };
+    let span = range_span(kind);
+    let (low, high) = if kind == 0 {
+        match part {
+            0 => ((low + steps).clamp(0.0, high - 0.01), high),
+            1 => (low, (high + steps).clamp(low + 0.01, 1.0)),
+            _ => {
+                let shift = steps.clamp(-low, 1.0 - high);
+                (low + shift, high + shift)
+            }
+        }
+    } else {
+        match part {
+            0 => (((low + steps).rem_euclid(span)), high),
+            1 => (low, ((high + steps).rem_euclid(span))),
+            _ => (((low + steps).rem_euclid(span)), ((high + steps).rem_euclid(span))),
+        }
+    };
+    app.model.begin_interaction();
+    apply_range(app, kind, low, high, "Adjust Mask Range");
+    app.model.end_interaction("Adjust Mask Range");
+    app.after_model_update(cx);
+    cx.notify();
+}
+
+fn mask_range_keys(app: &mut NegsApp, event: &KeyDownEvent, cx: &mut Context<NegsApp>) {
+    let Some((kind, part)) = app.inspector.mask_range_focus_part else { return };
+    let key = event.keystroke.key.as_str();
+    let dir = match key {
+        "left" => -1.0,
+        "right" => 1.0,
+        _ => return,
+    };
+    cx.stop_propagation();
+    let fine = if event.keystroke.modifiers.shift { 0.1 } else { 1.0 };
+    let step = if kind == 0 { 0.01 } else { 1.0 } * dir * fine;
+    mask_range_step(app, kind, part, step, cx);
+}
+
+fn mask_range_scroll(app: &mut NegsApp, kind: u8, event: &ScrollEvent, cx: &mut Context<NegsApp>) {
+    let dy = match event.delta {
+        ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
+        ScrollDelta::Lines(lines) => lines.y as f32 * 28.0,
+    };
+    if dy.abs() < 0.01 {
+        return;
+    }
+    cx.stop_propagation();
+    let bounds = mask_range_kind_bounds(&app.inspector, kind);
+    let Some((low, high, _)) = range_values(app, kind) else { return };
+    let span = range_span(kind);
+    let width = f32::from(bounds.size.width).max(1.0);
+    let lx = f32::from(bounds.origin.x) + (low / span).clamp(0.0, 1.0) * width;
+    let hx = f32::from(bounds.origin.x) + (high / span).clamp(0.0, 1.0) * width;
+    let cursor = f32::from(event.position.x);
+    let part = if (cursor - lx).abs() <= (cursor - hx).abs() { 0 } else { 1 };
+    let fine = if event.modifiers.shift { 0.1 } else { 1.0 };
+    let step = if kind == 0 { 0.01 } else { 1.0 } * dy.signum() * fine;
+    app.inspector.mask_range_focus_part = Some((kind, part));
+    mask_range_step(app, kind, part, step, cx);
+}
+
+fn mask_range_field_key(app: &mut NegsApp, event: &KeyDownEvent, which: usize, window: &mut Window, cx: &mut Context<NegsApp>) {
+    let outcome = {
+        let mut fields = app.inspector.mask_range_fields.borrow_mut();
+        fields[which].handle_key_event(event, cx)
+    };
+    match outcome {
+        TextInputOutcome::Commit(_) | TextInputOutcome::Changed => {
+            let text = app.inspector.mask_range_fields.borrow()[which].text().trim().to_string();
+            if let Ok(number) = text.parse::<f32>() {
+                let kind = if which < 2 { 0u8 } else { 1u8 };
+                let high = which % 2 == 1;
+                if let Some(layer) = app.model.selected_mask() {
+                    let mut luma = layer.luminance_range;
+                    let mut hue = layer.hue_range;
+                    if kind == 0 {
+                        let value = (number / 100.0).clamp(0.0, 1.0);
+                        if high { luma[1] = value.max(luma[0]); } else { luma[0] = value.min(luma[1]); }
+                    } else {
+                        let value = number.clamp(0.0, 360.0);
+                        if high { hue[1] = value; } else { hue[0] = value; }
+                    }
+                    app.model.set_mask_range(&layer.id, luma, hue, "Adjust Mask Range");
+                    app.after_model_update(cx);
+                }
+            }
+            if matches!(outcome, TextInputOutcome::Commit(_)) {
+                window.focus(&app.inspector.mask_range_focus, cx);
+            }
+        }
+        TextInputOutcome::Cancel => {
+            let synced = app.inspector.mask_range_synced.borrow()[which].clone();
+            app.inspector.mask_range_fields.borrow_mut()[which].sync_external(synced);
+            window.focus(&app.inspector.mask_range_focus, cx);
+        }
+        _ => {}
+    }
+    cx.stop_propagation();
+    cx.notify();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mask_range_bar(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    window: &Window,
+    kind: u8,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    let Some(layer) = app.model.selected_mask() else {
+        return div().into_any_element();
+    };
+    let (low, high, soft, title) = if kind == 0 {
+        (layer.luminance_range[0], layer.luminance_range[1], layer.luminance_softness, "Luminance Range")
+    } else {
+        (layer.hue_range[0], layer.hue_range[1], layer.hue_softness, "Hue Range")
+    };
+    let span = range_span(kind);
+    let low_f = (low / span).clamp(0.0, 1.0);
+    let high_f = (high / span).clamp(0.0, 1.0);
+    let wraps = kind == 1 && low > high;
+    let texts = [
+        if kind == 0 { format!("{:.1}", layer.luminance_range[0] * 100.0) } else { format!("{:.1}", layer.hue_range[0]) },
+        if kind == 0 { format!("{:.1}", layer.luminance_range[1] * 100.0) } else { format!("{:.1}", layer.hue_range[1]) },
+    ];
+    let base = if kind == 0 { 0 } else { 2 };
+    // Keep the numeric fields in step with the mask unless one has focus.
+    {
+        let mut synced = app.inspector.mask_range_synced.borrow_mut();
+        let mut fields = app.inspector.mask_range_fields.borrow_mut();
+        for (offset, value) in texts.iter().enumerate() {
+            let index = base + offset;
+            if !fields[index].is_focused(window) && synced[index] != *value {
+                fields[index].sync_external(value.clone());
+                synced[index] = value.clone();
+            }
+            if fields[index].is_focused(window) {
+                synced[index] = value.clone();
+            }
+        }
+    }
+    let mut field = |index: usize| {
+        let state = app.inspector.mask_range_fields.borrow();
+        render_text_input(
+            SharedString::from(format!("mask-range-field-{index}")),
+            &state[index],
+            TextInputStyle { width: 54.0, height: 22.0, font_size: 10.5, ..Default::default() },
+            theme,
+            window,
+            cx,
+            move |this, event, window, cx| mask_range_field_key(this, event, index, window, cx),
+            move |this, window, cx| {
+                this.inspector.mask_range_fields.borrow()[index].focus_handle.focus(window, cx);
+            },
+        )
+    };
+    let low_field = field(base);
+    let high_field = field(base + 1);
+    let entity = cx.entity().clone();
+    let store = if kind == 0 { app.inspector.mask_luma_bounds.clone() } else { app.inspector.mask_hue_bounds.clone() };
+    let (accent, panel) = (theme.accent, theme.panel);
+    let bar = canvas(
+        move |bounds: Bounds<Pixels>, _window, cx: &mut gpui::App| {
+            let width = (f32::from(bounds.size.width) - 2.0 * MASK_RANGE_INSET).max(1.0);
+            let inset = Bounds {
+                origin: point(bounds.origin.x + px(MASK_RANGE_INSET), bounds.origin.y),
+                size: size(px(width), bounds.size.height),
+            };
+            let store = store.clone();
+            entity.update(cx, |_app, _cx| {
+                store.replace(Some(inset));
+            });
+            bounds
+        },
+        move |bounds: Bounds<Pixels>, _: Bounds<Pixels>, window, _cx| {
+            let x0 = f32::from(bounds.origin.x) + MASK_RANGE_INSET;
+            let w = (f32::from(bounds.size.width) - 2.0 * MASK_RANGE_INSET).max(1.0);
+            let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+            let track_h = 14.0f32;
+            let segments = 128usize;
+            for index in 0..segments {
+                let t = index as f32 / (segments - 1) as f32;
+                let seg_x = x0 + w * index as f32 / segments as f32;
+                let seg_w = w / segments as f32 + 0.6;
+                let color = if kind == 0 {
+                    let v = (t * 255.0).round() as u32;
+                    gpui::rgb((v << 16) | (v << 8) | v)
+                } else {
+                    let hue = t * 360.0;
+                    let (r, g, b) = hue_to_rgb(hue);
+                    gpui::rgb((r << 16) | (g << 8) | b)
+                };
+                window.paint_quad(fill(
+                    Bounds { origin: point(px(seg_x), px(cy - track_h * 0.5)), size: size(px(seg_w), px(track_h)) },
+                    color,
+                ));
+                let value = t * span;
+                let weight = range_weight(kind, value, low, high, soft);
+                if weight < 0.999 {
+                    window.paint_quad(fill(
+                        Bounds { origin: point(px(seg_x), px(cy - track_h * 0.5)), size: size(px(seg_w), px(track_h)) },
+                        gpui::rgb(0x000000).alpha((1.0 - weight) * 0.62),
+                    ));
+                }
+            }
+            let lx = x0 + low_f * w;
+            let hx = x0 + high_f * w;
+            let mut frame = |x: f32, width: f32| {
+                if width <= 0.0 {
+                    return;
+                }
+                let bounds = Bounds { origin: point(px(x), px(cy - track_h * 0.5 - 1.0)), size: size(px(width), px(track_h + 2.0)) };
+                for edge in [
+                    Bounds { origin: bounds.origin, size: size(bounds.size.width, px(1.0)) },
+                    Bounds { origin: point(bounds.origin.x, bounds.origin.y + bounds.size.height - px(1.0)), size: size(bounds.size.width, px(1.0)) },
+                    Bounds { origin: bounds.origin, size: size(px(1.0), bounds.size.height) },
+                    Bounds { origin: point(bounds.origin.x + bounds.size.width - px(1.0), bounds.origin.y), size: size(px(1.0), bounds.size.height) },
+                ] {
+                    window.paint_quad(fill(edge, accent));
+                }
+            };
+            if wraps {
+                frame(lx, x0 + w - lx);
+                frame(x0, hx - x0);
+            } else {
+                frame(lx, hx - lx);
+            }
+            for x in [lx, hx] {
+                let half = 3.0f32;
+                let handle_h = track_h + 8.0;
+                window.paint_quad(quad(
+                    Bounds { origin: point(px(x - half), px(cy - handle_h * 0.5)), size: size(px(half * 2.0), px(handle_h)) },
+                    Corners::all(px(2.0)),
+                    panel,
+                    Edges::all(px(1.0)),
+                    accent,
+                    BorderStyle::Solid,
+                ));
+            }
+        },
+    );
+    let focus_handle = app.inspector.mask_range_focus.clone();
+    div()
+        .w_full()
+        .px(px(GUTTER))
+        .pb(px(6.0))
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(4.0))
+                .child(div().font(theme.ui_font(FontWeight::NORMAL)).text_size(px(11.5)).text_color(theme.label).child(title))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .child(low_field)
+                        .child(div().text_size(px(10.0)).text_color(theme.dim).child(if kind == 0 { "–" } else { "°–" }))
+                        .child(high_field)
+                        .when(kind == 1, |d| d.child(div().text_size(px(10.0)).text_color(theme.dim).child("°"))),
+                ),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("mask-range-{kind}")))
+                .track_focus(&focus_handle)
+                .relative()
+                .w_full()
+                .h(px(26.0))
+                .cursor_pointer()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| mask_range_keys(this, event, cx)))
+                .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| mask_range_scroll(this, kind, event, cx)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| mask_range_down(this, kind, event, window, cx)),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| mask_range_move(this, event, cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _event: &MouseUpEvent, _window, cx| mask_range_up(this, cx)))
+                .child(bar.absolute().inset_0()),
+        )
+        .into_any_element()
+}
+
+fn hue_to_rgb(hue: f32) -> (u32, u32, u32) {
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let sector = h.floor() as i32;
+    let f = h - h.floor();
+    let (q, t) = (255.0 * (1.0 - f), 255.0 * f);
+    let (r, g, b) = match sector.rem_euclid(6) {
+        0 => (255.0, t, 0.0),
+        1 => (q, 255.0, 0.0),
+        2 => (0.0, 255.0, t),
+        3 => (0.0, q, 255.0),
+        4 => (t, 0.0, 255.0),
+        _ => (255.0, 0.0, q),
+    };
+    (r.round() as u32, g.round() as u32, b.round() as u32)
 }
 
 fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) {

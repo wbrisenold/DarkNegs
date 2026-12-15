@@ -89,6 +89,26 @@ fn default_background_mask_selection() -> String {
     "background".to_owned()
 }
 
+fn default_luminance_range() -> [f32; 2] {
+    [0.0, 1.0]
+}
+
+fn default_hue_range() -> [f32; 2] {
+    [0.0, 360.0]
+}
+
+fn default_luminance_softness() -> f32 {
+    0.05
+}
+
+fn default_hue_softness() -> f32 {
+    12.0
+}
+
+fn default_hue_min_chroma() -> f32 {
+    0.03
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BackgroundMaskLayer {
     #[serde(default)]
@@ -105,6 +125,27 @@ pub struct BackgroundMaskLayer {
     pub tint: f32,
     #[serde(default)]
     pub saturation: f32,
+    /// Edge softness, in mask pixels, 0..50.
+    #[serde(default)]
+    pub feather: f32,
+    /// Grows (positive) or shrinks (negative) the mask, -50..50 mask pixels.
+    #[serde(default)]
+    pub expand: f32,
+    /// Luminance band on 0..1 encoded luma; full range leaves it open.
+    #[serde(default = "default_luminance_range")]
+    pub luminance_range: [f32; 2],
+    /// Hue band in degrees 0..360; low > high wraps across 0°.
+    #[serde(default = "default_hue_range")]
+    pub hue_range: [f32; 2],
+    /// Soft edge width of the luminance band, in luma units.
+    #[serde(default = "default_luminance_softness")]
+    pub luminance_softness: f32,
+    /// Soft edge width of the hue band, in degrees.
+    #[serde(default = "default_hue_softness")]
+    pub hue_softness: f32,
+    /// Minimum chroma for the hue band.
+    #[serde(default = "default_hue_min_chroma")]
+    pub hue_min_chroma: f32,
     /// LaMa's repaired crop, kept as an editable patch in this mask layer.
     #[serde(default)]
     pub inpaint_patch_png_base64: String,
@@ -680,7 +721,149 @@ pub struct PostProcess {
 struct BackgroundMaskData {
     mask: image::GrayImage,
     adjustment: [f32; 4],
+    luminance_range: [f32; 2],
+    hue_range: [f32; 2],
+    luminance_softness: f32,
+    hue_softness: f32,
+    hue_min_chroma: f32,
     inpaint: Option<InpaintData>,
+}
+
+/// Separable sliding-window box operation, radius in pixels.
+fn box_pass(src: &[f32], width: usize, height: usize, radius: usize, max: bool) -> Vec<f32> {
+    if radius == 0 || width == 0 || height == 0 {
+        return src.to_vec();
+    }
+    let mut across = vec![0.0f32; src.len()];
+    let pick = |a: f32, b: f32| if max { a.max(b) } else { a.min(b) };
+    for y in 0..height {
+        for x in 0..width {
+            let mut value = src[y * width + x];
+            let lo = x.saturating_sub(radius);
+            let hi = (x + radius).min(width - 1);
+            for xx in lo..=hi {
+                value = pick(value, src[y * width + xx]);
+            }
+            across[y * width + x] = value;
+        }
+    }
+    let mut out = vec![0.0f32; src.len()];
+    for y in 0..height {
+        let lo = y.saturating_sub(radius);
+        let hi = (y + radius).min(height - 1);
+        for x in 0..width {
+            let mut value = across[lo * width + x];
+            for yy in lo + 1..=hi {
+                value = pick(value, across[yy * width + x]);
+            }
+            out[y * width + x] = value;
+        }
+    }
+    out
+}
+
+/// Separable box blur, radius in pixels, applied three times for a smooth edge.
+fn blur_pass(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    if radius == 0 || width == 0 || height == 0 {
+        return src.to_vec();
+    }
+    let mut current = src.to_vec();
+    for _ in 0..3 {
+        let mut across = vec![0.0f32; current.len()];
+        for y in 0..height {
+            for x in 0..width {
+                let lo = x.saturating_sub(radius);
+                let hi = (x + radius).min(width - 1);
+                let sum: f32 = current[y * width + lo..=y * width + hi].iter().sum();
+                across[y * width + x] = sum / (hi - lo + 1) as f32;
+            }
+        }
+        let mut out = vec![0.0f32; current.len()];
+        for y in 0..height {
+            let lo = y.saturating_sub(radius);
+            let hi = (y + radius).min(height - 1);
+            for x in 0..width {
+                let sum: f32 = (lo..=hi).map(|yy| across[yy * width + x]).sum();
+                out[y * width + x] = sum / (hi - lo + 1) as f32;
+            }
+        }
+        current = out;
+    }
+    current
+}
+
+/// Grows, shrinks and softens a mask, with radii in mask pixels.
+pub fn shape_mask(mask: &image::GrayImage, feather: f32, expand: f32) -> image::GrayImage {
+    let (width, height) = (mask.width() as usize, mask.height() as usize);
+    if width == 0 || height == 0 {
+        return mask.clone();
+    }
+    let expand = expand.clamp(-50.0, 50.0);
+    let feather = feather.clamp(0.0, 50.0);
+    let expand_radius = expand.abs().round() as usize;
+    let feather_radius = feather.round() as usize;
+    if expand_radius == 0 && feather_radius == 0 {
+        return mask.clone();
+    }
+    let mut values: Vec<f32> = mask.pixels().map(|pixel| pixel.0[0] as f32 / 255.0).collect();
+    if expand_radius > 0 {
+        values = box_pass(&values, width, height, expand_radius.min(50), expand > 0.0);
+    }
+    if feather_radius > 0 {
+        values = blur_pass(&values, width, height, feather_radius.min(50));
+    }
+    let mut out = image::GrayImage::new(mask.width(), mask.height());
+    for (index, value) in values.iter().enumerate() {
+        let level = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out.put_pixel((index % width) as u32, (index / width) as u32, image::Luma([level]));
+    }
+    out
+}
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    if edge1 <= edge0 {
+        return if value < edge0 { 0.0 } else { 1.0 };
+    }
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much a colour falls inside the luma and hue bands, with the user's
+/// softness and saturation threshold. Hue low > high wraps across 0°.
+fn range_coverage(
+    rgb: [f32; 3],
+    luminance_range: [f32; 2],
+    hue_range: [f32; 2],
+    luminance_softness: f32,
+    hue_softness: f32,
+    hue_min_chroma: f32,
+) -> f32 {
+    let luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).clamp(0.0, 1.0);
+    let [low, high] = luminance_range;
+    let luma_gate = if low <= 0.0 && high >= 1.0 {
+        1.0
+    } else {
+        let soft = luminance_softness.max(0.001);
+        smoothstep(low - soft, low, luma) * (1.0 - smoothstep(high, high + soft, luma))
+    };
+    if luma_gate <= 0.0 {
+        return 0.0;
+    }
+    let [hue_low, hue_high] = hue_range;
+    if hue_low <= 0.0 && hue_high >= 360.0 {
+        return luma_gate;
+    }
+    let chroma = rgb[0].max(rgb[1]).max(rgb[2]) - rgb[0].min(rgb[1]).min(rgb[2]);
+    let chroma_gate = if hue_min_chroma <= 0.0 { 1.0 } else { smoothstep(0.0, hue_min_chroma, chroma) };
+    if chroma <= 1e-6 {
+        return 0.0;
+    }
+    let hue = rgb_to_hsl(rgb)[0];
+    let width = if hue_high >= hue_low { hue_high - hue_low } else { 360.0 - hue_low + hue_high };
+    let offset = (hue - hue_low).rem_euclid(360.0);
+    let distance = if offset <= width { 0.0 } else { (offset - width).min(360.0 - offset) };
+    let hue_gate = 1.0 - smoothstep(0.0, hue_softness.max(0.01), distance);
+    luma_gate * hue_gate * chroma_gate
 }
 
 struct InpaintData {
@@ -795,13 +978,18 @@ impl PostProcess {
             .iter()
             .filter_map(|layer| {
                 decode_mask(&layer.mask_png_base64).map(|mask| BackgroundMaskData {
-                    mask,
+                    mask: shape_mask(&mask, layer.feather, layer.expand),
                     adjustment: [
                         layer.exposure_ev,
                         layer.temperature,
                         layer.tint,
                         layer.saturation,
                     ],
+                    luminance_range: layer.luminance_range,
+                    hue_range: layer.hue_range,
+                    luminance_softness: layer.luminance_softness,
+                    hue_softness: layer.hue_softness,
+                    hue_min_chroma: layer.hue_min_chroma,
                     inpaint: decode_patch(layer),
                 })
             })
@@ -818,6 +1006,11 @@ impl PostProcess {
                     params.background_tint,
                     params.background_saturation,
                 ],
+                luminance_range: default_luminance_range(),
+                hue_range: default_hue_range(),
+                luminance_softness: default_luminance_softness(),
+                hue_softness: default_hue_softness(),
+                hue_min_chroma: default_hue_min_chroma(),
                 inpaint: None,
             });
         }
@@ -999,7 +1192,17 @@ impl PostProcess {
                 .min(layer.mask.width() as usize - 1);
             let my = (y * layer.mask.height() as usize / height.max(1))
                 .min(layer.mask.height() as usize - 1);
-            let amount = layer.mask.get_pixel(mx as u32, my as u32)[0] as f32 / 255.0;
+            let mut amount = layer.mask.get_pixel(mx as u32, my as u32)[0] as f32 / 255.0;
+            if amount > 0.0 {
+                amount *= range_coverage(
+                    rgb,
+                    layer.luminance_range,
+                    layer.hue_range,
+                    layer.luminance_softness,
+                    layer.hue_softness,
+                    layer.hue_min_chroma,
+                );
+            }
             if let Some(inpaint) = &layer.inpaint
                 && amount > 0.0
                 && let Some(repaired) = sample_inpaint(inpaint, x, y, width, height, self.encoded)

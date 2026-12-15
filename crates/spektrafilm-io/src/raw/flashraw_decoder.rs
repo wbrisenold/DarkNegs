@@ -79,7 +79,9 @@ fn develop(
     decode.noise_reduction = NoiseReduction::Off;
     decode.luma_noise_reduction = 0.0;
     decode.chroma_noise_reduction = 0.0;
-    decode.highlights = Highlights::Reconstruct;
+    // Zhang & Brainard highlight reconstruction runs on the linear RGB below,
+    // so FlashRaw only clips each channel at its ceiling here.
+    decode.highlights = Highlights::Clip;
     decode.crop = true;
     let frame = raw
         .decode(decode)
@@ -98,6 +100,7 @@ fn develop(
     }
     let mut rgb = pixels.to_vec();
     crate::white_balance::finish_rgb(&mut rgb, options.white_balance, false)?;
+    crate::highlight::reconstruct_rgb(width as usize, height as usize, &mut rgb, [1.0, 1.0, 1.0]);
     #[cfg(not(feature = "precision-f64"))]
     let data: Vec<spektrafilm_math::precision::Scalar> = rgb;
     #[cfg(feature = "precision-f64")]

@@ -50,7 +50,7 @@ fn reduce_rows(
     rows: &[(usize, Vec<f32>)],
     output: &mut [Scalar],
 ) {
-    let sw = columns.last().map(|(x, w)| x + w.len()).unwrap();
+    let sw = columns.last().map(|(x, w)| x + w.len()).unwrap_or(0);
     output
         .par_chunks_mut(columns.len() * 3)
         .zip(rows.par_iter())

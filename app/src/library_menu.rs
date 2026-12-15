@@ -572,7 +572,17 @@ impl NegsApp {
                 model.library_key(LibraryKey::Unflag);
             }
             Command::CopyEdits => model.copy_edits(from, None),
-            Command::PasteEdits => model.paste_edits(),
+            Command::PasteEdits => {
+                let count = model.edit_targets().len();
+                model.paste_edits();
+                model.status = if count == 0 {
+                    "No photos selected".to_string()
+                } else if count == 1 {
+                    "Pasted edits to 1 photo".to_string()
+                } else {
+                    format!("Pasted edits to {count} photos")
+                };
+            }
             Command::PastePrevious => model.paste_from_previous(),
             Command::Duplicate => model.duplicate_photos(),
             Command::ResetEdits => model.reset_photo_edits(),

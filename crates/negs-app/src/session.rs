@@ -232,6 +232,9 @@ pub struct Preferences {
     /// Show the painted mask over the photograph.
     #[serde(default = "mask_overlay_default")]
     pub mask_overlay: bool,
+    /// Masks tab: paint the selection after range limits in red.
+    #[serde(default)]
+    pub mask_show_selection: bool,
     /// Mask overlay opacity, 0–100.
     #[serde(default = "mask_opacity_default")]
     pub mask_opacity: f64,
@@ -418,6 +421,7 @@ impl Default for Preferences {
             hue_family: "red".into(),
             mask_selected: String::new(),
             mask_overlay: true,
+            mask_show_selection: false,
             mask_opacity: 60.0,
             mask_brush_radius: 80.0,
             mask_brush_erase: false,

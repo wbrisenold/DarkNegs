@@ -47,6 +47,9 @@ logs/daily/*.log
 # tokens, chat transcripts. Never track.
 .agent-home/
 
+# Local agent runtime state (sqlite, transcripts, locks). Never track.
+.refact/
+
 # A workspace root crate has no committed lockfile.
 /crates/negs-marks/Cargo.lock
 

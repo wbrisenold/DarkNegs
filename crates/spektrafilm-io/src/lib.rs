@@ -21,6 +21,7 @@ pub mod crop;
 pub mod encoding;
 pub mod export;
 pub mod film35;
+pub mod highlight;
 pub mod icc;
 pub mod image_size;
 pub mod metadata;

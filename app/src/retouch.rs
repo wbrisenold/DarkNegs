@@ -432,7 +432,7 @@ impl RetouchLook {
         if !raw.is_object() {
             *raw = json!({});
         }
-        let values = raw.as_object_mut().expect("object");
+        let Some(values) = raw.as_object_mut() else { return };
         for slider in RetouchSlider::ALL {
             let value = self.get(slider);
             if (value - slider.default()).abs() <= 1e-9 {

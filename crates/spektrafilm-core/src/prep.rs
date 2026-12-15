@@ -224,7 +224,7 @@ impl PreparedFrame {
     /// other is dropped first, so it never lives beside the frame that
     /// replaces it.
     pub(crate) fn take(&self, key: &PreparedKey) -> Option<(std::sync::Arc<ImageBuf>, u64)> {
-        let mut slot = self.0.lock().unwrap();
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         slot.take()
             .filter(|(kept, ..)| kept == key)
             .map(|(_, image, upload)| (image, upload))
@@ -238,11 +238,11 @@ impl PreparedFrame {
     ) -> u64 {
         let upload = upload
             .unwrap_or_else(|| UPLOAD_KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        *self.0.lock().unwrap() = Some((key, image, upload));
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, image, upload));
         upload
     }
     pub fn clear(&self) {
-        *self.0.lock().unwrap() = None;
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 

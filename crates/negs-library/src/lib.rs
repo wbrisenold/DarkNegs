@@ -1,5 +1,6 @@
 pub mod browse;
 pub mod catalog;
+pub mod catalog_db;
 pub mod cull;
 pub mod delete;
 pub mod edits;

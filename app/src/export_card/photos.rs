@@ -13,7 +13,7 @@ use negs_app::inspector_view::output::{COLOR_SPACES, OutputFormat, PROPHOTO, QUA
 use negs_app::model::Edge;
 use negs_app::social::SlideFormat;
 
-use super::{Choices, Job, SHEET_PAD, add_selection, close, confirm, remove_from_queue, take_fields};
+use super::{Choices, Job, SHEET_PAD, add_selection, close, confirm, move_in_queue, remove_from_queue, take_fields};
 use crate::NegsApp;
 use crate::widgets::controls::render_outlined_button;
 use crate::widgets::text_input::{TextInputOutcome, TextInputStyle, render_text_input};
@@ -220,8 +220,35 @@ fn size_card(
         .into_any_element()
 }
 
+/// One reorder arrow; the first and last rows disable theirs.
+fn move_button(index: usize, offset: isize, count: usize, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+    let enabled = (offset < 0 && index > 0) || (offset > 0 && index + 1 < count);
+    let (paper, dim, hover) = (theme.paper, theme.dim, theme.subtle_hover);
+    div()
+        .id(SharedString::from(format!("export-queue-move-{index}-{offset}")))
+        .w(px(22.0))
+        .h(px(22.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.0))
+        .text_size(px(12.0))
+        .text_color(dim)
+        .when(!enabled, |d| d.opacity(negs_app::theme::DISABLED_OPACITY))
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.bg(hover).text_color(paper))
+                .on_click(cx.listener(move |this, _, _w, cx| {
+                    move_in_queue(this, index, offset);
+                    cx.notify();
+                }))
+        })
+        .child(if offset < 0 { "↑" } else { "↓" })
+        .into_any_element()
+}
+
 /// The queue: each photograph, its last or estimated seconds, and the total.
-fn queue_section(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+pub(super) fn queue_section(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let Some(card) = app.export_card.as_ref() else {
         return div().into_any_element();
     };
@@ -260,6 +287,8 @@ fn queue_section(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut C
                         .gap(px(6.0))
                         .flex_shrink_0()
                         .child(div().text_size(px(11.5)).text_color(dim).child(time))
+                        .child(move_button(i, -1, count, theme, cx))
+                        .child(move_button(i, 1, count, theme, cx))
                         .child(
                             div()
                                 .id(SharedString::from(format!("export-queue-remove-{i}")))
@@ -293,9 +322,9 @@ fn queue_section(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut C
         count => format!("{count} photos"),
     };
     let hint = if count == 0 {
-        "Nothing in the queue. Cancel and select photographs, or add the current selection back."
+        "Select photos in the Library, then add them here. Ctrl/Cmd+A selects all visible photos."
     } else {
-        "The queue starts with the filmstrip or Library selection. Times are estimates; a retouched photograph includes its pass."
+        "Export uses this queue only. Add more from the Library or remove individual photos. Times are estimates."
     };
     let add = render_outlined_button(
         "export-queue-add",
@@ -353,14 +382,21 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     let card = app.export_card.as_ref()?;
     let choices = card.choices.clone();
     let job = card.job.clone();
+    let queued = card.queue.len();
     let message = choices.message(&job, &card.extras, &card.preview_space);
     let (title_font, title_size) = theme.serif_spec(26.0, 600.0, false);
     let (sub_font, sub_size) = theme.serif_spec(13.0, 400.0, true);
-    let (word_font, word_size) = theme.serif_spec(15.0, 400.0, false);
     let (italic_font, italic_size) = theme.serif_spec(12.5, 400.0, true);
-    let (word_ink, hover_fill) = (theme.paper, theme.subtle_hover);
-    let heading = if job.exports() { "Quick Export" } else { "Save Preview" };
-    let subtitle = if job.exports() { job.title() } else { "The preview, as shown.".to_string() };
+    let heading = if job.exports() { "Export Photos" } else { "Save Preview" };
+    let subtitle = if job.exports() {
+        match &job {
+            Job::Batch { targets, .. } => format!("{} selected", targets.len()),
+            Job::Export => "Current photo".to_string(),
+            Job::Preview => unreachable!(),
+        }
+    } else {
+        "The preview, as shown.".to_string()
+    };
     // The card previews the photo on screen, never an older export. A batch
     // shows it only when that photo is one of the queue's.
     let previews_open = matches!(&job, Job::Export | Job::Preview)
@@ -376,301 +412,37 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
         })
     });
 
-    // A labelled row of word choices. Chosen: paper ink, track wash, pencil underline.
-    type Pick = Box<dyn Fn(&mut Choices)>;
-    let row = |id: &'static str, label: &'static str, words: Vec<(String, bool, bool, Pick)>, extra: Option<AnyElement>, cx: &mut Context<NegsApp>| {
-        let mut line = div().flex().flex_wrap().items_center().gap_x(px(4.0)).gap_y(px(4.0)).flex_1().min_w_0();
-        for (i, (title, chosen, enabled, pick)) in words.into_iter().enumerate() {
-            let pick = std::rc::Rc::new(pick);
-            line = line.child(
-                div()
-                    .id((id, i))
-                    .flex()
-                    .items_center()
-                    .when(enabled, |d| d.cursor_pointer())
-                    .when(!enabled, |d| d.opacity(negs_app::theme::DISABLED_OPACITY))
-                    .when(enabled, |d| {
-                        let pick = pick.clone();
-                        d.hover(move |s| s.bg(hover_fill))
-                            .on_click(cx.listener(move |this, _, _w, cx| {
-                                if let Some(card) = this.export_card.as_mut() {
-                                    take_fields(card);
-                                    pick(&mut card.choices);
-                                }
-                                cx.notify();
-                            }))
-                    })
-                    .relative()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(4.0))
-                    .when(chosen, |d| d.bg(theme.track).child(crate::crop_view::pencil_underline(theme, 5.0, 1.0)))
-                    .child(div().font(word_font.clone()).text_size(px(word_size)).text_color(if chosen { word_ink } else { theme.label }).hover(move |s| s.text_color(word_ink)).child(title)),
-            );
-        }
-        if let Some(extra) = extra {
-            line = line.child(extra);
-        }
+    // Destination first, as Quick Export does.
+    let scope_summary = {
+        let text = match &job {
+            Job::Batch { targets, .. } => match targets.len() {
+                0 => "No photos selected for export".to_string(),
+                1 => "1 selected photo".to_string(),
+                count => format!("{count} selected photos"),
+            },
+            Job::Export => "Current photo only".to_string(),
+            Job::Preview => "Preview only · no original photo is changed".to_string(),
+        };
         div()
-            .flex()
-            .items_start()
-            .gap(px(ROW_GAP))
-            .py(px(3.0))
-            .child(div().w(px(ROW_LABEL)).flex_shrink_0().pt(px(5.0)).font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child(label))
-            .child(line)
+            .w_full()
+            .mb(px(10.0))
+            .px(px(12.0))
+            .py(px(9.0))
+            .rounded(px(4.0))
+            .bg(theme.canvas)
+            .border_1()
+            .border_color(theme.line)
+            .text_size(px(12.0))
+            .text_color(theme.label)
+            .child(text)
             .into_any_element()
     };
-
-    // Destination first, as Quick Export does.
-    let destination = {
-        let card = app.export_card.as_ref()?;
-        let field_style = TextInputStyle { width: FIELD_W, height: FIELD_H, font_size: 13.5, ..Default::default() };
-        let folder = render_text_input(
-            "export-folder",
-            &card.folder,
-            TextInputStyle { placeholder: "Choose a folder".into(), ..field_style.clone() },
-            theme,
-            window,
-            cx,
-            |this, e: &KeyDownEvent, w, cx| field_key(this, e, 3, w, cx),
-            |this, w, cx| {
-                if let Some(c) = &this.export_card {
-                    c.folder.focus_handle.focus(w, cx)
-                }
-            },
-        )
-        .into_any_element();
-        let choose = sheet_secondary("export-folder-choose", "Choose…", theme, cx, |_this, _window, cx| choose_folder(cx));
-        let folder_row = div().flex().items_center().gap(px(8.0)).child(folder).child(choose).into_any_element();
-        let mut fields = div().flex().flex_col().gap(px(10.0)).pt(px(18.0)).child(field_group(theme, "Folder", folder_row));
-        if !matches!(job, Job::Batch { .. }) {
-            let card = app.export_card.as_ref()?;
-            let name = render_text_input(
-                "export-name",
-                &card.name,
-                field_style,
-                theme,
-                window,
-                cx,
-                |this, e: &KeyDownEvent, w, cx| field_key(this, e, 4, w, cx),
-                |this, w, cx| {
-                    if let Some(c) = &this.export_card {
-                        c.name.focus_handle.focus(w, cx)
-                    }
-                },
-            )
-            .into_any_element();
-            fields = fields.child(field_group(theme, "Save as", name));
-        }
-        fields.into_any_element()
-    };
-
-    let mut body = div().flex().flex_col().w_full().pt(px(6.0));
-    let formats = OutputFormat::ALL
-        .into_iter()
-        .map(|f| {
-            let pick: Pick = Box::new(move |c: &mut Choices| c.format = f);
-            (f.title().to_string(), f == choices.format, true, pick)
-        })
-        .collect();
-    body = body.child(row("export-format", "Format", formats, None, cx));
-    if job.exports() {
-        let engines = [ExportEngine::Fast, ExportEngine::Reference]
-            .into_iter()
-            .map(|e| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.engine = e);
-                (e.title().to_string(), e == choices.engine, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-engine", "Engine", engines, None, cx));
-
-        // Named social frames; Full Size keeps the edge controls.
-        let mut cards = div().flex().flex_wrap().gap(px(6.0));
-        cards = cards.child(size_card(
-            SharedString::from("export-size-full"),
-            "Full size",
-            "Original".into(),
-            None,
-            choices.social.is_none(),
-            theme,
-            cx,
-        ));
-        for (i, format) in SlideFormat::ALL.into_iter().enumerate() {
-            let (width, height) = format.pixels();
-            cards = cards.child(size_card(
-                SharedString::from(format!("export-size-{i}")),
-                format.title(),
-                format!("{width} × {height}"),
-                Some(format),
-                choices.social == Some(format),
-                theme,
-                cx,
-            ));
-        }
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .pt(px(4.0))
-                .child(div().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child("Size"))
-                .child(cards),
-        );
-    }
-
-    if choices.social.is_some() {
-        body = body.child(
-            div()
-                .pt(px(4.0))
-                .pl(px(ROW_LABEL + ROW_GAP))
-                .text_size(px(11.0))
-                .text_color(theme.dim)
-                .max_w(px(560.0))
-                .child("The whole photo fits inside the frame; white bars fill the rest. Social frames write 8-bit sRGB."),
-        );
-    } else {
-        let style = TextInputStyle { width: 64.0, height: 22.0, font_size: 12.5, align_right: true, ..Default::default() };
-        let card = app.export_card.as_ref()?;
-        let pixels = if choices.edge != Edge::Full {
-            Some({
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(render_text_input(
-                        "export-pixels",
-                        &card.pixels,
-                        style,
-                        theme,
-                        window,
-                        cx,
-                        |this, e: &KeyDownEvent, w, cx| field_key(this, e, 0, w, cx),
-                        |this, w, cx| {
-                            if let Some(c) = &this.export_card {
-                                c.pixels.focus_handle.focus(w, cx)
-                            }
-                        },
-                    ))
-                    .child(div().text_size(px(12.0)).text_color(theme.dim).child("px"))
-                    .into_any_element()
-            })
-        } else {
-            None
-        };
-        let edges = Edge::ALL
-            .into_iter()
-            .map(|e| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.edge = e);
-                (e.title().to_string(), e == choices.edge, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-fit", "Fit", edges, pixels, cx));
-    }
-
-    let jpeg = choices.format == OutputFormat::Jpeg;
-    if choices.social.is_none() {
-        let depths = [8, 16]
-            .into_iter()
-            .map(|d| {
-                let pick: Pick = Box::new(move |c: &mut Choices| {
-                    c.set_depth(d);
-                    if !c.space_enabled(c.space) {
-                        c.space = negs_app::inspector_view::output::PROPHOTO_FALLBACK;
-                    }
-                });
-                (format!("{d}-bit"), choices.depth() == d, !jpeg, pick)
-            })
-            .collect();
-        body = body.child(row("export-depth", "Bit depth", depths, None, cx));
-        let effective = choices.settings().color_space;
-        let spaces = (0..COLOR_SPACES.len())
-            .map(|i| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.space = i);
-                let title = if i == PROPHOTO { "ProPhoto RGB (16-bit)".to_string() } else { COLOR_SPACES[i].to_string() };
-                (title, i == effective, choices.space_enabled(i), pick)
-            })
-            .collect();
-        body = body.child(row("export-space", "Colour space", spaces, None, cx));
-    }
-    if jpeg {
-        let card = app.export_card.as_ref()?;
-        let field = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(render_text_input(
-                "export-quality",
-                &card.quality,
-                TextInputStyle { width: 64.0, height: 22.0, font_size: 12.5, align_right: true, ..Default::default() },
-                theme,
-                window,
-                cx,
-                |this, e: &KeyDownEvent, w, cx| field_key(this, e, 1, w, cx),
-                |this, w, cx| {
-                    if let Some(c) = &this.export_card {
-                        c.quality.focus_handle.focus(w, cx)
-                    }
-                },
-            ))
-            .child(div().text_size(px(12.0)).text_color(theme.dim).child(format!("({}–{})", QUALITY_RANGE.0, QUALITY_RANGE.1)))
-            .into_any_element();
-        body = body.child(row("export-quality-row", "JPEG quality", vec![], Some(field), cx));
-    }
-    if let Job::Batch { first, .. } = &job {
-        let card = app.export_card.as_ref()?;
-        let custom = if choices.naming == Naming::Custom {
-            Some({
-                render_text_input(
-                    "export-custom",
-                    &card.custom,
-                    TextInputStyle { width: 150.0, height: 22.0, font_size: 12.5, ..Default::default() },
-                    theme,
-                    window,
-                    cx,
-                    |this, e: &KeyDownEvent, w, cx| field_key(this, e, 2, w, cx),
-                    |this, w, cx| {
-                        if let Some(c) = &this.export_card {
-                            c.custom.focus_handle.focus(w, cx)
-                        }
-                    },
-                )
-                .into_any_element()
-            })
-        } else {
-            None
-        };
-        let namings = Naming::ALL
-            .into_iter()
-            .map(|n| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.naming = n);
-                (n.title().to_string(), n == choices.naming, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-naming", "File name", namings, custom, cx));
-        body = body.child(
-            div()
-                .pl(px(ROW_LABEL + ROW_GAP))
-                .pb(px(4.0))
-                .font(italic_font.clone())
-                .text_size(px(italic_size))
-                .text_color(theme.dim)
-                .child(choices.example(first)),
-        );
-        let existing = Existing::ALL
-            .into_iter()
-            .map(|e| {
-                let pick: Pick = Box::new(move |c: &mut Choices| c.existing = e);
-                (e.title().to_string(), e == choices.existing, true, pick)
-            })
-            .collect();
-        body = body.child(row("export-existing", "If a file exists", existing, None, cx));
-    }
-
-    let queue = job.exports().then(|| queue_section(app, theme, cx));
+    let destination = destination_fields(app, theme, window, cx)?;
+    let body = choices_body(app, theme, window, cx)?;
 
     // One clear action.
     let (go_font, go_size) = theme.serif_spec(14.0, 650.0, false);
-    let can_go = !job.exports() || !card.queue.is_empty();
+    let can_go = !job.exports() || queued > 0;
     let cancel = sheet_secondary("export-cancel", "Cancel", theme, cx, |this, _window, cx| close(this, cx));
     let go = div()
         .id("export-go")
@@ -716,10 +488,10 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
                 .when_some(recrop, |d, button| d.child(button)),
         )
         .when_some(preview, |d, preview| d.child(div().pt(px(12.0)).child(preview)))
+        .child(scope_summary)
         .child(destination)
         .child(div().w_full().h(px(1.0)).bg(theme.line).mt(px(SHEET_RULE)))
         .child(body)
-        .when_some(queue, |d, queue| d.child(queue))
         .child(div().w_full().min_w_0().pt(px(14.0)).font(italic_font).text_size(px(italic_size)).text_color(theme.label).child(message))
         .child(
             div()
@@ -975,4 +747,309 @@ pub(super) fn progress(app: &NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: 
         .px(px(26.0)).py(px(22.0))
         .child(card.child(buttons))
         .into_any_element()
+}
+
+/// The format, engine, size, depth, colour and naming rows: Format step for
+/// Separate photos.
+pub(super) fn choices_body(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+    let card = app.export_card.as_ref()?;
+    let choices = card.choices.clone();
+    let job = card.job.clone();
+    let (word_font, word_size) = theme.serif_spec(15.0, 400.0, false);
+    let (italic_font, italic_size) = theme.serif_spec(12.5, 400.0, true);
+    let (word_ink, hover_fill) = (theme.paper, theme.subtle_hover);
+    // A labelled row of word choices. Chosen: paper ink, track wash, pencil underline.
+    type Pick = Box<dyn Fn(&mut Choices)>;
+    let row = |id: &'static str, label: &'static str, words: Vec<(String, bool, bool, Pick)>, extra: Option<AnyElement>, cx: &mut Context<NegsApp>| {
+        let mut line = div().flex().flex_wrap().items_center().gap_x(px(4.0)).gap_y(px(4.0)).flex_1().min_w_0();
+        for (i, (title, chosen, enabled, pick)) in words.into_iter().enumerate() {
+            let pick = std::rc::Rc::new(pick);
+            line = line.child(
+                div()
+                    .id((id, i))
+                    .flex()
+                    .items_center()
+                    .when(enabled, |d| d.cursor_pointer())
+                    .when(!enabled, |d| d.opacity(negs_app::theme::DISABLED_OPACITY))
+                    .when(enabled, |d| {
+                        let pick = pick.clone();
+                        d.hover(move |s| s.bg(hover_fill))
+                            .on_click(cx.listener(move |this, _, _w, cx| {
+                                if let Some(card) = this.export_card.as_mut() {
+                                    take_fields(card);
+                                    pick(&mut card.choices);
+                                }
+                                cx.notify();
+                            }))
+                    })
+                    .relative()
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .when(chosen, |d| d.bg(theme.track).child(crate::crop_view::pencil_underline(theme, 5.0, 1.0)))
+                    .child(div().font(word_font.clone()).text_size(px(word_size)).text_color(if chosen { word_ink } else { theme.label }).hover(move |s| s.text_color(word_ink)).child(title)),
+            );
+        }
+        if let Some(extra) = extra {
+            line = line.child(extra);
+        }
+        div()
+            .flex()
+            .items_start()
+            .gap(px(ROW_GAP))
+            .py(px(3.0))
+            .child(div().w(px(ROW_LABEL)).flex_shrink_0().pt(px(5.0)).font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child(label))
+            .child(line)
+            .into_any_element()
+    };
+
+    let mut body = div().flex().flex_col().w_full().pt(px(6.0));
+    let formats = OutputFormat::ALL
+        .into_iter()
+        .map(|f| {
+            let pick: Pick = Box::new(move |c: &mut Choices| c.format = f);
+            (f.title().to_string(), f == choices.format, true, pick)
+        })
+        .collect();
+    body = body.child(row("export-format", "Format", formats, None, cx));
+    if job.exports() {
+        let engines = [ExportEngine::Fast, ExportEngine::Reference]
+            .into_iter()
+            .map(|e| {
+                let pick: Pick = Box::new(move |c: &mut Choices| c.engine = e);
+                (e.title().to_string(), e == choices.engine, true, pick)
+            })
+            .collect();
+        body = body.child(row("export-engine", "Engine", engines, None, cx));
+
+        // Named social frames; Full Size keeps the edge controls.
+        let mut cards = div().flex().flex_wrap().gap(px(6.0));
+        cards = cards.child(size_card(
+            SharedString::from("export-size-full"),
+            "Full size",
+            "Original".into(),
+            None,
+            choices.social.is_none(),
+            theme,
+            cx,
+        ));
+        for (i, format) in SlideFormat::ALL.into_iter().enumerate() {
+            let (width, height) = format.pixels();
+            cards = cards.child(size_card(
+                SharedString::from(format!("export-size-{i}")),
+                format.title(),
+                format!("{width} × {height}"),
+                Some(format),
+                choices.social == Some(format),
+                theme,
+                cx,
+            ));
+        }
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .pt(px(4.0))
+                .child(div().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child("Size"))
+                .child(cards),
+        );
+    }
+
+    if choices.social.is_some() {
+        body = body.child(
+            div()
+                .pt(px(4.0))
+                .pl(px(ROW_LABEL + ROW_GAP))
+                .text_size(px(11.0))
+                .text_color(theme.dim)
+                .max_w(px(560.0))
+                .child("The whole photo fits inside the frame; white bars fill the rest. Social frames write 8-bit sRGB."),
+        );
+    } else {
+        let style = TextInputStyle { width: 64.0, height: 22.0, font_size: 12.5, align_right: true, ..Default::default() };
+        let card = app.export_card.as_ref()?;
+        let pixels = if choices.edge != Edge::Full {
+            Some({
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(render_text_input(
+                        "export-pixels",
+                        &card.pixels,
+                        style,
+                        theme,
+                        window,
+                        cx,
+                        |this, e: &KeyDownEvent, w, cx| field_key(this, e, 0, w, cx),
+                        |this, w, cx| {
+                            if let Some(c) = &this.export_card {
+                                c.pixels.focus_handle.focus(w, cx)
+                            }
+                        },
+                    ))
+                    .child(div().text_size(px(12.0)).text_color(theme.dim).child("px"))
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
+        let edges = Edge::ALL
+            .into_iter()
+            .map(|e| {
+                let pick: Pick = Box::new(move |c: &mut Choices| c.edge = e);
+                (e.title().to_string(), e == choices.edge, true, pick)
+            })
+            .collect();
+        body = body.child(row("export-fit", "Fit", edges, pixels, cx));
+    }
+
+    let jpeg = choices.format == OutputFormat::Jpeg;
+    if choices.social.is_none() {
+        let depths = [8, 16]
+            .into_iter()
+            .map(|d| {
+                let pick: Pick = Box::new(move |c: &mut Choices| {
+                    c.set_depth(d);
+                    if !c.space_enabled(c.space) {
+                        c.space = negs_app::inspector_view::output::PROPHOTO_FALLBACK;
+                    }
+                });
+                (format!("{d}-bit"), choices.depth() == d, !jpeg, pick)
+            })
+            .collect();
+        body = body.child(row("export-depth", "Bit depth", depths, None, cx));
+        let effective = choices.settings().color_space;
+        let spaces = (0..COLOR_SPACES.len())
+            .map(|i| {
+                let pick: Pick = Box::new(move |c: &mut Choices| c.space = i);
+                let title = if i == PROPHOTO { "ProPhoto RGB (16-bit)".to_string() } else { COLOR_SPACES[i].to_string() };
+                (title, i == effective, choices.space_enabled(i), pick)
+            })
+            .collect();
+        body = body.child(row("export-space", "Colour space", spaces, None, cx));
+    }
+    if jpeg {
+        let card = app.export_card.as_ref()?;
+        let field = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(render_text_input(
+                "export-quality",
+                &card.quality,
+                TextInputStyle { width: 64.0, height: 22.0, font_size: 12.5, align_right: true, ..Default::default() },
+                theme,
+                window,
+                cx,
+                |this, e: &KeyDownEvent, w, cx| field_key(this, e, 1, w, cx),
+                |this, w, cx| {
+                    if let Some(c) = &this.export_card {
+                        c.quality.focus_handle.focus(w, cx)
+                    }
+                },
+            ))
+            .child(div().text_size(px(12.0)).text_color(theme.dim).child(format!("({}–{})", QUALITY_RANGE.0, QUALITY_RANGE.1)))
+            .into_any_element();
+        body = body.child(row("export-quality-row", "JPEG quality", vec![], Some(field), cx));
+    }
+    if let Job::Batch { first, .. } = &job {
+        let card = app.export_card.as_ref()?;
+        let custom = if choices.naming == Naming::Custom {
+            Some({
+                render_text_input(
+                    "export-custom",
+                    &card.custom,
+                    TextInputStyle { width: 150.0, height: 22.0, font_size: 12.5, ..Default::default() },
+                    theme,
+                    window,
+                    cx,
+                    |this, e: &KeyDownEvent, w, cx| field_key(this, e, 2, w, cx),
+                    |this, w, cx| {
+                        if let Some(c) = &this.export_card {
+                            c.custom.focus_handle.focus(w, cx)
+                        }
+                    },
+                )
+                .into_any_element()
+            })
+        } else {
+            None
+        };
+        let namings = Naming::ALL
+            .into_iter()
+            .map(|n| {
+                let pick: Pick = Box::new(move |c: &mut Choices| c.naming = n);
+                (n.title().to_string(), n == choices.naming, true, pick)
+            })
+            .collect();
+        body = body.child(row("export-naming", "File name", namings, custom, cx));
+        body = body.child(
+            div()
+                .pl(px(ROW_LABEL + ROW_GAP))
+                .pb(px(4.0))
+                .font(italic_font.clone())
+                .text_size(px(italic_size))
+                .text_color(theme.dim)
+                .child(choices.example(first)),
+        );
+        let existing = Existing::ALL
+            .into_iter()
+            .map(|e| {
+                let pick: Pick = Box::new(move |c: &mut Choices| c.existing = e);
+                (e.title().to_string(), e == choices.existing, true, pick)
+            })
+            .collect();
+        body = body.child(row("export-existing", "If a file exists", existing, None, cx));
+    }
+
+    Some(body.into_any_element())
+}
+
+/// The folder and, for one photograph, the file name: Review step.
+pub(super) fn destination_fields(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+    let job = app.export_card.as_ref()?.job.clone();
+    Some({
+        let card = app.export_card.as_ref()?;
+        let field_style = TextInputStyle { width: FIELD_W, height: FIELD_H, font_size: 13.5, ..Default::default() };
+        let folder = render_text_input(
+            "export-folder",
+            &card.folder,
+            TextInputStyle { placeholder: "Choose a folder".into(), ..field_style.clone() },
+            theme,
+            window,
+            cx,
+            |this, e: &KeyDownEvent, w, cx| field_key(this, e, 3, w, cx),
+            |this, w, cx| {
+                if let Some(c) = &this.export_card {
+                    c.folder.focus_handle.focus(w, cx)
+                }
+            },
+        )
+        .into_any_element();
+        let choose = sheet_secondary("export-folder-choose", "Choose…", theme, cx, |_this, _window, cx| choose_folder(cx));
+        let folder_row = div().flex().items_center().gap(px(8.0)).child(folder).child(choose).into_any_element();
+        let mut fields = div().flex().flex_col().gap(px(10.0)).pt(px(18.0)).child(field_group(theme, "Folder", folder_row));
+        if !matches!(job, Job::Batch { .. }) {
+            let card = app.export_card.as_ref()?;
+            let name = render_text_input(
+                "export-name",
+                &card.name,
+                field_style,
+                theme,
+                window,
+                cx,
+                |this, e: &KeyDownEvent, w, cx| field_key(this, e, 4, w, cx),
+                |this, w, cx| {
+                    if let Some(c) = &this.export_card {
+                        c.name.focus_handle.focus(w, cx)
+                    }
+                },
+            )
+            .into_any_element();
+            fields = fields.child(field_group(theme, "Save as", name));
+        }
+        fields.into_any_element()
+    })
 }

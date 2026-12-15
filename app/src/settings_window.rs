@@ -23,10 +23,11 @@ pub enum Tab {
     Speed,
     Upkeep,
     Look,
+    AiModels,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Photographs, Tab::Defaults, Tab::Speed, Tab::Upkeep, Tab::Look];
+    pub const ALL: [Tab; 6] = [Tab::Photographs, Tab::Defaults, Tab::Speed, Tab::Upkeep, Tab::Look, Tab::AiModels];
     pub fn title(self) -> &'static str {
         match self {
             Tab::Photographs => "Photographs",
@@ -34,6 +35,7 @@ impl Tab {
             Tab::Speed => "Speed",
             Tab::Upkeep => "Upkeep",
             Tab::Look => "Look",
+            Tab::AiModels => "AI Models",
         }
     }
     /// As the Mac stores it (`settingsTab`); anything else is Photographs.
@@ -81,6 +83,7 @@ pub enum Row {
     AppData,
     Themes,
     Arrange,
+    AiModel(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +231,17 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::Arrange,
             Row::Hint(Hint::Text("Choose the order of the inspector’s tabs, and of the sections inside each tab. Nothing here changes a photograph.")),
         ],
+        Tab::AiModels => {
+            let mut rows = vec![
+                Row::Section("AI mask models"),
+                Row::Hint(Hint::Text("Prompted selection (SAM 2.1) and subject or background masks (BEN3) download pinned ONNX weights into ~/.local/share/negs/models, or NEGS_ONNX_MODELS when set. Each download is checked against its pinned SHA-256 before it is kept. Sky masks need no model.")),
+            ];
+            for index in 0..crate::mask_models::specs().len() {
+                rows.push(Row::AiModel(index));
+            }
+            rows.push(Row::Hint(Hint::Text("SAM 2.1 weights are Apache-2.0. BEN3 bundles DINOv3 encoder state; review its third-party terms before commercial use.")));
+            rows
+        }
     }
 }
 
@@ -317,15 +331,42 @@ pub struct SettingsView {
     /// The Inspector Layout editor, open over the page: the tab whose
     /// sections it lists.
     arranging: Option<InspectorTab>,
+    /// Key of the model download in progress, if any.
+    model_downloading: Option<String>,
+    /// Result line shown under the model cards.
+    model_status: Option<String>,
 }
 
 impl SettingsView {
     fn new(app: Entity<NegsApp>, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        let mut view = SettingsView { app, focus: cx.focus_handle(), open: None, sent: [None, None], deleting: false, thumbnail_bytes: None, emptying: false, measured: 0.0, arranging: None };
+        let mut view = SettingsView { app, focus: cx.focus_handle(), open: None, sent: [None, None], deleting: false, thumbnail_bytes: None, emptying: false, measured: 0.0, arranging: None, model_downloading: None, model_status: None };
         view.measure_sent(cx);
         view.measure_thumbnails(cx);
         view
+    }
+
+    fn start_model_download(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.model_downloading.is_some() {
+            return;
+        }
+        let Some(spec) = crate::mask_models::specs().get(index).cloned() else { return };
+        self.model_downloading = Some(spec.key.clone());
+        self.model_status = None;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { crate::mask_models::download(&spec) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.model_downloading = None;
+                view.model_status = Some(match result {
+                    Ok(path) => format!("Downloaded and verified {}. Open the mask panel again to use it.", path.display()),
+                    Err(error) => error,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn measure_sent(&mut self, cx: &mut Context<Self>) {
@@ -970,6 +1011,42 @@ impl Render for SettingsView {
                         }),
                     )
                 }
+                Row::AiModel(index) => {
+                    let specs = crate::mask_models::specs();
+                    let spec = &specs[index];
+                    let installed = crate::mask_models::is_installed(spec);
+                    let downloading = self.model_downloading.as_deref() == Some(spec.key.as_str());
+                    let status = if installed { "Installed" } else if downloading { "Downloading…" } else { "Not installed" };
+                    let button_label = if installed { "Installed" } else if downloading { "Downloading…" } else { "Download" };
+                    let dim_color = dim;
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .px(px(GUTTER))
+                        .pb(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .min_h(px(ROW_HEIGHT))
+                                .child(div().flex_shrink_0().flex_1().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child(spec.title.clone()))
+                                .child(div().text_size(px(12.0)).text_color(if installed { theme.accent } else { dim_color }).child(status))
+                                .child(render_outlined_button(
+                                    SharedString::from(format!("settings-download-{index}")),
+                                    button_label,
+                                    !installed && !downloading && self.model_downloading.is_none(),
+                                    None,
+                                    &theme,
+                                    cx,
+                                    move |view: &mut SettingsView, _w, cx| view.start_model_download(index, cx),
+                                )),
+                        )
+                        .child(div().text_size(px(12.0)).text_color(dim_color).child(format!("{} · {} · {}", spec.file, byte_count(spec.bytes), spec.license)))
+                        .child(div().text_size(px(11.0)).text_color(dim_color).child(format!("SHA-256 {}… · {}", &spec.sha256[..12.min(spec.sha256.len())], spec.source)))
+                        .into_any_element()
+                }
                 Row::Themes => {
                     // Three to a row, the chosen one ringed in the pencil.
                     let mut grid = div().flex().flex_col().gap(px(12.0)).px(px(GUTTER)).pt(px(12.0)).pb(px(8.0));
@@ -1030,6 +1107,9 @@ impl Render for SettingsView {
                 }
             };
             page = page.child(el);
+        }
+        if let Some(status) = &self.model_status {
+            page = page.child(div().w_full().px(px(GUTTER)).pb(px(10.0)).text_size(px(12.0)).text_color(theme.label).child(status.clone()));
         }
         if in_section {
             page = page.child(ink_rule(&theme));

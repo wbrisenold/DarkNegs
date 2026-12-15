@@ -98,7 +98,7 @@ fn halved<C: std::ops::Deref<Target = [u8]>>(image: &image::ImageBuffer<image::R
             }
         }
     }
-    image::RgbaImage::from_raw(w, h, out).expect("sized")
+    image::RgbaImage::from_raw(w, h, out).unwrap_or_else(|| image::RgbaImage::new(w, h))
 }
 
 /// The crop `r` (pixels) of `image` straightened by `angle` degrees about

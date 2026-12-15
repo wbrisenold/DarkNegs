@@ -250,7 +250,10 @@ impl FilmHistogram {
             return None;
         }
         let mut counts = counts.into_iter();
-        Some(Self { range: (low, high), counts: [0; 3].map(|_| counts.next().unwrap()) })
+        let (Some(a), Some(b), Some(c)) = (counts.next(), counts.next(), counts.next()) else {
+            return None;
+        };
+        Some(Self { range: (low, high), counts: [a, b, c] })
     }
 
     pub fn bins(&self, channel: Option<usize>) -> Vec<f64> {

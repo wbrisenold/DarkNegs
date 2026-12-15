@@ -281,3 +281,4 @@ mod tests {
         assert_eq!(embed(b"GIF89a", 3), None);
     }
 }
+

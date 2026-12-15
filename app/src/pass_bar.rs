@@ -1,4 +1,4 @@
-//! Wedding Pass bar: four steps, their counts, and the next photograph. It
+//! Session Workflow bar: four steps, their counts, and the next photograph. It
 //! sits under the title band in both workspaces, so one line drives the day
 //! from the first cull to the delivered folder.
 
@@ -33,6 +33,12 @@ pub fn render(app: &mut NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>
         PassStage::Cull => app.pass_next_cull.as_ref().map(|item| item.file_name()),
         PassStage::Edit => app.pass_next_edit.as_ref().map(|item| item.file_name()),
         _ => None,
+    };
+    let selected_count = app.model.shelf.selection.selected().len();
+    let selection_label = match selected_count {
+        0 => "No photos selected".to_string(),
+        1 => "1 photo selected".to_string(),
+        count => format!("{count} photos selected"),
     };
     let next_label = if progress.total == 0 {
         "Open a folder to start".to_string()
@@ -88,11 +94,11 @@ pub fn render(app: &mut NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>
             div()
                 .flex()
                 .flex_col()
-                .gap(px(1.0))
-                .w(px(96.0))
+                .gap(px(2.0))
+                .w(px(112.0))
                 .flex_shrink_0()
-                .child(div().text_size(px(12.0)).text_color(theme.paper).child("Wedding Pass"))
-                .child(div().text_size(px(9.5)).text_color(theme.dim).child(stage.hint())),
+                .child(div().text_size(px(12.0)).text_color(theme.paper).child("Session Workflow"))
+                .child(div().text_size(px(9.5)).text_color(theme.dim).child(format!("Step {} of 4 · {}", stage.number(), stage.hint()))),
         )
         .child(steps)
         .child(div().flex_1())
@@ -139,13 +145,20 @@ pub fn render(app: &mut NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>
                 .flex_shrink_0()
                 .child(
                     div()
+                        .flex()
+                        .flex_col()
                         .min_w_0()
-                        .text_size(px(11.0))
-                        .text_color(theme.dim)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .line_clamp(1)
-                        .child(next_label),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(11.0))
+                                .text_color(theme.dim)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .child(next_label),
+                        )
+                        .child(div().text_size(px(9.5)).text_color(theme.paper).child(selection_label)),
                 ),
         )
         .child(primary_button(&theme, stage, progress, cx))
@@ -205,8 +218,8 @@ fn step_chip(theme: &GpuiTheme, step: PassStage, progress: PassProgress, active:
     };
     div()
         .id(SharedString::from(format!("pass-step-{}", step.number())))
-        .h(px(30.0))
-        .px(px(9.0))
+        .h(px(32.0))
+        .px(px(10.0))
         .flex()
         .items_center()
         .gap(px(6.0))

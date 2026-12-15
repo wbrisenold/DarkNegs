@@ -698,6 +698,10 @@ pub struct Model {
     /// What the last drag or click that changed the edit left, so a
     /// double-click's reset can undo its first click exactly.
     last_interaction: Option<EditState>,
+    /// Mask-only undo and redo stacks: a wrong mask edit undoes without
+    /// touching exposure or crop.
+    mask_undo: Vec<crate::masks::MaskStack>,
+    mask_redo: Vec<crate::masks::MaskStack>,
     closing: bool,
     explicit_open_requested: bool,
     /// The open refused because the current photograph couldn't be saved.
@@ -891,11 +895,17 @@ impl Model {
         // Each launch starts with both editing panels available, even if they
         // were hidden in the previous session. F6/F7 still toggle them in use.
         prefs.filmstrip_visible = true;
-        let library_catalog = prefs
-            .library
-            .catalog
-            .as_ref()
-            .map(|value| negs_library::catalog::Catalog::from_json(&library_map::to_json(value)))
+        let library_catalog = negs_library::catalog_db::CatalogDb::user_default()
+            .load()
+            .ok()
+            .flatten()
+            .or_else(|| {
+                prefs
+                    .library
+                    .catalog
+                    .as_ref()
+                    .map(|value| negs_library::catalog::Catalog::from_json(&library_map::to_json(value)))
+            })
             .unwrap_or_default();
         let cull_settings = prefs.library.cull_settings();
         let lightroom = lightroom::State::remembered(&prefs);
@@ -969,6 +979,8 @@ impl Model {
             activity_timer: false,
             interaction_start: None,
             last_interaction: None,
+            mask_undo: Vec::new(),
+            mask_redo: Vec::new(),
             closing: false,
             explicit_open_requested: false,
             refused_open: None,
@@ -1557,25 +1569,79 @@ impl Model {
         self.mark(dirty::INSPECTOR | dirty::CANVAS);
     }
 
+    fn remember_masks(&mut self, before: crate::masks::MaskStack) {
+        if self.interaction_start.is_some() || before == self.mask_stack() {
+            return;
+        }
+        self.mask_undo.push(before);
+        if self.mask_undo.len() > 64 {
+            self.mask_undo.remove(0);
+        }
+        self.mask_redo.clear();
+    }
+
+    pub fn mask_can_undo(&self) -> bool {
+        !self.mask_undo.is_empty()
+    }
+
+    pub fn mask_can_redo(&self) -> bool {
+        !self.mask_redo.is_empty()
+    }
+
+    fn restore_mask_stack(&mut self, stack: crate::masks::MaskStack, action: &'static str) {
+        if !stack.layers.iter().any(|layer| layer.id == self.prefs.mask_selected) {
+            self.prefs.mask_selected = stack.layers.last().map(|layer| layer.id.clone()).unwrap_or_default();
+            self.prefs.save();
+        }
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, action);
+    }
+
+    /// Undo the last mask edit only; other edits stay.
+    pub fn undo_mask(&mut self) -> bool {
+        let Some(before) = self.mask_undo.pop() else {
+            return false;
+        };
+        let current = self.mask_stack();
+        self.mask_redo.push(current);
+        self.restore_mask_stack(before, "Undo Mask");
+        true
+    }
+
+    /// Redo the last undone mask edit.
+    pub fn redo_mask(&mut self) -> bool {
+        let Some(after) = self.mask_redo.pop() else {
+            return false;
+        };
+        let current = self.mask_stack();
+        self.mask_undo.push(current);
+        self.restore_mask_stack(after, "Redo Mask");
+        true
+    }
+
     /// Adds a painted or model-generated mask as one undo step.
     pub fn add_mask(&mut self, source: crate::masks::MaskSource, image: &image::GrayImage) -> Option<String> {
         if image.width() == 0 || image.height() == 0 {
             return None;
         }
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         let id = stack.add(source, image).ok()?;
         let mut next = self.state.clone();
         stack.write(&mut next.params);
         self.prefs.mask_selected = id.clone();
         self.prefs.save();
         self.apply(next, "Add Mask");
+        self.remember_masks(before);
         Some(id)
     }
 
     /// Replaces one layer's pixels. A brush stroke calls this once on release,
     /// so the whole stroke is one undo step.
     pub fn set_mask_image(&mut self, id: &str, image: &image::GrayImage, action: &'static str) -> bool {
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         let Some(layer) = stack.layer_mut(id) else {
             return false;
         };
@@ -1585,11 +1651,13 @@ impl Model {
         let mut next = self.state.clone();
         stack.write(&mut next.params);
         self.apply(next, action);
+        self.remember_masks(before);
         true
     }
 
     pub fn set_mask_field(&mut self, id: &str, field: crate::masks::MaskField, value: f64) -> bool {
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         let Some(layer) = stack.layer_mut(id) else {
             return false;
         };
@@ -1598,11 +1666,56 @@ impl Model {
         let mut next = self.state.clone();
         stack.write(&mut next.params);
         self.apply(next, "Adjust Mask");
+        self.remember_masks(before);
+        true
+    }
+
+    /// Sets one layer's luminance and hue bands. One undo step for a drag.
+    pub fn set_mask_range(
+        &mut self,
+        id: &str,
+        luminance: [f32; 2],
+        hue: [f32; 2],
+        action: &'static str,
+    ) -> bool {
+        let before = self.mask_stack();
+        let mut stack = before.clone();
+        let Some(layer) = stack.layer_mut(id) else {
+            return false;
+        };
+        layer.set_luminance_range(luminance[0], luminance[1]);
+        layer.set_hue_range(hue[0], hue[1]);
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, action);
+        self.remember_masks(before);
+        true
+    }
+
+    /// Sets one range parameter: softness or saturation threshold.
+    pub fn set_mask_range_param(
+        &mut self,
+        id: &str,
+        param: crate::masks::RangeParam,
+        value: f32,
+        action: &'static str,
+    ) -> bool {
+        let before = self.mask_stack();
+        let mut stack = before.clone();
+        let Some(layer) = stack.layer_mut(id) else {
+            return false;
+        };
+        layer.set_range_param(param, value);
+        let mut next = self.state.clone();
+        stack.write(&mut next.params);
+        self.apply(next, action);
+        self.remember_masks(before);
         true
     }
 
     pub fn invert_mask(&mut self, id: &str) -> bool {
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         let Some(layer) = stack.layer_mut(id) else {
             return false;
         };
@@ -1612,11 +1725,13 @@ impl Model {
         let mut next = self.state.clone();
         stack.write(&mut next.params);
         self.apply(next, "Invert Mask");
+        self.remember_masks(before);
         true
     }
 
     pub fn remove_mask(&mut self, id: &str) -> bool {
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         if !stack.remove(id) {
             return false;
         }
@@ -1625,13 +1740,15 @@ impl Model {
         self.prefs.mask_selected = stack.layers.last().map(|layer| layer.id.clone()).unwrap_or_default();
         self.prefs.save();
         self.apply(next, "Remove Mask");
+        self.remember_masks(before);
         true
     }
 
     /// Remove All Masks: every layer goes as one undo step, and the selection
     /// with them (`clearBackgroundMask`).
     pub fn clear_masks(&mut self) -> bool {
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         if !stack.clear() {
             return false;
         }
@@ -1640,6 +1757,7 @@ impl Model {
         self.prefs.mask_selected.clear();
         self.prefs.save();
         self.apply(next, "Remove AI Masks");
+        self.remember_masks(before);
         true
     }
 
@@ -1655,7 +1773,8 @@ impl Model {
         strokes: Option<&[(Vec<[f64; 2]>, f64)]>,
         action: &'static str,
     ) -> bool {
-        let mut stack = self.mask_stack();
+        let before = self.mask_stack();
+        let mut stack = before.clone();
         let Some(layer) = stack.layer_mut(id) else {
             return false;
         };
@@ -1666,6 +1785,7 @@ impl Model {
         let mut next = self.state.clone();
         stack.write(&mut next.params);
         self.apply(next, action);
+        self.remember_masks(before);
         true
     }
 
@@ -1860,6 +1980,14 @@ impl Model {
     pub fn end_interaction(&mut self, action: &'static str) {
         let Some(start) = self.interaction_start.take() else { return };
         self.last_interaction = (start != self.state).then(|| self.state.clone());
+        let before_masks = crate::masks::MaskStack::load(&start.params);
+        if before_masks != self.mask_stack() {
+            self.mask_undo.push(before_masks);
+            if self.mask_undo.len() > 64 {
+                self.mask_undo.remove(0);
+            }
+            self.mask_redo.clear();
+        }
         if start != self.state {
             self.register_undo(start, action);
         }

@@ -28,6 +28,8 @@ const SCRIPT: &str = include_str!("../tools/masks_infer.py");
 pub struct AiState {
     pub running: bool,
     pub status: Option<String>,
+    /// New prompt arrived while SAM ran: run again when it finishes.
+    pub pending_sam: bool,
 }
 
 pub fn status_line(app: &NegsApp) -> String {
@@ -37,11 +39,16 @@ pub fn status_line(app: &NegsApp) -> String {
     if let Some(status) = &app.masks_ai.status {
         return status.clone();
     }
+    let sam = sam_paths().is_some();
     match (model_path(Provider::Segmentation), model_path(Provider::Depth)) {
-        (Some(_), Some(_)) => "ONNX models ready. Sky is estimated in the app.".into(),
-        (Some(_), None) => "Subject ready; add depth_anything.onnx for depth.".into(),
-        (None, Some(_)) => "Depth ready; add mobile_sam_vit_t.onnx or u2net.onnx for subject.".into(),
-        (None, None) => "Add mobile_sam_vit_t.onnx (subject) or depth_anything.onnx (depth) to ~/.local/share/negs/models. Sky needs no model.".into(),
+        (Some(_), Some(_)) if sam => "BEN3, SAM 2.1 and depth ready. Sky is estimated in the app.".into(),
+        (Some(_), Some(_)) => "BEN3 and depth ready. Sky is estimated in the app.".into(),
+        (Some(_), None) if sam => "BEN3 and SAM 2.1 ready; add depth_anything.onnx for depth.".into(),
+        (Some(_), None) => "BEN3 ready; add depth_anything.onnx for depth.".into(),
+        (None, Some(_)) if sam => "SAM 2.1 and depth ready; add ben3/ben3.onnx for subject and background.".into(),
+        (None, Some(_)) => "Depth ready; add ben3/ben3.onnx for subject and background.".into(),
+        (None, None) if sam => "SAM 2.1 ready; add ben3/ben3.onnx for subject and background or depth_anything.onnx for depth.".into(),
+        (None, None) => "Add ben3/ben3.onnx (subject and background), sam2.1-hiera-tiny (select object) or depth_anything.onnx (depth) to ~/.local/share/negs/models. Sky needs no model.".into(),
     }
 }
 
@@ -158,10 +165,269 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
     .detach();
 }
 
-/// File names a provider accepts, best first: MobileSAM ViT-T, then u2net.
+/// Save prompt and candidate before a tool edit, for the tool's Undo.
+pub fn snapshot_prompt(app: &mut NegsApp) {
+    app.mask_tool_undo.push((app.mask_prompt.clone(), app.mask_candidate.clone()));
+    if app.mask_tool_undo.len() > 64 {
+        app.mask_tool_undo.remove(0);
+    }
+    app.mask_tool_redo.clear();
+}
+
+/// Undo one prompt or candidate step.
+pub fn undo_prompt(app: &mut NegsApp) {
+    let Some((prompt, candidate)) = app.mask_tool_undo.pop() else {
+        return;
+    };
+    let current = (app.mask_prompt.clone(), app.mask_candidate.clone());
+    app.mask_tool_redo.push(current);
+    app.mask_prompt = prompt;
+    app.mask_candidate = candidate;
+    app.mask_candidate_revision = app.mask_candidate_revision.wrapping_add(1);
+    app.masks_ai.status = Some("Prompt undone.".into());
+}
+
+/// Redo one undone prompt or candidate step.
+pub fn redo_prompt(app: &mut NegsApp) {
+    let Some((prompt, candidate)) = app.mask_tool_redo.pop() else {
+        return;
+    };
+    let current = (app.mask_prompt.clone(), app.mask_candidate.clone());
+    app.mask_tool_undo.push(current);
+    app.mask_prompt = prompt;
+    app.mask_candidate = candidate;
+    app.mask_candidate_revision = app.mask_candidate_revision.wrapping_add(1);
+    app.masks_ai.status = Some("Prompt redone.".into());
+}
+
+/// Confirm: adds the candidate mask as one undo step.
+pub fn confirm_candidate(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    let Some(mask) = app.mask_candidate.clone() else {
+        return;
+    };
+    if app.mask_candidate_source.is_some() && app.mask_candidate_source != app.model.source {
+        app.masks_ai.status = Some("The photograph changed; run Select object again.".into());
+        cx.notify();
+        return;
+    }
+    if app.model.add_mask(MaskSource::Other, &mask).is_some() {
+        app.mask_prompt.clear();
+        app.mask_candidate = None;
+        app.mask_candidate_source = None;
+        app.mask_tool_undo.clear();
+        app.mask_tool_redo.clear();
+        app.mask_candidate_revision = app.mask_candidate_revision.wrapping_add(1);
+        app.masks_ai.status = Some("Object added.".into());
+        app.after_model_update(cx);
+    }
+    cx.notify();
+}
+
+/// Runs SAM 2.1 with the Masks tab's point, path or box prompts and shows the
+/// object as a candidate mask; Confirm adds it as a mask layer.
+pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    if app.masks_ai.running {
+        app.masks_ai.pending_sam = true;
+        return;
+    }
+    if !app.mask_prompt.has_prompts() {
+        app.masks_ai.status = Some("Click the photograph to add a point, path or box.".into());
+        cx.notify();
+        return;
+    }
+    app.masks_ai.pending_sam = false;
+    let Some((encoder, decoder)) = sam_paths() else {
+        app.masks_ai.status = Some("SAM 2.1 not found in the models folder.".into());
+        let detail = "Put encoder.onnx and decoder.onnx in ~/.local/share/negs/models/sam2.1-hiera-tiny, or set NEGS_ONNX_MODELS to its folder.";
+        let _ = app.ask(crate::alert::Alert::note("SAM 2.1 model not found", Some(detail)), cx);
+        return;
+    };
+    let Some(picture) = app.model.image.clone() else {
+        return;
+    };
+    let Some(rgba) = picture.with_pixels(|pixels| pixels.to_vec()) else {
+        let _ = app.ask(crate::alert::Alert::error("The preview pixels are not available for object selection."), cx);
+        return;
+    };
+    let prompt = app.mask_prompt.clone();
+    app.masks_ai.running = true;
+    app.masks_ai.status = Some("SAM 2.1: finding the object…".into());
+    cx.notify();
+
+    let (width, height) = (picture.width, picture.height);
+    let picture_id = picture.id;
+    let task_prompt = prompt.clone();
+    let task = cx.background_executor().spawn(async move {
+        infer_sam(&encoder, &decoder, &rgba, width, height, &task_prompt)
+    });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |app, cx| {
+            app.masks_ai.running = false;
+            if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
+                app.masks_ai.status = Some("The photograph changed before the object was ready.".into());
+                cx.notify();
+                return;
+            }
+            let stale = app.mask_prompt != prompt;
+            match result {
+                Ok(mask) if !stale => {
+                    app.mask_candidate = Some(mask);
+                    app.mask_candidate_source = app.model.source.clone();
+                    app.mask_candidate_revision = app.mask_candidate_revision.wrapping_add(1);
+                    app.masks_ai.status = Some("Object ready. Press Confirm to add it.".into());
+                }
+                Ok(_) => {}
+                Err(error) if !stale => {
+                    app.masks_ai.status = Some(error.clone());
+                    let _ = app.ask(crate::alert::Alert::error(&error), cx);
+                }
+                Err(_) => {}
+            }
+            if app.masks_ai.pending_sam && app.mask_prompt.has_prompts() {
+                app.masks_ai.running = false;
+                begin_sam(app, cx);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn sam_paths() -> Option<(PathBuf, PathBuf)> {
+    for folder in model_folders() {
+        let encoder = folder.join("sam2.1-hiera-tiny/encoder.onnx");
+        let decoder = folder.join("sam2.1-hiera-tiny/decoder.onnx");
+        if encoder.is_file() && decoder.is_file() {
+            return Some((encoder, decoder));
+        }
+    }
+    None
+}
+
+#[cfg(feature = "onnx")]
+fn infer_sam(
+    encoder: &Path,
+    decoder: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    prompt: &negs_app::masks::PromptState,
+) -> Result<GrayImage, String> {
+    crate::masks_onnx::infer_prompted(encoder, decoder, rgba, width, height, prompt)
+}
+
+#[cfg(not(feature = "onnx"))]
+fn infer_sam(
+    encoder: &Path,
+    decoder: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    prompt: &negs_app::masks::PromptState,
+) -> Result<GrayImage, String> {
+    infer_sam_in_python(encoder, decoder, rgba, width, height, prompt)
+}
+
+#[cfg(not(feature = "onnx"))]
+fn infer_sam_in_python(
+    encoder: &Path,
+    decoder: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    prompt: &negs_app::masks::PromptState,
+) -> Result<GrayImage, String> {
+    if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
+        return Err("The preview pixels are incomplete.".into());
+    }
+    let rgb = RgbImage::from_raw(width, height, rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
+        .ok_or("The preview pixels are incomplete.")?;
+    let long = width.max(height);
+    let scale = 1024.0 / long as f64;
+    let rw = ((width as f64 * scale).round() as u32).max(1);
+    let rh = ((height as f64 * scale).round() as u32).max(1);
+    let input = image::imageops::resize(&rgb, rw, rh, image::imageops::FilterType::Triangle);
+    let mut points: Vec<serde_json::Value> = prompt
+        .points
+        .iter()
+        .enumerate()
+        .map(|(index, point)| {
+            serde_json::json!([
+                point[0] * rw as f32,
+                point[1] * rh as f32,
+                prompt.labels.get(index).map_or(1, |polarity| polarity.label())
+            ])
+        })
+        .collect();
+    let path_label = prompt.path_polarity.label();
+    for point in &prompt.path {
+        points.push(serde_json::json!([
+            point[0] * rw as f32,
+            point[1] * rh as f32,
+            path_label
+        ]));
+    }
+    let payload = serde_json::json!({
+        "points": points,
+        "box": prompt.box_start.zip(prompt.box_end).or_else(|| prompt.auto_box()).map(|(a, b)| [
+            [a[0] * rw as f32, a[1] * rh as f32],
+            [b[0] * rw as f32, b[1] * rh as f32]
+        ]),
+    });
+    let target = negs_app::masks::blank_for(width, height);
+    let mut script = crate::temp_file::TempFile::create("masks-infer", "py")
+        .map_err(|error| format!("The mask helper could not be written: {error}"))?;
+    script
+        .write(SCRIPT.as_bytes())
+        .map_err(|error| format!("The mask helper could not be written: {error}"))?;
+    let mut child = Command::new("python3")
+        .arg(script.path())
+        .arg("--kind")
+        .arg("sam")
+        .arg("--encoder")
+        .arg(encoder)
+        .arg("--decoder")
+        .arg(decoder)
+        .arg("--width")
+        .arg(rw.to_string())
+        .arg("--height")
+        .arg(rh.to_string())
+        .arg("--out-width")
+        .arg(target.width().to_string())
+        .arg("--out-height")
+        .arg(target.height().to_string())
+        .arg("--prompts")
+        .arg(payload.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("python3 could not start: {error}"))?;
+    child
+        .stdin
+        .as_mut()
+        .ok_or("python3 stdin was not available")?
+        .write_all(input.as_raw())
+        .map_err(|error| error.to_string())?;
+    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("SAM inference failed: {}", stderr.lines().last().unwrap_or("no detail")));
+    }
+    let expected = target.width() as usize * target.height() as usize;
+    if output.stdout.len() < expected {
+        return Err(format!("SAM returned {} bytes, expected {expected}.", output.stdout.len()));
+    }
+    GrayImage::from_raw(target.width(), target.height(), output.stdout[..expected].to_vec())
+        .ok_or_else(|| "SAM returned an unreadable mask".into())
+}
+
+/// File names a provider accepts, best first: BEN3 matte, then MobileSAM
+/// ViT-T, then u2net.
 fn model_names(provider: Provider) -> &'static [&'static str] {
     match provider {
-        Provider::Segmentation => &["mobile_sam_vit_t.onnx", "u2net.onnx"],
+        Provider::Segmentation => &["ben3/ben3.onnx", "mobile_sam_vit_t.onnx", "u2net.onnx"],
         Provider::Depth => &["depth_anything.onnx"],
     }
 }

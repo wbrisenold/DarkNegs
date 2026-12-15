@@ -198,6 +198,11 @@ pub struct CanvasState {
     pub mask_stroke: Option<MaskStroke>,
     /// Cached mask overlay, keyed by the mask and the displayed photograph.
     mask_overlay: Option<(MaskOverlayKey, PreparedImage)>,
+    /// Select object drag state: path or box drawing in progress.
+    pub prompt_path_drawing: bool,
+    pub prompt_box_drawing: bool,
+    /// A prompt gesture started on this press; its release runs SAM.
+    pub prompt_started: bool,
     /// Cached diagnostic overlay, keyed by the mode and the photograph.
     diagnostic_overlay: Option<(OverlayKey, PreparedImage)>,
     /// Bumped by every local brush stamp so the overlay cache notices.
@@ -244,6 +249,8 @@ struct MaskOverlayKey {
     flip: bool,
     upside_down: bool,
     selected: String,
+    show_selection: bool,
+    candidate: u64,
 }
 
 impl Default for CanvasState {
@@ -286,6 +293,9 @@ impl Default for CanvasState {
             pending_drops: Vec::new(),
             mask_stroke: None,
             mask_overlay: None,
+            prompt_path_drawing: false,
+            prompt_box_drawing: false,
+            prompt_started: false,
             diagnostic_overlay: None,
             mask_revision: 0,
         }
@@ -490,6 +500,8 @@ impl CanvasState {
         image_rect: Rect,
         opacity: f64,
         scale: f32,
+        candidate: Option<&image::GrayImage>,
+        candidate_revision: u64,
     ) -> Option<PreparedImage> {
         if image_rect.width <= 1.0 || image_rect.height <= 1.0 {
             return None;
@@ -504,6 +516,7 @@ impl CanvasState {
             ((image_rect.width * scale.max(1.0) as f64).round() as u32).clamp(2, 1200),
             ((image_rect.height * scale.max(1.0) as f64).round() as u32).clamp(2, 1200),
         );
+        let show_selection = model.prefs.mask_show_selection;
         let crop = model.shown_crop();
         let orientation = {
             let mut orientation = model.state.orientation();
@@ -529,6 +542,8 @@ impl CanvasState {
             flip: orientation.flip,
             upside_down: self.upside_down,
             selected: mask_id,
+            show_selection,
+            candidate: if candidate.is_some() { candidate_revision.max(1) } else { 0 },
         };
         if let Some((cached, overlay)) = &self.mask_overlay
             && *cached == key
@@ -537,11 +552,26 @@ impl CanvasState {
         }
         // Decode only when the cached overlay cannot answer: a still pointer
         // over a stroke should not copy the whole mask every frame.
-        let mask = if let Some(stroke) = &self.mask_stroke {
+        let candidate_active = candidate.is_some();
+        let layer = if candidate_active { None } else { model.selected_mask() };
+        let raw = if let Some(stroke) = &self.mask_stroke {
             stroke.image.clone()
+        } else if let Some(candidate) = candidate {
+            candidate.clone()
         } else {
-            model.selected_mask().and_then(|layer| layer.decode())?
+            layer.as_ref().and_then(|layer| layer.decode())?
         };
+        let mask = match &layer {
+            Some(layer) if layer.feather != 0.0 || layer.expand != 0.0 => {
+                negs_app::masks::shape_mask(&raw, layer.feather, layer.expand)
+            }
+            _ => raw,
+        };
+        let range = layer.as_ref().filter(|layer| layer.has_range());
+        let preview = range.and_then(|layer| {
+            let _ = layer;
+            model.image.as_ref().and_then(|picture| picture.rgb())
+        });
         let width = mask.width() as f64;
         let height = mask.height() as f64;
         let (source_w, source_h) = model.source_size;
@@ -565,16 +595,38 @@ impl CanvasState {
                 let Some(p) = mapper.map(u, v) else { continue };
                 let mx = (p[0].clamp(0.0, 0.999_999) as f64 * width) as u32;
                 let my = (p[1].clamp(0.0, 0.999_999) as f64 * height) as u32;
-                let coverage = mask.get_pixel(mx, my).0[0] as f32 / 255.0;
+                let mut coverage = mask.get_pixel(mx, my).0[0] as f32 / 255.0;
+                if let (Some(layer), Some(picture)) = (range, &preview)
+                    && coverage > 0.0
+                {
+                    let px = ((p[0] as f64 * picture.width() as f64) as u32).min(picture.width() - 1);
+                    let py = ((p[1] as f64 * picture.height() as f64) as u32).min(picture.height() - 1);
+                    let rgb = picture.get_pixel(px, py).0;
+                    coverage *= negs_app::masks::range_coverage(
+                        rgb,
+                        layer.luminance_range,
+                        layer.hue_range,
+                        layer.luminance_softness,
+                        layer.hue_softness,
+                        layer.hue_min_chroma,
+                    );
+                }
                 if coverage <= 0.0 {
                     continue;
                 }
                 let index = (y as usize * tw as usize + x as usize) * 4;
                 let a = (coverage * alpha * 255.0).round() as u8;
-                // Amber, as the Mac draws its mask overlay; GPUI's buffer is BGRA.
-                bgra[index] = 55;
-                bgra[index + 1] = 170;
-                bgra[index + 2] = 245;
+                if show_selection || candidate_active {
+                    // Selection overlay: red, as Alcedo shows the result.
+                    bgra[index] = 36;
+                    bgra[index + 1] = 48;
+                    bgra[index + 2] = 235;
+                } else {
+                    // Amber, as the Mac draws its mask overlay; GPUI's buffer is BGRA.
+                    bgra[index] = 55;
+                    bgra[index + 1] = 170;
+                    bgra[index + 2] = 245;
+                }
                 bgra[index + 3] = a;
             }
         }
@@ -619,6 +671,98 @@ impl CanvasState {
         }
         Some(prepared)
     }
+}
+
+/// Paints SAM prompt marks: points, box outline and path line.
+fn paint_prompt(window: &mut Window, prompt: &PromptScene, rect: Rect) {
+    if rect.width <= 1.0 || rect.height <= 1.0 {
+        return;
+    }
+    let to_x = |u: f32| rect.x + u.clamp(0.0, 1.0) as f64 * rect.width;
+    let to_y = |v: f32| rect.y + v.clamp(0.0, 1.0) as f64 * rect.height;
+    let positive = hex_alpha(0x34c759, 0.95);
+    let negative = hex_alpha(0xff453a, 0.95);
+    let outline = hex_alpha(0xffffff, 0.92);
+    if let Some((u0, v0, u1, v1)) = prompt.box_rect {
+        let (x0, y0, x1, y1) = (to_x(u0), to_y(v0), to_x(u1), to_y(v1));
+        let thick = 2.0;
+        for b in [
+            Rect::new(x0, y0, x1 - x0, thick),
+            Rect::new(x0, y1 - thick, x1 - x0, thick),
+            Rect::new(x0, y0, thick, y1 - y0),
+            Rect::new(x1 - thick, y0, thick, y1 - y0),
+        ] {
+            window.paint_quad(fill(
+                Bounds { origin: point(px(b.x as f32), px(b.y as f32)), size: size(px(b.width as f32), px(b.height as f32)) },
+                positive,
+            ));
+        }
+    }
+    if prompt.path.len() >= 2 {
+        let color = if prompt.path_positive { positive } else { negative };
+        for pair in prompt.path.windows(2) {
+            let (ax, ay) = (to_x(pair[0].0), to_y(pair[0].1));
+            let (bx, by) = (to_x(pair[1].0), to_y(pair[1].1));
+            let steps = ((bx - ax).abs().max((by - ay).abs())).ceil().max(1.0) as usize;
+            let dot = 2.5f32;
+            for step in 0..=steps {
+                let t = step as f64 / steps as f64;
+                let x = (ax + (bx - ax) * t) as f32;
+                let y = (ay + (by - ay) * t) as f32;
+                window.paint_quad(fill(
+                    Bounds { origin: point(px(x - dot), px(y - dot)), size: size(px(dot * 2.0), px(dot * 2.0)) },
+                    color,
+                ));
+            }
+        }
+    }
+    for (u, v, is_positive) in &prompt.points {
+        let (x, y) = (to_x(*u) as f32, to_y(*v) as f32);
+        let radius = 6.0f32;
+        window.paint_quad(gpui::quad(
+            Bounds { origin: point(px(x - radius), px(y - radius)), size: size(px(radius * 2.0), px(radius * 2.0)) },
+            Corners::all(px(radius)),
+            if *is_positive { positive } else { negative },
+            gpui::Edges::all(px(1.5)),
+            outline,
+            gpui::BorderStyle::Solid,
+        ));
+    }
+}
+
+/// Maps a source fraction back to the shown image fraction, for prompt marks.
+pub fn source_to_shown(
+    model: &negs_app::model::Model,
+    upside_down: bool,
+    source: [f32; 2],
+) -> Option<[f32; 2]> {
+    let (source_w, source_h) = model.source_size;
+    if source_w == 0 || source_h == 0 {
+        return None;
+    }
+    let mut orientation = model.state.orientation();
+    if upside_down {
+        orientation = Orientation::new(orientation.turns + 2, orientation.flip);
+    }
+    let turned = if orientation.turns % 2 != 0 {
+        CropSize::new(source_h as f64, source_w as f64)
+    } else {
+        CropSize::new(source_w as f64, source_h as f64)
+    };
+    let mapper = MaskMapper::new(orientation, &model.shown_crop(), turned);
+    let g = mapper.orientation.shown(CropPoint { x: source[0] as f64, y: source[1] as f64 });
+    let width = mapper.turned.width;
+    let height = mapper.turned.height;
+    if width <= 0.0 || height <= 0.0 || mapper.x1 <= mapper.x0 || mapper.y1 <= mapper.y0 {
+        return None;
+    }
+    let a = g.x * width - mapper.cx;
+    let b = g.y * height - mapper.cy;
+    let x = a * mapper.cos - b * mapper.sin;
+    let y = a * mapper.sin + b * mapper.cos;
+    let u = ((x + mapper.cx) / width - mapper.x0) / (mapper.x1 - mapper.x0);
+    let v = ((y + mapper.cy) / height - mapper.y0) / (mapper.y1 - mapper.y0);
+    ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u as f32, v as f32])
 }
 
 /// Maps a point inside the cropped, turned preview back to the mask's source
@@ -1013,8 +1157,18 @@ struct Scene {
     cursor: CursorStyle,
     mask_overlay: Option<PreparedImage>,
     mask_rect: Rect,
+    /// SAM prompts drawn over the photograph, in shown image fractions.
+    prompt: Option<PromptScene>,
     /// The diagnostic overlay over the photograph, when one is on.
     overlay: Option<PreparedImage>,
+}
+
+#[derive(Clone, Default)]
+struct PromptScene {
+    points: Vec<(f32, f32, bool)>,
+    path: Vec<(f32, f32)>,
+    path_positive: bool,
+    box_rect: Option<(f32, f32, f32, f32)>,
 }
 
 /// Starts the camera-JPEG fade when the first developed frame replaces the
@@ -1118,11 +1272,52 @@ pub fn render_canvas(
     let mask_rect = app.canvas.last_image_rect;
     let mask_scale = app.canvas.scale_factor;
     let mask_opacity = app.model.prefs.mask_opacity / 100.0;
+    let candidate_revision = app.mask_candidate_revision;
+    let candidate = app
+        .mask_candidate
+        .as_ref()
+        .filter(|_| app.mask_candidate_source == app.model.source);
     let mask_overlay = if app.model.prefs.tab() == "Masks"
-        && (app.model.prefs.mask_overlay || app.canvas.mask_stroke.is_some())
+        && (app.model.prefs.mask_overlay
+            || app.model.prefs.mask_show_selection
+            || app.canvas.mask_stroke.is_some()
+            || candidate.is_some())
     {
         let (canvas, model) = (&mut app.canvas, &app.model);
-        canvas.mask_overlay_image(model, mask_rect, mask_opacity, mask_scale)
+        canvas.mask_overlay_image(model, mask_rect, mask_opacity, mask_scale, candidate, candidate_revision)
+    } else {
+        None
+    };
+    let prompt_scene = if app.model.prefs.tab() == "Masks"
+        && (app.mask_selecting || app.mask_prompt.has_prompts() || app.mask_candidate.is_some())
+    {
+        let upside_down = app.canvas.upside_down;
+        let map = |point: [f32; 2]| source_to_shown(&app.model, upside_down, point);
+        let prompt = &app.mask_prompt;
+        let mut scene = PromptScene {
+            path_positive: prompt.path_polarity == negs_app::masks::PromptPolarity::Add,
+            ..Default::default()
+        };
+        for (index, point) in prompt.points.iter().enumerate() {
+            if let Some([u, v]) = map(*point) {
+                let positive = prompt
+                    .labels
+                    .get(index)
+                    .is_none_or(|polarity| *polarity == negs_app::masks::PromptPolarity::Add);
+                scene.points.push((u, v, positive));
+            }
+        }
+        for point in &prompt.path {
+            if let Some([u, v]) = map(*point) {
+                scene.path.push((u, v));
+            }
+        }
+        if let (Some(a), Some(b)) = (prompt.box_start, prompt.box_end)
+            && let (Some([u0, v0]), Some([u1, v1])) = (map(a), map(b))
+        {
+            scene.box_rect = Some((u0.min(u1), v0.min(v1), u0.max(u1), v0.max(v1)));
+        }
+        Some(scene)
     } else {
         None
     };
@@ -1135,6 +1330,7 @@ pub fn render_canvas(
     let scene = Scene {
         mask_overlay,
         mask_rect,
+        prompt: prompt_scene,
         overlay: overlay_image,
         words: print_words(app),
         ink,
@@ -1673,6 +1869,11 @@ pub fn render_canvas(
                                 false,
                             );
                         }
+                        if !hide_photo
+                            && let Some(prompt) = &scene.prompt
+                        {
+                            paint_prompt(window, prompt, scene.mask_rect);
+                        }
                     }
                     // Couldn't develop: the last develop all but gone under
                     // the sheet (SwiftUI greys it at 0.12).
@@ -1751,6 +1952,28 @@ pub fn render_canvas(
             }),
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+            if this.model.prefs.tab() == "Masks"
+                && this.mask_selecting
+                && (this.canvas.prompt_path_drawing || this.canvas.prompt_box_drawing)
+            {
+                if let Some(point) = source_fraction(&this.model, this.canvas.last_image_rect, this.canvas.upside_down, event.position) {
+                    let point = [point[0] as f32, point[1] as f32];
+                    if this.canvas.prompt_path_drawing {
+                        let far = this
+                            .mask_prompt
+                            .path
+                            .last()
+                            .is_none_or(|last| (last[0] - point[0]).hypot(last[1] - point[1]) > 0.004);
+                        if far {
+                            this.mask_prompt.add_path_point(point);
+                        }
+                    } else {
+                        this.mask_prompt.box_end = Some(point);
+                    }
+                    cx.notify();
+                }
+                return;
+            }
             if this.canvas.mask_stroke.is_some() {
                 let (canvas, model) = (&mut this.canvas, &this.model);
                 if canvas.move_mask_stroke(model, event.position) {
@@ -1776,6 +1999,14 @@ pub fn render_canvas(
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                if this.model.prefs.tab() == "Masks" && this.mask_selecting && this.canvas.prompt_started {
+                    this.canvas.prompt_started = false;
+                    this.canvas.prompt_path_drawing = false;
+                    this.canvas.prompt_box_drawing = false;
+                    crate::masks_ai::begin_sam(this, cx);
+                    cx.notify();
+                    return;
+                }
                 if this.canvas.mask_stroke.is_some() {
                     let (canvas, model) = (&mut this.canvas, &mut this.model);
                     canvas.finish_mask_stroke(model);
@@ -2025,6 +2256,31 @@ fn mouse_down(this: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, 
         }
         this.after_model_update(cx);
         cx.notify();
+        return;
+    }
+    if this.model.prefs.tab() == "Masks" && !this.model.cropping() && this.mask_selecting {
+        // Select object: drag a path or box, or click a point; release runs SAM.
+        if let Some(point) = source_fraction(&this.model, this.canvas.last_image_rect, this.canvas.upside_down, event.position) {
+            let point = [point[0] as f32, point[1] as f32];
+            crate::masks_ai::snapshot_prompt(this);
+            this.mask_candidate = None;
+            this.mask_candidate_source = None;
+            this.mask_candidate_revision = this.mask_candidate_revision.wrapping_add(1);
+            match this.mask_prompt.mode {
+                negs_app::masks::PromptMode::Point => this.mask_prompt.add_point(point),
+                negs_app::masks::PromptMode::Path => {
+                    this.mask_prompt.add_path_point(point);
+                    this.canvas.prompt_path_drawing = true;
+                }
+                negs_app::masks::PromptMode::Box => {
+                    this.mask_prompt.box_start = Some(point);
+                    this.mask_prompt.box_end = Some(point);
+                    this.canvas.prompt_box_drawing = true;
+                }
+            }
+            this.canvas.prompt_started = true;
+            cx.notify();
+        }
         return;
     }
     if this.model.prefs.tab() == "Masks" && !this.model.cropping() {

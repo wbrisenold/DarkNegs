@@ -31,6 +31,7 @@ mod library_shell;
 mod marks_gpui;
 mod marks_raster;
 mod masks_ai;
+mod mask_models;
 #[cfg(feature = "onnx")]
 mod masks_onnx;
 mod motion;
@@ -243,6 +244,16 @@ pub struct NegsApp {
     pub inspector_resize: Option<(f32, f32)>,
     pub canvas: CanvasState,
     pub masks_ai: masks_ai::AiState,
+    pub mask_prompt: negs_app::masks::PromptState,
+    /// SAM result waiting for Confirm, with the photograph it belongs to.
+    pub mask_candidate: Option<image::GrayImage>,
+    pub mask_candidate_source: Option<PathBuf>,
+    pub mask_candidate_revision: u64,
+    /// Mask tool history: prompt and candidate snapshots for Undo and Redo.
+    pub mask_tool_undo: Vec<(negs_app::masks::PromptState, Option<image::GrayImage>)>,
+    pub mask_tool_redo: Vec<(negs_app::masks::PromptState, Option<image::GrayImage>)>,
+    /// Select object mode: canvas clicks feed the SAM prompts.
+    pub mask_selecting: bool,
     pub erase: erase::EraseState,
     pub retouch: retouch::RetouchState,
     pub inspector: InspectorState,
@@ -264,7 +275,7 @@ pub struct NegsApp {
     /// Compare's pictures, frames and words.
     pub compare: compare_view::CompareView,
     pub export_card: Option<export_card::ExportCard>,
-    /// The Wedding Pass bar, and the queue its Export step hands the card.
+    /// The Session Workflow bar, and the queue its Export step hands the card.
     pub pass: pass_bar::PassState,
     pub pass_export: Option<Vec<negs_library::Item>>,
     /// Counts and next frames for the bar, refreshed on each model update.
@@ -273,7 +284,7 @@ pub struct NegsApp {
     pub pass_next_edit: Option<negs_library::Item>,
     /// The reason the save-refusal alert is up for, if it is.
     refusal_shown: Option<String>,
-    pub last_export_mode: export_card::ExportMode,
+    pub last_export_output: negs_app::export_flow::Output,
     /// The batch panel over the current workspace. Never a surface.
     pub progress_open: bool,
     pub social_project_id: Option<String>,
@@ -507,6 +518,13 @@ impl NegsApp {
             inspector_resize: None,
             canvas: CanvasState::with_display_profile(display_profile),
             masks_ai: masks_ai::AiState::default(),
+            mask_prompt: negs_app::masks::PromptState::default(),
+            mask_candidate: None,
+            mask_candidate_source: None,
+            mask_candidate_revision: 0,
+            mask_tool_undo: Vec::new(),
+            mask_tool_redo: Vec::new(),
+            mask_selecting: false,
             erase: erase::EraseState::default(),
             retouch: retouch::RetouchState::default(),
             inspector,
@@ -529,7 +547,7 @@ impl NegsApp {
             pass_next_cull: None,
             pass_next_edit: None,
             refusal_shown: None,
-            last_export_mode: export_card::ExportMode::Photos,
+            last_export_output: negs_app::export_flow::Output::Separate,
             progress_open: false,
             social_project_id: None,
             social: None,
@@ -644,7 +662,7 @@ impl NegsApp {
         cx.notify();
     }
 
-    // MARK: Wedding Pass
+    // MARK: Session Workflow
 
     /// Counts and next frames for the bar, read once per model update.
     fn pass_refresh(&mut self) {
@@ -2128,7 +2146,7 @@ impl gpui::Render for NegsApp {
             .on_action(cx.listener(|this, _: &EditSelectAll, _window, cx| {
                 if this.grid.covers() {
                     let items = this.model.shown_items();
-                    this.model.shelf.selection.select_all(&items);
+                    this.model.shelf.selection.toggle_all(&items);
                     this.model.dirty |= negs_app::model::dirty::STRIP | negs_app::model::dirty::CHROME;
                     this.after_model_update(cx);
                     cx.notify();
@@ -2294,7 +2312,7 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("]", RaiseRating, non_text),
         KeyBinding::new("ctrl-shift-o", ImportPresets, non_text),
         KeyBinding::new("f11", ToggleFullScreen, None),
-        // The Wedding Pass: the one bar that walks the set through four steps.
+        // The Session Workflow: the one bar that walks the set through four steps.
         KeyBinding::new("f9", TogglePass, None),
         KeyBinding::new("[", LowerRating, non_text),
         KeyBinding::new("ctrl-z", UndoAction, None),
@@ -2436,7 +2454,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
         items: vec![
             MenuItem::action("&Library", ShowLibrary),
             MenuItem::action("Edit &Photograph", ShowDevelop),
-            MenuItem::action("&Wedding Pass", TogglePass),
+            MenuItem::action("&Session Workflow", TogglePass),
             MenuItem::separator(),
             MenuItem::action("&Film Strip", ToggleFilmstrip),
             MenuItem::action("&Adjustments", ShowAdjustments),

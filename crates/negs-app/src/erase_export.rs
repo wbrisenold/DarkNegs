@@ -69,7 +69,9 @@ pub fn rerun(
     if engine.is_none() {
         *engine = Some(RetouchEngine::start(&binary)?);
     }
-    let engine = engine.as_mut().expect("the retouch engine started");
+    let Some(engine) = engine.as_mut() else {
+        return Err(anyhow::anyhow!("the retouch engine did not start"));
+    };
     engine.open(&base_path)?;
     for (_, strokes) in &layers {
         for stroke in strokes {

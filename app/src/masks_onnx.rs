@@ -32,6 +32,26 @@ pub fn side_for(source: MaskSource) -> u32 {
     if source.provider() == Some(Provider::Depth) { 518 } else { 320 }
 }
 
+/// How a model wants its input: side, and whether ImageNet mean and
+/// deviation apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub side: u32,
+    pub imagenet: bool,
+}
+
+/// BEN3 takes 1024 px and 0–1 values; the older graphs take ImageNet stats.
+pub fn profile_for(model: &Path) -> Profile {
+    let name = model.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if name.contains("ben3") {
+        Profile { side: 1024, imagenet: false }
+    } else if name.contains("depth") {
+        Profile { side: 518, imagenet: true }
+    } else {
+        Profile { side: 320, imagenet: true }
+    }
+}
+
 /// Runs `model` over the preview and returns the mask at the preview's size.
 pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSource) -> Result<GrayImage, String> {
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
@@ -44,15 +64,19 @@ pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSou
         .map_err(|error| format!("ONNX Runtime: {error}"))?
         .commit_from_file(model)
         .map_err(|error| format!("{}: {error}", model.display()))?;
-    let fallback = side_for(source);
+    let profile = profile_for(model);
+    let fallback = if session.inputs().first().is_some() { profile.side } else { side_for(source) };
     let (side_w, side_h) = input_side(&session, fallback);
 
     let rgb = RgbImage::from_raw(width, height, rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
         .ok_or("The preview pixels are incomplete.")?;
     let input = image::imageops::resize(&rgb, side_w, side_h, image::imageops::FilterType::Triangle);
-    // ImageNet mean and deviation, as the python3 helper applied them.
-    let mean = [0.485f32, 0.456, 0.406];
-    let std = [0.229f32, 0.224, 0.225];
+    // ImageNet mean and deviation, or 0–1 for BEN3.
+    let (mean, std) = if profile.imagenet {
+        ([0.485f32, 0.456, 0.406], [0.229f32, 0.224, 0.225])
+    } else {
+        ([0.0f32; 3], [1.0f32; 3])
+    };
     let plane = side_w as usize * side_h as usize;
     let mut tensor = vec![0f32; 3 * plane];
     for (index, pixel) in input.pixels().enumerate() {
@@ -106,6 +130,154 @@ pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSou
     }
     let target = negs_app::masks::blank_for(width, height);
     Ok(image::imageops::resize(&mask, target.width(), target.height(), image::imageops::FilterType::Triangle))
+}
+
+/// SAM 2.1 encoder content size inside the 1024 square: longest side 1024,
+/// other side keeps the aspect ratio.
+pub fn sam_content_size(width: u32, height: u32) -> (u32, u32) {
+    let long = width.max(height).max(1);
+    let scale = 1024.0 / long as f64;
+    (((width as f64 * scale).round() as u32).max(1), ((height as f64 * scale).round() as u32).max(1))
+}
+
+/// Runs the SAM 2.1 encoder and decoder on one prompt set. Returns a mask at
+/// the app's mask size.
+pub fn infer_prompted(
+    encoder: &Path,
+    decoder: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    prompt: &negs_app::masks::PromptState,
+) -> Result<GrayImage, String> {
+    const SIDE: usize = 1024;
+    if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
+        return Err("The preview pixels are incomplete.".into());
+    }
+    if !prompt.has_prompts() {
+        return Err("Click the photograph to set a point, path or box.".into());
+    }
+    let environment = environment()?;
+    let (rw, rh) = sam_content_size(width, height);
+    let rgb = RgbImage::from_raw(width, height, rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
+        .ok_or("The preview pixels are incomplete.")?;
+    let input = image::imageops::resize(&rgb, rw, rh, image::imageops::FilterType::Triangle);
+    let mean = [0.485f32, 0.456, 0.406];
+    let std = [0.229f32, 0.224, 0.225];
+    let mut tensor = vec![0f32; 3 * SIDE * SIDE];
+    for (y, row) in input.rows().enumerate() {
+        for (x, pixel) in row.enumerate() {
+            for channel in 0..3 {
+                tensor[channel * SIDE * SIDE + y * SIDE + x] =
+                    (f32::from(pixel.0[channel]) / 255.0 - mean[channel]) / std[channel];
+            }
+        }
+    }
+    let image_value = ort::value::Tensor::from_array(([1usize, 3, SIDE, SIDE], tensor))
+        .map_err(|error| format!("ONNX input: {error}"))?;
+    let mut encoder_session = ort::session::Session::builder(environment)
+        .map_err(|error| format!("ONNX Runtime: {error}"))?
+        .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
+        .map_err(|error| format!("ONNX Runtime: {error}"))?
+        .commit_from_file(encoder)
+        .map_err(|error| format!("{}: {error}", encoder.display()))?;
+    let outputs = encoder_session
+        .run(ort::inputs!["image" => image_value])
+        .map_err(|error| format!("SAM encoder failed: {error}"))?;
+    let extract = |outputs: &ort::session::SessionOutputs, name: &str| -> Result<(Vec<usize>, Vec<f32>), String> {
+        let output = outputs.get(name).ok_or_else(|| format!("SAM output {name} is missing."))?;
+        let (shape, data) = output
+            .try_extract_tensor::<f32>()
+            .map_err(|error| format!("SAM output {name}: {error}"))?;
+        Ok((shape.iter().map(|value| value.max(0) as usize).collect(), data.to_vec()))
+    };
+    let (_, embed) = extract(&outputs, "image_embed")?;
+    let (_, high0) = extract(&outputs, "high_res_0")?;
+    let (_, high1) = extract(&outputs, "high_res_1")?;
+    drop(outputs);
+
+    let mut coords: Vec<f32> = Vec::new();
+    let mut labels: Vec<i64> = Vec::new();
+    if let Some((a, b)) = prompt.box_start.zip(prompt.box_end).or_else(|| prompt.auto_box()) {
+        let (x0, x1) = (a[0].min(b[0]) * rw as f32, a[0].max(b[0]) * rw as f32);
+        let (y0, y1) = (a[1].min(b[1]) * rh as f32, a[1].max(b[1]) * rh as f32);
+        coords.extend_from_slice(&[x0, y0]);
+        labels.push(2);
+        coords.extend_from_slice(&[x1, y1]);
+        labels.push(3);
+    }
+    for (index, point) in prompt.points.iter().enumerate() {
+        coords.extend_from_slice(&[point[0] * rw as f32, point[1] * rh as f32]);
+        labels.push(prompt.labels.get(index).map_or(1, |polarity| polarity.label()));
+    }
+    // A drawn path sends every sampled point with the path's polarity.
+    let path_label = prompt.path_polarity.label();
+    for point in &prompt.path {
+        coords.extend_from_slice(&[point[0] * rw as f32, point[1] * rh as f32]);
+        labels.push(path_label);
+    }
+    let count = labels.len();
+    let embed_value = ort::value::Tensor::from_array(([1usize, 256, 64, 64], embed))
+        .map_err(|error| format!("SAM input: {error}"))?;
+    let high0_value = ort::value::Tensor::from_array(([1usize, 32, 256, 256], high0))
+        .map_err(|error| format!("SAM input: {error}"))?;
+    let high1_value = ort::value::Tensor::from_array(([1usize, 64, 128, 128], high1))
+        .map_err(|error| format!("SAM input: {error}"))?;
+    let coords_value = ort::value::Tensor::from_array(([1usize, count, 2], coords))
+        .map_err(|error| format!("SAM input: {error}"))?;
+    let labels_value = ort::value::Tensor::from_array(([1usize, count], labels))
+        .map_err(|error| format!("SAM input: {error}"))?;
+    let mut decoder_session = ort::session::Session::builder(environment)
+        .map_err(|error| format!("ONNX Runtime: {error}"))?
+        .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
+        .map_err(|error| format!("ONNX Runtime: {error}"))?
+        .commit_from_file(decoder)
+        .map_err(|error| format!("{}: {error}", decoder.display()))?;
+    let outputs = decoder_session
+        .run(ort::inputs![
+            "image_embed" => embed_value,
+            "high_res_0" => high0_value,
+            "high_res_1" => high1_value,
+            "point_coords" => coords_value,
+            "point_labels" => labels_value
+        ])
+        .map_err(|error| format!("SAM decoder failed: {error}"))?;
+    let (mask_dims, logits) = extract(&outputs, "mask_logits")?;
+    let (_, iou) = extract(&outputs, "iou")?;
+    if mask_dims.len() != 4 || mask_dims[2] == 0 || mask_dims[3] == 0 {
+        return Err(format!("SAM returned an unexpected mask shape {mask_dims:?}."));
+    }
+    let (candidates, out_h, out_w) = (mask_dims[1], mask_dims[2], mask_dims[3]);
+    let plane = out_w * out_h;
+    let mut best: Option<(f32, usize)> = None;
+    for candidate in 0..candidates.min(iou.len()) {
+        let start = candidate * plane;
+        if start + plane > logits.len() {
+            continue;
+        }
+        let has_positive = logits[start..start + plane].iter().any(|value| *value > 0.0);
+        let score = iou[candidate];
+        if has_positive && best.is_none_or(|(top, _)| score > top) {
+            best = Some((score, candidate));
+        }
+    }
+    let Some((_, candidate)) = best else {
+        return Err("SAM found no object at those prompts.".into());
+    };
+    let start = candidate * plane;
+    let content_w = ((rw as f32 / SIDE as f32) * out_w as f32).ceil().max(1.0) as usize;
+    let content_h = ((rh as f32 / SIDE as f32) * out_h as f32).ceil().max(1.0) as usize;
+    let mut mask = GrayImage::new(out_w as u32, out_h as u32);
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let value = logits[start + y * out_w + x];
+            let level = if value > 0.0 { 255 } else { 0 };
+            mask.put_pixel(x as u32, y as u32, image::Luma([level]));
+        }
+    }
+    let content = image::imageops::crop_imm(&mask, 0, 0, content_w.min(out_w) as u32, content_h.min(out_h) as u32).to_image();
+    let target = negs_app::masks::blank_for(width, height);
+    Ok(image::imageops::resize(&content, target.width(), target.height(), image::imageops::FilterType::Triangle))
 }
 
 /// The graph's own input size, `fallback` where it leaves a dimension open.

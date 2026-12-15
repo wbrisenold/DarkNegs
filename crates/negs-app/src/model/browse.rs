@@ -37,22 +37,31 @@ impl Model {
     }
 
     /// The Library's albums and the remembered paths of files gone offline,
-    /// from the preferences.
+    /// from the DuckDB catalog; older preferences JSON is the migration source.
     pub fn library_restore(&mut self) {
-        let catalog = self
-            .prefs
-            .library
-            .catalog
-            .as_ref()
-            .map(|value| Catalog::from_json(&to_json(value)))
+        let catalog = negs_library::catalog_db::CatalogDb::user_default()
+            .load()
+            .ok()
+            .flatten()
+            .or_else(|| {
+                self.prefs
+                    .library
+                    .catalog
+                    .as_ref()
+                    .map(|value| Catalog::from_json(&to_json(value)))
+            })
             .unwrap_or_default();
         self.browse.set_catalog(catalog);
         self.browse.set_known(self.library_known_table());
     }
 
-    /// Remembers the hierarchy, so albums, folders and their photographs
-    /// survive a relaunch.
+    /// Remembers the hierarchy in DuckDB, and mirrors it in preferences for
+    /// older builds, so albums, folders and photographs survive a relaunch.
     fn library_save_catalog(&mut self) {
+        let database = negs_library::catalog_db::CatalogDb::user_default();
+        if let Err(error) = database.save(self.browse.catalog()) {
+            self.refuse(&format!("Could not save the catalog database: {error}"));
+        }
         self.prefs.library.catalog = Some(to_value(&self.browse.catalog().to_json()));
         self.prefs.save();
     }

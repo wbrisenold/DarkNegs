@@ -114,6 +114,15 @@ impl Selection {
         self.base = self.selected.clone();
     }
 
+    /// Toggle visible selection. Current photo remains selected when clearing.
+    pub fn toggle_all(&mut self, shown: &[Item]) {
+        if !shown.is_empty() && shown.iter().all(|item| self.contains(item)) {
+            self.deselect_all();
+        } else {
+            self.select_all(shown);
+        }
+    }
+
     /// All but the current one.
     pub fn deselect_all(&mut self) {
         if let Some(current) = self.current.clone() {
@@ -204,6 +213,10 @@ mod tests {
         assert_eq!(s.current(), Some(&order[2]));
         assert!(!s.contains(&order[1]));
         s.select_all(&order);
+        assert_eq!(s.selected().len(), 5);
+        s.toggle_all(&order);
+        assert_eq!(s.ordered(&order), items(&["c"]), "toggle clears visible selection but keeps current");
+        s.toggle_all(&order);
         assert_eq!(s.selected().len(), 5);
         s.prune(&items(&["a", "b"]).into_iter().collect());
         assert_eq!(s.ordered(&order), items(&["a", "b", "c"]), "the current one stays");

@@ -20,6 +20,132 @@ pub const MAX_MASK_SIDE: u32 = 4096;
 pub const MAX_MASK_PIXELS: u32 = 4_000_000;
 pub const DEFAULT_MASK_SIDE: u32 = 1600;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptMode { Point, Path, Box }
+
+impl PromptMode {
+    pub fn title(self) -> &'static str {
+        match self {
+            PromptMode::Point => "Point",
+            PromptMode::Path => "Path",
+            PromptMode::Box => "Box",
+        }
+    }
+}
+
+/// SAM click region size: one spot, or a larger box around the click.
+pub const CLICK_LEVELS: [(&str, f32); 3] = [
+    ("Small", 0.03),
+    ("Medium", 0.08),
+    ("Large", 0.18),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptPolarity { Add, Subtract }
+
+impl PromptPolarity {
+    pub fn title(self) -> &'static str {
+        match self {
+            PromptPolarity::Add => "Add",
+            PromptPolarity::Subtract => "Subtract",
+        }
+    }
+
+    pub fn label(self) -> i64 {
+        match self {
+            PromptPolarity::Add => 1,
+            PromptPolarity::Subtract => 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromptState {
+    pub mode: PromptMode,
+    pub polarity: PromptPolarity,
+    pub points: Vec<[f32; 2]>,
+    /// One label per point: where each send click goes.
+    pub labels: Vec<PromptPolarity>,
+    /// Freehand path points, one label each via polarity at send time.
+    pub path: Vec<[f32; 2]>,
+    /// Polarity of the drawn path.
+    pub path_polarity: PromptPolarity,
+    pub box_start: Option<[f32; 2]>,
+    pub box_end: Option<[f32; 2]>,
+    /// 0 small, 1 medium, 2 large.
+    pub level: u8,
+    pub feather: f32,
+    pub expand: i32,
+}
+
+impl Default for PromptState {
+    fn default() -> Self {
+        Self {
+            mode: PromptMode::Point,
+            polarity: PromptPolarity::Add,
+            points: Vec::new(),
+            labels: Vec::new(),
+            path: Vec::new(),
+            path_polarity: PromptPolarity::Add,
+            box_start: None,
+            box_end: None,
+            level: 1,
+            feather: 0.0,
+            expand: 0,
+        }
+    }
+}
+
+impl PromptState {
+    pub fn clear(&mut self) {
+        self.points.clear();
+        self.labels.clear();
+        self.path.clear();
+        self.box_start = None;
+        self.box_end = None;
+    }
+    pub fn add_point(&mut self, point: [f32; 2]) {
+        self.points.push(point);
+        self.labels.push(self.polarity);
+    }
+    pub fn add_path_point(&mut self, point: [f32; 2]) {
+        if self.path.is_empty() {
+            self.path_polarity = self.polarity;
+        }
+        self.path.push(point);
+    }
+    pub fn set_box(&mut self, start: [f32; 2], end: [f32; 2]) { self.box_start = Some(start); self.box_end = Some(end); }
+    pub fn has_prompts(&self) -> bool {
+        !self.points.is_empty() || !self.path.is_empty() || self.box_start.is_some() || self.box_end.is_some()
+    }
+    pub fn level_fraction(&self) -> f32 {
+        CLICK_LEVELS[(self.level as usize).min(CLICK_LEVELS.len() - 1)].1
+    }
+    pub fn level_title(&self) -> &'static str {
+        CLICK_LEVELS[(self.level as usize).min(CLICK_LEVELS.len() - 1)].0
+    }
+
+    /// Box prompt for a click level when no box was drawn: a region around
+    /// the last positive click, sized small, medium or large.
+    pub fn auto_box(&self) -> Option<([f32; 2], [f32; 2])> {
+        if self.box_start.is_some() && self.box_end.is_some() {
+            return None;
+        }
+        let center = self
+            .labels
+            .iter()
+            .rposition(|polarity| *polarity == PromptPolarity::Add)
+            .and_then(|index| self.points.get(index).copied())
+            .or_else(|| self.points.last().copied())
+            .or_else(|| self.path.first().copied())?;
+        let half = self.level_fraction() * 0.5;
+        Some((
+            [(center[0] - half).clamp(0.0, 1.0), (center[1] - half).clamp(0.0, 1.0)],
+            [(center[0] + half).clamp(0.0, 1.0), (center[1] + half).clamp(0.0, 1.0)],
+        ))
+    }
+}
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// What generated a mask layer. The engine stores this in `selection`.
@@ -136,14 +262,27 @@ pub enum MaskField {
     Temperature,
     Tint,
     Saturation,
+    Feather,
+    Expand,
 }
 
 impl MaskField {
-    pub const ALL: [MaskField; 4] = [
+    /// Per-mask adjustments.
+    pub const ADJUST: [MaskField; 4] = [
         MaskField::Exposure,
         MaskField::Temperature,
         MaskField::Tint,
         MaskField::Saturation,
+    ];
+    /// Edge shaping: every layer takes these.
+    pub const EDGE: [MaskField; 2] = [MaskField::Feather, MaskField::Expand];
+    pub const ALL: [MaskField; 6] = [
+        MaskField::Exposure,
+        MaskField::Temperature,
+        MaskField::Tint,
+        MaskField::Saturation,
+        MaskField::Feather,
+        MaskField::Expand,
     ];
 
     pub fn title(self) -> &'static str {
@@ -152,6 +291,8 @@ impl MaskField {
             MaskField::Temperature => "Temperature",
             MaskField::Tint => "Tint",
             MaskField::Saturation => "Saturation",
+            MaskField::Feather => "Feather",
+            MaskField::Expand => "Expand",
         }
     }
 
@@ -161,6 +302,8 @@ impl MaskField {
             MaskField::Temperature => "temperature",
             MaskField::Tint => "tint",
             MaskField::Saturation => "saturation",
+            MaskField::Feather => "feather",
+            MaskField::Expand => "expand",
         }
     }
 
@@ -169,13 +312,15 @@ impl MaskField {
             MaskField::Exposure => (-5.0, 5.0, 0.01),
             MaskField::Temperature => (-100.0, 100.0, 1.0),
             MaskField::Tint | MaskField::Saturation => (-100.0, 100.0, 1.0),
+            MaskField::Feather => (0.0, 50.0, 0.5),
+            MaskField::Expand => (-50.0, 50.0, 1.0),
         }
     }
 }
 
 /// Keys `MaskLayer` reads and writes itself. Every other key rides in
 /// `extra`, so a Mac depth layer keeps its map and range through a Linux save.
-const KNOWN_KEYS: [&str; 10] = [
+const KNOWN_KEYS: [&str; 17] = [
     "id",
     "selection",
     "mask_png_base64",
@@ -183,10 +328,43 @@ const KNOWN_KEYS: [&str; 10] = [
     "temperature",
     "tint",
     "saturation",
+    "feather",
+    "expand",
+    "luminance_range",
+    "hue_range",
+    "luminance_softness",
+    "hue_softness",
+    "hue_min_chroma",
     "inpaint_patch_png_base64",
     "inpaint_bounds",
     "inpaint_color_space",
 ];
+
+/// Range parameter the Masks tab edits with a slider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeParam {
+    LuminanceSoftness,
+    HueSoftness,
+    MinChroma,
+}
+
+impl RangeParam {
+    pub fn title(self) -> &'static str {
+        match self {
+            RangeParam::LuminanceSoftness => "Luminance softness",
+            RangeParam::HueSoftness => "Hue softness",
+            RangeParam::MinChroma => "Saturation threshold",
+        }
+    }
+    /// Stored units: low, high, step, default.
+    pub fn range(self) -> (f32, f32, f32, f32) {
+        match self {
+            RangeParam::LuminanceSoftness => (0.005, 0.5, 0.005, 0.05),
+            RangeParam::HueSoftness => (0.5, 90.0, 0.5, 12.0),
+            RangeParam::MinChroma => (0.015, 0.2, 0.005, 0.03),
+        }
+    }
+}
 
 /// A mask layer as the sidecar stores it, with its PNG still encoded until a
 /// painter or an overlay asks for the pixels.
@@ -199,6 +377,18 @@ pub struct MaskLayer {
     pub temperature: f32,
     pub tint: f32,
     pub saturation: f32,
+    pub feather: f32,
+    pub expand: f32,
+    /// Luminance band on 0..1 encoded luma; [0, 1] leaves it open.
+    pub luminance_range: [f32; 2],
+    /// Hue band in degrees 0..360; low > high wraps across 0°.
+    pub hue_range: [f32; 2],
+    /// Soft edge width of the luminance band, in luma units.
+    pub luminance_softness: f32,
+    /// Soft edge width of the hue band, in degrees.
+    pub hue_softness: f32,
+    /// Minimum chroma for the hue band.
+    pub hue_min_chroma: f32,
     pub inpaint_png: String,
     pub inpaint_bounds: [f32; 4],
     pub inpaint_color_space: String,
@@ -228,6 +418,13 @@ impl Default for MaskLayer {
             temperature: 0.0,
             tint: 0.0,
             saturation: 0.0,
+            feather: 0.0,
+            expand: 0.0,
+            luminance_range: [0.0, 1.0],
+            hue_range: [0.0, 360.0],
+            luminance_softness: 0.05,
+            hue_softness: 12.0,
+            hue_min_chroma: 0.03,
             inpaint_png: String::new(),
             inpaint_bounds: [0.0; 4],
             inpaint_color_space: String::new(),
@@ -295,6 +492,8 @@ impl MaskLayer {
             MaskField::Temperature => self.temperature,
             MaskField::Tint => self.tint,
             MaskField::Saturation => self.saturation,
+            MaskField::Feather => self.feather,
+            MaskField::Expand => self.expand,
         }
     }
 
@@ -305,11 +504,47 @@ impl MaskLayer {
             MaskField::Temperature => self.temperature = value.clamp(-100.0, 100.0),
             MaskField::Tint => self.tint = value.clamp(-100.0, 100.0),
             MaskField::Saturation => self.saturation = value.clamp(-100.0, 100.0),
+            MaskField::Feather => self.feather = value.clamp(0.0, 50.0),
+            MaskField::Expand => self.expand = value.clamp(-50.0, 50.0),
         }
     }
 
     pub fn corrections(&self) -> usize {
-        MaskField::ALL.iter().filter(|field| self.field(**field) != 0.0).count()
+        MaskField::ADJUST.iter().filter(|field| self.field(**field) != 0.0).count()
+    }
+
+    pub fn set_luminance_range(&mut self, low: f32, high: f32) {
+        let low = low.clamp(0.0, 1.0);
+        let high = high.clamp(0.0, 1.0);
+        self.luminance_range = [low.min(high), low.max(high)];
+    }
+
+    /// Keeps low > high as a wrap across 0°/360°.
+    pub fn set_hue_range(&mut self, low: f32, high: f32) {
+        self.hue_range = [low.clamp(0.0, 360.0), high.clamp(0.0, 360.0)];
+    }
+
+    pub fn has_range(&self) -> bool {
+        self.luminance_range != [0.0, 1.0] || self.hue_range != [0.0, 360.0]
+    }
+
+    pub fn range_param(&self, param: RangeParam) -> f32 {
+        match param {
+            RangeParam::LuminanceSoftness => self.luminance_softness,
+            RangeParam::HueSoftness => self.hue_softness,
+            RangeParam::MinChroma => self.hue_min_chroma,
+        }
+    }
+
+    pub fn set_range_param(&mut self, param: RangeParam, value: f32) {
+        let value = if value.is_finite() { value } else { 0.0 };
+        let (low, high, _, _) = param.range();
+        let value = value.clamp(low, high);
+        match param {
+            RangeParam::LuminanceSoftness => self.luminance_softness = value,
+            RangeParam::HueSoftness => self.hue_softness = value,
+            RangeParam::MinChroma => self.hue_min_chroma = value,
+        }
     }
 
     pub fn decode(&self) -> Option<GrayImage> {
@@ -340,6 +575,20 @@ impl MaskLayer {
         let object = value.as_object();
         let string = |key: &str| object.and_then(|o| o.get(key)).and_then(Value::as_str).unwrap_or("").to_string();
         let number = |key: &str| object.and_then(|o| o.get(key)).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let number_or = |key: &str, default: f32| {
+            object.and_then(|o| o.get(key)).and_then(Value::as_f64).map_or(default, |v| v as f32)
+        };
+        let pair = |key: &str, default: [f32; 2]| {
+            object
+                .and_then(|o| o.get(key))
+                .and_then(Value::as_array)
+                .map(|values| {
+                    let low = values.first().and_then(Value::as_f64).unwrap_or(default[0] as f64) as f32;
+                    let high = values.get(1).and_then(Value::as_f64).unwrap_or(default[1] as f64) as f32;
+                    [low, high]
+                })
+                .unwrap_or(default)
+        };
         let bounds = object
             .and_then(|o| o.get("inpaint_bounds"))
             .and_then(Value::as_array)
@@ -372,6 +621,19 @@ impl MaskLayer {
             temperature: number("temperature").clamp(-100.0, 100.0),
             tint: number("tint").clamp(-100.0, 100.0),
             saturation: number("saturation").clamp(-100.0, 100.0),
+            feather: number("feather").clamp(0.0, 50.0),
+            expand: number("expand").clamp(-50.0, 50.0),
+            luminance_range: {
+                let [low, high] = pair("luminance_range", [0.0, 1.0]);
+                [low.clamp(0.0, 1.0), high.clamp(0.0, 1.0)]
+            },
+            hue_range: {
+                let [low, high] = pair("hue_range", [0.0, 360.0]);
+                [low.clamp(0.0, 360.0), high.clamp(0.0, 360.0)]
+            },
+            luminance_softness: number_or("luminance_softness", 0.05).clamp(0.005, 0.5),
+            hue_softness: number_or("hue_softness", 12.0).clamp(0.5, 90.0),
+            hue_min_chroma: number_or("hue_min_chroma", 0.03).clamp(0.015, 0.2),
             inpaint_png: string("inpaint_patch_png_base64"),
             inpaint_bounds: bounds,
             inpaint_color_space: string("inpaint_color_space"),
@@ -389,6 +651,19 @@ impl MaskLayer {
         map.insert("temperature".into(), json::num(self.temperature as f64));
         map.insert("tint".into(), json::num(self.tint as f64));
         map.insert("saturation".into(), json::num(self.saturation as f64));
+        map.insert("feather".into(), json::num(self.feather as f64));
+        map.insert("expand".into(), json::num(self.expand as f64));
+        map.insert(
+            "luminance_range".into(),
+            Value::Array(self.luminance_range.iter().map(|v| json::num(*v as f64)).collect()),
+        );
+        map.insert(
+            "hue_range".into(),
+            Value::Array(self.hue_range.iter().map(|v| json::num(*v as f64)).collect()),
+        );
+        map.insert("luminance_softness".into(), json::num(self.luminance_softness as f64));
+        map.insert("hue_softness".into(), json::num(self.hue_softness as f64));
+        map.insert("hue_min_chroma".into(), json::num(self.hue_min_chroma as f64));
         map.insert("inpaint_patch_png_base64".into(), Value::String(self.inpaint_png.clone()));
         map.insert(
             "inpaint_bounds".into(),
@@ -1016,6 +1291,131 @@ pub fn blank_for(width: u32, height: u32) -> GrayImage {
     let by_pixels = (MAX_MASK_PIXELS as f32 / (w as f32 * h as f32)).sqrt().min(1.0);
     let scale = by_side.min(by_pixels).min(1.0);
     GrayImage::new((w as f32 * scale).round().max(1.0) as u32, (h as f32 * scale).round().max(1.0) as u32)
+}
+
+/// Shapes a mask as the engine does, for the overlay: grow or shrink, then
+/// soften. Radius uses the long edge, so the overlay matches the render.
+pub fn shape_mask(mask: &GrayImage, feather: f32, expand: f32) -> GrayImage {
+    let (w, h) = (mask.width() as usize, mask.height() as usize);
+    if w == 0 || h == 0 {
+        return mask.clone();
+    }
+    let expand_radius = expand.clamp(-50.0, 50.0).abs().round() as usize;
+    let feather_radius = feather.clamp(0.0, 50.0).round() as usize;
+    if expand_radius == 0 && feather_radius == 0 {
+        return mask.clone();
+    }
+    let mut values: Vec<f32> = mask.pixels().map(|p| p.0[0] as f32 / 255.0).collect();
+    if expand_radius > 0 {
+        let radius = expand_radius.min(50);
+        let grow = expand > 0.0;
+        let mut across = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let mut value = values[y * w + x];
+                for xx in x.saturating_sub(radius)..=(x + radius).min(w - 1) {
+                    value = if grow { value.max(values[y * w + xx]) } else { value.min(values[y * w + xx]) };
+                }
+                across[y * w + x] = value;
+            }
+        }
+        let mut out = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let mut value = across[y.min(h - 1) * w + x];
+                for yy in y.saturating_sub(radius)..=(y + radius).min(h - 1) {
+                    value = if grow { value.max(across[yy * w + x]) } else { value.min(across[yy * w + x]) };
+                }
+                out[y * w + x] = value;
+            }
+        }
+        values = out;
+    }
+    if feather_radius > 0 {
+        let radius = feather_radius.min(50);
+        for _ in 0..3 {
+            let mut across = vec![0.0f32; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let lo = x.saturating_sub(radius);
+                    let hi = (x + radius).min(w - 1);
+                    let sum: f32 = values[y * w + lo..=y * w + hi].iter().sum();
+                    across[y * w + x] = sum / (hi - lo + 1) as f32;
+                }
+            }
+            let mut out = vec![0.0f32; w * h];
+            for y in 0..h {
+                let lo = y.saturating_sub(radius);
+                let hi = (y + radius).min(h - 1);
+                for x in 0..w {
+                    let sum: f32 = (lo..=hi).map(|yy| across[yy * w + x]).sum();
+                    out[y * w + x] = sum / (hi - lo + 1) as f32;
+                }
+            }
+            values = out;
+        }
+    }
+    let mut out = GrayImage::new(mask.width(), mask.height());
+    for (index, value) in values.iter().enumerate() {
+        out.put_pixel((index % w) as u32, (index / w) as u32, image::Luma([(value.clamp(0.0, 1.0) * 255.0).round() as u8]));
+    }
+    out
+}
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    if edge1 <= edge0 {
+        return if value < edge0 { 0.0 } else { 1.0 };
+    }
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much an sRGB byte colour falls inside the luma and hue bands, as the
+/// engine gates the mask. Matches engine `range_coverage`.
+pub fn range_coverage(
+    rgb: [u8; 3],
+    luminance_range: [f32; 2],
+    hue_range: [f32; 2],
+    luminance_softness: f32,
+    hue_softness: f32,
+    hue_min_chroma: f32,
+) -> f32 {
+    let [r, g, b] = rgb.map(|value| value as f32 / 255.0);
+    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+    let [low, high] = luminance_range;
+    let luma_gate = if low <= 0.0 && high >= 1.0 {
+        1.0
+    } else {
+        let soft = luminance_softness.max(0.001);
+        smoothstep(low - soft, low, luma) * (1.0 - smoothstep(high, high + soft, luma))
+    };
+    if luma_gate <= 0.0 {
+        return 0.0;
+    }
+    let [hue_low, hue_high] = hue_range;
+    if hue_low <= 0.0 && hue_high >= 360.0 {
+        return luma_gate;
+    }
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let chroma = max - min;
+    let chroma_gate = if hue_min_chroma <= 0.0 { 1.0 } else { smoothstep(0.0, hue_min_chroma, chroma) };
+    if chroma <= 1e-6 {
+        return 0.0;
+    }
+    let mut hue = if max == r {
+        (g - b) / chroma
+    } else if max == g {
+        2.0 + (b - r) / chroma
+    } else {
+        4.0 + (r - g) / chroma
+    };
+    hue = (hue * 60.0).rem_euclid(360.0);
+    let width = if hue_high >= hue_low { hue_high - hue_low } else { 360.0 - hue_low + hue_high };
+    let offset = (hue - hue_low).rem_euclid(360.0);
+    let distance = if offset <= width { 0.0 } else { (offset - width).min(360.0 - offset) };
+    let hue_gate = 1.0 - smoothstep(0.0, hue_softness.max(0.01), distance);
+    luma_gate * hue_gate * chroma_gate
 }
 
 pub fn new_id() -> String {

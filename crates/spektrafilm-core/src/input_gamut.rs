@@ -252,10 +252,16 @@ impl InputGamutCompress {
             self.hull_detail.map(f64::to_bits),
             size,
         );
-        if let Some((_, coords)) = CACHE.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        let cached = CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, coords)| coords.clone());
+        if let Some(coords) = cached {
             #[cfg(test)]
             tests::CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return coords.clone();
+            return coords;
         }
         let hull = self
             .hull_detail

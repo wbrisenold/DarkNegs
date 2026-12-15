@@ -1,12 +1,13 @@
-//! Save Preview, Export and Batch Export: one card in the window. It holds
-//! the folder and the name as well, so no second window or dialog opens. The
+//! Save Preview and the export flow. Export is one linear path: Photos,
+//! Output, Format, Review, Export. Save Preview keeps its single card. The
 //! same card shows a running or finished export: its list, each
 //! photograph's seconds and the total. Choices and their words are pure
 //! (`Choices`); the card is drawn in the darkroom's ink.
-//! Screens: `photos`, `carousel_library`, `carousel_editor`, `shell`.
+//! Screens: `flow`, `photos`, `carousel_library`, `carousel_editor`, `shell`.
 
 mod carousel_editor;
 mod carousel_library;
+mod flow;
 mod photos;
 mod shell;
 
@@ -18,6 +19,7 @@ use std::time::Duration;
 use gpui::{AnyElement, Context, Window};
 use negs_app::batch::{self, Existing, Naming};
 use negs_app::engine::ExportEngine;
+use negs_app::export_flow::{Advance, Flow, Output, Step};
 use negs_app::inspector_view::output::{COLOR_SPACES, OutputFormat, PROPHOTO, QUALITY_RANGE};
 use negs_app::model::{Edge, ExportSize, Model, PIXEL_RANGE, SaveSettings};
 use negs_app::session::Preferences;
@@ -43,29 +45,6 @@ pub enum Job {
     Batch { targets: Vec<negs_library::Item>, first: (String, String) },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ExportMode {
-    #[default]
-    Photos,
-    Carousel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Surface {
-    CarouselEditor,
-    CarouselLibrary,
-    Photos,
-}
-
-/// Progress is a panel, never a surface: a batch cannot hide the mode.
-fn surface(mode: ExportMode, project_open: bool) -> Surface {
-    if mode == ExportMode::Carousel {
-        if project_open { Surface::CarouselEditor } else { Surface::CarouselLibrary }
-    } else {
-        Surface::Photos
-    }
-}
-
 impl Job {
     pub fn title(&self) -> String {
         match self {
@@ -81,8 +60,8 @@ impl Job {
         match self {
             Job::Preview => "Save",
             Job::Export => "Export",
-            Job::Batch { targets, .. } if targets.len() == 1 => "Export",
-            Job::Batch { .. } => "Export All",
+            Job::Batch { targets, .. } if targets.len() == 1 => "Export Photo",
+            Job::Batch { targets, .. } => "Export Photos",
         }
     }
     fn exports(&self) -> bool {
@@ -265,7 +244,10 @@ pub fn destination(chosen: PathBuf, format: OutputFormat) -> (PathBuf, OutputFor
 /// The open card. It closes as the export starts: the status line carries
 /// progress, so the window stays usable.
 pub struct ExportCard {
-    pub mode: ExportMode,
+    /// Where the flow is and what it writes.
+    pub flow: Flow,
+    /// The saved-set picker covers the flow until it closes.
+    pub picker_open: bool,
     pub job: Job,
     pub choices: Choices,
     /// The export queue: photographs to write, before the run starts.
@@ -284,9 +266,9 @@ pub struct ExportCard {
 /// Opens the card for Save Preview (`export` false) or File › Export: the
 /// grid's selection exports as a batch.
 pub fn open(app: &mut NegsApp, export: bool, cx: &mut Context<NegsApp>) {
-    // An explicit export is a Photos export, whatever the last mode was.
+    // An explicit export is Separate photos, whatever the last output was.
     if export && app.export_card.is_none() {
-        app.last_export_mode = ExportMode::Photos;
+        app.last_export_output = Output::Separate;
     }
     open_with(app, export, false, cx);
 }
@@ -311,8 +293,8 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
     }
     // The workspace replaces the panel; the batch itself keeps running.
     app.hide_progress();
-    let mode = if export && !current { app.last_export_mode } else { ExportMode::Photos };
-    let carousel = mode == ExportMode::Carousel;
+    let output = if export && !current { app.last_export_output } else { Output::Separate };
+    let carousel = output == Output::Carousel;
     if current && app.model.source.is_none() {
         app.model.refuse("Open a photograph first.");
         cx.notify();
@@ -358,7 +340,8 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
     let folder = default_folder(model);
     let name = model.default_name(choices.format);
     app.export_card = Some(ExportCard {
-        mode,
+        flow: Flow::new(output),
+        picker_open: false,
         queue,
         pixels: InlineTextState::new(cx.focus_handle(), choices.pixels.to_string()),
         quality: InlineTextState::new(cx.focus_handle(), choices.quality.to_string()),
@@ -378,10 +361,10 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
 
 /// Open the Carousel from File or the Library menu without an export check.
 pub fn open_carousel(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    app.last_export_mode = ExportMode::Carousel;
+    app.last_export_output = Output::Carousel;
     if app.export_card.is_some() {
         if let Some(card) = app.export_card.as_mut() {
-            card.mode = ExportMode::Carousel;
+            card.flow.set_output(Output::Carousel);
         }
     } else {
         open_with(app, true, false, cx);
@@ -402,10 +385,10 @@ pub fn open_carousel_selection(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             app.social_project_id = Some(project.id.clone());
             app.social_selected_slide_id = project.slides.first().map(|slide| slide.id.clone());
             app.refresh_social_projects();
-            app.last_export_mode = ExportMode::Carousel;
+            app.last_export_output = Output::Carousel;
             if app.export_card.is_some() {
                 if let Some(card) = app.export_card.as_mut() {
-                    card.mode = ExportMode::Carousel;
+                    card.flow.set_output(Output::Carousel);
                 }
                 let _ = app.open_social_project(&project.id, cx);
             } else {
@@ -480,15 +463,114 @@ fn remove_from_queue(app: &mut NegsApp, index: usize) {
     retarget(app);
 }
 
-/// Esc closes, Return goes on (fields take their own keys first).
+/// Esc closes, Return continues (fields take their own keys first).
 pub fn key(app: &mut NegsApp, key: &str, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
-    let Some(_card) = app.export_card.as_ref() else { return false };
+    let Some(card) = app.export_card.as_ref() else { return false };
+    let preview = matches!(card.job, Job::Preview);
     match key {
         "escape" => close(app, cx),
-        "enter" => confirm(app, window, cx),
+        "enter" if preview => confirm(app, window, cx),
+        "enter" => advance(app, cx),
         _ => {}
     }
     true
+}
+
+/// Continue: the flow moves on when the step is complete.
+pub fn advance(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    let Some(card) = app.export_card.as_mut() else { return };
+    let photos = card.queue.len();
+    if let Advance::Needs(reason) = card.flow.advance(photos) {
+        app.model.refuse(&reason);
+        cx.notify();
+        return;
+    }
+    let carousel = app
+        .export_card
+        .as_ref()
+        .is_some_and(|card| card.flow.output() == Output::Carousel && card.flow.step() == Step::Format);
+    if carousel {
+        ensure_carousel(app, cx);
+    }
+    cx.notify();
+}
+
+/// Back: one step earlier, the set and its edits kept.
+pub fn back(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    if let Some(card) = app.export_card.as_mut() {
+        card.flow.back();
+    }
+    cx.notify();
+}
+
+/// An earlier step opens again.
+pub fn go_to(app: &mut NegsApp, step: Step, cx: &mut Context<NegsApp>) {
+    if let Some(card) = app.export_card.as_mut() {
+        card.flow.go_to(step);
+    }
+    cx.notify();
+}
+
+/// A Carousel is created once, when the flow leaves Output with it chosen.
+fn ensure_carousel(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    if app.social_project_id.is_some() {
+        return;
+    }
+    let photos = app
+        .export_card
+        .as_ref()
+        .map(|card| card.queue.iter().map(|item| item.photo.clone()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if photos.is_empty() {
+        return;
+    }
+    match ProjectStore::user_default().create_from_photos("Untitled Carousel", &photos) {
+        Ok(project) => {
+            app.social_project_id = Some(project.id.clone());
+            app.social_selected_slide_id = project.slides.first().map(|slide| slide.id.clone());
+            app.refresh_social_projects();
+            let _ = app.open_social_project(&project.id, cx);
+        }
+        Err(error) => app.model.refuse(&format!("Could not create carousel: {error}")),
+    }
+}
+
+/// The last step's one action: the existing exporter writes the files.
+pub fn start_export(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
+    let Some(card) = app.export_card.as_ref() else { return };
+    let output = card.flow.output();
+    let folder = PathBuf::from(card.folder.text().trim());
+    if folder.as_os_str().is_empty() {
+        app.model.refuse("Choose a folder to write into.");
+        cx.notify();
+        return;
+    }
+    if output == Output::Carousel {
+        let Some(project) = app.social.as_ref().map(|session| session.project.clone()) else {
+            app.model.refuse("Open or create a carousel first.");
+            cx.notify();
+            return;
+        };
+        if !app.flush_social() {
+            cx.notify();
+            return;
+        }
+        let format = app.social_export_format;
+        crate::carousel_export::export(app, project, folder, format, cx);
+        return;
+    }
+    confirm(app, window, cx);
+}
+
+/// Moves a photograph within the set; the order is the export order.
+fn move_in_queue(app: &mut NegsApp, index: usize, offset: isize) {
+    let Some(card) = app.export_card.as_mut() else { return };
+    let target = index as isize + offset;
+    if target < 0 || target as usize >= card.queue.len() {
+        return;
+    }
+    card.queue.swap(index, target as usize);
+    retarget(app);
 }
 
 pub fn close(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
@@ -497,9 +579,9 @@ pub fn close(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         return;
     }
     if let Some(card) = app.export_card.as_ref() {
-        // Save Preview is not an export: it never changes the remembered mode.
+        // Save Preview is not an export: it never changes the remembered output.
         if card.job.exports() {
-            app.last_export_mode = card.mode;
+            app.last_export_output = card.flow.output();
         }
     }
     app.export_card = None;
@@ -793,14 +875,13 @@ pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 /// The card over the current surface.
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
     let theme = app.theme.clone();
-    let card = app.export_card.as_ref()?;
-    let surface = surface(card.mode, app.social_project_id.is_some());
-    let content = match surface {
-        Surface::CarouselEditor => carousel_editor::view(app, &theme, window, cx),
-        Surface::CarouselLibrary => carousel_library::view(app, &theme, cx),
-        Surface::Photos => photos::view(app, &theme, window, cx)?,
+    let preview = matches!(app.export_card.as_ref()?.job, Job::Preview);
+    let content = if preview {
+        photos::view(app, &theme, window, cx)?
+    } else {
+        flow::view(app, &theme, window, cx)?
     };
-    Some(shell::view(app, &theme, content, surface == Surface::Photos, cx))
+    Some(shell::view(app, &theme, content, cx))
 }
 
 /// The progress panel over the current workspace. It is not a surface.
@@ -845,6 +926,9 @@ impl NegsApp {
                 self.social_project_name.sync_external(project.name.clone());
                 self.social_project_folder.sync_external(project.folder_path.clone());
                 self.social_project_id = Some(project.id.clone());
+                if let Some(card) = self.export_card.as_mut() {
+                    card.picker_open = false;
+                }
                 self.social = Some(SocialSession::new(project));
                 if let Some(slide_id) = self.social_selected_slide_id.clone() {
                     crate::carousel_export::preview(self, id, &slide_id, cx);
@@ -972,14 +1056,6 @@ mod tests {
 
     fn prefs() -> Preferences {
         Preferences::default()
-    }
-
-    #[test]
-    fn surface_follows_the_mode_and_never_a_batch() {
-        assert_eq!(surface(ExportMode::Carousel, true), Surface::CarouselEditor);
-        assert_eq!(surface(ExportMode::Carousel, false), Surface::CarouselLibrary);
-        assert_eq!(surface(ExportMode::Photos, true), Surface::Photos);
-        assert_eq!(surface(ExportMode::Photos, false), Surface::Photos);
     }
 
     #[test]

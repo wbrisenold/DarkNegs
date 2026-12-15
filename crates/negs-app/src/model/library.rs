@@ -320,7 +320,7 @@ impl Model {
         }
         // The photograph before is saved, saying if it can't be.
         self.library_save();
-        let library = self.shelf.library.as_mut().expect("library");
+        let Some(library) = self.shelf.library.as_mut() else { return (path.to_path_buf(), session) };
         // The listing's spelling of it; a camera JPEG goes with its RAW.
         let mut photo = library.files().iter().find(|f| same_path(&f.path, path)).map(|f| f.path.clone()).unwrap_or_else(|| path.to_path_buf());
         if !library.files().iter().any(|f| f.path == photo) {
@@ -356,7 +356,7 @@ impl Model {
         let legacy = session.as_ref().filter(|s| !s.library && same_path(&s.source, path)).map(|s| s.state.clone());
         if let Some(mut legacy) = legacy.filter(|_| opened.problem.is_none()) {
             legacy.limit_preview = state.limit_preview;
-            let library = self.shelf.library.as_mut().expect("library");
+            let Some(library) = self.shelf.library.as_mut() else { return (photo, None) };
             if !library.open_edited() && legacy != state {
                 library.edit(map::to_library(&legacy));
                 state = legacy;
@@ -476,7 +476,7 @@ impl Model {
         // A crop being drawn and the editor's state reach the library before
         // it opens the photograph again.
         self.library_sync();
-        let library = self.shelf.library.as_mut().expect("library");
+        let Some(library) = self.shelf.library.as_mut() else { return };
         library.set_defaults(defaults);
         let item = match (library.open_item().cloned(), &self.source) {
             (Some(item), _) => item,
@@ -504,12 +504,12 @@ impl Model {
         if opened.problem.is_none()
             && let Some(edits) = &pending_edit
         {
-            let library = self.shelf.library.as_mut().expect("library");
+            let Some(library) = self.shelf.library.as_mut() else { return };
             library.edit(map::to_library(edits));
         }
         // A session from before the library: its edits go to a sidecar without any.
         if let Some(legacy) = self.shelf.legacy.take().filter(|_| opened.problem.is_none()) {
-            let library = self.shelf.library.as_mut().expect("library");
+            let Some(library) = self.shelf.library.as_mut() else { return };
             if !library.open_edited() && map::from_library(&opened.state, legacy.limit_preview).ok() != Some(legacy.clone()) {
                 library.edit(map::to_library(&legacy));
             }
@@ -655,7 +655,7 @@ impl Model {
         let Some(library) = self.shelf.library.as_mut() else { return Ok(()) };
         let was_edited = library.open_item().map(|i| library.summary(i).edited);
         let result = library.save();
-        let library = self.shelf.library.as_ref().expect("library");
+        let Some(library) = self.shelf.library.as_ref() else { return result };
         if library.open_item().map(|i| library.summary(i).edited) != was_edited {
             self.mark(dirty::STRIP);
         }
@@ -759,7 +759,7 @@ impl Model {
         }
         self.library_sync();
         let interacting = self.interacting() || self.cropping();
-        let library = self.shelf.library.as_mut().expect("library");
+        let Some(library) = self.shelf.library.as_mut() else { return };
         let (_, outcome) = library.refresh(interacting);
         self.library_outcome(outcome, None);
         self.prune_selection();
@@ -774,7 +774,7 @@ impl Model {
         }
         self.library_sync();
         let interacting = self.interacting() || self.cropping();
-        let library = self.shelf.library.as_mut().expect("library");
+        let Some(library) = self.shelf.library.as_mut() else { return };
         let (_, outcome) = library.sidecars_changed(names, interacting);
         self.library_outcome(outcome, None);
         self.mark(dirty::STRIP);
@@ -895,7 +895,7 @@ impl Model {
         }
         self.library_save();
         let before = self.library_item();
-        let library = self.shelf.library.as_mut().expect("library");
+        let Some(library) = self.shelf.library.as_mut() else { return false };
         let (depth, _) = library.undo_depth();
         let outcome = action(library);
         let stepped = library.undo_depth().0 > depth;
@@ -1028,7 +1028,7 @@ impl Model {
         }
         // A plain Copy Edits takes Copy Edits…'s last choice, as the Mac's does.
         let groups = groups.unwrap_or_else(|| self.prefs.library.copy_groups());
-        let library = self.shelf.library.as_mut().expect("library");
+        let Some(library) = self.shelf.library.as_mut() else { return };
         let outcome = library.copy_edits(&item, groups);
         self.library_outcome(outcome, None);
     }
@@ -1282,9 +1282,10 @@ impl Model {
         self.prefs.save();
         if self.shelf.library.is_some() {
             self.library_sync();
-            let library = self.shelf.library.as_ref().expect("library");
+            let Some(library) = self.shelf.library.as_ref() else { return };
             let defaults = self.library_defaults(library);
-            let _ = self.shelf.library.as_mut().expect("library").set_defaults(defaults);
+            let Some(library) = self.shelf.library.as_mut() else { return };
+            let _ = library.set_defaults(defaults);
         }
         self.mark(dirty::INSPECTOR);
     }
@@ -1303,9 +1304,10 @@ impl Model {
             return;
         }
         self.library_sync();
-        let library = self.shelf.library.as_ref().expect("library");
+        let Some(library) = self.shelf.library.as_ref() else { return };
         let defaults = self.library_defaults(library);
-        let outcome = self.shelf.library.as_mut().expect("library").set_defaults(defaults);
+        let Some(library) = self.shelf.library.as_mut() else { return };
+        let outcome = library.set_defaults(defaults);
         if outcome.open_changed {
             self.show_library_state();
         }

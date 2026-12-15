@@ -68,7 +68,7 @@ pub struct PreparedImage {
 /// Converts a raw BGRA8 buffer (`width * height * 4`) into a GPUI `RenderImage`.
 pub fn bgra_to_render_image(bgra: Vec<u8>, width: u32, height: u32) -> Arc<RenderImage> {
     let img = image::RgbaImage::from_raw(width, height, bgra)
-        .expect("BGRA buffer length must match width * height * 4");
+        .unwrap_or_else(|| image::RgbaImage::new(width, height));
     Arc::new(RenderImage::new(smallvec![image::Frame::new(img)]))
 }
 
