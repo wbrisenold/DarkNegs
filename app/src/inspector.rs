@@ -2836,6 +2836,24 @@ fn render_masks_panel(
     out.push(
         div().w_full().px(px(GUTTER)).pb(px(8.0)).text_size(px(11.0)).text_color(theme.dim).child(prompt_hint).into_any_element(),
     );
+    if app.masks_ai.running {
+        out.push(
+            div()
+                .w_full()
+                .px(px(GUTTER))
+                .pb(px(6.0))
+                .child(render_outlined_button(
+                    "mask-cancel",
+                    "Cancel",
+                    true,
+                    Some("Stops the running mask inference.".into()),
+                    theme,
+                    cx,
+                    |this, _window, cx| crate::masks_ai::cancel_running(this, cx),
+                ))
+                .into_any_element(),
+        );
+    }
 
     if let Some(layer) = &selected {
         out.push(

@@ -9,10 +9,16 @@
 //! back as the same gray mask the brush paints.
 
 #[cfg(not(feature = "onnx"))]
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(not(feature = "onnx"))]
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(feature = "onnx"))]
+use std::sync::Mutex;
+#[cfg(not(feature = "onnx"))]
+use std::time::Duration;
 
 use image::{GrayImage, RgbImage};
 use negs_app::masks::{MaskSource, Provider};
@@ -30,6 +36,23 @@ pub struct AiState {
     pub status: Option<String>,
     /// New prompt arrived while SAM ran: run again when it finishes.
     pub pending_sam: bool,
+    /// Set while running to stop the helper worker.
+    pub cancel: Arc<AtomicBool>,
+}
+
+const CANCELLED: &str = "Mask inference cancelled.";
+#[cfg(not(feature = "onnx"))]
+const HELPER_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Stops a running mask inference worker.
+pub fn cancel_running(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    if !app.masks_ai.running {
+        return;
+    }
+    app.masks_ai.cancel.store(true, Ordering::Relaxed);
+    app.masks_ai.pending_sam = false;
+    app.masks_ai.status = Some("Cancelling mask inference…".into());
+    cx.notify();
 }
 
 pub fn status_line(app: &NegsApp) -> String {
@@ -130,6 +153,8 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
         );
         return;
     };
+    app.masks_ai.cancel = Arc::new(AtomicBool::new(false));
+    let cancel = app.masks_ai.cancel.clone();
     app.masks_ai.running = true;
     app.masks_ai.status = Some(format!("ONNX: {}…", source.title()));
     cx.notify();
@@ -137,7 +162,7 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
     let (width, height) = (picture.width, picture.height);
     let picture_id = picture.id;
     let task = cx.background_executor().spawn(async move {
-        infer(&model, &rgba, width, height, source)
+        infer(&model, &rgba, width, height, source, cancel)
     });
     cx.spawn(async move |this, cx| {
         let result = task.await;
@@ -153,6 +178,9 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
                     app.masks_ai.status = Some(format!("{} added.", source.title()));
                     let _ = app.model.add_mask(source, &mask);
                     app.after_model_update(cx);
+                }
+                Err(error) if error == CANCELLED => {
+                    app.masks_ai.status = Some(CANCELLED.into());
                 }
                 Err(error) => {
                     app.masks_ai.status = Some(error.clone());
@@ -250,6 +278,8 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
         return;
     };
     let prompt = app.mask_prompt.clone();
+    app.masks_ai.cancel = Arc::new(AtomicBool::new(false));
+    let cancel = app.masks_ai.cancel.clone();
     app.masks_ai.running = true;
     app.masks_ai.status = Some("SAM 2.1: finding the object…".into());
     cx.notify();
@@ -258,7 +288,7 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
     let picture_id = picture.id;
     let task_prompt = prompt.clone();
     let task = cx.background_executor().spawn(async move {
-        infer_sam(&encoder, &decoder, &rgba, width, height, &task_prompt)
+        infer_sam(&encoder, &decoder, &rgba, width, height, &task_prompt, cancel)
     });
     cx.spawn(async move |this, cx| {
         let result = task.await;
@@ -278,6 +308,9 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
                     app.masks_ai.status = Some("Object ready. Press Confirm to add it.".into());
                 }
                 Ok(_) => {}
+                Err(error) if !stale && error == CANCELLED => {
+                    app.masks_ai.status = Some(CANCELLED.into());
+                }
                 Err(error) if !stale => {
                     app.masks_ai.status = Some(error.clone());
                     let _ = app.ask(crate::alert::Alert::error(&error), cx);
@@ -313,6 +346,7 @@ fn infer_sam(
     width: u32,
     height: u32,
     prompt: &negs_app::masks::PromptState,
+    _cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
     crate::masks_onnx::infer_prompted(encoder, decoder, rgba, width, height, prompt)
 }
@@ -325,8 +359,9 @@ fn infer_sam(
     width: u32,
     height: u32,
     prompt: &negs_app::masks::PromptState,
+    cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
-    infer_sam_in_python(encoder, decoder, rgba, width, height, prompt)
+    infer_sam_in_python(encoder, decoder, rgba, width, height, prompt, cancel)
 }
 
 #[cfg(not(feature = "onnx"))]
@@ -337,6 +372,7 @@ fn infer_sam_in_python(
     width: u32,
     height: u32,
     prompt: &negs_app::masks::PromptState,
+    cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
@@ -381,36 +417,33 @@ fn infer_sam_in_python(
     script
         .write(SCRIPT.as_bytes())
         .map_err(|error| format!("The mask helper could not be written: {error}"))?;
-    let mut child = Command::new("python3")
-        .arg(script.path())
-        .arg("--kind")
-        .arg("sam")
-        .arg("--encoder")
-        .arg(encoder)
-        .arg("--decoder")
-        .arg(decoder)
-        .arg("--width")
-        .arg(rw.to_string())
-        .arg("--height")
-        .arg(rh.to_string())
-        .arg("--out-width")
-        .arg(target.width().to_string())
-        .arg("--out-height")
-        .arg(target.height().to_string())
-        .arg("--prompts")
-        .arg(payload.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("python3 could not start: {error}"))?;
-    child
-        .stdin
-        .as_mut()
-        .ok_or("python3 stdin was not available")?
-        .write_all(input.as_raw())
-        .map_err(|error| error.to_string())?;
-    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    let script_path = script.path().to_path_buf();
+    let encoder = encoder.to_path_buf();
+    let decoder = decoder.to_path_buf();
+    let (out_w, out_h) = (target.width().to_string(), target.height().to_string());
+    let prompts = payload.to_string();
+    let command = move || {
+        let mut cmd = Command::new("python3");
+        cmd.arg(&script_path)
+            .arg("--kind")
+            .arg("sam")
+            .arg("--encoder")
+            .arg(&encoder)
+            .arg("--decoder")
+            .arg(&decoder)
+            .arg("--width")
+            .arg(rw.to_string())
+            .arg("--height")
+            .arg(rh.to_string())
+            .arg("--out-width")
+            .arg(&out_w)
+            .arg("--out-height")
+            .arg(&out_h)
+            .arg("--prompts")
+            .arg(&prompts);
+        cmd
+    };
+    let output = run_helper_with_retry(command, input.as_raw(), HELPER_TIMEOUT, &cancel)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("SAM inference failed: {}", stderr.lines().last().unwrap_or("no detail")));
@@ -471,6 +504,7 @@ fn infer(
     width: u32,
     height: u32,
     source: MaskSource,
+    _cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
     crate::masks_onnx::infer(model, rgba, width, height, source)
 }
@@ -483,8 +517,9 @@ fn infer(
     width: u32,
     height: u32,
     source: MaskSource,
+    cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
-    infer_in_python(model, rgba, width, height, source)
+    infer_in_python(model, rgba, width, height, source, cancel)
 }
 
 #[cfg(not(feature = "onnx"))]
@@ -494,6 +529,7 @@ fn infer_in_python(
     width: u32,
     height: u32,
     source: MaskSource,
+    cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
@@ -522,26 +558,21 @@ fn infer_in_python(
         Some(Provider::Depth) => "depth",
         _ => "segmentation",
     };
-    let mut child = Command::new("python3")
-        .arg(script.path())
-        .arg("--model")
-        .arg(model)
-        .arg("--kind")
-        .arg(kind)
-        .arg("--side")
-        .arg(side.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("python3 could not start: {error}"))?;
-    child
-        .stdin
-        .as_mut()
-        .ok_or("python3 stdin was not available")?
-        .write_all(input.as_raw())
-        .map_err(|error| error.to_string())?;
-    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    let script_path = script.path().to_path_buf();
+    let model = model.to_path_buf();
+    let side_arg = side.to_string();
+    let command = move || {
+        let mut cmd = Command::new("python3");
+        cmd.arg(&script_path)
+            .arg("--model")
+            .arg(&model)
+            .arg("--kind")
+            .arg(kind)
+            .arg("--side")
+            .arg(&side_arg);
+        cmd
+    };
+    let output = run_helper_with_retry(command, input.as_raw(), HELPER_TIMEOUT, &cancel)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("ONNX inference failed: {}", stderr.lines().last().unwrap_or("no detail")));
@@ -576,6 +607,147 @@ fn infer_in_python(
 }
 
 #[cfg(not(feature = "onnx"))]
+#[derive(Debug)]
+struct HelperOutput {
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+#[cfg(not(feature = "onnx"))]
+struct HelperFailure {
+    message: String,
+    retryable: bool,
+}
+
+/// Runs the helper once: writes input on a thread, polls exit, kills on cancel or timeout.
+#[cfg(not(feature = "onnx"))]
+fn run_helper_once(
+    mut command: Command,
+    input: &[u8],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<HelperOutput, HelperFailure> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| HelperFailure {
+            message: format!("python3 could not start: {error}"),
+            retryable: false,
+        })?;
+    let mut stdin = child.stdin.take();
+    let mut stdout = child.stdout.take().ok_or_else(|| HelperFailure {
+        message: "python3 stdout was not available.".into(),
+        retryable: false,
+    })?;
+    let mut stderr = child.stderr.take().ok_or_else(|| HelperFailure {
+        message: "python3 stderr was not available.".into(),
+        retryable: false,
+    })?;
+    let payload = input.to_vec();
+    let write_error = Arc::new(Mutex::new(None::<std::io::Error>));
+    let writer_slot = write_error.clone();
+    let writer = std::thread::spawn(move || {
+        if let Some(stdin) = stdin.as_mut()
+            && let Err(error) = stdin.write_all(&payload)
+            && let Ok(mut slot) = writer_slot.lock()
+        {
+            *slot = Some(error);
+        }
+    });
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HelperFailure {
+                        message: CANCELLED.into(),
+                        retryable: false,
+                    });
+                }
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HelperFailure {
+                        message: format!("Mask inference timed out after {} seconds.", timeout.as_secs()),
+                        retryable: false,
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                return Err(HelperFailure {
+                    message: format!("Mask inference worker failed: {error}"),
+                    retryable: true,
+                });
+            }
+        }
+    };
+    let _ = writer.join();
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    let write_error = write_error.lock().ok().and_then(|mut slot| slot.take());
+    let text = String::from_utf8_lossy(&stderr);
+    let detail = text.lines().rev().find(|line| !line.trim().is_empty()).map(str::trim).unwrap_or("");
+    if !status.success() {
+        let mut message = String::from("Mask inference worker exited");
+        if let Some(code) = status.code() {
+            message.push_str(&format!(" with code {code}"));
+        }
+        if detail.is_empty() {
+            message.push_str(" before writing a reason");
+        } else {
+            message.push_str(&format!(": {detail}"));
+        }
+        let broken_pipe = write_error
+            .as_ref()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe);
+        if broken_pipe {
+            message.push_str(" (broken pipe: worker stopped before reading the image)");
+        }
+        if detail.is_empty() && !broken_pipe {
+            message.push_str(". Check that python3 has onnxruntime installed.");
+        }
+        return Err(HelperFailure { message, retryable: broken_pipe });
+    }
+    Ok(HelperOutput { status, stdout, stderr })
+}
+
+/// Runs the helper, retrying once after a broken pipe or lost worker.
+#[cfg(not(feature = "onnx"))]
+fn run_helper_with_retry(
+    command: impl Fn() -> Command,
+    input: &[u8],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<HelperOutput, String> {
+    let mut attempt = 0;
+    loop {
+        match run_helper_once(command(), input, timeout, cancel) {
+            Ok(output) => return Ok(output),
+            Err(failure) if failure.retryable && attempt == 0 => attempt += 1,
+            Err(failure) => return Err(failure.message),
+        }
+    }
+}
+
+#[cfg(not(feature = "onnx"))]
 fn threshold(mask: &mut GrayImage, at: u8) {
     for pixel in mask.pixels_mut() {
         pixel.0[0] = if pixel.0[0] >= at { 255 } else { 0 };
@@ -593,5 +765,35 @@ fn threshold_inverted(mask: &mut GrayImage, at: u8) {
 fn band(mask: &mut GrayImage, low: u8, high: u8) {
     for pixel in mask.pixels_mut() {
         pixel.0[0] = if (low..=high).contains(&pixel.0[0]) { 255 } else { 0 };
+    }
+}
+
+#[cfg(all(test, not(feature = "onnx")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_that_exits_early_reports_its_stderr() {
+        let command = || {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg("printf 'boom\\n' >&2; exit 3");
+            cmd
+        };
+        let cancel = AtomicBool::new(false);
+        let error = run_helper_with_retry(command, b"pixels", Duration::from_secs(5), &cancel).unwrap_err();
+        assert!(error.contains("boom"), "{error}");
+        assert!(error.contains("code 3"), "{error}");
+    }
+
+    #[test]
+    fn a_cancelled_worker_stops_and_says_so() {
+        let command = || {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg("sleep 5");
+            cmd
+        };
+        let cancel = AtomicBool::new(true);
+        let error = run_helper_with_retry(command, b"", Duration::from_secs(5), &cancel).unwrap_err();
+        assert_eq!(error, CANCELLED);
     }
 }
