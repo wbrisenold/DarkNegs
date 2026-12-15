@@ -144,6 +144,11 @@ impl CompareView {
         }
     }
 
+    /// Drops an active compare drag. True if one was active.
+    pub fn cancel_drag(&mut self) -> bool {
+        self.press.take().is_some()
+    }
+
     /// Out of compare: every picture goes.
     pub fn clear(&mut self) {
         for i in 0..2 {
@@ -795,8 +800,19 @@ pub fn key(app: &mut NegsApp, key: &str) -> bool {
     true
 }
 
+/// Drops compare's drag without activating a side. True if one was active.
+pub fn end_drag(app: &mut NegsApp) -> bool {
+    app.compare.cancel_drag()
+}
+
+/// True while compare holds a pointer press.
+pub fn dragging(app: &NegsApp) -> bool {
+    app.compare.press.is_some()
+}
+
 /// Leaves compare for where it was entered.
 pub fn leave(app: &mut NegsApp) {
+    app.compare.press = None;
     let origin = app.model.comparison().map(|c| c.origin);
     app.model.leave_compare();
     if origin == Some(rules::Origin::Grid) {
@@ -806,6 +822,8 @@ pub fn leave(app: &mut NegsApp) {
 
 /// C and View › Compare: in, from the grid's or strip's selection, or out.
 pub fn toggle(app: &mut NegsApp) {
+    app.canvas.end_view_drag();
+    app.compare.press = None;
     if app.model.comparison().is_some() {
         return leave(app);
     }

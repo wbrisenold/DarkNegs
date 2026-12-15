@@ -482,6 +482,10 @@ impl NegsApp {
         // Back from another app: the folder as it left it, and Lightroom
         // installed meanwhile or photos added there (`WM_ACTIVATEAPP`).
         cx.observe_window_activation(window, |this, window, cx| {
+            // Focus loss releases any held pointer gesture.
+            if !window.is_window_active() && this.cancel_pointer_drags(window, cx) {
+                cx.notify();
+            }
             // A menu closes when the window goes to the back, as the Mac's.
             if !window.is_window_active() && this.close_menu() {
                 cx.notify();
@@ -1151,6 +1155,8 @@ impl NegsApp {
         if self.model.source.is_none() || self.model.cropping() {
             return;
         }
+        self.canvas.end_view_drag();
+        compare_view::end_drag(self);
         if self.model.comparison().is_some() {
             self.model.zoom(fit);
             self.after_model_update(cx);
@@ -1191,6 +1197,8 @@ impl NegsApp {
         if self.model.source.is_none() || self.model.cropping() {
             return;
         }
+        self.canvas.end_view_drag();
+        compare_view::end_drag(self);
         if self.model.comparison().is_some() {
             // Both photographs.
             let fit = !self.model.fit_image;
@@ -1496,9 +1504,47 @@ impl NegsApp {
         cx.notify();
     }
 
+    /// True while any pointer drag holds image or panel state.
+    fn has_pointer_drag(&self) -> bool {
+        self.canvas.dragging_pan.is_some()
+            || self.canvas.dragging_split
+            || self.canvas.prompt_started
+            || self.canvas.mask_stroke.is_some()
+            || self.canvas.crop_drag.is_some()
+            || self.canvas.pressed.is_some()
+            || self.crop_panel.slider.is_some()
+            || self.inspector.has_active_drag()
+            || self.inspector_resize.is_some()
+            || compare_view::dragging(self)
+    }
+
+    /// Drops every pointer gesture: focus loss, Esc, missed release. True if one was active.
+    fn cancel_pointer_drags(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut changed = self.canvas.cancel_pointer_gestures();
+        changed |= compare_view::end_drag(self);
+        changed |= canvas::crop_drag_end(self, cx);
+        if self.crop_panel.slider.take().is_some() {
+            if let Some(s) = self.model.crop_session.as_mut() {
+                s.end_straightening();
+            }
+            self.model.crop_changed();
+            changed = true;
+        }
+        if self.inspector_resize.take().is_some() {
+            self.model.prefs.inspector_width = f64::from(self.inspector_width);
+            self.model.prefs.save();
+            changed = true;
+        }
+        if self.inspector.has_active_drag() && handle_root_mouse_up(self, window, cx) {
+            changed = true;
+        }
+        changed
+    }
+
     /// The button came up: a crop drag, the angle slider, a press on the
     /// print's words that wandered off.
     fn end_crop_drags(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        canvas::pointer_up(self, position, cx);
         canvas::crop_drag_end(self, cx);
         let p = negs_app::crop::Point { x: f32::from(position.x) as f64, y: f32::from(position.y) as f64 };
         if compare_view::mouse_up(self, p) {
@@ -1533,6 +1579,10 @@ impl NegsApp {
         let typing = window.context_stack().iter().any(|c| c.contains("TextInput"));
         if typing {
             return false;
+        }
+        if event.keystroke.key.as_str() == "escape" && self.cancel_pointer_drags(window, cx) {
+            cx.notify();
+            return true;
         }
         // The export card and Copy Edits… are modal: every key is theirs.
         if export_card::key(self, event.keystroke.key.as_str(), window, cx)
@@ -1787,6 +1837,11 @@ impl gpui::Render for NegsApp {
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button != Some(MouseButton::Left) && this.has_pointer_drag() {
+                    this.cancel_pointer_drags(window, cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some((start_x, start_w)) = this.inspector_resize {
                     if event.pressed_button == Some(MouseButton::Left) {
                         let dx = f32::from(event.position.x) - start_x;
@@ -1906,6 +1961,8 @@ impl gpui::Render for NegsApp {
             }))
             .on_action(cx.listener(|this, _: &ZoomActual, _window, cx| {
                 if this.model.source.is_some() && !this.model.cropping() {
+                    this.canvas.end_view_drag();
+                    compare_view::end_drag(this);
                     this.model.zoom(false);
                     this.after_model_update(cx);
                     cx.notify();
@@ -1976,6 +2033,8 @@ impl gpui::Render for NegsApp {
                     grid::set_size(this, this.model.prefs.grid_size + negs_app::sheet_rules::GRID_SIZE_STEP);
                     cx.notify();
                 } else if this.model.source.is_some() && !this.model.cropping() {
+                    this.canvas.end_view_drag();
+                    compare_view::end_drag(this);
                     this.canvas.zoom_by(1.25);
                     cx.notify();
                 }
@@ -1985,12 +2044,16 @@ impl gpui::Render for NegsApp {
                     grid::set_size(this, this.model.prefs.grid_size - negs_app::sheet_rules::GRID_SIZE_STEP);
                     cx.notify();
                 } else if this.model.source.is_some() && !this.model.cropping() {
+                    this.canvas.end_view_drag();
+                    compare_view::end_drag(this);
                     this.canvas.zoom_by(0.8);
                     cx.notify();
                 }
             }))
             .on_action(cx.listener(|this, _: &ZoomFit, _window, cx| {
                 if this.model.source.is_some() && !this.model.cropping() {
+                    this.canvas.end_view_drag();
+                    compare_view::end_drag(this);
                     this.model.zoom(true);
                     this.after_model_update(cx);
                     cx.notify();

@@ -366,12 +366,14 @@ impl CanvasState {
         self.fit = view.fit;
         self.zoom = view.zoom;
         self.pan = view.pan;
+        self.end_view_drag();
     }
 
     /// Resets view to fit-to-canvas with centered pan.
     pub fn reset_fit(&mut self) {
         self.fit = true;
         self.pan = (0.0, 0.0);
+        self.end_view_drag();
     }
 
     /// Switches to crisp 100% (1:1 physical pixels) centered view.
@@ -379,12 +381,40 @@ impl CanvasState {
         self.fit = false;
         self.zoom = 1.0;
         self.pan = (0.0, 0.0);
+        self.end_view_drag();
     }
 
     /// Multiplies zoom by `factor`, clamping to `MIN_ZOOM..=MAX_ZOOM`.
     pub fn zoom_by(&mut self, factor: f64) {
         self.fit = false;
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.end_view_drag();
+    }
+
+    /// Ends pan and split-divider drags. True if one was active.
+    pub fn end_view_drag(&mut self) -> bool {
+        let active = self.dragging_pan.is_some() || self.dragging_split;
+        self.dragging_pan = None;
+        self.dragging_split = false;
+        active
+    }
+
+    /// Drops prompt-drag flags without running SAM. True if one was active.
+    pub fn cancel_prompt_gesture(&mut self) -> bool {
+        let active = self.prompt_started || self.prompt_path_drawing || self.prompt_box_drawing;
+        self.prompt_started = false;
+        self.prompt_path_drawing = false;
+        self.prompt_box_drawing = false;
+        active
+    }
+
+    /// Drops every canvas pointer gesture: drags, prompt drag, brush stroke, pressed target.
+    pub fn cancel_pointer_gestures(&mut self) -> bool {
+        let mut active = self.end_view_drag();
+        active |= self.cancel_prompt_gesture();
+        active |= self.mask_stroke.take().is_some();
+        active |= self.pressed.take().is_some();
+        active
     }
 
     /// Computes fit zoom (`physical_pixels_per_doc_pixel`, capped at 1.0 so small images aren't blurred).
@@ -1020,6 +1050,7 @@ fn pinch_factor(delta: f32) -> f64 {
 /// One zoom step from the wheel or a pinch: zoom, leave Fit, repaint.
 fn zoom_step(app: &mut NegsApp, factor: f64, cx: &mut Context<NegsApp>) {
     app.canvas.zoom_by(factor);
+    app.compare.cancel_drag();
     app.model.fit_image = false;
     cx.notify();
 }
@@ -1952,6 +1983,16 @@ pub fn render_canvas(
             }),
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+            if event.pressed_button != Some(MouseButton::Left)
+                && (this.canvas.dragging_pan.is_some()
+                    || this.canvas.dragging_split
+                    || this.canvas.prompt_started
+                    || this.canvas.mask_stroke.is_some())
+            {
+                this.canvas.cancel_pointer_gestures();
+                cx.notify();
+                return;
+            }
             if this.model.prefs.tab() == "Masks"
                 && this.mask_selecting
                 && (this.canvas.prompt_path_drawing || this.canvas.prompt_box_drawing)
@@ -1999,33 +2040,7 @@ pub fn render_canvas(
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                if this.model.prefs.tab() == "Masks" && this.mask_selecting && this.canvas.prompt_started {
-                    this.canvas.prompt_started = false;
-                    this.canvas.prompt_path_drawing = false;
-                    this.canvas.prompt_box_drawing = false;
-                    crate::masks_ai::begin_sam(this, cx);
-                    cx.notify();
-                    return;
-                }
-                if this.canvas.mask_stroke.is_some() {
-                    let (canvas, model) = (&mut this.canvas, &mut this.model);
-                    canvas.finish_mask_stroke(model);
-                    this.after_model_update(cx);
-                    cx.notify();
-                    return;
-                }
-                if let Some((target, _)) = this.canvas.pressed.take() {
-                    let p = negs_app::crop::Point { x: f32::from(event.position.x) as f64, y: f32::from(event.position.y) as f64 };
-                    if print::hit(&this.canvas.targets, p) == Some(target) {
-                        act(this, target, event.position, cx);
-                    }
-                    cx.notify();
-                }
-                if this.canvas.dragging_split || this.canvas.dragging_pan.is_some() {
-                    this.canvas.dragging_split = false;
-                    this.canvas.dragging_pan = None;
-                    cx.notify();
-                }
+                pointer_up(this, event.position, cx);
             }),
         )
         .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
@@ -2372,6 +2387,33 @@ pub fn crop_drag_move(this: &mut NegsApp, position: Point<Pixels>, cx: &mut Cont
     this.model.crop_changed();
     cx.notify();
     true
+}
+
+/// Left button up: finish active canvas gesture. Idempotent; canvas and root both call it.
+pub fn pointer_up(app: &mut NegsApp, position: Point<Pixels>, cx: &mut Context<NegsApp>) {
+    if app.model.prefs.tab() == "Masks" && app.mask_selecting && app.canvas.prompt_started {
+        app.canvas.cancel_prompt_gesture();
+        crate::masks_ai::begin_sam(app, cx);
+        cx.notify();
+        return;
+    }
+    if app.canvas.mask_stroke.is_some() {
+        let (canvas, model) = (&mut app.canvas, &mut app.model);
+        canvas.finish_mask_stroke(model);
+        app.after_model_update(cx);
+        cx.notify();
+        return;
+    }
+    if let Some((target, _)) = app.canvas.pressed.take() {
+        let p = negs_app::crop::Point { x: f32::from(position.x) as f64, y: f32::from(position.y) as f64 };
+        if print::hit(&app.canvas.targets, p) == Some(target) {
+            act(app, target, position, cx);
+        }
+        cx.notify();
+    }
+    if app.canvas.end_view_drag() {
+        cx.notify();
+    }
 }
 
 /// The crop drag's button came up.
@@ -2731,6 +2773,52 @@ mod tests {
         // A fast pinch still moves one step, not the whole gesture.
         assert_eq!(pinch_factor(0.9), 1.35);
         assert_eq!(pinch_factor(-0.9), 0.75);
+    }
+
+    #[test]
+    fn zoom_and_view_reset_end_pan_and_split_drags() {
+        let mut canvas = CanvasState::default();
+        let start = Point { x: px(10.0), y: px(20.0) };
+        for action in 0..4 {
+            canvas.dragging_pan = Some((start, canvas.pan));
+            canvas.dragging_split = true;
+            match action {
+                0 => canvas.zoom_by(1.25),
+                1 => canvas.reset_fit(),
+                2 => canvas.set_actual_size(),
+                _ => canvas.restore_view(CanvasView { fit: false, zoom: 2.0, pan: (4.0, 5.0) }),
+            }
+            assert!(canvas.dragging_pan.is_none(), "pan drag survived action {action}");
+            assert!(!canvas.dragging_split, "split drag survived action {action}");
+        }
+    }
+
+    #[test]
+    fn cancel_and_release_drop_every_canvas_gesture() {
+        let mut canvas = CanvasState::default();
+        let start = Point { x: px(10.0), y: px(20.0) };
+        // Release drops pan and split drags.
+        canvas.dragging_pan = Some((start, (0.0, 0.0)));
+        canvas.dragging_split = true;
+        assert!(canvas.end_view_drag());
+        assert!(!canvas.end_view_drag());
+        assert!(canvas.dragging_pan.is_none() && !canvas.dragging_split);
+        // Cancel drops prompt flags, brush stroke and pressed target.
+        canvas.prompt_started = true;
+        canvas.prompt_path_drawing = true;
+        canvas.prompt_box_drawing = true;
+        canvas.mask_stroke = Some(MaskStroke {
+            id: "layer".into(),
+            image: image::GrayImage::new(1, 1),
+            last: (0.0, 0.0),
+            radius: 1.0,
+            erase: false,
+        });
+        canvas.pressed = Some((Target::Lock, (0.0, 0.0)));
+        assert!(canvas.cancel_pointer_gestures());
+        assert!(!canvas.cancel_pointer_gestures());
+        assert!(!canvas.prompt_started && !canvas.prompt_path_drawing && !canvas.prompt_box_drawing);
+        assert!(canvas.mask_stroke.is_none() && canvas.pressed.is_none());
     }
 
     #[test]
