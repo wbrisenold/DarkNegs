@@ -1,9 +1,10 @@
-//! OpenPhotoCull's culling analysis, translated 1:1 into a pure Rust crate.
+//! `OpenPhotoCull`'s culling analysis, translated 1:1 into a pure Rust crate.
 //!
 //! Upstream: `zwoodard/OpenPhotoCull@8824c83`, MIT. See `UPSTREAM.md` for the
 //! file map and `ATTRIBUTION.md` for the licence. No I/O and no platform
 //! frameworks: decoded buffers and Vision boxes in, verdicts out.
 
+mod num;
 pub mod blur;
 pub mod cluster;
 pub mod exposure;
@@ -40,16 +41,16 @@ mod tests {
         }
 
         let blur = blur::compute_blur(&gray, None);
-        assert_eq!(blur.laplacian_variance, 5775.0891912320485);
-        assert_eq!(blur.mean_tile_variance, 5775.089191232048);
-        assert_eq!(blur.max_tile_variance, 5775.153439153439);
-        assert_eq!(blur.p95_tile_variance, 5775.153439153439);
+        assert_eq!(blur.laplacian_variance, 5_775.089_191_232_048_5);
+        assert_eq!(blur.mean_tile_variance, 5_775.089_191_232_048);
+        assert_eq!(blur.max_tile_variance, 5_775.153_439_153_439);
+        assert_eq!(blur.p95_tile_variance, 5_775.153_439_153_439);
         assert_eq!(blur.sharp_tile_fraction, 1.0);
         assert_eq!(blur.largest_sharp_cluster, 1.0);
         assert!(!blur.is_blurry);
 
         let exposure = exposure::compute_exposure(&gray);
-        assert_eq!(exposure.mean_luminance, 0.5018382352941176);
+        assert_eq!(exposure.mean_luminance, 0.501_838_235_294_117_6);
         assert_eq!(exposure.pct_underexposed, 0.03125);
         assert_eq!(exposure.pct_overexposed, 0.03125);
         assert_eq!(exposure.verdict, "Normal");
@@ -58,9 +59,9 @@ mod tests {
             .unwrap();
         assert_eq!(focus.verdict, "SubjectSharp");
         assert_eq!(focus.subject_source, "saliency");
-        assert_eq!(focus.subject_blur_variance, 83236.82190972248);
-        assert_eq!(focus.background_blur_variance, 70.36017655710982);
-        assert_eq!(focus.focus_ratio, 1183.0104184312409);
+        assert_eq!(focus.subject_blur_variance, 83_236.821_909_722_48);
+        assert_eq!(focus.background_blur_variance, 70.360_176_557_109_82);
+        assert_eq!(focus.focus_ratio, 1_183.010_418_431_240_9);
 
         let hash = hash::to_hex(&hash::dhash(&DynamicImage::ImageRgb8(rgb)));
         assert_eq!(hash, "000000181024000000000000181024000000");

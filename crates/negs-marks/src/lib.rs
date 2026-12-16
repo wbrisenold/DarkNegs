@@ -12,53 +12,74 @@ mod pick;
 mod star;
 
 pub use cross::{CrossKind, CrossStroke, cross_kind, cross_strokes};
-pub use pencil::{PENCIL_HEIGHT, PENCIL_WIDTH, HIGHLIGHTER_WIDTH, RING_LINE_WIDTH, RING_OUTSET, Radii, pencil, ring, ring_tilt};
-pub use pick::{BoxKind, PickBox, REACH, box_kind, pick_box, pick_box_grid, pick_box_selection, pick_box_strip};
+pub use pencil::{PENCIL_HEIGHT, PENCIL_WIDTH, HIGHLIGHTER_WIDTH, RING_LINE_WIDTH, RING_OUTSET, Radii, Style, pencil, ring, ring_tilt};
+pub use pick::{BoxFit, BoxKind, PickBox, REACH, box_kind, pick_box, pick_box_grid, pick_box_selection, pick_box_strip};
 pub use star::{STAR_GAP, STAR_SIZE, star_path, star_seed, star_strokes};
 
+/// Point in mark geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pt {
+    /// X coordinate.
     pub x: f64,
+    /// Y coordinate.
     pub y: f64,
 }
 
+/// Build [`Pt`].
 pub const fn pt(x: f64, y: f64) -> Pt {
     Pt { x, y }
 }
 
+/// Axis-aligned rectangle in mark geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
+    /// Left edge.
     pub x: f64,
+    /// Top edge.
     pub y: f64,
+    /// Width.
     pub w: f64,
+    /// Height.
     pub h: f64,
 }
 
 impl Rect {
+    /// Build [`Rect`].
     pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
         Self { x, y, w, h }
     }
+    /// Right edge.
     pub fn max_x(&self) -> f64 {
         self.x + self.w
     }
+    /// Bottom edge.
     pub fn max_y(&self) -> f64 {
         self.y + self.h
     }
+    /// Horizontal middle.
     pub fn mid_x(&self) -> f64 {
         self.x + self.w / 2.0
     }
+    /// Vertical middle.
     pub fn mid_y(&self) -> f64 {
         self.y + self.h / 2.0
     }
 }
 
 /// One path step, as Core Graphics and Direct2D take them.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed path-command set; every renderer handles every variant"
+)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
+    /// Move pen to point.
     Move(Pt),
+    /// Straight line to point.
     Line(Pt),
     /// Two control points, then end.
     Cubic(Pt, Pt, Pt),
+    /// Close subpath.
     Close,
 }
 
@@ -112,17 +133,29 @@ impl Path {
     }
 }
 
-fn cubic_at(a: Pt, b: Pt, c: Pt, d: Pt, t: f64) -> Pt {
-    let u = 1.0 - t;
-    let f = |a: f64, b: f64, c: f64, d: f64| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
-    pt(f(a.x, b.x, c.x, d.x), f(a.y, b.y, c.y, d.y))
+fn cubic_at(start: Pt, first: Pt, second: Pt, end: Pt, share: f64) -> Pt {
+    let inverted = 1.0 - share;
+    let blend = |p0: f64, p1: f64, p2: f64, p3: f64| {
+        inverted * inverted * inverted * p0
+            + 3.0 * inverted * inverted * share * p1
+            + 3.0 * inverted * share * share * p2
+            + share * share * share * p3
+    };
+    pt(
+        blend(start.x, first.x, second.x, end.x),
+        blend(start.y, first.y, second.y, end.y),
+    )
 }
 
 /// Parameters in (0, 1) where a cubic turns in x or y.
-fn cubic_extremes(a: Pt, b: Pt, c: Pt, d: Pt) -> impl Iterator<Item = f64> {
-    let roots = |a: f64, b: f64, c: f64, d: f64| {
+fn cubic_extremes(start: Pt, first: Pt, second: Pt, end: Pt) -> impl Iterator<Item = f64> {
+    let roots = |p0: f64, p1: f64, p2: f64, p3: f64| {
         // Derivative coefficients, over 3.
-        let (qa, qb, qc) = (-a + 3.0 * b - 3.0 * c + d, 2.0 * (a - 2.0 * b + c), b - a);
+        let (qa, qb, qc) = (
+            -p0 + 3.0 * p1 - 3.0 * p2 + p3,
+            2.0 * (p0 - 2.0 * p1 + p2),
+            p1 - p0,
+        );
         let mut out = [f64::NAN; 2];
         if qa.abs() < 1e-12 {
             if qb.abs() > 1e-12 {
@@ -131,14 +164,14 @@ fn cubic_extremes(a: Pt, b: Pt, c: Pt, d: Pt) -> impl Iterator<Item = f64> {
         } else {
             let disc = qb * qb - 4.0 * qa * qc;
             if disc >= 0.0 {
-                let s = disc.sqrt();
-                out = [(-qb + s) / (2.0 * qa), (-qb - s) / (2.0 * qa)];
+                let root = disc.sqrt();
+                out = [(-qb + root) / (2.0 * qa), (-qb - root) / (2.0 * qa)];
             }
         }
         out
     };
-    let [x0, x1] = roots(a.x, b.x, c.x, d.x);
-    let [y0, y1] = roots(a.y, b.y, c.y, d.y);
+    let [x0, x1] = roots(start.x, first.x, second.x, end.x);
+    let [y0, y1] = roots(start.y, first.y, second.y, end.y);
     [x0, x1, y0, y1].into_iter().filter(|t| *t > 0.0 && *t < 1.0)
 }
 
@@ -148,7 +181,7 @@ fn cubic_extremes(a: Pt, b: Pt, c: Pt, d: Pt) -> impl Iterator<Item = f64> {
 pub fn hash(name: &str) -> u32 {
     let mut h: u32 = 2_166_136_261;
     for unit in name.encode_utf16() {
-        h = (h ^ unit as u32).wrapping_mul(16_777_619);
+        h = (h ^ u32::from(unit)).wrapping_mul(16_777_619);
     }
     h
 }
@@ -160,17 +193,21 @@ pub struct Random {
 }
 
 impl Random {
+    /// Seed generator with `seed`.
     pub fn new(seed: u32) -> Self {
         Self { state: seed }
     }
-    // The name comes from the reference port; it is a value generator, not an iterator.
-    #[allow(clippy::should_implement_trait)]
+    /// Next value in `0.0..1.0`.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "name comes from reference port; value generator, not iterator"
+    )]
     pub fn next(&mut self) -> f64 {
         self.state = self.state.wrapping_add(0x6D2B_79F5);
         let s = self.state;
         let mut t = (s ^ (s >> 15)).wrapping_mul(1 | s);
-        t = (t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t))) ^ t;
-        (t ^ (t >> 14)) as f64 / 4_294_967_296.0
+        t = (t.wrapping_add((t ^ (t >> 7)).wrapping_mul(0b11_1101 | t))) ^ t;
+        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
     }
     /// ±`m`, evenly.
     fn jitter(&mut self, m: f64) -> f64 {
@@ -180,10 +217,10 @@ impl Random {
 
 /// Width along a stroke, from keyframes `(t, width)` eased between.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Profile(pub &'static [(f64, f64)]);
+pub(crate) struct Profile(pub(crate) &'static [(f64, f64)]);
 
 impl Profile {
-    pub fn width(&self, t: f64) -> f64 {
+    pub(crate) fn width(&self, t: f64) -> f64 {
         let keys = self.0;
         for i in 1..keys.len() {
             if t <= keys[i].0 {
@@ -208,43 +245,81 @@ pub(crate) fn non_zero(x: f64) -> f64 {
     if x == 0.0 { 1.0 } else { x }
 }
 
+/// `part / whole` as `f64`; stroke sizes small.
+pub(crate) fn index_ratio(part: usize, whole: usize) -> f64 {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "stroke counts small; fraction needs low precision"
+    )]
+    let ratio = part as f64 / whole as f64;
+    ratio
+}
+
+/// Positive length rounded up to step count.
+pub(crate) fn ceil_index(value: f64) -> usize {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "length finite and non-negative"
+    )]
+    let index = value.ceil() as usize;
+    index
+}
+
 /// Varying-width stroke along any centreline, as filled outline with round
 /// ends: `width(t)` at share `t` along (PickBox.ribbon).
-pub(crate) fn ribbon(p: &[Pt], width: impl Fn(f64) -> f64) -> Vec<Pt> {
-    let n = p.len();
-    if n < 2 {
+pub(crate) fn ribbon(points: &[Pt], width: impl Fn(f64) -> f64) -> Vec<Pt> {
+    let count = points.len();
+    if count < 2 {
         return Vec::new();
     }
-    let mut acc = vec![0.0; n];
-    for i in 1..n {
-        acc[i] = acc[i - 1] + (p[i].x - p[i - 1].x).hypot(p[i].y - p[i - 1].y);
+    let mut lengths = vec![0.0; count];
+    for i in 1..count {
+        lengths[i] = lengths[i - 1]
+            + (points[i].x - points[i - 1].x).hypot(points[i].y - points[i - 1].y);
     }
-    let total = non_zero(acc[n - 1]);
-    let (mut left, mut right) = (Vec::with_capacity(n), Vec::with_capacity(n));
-    let (mut tangent, mut half) = (Vec::with_capacity(n), Vec::with_capacity(n));
-    for i in 0..n {
-        let (q, s) = (p[i.saturating_sub(1)], p[(i + 1).min(n - 1)]);
-        let (tx, ty) = (s.x - q.x, s.y - q.y);
-        let tl = non_zero(tx.hypot(ty));
-        let h = width(acc[i] / total) / 2.0;
-        tangent.push(pt(tx / tl, ty / tl));
-        half.push(h);
-        left.push(pt(p[i].x - ty / tl * h, p[i].y + tx / tl * h));
-        right.push(pt(p[i].x + ty / tl * h, p[i].y - tx / tl * h));
+    let total = non_zero(lengths[count - 1]);
+    let (mut left, mut right) = (Vec::with_capacity(count), Vec::with_capacity(count));
+    let (mut tangent, mut half) = (Vec::with_capacity(count), Vec::with_capacity(count));
+    for i in 0..count {
+        let (before, after) = (
+            points[i.saturating_sub(1)],
+            points[(i + 1).min(count - 1)],
+        );
+        let (tx, ty) = (after.x - before.x, after.y - before.y);
+        let length = non_zero(tx.hypot(ty));
+        let width_half = width(lengths[i] / total) / 2.0;
+        tangent.push(pt(tx / length, ty / length));
+        half.push(width_half);
+        left.push(pt(
+            points[i].x - ty / length * width_half,
+            points[i].y + tx / length * width_half,
+        ));
+        right.push(pt(
+            points[i].x + ty / length * width_half,
+            points[i].y - tx / length * width_half,
+        ));
     }
-    // Half circle round `p`, left side to right, bulging along `t` × `d`.
-    let cap = |p: Pt, t: Pt, h: f64, d: f64| {
-        (1..6).map(move |k| {
-            let a = k as f64 / 6.0 * std::f64::consts::PI;
-            let (c, s) = (a.cos(), a.sin());
-            pt(p.x + (-t.y * c * d) * h + t.x * s * h * d, p.y + (t.x * c * d) * h + t.y * s * h * d)
+    // Half circle round `point`, left side to right, bulging along `t` × `d`.
+    let cap = |point: Pt, direction: Pt, radius: f64, side: f64| {
+        (1..6).map(move |step| {
+            let angle = f64::from(step) / 6.0 * std::f64::consts::PI;
+            let (cosine, sine) = (angle.cos(), angle.sin());
+            pt(
+                point.x + (-direction.y * cosine * side) * radius
+                    + direction.x * sine * radius * side,
+                point.y + (direction.x * cosine * side) * radius
+                    + direction.y * sine * radius * side,
+            )
         })
     };
-    let mut out = Vec::with_capacity(2 * n + 10);
+    let mut out = Vec::with_capacity(2 * count + 10);
     out.extend_from_slice(&left);
-    out.extend(cap(p[n - 1], tangent[n - 1], half[n - 1], 1.0));
+    out.extend(cap(points[count - 1], tangent[count - 1], half[count - 1], 1.0));
     out.extend(right.iter().rev());
-    out.extend(cap(p[0], tangent[0], half[0], -1.0));
+    out.extend(cap(points[0], tangent[0], half[0], -1.0));
     out
 }
 
@@ -253,7 +328,7 @@ pub(crate) mod testing {
     use super::Pt;
 
     /// First point, one a third round, last, against page numbers (two places).
-    pub fn check_outline(label: &str, points: &[Pt], count: usize, want: [(f64, f64); 3]) {
+    pub(crate) fn check_outline(label: &str, points: &[Pt], count: usize, want: [(f64, f64); 3]) {
         assert_eq!(points.len(), count, "{label}: point count");
         let n = points.len();
         for (p, w) in [points[0], points[n / 3], points[n - 1]].iter().zip(want) {

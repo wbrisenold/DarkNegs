@@ -1,4 +1,4 @@
-//! Duplicate and scene grouping, translated from OpenPhotoCull
+//! Duplicate and scene grouping, translated from `OpenPhotoCull`
 //! `find_duplicate_groups` and `find_scene_groups`.
 //!
 //! Hash-only and timestamp-only: no image decode, so threshold changes are
@@ -11,8 +11,11 @@ use crate::hash::hamming_distance;
 /// One frame's grouping inputs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DupEntry {
+    /// Caller's frame index.
     pub index: usize,
+    /// Capture time in seconds.
     pub timestamp: i64,
+    /// 32-byte dHash, if present.
     pub phash: Option<Vec<u8>>,
 }
 
@@ -22,6 +25,13 @@ pub const DUPLICATE_HASH_DISTANCE: u32 = 10;
 pub const DUPLICATE_WINDOW_SECS: i64 = 5;
 /// Scene window: temporally proximate frames.
 pub const SCENE_WINDOW_SECS: i64 = 60;
+
+fn find(parent: &mut [usize], x: usize) -> usize {
+    if parent[x] != x {
+        parent[x] = find(parent, parent[x]);
+    }
+    parent[x]
+}
 
 fn timestamp_clusters(entries: &[DupEntry], window_secs: i64) -> Vec<Vec<usize>> {
     if entries.len() < 2 {
@@ -68,13 +78,6 @@ pub fn find_duplicate_groups(
 
     let n = entries.len();
     let mut parent: Vec<usize> = (0..n).collect();
-
-    fn find(parent: &mut [usize], x: usize) -> usize {
-        if parent[x] != x {
-            parent[x] = find(parent, parent[x]);
-        }
-        parent[x]
-    }
 
     for cluster in &clusters {
         for i in 0..cluster.len() {

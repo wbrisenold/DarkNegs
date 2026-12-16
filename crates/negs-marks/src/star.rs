@@ -2,10 +2,11 @@
 //! three strokes through the middle, upright one first, each seeded from the
 //! file name and the star's place in the row.
 
-use crate::{Path, Profile, Pt, Random, hash, lerp, pt, ribbon};
+use crate::{Path, Profile, Pt, Random, hash, index_ratio, lerp, pt, ribbon};
 
-/// Box each star draws in (round (0, 0)), and gap between two.
+/// Box each star draws in (round (0, 0)).
 pub const STAR_SIZE: f64 = 12.0;
+/// Gap between two stars.
 pub const STAR_GAP: f64 = 2.5;
 
 const PROFILE: Profile = Profile(&[(0.0, 0.9), (0.15, 1.75), (0.85, 1.55), (1.0, 0.7)]);
@@ -24,15 +25,21 @@ pub fn star_strokes(name: &str, index: usize) -> Vec<Vec<Pt>> {
     let cx = random.jitter(0.5);
     let cy = random.jitter(0.5);
     let mut strokes = Vec::with_capacity(3);
-    for a0 in [90.0, 30.0, 150.0] {
-        let a = (a0 + tilt + random.jitter(8.0)) * std::f64::consts::PI / 180.0;
+    for start_angle in [90.0, 30.0, 150.0] {
+        let angle = (start_angle + tilt + random.jitter(8.0)) * std::f64::consts::PI / 180.0;
         let length = lerp(4.6, 5.8, random.next());
-        let off = random.jitter(0.7);
-        let (ca, sa) = (a.cos(), a.sin());
-        let from = pt(cx + off - ca * length, cy - sa * length);
-        let to_x = cx + ca * length * lerp(0.85, 1.05, random.next());
-        let to_y = cy + sa * length * lerp(0.85, 1.05, random.next()) + off;
-        strokes.push(stroke(from, pt(to_x, to_y), 0.25, &mut random, |t| PROFILE.width(t) * scale));
+        let offset = random.jitter(0.7);
+        let (cosine, sine) = (angle.cos(), angle.sin());
+        let from = pt(cx + offset - cosine * length, cy - sine * length);
+        let to_x = cx + cosine * length * lerp(0.85, 1.05, random.next());
+        let to_y = cy + sine * length * lerp(0.85, 1.05, random.next()) + offset;
+        strokes.push(stroke(
+            from,
+            pt(to_x, to_y),
+            0.25,
+            &mut random,
+            |share| PROFILE.width(share) * scale,
+        ));
     }
     strokes
 }
@@ -47,16 +54,25 @@ pub fn star_path(name: &str, index: usize) -> Path {
 }
 
 /// Line from `a` to `b` in 8 steps, bowed slightly.
-fn stroke(a: Pt, b: Pt, bow: f64, random: &mut Random, width: impl Fn(f64) -> f64) -> Vec<Pt> {
-    let length = (b.x - a.x).hypot(b.y - a.y);
-    let l = if length == 0.0 { 1.0 } else { length };
-    let (nx, ny) = (-(b.y - a.y) / l, (b.x - a.x) / l);
-    let q = (random.next() - 0.5) * 2.0 * bow;
+fn stroke(
+    start: Pt,
+    end: Pt,
+    bow: f64,
+    random: &mut Random,
+    width: impl Fn(f64) -> f64,
+) -> Vec<Pt> {
+    let length = (end.x - start.x).hypot(end.y - start.y);
+    let span = if length == 0.0 { 1.0 } else { length };
+    let (nx, ny) = (-(end.y - start.y) / span, (end.x - start.x) / span);
+    let bend = (random.next() - 0.5) * 2.0 * bow;
     let points: Vec<Pt> = (0..=8)
-        .map(|s| {
-            let t = s as f64 / 8.0;
-            let d = (std::f64::consts::PI * t).sin() * q;
-            pt(lerp(a.x, b.x, t) + nx * d, lerp(a.y, b.y, t) + ny * d)
+        .map(|step| {
+            let share = index_ratio(step, 8);
+            let offset = (std::f64::consts::PI * share).sin() * bend;
+            pt(
+                lerp(start.x, end.x, share) + nx * offset,
+                lerp(start.y, end.y, share) + ny * offset,
+            )
         })
         .collect();
     ribbon(&points, width)

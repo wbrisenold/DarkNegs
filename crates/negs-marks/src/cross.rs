@@ -6,18 +6,24 @@
 //!   the other and ends in a flick; the second is a little lighter.
 //! - **Gone over twice:** a thinner line traced again just beside itself.
 
-use crate::{Profile, Pt, Random, hash, lerp, pt};
+use crate::{Profile, Pt, Random, hash, index_ratio, lerp, pt};
 
+/// Hand-drawn cross style.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrossKind {
+    /// Fast loose stroke.
     Loose,
+    /// Thinner line traced twice.
     Twice,
 }
 
 /// One stroke: filled outline, drawn in `paper` at `opacity`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrossStroke {
+    /// Filled outline points.
     pub outline: Vec<Pt>,
+    /// Alpha at draw.
     pub opacity: f64,
 }
 
@@ -96,103 +102,141 @@ fn style(random: &mut Random) -> (CrossKind, Style) {
     (CrossKind::Twice, style)
 }
 
+/// Cross style name draws.
 pub fn cross_kind(name: &str) -> CrossKind {
     style(&mut Random::new(hash(name))).0
 }
 
 /// Strokes for picture this size: top left to bottom right, then top right to
 /// bottom left, as a hand draws an X.
-pub fn cross_strokes(w: f64, h: f64, name: &str) -> Vec<CrossStroke> {
-    if w <= 0.0 || h <= 0.0 {
+pub fn cross_strokes(width: f64, height: f64, name: &str) -> Vec<CrossStroke> {
+    if width <= 0.0 || height <= 0.0 {
         return Vec::new();
     }
     let mut random = Random::new(hash(name));
     let style = style(&mut random).1;
-    let m = style.inset;
-    let corners = [(pt(m, m), pt(w - m, h - m)), (pt(w - m, m), pt(m, h - m))];
+    let inset = style.inset;
+    let corners = [
+        (pt(inset, inset), pt(width - inset, height - inset)),
+        (pt(width - inset, inset), pt(inset, height - inset)),
+    ];
     let mut strokes = Vec::new();
-    for (k, (a, b)) in corners.into_iter().enumerate() {
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
+    for (index, (start, end)) in corners.into_iter().enumerate() {
+        let (dx, dy) = (end.x - start.x, end.y - start.y);
         let length = dx.hypot(dy);
         if length <= 0.0 {
             continue;
         }
         let (ux, uy) = (dx / length, dy / length);
-        let s = style.start.map_or(0.0, |r| lerp(r.0, r.1, random.next()));
-        let e = style.end.map_or(0.0, |r| lerp(r.0, r.1, random.next()));
-        let ax = a.x + ux * s + random.jitter(style.jitter);
-        let ay = a.y + uy * s + random.jitter(style.jitter);
-        let bx = b.x - ux * e + random.jitter(style.jitter);
-        let by = b.y - uy * e + random.jitter(style.jitter);
+        let start_offset =
+            style.start.map_or(0.0, |range| lerp(range.0, range.1, random.next()));
+        let end_offset = style.end.map_or(0.0, |range| lerp(range.0, range.1, random.next()));
+        let ax = start.x + ux * start_offset + random.jitter(style.jitter);
+        let ay = start.y + uy * start_offset + random.jitter(style.jitter);
+        let bx = end.x - ux * end_offset + random.jitter(style.jitter);
+        let by = end.y - uy * end_offset + random.jitter(style.jitter);
         let (mut scale, mut opacity) = (style.scale, style.opacity);
-        if k == 1
+        if index == 1
             && let Some(second) = style.second
         {
             (scale, opacity) = second;
         }
         for pass in 0..style.passes {
-            let off = if pass > 0 { style.retrace * if random.next() < 0.5 { -1.0 } else { 1.0 } } else { 0.0 };
-            let (nx, ny) = (-uy * off, ux * off);
+            let offset = if pass > 0 {
+                style.retrace * if random.next() < 0.5 { -1.0 } else { 1.0 }
+            } else {
+                0.0
+            };
+            let (nx, ny) = (-uy * offset, ux * offset);
             let from = pt(ax + nx + random.jitter(style.jitter) * 0.4, ay + ny);
             let to = pt(bx + nx, by + ny + random.jitter(style.jitter) * 0.4);
             let outline = outline(from, to, &style, scale, &mut random);
-            strokes.push(CrossStroke { outline, opacity: opacity * if pass > 0 { style.pass_opacity } else { 1.0 } });
+            let pass_opacity = if pass > 0 { style.pass_opacity } else { 1.0 };
+            strokes.push(CrossStroke {
+                outline,
+                opacity: opacity * pass_opacity,
+            });
         }
     }
     strokes
 }
 
+const OUTLINE_STEPS: usize = 56;
+
 /// One stroke as filled outline: bowed, slightly wobbling line from `a` to
 /// `b`, width following profile, round ends.
-fn outline(a: Pt, b: Pt, style: &Style, scale: f64, random: &mut Random) -> Vec<Pt> {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
+fn outline(start: Pt, end: Pt, style: &Style, scale: f64, random: &mut Random) -> Vec<Pt> {
+    let (dx, dy) = (end.x - start.x, end.y - start.y);
     let length = dx.hypot(dy);
     let (nx, ny) = (-dy / length, dx / length);
     let bow_size = style.bow * length * (0.6 + 0.8 * random.next());
     let bow = bow_size * if random.next() < style.bow_flip { -1.0 } else { 1.0 };
-    let (cx, cy) = ((a.x + b.x) / 2.0 + nx * bow * 2.0, (a.y + b.y) / 2.0 + ny * bow * 2.0);
+    let (cx, cy) = (
+        start.x.midpoint(end.x) + nx * bow * 2.0,
+        start.y.midpoint(end.y) + ny * bow * 2.0,
+    );
     let amp = style.wobble * (0.5 + random.next());
     let frequency = 1.2 + 1.6 * random.next();
     let phase = random.next() * std::f64::consts::TAU;
-    const N: usize = 56;
-    let mut centre = Vec::with_capacity(N + 1);
-    for i in 0..=N {
-        let t = i as f64 / N as f64;
-        let u = 1.0 - t;
-        let wave = (std::f64::consts::PI * t).sin() * amp * (std::f64::consts::TAU * frequency * t + phase).sin();
-        let x = u * u * a.x + 2.0 * u * t * cx + t * t * b.x + nx * wave;
-        let y = u * u * a.y + 2.0 * u * t * cy + t * t * b.y + ny * wave;
-        centre.push((pt(x, y), style.profile.width(t) * scale));
+    let mut centre = Vec::with_capacity(OUTLINE_STEPS + 1);
+    for index in 0..=OUTLINE_STEPS {
+        let share = index_ratio(index, OUTLINE_STEPS);
+        let inverted = 1.0 - share;
+        let wave = (std::f64::consts::PI * share).sin()
+            * amp
+            * (std::f64::consts::TAU * frequency * share + phase).sin();
+        let point_x = inverted * inverted * start.x
+            + 2.0 * inverted * share * cx
+            + share * share * end.x
+            + nx * wave;
+        let point_y = inverted * inverted * start.y
+            + 2.0 * inverted * share * cy
+            + share * share * end.y
+            + ny * wave;
+        centre.push((pt(point_x, point_y), style.profile.width(share) * scale));
     }
-    let (mut left, mut right) = (Vec::with_capacity(N + 1), Vec::with_capacity(N + 1));
-    for i in 0..=N {
-        let (p, width) = centre[i];
-        let (q, s) = (centre[i.saturating_sub(1)].0, centre[(i + 1).min(N)].0);
-        let (tx, ty) = (s.x - q.x, s.y - q.y);
-        let tl = if tx.hypot(ty) == 0.0 { 1.0 } else { tx.hypot(ty) };
+    let (mut left, mut right) = (
+        Vec::with_capacity(OUTLINE_STEPS + 1),
+        Vec::with_capacity(OUTLINE_STEPS + 1),
+    );
+    for index in 0..=OUTLINE_STEPS {
+        let (point, width) = centre[index];
+        let (before, after) = (
+            centre[index.saturating_sub(1)].0,
+            centre[(index + 1).min(OUTLINE_STEPS)].0,
+        );
+        let (tx, ty) = (after.x - before.x, after.y - before.y);
+        let tl = if tx.hypot(ty) == 0.0 {
+            1.0
+        } else {
+            tx.hypot(ty)
+        };
         let half = width / 2.0;
-        left.push(pt(p.x - ty / tl * half, p.y + tx / tl * half));
-        right.push(pt(p.x + ty / tl * half, p.y - tx / tl * half));
+        left.push(pt(point.x - ty / tl * half, point.y + tx / tl * half));
+        right.push(pt(point.x + ty / tl * half, point.y - tx / tl * half));
     }
-    // Half circle round `p`, one side of stroke to other.
-    let cap = |p: (Pt, f64), from: Pt, to: Pt| {
-        let a0 = (from.y - p.0.y).atan2(from.x - p.0.x);
-        let half = p.1 / 2.0;
-        let mut a1 = (to.y - p.0.y).atan2(to.x - p.0.x);
+    // Half circle round `sample`, one side of stroke to other.
+    let cap = |sample: (Pt, f64), from: Pt, to: Pt| {
+        let a0 = (from.y - sample.0.y).atan2(from.x - sample.0.x);
+        let half = sample.1 / 2.0;
+        let mut a1 = (to.y - sample.0.y).atan2(to.x - sample.0.x);
         while a1 < a0 {
             a1 += std::f64::consts::TAU;
         }
         if a1 - a0 > 3.3 {
             a1 -= std::f64::consts::TAU;
         }
-        (1..6).map(move |k| {
-            let angle = lerp(a0, a1, k as f64 / 6.0);
-            pt(p.0.x + angle.cos() * half, p.0.y + angle.sin() * half)
+        (1..6).map(move |step| {
+            let angle = lerp(a0, a1, f64::from(step) / 6.0);
+            pt(
+                sample.0.x + angle.cos() * half,
+                sample.0.y + angle.sin() * half,
+            )
         })
     };
-    let mut points = Vec::with_capacity(2 * N + 12);
+    let mut points = Vec::with_capacity(2 * OUTLINE_STEPS + 12);
     points.extend_from_slice(&left);
-    points.extend(cap(centre[N], left[N], right[N]));
+    points.extend(cap(centre[OUTLINE_STEPS], left[OUTLINE_STEPS], right[OUTLINE_STEPS]));
     points.extend(right.iter().rev());
     points.extend(cap(centre[0], right[0], left[0]));
     points
@@ -208,10 +252,10 @@ mod tests {
     /// From RejectCrossTests.swift: page script on `mixed(200, 140, name)`:
     /// hash, first two random numbers, each stroke's start and opacity.
     const FROM_THE_PAGE: &[Photo] = &[
-        ("DSC_6435.NEF", 2_972_515_683, [0.212829355, 0.331041164], &[(24.84, 19.71), (173.45, 18.11)], &[0.9, 0.8]),
-        ("DSC_5784.NEF", 1_338_732_189, [0.090616154, 0.541751701], &[(22.24, 24.10), (172.57, 17.38)], &[0.9, 0.8]),
-        ("IMG_0001.JPG", 2_515_027_847, [0.705942326, 0.111862622], &[(5.90, 10.17), (5.79, 11.72), (191.77, 5.74), (191.37, 4.19)], &[0.95, 0.69, 0.95, 0.69]),
-        ("DSC_8200.NEF", 2_362_156_491, [0.952154420, 0.436344665], &[(6.83, 7.86), (5.85, 9.28), (192.66, 8.28), (192.06, 6.88)], &[0.95, 0.66, 0.95, 0.66]),
+        ("DSC_6435.NEF", 2_972_515_683, [0.212_829_355, 0.331_041_164], &[(24.84, 19.71), (173.45, 18.11)], &[0.9, 0.8]),
+        ("DSC_5784.NEF", 1_338_732_189, [0.090_616_154, 0.541_751_701], &[(22.24, 24.10), (172.57, 17.38)], &[0.9, 0.8]),
+        ("IMG_0001.JPG", 2_515_027_847, [0.705_942_326, 0.111_862_622], &[(5.90, 10.17), (5.79, 11.72), (191.77, 5.74), (191.37, 4.19)], &[0.95, 0.69, 0.95, 0.69]),
+        ("DSC_8200.NEF", 2_362_156_491, [0.952_154_420, 0.436_344_665], &[(6.83, 7.86), (5.85, 9.28), (192.66, 8.28), (192.06, 6.88)], &[0.95, 0.66, 0.95, 0.66]),
     ];
 
     #[test]

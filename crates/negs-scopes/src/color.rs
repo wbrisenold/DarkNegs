@@ -3,6 +3,8 @@
 //! Integer weights keep the luma code exactly reproducible; the chroma
 //! rotation is the one the reference panel plots.
 
+use crate::num::clamped_u8;
+
 /// Luma weights out of 1024: 218 red, 732 green, 74 blue.
 const LUMA_RED: u32 = 218;
 const LUMA_GREEN: u32 = 732;
@@ -12,7 +14,8 @@ const LUMA_BLUE: u32 = 74;
 ///
 /// White maps to 255, black to 0, so the result always fits a byte.
 pub(crate) fn luma_code(r: u8, g: u8, b: u8) -> u8 {
-    ((r as u32 * LUMA_RED + g as u32 * LUMA_GREEN + b as u32 * LUMA_BLUE) >> 10) as u8
+    let weighted = u32::from(r) * LUMA_RED + u32::from(g) * LUMA_GREEN + u32::from(b) * LUMA_BLUE;
+    u8::try_from(weighted >> 10).unwrap_or(u8::MAX)
 }
 
 /// Gain after chroma rotation, keeps primaries inside the outer ring so
@@ -21,7 +24,7 @@ const VECTOR_GAIN: f32 = 0.836;
 
 /// Rec.601 Cb/Cr of encoded RGB, in code units (0–255 scale).
 pub(crate) fn chroma([r, g, b]: [u8; 3]) -> [f32; 2] {
-    let (r, g, b) = (r as f32, g as f32, b as f32);
+    let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
     [
         (-0.1146 * r - 0.3854 * g + 0.5 * b) * VECTOR_GAIN,
         (0.5 * r - 0.4542 * g - 0.0458 * b) * VECTOR_GAIN,
@@ -37,9 +40,9 @@ pub(crate) fn colour_at_chroma(dx: f32, dy: f32) -> [u8; 3] {
     let cb = dx / VECTOR_GAIN;
     let cr = dy / VECTOR_GAIN;
     [
-        (mid + 1.402 * cr).clamp(0.0, 255.0) as u8,
-        (mid - 0.344_136 * cb - 0.714_136 * cr).clamp(0.0, 255.0) as u8,
-        (mid + 1.772 * cb).clamp(0.0, 255.0) as u8,
+        clamped_u8(f64::from(mid + 1.402 * cr)),
+        clamped_u8(f64::from(mid - 0.344_136 * cb - 0.714_136 * cr)),
+        clamped_u8(f64::from(mid + 1.772 * cb)),
     ]
 }
 

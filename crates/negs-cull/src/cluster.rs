@@ -1,12 +1,15 @@
-//! Average-linkage face clustering, translated from OpenPhotoCull
+//! Average-linkage face clustering, translated from `OpenPhotoCull`
 //! `cluster_faces`. Cosine similarity, Lance-Williams updates.
 //!
 //! Average linkage stops the chaining problem of single linkage: two
 //! dissimilar faces do not merge because each resembles a shared third.
 
+use crate::num::usize_f32;
+
 /// Minimum average cosine similarity to merge a face into a cluster.
 pub const PERSON_SIMILARITY: f32 = 0.65;
 
+/// Group non-empty face embeddings by average cosine similarity.
 pub fn cluster_faces(embeddings: &[Vec<f32>], similarity_threshold: f32) -> Vec<Vec<usize>> {
     let valid: Vec<usize> = (0..embeddings.len())
         .filter(|&i| !embeddings[i].is_empty())
@@ -70,8 +73,8 @@ pub fn cluster_faces(embeddings: &[Vec<f32>], similarity_threshold: f32) -> Vec<
             break;
         }
 
-        let ni = clusters[best_i].len() as f32;
-        let nj = clusters[best_j].len() as f32;
+        let ni = usize_f32(clusters[best_i].len());
+        let nj = usize_f32(clusters[best_j].len());
         for k in 0..clusters.len() {
             if !alive[k] || k == best_i || k == best_j {
                 continue;
@@ -122,8 +125,11 @@ mod tests {
 
     #[test]
     fn fewer_than_two_faces_is_empty() {
-        assert!(cluster_faces(&[vec![1.0, 0.0]], 0.65).is_empty());
-        assert!(cluster_faces(&[], 0.65).is_empty());
+        assert_eq!(
+            cluster_faces(&[vec![1.0, 0.0]], 0.65),
+            Vec::<Vec<usize>>::new()
+        );
+        assert_eq!(cluster_faces(&[], 0.65), Vec::<Vec<usize>>::new());
     }
 
     #[test]

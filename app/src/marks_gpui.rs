@@ -86,7 +86,12 @@ pub fn paint_dot(window: &mut Window, centre: Point<Pixels>, r: f32, color: Hsla
 /// wide with round ends; straight in Plain.
 pub fn paint_pencil(window: &mut Window, rect: Bounds<Pixels>, plain: bool, width: f32, color: Hsla) {
     let r = negs_marks::Rect::new(0.0, 0.0, f32::from(rect.size.width) as f64, f32::from(rect.size.height) as f64);
-    let path = negs_marks::pencil(r, plain);
+    let style = if plain {
+        negs_marks::Style::Plain
+    } else {
+        negs_marks::Style::Hand
+    };
+    let path = negs_marks::pencil(r, style);
     paint_marks_path(window, &path, rect.origin, Some(width), color);
     // Round caps: lyon's cap style isn't reachable through GPUI's builder.
     let ends = [path.0.first(), path.0.last()];
@@ -222,8 +227,13 @@ pub fn paint_ink_ring(window: &mut Window, rect: Bounds<Pixels>, radii: negs_mar
 /// `paint_ring` with its line `width` wide.
 pub fn paint_ring_width(window: &mut Window, rect: Bounds<Pixels>, radii: negs_marks::Radii, tilt: f64, plain: bool, width: f32, color: Hsla) {
     let (w, h) = (f32::from(rect.size.width) as f64, f32::from(rect.size.height) as f64);
-    let path = negs_marks::ring(negs_marks::Rect::new(0.0, 0.0, w, h), radii, plain);
-    let (s, c) = negs_marks::ring_tilt(tilt, plain).to_radians().sin_cos();
+    let style = if plain {
+        negs_marks::Style::Plain
+    } else {
+        negs_marks::Style::Hand
+    };
+    let path = negs_marks::ring(negs_marks::Rect::new(0.0, 0.0, w, h), radii, style);
+    let (s, c) = negs_marks::ring_tilt(tilt, style).to_radians().sin_cos();
     let turn = |p: negs_marks::Pt| {
         let (dx, dy) = (p.x - w / 2.0, p.y - h / 2.0);
         negs_marks::Pt { x: w / 2.0 + dx * c - dy * s, y: h / 2.0 + dx * s + dy * c }

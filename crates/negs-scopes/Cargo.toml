@@ -9,3 +9,6 @@ description = "Histogram and 256x256 waveform, parade and vectorscope rasters fo
 # SwiftUI is not, and the crate has to land upstream without touching Cargo.lock
 # beyond its own membership line.
 [dependencies]
+
+[lints]
+workspace = true

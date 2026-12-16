@@ -1,7 +1,8 @@
-//! Exposure analysis, translated from OpenPhotoCull `compute_exposure`.
+//! Exposure analysis, translated from `OpenPhotoCull` `compute_exposure`.
 
 use image::GrayImage;
 
+use crate::num::{u64_f64, usize_f64};
 use crate::types::ExposureResult;
 
 /// Pixels at or below this luma count as underexposed.
@@ -11,9 +12,10 @@ pub const OVER_BIN: usize = 230;
 /// A frame is flagged when either tail exceeds this share.
 pub const TAIL_THRESHOLD: f64 = 0.30;
 
+/// Exposure stats for one gray frame.
 pub fn compute_exposure(gray: &GrayImage) -> ExposureResult {
     let pixels = gray.as_raw();
-    let total = pixels.len() as f64;
+    let total = usize_f64(pixels.len());
     if total == 0.0 {
         return ExposureResult {
             mean_luminance: 0.0,
@@ -26,15 +28,15 @@ pub fn compute_exposure(gray: &GrayImage) -> ExposureResult {
     let mut histogram = [0u64; 256];
     let mut lum_sum = 0u64;
     for &p in pixels {
-        histogram[p as usize] += 1;
-        lum_sum += p as u64;
+        histogram[usize::from(p)] += 1;
+        lum_sum += u64::from(p);
     }
 
-    let mean_luminance = (lum_sum as f64 / total) / 255.0;
+    let mean_luminance = (u64_f64(lum_sum) / total) / 255.0;
     let under: u64 = histogram[..UNDER_BIN].iter().sum();
     let over: u64 = histogram[OVER_BIN..].iter().sum();
-    let pct_underexposed = under as f64 / total;
-    let pct_overexposed = over as f64 / total;
+    let pct_underexposed = u64_f64(under) / total;
+    let pct_overexposed = u64_f64(over) / total;
 
     let verdict = if pct_underexposed > TAIL_THRESHOLD && pct_overexposed > TAIL_THRESHOLD {
         "HighContrast"

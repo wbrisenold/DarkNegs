@@ -23,7 +23,8 @@ fn a_flat_frame_lands_in_one_bin_per_channel() {
     assert_eq!(h.green[20], 1.0);
     assert_eq!(h.blue[30], 1.0);
 
-    let luma = ((10 * 218 + 20 * 732 + 30 * 74) >> 10) as usize;
+    let luma = usize::try_from((10 * 218 + 20 * 732 + 30 * 74) >> 10)
+        .expect("luma code fits usize");
     assert_eq!(h.luma[luma], 1.0);
 }
 
@@ -34,7 +35,7 @@ fn a_ramp_fills_every_bin() {
     const WIDTH: usize = 511;
     let mut data = Vec::with_capacity(WIDTH * 4);
     for x in 0..WIDTH {
-        let value = (x * 255 / (WIDTH - 1)) as u8;
+        let value = u8::try_from(x * 255 / (WIDTH - 1)).expect("ramp value fits u8");
         data.extend_from_slice(&[value, value, value, 255]);
     }
 
@@ -70,7 +71,11 @@ fn one_spike_does_not_flatten_the_broad_part_of_the_distribution() {
     let mut data = Vec::with_capacity(WIDTH * HEIGHT * 4);
     for _ in 0..HEIGHT {
         for x in 0..WIDTH {
-            let value = if x < 384 { (x % 128) as u8 } else { 255 };
+            let value = if x < 384 {
+                u8::try_from(x % 128).expect("remainder < 128")
+            } else {
+                255
+            };
             data.extend_from_slice(&[value, value, value, 255]);
         }
     }

@@ -14,12 +14,22 @@ pub const RING_LINE_WIDTH: f64 = 2.0;
 /// How far ring sits outside picture (width, height).
 pub const RING_OUTSET: (f64, f64) = (7.0, 6.0);
 
+/// Drawing style: hand-drawn or Plain.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Hand-drawn stroke.
+    Hand,
+    /// Straight or geometric plain form.
+    Plain,
+}
+
 /// One hand-drawn stroke: SVG path
 /// `M1 3.6 C 22 1.2, 47 5.2, 70 2.6 S 93 2.2, 99 3.4` in 100 × 6 box,
 /// stretched to `rect`, `PENCIL_WIDTH` wide with round caps. Plain draws a
 /// straight line through middle instead.
-pub fn pencil(rect: Rect, plain: bool) -> Path {
-    if plain {
+pub fn pencil(rect: Rect, style: Style) -> Path {
+    if style == Style::Plain {
         return Path(vec![Seg::Move(pt(rect.x + 1.0, rect.mid_y())), Seg::Line(pt(rect.max_x() - 1.0, rect.mid_y()))]);
     }
     let (sx, sy) = (rect.w / 100.0, rect.h / 6.0);
@@ -36,7 +46,9 @@ pub fn pencil(rect: Rect, plain: bool) -> Path {
 /// vertical per corner, clockwise from top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Radii {
+    /// Horizontal radius per corner, clockwise from top left.
     pub horizontal: [f64; 4],
+    /// Vertical radius per corner, clockwise from top left.
     pub vertical: [f64; 4],
     /// Fractions of width and height (CSS %), not points.
     pub relative: bool,
@@ -51,16 +63,16 @@ impl Radii {
 
 /// Rotation ring draws at, degrees (−0.8 round thumbnails, −1 round tiles);
 /// none in Plain.
-pub fn ring_tilt(degrees: f64, plain: bool) -> f64 {
-    if plain { 0.0 } else { degrees }
+pub fn ring_tilt(degrees: f64, style: Style) -> f64 {
+    if style == Style::Plain { 0.0 } else { degrees }
 }
 
 /// Loose pencil ellipse: rounded rectangle whose corners each have their own
 /// elliptical radii, scaled down together when they don't fit, as CSS does.
 /// Draw `RING_LINE_WIDTH` wide, turned by `ring_tilt` round its centre. Plain:
 /// rounded rectangle, or ellipse round a number.
-pub fn ring(rect: Rect, radii: Radii, plain: bool) -> Path {
-    if plain {
+pub fn ring(rect: Rect, radii: Radii, style: Style) -> Path {
+    if style == Style::Plain {
         let r = if radii.relative { rect.w.min(rect.h) / 2.0 } else { 6.0f64.min(rect.w / 2.0).min(rect.h / 2.0) };
         return corners(rect, [r; 4], [r; 4]);
     }
@@ -78,7 +90,7 @@ pub fn ring(rect: Rect, radii: Radii, plain: bool) -> Path {
 /// Rounded rectangle, elliptical corners; each quarter a cubic with the usual
 /// 0.5523 control length, from top edge clockwise.
 fn corners(rect: Rect, rx: [f64; 4], ry: [f64; 4]) -> Path {
-    let k = 0.5522847;
+    let k = 0.552_284_7;
     let (x0, y0, x1, y1) = (rect.x, rect.y, rect.max_x(), rect.max_y());
     let c = |a: Pt, b: Pt, e: Pt| Seg::Cubic(a, b, e);
     Path(vec![
@@ -103,7 +115,7 @@ mod tests {
     #[test]
     fn pencil_spans_its_word() {
         let rect = Rect::new(10.0, 20.0, 80.0, 6.0);
-        let path = pencil(rect, false);
+        let path = pencil(rect, Style::Hand);
         let b = path.bounds().unwrap();
         assert!((b.x - (10.0 + 0.8)).abs() < 0.01, "{b:?}");
         assert!((b.max_x() - (10.0 + 79.2)).abs() < 0.01, "{b:?}");
@@ -116,18 +128,18 @@ mod tests {
 
     #[test]
     fn plain_pencil_is_straight() {
-        let path = pencil(Rect::new(0.0, 0.0, 50.0, 6.0), true);
+        let path = pencil(Rect::new(0.0, 0.0, 50.0, 6.0), Style::Plain);
         assert_eq!(path.0, vec![Seg::Move(pt(1.0, 3.0)), Seg::Line(pt(49.0, 3.0))]);
     }
 
     /// `testRingScalesItsCornersLikeCSS`.
     #[test]
     fn ring_scales_its_corners_like_css() {
-        let large = ring(Rect::new(0.0, 0.0, 200.0, 120.0), Radii::BOX, false).bounds().unwrap();
+        let large = ring(Rect::new(0.0, 0.0, 200.0, 120.0), Radii::BOX, Style::Hand).bounds().unwrap();
         for (a, b) in [(large.x, 0.0), (large.y, 0.0), (large.w, 200.0), (large.h, 120.0)] {
             assert!((a - b).abs() < 1e-9, "{large:?}");
         }
-        let small = ring(Rect::new(0.0, 0.0, 60.0, 40.0), Radii::BOX, false);
+        let small = ring(Rect::new(0.0, 0.0, 60.0, 40.0), Radii::BOX, Style::Hand);
         let b = small.bounds().unwrap();
         assert!((b.w - 60.0).abs() < 0.01 && (b.h - 40.0).abs() < 0.01, "{b:?}");
         assert!(small.closed());
@@ -142,19 +154,19 @@ mod tests {
 
     #[test]
     fn ring_round_a_number_uses_shares() {
-        let path = ring(Rect::new(0.0, 0.0, 20.0, 20.0), Radii::NUMBER, false);
+        let path = ring(Rect::new(0.0, 0.0, 20.0, 20.0), Radii::NUMBER, Style::Hand);
         // 44% + 58% down right side don't fit: each radius scales by 1/1.02.
         let Seg::Move(start) = path.0[0] else { panic!() };
         assert!((start.x - 0.47 * 20.0 / 1.02).abs() < 1e-9 && start.y == 0.0, "{start:?}");
-        assert_eq!(ring_tilt(-0.8, false), -0.8);
-        assert_eq!(ring_tilt(-0.8, true), 0.0);
+        assert_eq!(ring_tilt(-0.8, Style::Hand), -0.8);
+        assert_eq!(ring_tilt(-0.8, Style::Plain), 0.0);
     }
 
     #[test]
     fn plain_ring_is_a_rounded_rectangle() {
-        let path = ring(Rect::new(0.0, 0.0, 100.0, 60.0), Radii::BOX, true);
+        let path = ring(Rect::new(0.0, 0.0, 100.0, 60.0), Radii::BOX, Style::Plain);
         assert_eq!(path.0[0], Seg::Move(pt(6.0, 0.0)));
-        let number = ring(Rect::new(0.0, 0.0, 20.0, 16.0), Radii::NUMBER, true);
+        let number = ring(Rect::new(0.0, 0.0, 20.0, 16.0), Radii::NUMBER, Style::Plain);
         assert_eq!(number.0[0], Seg::Move(pt(8.0, 0.0)));
     }
 }

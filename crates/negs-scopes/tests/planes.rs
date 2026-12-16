@@ -23,7 +23,7 @@ fn at(plane: &[u8], x: usize, y: usize) -> [u8; 4] {
 
 fn analyze(width: usize, height: usize, rgb: [u8; 3]) -> Planes {
     let data = solid(width, height, rgb);
-    planes(&Frame::new(&data, width, height).unwrap())
+    planes(&Frame::new(&data, width, height).expect("solid buffer fits frame"))
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn a_ramp_draws_the_waveform_diagonal() {
     const WIDTH: usize = SCOPE_W;
     let mut data = Vec::with_capacity(WIDTH * 4);
     for x in 0..WIDTH {
-        let value = x as u8;
+        let value = u8::try_from(x).expect("ramp index fits u8");
         data.extend_from_slice(&[value, value, value, 255]);
     }
 
@@ -154,7 +154,10 @@ fn fixture() -> Vec<u8> {
     for y in 0..FIX_H {
         for x in 0..FIX_W {
             let base: [u8; 3] = match x / 24 {
-                0 => [x as u8, x as u8, x as u8],
+                0 => {
+                    let value = u8::try_from(x).expect("first band fits u8");
+                    [value, value, value]
+                }
                 1 => [128, 128, 128],
                 2 => [255, 0, 0],
                 3 => [0, 255, 0],
@@ -164,10 +167,11 @@ fn fixture() -> Vec<u8> {
                 _ => [255, 255, 255],
             };
             // Four bands of rising exposure keep every plot populated.
-            let scale = ((y / 32) as u32 + 1) * 63;
+            let scale = (u32::try_from(y / 32).expect("band fits u32") + 1) * 63;
             let offset = (y * FIX_W + x) * 4;
             for (channel, value) in base.iter().enumerate() {
-                data[offset + channel] = (u32::from(*value) * scale / 255) as u8;
+                data[offset + channel] = u8::try_from(u32::from(*value) * scale / 255)
+                    .expect("scaled channel <= 255");
             }
         }
     }
@@ -177,7 +181,7 @@ fn fixture() -> Vec<u8> {
 fn hash(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
-        hash ^= *byte as u64;
+        hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash

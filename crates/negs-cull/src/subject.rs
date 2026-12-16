@@ -1,8 +1,9 @@
-//! Subject vs background sharpness, translated from OpenPhotoCull
+//! Subject vs background sharpness, translated from `OpenPhotoCull`
 //! `compute_subject_focus`. Boxes are normalized with Vision's bottom-left origin.
 
 use image::GrayImage;
 
+use crate::num::{u64_f64, usize_f64};
 use crate::types::SubjectFocusResult;
 
 /// Variance a region needs before it counts as sharp.
@@ -10,6 +11,11 @@ pub const FOCUS_THRESHOLD: f64 = 100.0;
 /// Subject over background ratio needed for `SubjectSharp`.
 pub const FOCUS_RATIO: f64 = 0.8;
 
+/// Compare subject and background Laplacian variance.
+///
+/// # Panics
+///
+/// Panics when image dimensions do not fit `usize`.
 pub fn compute_subject_focus(
     gray: &GrayImage,
     boxes: &[[f64; 4]],
@@ -19,7 +25,8 @@ pub fn compute_subject_focus(
         return None;
     }
 
-    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    let w = usize::try_from(gray.width()).expect("image width fits usize");
+    let h = usize::try_from(gray.height()).expect("image height fits usize");
     if w < 3 || h < 3 {
         return None;
     }
@@ -34,15 +41,15 @@ pub fn compute_subject_focus(
 
     for y in 1..h - 1 {
         for x in 1..w - 1 {
-            let center = pixels[y * w + x] as f64;
-            let top = pixels[(y - 1) * w + x] as f64;
-            let bottom = pixels[(y + 1) * w + x] as f64;
-            let left = pixels[y * w + (x - 1)] as f64;
-            let right = pixels[y * w + (x + 1)] as f64;
+            let center = f64::from(pixels[y * w + x]);
+            let top = f64::from(pixels[(y - 1) * w + x]);
+            let bottom = f64::from(pixels[(y + 1) * w + x]);
+            let left = f64::from(pixels[y * w + (x - 1)]);
+            let right = f64::from(pixels[y * w + (x + 1)]);
             let laplacian = top + bottom + left + right - 4.0 * center;
 
-            let nx = x as f64 / w as f64;
-            let ny = 1.0 - (y as f64 / h as f64);
+            let nx = usize_f64(x) / usize_f64(w);
+            let ny = 1.0 - (usize_f64(y) / usize_f64(h));
             let in_subj = boxes
                 .iter()
                 .any(|b| nx >= b[0] && nx <= b[0] + b[2] && ny >= b[1] && ny <= b[1] + b[3]);
@@ -63,10 +70,10 @@ pub fn compute_subject_focus(
         return None;
     }
 
-    let subj_mean = subj_sum / subj_count as f64;
-    let subj_var = (subj_sum_sq / subj_count as f64) - (subj_mean * subj_mean);
-    let bg_mean = bg_sum / bg_count as f64;
-    let bg_var = (bg_sum_sq / bg_count as f64) - (bg_mean * bg_mean);
+    let subj_mean = subj_sum / u64_f64(subj_count);
+    let subj_var = (subj_sum_sq / u64_f64(subj_count)) - (subj_mean * subj_mean);
+    let bg_mean = bg_sum / u64_f64(bg_count);
+    let bg_var = (bg_sum_sq / u64_f64(bg_count)) - (bg_mean * bg_mean);
 
     let focus_ratio = if bg_var > 0.001 { subj_var / bg_var } else { 10.0 };
 

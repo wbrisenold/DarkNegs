@@ -5,6 +5,7 @@
 
 use crate::color::{chroma, colour_at_chroma, luma_code};
 use crate::frame::Frame;
+use crate::num::{clamped_u8, index_f32, rounded_index};
 
 /// Raster width, pixels.
 pub const SCOPE_W: usize = 256;
@@ -29,6 +30,10 @@ const VECTOR_RING_HALF_WIDTH: f32 = 0.8;
 const VECTOR_AXIS_ALPHA: f32 = 40.0;
 
 /// Five panel modes, in hover-bar order.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed panel-mode set; callers match every variant"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// Luma waveform, white trace.
@@ -100,7 +105,7 @@ impl Planes {
 /// Density maps logarithmically per plane: `ln(1 + count)` scaled so the densest
 /// cell reaches 255, an empty cell stays transparent. The parade shares one
 /// scale across its three panels so the channels stay comparable.
-pub fn planes(frame: &Frame) -> Planes {
+pub fn planes(frame: &Frame<'_>) -> Planes {
     let mut out = Planes {
         rgb: vec![0; PLANE_BYTES],
         luma: vec![0; PLANE_BYTES],
@@ -115,6 +120,8 @@ pub fn planes(frame: &Frame) -> Planes {
 
     let columns: Vec<usize> = (0..width).map(|x| x * SCOPE_W / width).collect();
     let panels: Vec<usize> = (0..width).map(|x| x * PARADE_PANEL / width).collect();
+    let max_x = index_f32(SCOPE_W) - 1.0;
+    let max_y = index_f32(SCOPE_H) - 1.0;
     let mut bins = Bins::new();
 
     for y in 0..height {
@@ -122,15 +129,16 @@ pub fn planes(frame: &Frame) -> Planes {
             let (r, g, b) = (px[0], px[1], px[2]);
             let column = columns[x];
 
-            bins.red[(SCOPE_H - 1 - r as usize) * SCOPE_W + column] += 1;
-            bins.green[(SCOPE_H - 1 - g as usize) * SCOPE_W + column] += 1;
-            bins.blue[(SCOPE_H - 1 - b as usize) * SCOPE_W + column] += 1;
-            bins.luma[(SCOPE_H - 1 - luma_code(r, g, b) as usize) * SCOPE_W + column] += 1;
+            let (red, green, blue) = (usize::from(r), usize::from(g), usize::from(b));
+            bins.red[(SCOPE_H - 1 - red) * SCOPE_W + column] += 1;
+            bins.green[(SCOPE_H - 1 - green) * SCOPE_W + column] += 1;
+            bins.blue[(SCOPE_H - 1 - blue) * SCOPE_W + column] += 1;
+            bins.luma[(SCOPE_H - 1 - usize::from(luma_code(r, g, b))) * SCOPE_W + column] += 1;
 
             let panel = panels[x];
-            bins.parade[(SCOPE_H - 1 - r as usize) * SCOPE_W + panel] += 1;
-            bins.parade[(SCOPE_H - 1 - g as usize) * SCOPE_W + PARADE_GREEN_START + panel] += 1;
-            bins.parade[(SCOPE_H - 1 - b as usize) * SCOPE_W + PARADE_BLUE_START + panel] += 1;
+            bins.parade[(SCOPE_H - 1 - red) * SCOPE_W + panel] += 1;
+            bins.parade[(SCOPE_H - 1 - green) * SCOPE_W + PARADE_GREEN_START + panel] += 1;
+            bins.parade[(SCOPE_H - 1 - blue) * SCOPE_W + PARADE_BLUE_START + panel] += 1;
 
             let [mut cb, mut cr] = chroma([r, g, b]);
             let radius_sq = cb * cb + cr * cr;
@@ -139,12 +147,8 @@ pub fn planes(frame: &Frame) -> Planes {
                 cb *= scale;
                 cr *= scale;
             }
-            let vx = (cb + VECTOR_CENTRE)
-                .round()
-                .clamp(0.0, SCOPE_W as f32 - 1.0) as usize;
-            let vy = (VECTOR_CENTRE - cr)
-                .round()
-                .clamp(0.0, SCOPE_H as f32 - 1.0) as usize;
+            let vx = rounded_index(f64::from((cb + VECTOR_CENTRE).round().clamp(0.0, max_x)));
+            let vy = rounded_index(f64::from((VECTOR_CENTRE - cr).round().clamp(0.0, max_y)));
             bins.vector[vy * SCOPE_W + vx] += 1;
         }
     }
@@ -205,17 +209,19 @@ pub fn planes(frame: &Frame) -> Planes {
 /// One vectorscope cell: trace where samples landed, else graticule, else
 /// transparent.
 fn vector_pixel(x: usize, y: usize, count: u32, lut: &LogLut) -> [u8; 4] {
-    let dx = x as f32 - VECTOR_CENTRE;
-    let dy = VECTOR_CENTRE - y as f32;
+    let dx = index_f32(x) - VECTOR_CENTRE;
+    let dy = VECTOR_CENTRE - index_f32(y);
 
     if count > 0 {
-        let [r, g, b] = colour_at_chroma(dx, dy);
-        return [r, g, b, lut.alpha(count)];
+        let [red, green, blue] = colour_at_chroma(dx, dy);
+        return [red, green, blue, lut.alpha(count)];
     }
 
     let axis_distance = dx.abs().min(dy.abs());
     if axis_distance <= 1.0 {
-        let alpha = (VECTOR_AXIS_ALPHA - axis_distance * 30.0).clamp(0.0, 255.0) as u8;
+        let alpha = clamped_u8(f64::from(
+            (VECTOR_AXIS_ALPHA - axis_distance * 30.0).clamp(0.0, 255.0),
+        ));
         return [255, 255, 255, alpha];
     }
 
@@ -246,7 +252,7 @@ impl LogLut {
         let scale = if peak == 0 {
             0.0
         } else {
-            255.0 / (1.0 + peak as f64).ln()
+            255.0 / (1.0 + f64::from(peak)).ln()
         };
         Self { peak, scale }
     }
@@ -258,7 +264,7 @@ impl LogLut {
         if count >= self.peak {
             return 255;
         }
-        ((1.0 + count as f64).ln() * self.scale) as u8
+        clamped_u8((1.0 + f64::from(count)).ln() * self.scale)
     }
 }
 

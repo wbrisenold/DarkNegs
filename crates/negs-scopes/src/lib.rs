@@ -40,7 +40,7 @@
 //!
 //! # Provenance
 //!
-//! Look is a behavioural port of RapidRAW's analytics panel. No RapidRAW source
+//! Look is a behavioural port of `RapidRAW`'s analytics panel. No `RapidRAW` source
 //! copied or translated; see `NOTICE`.
 
 #![forbid(unsafe_code)]
@@ -48,6 +48,7 @@
 mod color;
 mod frame;
 mod histogram;
+mod num;
 mod plane;
 
 pub use frame::Frame;

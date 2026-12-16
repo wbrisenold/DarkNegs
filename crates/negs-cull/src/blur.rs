@@ -1,4 +1,4 @@
-//! Tile-grid blur analysis, translated from OpenPhotoCull `compute_blur`.
+//! Tile-grid blur analysis, translated from `OpenPhotoCull` `compute_blur`.
 //!
 //! Each 64 px tile accumulates the Laplacian sum and sum of squares, so the
 //! whole frame and every tile come from one pass. A strong sharp region
@@ -6,6 +6,7 @@
 
 use image::GrayImage;
 
+use crate::num::{trunc_usize, usize_f64};
 use crate::types::BlurResult;
 
 /// Sharpness threshold: a tile or frame below this is globally soft.
@@ -13,13 +14,16 @@ pub const SHARP_THRESHOLD: f64 = 100.0;
 /// Analysis tile edge in pixels: ~16×N tiles at 1024 px.
 pub const TILE_SIZE: usize = 64;
 /// Edge tiles smaller than this are too small to mean anything.
-pub const MIN_TILE_PIXELS: u32 = (TILE_SIZE * TILE_SIZE / 4) as u32;
+pub const MIN_TILE_PIXELS: u32 = 1024;
 
 /// What the intent flags need from EXIF.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExifIntent {
+    /// Lens aperture in f-stops.
     pub aperture: Option<f64>,
+    /// Focal length in millimetres.
     pub focal_length_mm: Option<f64>,
+    /// Shutter speed text from EXIF.
     pub shutter_speed: Option<String>,
 }
 
@@ -38,29 +42,27 @@ impl ExifIntent {
     }
 }
 
-pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
-    let (w, h) = (gray.width() as usize, gray.height() as usize);
-    if w < 3 || h < 3 {
-        return blurry_defaults();
-    }
-
-    let pixels = gray.as_raw();
-    let tiles_x = w.div_ceil(TILE_SIZE);
-    let tiles_y = h.div_ceil(TILE_SIZE);
+/// Accumulate Laplacian sum, squares and sample count per tile.
+fn tile_stats(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    tiles_x: usize,
+    tiles_y: usize,
+) -> (Vec<f64>, Vec<f64>, Vec<u32>) {
     let n_tiles = tiles_x * tiles_y;
     let mut tile_sum = vec![0.0f64; n_tiles];
     let mut tile_sum_sq = vec![0.0f64; n_tiles];
     let mut tile_count = vec![0u32; n_tiles];
-
-    for ty in 0..tiles_y {
-        let y_start = (ty * TILE_SIZE).max(1);
-        let y_end = ((ty + 1) * TILE_SIZE).min(h - 1);
+    for tile_y in 0..tiles_y {
+        let y_start = (tile_y * TILE_SIZE).max(1);
+        let y_end = ((tile_y + 1) * TILE_SIZE).min(height - 1);
         if y_start >= y_end {
             continue;
         }
-        for tx in 0..tiles_x {
-            let x_start = (tx * TILE_SIZE).max(1);
-            let x_end = ((tx + 1) * TILE_SIZE).min(w - 1);
+        for tile_x in 0..tiles_x {
+            let x_start = (tile_x * TILE_SIZE).max(1);
+            let x_end = ((tile_x + 1) * TILE_SIZE).min(width - 1);
             if x_start >= x_end {
                 continue;
             }
@@ -68,41 +70,62 @@ pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
             let mut sum_sq = 0.0f64;
             let mut count = 0u32;
             for y in y_start..y_end {
-                let row = y * w;
-                let row_above = (y - 1) * w;
-                let row_below = (y + 1) * w;
+                let row = y * width;
+                let row_above = (y - 1) * width;
+                let row_below = (y + 1) * width;
                 for x in x_start..x_end {
-                    let center = pixels[row + x] as f64;
-                    let top = pixels[row_above + x] as f64;
-                    let bottom = pixels[row_below + x] as f64;
-                    let left = pixels[row + (x - 1)] as f64;
-                    let right = pixels[row + (x + 1)] as f64;
+                    let center = f64::from(pixels[row + x]);
+                    let top = f64::from(pixels[row_above + x]);
+                    let bottom = f64::from(pixels[row_below + x]);
+                    let left = f64::from(pixels[row + (x - 1)]);
+                    let right = f64::from(pixels[row + (x + 1)]);
                     let laplacian = top + bottom + left + right - 4.0 * center;
                     sum += laplacian;
                     sum_sq += laplacian * laplacian;
                     count += 1;
                 }
             }
-            let ti = ty * tiles_x + tx;
-            tile_sum[ti] = sum;
-            tile_sum_sq[ti] = sum_sq;
-            tile_count[ti] = count;
+            let index = tile_y * tiles_x + tile_x;
+            tile_sum[index] = sum;
+            tile_sum_sq[index] = sum_sq;
+            tile_count[index] = count;
         }
     }
+    (tile_sum, tile_sum_sq, tile_count)
+}
 
-    let global_count: u64 = tile_count.iter().map(|&c| c as u64).sum();
+/// Tile and whole-frame blur analysis.
+///
+/// # Panics
+///
+/// Panics when image dimensions do not fit `usize`.
+pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
+    let width = usize::try_from(gray.width()).expect("image width fits usize");
+    let height = usize::try_from(gray.height()).expect("image height fits usize");
+    if width < 3 || height < 3 {
+        return blurry_defaults();
+    }
+
+    let pixels = gray.as_raw();
+    let tiles_x = width.div_ceil(TILE_SIZE);
+    let tiles_y = height.div_ceil(TILE_SIZE);
+    let (tile_sum, tile_sum_sq, tile_count) =
+        tile_stats(pixels, width, height, tiles_x, tiles_y);
+
+    let global_count: u64 = tile_count.iter().map(|&c| u64::from(c)).sum();
     if global_count == 0 {
         return blurry_defaults();
     }
     let global_sum: f64 = tile_sum.iter().sum();
     let global_sum_sq: f64 = tile_sum_sq.iter().sum();
-    let global_mean = global_sum / global_count as f64;
-    let global_variance = (global_sum_sq / global_count as f64) - (global_mean * global_mean);
+    let global_mean = global_sum / crate::num::u64_f64(global_count);
+    let global_variance = (global_sum_sq / crate::num::u64_f64(global_count))
+        - (global_mean * global_mean);
 
     let mut tile_vars: Vec<f64> = (0..tile_sum.len())
         .filter(|&i| tile_count[i] >= MIN_TILE_PIXELS)
         .map(|i| {
-            let n = tile_count[i] as f64;
+            let n = f64::from(tile_count[i]);
             let m = tile_sum[i] / n;
             (tile_sum_sq[i] / n) - (m * m)
         })
@@ -122,9 +145,9 @@ pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
         };
     }
 
-    let mean_tile_variance = tile_vars.iter().sum::<f64>() / tile_vars.len() as f64;
-    let max_tile_variance = tile_vars.iter().cloned().fold(0.0f64, f64::max);
-    let p95_idx = ((tile_vars.len() as f64 * 0.95) as usize).min(tile_vars.len() - 1);
+    let mean_tile_variance = tile_vars.iter().sum::<f64>() / usize_f64(tile_vars.len());
+    let max_tile_variance = tile_vars.iter().copied().fold(0.0f64, f64::max);
+    let p95_idx = trunc_usize(usize_f64(tile_vars.len()) * 0.95).min(tile_vars.len() - 1);
     tile_vars.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let p95_tile_variance = tile_vars[p95_idx];
 
@@ -133,7 +156,7 @@ pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
             if tile_count[i] < MIN_TILE_PIXELS {
                 return false;
             }
-            let n = tile_count[i] as f64;
+            let n = f64::from(tile_count[i]);
             let m = tile_sum[i] / n;
             ((tile_sum_sq[i] / n) - (m * m)) >= SHARP_THRESHOLD
         })
@@ -144,11 +167,11 @@ pub fn compute_blur(gray: &GrayImage, exif: Option<&ExifIntent>) -> BlurResult {
         .filter(|&i| tile_count[i] >= MIN_TILE_PIXELS)
         .count()
         .max(1);
-    let sharp_tile_fraction = sharp_count as f64 / total_valid as f64;
+    let sharp_tile_fraction = usize_f64(sharp_count) / usize_f64(total_valid);
     let largest_sharp_cluster =
-        largest_cluster_size(&sharp_grid, tiles_x, tiles_y) as f64 / total_valid as f64;
+        usize_f64(largest_cluster_size(&sharp_grid, tiles_x, tiles_y)) / usize_f64(total_valid);
 
-    let (bokeh_likely, shake_risk) = exif.map(ExifIntent::intent).unwrap_or((false, false));
+    let (bokeh_likely, shake_risk) = exif.map_or((false, false), ExifIntent::intent);
     let (peak_thresh, frac_thresh, cluster_thresh) = if bokeh_likely {
         (700.0, 0.04, 0.025)
     } else {
@@ -186,7 +209,7 @@ fn blurry_defaults() -> BlurResult {
 }
 
 /// Largest 4-connected sharp region, in tiles.
-pub fn largest_cluster_size(grid: &[bool], w: usize, h: usize) -> usize {
+pub fn largest_cluster_size(grid: &[bool], width: usize, height: usize) -> usize {
     let mut visited = vec![false; grid.len()];
     let mut best = 0usize;
     let mut stack: Vec<usize> = Vec::with_capacity(64);
@@ -199,36 +222,36 @@ pub fn largest_cluster_size(grid: &[bool], w: usize, h: usize) -> usize {
         stack.push(start);
         visited[start] = true;
         let mut size = 0usize;
-        while let Some(i) = stack.pop() {
+        while let Some(index) = stack.pop() {
             size += 1;
-            let x = i % w;
-            let y = i / w;
-            if x > 0 {
-                let n = i - 1;
-                if grid[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
+            let column = index % width;
+            let row = index / width;
+            if column > 0 {
+                let next = index - 1;
+                if grid[next] && !visited[next] {
+                    visited[next] = true;
+                    stack.push(next);
                 }
             }
-            if x + 1 < w {
-                let n = i + 1;
-                if grid[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
+            if column + 1 < width {
+                let next = index + 1;
+                if grid[next] && !visited[next] {
+                    visited[next] = true;
+                    stack.push(next);
                 }
             }
-            if y > 0 {
-                let n = i - w;
-                if grid[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
+            if row > 0 {
+                let next = index - width;
+                if grid[next] && !visited[next] {
+                    visited[next] = true;
+                    stack.push(next);
                 }
             }
-            if y + 1 < h {
-                let n = i + w;
-                if grid[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
+            if row + 1 < height {
+                let next = index + width;
+                if grid[next] && !visited[next] {
+                    visited[next] = true;
+                    stack.push(next);
                 }
             }
         }

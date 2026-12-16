@@ -1,5 +1,5 @@
-//! dHash for duplicate detection, exactly OpenPhotoCull's hasher:
-//! `image_hasher` DoubleGradient, 16×16.
+//! dHash for duplicate detection, exactly `OpenPhotoCull`'s hasher:
+//! `image_hasher` `DoubleGradient`, 16×16.
 
 use image::DynamicImage;
 use image_hasher::{HashAlg, HasherConfig};
@@ -15,9 +15,11 @@ pub fn dhash(image: &DynamicImage) -> Vec<u8> {
 
 /// Lowercase hex, the catalog's storage form.
 pub fn to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
+    for &byte in bytes {
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     out
 }
@@ -63,7 +65,7 @@ mod tests {
         let a = dhash(&image);
         let b = dhash(&image);
         assert_eq!(a, b);
-        assert!(!a.is_empty());
+        assert_ne!(a.len(), 0);
         assert_eq!(a.len(), b.len());
     }
 
