@@ -5408,7 +5408,8 @@ impl Model {
 
     fn run_export(&mut self, destination: PathBuf, engine_choice: ExportEngine, size: ExportSize, save: SaveSettings) {
         let space = save.space_name().to_string();
-        let request = match self.export_request(destination.clone(), engine_choice, size, save) {
+        let staging = engine::staging_path(&destination);
+        let request = match self.export_request(staging.clone(), engine_choice, size, save) {
             Ok(request) => request,
             Err(error) => return self.report(&error),
         };
@@ -5437,6 +5438,10 @@ impl Model {
                 Some(rating) => negs_library::xmp::embed_in_file(&written, rating).map(|_| done).map_err(anyhow::Error::from),
                 None => Ok(done),
             });
+            let outcome = outcome.and_then(|done| {
+                crate::platform::replace_file(&written, &destination).map(|()| done)
+            });
+            let _ = std::fs::remove_file(&written);
             host::post(move |model: &mut Model| {
                 model.exporting = false;
                 model.export = None;

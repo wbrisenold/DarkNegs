@@ -29,7 +29,7 @@ for path in AGENTS.md CLAUDE.md docs/engineering/template-layer.md \
   scripts/agent-capabilities.sh scripts/agent-eval.sh scripts/check-sdk-contract.py \
   scripts/tmux-agent.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh \
   tests/tmux-agent.sh evals/scenarios/bug-fix/check.sh evals/judge-prompt.md \
-  scripts/handoff.sh scripts/ledger.sh scripts/code-map.sh tests/continuity.sh tests/preview_pipeline.sh \
+  scripts/handoff.sh scripts/ledger.sh scripts/code-map.sh tests/continuity.sh tests/preview_pipeline.sh tests/export_pipeline.sh \
   docs/agents/code-map.md \
   bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh; do
   [ -e "$path" ] || { missing=1; printf '     missing %s\n' "$path"; }
@@ -399,6 +399,7 @@ if [ "$continuity_problems" -eq 0 ]; then ok "C27 handoff ledger and map"; else 
 
 # C28 preview lifecycle contract
 if tests/preview_pipeline.sh; then ok "C28 preview pipeline contract"; else bad "C28 preview pipeline contract"; fi
+if tests/export_pipeline.sh; then ok "C29 export pipeline contract"; else bad "C29 export pipeline contract"; fi
 
 printf '\n%s checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

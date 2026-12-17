@@ -96,6 +96,10 @@
   depend on it.
 - `tests/preview_pipeline.sh` is hard gate for these invariants. Update gate and
   focused tests together when changing render lifecycle.
+- Export owns separate full-resolution work and sibling staging. Encode metadata
+  into staging, then atomically replace destination; never write partial export
+  directly to final path. Fast export reuses only export-resolution frame with
+  matching state, colour space and output settings.
 
 ## Build workflow
 
