@@ -82,6 +82,21 @@
 - Performance changes must retain the focused regression checks defined by the Linux CI workflows.
 - Report timings with host, build mode, image dimensions, preview scale, and whether the number is engine-only or end-to-end. CI is one host, not a general performance promise; verify user-visible RAW behaviour apart from tests.
 
+### Preview pipeline contract
+
+- Open path may show placeholder or reduced preview immediately; it must not wait
+  for settled/full-resolution develop before showing usable image.
+- Quick/interative frame is display-ready only. Save Preview, thumbnail filing and
+  Fast export require non-interactive export-resolution frame.
+- Keep one reduced source decode per open photograph. Reuse it across edits,
+  quick/settled renders and film thumbnails; never decode source for each slider.
+- Developed-preview cache entries are keyed by source identity and edit state;
+  changing one photograph must not evict another photograph's valid frame.
+- Full-resolution develop stays export/zoom work. Do not make editor readiness
+  depend on it.
+- `tests/preview_pipeline.sh` is hard gate for these invariants. Update gate and
+  focused tests together when changing render lifecycle.
+
 ## Build workflow
 
 - Local artifact trees are disposable. Reclaim them with
