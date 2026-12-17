@@ -33,5 +33,5 @@ are local; do not publish them to GitHub until the owner asks.
 ## Status
 
 - 01–13: `ready-for-agent`
-- 14: `ready-for-human`; the owner opens the built app. The agent does not drive
-  or screenshot it.
+- 14: `ready-for-human`; the owner opens the built app after the isolated headless Sway
+  check.

@@ -1,3 +1,5 @@
+//! Negs library without a UI: sidecars, ratings, flags, edits, undo and folder listings.
+
 pub mod browse;
 pub mod catalog;
 pub mod catalog_db;

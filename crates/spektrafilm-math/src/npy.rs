@@ -1,4 +1,4 @@
-/// Minimal NumPy `.npy` file loader.
+/// Minimal `NumPy` `.npy` file loader.
 ///
 /// Supports float16 (`<f2`) and float64 (`<f8`) arrays in C order.
 use std::io::Read;
@@ -40,8 +40,7 @@ pub fn load_npy_f32<R: Read>(mut reader: R) -> Result<(Vec<usize>, Vec<f32>), Np
     let shape_str =
         extract_field(&header, "shape").ok_or_else(|| NpyError::Parse("missing shape".into()))?;
     let fortran_order = extract_field(&header, "fortran_order")
-        .map(|s| s.contains("True"))
-        .unwrap_or(false);
+        .is_some_and(|s| s.contains("True"));
 
     if fortran_order {
         return Err(NpyError::Parse("Fortran order not supported".into()));
@@ -127,6 +126,7 @@ fn extract_field(header: &str, key: &str) -> Option<String> {
 }
 
 #[derive(Debug)]
+#[expect(clippy::exhaustive_enums, reason = "closed .npy error set matched exhaustively by callers")]
 pub enum NpyError {
     Io(std::io::Error),
     BadMagic,

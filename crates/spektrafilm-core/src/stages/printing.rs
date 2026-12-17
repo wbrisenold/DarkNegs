@@ -10,14 +10,14 @@ use spektrafilm_math::tetra3d::tetrahedral_interp;
 use crate::params::RuntimeParams;
 use crate::profile::Profile;
 
-/// Build a `steps × steps² × 3` ImageBuf holding the LUT-input cmy
+/// Build a `steps × steps² × 3` `ImageBuf` holding the LUT-input cmy
 /// grid. Layout mirrors Python's `_create_lut_3d`:
 ///
 /// ```text
 ///   reshape(meshgrid(x_r, x_g, x_b, indexing='ij'), (steps², steps, 3))
 /// ```
 ///
-/// → pixel at (col=k, row=i*steps+j) carries cmy = (x_r[i], x_g[j], x_b[k]).
+/// → pixel at (col=k, row=i*steps+j) carries cmy = (`x_r`[i], `x_g`[j], `x_b`[k]).
 /// Running the spectral function on this 2-D image then reshapes back to
 /// a `steps × steps × steps × 3` LUT indexed by `((i, j, k), c)`.
 fn build_lut_grid(steps: usize, data_min: [f64; 3], data_max: [f64; 3]) -> ImageBuf {
@@ -45,7 +45,7 @@ fn build_lut_grid(steps: usize, data_min: [f64; 3], data_max: [f64; 3]) -> Image
 /// tetrahedrally against that LUT. Bit-parity with Python's
 /// `_lut_service.spectral_compute_enlarger(use_lut=True)` path
 /// (experimental's default `apply_lut_3d(method='tetrahedral')`).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 fn print_spectral_via_lut(
     cmy_film: ImageBuf,
     channel_density: &[[f64; 3]],
@@ -72,7 +72,7 @@ fn print_spectral_via_lut(
     // Convert Scalar storage to f64 — no-op cast in precision-f64 mode,
     // a widening in f32 mode. The interpolation runs in f64 regardless to
     // match Python's f64 LUT type.
-    let lut_f64: Vec<f64> = lut_image.data.iter().map(|&v| v as f64).collect();
+    let lut_f64: Vec<f64> = lut_image.data.iter().map(|&v| f64::from(v)).collect();
     apply_lut(cmy_film, &lut_f64, steps, data_min, data_max)
 }
 
@@ -95,9 +95,9 @@ fn apply_lut(
     ];
     let mut out = image;
     out.data.par_chunks_exact_mut(3).for_each(|dst| {
-        let r = (dst[0] as f64 - data_min[0]) * inv[0];
-        let g = (dst[1] as f64 - data_min[1]) * inv[1];
-        let b = (dst[2] as f64 - data_min[2]) * inv[2];
+        let r = (f64::from(dst[0]) - data_min[0]) * inv[0];
+        let g = (f64::from(dst[1]) - data_min[1]) * inv[1];
+        let b = (f64::from(dst[2]) - data_min[2]) * inv[2];
         let v = tetrahedral_interp(lut, steps, r, g, b);
         dst[0] = from_f64(v[0]);
         dst[1] = from_f64(v[1]);
@@ -136,18 +136,18 @@ fn enlarger_lut_bounds(film: &Profile, params: &RuntimeParams) -> ([f64; 3], [f6
 ///
 /// Mirrors Python's `printing.expose` *exactly*, including the
 /// double-log roundtrip:
-///   log_raw_print = log10(max(raw_p * factor_midgray + preflash, 0) + 1e-10)
-///   raw           = 10^log_raw_print * print_exposure * bw_correction
-///   raw           = apply_diffusion_filter_um(raw, ...)   // no-op when inactive
+///   `log_raw_print` = `log10(max(raw_p` * `factor_midgray` + preflash, 0) + 1e-10)
+///   raw           = `10^log_raw_print` * `print_exposure` * `bw_correction`
+///   raw           = `apply_diffusion_filter_um(raw`, ...)   // no-op when inactive
 ///   return         log10(max(raw, 0) + 1e-10)
 /// The +1e-10 floor is applied at *both* log10s — collapsing them to a
 /// single log10 of `max(raw_p * factor_midgray * print_exposure, 0) + 1e-10`
 /// looks equivalent but doubles the epsilon contribution (the inner
 /// 1e-10 survives the 10^x roundtrip and gets multiplied by
-/// print_exposure before the outer 1e-10 is added). The discrepancy
+/// `print_exposure` before the outer 1e-10 is added). The discrepancy
 /// is on the order of 1e-8 in log-space and is the seed of the print
 /// stage's remaining parity drift.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 pub fn expose_calibrated(
     cmy_film: ImageBuf,
     film: &Profile,
@@ -236,7 +236,7 @@ pub fn expose_calibrated(
     // closes the perf gap without changing the math (vForce wraps
     // the same IEEE 754 pow algorithm as libm).
     const BLOCK: usize = 1 << 16;
-    let print_exposure = params.enlarger.print_exposure as f64;
+    let print_exposure = f64::from(params.enlarger.print_exposure);
     // B&W/print scanner exposure correction — Python applies it as a second
     // in-place multiply after print_exposure, so we keep the two multiplies
     // separate (left-to-right) rather than pre-combining the scalars. 1.0 = no-op.
@@ -250,7 +250,7 @@ pub fn expose_calibrated(
     if edf.active {
         let mut lin = log_raw_print;
         lin.data.par_chunks_mut(BLOCK).for_each(|chunk| {
-            let mut tmp: Vec<f64> = chunk.iter().map(|&v| v as f64).collect();
+            let mut tmp: Vec<f64> = chunk.iter().map(|&v| f64::from(v)).collect();
             spektrafilm_math::vforce::exp10_inplace(&mut tmp);
             for (out, &raw) in chunk.iter_mut().zip(tmp.iter()) {
                 *out = spektrafilm_math::precision::from_f64(raw * print_exposure * bw);
@@ -266,21 +266,21 @@ pub fn expose_calibrated(
             spektrafilm_model::diffusion::apply_diffusion_filter_blur(
                 &lin,
                 &dm,
-                pix_um as f64,
+                f64::from(pix_um),
                 backend,
             )
         } else {
-            spektrafilm_model::diffusion::apply_diffusion_filter_um(&lin, &dm, pix_um as f64)
+            spektrafilm_model::diffusion::apply_diffusion_filter_um(&lin, &dm, f64::from(pix_um))
         };
         lin.data.par_iter_mut().for_each(|v| {
-            let x = *v as f64;
+            let x = f64::from(*v);
             *v = spektrafilm_math::precision::from_f64((x.max(0.0) + 1e-10).log10());
         });
         return lin;
     }
 
     log_raw_print.data.par_chunks_mut(BLOCK).for_each(|chunk| {
-        let mut tmp: Vec<f64> = chunk.iter().map(|&v| v as f64).collect();
+        let mut tmp: Vec<f64> = chunk.iter().map(|&v| f64::from(v)).collect();
         spektrafilm_math::vforce::exp10_inplace(&mut tmp);
         for (out, &raw) in chunk.iter_mut().zip(tmp.iter()) {
             let v = raw * print_exposure * bw;
@@ -316,7 +316,7 @@ pub fn develop(
                 return backend.density_curve_interp(log_raw_print, &log_exposure, &curves, 1.0);
             }
             Err(e) => {
-                tracing::error!(error = %e, "print-curve model eval failed; using stored curves")
+                tracing::error!(error = %e, "print-curve model eval failed; using stored curves");
             }
         }
     }
@@ -333,7 +333,7 @@ pub fn develop(
 }
 
 /// Full printing stage with pre-calibrated enlarger.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 pub fn process_with_calibration(
     cmy_film: ImageBuf,
     film: &Profile,
@@ -369,9 +369,9 @@ pub fn process(
 ) -> ImageBuf {
     let illuminant: Vec<f64> = crate::enlarger::enlarger_filtered_illuminant_f64(
         &params.enlarger.illuminant,
-        params.enlarger.c_filter_neutral as f64,
-        (params.enlarger.m_filter_neutral + params.enlarger.m_filter_shift) as f64,
-        (params.enlarger.y_filter_neutral + params.enlarger.y_filter_shift) as f64,
+        f64::from(params.enlarger.c_filter_neutral),
+        f64::from(params.enlarger.m_filter_neutral + params.enlarger.m_filter_shift),
+        f64::from(params.enlarger.y_filter_neutral + params.enlarger.y_filter_shift),
     );
     // f64 throughout for Python parity.
     let channel_density: Vec<[f64; 3]> = film
@@ -418,7 +418,7 @@ pub fn process(
     let midgray_geomean = (midgray_raw[0] * midgray_raw[1] * midgray_raw[2])
         .cbrt()
         .max(1e-10);
-    let normalization_factor = params.enlarger.print_exposure as f64 / midgray_geomean;
+    let normalization_factor = f64::from(params.enlarger.print_exposure) / midgray_geomean;
 
     let log_raw = backend.print_spectral(spektrafilm_gpu::SpectralPrintInput {
         density_cmy: cmy_film,
@@ -446,10 +446,10 @@ fn compute_midgray_film_density(cmy_film: &ImageBuf) -> [f64; 3] {
         let ny = (y as f32 / h as f32 - 0.5) * (h as f32 / max_dim);
         for x in 0..w {
             let nx = (x as f32 / w as f32 - 0.5) * (w as f32 / max_dim);
-            let weight = (-(nx * nx + ny * ny) / (2.0 * sigma * sigma)).exp() as f64;
+            let weight = f64::from((-(nx * nx + ny * ny) / (2.0 * sigma * sigma)).exp());
             let px = cmy_film.get(x as u32, y as u32);
             for c in 0..3 {
-                ws[c] += (px[c] as f64) * weight;
+                ws[c] += f64::from(px[c]) * weight;
             }
             wt += weight;
         }

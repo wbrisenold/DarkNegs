@@ -12,7 +12,7 @@ Keep mask coordinates tied to the source when saving the retained Preview or run
 
 - [ ] Put a strong mask on the left half and crop to the right half. Compare Develop, Save Preview, eligible Fast export and fresh export. No correction moves into the retained half. Repeat with a partial overlap and a straightened crop.
 - [ ] Compare affected and unaffected regions on a deterministic fixture at matched dimensions. Cover the retained frame and a fresh render separately.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

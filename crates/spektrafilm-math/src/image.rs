@@ -1,7 +1,7 @@
 use crate::precision::{Scalar, ZERO};
 use rayon::prelude::*;
 
-/// Contiguous HxWx3 image buffer, row-major, channel-interleaved.
+/// Contiguous `HxWx3` image buffer, row-major, channel-interleaved.
 ///
 /// Pixel type is `Scalar` — f32 by default, f64 with `--features precision-f64`.
 #[derive(Clone)]
@@ -83,7 +83,7 @@ impl ImageBuf {
             .as_chunks::<3>()
             .0
             .iter()
-            .map(|pixel| pixel.as_slice())
+            .map(<[f32; 3]>::as_slice)
     }
 
     pub fn pixels_mut(&mut self) -> impl Iterator<Item = &mut [Scalar]> {
@@ -91,7 +91,7 @@ impl ImageBuf {
             .as_chunks_mut::<3>()
             .0
             .iter_mut()
-            .map(|pixel| pixel.as_mut_slice())
+            .map(<[f32; 3]>::as_mut_slice)
     }
 
     pub fn par_pixels(&self) -> rayon::slice::ChunksExact<'_, Scalar> {
@@ -142,6 +142,7 @@ impl ImageBuf {
     /// | 6   | rotate 90° clockwise    |
     /// | 7   | transverse              |
     /// | 8   | rotate 90° counter-cw   |
+    #[must_use]
     pub fn oriented(self, exif_orientation: u16) -> Self {
         if !(2..=8).contains(&exif_orientation) {
             return self;
@@ -184,6 +185,7 @@ impl ImageBuf {
     }
 
     /// Rotate by `quarter_turns` × 90° clockwise (any integer; taken mod 4).
+    #[must_use]
     pub fn rotated_cw(self, quarter_turns: i32) -> Self {
         let tag = match quarter_turns.rem_euclid(4) {
             1 => 6,
@@ -197,6 +199,7 @@ impl ImageBuf {
     /// Mirrored left to right if `flip`, then turned `quarter_turns` × 90°
     /// clockwise: every orientation a photograph can have. A mirror top to
     /// bottom is `flip` with a half turn. Unflipped, it is `rotated_cw`.
+    #[must_use]
     pub fn flipped_rotated_cw(self, flip: bool, quarter_turns: i32) -> Self {
         if !flip {
             return self.rotated_cw(quarter_turns);
@@ -294,7 +297,7 @@ mod tests {
                 img.set(
                     x,
                     y,
-                    [from_f64(x as f64), from_f64(y as f64), from_f64(0.0)],
+                    [from_f64(f64::from(x)), from_f64(f64::from(y)), from_f64(0.0)],
                 );
             }
         }
@@ -366,7 +369,7 @@ mod tests {
     fn test_orient_empty() {
         let r = ImageBuf::new(0, 5).rotated_cw(1);
         assert_eq!((r.width, r.height), (5, 0));
-        assert!(r.data.is_empty());
+        assert_eq!(r.data, [] as [f32; 0]);
     }
 
     #[test]

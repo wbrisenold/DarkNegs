@@ -29,8 +29,8 @@ fn image() -> ImageBuf {
     let data = (0..w * h)
         .flat_map(|i| {
             let (x, y) = (
-                (i % w) as f64 / (w - 1) as f64,
-                (i / w) as f64 / (h - 1) as f64,
+                f64::from(i % w) / f64::from(w - 1),
+                f64::from(i / w) / f64::from(h - 1),
             );
             let level = 0.002 + 1.4 * x * x;
             [

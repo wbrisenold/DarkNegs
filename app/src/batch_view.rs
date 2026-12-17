@@ -161,6 +161,7 @@ mod tests {
                 file_name: format!("DSC_{i}.jpg"),
                 size: None,
                 look: None,
+                options: None,
                 status: *s,
                 reason: (*s == Status::Failed).then(|| "Out of memory".into()),
                 written: None,

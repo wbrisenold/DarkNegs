@@ -1169,6 +1169,7 @@ pub const ILLUMINANT_K75P_F64: [f64; N_WAVELENGTHS] = [
     0.02568969087910547,
 ];
 
+#[derive(Debug)]
 pub struct HanatosLut {
     pub width: usize,
     pub height: usize,
@@ -1201,7 +1202,7 @@ impl HanatosLut {
 
 /// Pre-computed TC LUT `[size][size][channels]`, maps tc→per-channel film raw.
 /// f64 for calibration precision matching Python.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TcLut {
     pub size: usize,
     pub channels: usize,
@@ -1212,7 +1213,7 @@ pub struct TcLut {
 
 /// CIE xy → triangular/quad coordinates. Port of Python `_tri2quad` (f64).
 ///
-/// Python: x_out = (1 - x_in)^2, y_out = y_in / max(1 - x_in, eps).
+/// Python: `x_out` = (1 - `x_in)^2`, `y_out` = `y_in` / max(1 - `x_in`, eps).
 /// In: CIE xy chromaticity. Out: (tx, ty) in [0,1]² for LUT indexing.
 #[inline]
 pub fn xy_to_tc(x: f64, y: f64) -> (f64, f64) {
@@ -1278,7 +1279,7 @@ pub fn matrix_white(m: &[[f64; 3]; 3]) -> [f64; 3] {
 
 /// Triangular/quad coordinates → CIE xy. Port of Python `_quad2tri`.
 ///
-/// Python: x_out = 1 - sqrt(tx), y_out = ty * sqrt(tx), no epsilon, no clamp.
+/// Python: `x_out` = 1 - sqrt(tx), `y_out` = ty * sqrt(tx), no epsilon, no clamp.
 /// The shared `sqrt(tx)` matters: an epsilon on the y-term shifts the tx=0 edge
 /// off zero and diverges from Python by ~1e-4.
 #[inline]
@@ -1300,7 +1301,7 @@ pub fn xyz_to_xy(xyz: [f32; 3]) -> (f32, f32) {
 }
 
 /// Pre-computed illuminant XYZ white points (Y=1), exact Python match:
-/// sum(illuminant * CMF) / sum(illuminant * CMF_Y) in f64.
+/// sum(illuminant * CMF) / sum(illuminant * `CMF_Y`) in f64.
 const D50_ILLUMINANT_XYZ: [f32; 3] = [0.964220, 1.0, 0.825210]; // from colour-science
 const D55_ILLUMINANT_XYZ: [f32; 3] = [0.956791, 1.0, 0.921367]; // exact Python value
 const D65_ILLUMINANT_XYZ: [f32; 3] = [0.950456, 1.0, 1.089058]; // from sRGB whitepoint
@@ -1330,7 +1331,7 @@ fn known_illuminant_xyz_f64(illuminant: &[f32]) -> Option<[f64; 3]> {
     .map(|(_, xyz)| xyz)
 }
 
-/// Native white point XYZ of a named input colorspace (unknown names: ProPhoto).
+/// Native white point XYZ of a named input colorspace (unknown names: `ProPhoto`).
 pub fn colorspace_white_xyz(name: &str) -> [f32; 3] {
     colorspace_white_xyz_f64(name).map(|v| v as f32)
 }
@@ -1341,7 +1342,7 @@ pub fn colorspace_white_xyz_f64(name: &str) -> [f64; 3] {
     colorspace::RgbColourspace::input(name).whitepoint_xyz
 }
 
-/// RGB→XYZ matrix of a named input colorspace (unknown names: ProPhoto).
+/// RGB→XYZ matrix of a named input colorspace (unknown names: `ProPhoto`).
 pub fn colorspace_to_xyz(name: &str) -> [[f32; 3]; 3] {
     colorspace::mat_f32(colorspace_to_xyz_f64(name))
 }
@@ -1373,9 +1374,9 @@ pub fn illuminant_xyz(illuminant: &[f32]) -> [f32; 3] {
     let n = illuminant.len().min(N_WAVELENGTHS);
     let mut xyz = [0.0f64; 3];
     for i in 0..n {
-        xyz[0] += illuminant[i] as f64 * CMF_X_F64[i];
-        xyz[1] += illuminant[i] as f64 * CMF_Y_F64[i];
-        xyz[2] += illuminant[i] as f64 * CMF_Z_F64[i];
+        xyz[0] += f64::from(illuminant[i]) * CMF_X_F64[i];
+        xyz[1] += f64::from(illuminant[i]) * CMF_Y_F64[i];
+        xyz[2] += f64::from(illuminant[i]) * CMF_Z_F64[i];
     }
     if xyz[1] > 0.0 {
         let s = 1.0 / xyz[1];
@@ -1393,7 +1394,7 @@ pub fn illuminant_to_xy(illuminant: &[f32]) -> (f64, f64) {
 }
 
 /// f64 illuminant XYZ, exact match with Python's `_illuminant_to_xy` →
-/// xy_to_XYZ chain. Pre-computed full-precision XYZ for baked illuminants
+/// `xy_to_XYZ` chain. Pre-computed full-precision XYZ for baked illuminants
 /// (D50/D55/D65/T/K75P), else live SPD integration in f64.
 pub fn illuminant_xyz_f64(illuminant: &[f32]) -> [f64; 3] {
     if let Some(xyz) = known_illuminant_xyz_f64(illuminant) {
@@ -1405,9 +1406,9 @@ pub fn illuminant_xyz_f64(illuminant: &[f32]) -> [f64; 3] {
     let n = illuminant.len().min(N_WAVELENGTHS);
     let mut xyz_unnorm = [0.0f64; 3];
     for i in 0..n {
-        xyz_unnorm[0] += illuminant[i] as f64 * CMF_X_F64[i];
-        xyz_unnorm[1] += illuminant[i] as f64 * CMF_Y_F64[i];
-        xyz_unnorm[2] += illuminant[i] as f64 * CMF_Z_F64[i];
+        xyz_unnorm[0] += f64::from(illuminant[i]) * CMF_X_F64[i];
+        xyz_unnorm[1] += f64::from(illuminant[i]) * CMF_Y_F64[i];
+        xyz_unnorm[2] += f64::from(illuminant[i]) * CMF_Z_F64[i];
     }
     let sum = xyz_unnorm[0] + xyz_unnorm[1] + xyz_unnorm[2];
     if sum <= 0.0 {
@@ -1481,7 +1482,7 @@ pub fn rgb_to_tc_b(
     let dst_white = illuminant_xyz_f64(ref_illuminant);
 
     // Step 1: RGB → XYZ (in colorspace's native white) — f64 throughout
-    let rgb64 = [rgb[0] as f64, rgb[1] as f64, rgb[2] as f64];
+    let rgb64 = [f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2])];
     let xyz_native = [
         rgb_to_xyz[0][0] * rgb64[0] + rgb_to_xyz[0][1] * rgb64[1] + rgb_to_xyz[0][2] * rgb64[2],
         rgb_to_xyz[1][0] * rgb64[0] + rgb_to_xyz[1][1] * rgb64[1] + rgb_to_xyz[1][2] * rgb64[2],
@@ -1532,9 +1533,9 @@ pub fn hanatos2025_rgb_to_raw_with_matrix(
         .par_chunks_exact_mut(3)
         .zip(image.data.par_chunks_exact(3))
         .for_each(|(out, px)| {
-            let r = px[0] as f64;
-            let g = px[1] as f64;
-            let b_in = px[2] as f64;
+            let r = f64::from(px[0]);
+            let g = f64::from(px[1]);
+            let b_in = f64::from(px[2]);
             // RGB → adapted XYZ
             let xyz0 = rgb_to_adapted_xyz[0][0] * r
                 + rgb_to_adapted_xyz[0][1] * g
@@ -1606,9 +1607,9 @@ pub fn hanatos2025_rgb_to_raw_prepared(
         .par_chunks_exact_mut(3)
         .zip(image.data.par_chunks_exact(3))
         .for_each(|(out, px)| {
-            let r = px[0] as f64;
-            let g = px[1] as f64;
-            let b_in = px[2] as f64;
+            let r = f64::from(px[0]);
+            let g = f64::from(px[1]);
+            let b_in = f64::from(px[2]);
             let xyz_native = [
                 rgb_to_xyz[0][0] * r + rgb_to_xyz[0][1] * g + rgb_to_xyz[0][2] * b_in,
                 rgb_to_xyz[1][0] * r + rgb_to_xyz[1][1] * g + rgb_to_xyz[1][2] * b_in,
@@ -1808,8 +1809,8 @@ mod tests {
         ] {
             for pixel in 0..3 {
                 for channel in 0..3 {
-                    let expected = input.data[pixel * 3] as f64 * 3.0 * (channel + 1) as f64;
-                    let got = output.data[pixel * 3 + channel] as f64;
+                    let expected = f64::from(input.data[pixel * 3]) * 3.0 * (channel + 1) as f64;
+                    let got = f64::from(output.data[pixel * 3 + channel]);
                     assert!(
                         (got - expected).abs() <= expected.abs() * 1e-6,
                         "{got} vs {expected}"

@@ -24,12 +24,12 @@ pub struct RgbColourspace {
     pub whitepoint_xyz_unit_y: [f64; 3],
     /// `matrix_RGB_to_XYZ`, the published matrix where colour stores one.
     pub rgb_to_xyz: [[f64; 3]; 3],
-    /// `matrix_XYZ_to_RGB`: for sRGB, Adobe RGB, ProPhoto, ACES2065-1 and
+    /// `matrix_XYZ_to_RGB`: for sRGB, Adobe RGB, `ProPhoto`, ACES2065-1 and
     /// V-Gamut the published inverse, not the exact one.
     pub xyz_to_rgb: [[f64; 3]; 3],
     /// `matrix_RGB_to_RGB(cs, cs)`: applied by `RGB_to_RGB` before output
     /// encoding. Not identity where published matrices don't invert exactly
-    /// (about 1e-4 for ProPhoto).
+    /// (about 1e-4 for `ProPhoto`).
     pub rgb_to_rgb_self: [[f64; 3]; 3],
     pub cctf: Cctf,
     /// CAM16 `D_RGB` and `A_w` with this whitepoint as the adapting white,
@@ -47,7 +47,7 @@ impl RgbColourspace {
         })
     }
 
-    /// The input colourspace `name`; unknown names fall back to ProPhoto RGB,
+    /// The input colourspace `name`; unknown names fall back to `ProPhoto` RGB,
     /// upstream's default input.
     pub fn input(name: &str) -> &'static RgbColourspace {
         Self::find(name).unwrap_or(&PROPHOTO)
@@ -66,10 +66,11 @@ pub static PROPHOTO: RgbColourspace = COLOURSPACES[5];
 /// A colourspace's transfer function pair (`cctf_encoding`/`cctf_decoding`).
 ///
 /// Negative values behave as in colour: linear-toe curves (sRGB, BT.2020,
-/// ROMM, V-Log, DaVinci Intermediate) stay linear below zero; pure gamma curves
+/// ROMM, V-Log, `DaVinci` Intermediate) stay linear below zero; pure gamma curves
 /// (DCI-P3, Adobe RGB) give NaN, colour's `gamma_function` defaulting to
 /// "Indeterminate" (`a ** exponent`).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[expect(clippy::exhaustive_enums, reason = "closed transfer-function set matched exhaustively by the engine")]
 pub enum Cctf {
     Linear,
     /// `eotf_inverse_sRGB` / `eotf_sRGB`.
@@ -225,7 +226,7 @@ pub const XYZ_TO_SRGB: [[f32; 3]; 3] = mat_f32(COLOURSPACES[0].xyz_to_rgb);
 
 /// Convert xy chromaticity to XYZ (Y=1).
 pub fn xy_to_xyz(x: f32, y: f32) -> [f32; 3] {
-    xy_to_xyz_f64(x as f64, y as f64).map(|v| v as f32)
+    xy_to_xyz_f64(f64::from(x), f64::from(y)).map(|v| v as f32)
 }
 
 /// colour's `xyY_to_XYZ(xy_to_xyY(xy))` at Y = 1, with its operation order.
@@ -453,8 +454,7 @@ mod tests {
                 let expected = if i == j { 1.0 } else { 0.0 };
                 assert!(
                     (value - expected).abs() < 1e-4,
-                    "identity adaptation [{i}][{j}]: expected {expected}, got {}",
-                    value
+                    "identity adaptation [{i}][{j}]: expected {expected}, got {value}"
                 );
             }
         }

@@ -147,7 +147,7 @@ impl Model {
         let cancel = self.cull.cancel.clone();
         // Last run's waiting frames are stale; this run fills its own inbox.
         let inbox = self.cull.inbox.clone();
-        inbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        inbox.lock().expect("lock poisoned").clear();
         let jobs = Arc::new(jobs);
         let cursor = Arc::new(AtomicUsize::new(0));
         let left = Arc::new(AtomicUsize::new(WORKERS));
@@ -173,7 +173,7 @@ impl Model {
                     let result = analyzer::analyze_frame_with(&path, &mut scratch);
                     // Wake the UI thread only when the first frame lands: one
                     // post applies the whole batch and syncs the sheet once.
-                    let mut waiting = inbox.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut waiting = inbox.lock().expect("lock poisoned");
                     let wake = waiting.is_empty();
                     waiting.push(CullFrame { generation, key, path, result });
                     drop(waiting);
@@ -202,7 +202,7 @@ impl Model {
     /// Applies every frame waiting for the UI thread. One list invalidation
     /// and one dirty mark for the batch, not one per frame.
     fn cull_drain(&mut self) {
-        let frames: Vec<CullFrame> = std::mem::take(&mut *self.cull.inbox.lock().unwrap_or_else(|e| e.into_inner()));
+        let frames: Vec<CullFrame> = std::mem::take(&mut *self.cull.inbox.lock().expect("lock poisoned"));
         let mut analyses: Vec<(PathBuf, Analysis)> = Vec::new();
         let mut failed = false;
         for frame in frames {

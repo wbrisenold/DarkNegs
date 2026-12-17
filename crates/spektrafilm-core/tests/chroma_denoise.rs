@@ -65,7 +65,7 @@ fn chroma_spread(image: &ImageBuf) -> f64 {
         .flat_map(|y| (10..90).map(move |x| (x, y)))
         .map(|(x, y)| {
             let i = ((y * image.width + x) * 3) as usize;
-            (image.data[i] as f64 / image.data[i + 1] as f64).log2()
+            (f64::from(image.data[i]) / f64::from(image.data[i + 1])).log2()
         })
         .collect();
     let mean = values.iter().sum::<f64>() / values.len() as f64;
@@ -112,8 +112,8 @@ fn the_gpu_chain_matches_the_cpu() {
         let (gpu_out, used) = pipe.process_with_backend(image(), &gpu);
         assert!(used.starts_with("wgpu"), "rendered on {used}");
         let off = pipeline(params(0.0, scan_film)).process(image(), &CpuBackend);
-        let effect = cpu.data.iter().zip(&off.data).map(|(a, b)| (*a as f64 - *b as f64).abs()).fold(0.0, f64::max);
-        let max = cpu.data.iter().zip(&gpu_out.data).map(|(a, b)| (*a as f64 - *b as f64).abs()).fold(0.0, f64::max);
+        let effect = cpu.data.iter().zip(&off.data).map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs()).fold(0.0, f64::max);
+        let max = cpu.data.iter().zip(&gpu_out.data).map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs()).fold(0.0, f64::max);
         eprintln!("amount {amount} scan_film {scan_film}: effect {effect:.3e}, max |gpu - cpu| {max:.3e}");
         assert!(effect > 1e-2, "the filter did nothing");
         assert!(max < 1e-4, "GPU differs from CPU by {max}");
@@ -154,7 +154,7 @@ fn measure_grain() {
                     for x in bx..bx + k {
                         let i = ((y * w + x) * 3) as usize;
                         let v = lcc(&img.data[i..i + 3].iter().map(|v| to_f64(*v) as f32).collect::<Vec<_>>());
-                        for (c, s) in s.iter_mut().enumerate() { *s += v[c] as f64 / (k * k) as f64; }
+                        for (c, s) in s.iter_mut().enumerate() { *s += f64::from(v[c]) / f64::from(k * k); }
                     }
                 }
                 vals.push(s);

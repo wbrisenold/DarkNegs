@@ -28,8 +28,8 @@ short list to Correct.
 - [ ] A test: mark 40 of 60 frames, filter to picked, and the grid shows 40 in
       the same order; unmark 10 and the count follows without a rescan.
 - [ ] A test: the mark filter survives a folder refresh and an app restart.
-- [ ] The owner culls 100 frames on screen with the keys only; this stays unrun
-      until the owner reports it.
+- [ ] The agent culls 100 frames on screen with the keys only in isolated
+      headless Sway and records the result.
 
 **Notes:** Ratings and flags already exist with the Lightroom keys and write to
 `.negs`. What is missing is the narrowing view and the guarantee that a mark is

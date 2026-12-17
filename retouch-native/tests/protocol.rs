@@ -46,6 +46,10 @@ impl Server {
         server
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "tests build each request as a JSON value literal"
+    )]
     fn request(&mut self, request: Value) -> Value {
         writeln!(self.input, "{request}").expect("write request");
         self.input.flush().expect("flush request");
@@ -148,7 +152,13 @@ fn open_and_render_tiff() {
     let mut server = Server::start();
     let path = std::env::temp_dir().join(format!("negs-retouch-{}.tiff", std::process::id()));
     let image: ImageBuffer<Rgb<u16>, Vec<u16>> =
-        ImageBuffer::from_fn(4, 3, |x, y| Rgb([x as u16 * 1000, y as u16 * 2000, 3000]));
+        ImageBuffer::from_fn(4, 3, |x, y| {
+            Rgb([
+                u16::try_from(x).expect("fixture x fits u16") * 1000,
+                u16::try_from(y).expect("fixture y fits u16") * 2000,
+                3000,
+            ])
+        });
     image.save(&path).expect("write TIFF fixture");
     let reply = server.request(json!({
         "id": 12,

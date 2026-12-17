@@ -8,7 +8,7 @@ use spektrafilm_math::gaussian;
 use spektrafilm_math::image::ImageBuf;
 use spektrafilm_math::precision::{Scalar, from_f32, from_f64};
 
-/// Per-pixel glare_amount field: lognormal sample, blur, divide by 100.
+/// Per-pixel `glare_amount` field: lognormal sample, blur, divide by 100.
 ///
 /// Uses the same per-pixel PCG stream as [`compute_random_glare_amount_tiled`]
 /// and `glare_gen.wgsl`, so whole-frame, tiled and GPU renders draw the same
@@ -55,8 +55,8 @@ pub fn compute_random_glare_amount_tiled(
         return vec![Scalar::default(); n_pixels];
     }
     let (ox, oy, full_w) = tile_origin;
-    let m = percent as f64;
-    let s = (roughness * percent) as f64;
+    let m = f64::from(percent);
+    let s = f64::from(roughness * percent);
     let sigma2 = (1.0 + (s * s) / (m * m)).ln();
     let sigma = sigma2.sqrt() as f32;
     let mu = (m.ln() - sigma2 / 2.0) as f32;
@@ -141,9 +141,9 @@ pub fn add_glare(
     let sigma = roughness * amount;
 
     // Random glare amount per pixel.
-    let mu = (amount as f64).ln() - 0.5 * (sigma as f64 / amount as f64).powi(2).ln_1p();
-    let s = ((sigma as f64 / amount as f64).powi(2).ln_1p()).sqrt();
-    let dist = LogNormal::new(mu, s).unwrap_or_else(|_| LogNormal::new(0.0, 1.0).unwrap());
+    let mu = f64::from(amount).ln() - 0.5 * (f64::from(sigma) / f64::from(amount)).powi(2).ln_1p();
+    let s = ((f64::from(sigma) / f64::from(amount)).powi(2).ln_1p()).sqrt();
+    let dist = LogNormal::new(mu, s).unwrap_or_else(|_| LogNormal::new(0.0, 1.0).expect("fallback lognormal has valid parameters"));
     let mut rng = StdRng::seed_from_u64(42);
 
     let mut glare_map: Vec<Scalar> = (0..n_pixels)

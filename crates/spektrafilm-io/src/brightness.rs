@@ -1,7 +1,7 @@
 //! The reference for Prep › Match camera brightness: a RAW's embedded camera
 //! preview, never a new development, as a small sRGB image that
 //! `exposure_placement::place_exposure` fits the developed photograph's
-//! brightness to. FlashRaw supplies the preview and its orientation.
+//! brightness to. `FlashRaw` supplies the preview and its orientation.
 
 use anyhow::Result;
 use spektrafilm_math::image::ImageBuf;
@@ -66,8 +66,8 @@ pub fn file_reference(path: &Path, expected: (u32, u32)) -> Result<image::RgbIma
         return unusable("The photograph couldn’t be read for matching.");
     }
     if !same_shape(
-        width as f64 / height as f64,
-        expected.0 as f64 / expected.1 as f64,
+        f64::from(width) / f64::from(height),
+        f64::from(expected.0) / f64::from(expected.1),
     ) {
         return unusable("The photograph’s orientation couldn’t be matched.");
     }
@@ -120,7 +120,7 @@ pub fn write_reference(rgb: &image::RgbImage, path: &Path) -> Result<()> {
 /// `expected` size (its decoded source). An Adobe RGB preview is converted;
 /// one that says nothing is read as sRGB, as on every platform (cameras and
 /// Lightroom make sRGB previews unless set otherwise); one in another declared
-/// colour space (a DNG's ProPhoto or gray gamma 2.2) is refused.
+/// colour space (a DNG's `ProPhoto` or gray gamma 2.2) is refused.
 pub fn camera_preview(file: &[u8], expected: (u32, u32)) -> Result<image::RgbImage> {
     CameraPreview::read(file)?.reference(expected)
 }
@@ -193,8 +193,8 @@ impl CameraPreview {
             return unusable("The camera preview’s colour space isn’t supported.");
         }
         let (width, height) = rgba.dimensions();
-        let wanted = expected.0 as f64 / expected.1 as f64;
-        if !same_shape(width as f64 / height as f64, wanted) {
+        let wanted = f64::from(expected.0) / f64::from(expected.1);
+        if !same_shape(f64::from(width) / f64::from(height), wanted) {
             // Only previews of another shape pay for the bar search.
             let gray: Vec<u8> = rgba.pixels().map(|p| luma(p.0)).collect();
             let Some((x, y, w, h)) = trimming_bars(&gray, width as usize, height as usize, wanted) else {
@@ -210,10 +210,10 @@ impl CameraPreview {
 /// holds it.
 pub fn reduced(rgba: image::RgbaImage) -> image::RgbImage {
     let (w, h) = rgba.dimensions();
-    let scale = (LONG_SIDE as f64 / w.max(h) as f64).min(1.0);
+    let scale = (f64::from(LONG_SIDE) / f64::from(w.max(h))).min(1.0);
     let (sw, sh) = (
-        ((w as f64 * scale).round() as u32).max(1),
-        ((h as f64 * scale).round() as u32).max(1),
+        ((f64::from(w) * scale).round() as u32).max(1),
+        ((f64::from(h) * scale).round() as u32).max(1),
     );
     let rgb = image::DynamicImage::ImageRgba8(rgba).to_rgb8();
     if (sw, sh) == (w, h) {
@@ -237,7 +237,7 @@ pub fn linear(rgb: image::RgbImage) -> Result<ImageBuf> {
 }
 
 /// The colour space the preview [`camera_preview`] takes from `file` says
-/// it's in, for the Mac, whose ImageIO reads the same preview's pixels: the
+/// it's in, for the Mac, whose `ImageIO` reads the same preview's pixels: the
 /// same rule on every platform. None when nothing says (read as sRGB) or
 /// when `file` has no camera preview.
 pub fn preview_colour_space(file: &[u8]) -> Option<Declared> {
@@ -262,22 +262,22 @@ fn declared_for(file: &[u8], from_thumbnail: bool) -> Option<Declared> {
 pub enum Declared {
     Srgb,
     AdobeRgb,
-    /// Another colour space, such as a DNG preview's ProPhoto: not to be
+    /// Another colour space, such as a DNG preview's `ProPhoto`: not to be
     /// read as sRGB.
     Other,
 }
 
-/// The camera's declared colour space, from the RAW's EXIF (ColorSpace), the
+/// The camera's declared colour space, from the RAW's EXIF (`ColorSpace`), the
 /// maker note (Nikon, Canon and Pentax keep it there), or the EXIF of a JPEG
 /// embedded in the file. None when nothing says.
 pub fn declared_colour_space(file: &[u8]) -> Option<Declared> {
-    let exif = |tiff: &Tiff, ifd0: usize| {
+    let exif = |tiff: &Tiff<'_>, ifd0: usize| {
         tiff.entry(ifd0, 0x8769)
             .and_then(|e| tiff.long(e))
             .map(|o| o as usize)
     };
     let standard =
-        |tiff: &Tiff, ifd: usize| match tiff.entry(ifd, 0xA001).and_then(|e| tiff.short(e)) {
+        |tiff: &Tiff<'_>, ifd: usize| match tiff.entry(ifd, 0xA001).and_then(|e| tiff.short(e)) {
             Some(1) => Some(Declared::Srgb),
             Some(2) => Some(Declared::AdobeRgb),
             _ => None,
@@ -311,11 +311,11 @@ pub fn declared_colour_space(file: &[u8]) -> Option<Declared> {
     None
 }
 
-/// The colour space a DNG says its camera preview is in: PreviewColorSpace
+/// The colour space a DNG says its camera preview is in: `PreviewColorSpace`
 /// (0xC71A) in the preview's own IFD, as Lightroom and Adobe DNG Converter
-/// write it. The IFD is the one FlashRaw's DNG preview selection takes: the first SubIFD
+/// write it. The IFD is the one `FlashRaw`'s DNG preview selection takes: the first `SubIFD`
 /// marked as a reduced-resolution image (`preview_image`), or else IFD0 when
-/// it is one (`thumbnail_image`, `from_thumbnail`). Gray gamma 2.2, ProPhoto
+/// it is one (`thumbnail_image`, `from_thumbnail`). Gray gamma 2.2, `ProPhoto`
 /// and later values are [`Declared::Other`]; None for other files and for
 /// Unknown (0).
 pub fn dng_preview_colour_space(file: &[u8], from_thumbnail: bool) -> Option<Declared> {
@@ -341,7 +341,7 @@ pub fn dng_preview_colour_space(file: &[u8], from_thumbnail: bool) -> Option<Dec
     }
 }
 
-fn maker_note(tiff: &Tiff, ifd0: usize, note: usize) -> Option<Declared> {
+fn maker_note(tiff: &Tiff<'_>, ifd0: usize, note: usize) -> Option<Declared> {
     let (offset, count) = tiff.value_offset(note)?;
     let data = tiff.data.get(offset..offset + count)?;
     let make = tiff
@@ -484,7 +484,7 @@ const ADOBE_TO_SRGB: [[f64; 3]; 3] = [[1.3982832, -0.3982831, 0.0], [0.0, 1.0, 0
 pub fn adobe_to_srgb(rgba: &mut image::RgbaImage) {
     let m = ADOBE_TO_SRGB;
     let decode: Vec<f64> = (0..256)
-        .map(|v| (v as f64 / 255.0).powf(563.0 / 256.0))
+        .map(|v| (f64::from(v) / 255.0).powf(563.0 / 256.0))
         .collect();
     let encode = |v: f64| {
         let v = v.clamp(0.0, 1.0);
@@ -517,7 +517,7 @@ pub fn adobe_to_srgb(rgba: &mut image::RgbaImage) {
 }
 
 pub fn luma(p: [u8; 4]) -> u8 {
-    (0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64).round() as u8
+    (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])).round() as u8
 }
 
 /// The picture inside black bars, when that has the photo's shape, as
@@ -836,7 +836,7 @@ mod tests {
         d.extend(tag.to_le_bytes());
         d.extend(3u16.to_le_bytes());
         d.extend(1u32.to_le_bytes());
-        d.extend((value as u32).to_le_bytes());
+        d.extend(u32::from(value).to_le_bytes());
         d.extend(0u32.to_le_bytes());
         d
     }
@@ -896,8 +896,8 @@ mod tests {
     }
 
     /// A little-endian DNG (or, without `dng_version`, a plain TIFF): IFD0
-    /// with NewSubFileType `main`, PreviewColorSpace `main_space` and SubIFDs,
-    /// each a NewSubFileType and an optional PreviewColorSpace (type, value).
+    /// with `NewSubFileType` `main`, `PreviewColorSpace` `main_space` and `SubIFDs`,
+    /// each a `NewSubFileType` and an optional `PreviewColorSpace` (type, value).
     fn dng(
         dng_version: bool,
         main: u32,
@@ -912,7 +912,7 @@ mod tests {
         };
         let (list_at, sub_at) = (100u32, |i: usize| 200 + 40 * i as u32);
         let mut d = b"II*\0\x08\0\0\0".to_vec();
-        let count = 2 + dng_version as u16 + main_space.is_some() as u16;
+        let count = 2 + u16::from(dng_version) + u16::from(main_space.is_some());
         d.extend(count.to_le_bytes());
         entry(&mut d, 0x00FE, 4, 1, main);
         let subs_value = if subs.len() == 1 { sub_at(0) } else { list_at };
@@ -930,7 +930,7 @@ mod tests {
         }
         for (i, &(kind, space)) in subs.iter().enumerate() {
             d.resize(sub_at(i) as usize, 0);
-            d.extend((1 + space.is_some() as u16).to_le_bytes());
+            d.extend((1 + u16::from(space.is_some())).to_le_bytes());
             entry(&mut d, 0x00FE, 4, 1, kind);
             if let Some((typ, value)) = space {
                 entry(&mut d, 0xC71A, typ, 1, value);
@@ -940,7 +940,7 @@ mod tests {
         d
     }
 
-    /// A DNG's PreviewColorSpace, from the IFD rawler takes the preview from.
+    /// A DNG's `PreviewColorSpace`, from the IFD rawler takes the preview from.
     #[test]
     fn dng_preview_colour_spaces_are_found() {
         // Lightroom: IFD0 a thumbnail, SubIFD 1 the raw, SubIFD 2 the preview.
@@ -1031,7 +1031,7 @@ mod tests {
     fn adobe_rgb_tables_equal_converting_each_pixel() {
         fn per_pixel(rgba: &mut image::RgbaImage) {
             const M: [[f64; 3]; 3] = [[1.3982832, -0.3982831, 0.0], [0.0, 1.0, 0.0], [0.0, -0.0429383, 1.0429383]];
-            let decode: Vec<f64> = (0..256).map(|v| (v as f64 / 255.0).powf(563.0 / 256.0)).collect();
+            let decode: Vec<f64> = (0..256).map(|v| (f64::from(v) / 255.0).powf(563.0 / 256.0)).collect();
             let encode = |v: f64| {
                 let v = v.clamp(0.0, 1.0);
                 let e = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };

@@ -13,7 +13,7 @@ Reserve unique temporary files beside the destination. Publish each file once it
 - [ ] Export three small photographs with different looks, two rated and one unrated. Read all three files, compare each with its own single export and inspect the ratings. Repeat with Replace, Skip and Add a Number. Cancel or fail rendering and metadata writing. The old destination survives a failed replacement. Resume skips only files actually delivered. Confirm a Lightroom handoff receives every readable 16-bit TIFF.
 - [ ] Check destination contents and the recovery journal after a simulated interruption between encoding and publication.
 - [ ] Place unrelated files at candidate Retouch and social export temporary names. Verify their bytes survive success, failure and cancellation.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

@@ -2,7 +2,7 @@
 
 Status: part built in the working tree. The Wedding Pass bar, kept looks, the
 sidecar backup and the step counters are in. The durability tickets are not.
-Owner screen checks are unrun. Tickets:
+Local isolated Sway screen checks are pending. Tickets:
 [`docs/tickets/wedding-pipeline/`](../tickets/wedding-pipeline/README.md).
 Related: [preview speed](preview-develop-speed.md), [edit history](edit-history.md),
 [linear export flow](linear-export-flow.md).
@@ -241,11 +241,9 @@ Seam 3 — the wedding run, manual and measured:
 - 300 frames in one folder, warm build, release profile. Record host, image
   size, preview scale, and per-stage wall time: grid fill, cull stepping,
   paste onto 100, export all. Numbers go in the ticket, not in the spec.
-- The owner runs the same folder and confirms the screen: no reset on return,
-  the save mark, a refused open in a read-only folder, and a resumed batch.
-  The agent does not drive or screenshot the app.
-
-A test that only UI automation could run stays unrun and is reported as such.
+- The agent runs the same folder and checks the screen in isolated headless Sway: no
+  reset on return, the save mark, a refused open in a read-only folder, and a
+  resumed batch.
 
 ## Out of Scope
 

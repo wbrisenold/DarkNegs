@@ -11,17 +11,17 @@ fn root() -> PathBuf {
 }
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(root().join("docs/sidecar-fixtures").join(name)).unwrap()
+    std::fs::read(root().join("docs/sidecar-fixtures").join(name)).expect("read fixture")
 }
 
 /// What the macOS app's encoder (`PhotoSidecar.encode`) writes for the
 /// fixture, made with Foundation on macOS 26.
 fn mac_encoded(name: &str) -> Vec<u8> {
-    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mac-encoded").join(name)).unwrap()
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mac-encoded").join(name)).expect("read Mac fixture")
 }
 
 fn table(version: i64) -> DefaultsTable {
-    DefaultsTable::load(&root().join("data"), version).unwrap()
+    DefaultsTable::load(&root().join("data"), version).expect("load defaults table")
 }
 
 const FIXTURES: [&str; 7] =
@@ -35,7 +35,7 @@ fn every_fixture_reads_and_rewrites_byte_for_byte() {
     let names: Vec<String> = std::fs::read_dir(root().join("docs/sidecar-fixtures"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".negs"))
+        .filter(|n| Path::new(n).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("negs")))
         .collect();
     assert_eq!(names.len(), FIXTURES.len(), "a new fixture needs its Mac encoding in tests/mac-encoded: {names:?}");
     for name in FIXTURES {

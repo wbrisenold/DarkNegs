@@ -107,7 +107,7 @@ fn cine_pipeline_matches_python_with_and_without_luts() {
             assert_eq!(output.data.len(), expected.len());
             for (i, (&got, &want)) in output.data.iter().zip(expected).enumerate() {
                 assert!(
-                    got.is_finite() && (got as f64 - want).abs() < tolerance,
+                    got.is_finite() && (f64::from(got) - want).abs() < tolerance,
                     "{} -> {}, LUT={lut}, component {i}: {got} vs {want}",
                     case.film,
                     case.paper

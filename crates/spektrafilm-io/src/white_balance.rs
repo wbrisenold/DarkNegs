@@ -1,5 +1,5 @@
 //! RAW import white balance. See docs/raw-white-balance.md for upstream
-//! provenance. Native RAW development is FlashRaw.
+//! provenance. Native RAW development is `FlashRaw`.
 
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
@@ -140,6 +140,7 @@ impl Default for RawWhiteBalance {
 impl RawWhiteBalance {
     /// What the decoder uses: the temperature and tint only in Custom mode.
     /// Two settings with the same effective value decode identically.
+    #[must_use]
     pub fn effective(self) -> Self {
         if matches!(
             self.mode,
@@ -300,7 +301,7 @@ pub fn darktable_camera_white_balance(
 fn compact(value: &str) -> String {
     value
         .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .flat_map(char::to_lowercase)
         .collect()
 }
@@ -423,7 +424,7 @@ fn adjustment_matrix(temperature: f64, tint: f64, method: RawWhiteBalanceMethod)
 }
 
 /// Temperature/tint candidate selected from the RAW-developed source using
-/// RawTherapee's spectral-reference ITCWB approach. The compact reference
+/// `RawTherapee`'s spectral-reference ITCWB approach. The compact reference
 /// table is generated from its 429 measured reflectance spectra.
 #[derive(Clone, Copy, Debug)]
 pub struct ItcwbEstimate {
@@ -435,14 +436,13 @@ pub struct ItcwbEstimate {
 const ITCWB_REFERENCES: &[u8] = include_bytes!("itcwb_reference_xy.bin");
 
 fn reference_xy() -> Vec<[f64; 2]> {
-    let count = u32::from_le_bytes(ITCWB_REFERENCES[0..4].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(ITCWB_REFERENCES[0..4].try_into().expect("ITCWB reference header is 4 bytes")) as usize;
     (0..count)
         .map(|i| {
             let offset = 4 + i * 8;
             [
-                f32::from_le_bytes(ITCWB_REFERENCES[offset..offset + 4].try_into().unwrap()) as f64,
-                f32::from_le_bytes(ITCWB_REFERENCES[offset + 4..offset + 8].try_into().unwrap())
-                    as f64,
+                f64::from(f32::from_le_bytes(ITCWB_REFERENCES[offset..offset + 4].try_into().expect("ITCWB x sample is 4 bytes"))),
+                f64::from(f32::from_le_bytes(ITCWB_REFERENCES[offset + 4..offset + 8].try_into().expect("ITCWB y sample is 4 bytes"))),
             ]
         })
         .collect()
@@ -469,7 +469,7 @@ pub fn estimate_itcwb_with_method(
     let stride = ((image.pixel_count() / 256).max(1)) * 3;
     let mut samples = Vec::with_capacity(256);
     for pixel in image.data.as_chunks::<3>().0.iter().step_by(stride / 3) {
-        let rgb = [pixel[0] as f64, pixel[1] as f64, pixel[2] as f64];
+        let rgb = [f64::from(pixel[0]), f64::from(pixel[1]), f64::from(pixel[2])];
         let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         if !y.is_finite() || !(0.015..0.95).contains(&y) {
             continue;
@@ -534,10 +534,10 @@ pub fn estimate_itcwb_with_method(
     let mut best = (f64::INFINITY, 6504.0, 1.0);
     for temperature in (2000..=12000).step_by(250) {
         for tint_step in -6..=6 {
-            let tint = 1.0 + tint_step as f64 * 0.05;
-            let candidate = score(temperature as f64, tint);
+            let tint = 1.0 + f64::from(tint_step) * 0.05;
+            let candidate = score(f64::from(temperature), tint);
             if candidate < best.0 {
-                best = (candidate, temperature as f64, tint);
+                best = (candidate, f64::from(temperature), tint);
             }
         }
     }
@@ -548,10 +548,10 @@ pub fn estimate_itcwb_with_method(
     let high_g = (best.2 + 0.10).min(1.30);
     for temperature in (low_t..=high_t).step_by(50) {
         for tint_step in 0..=20 {
-            let tint = low_g + (high_g - low_g) * tint_step as f64 / 20.0;
-            let candidate = score(temperature as f64, tint);
+            let tint = low_g + (high_g - low_g) * f64::from(tint_step) / 20.0;
+            let candidate = score(f64::from(temperature), tint);
             if candidate < best.0 {
-                best = (candidate, temperature as f64, tint);
+                best = (candidate, f64::from(temperature), tint);
             }
         }
     }
@@ -579,11 +579,11 @@ pub fn estimate_neutral_white_balance(
     ensure!(x.is_finite() && y.is_finite() && (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y),
         "Click inside the photograph to sample white balance");
 
-    let center_x = (x * image.width as f64).floor() as i64;
-    let center_y = (y * image.height as f64).floor() as i64;
+    let center_x = (x * f64::from(image.width)).floor() as i64;
+    let center_y = (y * f64::from(image.height)).floor() as i64;
     let mut channels: [Vec<f64>; 3] = std::array::from_fn(|_| Vec::with_capacity(49));
-    for py in (center_y - 3).max(0)..=(center_y + 3).min(image.height as i64 - 1) {
-        for px in (center_x - 3).max(0)..=(center_x + 3).min(image.width as i64 - 1) {
+    for py in (center_y - 3).max(0)..=(center_y + 3).min(i64::from(image.height) - 1) {
+        for px in (center_x - 3).max(0)..=(center_x + 3).min(i64::from(image.width) - 1) {
             let rgb = image.get(px as u32, py as u32).map(f64::from);
             let luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
             if !rgb.iter().all(|v| v.is_finite() && *v >= 0.0)
@@ -623,10 +623,10 @@ pub fn estimate_neutral_white_balance(
     let mut best = (f64::INFINITY, 154.0, 1.0);
     for mired in (40..=600).step_by(8) {
         for tint_step in 0..=12 {
-            let tint = 0.7 + tint_step as f64 * 0.05;
-            let candidate = score(mired as f64, tint);
+            let tint = 0.7 + f64::from(tint_step) * 0.05;
+            let candidate = score(f64::from(mired), tint);
             if candidate < best.0 {
-                best = (candidate, mired as f64, tint);
+                best = (candidate, f64::from(mired), tint);
             }
         }
     }
@@ -635,9 +635,9 @@ pub fn estimate_neutral_white_balance(
     let low_tint = (best.2 - 0.05).max(0.7);
     let high_tint = (best.2 + 0.05).min(1.3);
     for step in 0..=32 {
-        let mired = low_mired + (high_mired - low_mired) * step as f64 / 32.0;
+        let mired = low_mired + (high_mired - low_mired) * f64::from(step) / 32.0;
         for tint_step in 0..=20 {
-            let tint = low_tint + (high_tint - low_tint) * tint_step as f64 / 20.0;
+            let tint = low_tint + (high_tint - low_tint) * f64::from(tint_step) / 20.0;
             let candidate = score(mired, tint);
             if candidate < best.0 {
                 best = (candidate, mired, tint);

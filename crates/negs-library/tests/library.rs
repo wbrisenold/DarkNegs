@@ -17,9 +17,9 @@ impl Folder {
     fn new(tag: &str, photos: &[&str]) -> Folder {
         let dir = std::env::temp_dir().join(format!("negs-library-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("photos")).unwrap();
+        std::fs::create_dir_all(dir.join("photos")).expect("create test folder");
         for name in photos {
-            std::fs::write(dir.join("photos").join(name), name.as_bytes()).unwrap();
+            std::fs::write(dir.join("photos").join(name), name.as_bytes()).expect("write test photo");
         }
         Folder(dir)
     }
@@ -44,7 +44,7 @@ impl Folder {
                 id_seed: Some(7),
             },
         )
-        .unwrap()
+        .expect("open test library")
     }
 
     fn sidecar(&self, name: &str) -> Option<String> {
@@ -52,7 +52,7 @@ impl Folder {
     }
 
     fn raw(&self, name: &str) -> Option<Json> {
-        sidecar::read_raw(&self.photo(name)).unwrap()
+        sidecar::read_raw(&self.photo(name)).expect("read sidecar")
     }
 }
 
@@ -284,7 +284,7 @@ fn duplicates_are_named_and_removed_as_on_the_mac() {
 
     // The photograph alone leaves its sidecar: its first duplicate takes its place.
     let plan = library.delete_plan(std::slice::from_ref(&raw));
-    assert!(plan.files.is_empty());
+    assert_eq!(plan.files.len(), 0);
     assert_eq!(library.delete_question(&plan).message, "Remove “IMG_1.CR3”?");
     let outcome = library.delete(&plan);
     assert!(outcome.error.is_none());
@@ -361,7 +361,7 @@ fn a_newer_or_unreadable_sidecar_is_never_written() {
     assert!(opened.problem.is_some());
     library.edit(with_contrast(library.state().unwrap(), 0.5));
     library.save().unwrap();
-    library.reset_edits(&[a.clone(), b.clone()]);
+    library.reset_edits(&[a.clone(), b]);
     library.duplicate(std::slice::from_ref(&a));
     assert_eq!(std::fs::read(sidecar_path(&folder.photo("a.jpg"))).unwrap(), newer);
     assert_eq!(std::fs::read(sidecar_path(&folder.photo("b.jpg"))).unwrap(), b"{ not json");
@@ -433,9 +433,9 @@ fn a_batch_reads_stored_edits_and_stores_the_match_it_solved() {
     // With the catalog known: a film it lacks is named.
     let mut defaults = library.defaults().clone();
     defaults.films.insert(state.film.clone(), false);
-    defaults.papers.insert(state.paper.clone());
+    defaults.papers.insert(state.paper);
     library.set_defaults(defaults);
-    assert!(library.export_edits(&a).unwrap().missing.is_empty());
+    assert_eq!(library.export_edits(&a).unwrap().missing.len(), 0);
     let mut raw = folder.raw("a.jpg").unwrap();
     raw.set_at("variants.0.edits.film", Json::string("no_such_film"));
     sidecar::write_raw(&folder.photo("a.jpg"), Some(&raw)).unwrap();

@@ -1,8 +1,8 @@
 //! Identify DNG before trying a generic TIFF raster decoder. IFD0 can be a
 //! perfectly decodable RGB thumbnail, not the photograph's sensor data.
 
-/// Whether a classic TIFF's IFD0 contains DNGVersion (50706). DNG requires
-/// this tag in IFD0, including when the RAW image lives in a SubIFD. Inspect
+/// Whether a classic TIFF's IFD0 contains `DNGVersion` (50706). DNG requires
+/// this tag in IFD0, including when the RAW image lives in a `SubIFD`. Inspect
 /// only the directory, without decoding pixels, trusting offsets or scanning
 /// arbitrary image data for a byte signature. A malformed identified DNG must
 /// fail RAW development, not fall back to its thumbnail.

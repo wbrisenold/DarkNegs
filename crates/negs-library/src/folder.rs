@@ -21,7 +21,7 @@ pub const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "tif", "tiff"];
 pub const CAMERA_PICTURE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "heic", "heif", "hif"];
 
 fn extension(path: &Path) -> String {
-    path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    path.extension().map_or_else(String::new, |e| e.to_string_lossy().to_lowercase())
 }
 
 /// Whether Negs lists the file as a photograph.
@@ -30,10 +30,12 @@ pub fn is_photo(path: &Path) -> bool {
     IMAGE_EXTENSIONS.contains(&ext.as_str()) || RAW_EXTENSIONS.contains(&ext.as_str())
 }
 
+/// Whether `path` is a RAW file.
 pub fn is_raw(path: &Path) -> bool {
     RAW_EXTENSIONS.contains(&extension(path).as_str())
 }
 
+/// Whether `path` is a camera picture beside a RAW.
 pub fn is_camera_picture(path: &Path) -> bool {
     CAMERA_PICTURE_EXTENSIONS.contains(&extension(path).as_str())
 }
@@ -42,20 +44,25 @@ pub fn is_camera_picture(path: &Path) -> bool {
 /// changed without reading it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PhotoFile {
+    /// Full path of the file.
     pub path: PathBuf,
+    /// File name without its directory.
     pub name: String,
+    /// Last modification time, when known.
     pub modified: Option<SystemTime>,
+    /// File size in bytes, when known.
     pub size: Option<u64>,
 }
 
 impl PhotoFile {
+    /// Lists `path`, reading metadata when `metadata` is absent.
     pub fn new(path: PathBuf, metadata: Option<&std::fs::Metadata>) -> PhotoFile {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let metadata = metadata.cloned().or_else(|| std::fs::metadata(&path).ok());
         PhotoFile {
             name,
             modified: metadata.as_ref().and_then(|m| m.modified().ok()),
-            size: metadata.as_ref().map(|m| m.len()),
+            size: metadata.as_ref().map(std::fs::Metadata::len),
             path,
         }
     }
@@ -66,7 +73,9 @@ impl PhotoFile {
 /// picture, which is then not a photograph of its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
+    /// Photographs in name order.
     pub photos: Vec<PhotoFile>,
+    /// Sidecar files by photograph file stem.
     pub sidecars: HashMap<String, PhotoFile>,
     /// RAW → its camera JPEG (or HEIF).
     pub companions: HashMap<PathBuf, PathBuf>,
@@ -87,6 +96,11 @@ fn hidden(name: &str, _metadata: &std::fs::Metadata) -> bool {
 /// Lists `directory` (`PhotoFolder.listing`). Hidden files, such as a
 /// sidecar's temporary file, are skipped, and so is anything that isn't a
 /// regular file.
+///
+/// # Errors
+///
+/// Returns an error when `directory` cannot be read.
+#[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether camera JPEGs pair with RAW")]
 pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
     let mut listing = Listing::default();
     let mut heifs: Vec<PathBuf> = Vec::new();
@@ -102,7 +116,7 @@ pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
             continue;
         }
         let Ok(metadata) = entry.metadata() else { continue };
-        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) || hidden(&name, &metadata) {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) || hidden(&name, &metadata) {
             continue;
         }
         if heif {
@@ -111,7 +125,7 @@ pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
         }
         let file = PhotoFile::new(path, Some(&metadata));
         if is_sidecar {
-            let key = file.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let key = file.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
             listing.sidecars.insert(key, file);
         } else {
             listing.photos.push(file);
@@ -127,7 +141,7 @@ pub fn listing(directory: &Path, pairing: bool) -> io::Result<Listing> {
 /// The name a RAW and its camera picture share: `img_0412` for both
 /// `IMG_0412.CR3` and `IMG_0412.jpg`.
 fn stem(path: &Path) -> String {
-    path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+    path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_lowercase())
 }
 
 /// Takes each RAW's camera picture out of the photographs: the first in
@@ -214,7 +228,7 @@ fn base_letter(c: char) -> (char, u32) {
     let lower = c.to_lowercase().next().unwrap_or(c);
     for (base, accented) in TABLE {
         if let Some(position) = accented.chars().position(|a| a == lower) {
-            return (*base, position as u32 + 1);
+            return (*base, u32::try_from(position).map_or(1, |p| p + 1));
         }
     }
     (lower, 0)
@@ -255,7 +269,7 @@ fn elements(name: &str) -> Vec<Element> {
             out.push(Element { primary: Primary::Letter(base), accent, upper: c.is_uppercase(), zeros: 0 });
             continue;
         } else {
-            Primary::Other(c as u32)
+            Primary::Other(u32::from(c))
         };
         out.push(Element { primary, accent: 0, upper: false, zeros: 0 });
     }
@@ -312,7 +326,7 @@ mod tests {
         let found = listing(&dir, true).unwrap();
         assert_eq!(found.photos.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["a2.png", "a10.png", "b.jpg"]);
         let mut sidecars: Vec<&str> = found.sidecars.keys().map(String::as_str).collect();
-        sidecars.sort();
+        sidecars.sort_unstable();
         assert_eq!(sidecars, ["B.JPG", "a2.png", "orphan.cr3"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }

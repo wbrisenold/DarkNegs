@@ -2,7 +2,7 @@
 //! (σ < 3) reflects with the edge sample repeated, the IIR (σ ≥ 3) starts from
 //! the edge samples, and the diffusion filter pads with numpy `reflect`. The
 //! fields carry bright pixels on two edges and in a corner, and some kernels
-//! are wider than the field. Frozen by scripts/parity/freeze_blur_edges_reference.py.
+//! are wider than the field. Frozen by `scripts/parity/freeze_blur_edges_reference.py`.
 
 use serde::Deserialize;
 use spektrafilm_gpu::cpu_backend::CpuBackend;
@@ -110,7 +110,7 @@ fn assert_close(got: &[Scalar], expected: &[f64], what: &str) {
     let (i, err) = got
         .iter()
         .zip(expected)
-        .map(|(&g, &e)| (g as f64 - e).abs())
+        .map(|(&g, &e)| (f64::from(g) - e).abs())
         .enumerate()
         .fold(
             (0, 0.0f64),

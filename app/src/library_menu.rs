@@ -45,8 +45,6 @@ pub enum Command {
     FilterUnedited,
     /// "Export 3 Photographs…": the export card (ticket 48).
     Export,
-    /// "New Carousel…": the selection into a fresh project.
-    NewCarousel,
     Lightroom(negs_app::lightroom::Kind),
     /// The `index`th entry of the film's or paper's stock menu, with the
     /// tiles off (`stock_entries`); `read_as`: Read as's films.
@@ -298,7 +296,6 @@ pub fn context_entries(app: &NegsApp, targets: &[Item], in_grid: bool, offer: &n
     out.push(rule());
     // Ticket 48: the batch card for these, and Lightroom when installed.
     out.push(entry(if count > 1 { format!("Export {count} Photographs…") } else { "Export…".into() }, None, model.can_export_any(), false, Command::Export));
-    out.push(entry(if count > 1 { format!("New Carousel from {count} Photographs…") } else { "New Carousel…".into() }, None, count > 0, false, Command::NewCarousel));
     for kind in model.lightroom_kinds() {
         out.push(entry(negs_app::lightroom::menu_title(kind, count), None, model.can_open_in_lightroom(kind), false, Command::Lightroom(kind)));
     }
@@ -494,10 +491,6 @@ impl NegsApp {
                 self.begin_new_album(cx);
                 return;
             }
-            Command::NewCarousel => {
-                crate::export_card::open_carousel_selection(self, cx);
-                return;
-            }
             Command::LibraryCullSettings => {
                 self.library.cull_settings = Some(self.model.browse.settings().clone());
                 cx.notify();
@@ -533,7 +526,7 @@ impl NegsApp {
         let model = &mut self.model;
         match command {
             Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..)
-            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum | Command::NewCarousel
+            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum
             | Command::LibraryCullSettings | Command::LibraryMosaic(..) | Command::LibraryTile(..) | Command::LibraryInspector(..)
             | Command::LibraryReview => {}
             Command::Export => {

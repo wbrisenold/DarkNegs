@@ -1,5 +1,5 @@
 //! Auto exposure against frozen upstream experimental 28bf883 references
-//! (scripts/parity/freeze_autoexposure_reference.py): the full-frame metering
+//! (`scripts/parity/freeze_autoexposure_reference.py)`: the full-frame metering
 //! preview and `measure_raw_autoexposure_ev` for every metering method.
 
 use serde::Deserialize;
@@ -45,7 +45,7 @@ fn fixture() -> Fixture {
 
 /// The fixture's integer-generated frame (`frame` in the freeze script).
 fn frame(height: u32, width: u32, offset: f64, scale: f64) -> ImageBuf {
-    let (h, w) = (height as i64, width as i64);
+    let (h, w) = (i64::from(height), i64::from(width));
     let mut data = Vec::with_capacity((h * w * 3) as usize);
     for y in 0..h {
         for x in 0..w {

@@ -1,9 +1,9 @@
 //! The GPU-resident chain applies the enlarger preflash as the CPU does:
 //! `(raw × factor + preflash) × print_exposure × bw`. Without enlarger
-//! diffusion the GPU folds `print_exposure × bw` into the print_spectral
+//! diffusion the GPU folds `print_exposure × bw` into the `print_spectral`
 //! normalization, so the preflash has to be scaled with it — a print
 //! exposure ≠ 1 or scanner white correction otherwise shifts the whole
-//! print (IMG_0316 + COOKED rendered ~6 ΔE00 brighter on the GPU).
+//! print (`IMG_0316` + COOKED rendered ~6 ΔE00 brighter on the GPU).
 
 use spektrafilm_core::{
     color_reference::ColorReference, params::RuntimeParams, pipeline::Pipeline, profile,
@@ -30,8 +30,8 @@ fn image() -> ImageBuf {
     let data = (0..w * h)
         .flat_map(|i| {
             let (x, y) = (
-                (i % w) as f64 / (w - 1) as f64,
-                (i / w) as f64 / (h - 1) as f64,
+                f64::from(i % w) / f64::from(w - 1),
+                f64::from(i / w) / f64::from(h - 1),
             );
             let level = 0.002 + 1.4 * x * x;
             [
@@ -88,7 +88,7 @@ fn preflash_with_print_exposure_scale_matches_the_cpu() {
             pipe.preflash_raw(),
         )
         .printing_exposure_correction;
-        let scale = print_exposure as f64 * correction;
+        let scale = f64::from(print_exposure) * correction;
         assert!(
             (scale - 1.0).abs() > 0.05,
             "{case}: exposure scale {scale} doesn't exercise the fold"
@@ -100,7 +100,7 @@ fn preflash_with_print_exposure_scale_matches_the_cpu() {
             .data
             .iter()
             .zip(&gpu_out.data)
-            .map(|(a, b)| (*a as f64 - *b as f64).abs())
+            .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
             .fold(0.0, f64::max);
         eprintln!("{case}: exposure scale {scale:.4}, max |gpu - cpu| {max:.3e}");
         assert!(max < 1e-4, "{case}: GPU scan differs from CPU by {max}");

@@ -30,7 +30,7 @@ fn image() -> ImageBuf {
     let data = (0..w * h)
         .flat_map(|i| {
             let (x, y) = (i % w, i / w);
-            let t = (x as f64 / w as f64) * 0.8 + (y as f64 / h as f64) * 0.2;
+            let t = (f64::from(x) / f64::from(w)) * 0.8 + (f64::from(y) / f64::from(h)) * 0.2;
             [0.02 + 0.5 * t, 0.03 + 0.45 * t, 0.05 + 0.35 * t]
         })
         .map(from_f64)

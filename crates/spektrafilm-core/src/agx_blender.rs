@@ -1,11 +1,11 @@
-//! Blender's reference AgX Base view transform, not the compact Negs fit.
+//! Blender's reference `AgX` Base view transform, not the compact Negs fit.
 //!
 //! This reproduces the `AgX` view (display transform `AgX Base Rec.1886`) from
 //! Blender v4.5.0's `release/datafiles/colormanagement/config.ocio`:
 //!
-//! 1. Linear Rec.709 -> ACES2065-1 -> Linear FilmLight E-Gamut.
+//! 1. Linear Rec.709 -> ACES2065-1 -> Linear `FilmLight` E-Gamut.
 //! 2. `AllocationTransform` lg2 over [-12.47393, 12.5260688117].
-//! 3. Optional AgX look (Punchy, Greyscale, contrast looks), baked from the
+//! 3. Optional `AgX` look (Punchy, Greyscale, contrast looks), baked from the
 //!    configuration's `LookTransform` in its `AgX Log` process space.
 //! 4. `AgX_Base_sRGB` formation table (57³), tetrahedral interpolation.
 //! 5. Rec.1886 (gamma 2.4) decode, leaving linear Rec.709.
@@ -36,7 +36,7 @@ use crate::params::AgxLook;
 const LOG2_MIN: f64 = -12.47393;
 const LOG2_MAX: f64 = 12.5260688117;
 
-/// Linear Rec.709 to Linear FilmLight E-Gamut: the two matrices in Blender's
+/// Linear Rec.709 to Linear `FilmLight` E-Gamut: the two matrices in Blender's
 /// `AgX Base Rec.1886` view transform, multiplied and rounded to f64.
 const TO_E_GAMUT: [[f64; 3]; 3] = [
     [0.559463064919659, 0.30477582028409733, 0.1358129409288712],
@@ -47,7 +47,7 @@ const TO_E_GAMUT: [[f64; 3]; 3] = [
 static LUT: OnceLock<Lut3d> = OnceLock::new();
 static LOOK_LUTS: OnceLock<Vec<Lut3d>> = OnceLock::new();
 
-/// Apply Blender AgX Base to a linear scan in `output_color_space`'s
+/// Apply Blender `AgX` Base to a linear scan in `output_color_space`'s
 /// primaries, leaving linear values the caller encodes once. sRGB input and
 /// output matches Blender's OCIO processor pixel for pixel within f32
 /// rounding; other output spaces map that sRGB image into their primaries.
@@ -60,7 +60,7 @@ pub fn apply(image: &mut ImageBuf, output_color_space: &str, look: AgxLook) {
     let look_lut = look_lut(look);
 
     image.data.par_chunks_exact_mut(3).for_each(|px| {
-        let linear_rec709 = mat3_vec(&into_rec709, [px[0], px[1], px[2]]).map(|value| value as f64);
+        let linear_rec709 = mat3_vec(&into_rec709, [px[0], px[1], px[2]]).map(f64::from);
         let display = blender_agx(linear_rec709, lut, look_lut);
         px.copy_from_slice(&mat3_vec(&from_rec709, display.map(from_f64)));
     });
@@ -68,7 +68,7 @@ pub fn apply(image: &mut ImageBuf, output_color_space: &str, look: AgxLook) {
 
 /// The pixels Blender's `AgX` view produces from linear Rec.709, before any
 /// output encoding: the formation table's Rec.1886 values decoded to linear
-/// Rec.709, with an optional look applied in AgX Log.
+/// Rec.709, with an optional look applied in `AgX` Log.
 #[inline]
 fn blender_agx(linear_rec709: [f64; 3], lut: &Lut3d, look: Option<&Lut3d>) -> [f64; 3] {
     let e_gamut = mat3_f64(&TO_E_GAMUT, linear_rec709);
@@ -86,9 +86,9 @@ fn blender_agx(linear_rec709: [f64; 3], lut: &Lut3d, look: Option<&Lut3d>) -> [f
     ]
 }
 
-/// AgX Base's display-linear Rec.709 output for one scene-linear Rec.709
+/// `AgX` Base's display-linear Rec.709 output for one scene-linear Rec.709
 /// pixel, without a contrast look: the tone half of the transform, for modes
-/// that pair AgX's tone with another transform's colour.
+/// that pair `AgX`'s tone with another transform's colour.
 pub(crate) fn tone(linear_rec709: [f64; 3]) -> [f64; 3] {
     blender_agx(linear_rec709, lut(), None)
 }
@@ -190,7 +190,7 @@ mod tests {
         let mut worst = 0.0_f64;
         for (case, pixel) in reference.cases.iter().zip(image.data.as_chunks::<3>().0) {
             for channel in 0..3 {
-                let difference = (pixel[channel] as f64 - case.srgb[channel]).abs();
+                let difference = (f64::from(pixel[channel]) - case.srgb[channel]).abs();
                 worst = worst.max(difference);
                 assert!(
                     difference < 5.0e-4,
@@ -259,7 +259,7 @@ mod tests {
             crate::stages::scanning::encode_output(&mut image, "sRGB");
             for (case, pixel) in entry.cases.iter().zip(image.data.as_chunks::<3>().0) {
                 for channel in 0..3 {
-                    let difference = (pixel[channel] as f64 - case.srgb[channel]).abs();
+                    let difference = (f64::from(pixel[channel]) - case.srgb[channel]).abs();
                     assert!(
                         difference < 5.0e-3,
                         "AgX look {:?} mismatch at {case:?}: got {pixel:?}, error {difference}",

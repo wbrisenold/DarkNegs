@@ -38,7 +38,7 @@ fn scene(width: u32, height: u32) -> ImageBuf {
     let mut image = ImageBuf::new(width, height);
     for y in 0..height {
         for x in 0..width {
-            let v = 0.05 + 0.4 * ((x * 7 + y * 13) % 17) as f64 / 17.0;
+            let v = 0.05 + 0.4 * f64::from((x * 7 + y * 13) % 17) / 17.0;
             image.set(x, y, [from_f64(v), from_f64(v * 0.8), from_f64(v * 0.6)]);
         }
     }

@@ -262,7 +262,7 @@ fn output_encoding_matches_python() {
         for (i, (&got, want)) in rgb.data.iter().zip(want).enumerate() {
             match want {
                 Some(want) => assert!(
-                    close(got as f64, *want, tol),
+                    close(f64::from(got), *want, tol),
                     "{name} [{i}]: {got} vs {want}"
                 ),
                 None => assert!(got.is_nan(), "{name} [{i}]: {got}, colour gives NaN"),
@@ -303,7 +303,7 @@ fn pipelines_across_colour_spaces_match_python() {
         let tolerance = 3e-3;
         for (i, (&got, expected)) in output.data.iter().zip(&case.expected_rgb).enumerate() {
             let ok = match expected {
-                Some(expected) => (got as f64 - expected).abs() < tolerance,
+                Some(expected) => (f64::from(got) - expected).abs() < tolerance,
                 None => got.is_nan(),
             };
             assert!(ok, "{}, component {i}: {got} vs {expected:?}", case.name);

@@ -137,8 +137,8 @@ case "$command" in
   resume)
     check_handoff
     cat "$file"
-    printf '\n## Current tree\n\n'
-    git -C "$root" status --short | head -20 || true
+    printf '\n## Current tree\n\n' 2>/dev/null || true
+    git -C "$root" status --short | sed -n '1,20p' 2>/dev/null || true
     ;;
   show) [ -f "$file" ] || fail "no handoff at $file"; cat "$file" ;;
   check) check_handoff; printf 'handoff ok: %s\n' "$file" ;;

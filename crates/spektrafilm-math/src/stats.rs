@@ -31,7 +31,7 @@ pub fn sample_binomial(rng: &mut impl Rng, n: u32, p: f64) -> u32 {
         return n;
     }
 
-    let nf = n as f64;
+    let nf = f64::from(n);
     let mean = nf * p;
     let variance = nf * p * (1.0 - p);
 
@@ -52,7 +52,7 @@ pub fn sample_binomial(rng: &mut impl Rng, n: u32, p: f64) -> u32 {
     count
 }
 
-/// Sample from LogNormal distribution with given mean and sigma of the log.
+/// Sample from `LogNormal` distribution with given mean and sigma of the log.
 #[inline]
 pub fn sample_lognormal(rng: &mut impl Rng, mu: f64, sigma: f64) -> f64 {
     let Ok(normal) = Normal::new(mu, sigma) else { return mu.exp() };
@@ -71,9 +71,9 @@ mod tests {
         let lambda = 10.0;
         let n = 10000;
         let sum: f64 = (0..n)
-            .map(|_| sample_poisson(&mut rng, lambda) as f64)
+            .map(|_| f64::from(sample_poisson(&mut rng, lambda)))
             .sum();
-        let mean = sum / n as f64;
+        let mean = sum / f64::from(n);
         assert!(
             (mean - lambda).abs() < 0.5,
             "Poisson mean {mean} far from {lambda}"
@@ -87,10 +87,10 @@ mod tests {
         let p = 0.3;
         let n_samples = 10000;
         let sum: f64 = (0..n_samples)
-            .map(|_| sample_binomial(&mut rng, n_trials, p) as f64)
+            .map(|_| f64::from(sample_binomial(&mut rng, n_trials, p)))
             .sum();
-        let mean = sum / n_samples as f64;
-        let expected = n_trials as f64 * p;
+        let mean = sum / f64::from(n_samples);
+        let expected = f64::from(n_trials) * p;
         assert!(
             (mean - expected).abs() < 1.0,
             "Binomial mean {mean} far from {expected}"

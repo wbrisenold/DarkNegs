@@ -49,7 +49,7 @@ pub fn apply_gaussian_blur_um(
 /// Ordering: scatter → halation.
 /// Scatter: energy-preserving mixture of Gaussian core + exponential tail.
 /// Halation: additive multi-bounce sum of Gaussians with sqrt(k)-spaced widths.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 pub fn apply_halation_um(
     raw: &ImageBuf,
     pixel_size_um: f32,
@@ -90,7 +90,7 @@ pub fn apply_halation_um(
     // 1. Scatter pass: per-channel core gaussian plus tail exponential.
     // f64 sigmas/lambdas; Python casts them via
     // `np.asarray(..., dtype=np.float64) * s_scale / pixel_size_um`.
-    let pix_um_f64 = pixel_size_um as f64;
+    let pix_um_f64 = f64::from(pixel_size_um);
     if scatter_amount > 0.0 {
         for c in 0..3 {
             let sigma_c_px_f64 = scatter_core_um[c] * scatter_spatial_scale / pix_um_f64;
@@ -352,7 +352,7 @@ fn family_shape(family: &str) -> Option<FamilyShape> {
 
 /// Apply per-group intensity (weight) and size (lambda) multipliers, then
 /// renormalise weights to sum 1. Mirrors `_resolve_family_cfg`.
-fn resolve_family_cfg(mut s: FamilyShape, df: &DiffusionFilter) -> FamilyShape {
+fn resolve_family_cfg(mut s: FamilyShape, df: &DiffusionFilter<'_>) -> FamilyShape {
     let (ci, hi, bi) = (df.core_intensity, df.halo_intensity, df.bloom_intensity);
     let (cs, hs, bs) = (df.core_size, df.halo_size, df.bloom_size);
     if ci == 1.0 && hi == 1.0 && bi == 1.0 && cs == 1.0 && hs == 1.0 && bs == 1.0 {
@@ -379,7 +379,7 @@ fn bloom_max_lambda_um(cfg: &FamilyShape) -> f64 {
     cfg.bloom.lambda_um * cfg.bloom.spread
 }
 
-/// Deflected-photon fraction p_s for strength and family. Mirrors
+/// Deflected-photon fraction `p_s` for strength and family. Mirrors
 /// `_strength_to_scatter`.
 fn strength_to_scatter(strength: f64, gain: f64) -> f64 {
     if strength <= 0.0 {
@@ -419,7 +419,7 @@ fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
         .collect()
 }
 
-/// Expand a {core|halo|bloom} group into (sub-component lambdas_um, weights
+/// Expand a {core|halo|bloom} group into (sub-component `lambdas_um`, weights
 /// summing to 1). Mirrors `_expand_group`.
 fn expand_group(g: &GroupCfg, is_bloom: bool) -> (Vec<f64>, Vec<f64>) {
     let n = g.n_components.max(1);
@@ -476,7 +476,7 @@ fn halo_channel_weights(weights: &[f64], warmth: f64) -> [Vec<f64>; 3] {
     out
 }
 
-/// Σ_k weight_k · exp(-r/λ_k) / (2π λ_k²) over a radius grid.
+/// `Σ_k` `weight_k` · exp(-r/λ_k) / (2π `λ_k²`) over a radius grid.
 fn exp_sum(r: &[f64], lambdas_px: &[f64], weights: &[f64]) -> Vec<f64> {
     let mut total = vec![0.0f64; r.len()];
     for (&wk, &lk0) in weights.iter().zip(lambdas_px) {
@@ -570,11 +570,11 @@ fn diffusion_filter_psf(
 
 /// Apply a lens diffusion-filter PSF to RGB. Port of Python's
 /// `apply_diffusion_filter_um`. Returns input unchanged when the filter is a
-/// no-op (strength/spatial_scale ≤ 0, p_s ≤ 0, unknown family).
+/// no-op (`strength/spatial_scale` ≤ 0, `p_s` ≤ 0, unknown family).
 /// `pixel_size_um` is the image-plane sampling pitch.
 pub fn apply_diffusion_filter_um(
     image: &ImageBuf,
-    df: &DiffusionFilter,
+    df: &DiffusionFilter<'_>,
     pixel_size_um: f64,
 ) -> ImageBuf {
     if df.strength <= 0.0 || df.spatial_scale <= 0.0 {
@@ -600,7 +600,7 @@ pub fn apply_diffusion_filter_um(
     let mut out = ImageBuf::new(image.width, image.height);
     for (c, kernel) in psf.iter().enumerate() {
         let chan_s = image.extract_channel(c);
-        let chan: Vec<f64> = chan_s.iter().map(|&v| v as f64).collect();
+        let chan: Vec<f64> = chan_s.iter().map(|&v| f64::from(v)).collect();
         let blurred = convolve2d_reflect(&chan, h, w, kernel, k);
         let mixed: Vec<Scalar> = (0..h * w)
             .map(|i| from_f64((1.0 - p_s) * chan[i] + p_s * blurred[i]))
@@ -610,11 +610,11 @@ pub fn apply_diffusion_filter_um(
     out
 }
 
-/// Kernel radius of the diffusion PSF: 8·λ_max captures 99.95% of a 2D
+/// Kernel radius of the diffusion PSF: `8·λ_max` captures 99.95% of a 2D
 /// exponential's energy; capped at `min(h, w)/2 − 1` for reflect padding.
 fn psf_radius(
     cfg: &FamilyShape,
-    df: &DiffusionFilter,
+    df: &DiffusionFilter<'_>,
     pixel_size_um: f64,
     w: usize,
     h: usize,
@@ -639,7 +639,7 @@ pub struct DiffusionPsfSpec {
 /// See [`DiffusionPsfSpec`]. `None` when the filter is a no-op, as in
 /// `apply_diffusion_filter_um`.
 pub fn diffusion_psf_spec(
-    df: &DiffusionFilter,
+    df: &DiffusionFilter<'_>,
     pixel_size_um: f64,
     width: u32,
     height: u32,
@@ -685,7 +685,7 @@ pub fn diffusion_psf_spec(
 }
 
 /// Highlight-boost tone curve. Port of Python `boost_highlights`
-/// (numba_boost_hightlights.py): reconstructs pre-clip highlight irradiance
+/// (`numba_boost_hightlights.py)`: reconstructs pre-clip highlight irradiance
 /// before scatter/halation. Identity below `midgray·2^protect_ev`; above it
 /// adds `boost_scale·(exp(a·dx) − a·dx − 1)`, normalised so the brightest
 /// pixel gains exactly `2^boost_ev`. `midgray` is fixed at 0.184 (the value
@@ -704,7 +704,7 @@ pub fn boost_highlights(
     let max_raw = image
         .data
         .iter()
-        .map(|&v| v as f64)
+        .map(|&v| f64::from(v))
         .fold(f64::NEG_INFINITY, f64::max);
     if max_raw == 0.0 {
         return ImageBuf::new(image.width, image.height);
@@ -725,7 +725,7 @@ pub fn boost_highlights(
 
     let mut out = image.clone();
     out.data.par_iter_mut().for_each(|v| {
-        let xv = *v as f64;
+        let xv = f64::from(*v);
         let nv = if xv <= raw_x0 {
             xv
         } else {
@@ -754,9 +754,9 @@ fn downsample_area(img: &ImageBuf, d: usize) -> ImageBuf {
                 for yy in (sy * d)..((sy + 1) * d).min(h) {
                     for xx in (sx * d)..((sx + 1) * d).min(w) {
                         let i = (yy * w + xx) * 3;
-                        acc[0] += img.data[i] as f64;
-                        acc[1] += img.data[i + 1] as f64;
-                        acc[2] += img.data[i + 2] as f64;
+                        acc[0] += f64::from(img.data[i]);
+                        acc[1] += f64::from(img.data[i + 1]);
+                        acc[2] += f64::from(img.data[i + 2]);
                         cnt += 1.0;
                     }
                 }
@@ -817,7 +817,7 @@ const DIFFUSION_EXP_FIT: [(f64, f64); 3] = [(0.1633, 0.5360), (0.6496, 1.5236), 
 /// Shared by the CPU-blur and GPU-resident-plan paths.
 fn diffusion_components(
     cfg: &FamilyShape,
-    df: &DiffusionFilter,
+    df: &DiffusionFilter<'_>,
     pixel_size_um: f64,
 ) -> (Vec<f64>, Vec<[f64; 3]>) {
     let spatial_scale = df.spatial_scale.max(1e-6);
@@ -858,13 +858,13 @@ fn diffusion_components(
     (sigmas, coeffs)
 }
 
-/// GPU-resident diffusion plan (downsample factor, working dims, p_s, and the
+/// GPU-resident diffusion plan (downsample factor, working dims, `p_s`, and the
 /// working-resolution σ plus per-channel coefficient lists) for a
-/// `width × height` image. `None` when the filter is a no-op (inactive / p_s ≤ 0
+/// `width × height` image. `None` when the filter is a no-op (inactive / `p_s` ≤ 0
 /// / unknown family). The GPU resident chain consumes it; math mirrors
 /// `apply_diffusion_filter_blur` exactly.
 pub fn diffusion_gpu_plan(
-    df: &DiffusionFilter,
+    df: &DiffusionFilter<'_>,
     pixel_size_um: f64,
     width: u32,
     height: u32,
@@ -879,7 +879,7 @@ pub fn diffusion_gpu_plan(
     }
     let cfg = resolve_family_cfg(base, df);
     let (sigmas_full, coeffs) = diffusion_components(&cfg, df, pixel_size_um);
-    let sigma_max = sigmas_full.iter().cloned().fold(0.0f64, f64::max);
+    let sigma_max = sigmas_full.iter().copied().fold(0.0f64, f64::max);
     let d = ((sigma_max / DIFFUSION_SIGMA_CAP).ceil() as usize).max(1);
     let spec = diffusion_psf_spec(df, pixel_size_um, width, height)?;
 
@@ -916,7 +916,7 @@ pub fn diffusion_gpu_plan(
 /// the exact FFT path.
 pub fn apply_diffusion_filter_blur(
     image: &ImageBuf,
-    df: &DiffusionFilter,
+    df: &DiffusionFilter<'_>,
     pixel_size_um: f64,
     backend: &dyn ComputeBackend,
 ) -> ImageBuf {
@@ -935,7 +935,7 @@ pub fn apply_diffusion_filter_blur(
     let (sigmas_full, coeffs) = diffusion_components(&cfg, df, pixel_size_um);
 
     // Downsample factor so the largest σ at working resolution ≤ the cap.
-    let sigma_max = sigmas_full.iter().cloned().fold(0.0f64, f64::max);
+    let sigma_max = sigmas_full.iter().copied().fold(0.0f64, f64::max);
     let d = ((sigma_max / DIFFUSION_SIGMA_CAP).ceil() as usize).max(1);
 
     let work = if d > 1 {
@@ -953,9 +953,9 @@ pub fn apply_diffusion_filter_blur(
         acc.par_chunks_mut(3)
             .zip(blur.data.par_chunks(3))
             .for_each(|(a, b)| {
-                a[0] += cf[0] * (b[0] as f64);
-                a[1] += cf[1] * (b[1] as f64);
-                a[2] += cf[2] * (b[2] as f64);
+                a[0] += cf[0] * f64::from(b[0]);
+                a[1] += cf[1] * f64::from(b[1]);
+                a[2] += cf[2] * f64::from(b[2]);
             });
     }
 
@@ -973,7 +973,7 @@ pub fn apply_diffusion_filter_blur(
         .zip(image.data.par_iter())
         .zip(scattered.par_iter())
         .for_each(|((o, &orig), &s)| {
-            *o = from_f64((1.0 - p_s) * (orig as f64) + p_s * s);
+            *o = from_f64((1.0 - p_s) * f64::from(orig) + p_s * s);
         });
     out
 }
@@ -1032,7 +1032,7 @@ mod psf_spec_tests {
                     .map(|(a, b)| (a / sum - b).abs())
                     .fold(0.0, f64::max);
                 assert!(
-                    err < 1e-12 * components.iter().cloned().fold(0.0, f64::max).max(1.0),
+                    err < 1e-12 * components.iter().copied().fold(0.0, f64::max).max(1.0),
                     "{family} channel {c}: {err}"
                 );
             }

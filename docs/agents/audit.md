@@ -141,6 +141,8 @@ verified by review of real work.
 ## This checkout
 
 The structural gate covers the template layer only. It does not build or package
-the Negs app, and it does not prove UI behaviour. The macOS CI workflow owns the
-app build; the user verifies the screen. An audit of app code still needs the
-normal focused test or CI result, and it must say when that proof is missing.
+the Negs app, and it does not prove UI behaviour. GitHub CI builds and tests the
+app but does not run UI checks. Always test app changes locally in an isolated
+headless Sway session with `tidynest/headless-wayland-harness` virtual pointer
+and keyboard input; see `AGENTS.md`. An audit of app code still needs the normal
+focused test or CI result, and it must say when that proof is missing.

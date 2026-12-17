@@ -59,9 +59,9 @@ impl Lut3d {
         let corner = |r: usize, g: usize, b: usize| {
             let offset = ((b * self.size + g) * self.size + r) * 3;
             [
-                self.data[offset] as f64,
-                self.data[offset + 1] as f64,
-                self.data[offset + 2] as f64,
+                f64::from(self.data[offset]),
+                f64::from(self.data[offset + 1]),
+                f64::from(self.data[offset + 2]),
             ]
         };
         let c000 = corner(r, g, b);

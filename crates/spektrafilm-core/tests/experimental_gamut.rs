@@ -1,5 +1,5 @@
 //! Independent Python 28bf883 output-compressor references, including saturated
-//! and above-white inputs. The input hull is checked in input_gamut unit tests.
+//! and above-white inputs. The input hull is checked in `input_gamut` unit tests.
 
 use serde::Deserialize;
 use spektrafilm_core::{
@@ -65,7 +65,7 @@ fn experimental_bw_gamut_pipeline_matches_python_with_and_without_luts() {
             let tolerance = 3e-3;
             for (i, (&got, &expected)) in output.data.iter().zip(&case.expected_rgb).enumerate() {
                 assert!(
-                    got.is_finite() && (got as f64 - expected).abs() < tolerance,
+                    got.is_finite() && (f64::from(got) - expected).abs() < tolerance,
                     "{} -> {paper}, {}, LUT={lut}, component {i}: {got} vs {expected}",
                     case.film,
                     case.name
@@ -121,7 +121,7 @@ struct PythonOutputSpec {
 }
 
 /// The gamut defaults, including those of a params file that leaves the
-/// gamut out, are experimental 28bf883's (scripts/parity/freeze_gamut_defaults.py).
+/// gamut out, are experimental 28bf883's (`scripts/parity/freeze_gamut_defaults.py`).
 #[test]
 fn gamut_defaults_match_python() {
     let fixture: DefaultsFixture =

@@ -1,4 +1,4 @@
-//! Bounded preview sizes and area downsampling. RAW development is FlashRaw.
+//! Bounded preview sizes and area downsampling. RAW development is `FlashRaw`.
 
 use rayon::prelude::*;
 use spektrafilm_math::{
@@ -8,19 +8,19 @@ use spektrafilm_math::{
 
 /// Kept-size policy copied deliberately, not a refactor of the default path.
 pub fn kept_size(width: u32, height: u32, max_dim: u32, max_pixels: f64) -> (u32, u32) {
-    let (long, short) = (width.max(height) as f64, width.min(height) as f64);
+    let (long, short) = (f64::from(width.max(height)), f64::from(width.min(height)));
     let mut side = if max_dim == 0 {
         long
     } else {
-        long.min(max_dim as f64)
+        long.min(f64::from(max_dim))
     };
     if max_pixels > 0.0 && side * side * short / long > max_pixels {
         side = (max_pixels * long / short).sqrt().floor();
     }
     let scale = (side / long).min(1.0);
     (
-        ((width as f64 * scale).round() as u32).clamp(1, width),
-        ((height as f64 * scale).round() as u32).clamp(1, height),
+        ((f64::from(width) * scale).round() as u32).clamp(1, width),
+        ((f64::from(height) * scale).round() as u32).clamp(1, height),
     )
 }
 
@@ -50,7 +50,7 @@ fn reduce_rows(
     rows: &[(usize, Vec<f32>)],
     output: &mut [Scalar],
 ) {
-    let sw = columns.last().map(|(x, w)| x + w.len()).unwrap_or(0);
+    let sw = columns.last().map_or(0, |(x, w)| x + w.len());
     output
         .par_chunks_mut(columns.len() * 3)
         .zip(rows.par_iter())

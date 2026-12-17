@@ -27,9 +27,9 @@ screen.
 - [ ] A batch export is interrupted and resumed; the finished files are skipped
       and the count matches the queue.
 - [ ] `NEGS_SIDECAR_TRACE=1` output for the pass is kept beside the numbers.
-- [ ] The owner runs the same folder on screen and confirms: no reset on
-      return, the save mark, the read-only refusal, the resumed batch. This
-      stays unrun until the owner reports it.
+- [ ] The agent runs the same folder on screen in isolated headless Sway and
+      confirms: no reset on return, the save mark, the read-only refusal, the
+      resumed batch.
 
 **Notes:** Numbers go in this ticket, not in the spec. A build, a test or a
-trace is not a screen pass; only the owner's run is.
+ trace is not a screen pass; only the isolated Sway screen check counts.

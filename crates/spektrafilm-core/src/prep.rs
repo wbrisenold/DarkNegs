@@ -1,5 +1,5 @@
 //! Scene preparation before film exposure, ported from Sawmill's Resolve 21.1
-//! CameraRawAdjustFilter reconstruction. The recovered controls operate in
+//! `CameraRawAdjustFilter` reconstruction. The recovered controls operate in
 //! Rec.709 primaries / Rec.709 OETF; boundaries remain signed scene-linear RGB.
 //! This is control-math parity, not decoder or complete Resolve-render parity.
 //! The self-guided base needs the complete frame, never independently cropped tiles.
@@ -224,7 +224,7 @@ impl PreparedFrame {
     /// other is dropped first, so it never lives beside the frame that
     /// replaces it.
     pub(crate) fn take(&self, key: &PreparedKey) -> Option<(std::sync::Arc<ImageBuf>, u64)> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.0.lock().expect("lock poisoned");
         slot.take()
             .filter(|(kept, ..)| kept == key)
             .map(|(_, image, upload)| (image, upload))
@@ -238,11 +238,11 @@ impl PreparedFrame {
     ) -> u64 {
         let upload = upload
             .unwrap_or_else(|| UPLOAD_KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, image, upload));
+        *self.0.lock().expect("lock poisoned") = Some((key, image, upload));
         upload
     }
     pub fn clear(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.0.lock().expect("lock poisoned") = None;
     }
 }
 
@@ -459,7 +459,7 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
 }
 
 /// Apply Prep to linear pixels in `input_color_space`, returning to that same
-/// space. The bridge uses Bradford adaptation (e.g. D50 ProPhoto to D65 Rec.709)
+/// space. The bridge uses Bradford adaptation (e.g. D50 `ProPhoto` to D65 Rec.709)
 /// and exact matrix inverses. No gamut clamp or display transform is applied.
 /// Call after decoding the input transfer and exposure, before the film model.
 /// Neutral settings do not allocate, convert, quantize, or change a single bit.
@@ -478,7 +478,7 @@ pub fn apply_linear(
         return Err("Invalid Prep image dimensions".into());
     }
     if params.exposure_ev != 0.0 {
-        let gain = from_f64((params.exposure_ev as f64).exp2());
+        let gain = from_f64(f64::from(params.exposure_ev).exp2());
         image.data.par_iter_mut().try_for_each(|v| {
             *v *= gain;
             if v.is_finite() {
@@ -534,7 +534,7 @@ pub fn apply_linear(
                 let result = if same_space {
                     rgb.map(from_f32)
                 } else {
-                    mat3_vec_f64(&from709, rgb.map(|v| v as f64)).map(from_f64)
+                    mat3_vec_f64(&from709, rgb.map(f64::from)).map(from_f64)
                 };
                 finite &= result.iter().all(|v| v.is_finite());
                 p.copy_from_slice(&result);
@@ -589,8 +589,8 @@ impl TiledPrep {
         let cctf = space.cctf;
         let decode = runtime.io.input_cctf_decoding && cctf != spektrafilm_math::colorspace::Cctf::Linear;
         let ae_scale = (autoexposure_ev != 0.0).then(|| from_f64(autoexposure_ev.exp2()));
-        let exp_comp = from_f32((runtime.camera.exposure_compensation_ev as f64).exp2() as f32);
-        let prep_gain = (params.exposure_ev != 0.0).then(|| from_f64((params.exposure_ev as f64).exp2()));
+        let exp_comp = from_f32(f64::from(runtime.camera.exposure_compensation_ev).exp2() as f32);
+        let prep_gain = (params.exposure_ev != 0.0).then(|| from_f64(f64::from(params.exposure_ev).exp2()));
 
         let linear_of = |p: &[spektrafilm_math::precision::Scalar]| -> Result<[f64; 3], String> {
             let mut rgb = [0.0f64; 3];
@@ -681,8 +681,8 @@ impl TiledPrep {
         let cctf = space.cctf;
         let decode = self.input_cctf_decoding && cctf != spektrafilm_math::colorspace::Cctf::Linear;
         let ae_scale = (self.autoexposure_ev != 0.0).then(|| from_f64(self.autoexposure_ev.exp2()));
-        let exp_comp = from_f32((self.exposure_compensation_ev as f64).exp2() as f32);
-        let prep_gain = (self.params.exposure_ev != 0.0).then(|| from_f64((self.params.exposure_ev as f64).exp2()));
+        let exp_comp = from_f32(f64::from(self.exposure_compensation_ev).exp2() as f32);
+        let prep_gain = (self.params.exposure_ev != 0.0).then(|| from_f64(f64::from(self.params.exposure_ev).exp2()));
         let ox = origin_x as usize;
         let oy = origin_y as usize;
         let finite = tile
@@ -716,7 +716,7 @@ impl TiledPrep {
                         let result = if self.same_space {
                             out.map(from_f32)
                         } else {
-                            mat3_vec_f64(&self.from709, out.map(|v| v as f64)).map(from_f64)
+                            mat3_vec_f64(&self.from709, out.map(f64::from)).map(from_f64)
                         };
                         finite &= result.iter().all(|v| v.is_finite());
                         p.copy_from_slice(&result);

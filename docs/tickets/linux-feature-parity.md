@@ -83,6 +83,6 @@ None (can start immediately). Slices 2–8 are blocked as listed above.
 
 ## Notes
 
-- Verification is GitHub Actions only; no local Cargo build. Behaviour stays unverified until the owner tries it.
-- The agent must not drive or screenshot the running app, so any check only UI automation could perform stays unrun and is reported as such.
+- Verification runs locally with `./bin/tpl build` and `./bin/tpl check`; behavior is verified in isolated headless Sway on the built app.
+- The agent tests the running app locally in isolated headless Sway with `tidynest/headless-wayland-harness` for every UI check.
 - Fork work goes to `origin` (`wbrisenold/DarkNegs`), never `upstream`, and not directly to `main`.

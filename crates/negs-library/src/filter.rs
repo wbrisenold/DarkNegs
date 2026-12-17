@@ -6,12 +6,16 @@ use crate::json::Json;
 use crate::sidecar::Flag;
 use std::collections::BTreeSet;
 
+/// Rating choice in the filter menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "closed rating filter matched exhaustively in app")]
 pub enum RatingFilter {
+    /// Any rating.
     #[default]
     Any,
     /// At least this many stars, 1 to 5.
     AtLeast(u8),
+    /// Unrated photographs only.
     Unrated,
 }
 
@@ -28,10 +32,15 @@ impl RatingFilter {
     ];
 }
 
+/// Flag choice in the filter menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[expect(clippy::exhaustive_enums, reason = "closed flag filter matched exhaustively in app")]
 pub enum FlagFilter {
+    /// Picked photographs.
     Pick,
+    /// Photographs without a flag.
     Unflagged,
+    /// Rejected photographs.
     Reject,
 }
 
@@ -56,20 +65,27 @@ impl FlagFilter {
     }
 }
 
+/// Edited-state choice in the filter menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "closed edits filter matched exhaustively in app")]
 pub enum EditsFilter {
+    /// Any edits state.
     #[default]
     Any,
+    /// Photographs with edits.
     Edited,
+    /// Photographs without edits.
     Unedited,
 }
 
 /// Remembered for the app, not per folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
+    /// Rating range to show.
     pub rating: RatingFilter,
     /// The flags shown; empty shows every one.
     pub flags: BTreeSet<FlagFilter>,
+    /// Edits state to show.
     pub edits: EditsFilter,
 }
 
@@ -81,7 +97,9 @@ pub struct FilterCounts {
     pub ratings: [usize; RatingFilter::CHOICES.len()],
     /// `FlagFilter::CHOICES` order.
     pub flags: [usize; FlagFilter::CHOICES.len()],
+    /// Photographs with edits.
     pub edited: usize,
+    /// Photographs without edits.
     pub unedited: usize,
 }
 
@@ -89,15 +107,19 @@ pub struct FilterCounts {
 /// opens the filter menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterWord {
+    /// Words before the underlined link.
     pub lead: String,
+    /// Underlined text that opens the filter menu.
     pub word: String,
 }
 
 impl Filter {
+    /// Whether any filter choice differs from the default.
     pub fn active(&self) -> bool {
         *self != Filter::default()
     }
 
+    /// Whether `summary` passes every filter choice.
     pub fn includes(&self, summary: &Summary) -> bool {
         Self::rating_matches(self.rating, summary) && self.flag_matches(summary) && Self::edits_matches(self.edits, summary)
     }
@@ -143,7 +165,7 @@ impl Filter {
         match self.rating {
             RatingFilter::Any => {}
             RatingFilter::AtLeast(5) => parts.push(part("rated ", "★★★★★".into())),
-            RatingFilter::AtLeast(stars) => parts.push(part("rated ", format!("{} or more", "★".repeat(stars as usize)))),
+            RatingFilter::AtLeast(stars) => parts.push(part("rated ", format!("{} or more", "★".repeat(usize::from(stars))))),
             RatingFilter::Unrated => parts.push(part("", "unrated".into())),
         }
         let flags: Vec<String> = FlagFilter::CHOICES.iter().filter(|(f, _)| self.flags.contains(f)).map(|(_, t)| t.to_lowercase()).collect();
@@ -197,7 +219,7 @@ impl Filter {
                 let title = match rating {
                     RatingFilter::Any => "Any Rating".to_string(),
                     RatingFilter::AtLeast(5) => "★★★★★".to_string(),
-                    RatingFilter::AtLeast(stars) => format!("≥ {}", "★".repeat(stars as usize)),
+                    RatingFilter::AtLeast(stars) => format!("≥ {}", "★".repeat(usize::from(stars))),
                     RatingFilter::Unrated => "Unrated Only".to_string(),
                 };
                 (rating, title)
@@ -209,7 +231,7 @@ impl Filter {
     pub fn to_json(&self) -> Json {
         let rating = match self.rating {
             RatingFilter::Any => Json::from_pairs([("any", Json::object())]),
-            RatingFilter::AtLeast(n) => Json::from_pairs([("atLeast", Json::from_pairs([("_0", Json::from(n as i64))]))]),
+            RatingFilter::AtLeast(n) => Json::from_pairs([("atLeast", Json::from_pairs([("_0", Json::from(i64::from(n)))]))]),
             RatingFilter::Unrated => Json::from_pairs([("unrated", Json::object())]),
         };
         let edits = match self.edits {
@@ -232,19 +254,20 @@ impl Filter {
         if rating.as_object().is_some_and(|o| o.contains_key("unrated")) {
             filter.rating = RatingFilter::Unrated;
         } else if let Some(n) = rating.at("atLeast._0").as_integer().filter(|n| (1..=5).contains(n)) {
-            filter.rating = RatingFilter::AtLeast(n as u8);
+            filter.rating = RatingFilter::AtLeast(u8::try_from(n).unwrap_or(1));
         }
         for flag in json.get("flags").as_array().into_iter().flatten() {
             if let Some((f, _)) = FlagFilter::CHOICES.iter().find(|(f, _)| Some(f.key()) == flag.as_str()) {
                 filter.flags.insert(*f);
             }
         }
-        filter.edits = match json.get("edits").as_str() {
-            Some("edited") => EditsFilter::Edited,
-            Some("unedited") => EditsFilter::Unedited,
-            Some(_) => EditsFilter::Any,
-            None if json.get("editedOnly") == &Json::Bool(true) => EditsFilter::Edited,
-            None => EditsFilter::Any,
+        let edits = json.get("edits").as_str();
+        filter.edits = if edits == Some("unedited") {
+            EditsFilter::Unedited
+        } else if edits == Some("edited") || (edits.is_none() && json.get("editedOnly") == &Json::Bool(true)) {
+            EditsFilter::Edited
+        } else {
+            EditsFilter::Any
         };
         filter
     }
@@ -257,6 +280,7 @@ pub fn photographs(count: usize) -> String {
 
 /// The grid foot's count: "12 photographs · 1 selected", or "4 of 12
 /// photographs" while filtered.
+#[expect(clippy::fn_params_excessive_bools, reason = "single flag selects filtered wording")]
 pub fn count_words(shown: usize, total: usize, selected: usize, filtered: bool) -> String {
     if filtered {
         return format!("{shown} of {}", photographs(total));
@@ -369,7 +393,7 @@ mod tests {
         let words: Vec<(String, String)> = filter.words().into_iter().map(|w| (w.lead, w.word)).collect();
         assert_eq!(
             words,
-            [("rated ".into(), "★★★ or more".into()), ("".into(), "picks or rejected".into()), ("".into(), "edited".into())] as [(String, String); 3]
+            vec![("rated ".into(), "★★★ or more".into()), (String::new(), "picks or rejected".into()), (String::new(), "edited".into())]
         );
         assert_eq!(Filter { rating: RatingFilter::AtLeast(5), ..Filter::default() }.words()[0].word, "★★★★★");
         assert_eq!(count_words(4, 12, 0, true), "4 of 12 photographs");

@@ -192,7 +192,7 @@ and the cleanup ticket.
 5. **Layers.** Text and image layers, imported and system fonts, styles, history, clipboard, TikTok safe areas, canvas zoom.
 6. **Library.** Folders, duplicate, asset library, missing-file relink.
 7. **Video.** Decode, preview, scrub, MP4 with audio. Use a local Linux media backend, not a webview. Prefer pure-Rust decoders and encoders; if codec coverage is not enough, use FFmpeg or GStreamer as a system library. This ticket chooses.
-8. **Verification.** The owner opens the build, adds a Library selection, crops one photo to a format, reorders two slides, adds text, exports, and checks the preview against the files. The agent does not drive or screenshot the app.
+8. **Verification.** The agent checks the build locally in isolated headless Sway with `tidynest/headless-wayland-harness`: adds a Library selection, crops one photo to a format, reorders two slides, adds text, exports, and compares the preview with the files. GitHub CI does not run UI checks.
 
 ## Tests
 

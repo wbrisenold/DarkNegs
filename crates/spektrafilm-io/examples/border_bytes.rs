@@ -4,7 +4,15 @@
 //! rounded back to bytes), and writes them as a binary PPM. It's the
 //! native reference `web/checks/border.mjs` compares the browser's with.
 //!
-//! cargo run --release -p spektrafilm-io --example border_bytes -- IN.ppm OUT.ppm STYLE OPTIONS_JSON FILM [--instagram] [DATA_DIR]
+//! cargo run --release -p spektrafilm-io --example `border_bytes` -- IN.ppm OUT.ppm STYLE `OPTIONS_JSON` FILM [--instagram] [`DATA_DIR`]
+
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::print_stderr,
+    reason = "border example converts clamped pixels and prints its banner"
+)]
 
 use std::path::Path;
 
@@ -30,7 +38,7 @@ fn main() -> Result<()> {
     let options: BorderOptions = serde_json::from_str(options)?;
     let ppm = std::fs::read(input).with_context(|| format!("reading {input}"))?;
     let (width, height, rgb) = read_ppm(&ppm)?;
-    let data_buf = rgb.iter().map(|&v| from_f32(v as f32 / 255.0)).collect();
+    let data_buf = rgb.iter().map(|&v| from_f32(f32::from(v) / 255.0)).collect();
     let image = ImageBuf::from_data(width, height, data_buf);
     let encoding = Encoding::new("sRGB", true);
     let mut out = add_border(&image, style, &options, film, encoding, Path::new(data))?;

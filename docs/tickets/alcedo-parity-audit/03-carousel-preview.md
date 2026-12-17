@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Audit shared preview ownership against AlcedoStudio renderer and comparison shared zoom/pan behavior.
 - [ ] Verify slides render in the carousel at load, edit, resize, and export.

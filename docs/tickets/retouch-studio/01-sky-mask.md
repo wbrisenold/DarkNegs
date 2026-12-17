@@ -1,7 +1,7 @@
 # 01 · Sky mask and one Subject control
 
 Status: `ready-for-human`. The code is in the working tree; CI runs the unit
-tests and the owner checks the screen.
+tests and isolated headless Sway checks the screen.
 
 ## Outcome
 

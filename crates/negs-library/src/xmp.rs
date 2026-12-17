@@ -1,7 +1,7 @@
 //! The rating an export carries, as Lightroom writes it: `xmp:Rating`, the
 //! stars or −1 for a reject (`ExportRating` in `BatchExport.swift`). Added
 //! to the finished file without touching its image data, so the pixels
-//! stay as the exporter wrote them. macOS uses ImageIO for JPEG and TIFF and
+//! stay as the exporter wrote them. macOS uses `ImageIO` for JPEG and TIFF and
 //! its own code for PNG; here all three are done by hand.
 
 use crate::item::Summary;
@@ -13,7 +13,7 @@ pub fn export_rating(summary: &Summary) -> Option<i32> {
     if summary.flag == Some(Flag::Reject) {
         return Some(-1);
     }
-    (summary.rating > 0).then_some(summary.rating as i32)
+    (summary.rating > 0).then_some(i32::from(summary.rating))
 }
 
 /// The XMP packet with only the rating (`ExportRating.packet`).
@@ -39,15 +39,19 @@ pub fn embed(bytes: &[u8], rating: i32) -> Option<Vec<u8>> {
 
 /// Adds the rating to the file at `path` through a hidden file beside it
 /// and a rename, as macOS does.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read, written or renamed.
 pub fn embed_in_file(path: &std::path::Path, rating: i32) -> std::io::Result<bool> {
     let bytes = std::fs::read(path)?;
     let Some(out) = embed(&bytes, rating) else { return Ok(false) };
     let staging = path.with_file_name(format!(".negs-rating-{}-{}", std::process::id(), crate::item::file_name(path)));
-    let result = std::fs::write(&staging, out).and_then(|_| std::fs::rename(&staging, path));
+    let result = std::fs::write(&staging, out).and_then(|()| std::fs::rename(&staging, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&staging);
     }
-    result.map(|_| true)
+    result.map(|()| true)
 }
 
 /// The rating a file carries, for tests and checks: the last packet's (a
@@ -66,7 +70,7 @@ const XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
 fn crc32(data: &[u8]) -> u32 {
     let mut c: u32 = 0xFFFF_FFFF;
     for &byte in data {
-        c ^= byte as u32;
+        c ^= u32::from(byte);
         for _ in 0..8 {
             c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
         }
@@ -81,7 +85,7 @@ fn embed_png(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     let mut chunks: Vec<(&[u8], std::ops::Range<usize>)> = Vec::new();
     let mut at = 8;
     while at + 12 <= data.len() {
-        let length = u32::from_be_bytes(data[at..at + 4].try_into().ok()?) as usize;
+        let length = usize::try_from(u32::from_be_bytes(data[at..at + 4].try_into().ok()?)).ok()?;
         if at + 12 + length > data.len() {
             return None;
         }
@@ -93,7 +97,7 @@ fn embed_png(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     body.extend_from_slice(XMP_KEYWORD);
     body.extend_from_slice(&[0, 0, 0, 0, 0]);
     body.extend_from_slice(packet(rating).as_bytes());
-    let mut chunk = ((body.len() - 4) as u32).to_be_bytes().to_vec();
+    let mut chunk = u32::try_from(body.len() - 4).ok()?.to_be_bytes().to_vec();
     chunk.extend_from_slice(&body);
     chunk.extend_from_slice(&crc32(&body).to_be_bytes());
     let mut out = PNG_SIGNATURE.to_vec();
@@ -124,7 +128,7 @@ fn embed_jpeg(data: &[u8], rating: i32) -> Option<Vec<u8>> {
         if marker == 0xDA || marker == 0xD9 {
             break;
         }
-        let length = u16::from_be_bytes([data[at + 2], data[at + 3]]) as usize;
+        let length = usize::from(u16::from_be_bytes([data[at + 2], data[at + 3]]));
         if length < 2 || at + 2 + length > data.len() {
             return None;
         }
@@ -143,7 +147,7 @@ fn embed_jpeg(data: &[u8], rating: i32) -> Option<Vec<u8>> {
         return None;
     }
     let mut segment = vec![0xFF, 0xE1];
-    segment.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    segment.extend_from_slice(&u16::try_from(payload.len() + 2).ok()?.to_be_bytes());
     segment.extend_from_slice(&payload);
     let old_xmp: Vec<std::ops::Range<usize>> =
         segments.into_iter().filter(|r| data[r.start + 1] == 0xE1 && data[r.start + 4..r.end].starts_with(JPEG_XMP)).collect();
@@ -182,8 +186,8 @@ fn embed_tiff(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     };
     let put16 = |v: u16| if little { v.to_le_bytes() } else { v.to_be_bytes() };
     let put32 = |v: u32| if little { v.to_le_bytes() } else { v.to_be_bytes() };
-    let ifd = u32_at(4)? as usize;
-    let count = u16_at(ifd)? as usize;
+    let ifd = usize::try_from(u32_at(4)?).ok()?;
+    let count = usize::from(u16_at(ifd)?);
     let next = u32_at(ifd + 2 + count * 12)?;
     let mut entries: Vec<[u8; 12]> = Vec::with_capacity(count + 1);
     for i in 0..count {
@@ -197,7 +201,7 @@ fn embed_tiff(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     if out.len() % 2 == 1 {
         out.push(0);
     }
-    let xmp_at = out.len() as u32;
+    let xmp_at = u32::try_from(out.len()).ok()?;
     out.extend_from_slice(&xmp);
     if out.len() % 2 == 1 {
         out.push(0);
@@ -205,13 +209,13 @@ fn embed_tiff(data: &[u8], rating: i32) -> Option<Vec<u8>> {
     let mut tag = [0u8; 12];
     tag[0..2].copy_from_slice(&put16(700));
     tag[2..4].copy_from_slice(&put16(1)); // BYTE
-    tag[4..8].copy_from_slice(&put32(xmp.len() as u32));
+    tag[4..8].copy_from_slice(&put32(u32::try_from(xmp.len()).ok()?));
     tag[8..12].copy_from_slice(&put32(xmp_at));
     entries.push(tag);
     let tag_of = |e: &[u8; 12]| if little { u16::from_le_bytes([e[0], e[1]]) } else { u16::from_be_bytes([e[0], e[1]]) };
     entries.sort_by_key(tag_of);
     let new_ifd = u32::try_from(out.len()).ok()?;
-    out.extend_from_slice(&put16(entries.len() as u16));
+    out.extend_from_slice(&put16(u16::try_from(entries.len()).ok()?));
     for entry in &entries {
         out.extend_from_slice(entry);
     }
@@ -235,7 +239,7 @@ mod tests {
     fn png() -> Vec<u8> {
         let mut out = PNG_SIGNATURE.to_vec();
         for (kind, body) in [(&b"IHDR"[..], &[0u8; 13][..]), (b"IDAT", b"pixels"), (b"IEND", b"")] {
-            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            out.extend_from_slice(&u32::try_from(body.len()).expect("chunk fits u32").to_be_bytes());
             let mut chunk = kind.to_vec();
             chunk.extend_from_slice(body);
             out.extend_from_slice(&chunk);
@@ -273,10 +277,10 @@ mod tests {
         let rated = embed(&tiff, 1).unwrap();
         assert_eq!(read_rating(&rated), Some(1));
         assert!(rated.starts_with(&tiff[..4]) && rated[8..tiff.len()] == tiff[8..], "the old directory and image data stay");
-        let directory = u32::from_le_bytes(rated[4..8].try_into().unwrap()) as usize;
+        let directory = usize::try_from(u32::from_le_bytes(rated[4..8].try_into().unwrap())).unwrap();
         assert_eq!(u16::from_le_bytes([rated[directory], rated[directory + 1]]), 2);
         let again = embed(&rated, 4).unwrap();
-        let directory = u32::from_le_bytes(again[4..8].try_into().unwrap()) as usize;
+        let directory = usize::try_from(u32::from_le_bytes(again[4..8].try_into().unwrap())).unwrap();
         assert_eq!(u16::from_le_bytes([again[directory], again[directory + 1]]), 2, "one XMP tag");
         assert_eq!(embed(b"GIF89a", 3), None);
     }

@@ -1,7 +1,7 @@
 /// Per-stock neutral print filter database loader.
 ///
 /// Python parity: `spektrafilm/runtime/params_builder.py:apply_database_neutral_print_filters`.
-/// The JSON file maps (print_stock, illuminant, film_stock) → (c, m, y) filter CC values.
+/// The JSON file maps (`print_stock`, illuminant, `film_stock`) → (c, m, y) filter CC values.
 /// Without this lookup, Rust used hardcoded (0, 65, 55) which produced ~5% per-channel drift
 /// from Python on common film/paper/illuminant combinations.
 use std::collections::HashMap;
@@ -10,11 +10,11 @@ use std::path::Path;
 use serde::Deserialize;
 
 /// Filters (C, M, Y) for combinations the database lacks. Port of
-/// experimental's `_DEFAULT_NEUTRAL_PRINT_FILTERS` (params_builder.py): any
+/// experimental's `_DEFAULT_NEUTRAL_PRINT_FILTERS` (`params_builder.py)`: any
 /// film/print/illuminant combination stays printable.
 pub const DEFAULT_NEUTRAL_PRINT_FILTERS: [f64; 3] = [0.0, 50.0, 50.0];
 
-/// Nested map: print_stock → illuminant → film_stock → [c, m, y].
+/// Nested map: `print_stock` → illuminant → `film_stock` → [c, m, y].
 type FilterDb = HashMap<String, HashMap<String, HashMap<String, [f64; 3]>>>;
 
 #[derive(Debug, Clone)]
@@ -30,12 +30,11 @@ impl NeutralFilters {
         let db = crate::data_fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str::<RawDb>(&s).ok())
-            .map(|raw| raw.0)
-            .unwrap_or_default();
+            .map_or_default(|raw| raw.0);
         Self { db }
     }
 
-    /// Look up filter CC values for a (print_stock, illuminant, film_stock) combination.
+    /// Look up filter CC values for a (`print_stock`, illuminant, `film_stock`) combination.
     /// Returns `None` if the combination isn't in the database.
     pub fn lookup(
         &self,

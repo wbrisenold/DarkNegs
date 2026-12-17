@@ -142,7 +142,7 @@ from build, structural and headless results.
 
 ### Owner acceptance
 
-Use copies in an isolated working folder. The owner verifies the Linux screen
+Use copies in an isolated working folder. Isolated headless Sway verifies the Linux screen
 for save refusal and recovery, filtered selection and stepping, keyboard focus,
 Preview alignment and a 100-frame keyboard cull. Record which checks actually
 ran and which still need a screen check. Keep original photographs out of

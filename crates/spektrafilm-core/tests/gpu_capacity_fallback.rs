@@ -57,7 +57,7 @@ impl ComputeBackend for RejectGpu {
     fn is_gpu(&self) -> bool {
         true
     }
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "rejected test GPU"
     }
 }

@@ -12,7 +12,7 @@ Use the background save behavior tracked in #135. Make every exit respect its re
 
 - [ ] Fail a timed save and an immediate flush during project close, workspace close, project switch and quit. Keep the current project and pending changes. Retry and reopen the latest revision. A late background save cannot replace a newer edit. Coordinate with #135.
 - [ ] A failed project switch leaves the current project selected. A second failure remains visible and a later successful retry clears it.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

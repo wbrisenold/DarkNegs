@@ -12,7 +12,7 @@ Use the actual mark result and visible successor to coordinate automatic advance
 
 - [ ] Exercise Advance After Rating on and off in the catalog strip, filtered strip, grid and Wedding Pass. A successful mark moves once when enabled. If the current item drops out, its visible successor is used once. Failure or an empty target cannot advance the pass.
 - [ ] Cover the last item, a mark that drops the current item, an unchanged mark and a write failure. Confirm the pass cannot skip a frame.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

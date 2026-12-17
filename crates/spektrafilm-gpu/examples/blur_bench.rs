@@ -1,7 +1,14 @@
+//! Measure GPU blur overhead: one blur against multiple blurs.
 // Measure GPU blur overhead: 1 blur vs N blurs (individually vs fused).
 //
 // Run with:
 //   cargo run --release -p spektrafilm-gpu --example blur_bench
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::print_stdout,
+    reason = "benchmark example casts image sizes and prints timings"
+)]
 
 use spektrafilm_gpu::ComputeBackend;
 use spektrafilm_gpu::wgpu_backend::WgpuBackend;
@@ -36,7 +43,7 @@ fn main() {
     let _ = backend.gaussian_blur(&img, 3.0);
     let _ = backend.gaussian_blur_multi(&img, &sigmas);
 
-    println!("--- 6 MP, sigmas = {:?} ---", sigmas);
+    println!("--- 6 MP, sigmas = {sigmas:?} ---");
 
     for sigma in sigmas {
         time(&format!("single blur sigma={sigma:.0}"), || {

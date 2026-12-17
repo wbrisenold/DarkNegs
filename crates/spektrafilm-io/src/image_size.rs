@@ -163,7 +163,7 @@ pub fn resolve(
     (working.0 as usize)
         .checked_mul(working.1 as usize)
         .and_then(|px| px.checked_mul(3 * size_of::<Scalar>()))
-        .filter(|&bytes| bytes <= isize::MAX as usize)
+        .filter(|&bytes| isize::try_from(bytes).is_ok())
         .ok_or(too_large)?;
     let photo = match crop {
         Some(crop) if crop.angle != 0.0 => crop.straightened_size(working.0, working.1),
@@ -323,7 +323,7 @@ mod tests {
                     );
                 }
                 Err(SizeError::TooLarge { width, height }) => {
-                    assert!(width * height > MAX_WORKING_PIXELS as f64)
+                    assert!(width * height > MAX_WORKING_PIXELS as f64);
                 }
                 Err(e) => panic!("{e}"),
             }

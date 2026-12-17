@@ -78,7 +78,7 @@ pub fn transmittance(data_dir: &Path, key: &str) -> Result<Option<Vec<f64>>, Str
         return Err(format!("{}: needs two rows or more", path.display()));
     }
     let wavelengths: Vec<f64> = (0..N_WAVELENGTHS)
-        .map(|i| WAVELENGTH_MIN as f64 + WAVELENGTH_STEP as f64 * i as f64)
+        .map(|i| f64::from(WAVELENGTH_MIN) + f64::from(WAVELENGTH_STEP) * i as f64)
         .collect();
     let values = akima_1d(&x, &y, &wavelengths);
     if values.iter().any(|v| !v.is_finite()) {

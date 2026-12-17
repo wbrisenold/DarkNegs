@@ -300,7 +300,7 @@ fn f32_to_scalars(v: Vec<f32>) -> Vec<spektrafilm_math::precision::Scalar> {
 /// rely on in-shader NaN handling. We sanitize CPU-side instead:
 ///
 /// - `channel_density` NaN → 0
-/// - `base_density` NaN OR any of its row in channel_density is NaN → +1000
+/// - `base_density` NaN OR any of its row in `channel_density` is NaN → +1000
 ///   (so `pow(10, -1000) ≈ 0` zeros the whole wavelength's contribution)
 ///
 /// This preserves Python's wavelength-skipping semantics exactly.
@@ -502,14 +502,14 @@ fn film_side_signature(
     let mut s = Signature::default();
     s.bytes(b"film side 1");
     s.bytes(image_name);
-    s.u64(image.width as u64);
-    s.u64(image.height as u64);
+    s.u64(u64::from(image.width));
+    s.u64(u64::from(image.height));
     s.u64(image.data.len() as u64);
     s.bool(tile_origin.is_some());
     if let Some((ox, oy, fw)) = tile_origin {
-        s.u64(*ox as u64);
-        s.u64(*oy as u64);
-        s.u64(*fw as u64);
+        s.u64(u64::from(*ox));
+        s.u64(u64::from(*oy));
+        s.u64(u64::from(*fw));
     }
     match front {
         crate::FrontPass::Hanatos2025 {
@@ -570,14 +570,14 @@ fn film_side_signature(
         psf,
     }) = diffusion
     {
-        s.u64(*d as u64);
-        s.u64(*small_w as u64);
-        s.u64(*small_h as u64);
+        s.u64(u64::from(*d));
+        s.u64(u64::from(*small_w));
+        s.u64(u64::from(*small_h));
         s.f32s(&[*p_s]);
         s.f32s(sigmas);
         s.f32s(coeffs.as_flattened());
         let crate::DiffusionPsf { radius, components } = psf;
-        s.u64(*radius as u64);
+        s.u64(u64::from(*radius));
         for channel in components {
             s.u64(channel.len() as u64);
             for &(lambda, amplitude) in channel {
@@ -611,7 +611,7 @@ fn film_side_signature(
         s.f32s(scatter_tail_weight);
         s.f32s(halation_a_tot);
         s.f64s(halation_first_sigma_px);
-        s.u64(*halation_n_bounces as u64);
+        s.u64(u64::from(*halation_n_bounces));
         s.bool(*halation_renormalize);
     }
     s.bool(dir_couplers.is_some());
@@ -697,7 +697,7 @@ fn film_side_signature(
             s.f32s(r);
         }
         s.f32s(&[*blur_px]);
-        s.u64(*base_seed as u64);
+        s.u64(u64::from(*base_seed));
         s.bool(*monochrome);
     }
     s.0
@@ -766,7 +766,7 @@ impl Signature {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn bool(&mut self, v: bool) {
-        self.0.push(v as u8);
+        self.0.push(u8::from(v));
     }
     fn f32s(&mut self, v: &[f32]) {
         self.u64(v.len() as u64);
@@ -907,14 +907,14 @@ impl WgpuBackend {
 
         let device_lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
-            let lost = device_lost.clone();
+            let lost = std::sync::Arc::clone(&device_lost);
             device.set_device_lost_callback(move |reason, message| {
                 if reason != wgpu::DeviceLostReason::Destroyed {
                     tracing::error!(?reason, %message, "wgpu device lost");
                     lost.store(true, std::sync::atomic::Ordering::Release);
                 }
             });
-            let lost = device_lost.clone();
+            let lost = std::sync::Arc::clone(&device_lost);
             device.on_uncaptured_error(Box::new(move |error| {
                 tracing::error!(?error, "wgpu uncaptured error");
                 if matches!(error, wgpu::Error::OutOfMemory { .. } | wgpu::Error::Internal { .. }) {
@@ -1031,7 +1031,7 @@ impl WgpuBackend {
     // check none of the fixed-size shaders warn, and compare a render with
     // Apple silicon's.
     fn workgroup_size(&self, shader_source: &str, entries: &[wgpu::BindGroupLayoutEntry]) -> u32 {
-        let floor_pow2 = |n: u32| 1u32 << (31 - n.max(1).leading_zeros());
+        let floor_pow2 = |n: u32| 1u32 << n.max(1).ilog2();
         let declared = declared_workgroup_size(shader_source);
         let size = declared.map_or(0, |d| floor_pow2(d.min(self.max_workgroup_size)));
         #[cfg(target_os = "macos")]
@@ -1113,7 +1113,7 @@ impl WgpuBackend {
             });
         let workgroup_size = self.workgroup_size(shader_source, entries);
         let constants: std::collections::HashMap<String, f64> = if workgroup_size > 0 {
-            [("WORKGROUP_SIZE".to_string(), workgroup_size as f64)].into()
+            [("WORKGROUP_SIZE".to_string(), f64::from(workgroup_size))].into()
         } else {
             Default::default()
         };
@@ -1187,7 +1187,7 @@ impl WgpuBackend {
                 count: None,
             })
             .collect();
-        let entries_for_compile = layout_entries.clone();
+        let entries_for_compile = layout_entries;
         let cache = self.get_or_compile_pipeline(shader_source, || entries_for_compile);
         let key = shader_source.as_ptr() as usize;
         let cached = cache.get(&key).expect("pipeline just inserted");
@@ -1207,7 +1207,7 @@ impl WgpuBackend {
             })
             .collect();
 
-        let bind_entries: Vec<wgpu::BindGroupEntry> = gpu_buffers
+        let bind_entries: Vec<wgpu::BindGroupEntry<'_>> = gpu_buffers
             .iter()
             .enumerate()
             .map(|(i, buf)| wgpu::BindGroupEntry {
@@ -1271,7 +1271,7 @@ impl WgpuBackend {
     pub fn gaussian_blur_multi_gpu(&self, img: &ImageBuf, sigmas: &[f32]) -> Vec<ImageBuf> {
         assert!(!sigmas.is_empty(), "gaussian_blur_multi_gpu: empty sigmas");
         let (w, h) = (img.width, img.height);
-        let img_bytes = (w as u64) * (h as u64) * 3 * 4;
+        let img_bytes = u64::from(w) * u64::from(h) * 3 * 4;
         let make_buf = |label: &str| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -1454,14 +1454,8 @@ impl WgpuBackend {
             || p.unsharp.is_some()
         {
             2
-        } else if p.glare.is_some()
-            || (film_side && p.diffusion.is_some())
-            || (!p.scan_film && p.enlarger_diffusion.is_some())
-        {
-            1
-        } else {
-            0
-        };
+        } else { i32::from(p.glare.is_some()
+            || (film_side && p.diffusion.is_some()) || (!p.scan_film && p.enlarger_diffusion.is_some())) };
         // Ping-pong image buffers (each holds H*W*3 f32 values), the last
         // render's in browsers (see `ImagePool`).
         let minimum_bytes = img_bytes as u64 * (2 + scratch_count as u64);
@@ -1677,7 +1671,7 @@ impl WgpuBackend {
             width: image.width,
             height: image.height,
             k: film_log_exposure.len() as u32,
-            uniform_grid: if is_uniform(film_log_exposure) { 1 } else { 0 },
+            uniform_grid: u32::from(is_uniform(film_log_exposure)),
             // Unit gamma: Film Curves is baked into the curves.
             gamma_inv: [1.0; 3],
             _pad: 0.0,
@@ -1723,7 +1717,7 @@ impl WgpuBackend {
             width: image.width,
             height: image.height,
             k: print_log_exposure.len() as u32,
-            uniform_grid: if is_uniform(print_log_exposure) { 1 } else { 0 },
+            uniform_grid: u32::from(is_uniform(print_log_exposure)),
             gamma_inv: [1.0; 3],
             _pad: 0.0,
         };
@@ -2544,7 +2538,7 @@ impl WgpuBackend {
                 Some(fence)
             }
             crate::ChainOutput::Rgba8 { encoded, ref post } => {
-                let bytes = n_pixels as u64 * 4;
+                let bytes = u64::from(n_pixels) * 4;
                 let rgba = images.buffer(
                     &self.device,
                     "rgba",
@@ -2584,7 +2578,7 @@ impl WgpuBackend {
                 }
                 Some(sums_rb)
             }
-            _ => None,
+            crate::ChainOutput::Scan => None,
         };
         // Everything since function entry: CPU-side param prep, buffer
         // creation/uploads, and command encoding.
@@ -2618,7 +2612,7 @@ impl WgpuBackend {
         });
         FilmChainReadback {
             device: self.device.clone(),
-            device_lost: self.device_lost.clone(),
+            device_lost: std::sync::Arc::clone(&self.device_lost),
             buffer,
             output,
             mapped: rx,
@@ -2673,7 +2667,7 @@ impl WgpuBackend {
             label: Some("display_rgba8_params"),
             contents: bytemuck::bytes_of(&Params {
                 n_pixels,
-                encoded: encoded as u32,
+                encoded: u32::from(encoded),
                 width,
                 height,
             }),
@@ -2732,7 +2726,7 @@ impl WgpuBackend {
         let uniform = match post {
             Some(p) => Post {
                 on: 1,
-                encoded: p.encoded as u32,
+                encoded: u32::from(p.encoded),
                 saturation: p.saturation,
                 luma: [p.luma[0], p.luma[1], p.luma[2], 0.0],
                 film_compression: [
@@ -2744,7 +2738,7 @@ impl WgpuBackend {
                 film_expand: [
                     p.film_expand.blacks,
                     p.film_expand.whites,
-                    p.film_expand.rgb_mode as u8 as f32,
+                    f32::from(u8::from(p.film_expand.rgb_mode)),
                     p.film_expand.impact,
                 ],
                 skin: [
@@ -2757,7 +2751,7 @@ impl WgpuBackend {
                     p.skin_shaper.hue_range,
                     p.skin_shaper.sigmoid_shift,
                     p.skin_shaper.bellcurve_width,
-                    p.skin_shaper.phighlighter as u8 as f32,
+                    f32::from(u8::from(p.skin_shaper.phighlighter)),
                 ],
             },
             None => Post {
@@ -2800,6 +2794,7 @@ impl WgpuBackend {
 
     /// Without a canvas there's nothing to present on.
     #[cfg(not(target_arch = "wasm32"))]
+    #[expect(clippy::unused_self, reason = "trait-shaped presentation stub keeps the backend receiver")]
     fn encode_present(
         &self,
         _encoder: &mut wgpu::CommandEncoder,
@@ -2980,12 +2975,14 @@ impl WgpuBackend {
 
     /// `buffer`, which the chain being encoded made for itself, freed once
     /// the chain is submitted (`release_transient`; see `release`).
+    #[cfg_attr(not(target_arch = "wasm32"), expect(clippy::unused_self, reason = "buffer tracking is active only on wasm32 builds"))]
     fn transient(&self, buffer: wgpu::Buffer) -> wgpu::Buffer {
         #[cfg(target_arch = "wasm32")]
         self.transient.lock().unwrap().push(buffer.clone());
         buffer
     }
 
+    #[cfg_attr(not(target_arch = "wasm32"), expect(clippy::unused_self, reason = "buffer tracking is active only on wasm32 builds"))]
     fn release_transient(&self) {
         #[cfg(target_arch = "wasm32")]
         for buffer in self.transient.lock().unwrap().drain(..) {
@@ -3102,7 +3099,7 @@ struct Shown {
 /// Which pooled scan a shown image was made from, and how it's encoded.
 #[cfg(feature = "wgpu-backend")]
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(not(target_arch = "wasm32"), expect(dead_code, reason = "shown scan metadata is used only by wasm32 presentation"))]
 struct ShownScan {
     /// Its render's [`ImageSet::generation`].
     generation: u64,
@@ -4075,8 +4072,9 @@ impl FilmChainReadback {
     /// hangs instead of blocking indefinitely or panicking.
     pub fn try_finish(self) -> Result<crate::ChainResult, String> {
         let (width, height, buffer) = (self.width, self.height, &self.buffer);
-        #[cfg(target_os = "android")]
+        #[cfg(not(target_arch = "wasm32"))]
         let map_result = {
+            // Poll own readback without draining later submissions.
             let deadline = web_time::Instant::now() + std::time::Duration::from_secs(30);
             let mut sleep_us = 250u64;
             loop {
@@ -4101,7 +4099,7 @@ impl FilmChainReadback {
                 sleep_us = (sleep_us * 2).min(2000);
             }
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_arch = "wasm32")]
         let map_result = {
             self.device.poll(wgpu::Maintain::Wait);
             self.mapped.recv().map_err(|_| {
@@ -4134,7 +4132,7 @@ impl FilmChainReadback {
                 let vals: &[u32] = bytemuck::cast_slice(&data);
                 let mut sums = [0u64; 6];
                 for c in 0..6 {
-                    sums[c] = (vals[c] as u64) | ((vals[c + 6] as u64) << 32);
+                    sums[c] = u64::from(vals[c]) | (u64::from(vals[c + 6]) << 32);
                 }
                 crate::ChainResult::GrainUsmSums(sums)
             }
@@ -4209,8 +4207,8 @@ impl ImagePool {
     }
 
     /// Explicitly destroy buffers rather than waiting for worker-side JS GC.
-    /// Includes unused buffers defensively, even though put() drains those.
-    #[allow(dead_code)] // Retained as the explicit pool teardown used by backend resource release.
+    /// Includes unused buffers defensively, even though `put()` drains those.
+    #[cfg_attr(not(test), expect(dead_code, reason = "explicit pool teardown kept for backend resource release"))]
     fn clear(&self) {
         for set in self.0.lock().unwrap().drain(..) {
             for (_, buffer) in set.used.iter().chain(&set.free) {
@@ -4222,7 +4220,7 @@ impl ImagePool {
     /// The scan (`img_b`) of render `generation`, of `size`, while the pool
     /// still holds that render's buffers unchanged: no later render has
     /// taken them, and they weren't let go.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "pooled scan accessor kept for backend presentation"))]
     fn scan(&self, generation: u64, size: (u32, u32)) -> Option<wgpu::Buffer> {
         let sets = self.0.lock().unwrap();
         let set = sets
@@ -4271,7 +4269,7 @@ impl ImagePool {
     /// Keep partial sets, newest first, within the SAME byte budget. A 12 MP
     /// frame's four RGB buffers alone exceed 512 MiB: evicting the entire set
     /// made every zoom edit allocate all four again before Safari reclaimed
-    /// the old ones. Keep the buffers that fit (including img_b for Post).
+    /// the old ones. Keep the buffers that fit (including `img_b` for Post).
     fn trim(sets: &mut Vec<ImageSet>, mut bytes: u64) {
         for set in sets.iter_mut() {
             set.used.retain(|(_, buffer)| {
@@ -4758,7 +4756,7 @@ impl ComputeBackend for WgpuBackend {
             width: log_raw.width,
             height: log_raw.height,
             k,
-            uniform_grid: if uniform { 1 } else { 0 },
+            uniform_grid: u32::from(uniform),
             gamma_inv: [gamma_inv; 3],
             _pad: 0.0,
         };
@@ -4913,7 +4911,7 @@ impl ComputeBackend for WgpuBackend {
         !self.is_device_lost()
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "wgpu (GPU)"
     }
 }
@@ -5010,7 +5008,7 @@ fn fir_radius(sigma: f64) -> u32 {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_ref_blur(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5032,7 +5030,7 @@ fn build_ref_blur(
 /// [`build_ref_blur`] for the channels set in `active` only; the others are
 /// left as they are in `out`.
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_ref_blur_channels(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5108,7 +5106,7 @@ fn build_ref_blur_channels(
         width,
         height,
         vertical: 0,
-        accumulate: accumulate as u32,
+        accumulate: u32::from(accumulate),
         mask: [0; 4],
         scale: [scale[0], scale[1], scale[2], 0.0],
         g1: [0.0; 4],
@@ -5131,7 +5129,7 @@ fn build_ref_blur_channels(
         if !active[c as usize] {
             continue;
         }
-        let s = sigma[c as usize] as f64;
+        let s = f64::from(sigma[c as usize]);
         if s < 3.0 {
             // Same kernel as `make_gaussian_kernel`, built in f64.
             // σ ≤ 0 is the identity (the CPU's `gaussian_blur_channel`
@@ -5140,7 +5138,7 @@ fn build_ref_blur_channels(
             let s2 = 2.0 * s * s;
             let kernel: Vec<f64> = (0..=2 * radius)
                 .map(|i| {
-                    let x = i as f64 - radius as f64;
+                    let x = f64::from(i) - f64::from(radius);
                     if s > 0.0 { (-x * x / s2).exp() } else { 1.0 }
                 })
                 .collect();
@@ -5181,7 +5179,7 @@ fn build_ref_blur_channels(
                 (mid, out)
             };
             let params = FirParams {
-                accumulate: if vertical == 0 { 0 } else { accumulate as u32 },
+                accumulate: if vertical == 0 { 0 } else { u32::from(accumulate) },
                 scale: if vertical == 0 { [1.0; 4] } else { fir.scale },
                 ..fir
             };
@@ -5275,7 +5273,7 @@ fn build_ref_blur_channels(
         }
         let state_buf = backend.transient(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(&format!("{label}_iir_row_state")),
-            size: (height as u64) * (segments as u64) * 9 * 4,
+            size: u64::from(height) * u64::from(segments) * 9 * 4,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         }));
@@ -5366,7 +5364,7 @@ fn build_ref_blur_channels(
         });
         passes.push(RefBlurPass {
             _params_buf: params_buf,
-            _kernel_buf: Some(placeholder.clone()),
+            _kernel_buf: Some(placeholder),
             pipeline: iir_cols_pipe.clone(),
             bg,
             workgroups: linear_dispatch_grid(3 * width, iir_cols_pipe.workgroup_size),
@@ -5398,9 +5396,9 @@ struct IirCascade {
     g2: f64,
     c2: f64,
     /// For tests: the second section's other coefficient and the real pole.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "reference filter coefficient checked by tests"))]
     c1: f64,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "reference filter pole checked by tests"))]
     p: f64,
 }
 
@@ -5414,10 +5412,10 @@ impl IirCascade {
         let f = |z: f64| ((z - b1) * z - b2) * z - b3;
         let (mut lo, mut hi) = (0.0f64, 1.0f64);
         for _ in 0..200 {
-            let mid = 0.5 * (lo + hi);
+            let mid = f64::midpoint(lo, hi);
             if f(mid) < 0.0 { lo = mid } else { hi = mid }
         }
-        let p = 0.5 * (lo + hi);
+        let p = f64::midpoint(lo, hi);
         // (z − p)(z² − c1·z − c2) = z³ − b1·z² − b2·z − b3
         let c1 = b1 - p;
         let c2 = -b3 / p;
@@ -5457,7 +5455,7 @@ const IIR_ROW_SEGMENT: u32 = 256;
 /// u' = (1−g1)·u, d' = g2·u' − g2·y − c2·d, y' = y + d'.
 #[cfg(feature = "wgpu-backend")]
 fn iir_step_matrix(g1: f32, g2: f32, c2: f32) -> [[f64; 3]; 3] {
-    let (g1, g2, c2) = (g1 as f64, g2 as f64, c2 as f64);
+    let (g1, g2, c2) = (f64::from(g1), f64::from(g2), f64::from(c2));
     [
         [1.0 - g1, 0.0, 0.0],
         [g2 * (1.0 - g1), 1.0 - g2, -c2],
@@ -5485,7 +5483,7 @@ fn mat3_pow(m: [[f64; 3]; 3], mut e: u32) -> [[f64; 3]; 3] {
 /// Blurs for `scale · exponential_filter(src, λ)` per channel: the three
 /// Gaussians of [`EXPONENTIAL_GAUSSIAN_FIT`] accumulated into `out`.
 #[cfg(all(test, feature = "wgpu-backend"))]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_ref_exponential_blur(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5503,8 +5501,8 @@ fn build_ref_exponential_blur(
         .iter()
         .enumerate()
         .map(|(k, &(amp, ratio))| {
-            let sigma = lambda.map(|l| (ratio * l as f64) as f32);
-            let s = [0, 1, 2].map(|c| (amp * scale[c] as f64) as f32);
+            let sigma = lambda.map(|l| (ratio * f64::from(l)) as f32);
+            let s = [0, 1, 2].map(|c| (amp * f64::from(scale[c])) as f32);
             build_ref_blur(
                 device,
                 backend,
@@ -5531,7 +5529,7 @@ fn build_ref_exponential_blur(
 /// profile. Measured against the old shader at 10.7 MP: 0.058% RMSE on the
 /// final frame (grain/glare off) and 1.7× faster for halation + DIR.
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_exp_tail(
     device: &wgpu::Device,
     backend: &WgpuBackend,
@@ -5572,7 +5570,7 @@ fn build_exp_tail(
     let mut a = [0.0f32; 4];
     let mut b = [0.0f32; 4];
     for c in 0..3 {
-        let decay = lambda[c].max(1e-6) as f64 * EXP_TAIL_DECAY_SCALE;
+        let decay = f64::from(lambda[c].max(1e-6)) * EXP_TAIL_DECAY_SCALE;
         a[c] = (-1.0 / decay).exp() as f32;
         b[c] = 1.0 - a[c];
     }
@@ -5774,7 +5772,7 @@ fn build_halation_state(
     let n = hp.halation_n_bounces as usize;
     let active = n >= 1 && hp.halation_a_tot.iter().any(|&a| a > 0.0);
     let mut decay: Vec<f64> = (0..n)
-        .map(|k| (hp.halation_bounce_decay as f64).powi(k as i32))
+        .map(|k| f64::from(hp.halation_bounce_decay).powi(k as i32))
         .collect();
     let decay_sum: f64 = decay.iter().sum();
     for d in &mut decay {
@@ -6021,7 +6019,7 @@ struct Fft2d {
 #[cfg(feature = "wgpu-backend")]
 impl Fft2d {
     /// Stages for a transform starting in A (`start_in_a`) or B.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
     fn new(
         device: &wgpu::Device,
         backend: &WgpuBackend,
@@ -6071,7 +6069,7 @@ impl Fft2d {
                     lines,
                     elem_stride,
                     line_stride,
-                    inverse: inverse as u32,
+                    inverse: u32::from(inverse),
                     line_fastest,
                 };
                 let params_buf = backend.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -6181,7 +6179,7 @@ fn exponential_sampling_moments(lambda: f64) -> (f64, f64) {
     let (mut sum, mut nyquist) = (0.0, 0.0);
     for y in -r..=r {
         for x in -r..=r {
-            let v = (-((x * x + y * y) as f64).sqrt() / lambda).exp();
+            let v = (-f64::from(x * x + y * y).sqrt() / lambda).exp();
             sum += v;
             nyquist += if x % 2 == 0 { v } else { -v };
         }
@@ -6193,7 +6191,7 @@ fn exponential_sampling_moments(lambda: f64) -> (f64, f64) {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_diffusion_state(
     device: &wgpu::Device,
     plan: &crate::DiffusionGpuPlan,
@@ -6219,11 +6217,11 @@ fn build_diffusion_state(
         .load(std::sync::atomic::Ordering::Relaxed);
     let fits = |k: u32| {
         let (.., n1, n2) = size_at(k);
-        budget == 0 || n1 as u64 * n2 as u64 * 20 <= budget
+        budget == 0 || u64::from(n1) * u64::from(n2) * 20 <= budget
     };
     let k = (1..=16).find(|&k| fits(k)).unwrap_or(16);
     let (width, height, r, n1, n2) = size_at(k);
-    let n_grid = n1 as u64 * n2 as u64;
+    let n_grid = u64::from(n1) * u64::from(n2);
     let buf_mix = scratch[0].clone();
     // The FFT grids, several times the image, from the render's pooled
     // buffers (`grid`): iOS Safari holds a destroyed buffer's memory until
@@ -6236,7 +6234,7 @@ fn build_diffusion_state(
     let twiddles = |n: u32| -> Vec<f32> {
         (0..n)
             .flat_map(|m| {
-                let a = -2.0 * std::f64::consts::PI * m as f64 / n as f64;
+                let a = -2.0 * std::f64::consts::PI * f64::from(m) / f64::from(n);
                 [a.cos() as f32, a.sin() as f32]
             })
             .collect()
@@ -6267,7 +6265,7 @@ fn build_diffusion_state(
         );
         let (mut total_mass, mut nyquist_mass) = (0.0, 0.0);
         for (i, &(lambda, amp)) in psf.components[c].iter().enumerate() {
-            let reduced = lambda / k as f64;
+            let reduced = lambda / f64::from(k);
             let correction = if k > 1 {
                 let (mass, nyquist) = moments(lambda);
                 total_mass += amp * mass * 2.0 * std::f64::consts::PI * lambda * lambda;
@@ -6442,7 +6440,7 @@ impl DiffusionState {
             ch.inverse_fft.encode(encoder);
             run(encoder, &ch.extract);
         }
-        encoder.copy_buffer_to_buffer(&self.buf_mix, 0, buf_b, 0, (self.n_full as u64) * 3 * 4);
+        encoder.copy_buffer_to_buffer(&self.buf_mix, 0, buf_b, 0, u64::from(self.n_full) * 3 * 4);
     }
 }
 
@@ -6454,7 +6452,7 @@ struct SimpleBlurState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_simple_blur_state(
     device: &wgpu::Device,
     sigma: f32,
@@ -6530,7 +6528,7 @@ fn build_highlight_boost_state(
         .map(|(i, &c)| {
             backend.transient(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(&format!("highlight_reduce_{i}")),
-                size: (c as u64) * 4,
+                size: u64::from(c) * 4,
                 usage: wgpu::BufferUsages::STORAGE,
                 mapped_at_creation: false,
             }))
@@ -6845,7 +6843,7 @@ fn build_post_scan_state(
 /// CPU equivalent: `spektrafilm_model::couplers::apply_density_correction`.
 /// Encodes per-pixel donor saturation and matmul → the Gaussian and
 /// exponential blurs of the correction, weighted → in-place subtract from
-/// log_raw via `add_scaled(scale=-1)`, or with the receiver saturation via
+/// `log_raw` via `add_scaled(scale=-1)`, or with the receiver saturation via
 /// `dir_receiver_subtract` (positives) → re-interpolation of
 /// `density_curves_0`.
 #[cfg(feature = "wgpu-backend")]
@@ -6856,7 +6854,7 @@ struct DirState {
     blurs: Vec<RefBlur>,          // S0 → S1: (1-w)·Gaussian + w·exponential
     subtract: DispatchJob,        // buf_b -= correction
     density_curve_0: DispatchJob, // re-interp density curves
-    /// Buffers we own that the bind groups reference (log_exp, curves) —
+    /// Buffers we own that the bind groups reference (`log_exp`, curves) —
     /// kept alive for the encoder's lifetime.
     _owned: Vec<wgpu::Buffer>,
 }
@@ -6901,7 +6899,7 @@ fn build_dir_state(frame: &GpuFrameContext<'_>, dp: &crate::DirCouplersGpuParams
     let m = &dp.couplers_matrix_scaled;
     let matmul_params = DirMatmulParams {
         n_pixels: n_pixels as u32,
-        positive: if dp.is_positive { 1 } else { 0 },
+        positive: u32::from(dp.is_positive),
         _pad0: 0,
         _pad1: 0,
         density_max: [dp.density_max[0], dp.density_max[1], dp.density_max[2], 0.0],
@@ -7107,7 +7105,7 @@ fn build_dir_state(frame: &GpuFrameContext<'_>, dp: &crate::DirCouplersGpuParams
         width,
         height,
         k: dp.log_exposure.len() as u32,
-        uniform_grid: if is_uniform(dp.log_exposure) { 1 } else { 0 },
+        uniform_grid: u32::from(is_uniform(dp.log_exposure)),
         gamma_inv: [1.0; 3],
         _pad: 0.0,
     };
@@ -7326,7 +7324,7 @@ impl ChromaDenoiseState {
 /// CPU equivalent: `spektrafilm_model::diffusion::apply_unsharp_mask`.
 /// The combine shader writes to a temp buffer (avoids same-pass
 /// aliasing); `encode_passes` then `copy_buffer_to_buffer`s the result
-/// back into buf_b so the rest of the pipeline doesn't need to know
+/// back into `buf_b` so the rest of the pipeline doesn't need to know
 /// about the temporary.
 #[cfg(feature = "wgpu-backend")]
 struct UnsharpState {
@@ -7336,7 +7334,7 @@ struct UnsharpState {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
 fn build_unsharp_state(
     device: &wgpu::Device,
     up: &crate::UnsharpGpuParams,
@@ -7460,8 +7458,8 @@ impl UnsharpState {
 ///
 /// CPU equivalent:
 /// `spektrafilm_model::glare::{compute_random_glare_amount,
-/// add_glare_with_amount}`. Operates on buf_b (the RGB output of
-/// scan_spectral) in place; the lognormal noise is held in a shared
+/// add_glare_with_amount}`. Operates on `buf_b` (the RGB output of
+/// `scan_spectral`) in place; the lognormal noise is held in a shared
 /// scratch buffer, blurred via the existing 3-channel separable
 /// Gaussian.
 #[cfg(feature = "wgpu-backend")]
@@ -7789,7 +7787,7 @@ impl GamutState {
 /// Pre-built grain passes: upstream experimental's multilayer model.
 ///
 /// CPU equivalent: `spektrafilm_model::grain::apply_grain`. Buffers: `den`
-/// (buf_a) holds the density in and out, `layer` (buf_b, free after DIR's
+/// (`buf_a`) holds the density in and out, `layer` (`buf_b`, free after DIR's
 /// final density curve) one sub-layer's draws, `mid` (scratch 0) the blurs'
 /// intermediate and `acc` (scratch 1) the sum of the sub-layers. Passes:
 ///
@@ -7821,7 +7819,11 @@ enum GrainPass {
 }
 
 #[cfg(feature = "wgpu-backend")]
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "GPU pass setup needs the full parameter set")]
+#[expect(
+    clippy::needless_range_loop,
+    reason = "layer index drives both the sigma lookup and the layer count"
+)]
 fn build_grain_state(
     device: &wgpu::Device,
     gp: &crate::GrainGpuParams,
@@ -7923,7 +7925,7 @@ fn build_grain_state(
     let blurs = |l: usize| {
         gp.dye_cloud_sigma_px[l]
             .iter()
-            .any(|&s| fir_radius(s as f64) > 0)
+            .any(|&s| fir_radius(f64::from(s)) > 0)
     };
     let fused = !(0..n_layers).any(blurs);
     let draw = |l: usize, blurred: bool| {
@@ -7937,10 +7939,10 @@ fn build_grain_state(
             n_layers: n_layers as u32,
             layer: l as u32,
             base_seed: gp.base_seed,
-            monochrome: gp.monochrome as u32,
-            accumulate: (!blurred && l > 0) as u32,
-            positive: gp.positive as u32,
-            fused: fused as u32,
+            monochrome: u32::from(gp.monochrome),
+            accumulate: u32::from(!blurred && l > 0),
+            positive: u32::from(gp.positive),
+            fused: u32::from(fused),
             tile_width: width,
             tile_origin_x,
             tile_origin_y,
@@ -8004,7 +8006,7 @@ fn build_grain_state(
             n_pixels,
             base_seed: gp.base_seed,
             mode,
-            monochrome: gp.monochrome as u32,
+            monochrome: u32::from(gp.monochrome),
             sigma2,
             tile_width: width,
             tile_origin_x,
@@ -8093,7 +8095,7 @@ fn build_grain_state(
     let finalize = |use_ratio: bool, src: &wgpu::Buffer, sums: &wgpu::Buffer| {
         let params = FinalizeParams {
             n_pixels,
-            use_ratio: use_ratio as u32,
+            use_ratio: u32::from(use_ratio),
             _pad: [0; 2],
             density_min: vec4(gp.density_min),
         };
@@ -8204,18 +8206,18 @@ fn build_grain_state(
                 };
                 let out = backend.transient(device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(&format!("grain_sums_{level}")),
-                    size: blocks as u64 * 12 * 4,
+                    size: u64::from(blocks) * 12 * 4,
                     usage,
                     mapped_at_creation: false,
                 }));
                 let params = ReduceParams {
                     n_values: values,
-                    mode: (level > 0) as u32,
+                    mode: u32::from(level > 0),
                     tile_width: width,
                     crop_x: if level == 0 { crop_x } else { 0 },
                     crop_y: if level == 0 { crop_y } else { 0 },
                     crop_w: if level == 0 { crop_w } else { 0 },
-                    final_to_f32: final_to_f32 as u32,
+                    final_to_f32: u32::from(final_to_f32),
                     _pad1: 0,
                 };
                 let reduce = if level == 0 {
@@ -8449,10 +8451,10 @@ mod grain_tests {
                     (1..=65535).contains(&x) && (1..=65535).contains(&y),
                     "{n}/{wg}: {x} × {y}"
                 );
-                let threads = x as u64 * y as u64 * wg as u64;
-                assert!(threads >= n as u64, "{n}/{wg}: {x} × {y}");
+                let threads = u64::from(x) * u64::from(y) * u64::from(wg);
+                assert!(threads >= u64::from(n), "{n}/{wg}: {x} × {y}");
                 assert!(
-                    threads < n as u64 + x as u64 * wg as u64 + wg as u64,
+                    threads < u64::from(n) + u64::from(x) * u64::from(wg) + u64::from(wg),
                     "{n}/{wg}: {x} × {y}"
                 );
             }
@@ -8625,6 +8627,7 @@ mod grain_tests {
     /// exactly once: `dst += 1 · src` with src = 1 leaves 0 where a thread
     /// was missed and 2 where one ran twice.
     #[test]
+    #[expect(clippy::float_cmp, reason = "sentinel check expects an exact 1.0 write" )]
     fn wrapped_linear_dispatch_writes_every_pixel_once() {
         let Some(backend) = WgpuBackend::new() else {
             eprintln!("no GPU adapter; skipping");
@@ -8785,7 +8788,7 @@ mod grain_tests {
             for (b, value) in out.iter().take(blocks as usize).enumerate() {
                 let lo = b * 2048;
                 let hi = (lo + 2048).min(n_values as usize);
-                let expected = data[lo..hi].iter().cloned().fold(f32::MIN, f32::max);
+                let expected = data[lo..hi].iter().copied().fold(f32::MIN, f32::max);
                 assert_eq!(*value, expected, "block {b}, peak at {peak_at}");
             }
             assert_eq!(out[blocks as usize], -1.0, "wrote past the last block");
@@ -8873,7 +8876,7 @@ mod grain_tests {
         };
         let mut expected = src.clone();
         for c in 0..3 {
-            let b = young_van_vliet_b(sigma[c] as f64);
+            let b = young_van_vliet_b(f64::from(sigma[c]));
             for y in 0..h {
                 let mut line: Vec<f64> = (0..w).map(|x| expected[(y * w + x) * 3 + c]).collect();
                 filter(&mut line, b);
@@ -8923,11 +8926,11 @@ mod grain_tests {
             "iir_test",
         );
         let got = run_and_read(&backend, &out, w * h * 3 * 4, |encoder| {
-            blur.encode(encoder)
+            blur.encode(encoder);
         });
         for c in 0..3 {
             let err = (0..w * h)
-                .map(|i| (got[i * 3 + c] as f64 - expected[i * 3 + c]).abs())
+                .map(|i| (f64::from(got[i * 3 + c]) - expected[i * 3 + c]).abs())
                 .fold(0.0, f64::max);
             eprintln!("σ {}: max |GPU − f64| = {err:.2e}", sigma[c]);
             assert!(err < 2e-5, "σ {}: max error {err}", sigma[c]);
@@ -9104,7 +9107,7 @@ mod grain_tests {
             for sigma in sigmas {
                 let mut expected = src.clone();
                 for c in 0..3 {
-                    let s = sigma[c] as f64;
+                    let s = f64::from(sigma[c]);
                     let blur =
                         |line: &mut Vec<f64>| if s < 3.0 { fir(line, s) } else { iir(line, s) };
                     for y in 0..h {
@@ -9139,11 +9142,11 @@ mod grain_tests {
                     "border_test",
                 );
                 let got = run_and_read(&backend, &out, w * h * 3 * 4, |encoder| {
-                    blur.encode(encoder)
+                    blur.encode(encoder);
                 });
                 for c in 0..3 {
                     let err = (0..w * h)
-                        .map(|i| (got[i * 3 + c] as f64 - expected[i * 3 + c]).abs())
+                        .map(|i| (f64::from(got[i * 3 + c]) - expected[i * 3 + c]).abs())
                         .fold(0.0, f64::max);
                     eprintln!("{w}×{h} σ {}: max |GPU − f64| = {err:.1e}", sigma[c]);
                     assert!(err < 5e-6, "{w}×{h} σ {}: max error {err}", sigma[c]);
@@ -9160,7 +9163,7 @@ mod grain_tests {
     /// rather than on what the passes before it would leave, so compare
     /// whole renders (`spektrafilm-native`) before trusting a gain.
     #[test]
-    #[ignore]
+    #[ignore = "manual GPU benchmark; run with --ignored --nocapture"]
     fn bench_ref_blur_passes() {
         let Some(backend) = WgpuBackend::new() else {
             eprintln!("no GPU adapter; skipping");
@@ -9316,7 +9319,7 @@ mod grain_tests {
     /// 12.2 MP, and their output on a 256² impulse. Run with
     /// `cargo test --release -p spektrafilm-gpu bench_exp_tail -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "manual GPU benchmark; run with --ignored --nocapture"]
     fn bench_exp_tail_vs_gaussian() {
         let Some(backend) = WgpuBackend::new() else {
             eprintln!("no GPU adapter; skipping");
@@ -9426,8 +9429,8 @@ mod grain_tests {
         for (&a, &b) in old.iter().zip(&new) {
             let d = (a - b).abs();
             worst = worst.max(d);
-            sum += (d as f64).powi(2);
-            signal += (a as f64).powi(2);
+            sum += f64::from(d).powi(2);
+            signal += f64::from(a).powi(2);
         }
         eprintln!(
             "tail output 256²: max {worst:.4}, rms {:.5}, relative rms {:.3}%",
@@ -9443,7 +9446,7 @@ mod grain_tests {
         let mut a = [0.0f32; 3];
         let mut b = [0.0f32; 3];
         for c in 0..3 {
-            let decay = lambda[c].max(1e-6) as f64 * EXP_TAIL_DECAY_SCALE;
+            let decay = f64::from(lambda[c].max(1e-6)) * EXP_TAIL_DECAY_SCALE;
             a[c] = (-1.0 / decay).exp() as f32;
             b[c] = 1.0 - a[c];
         }
@@ -9593,7 +9596,7 @@ mod grain_tests {
             let mut sum = 0.0;
             for y in -r..=r {
                 for x in -r..=r {
-                    sum += (-((x * x + y * y) as f64).sqrt() / lambda).exp();
+                    sum += (-f64::from(x * x + y * y).sqrt() / lambda).exp();
                 }
             }
             sum
@@ -9694,11 +9697,11 @@ mod grain_tests {
                     .collect();
                 let sum: f64 = psf.iter().sum();
                 psf.iter_mut().for_each(|v| *v /= sum);
-                let chan: Vec<f64> = (0..w * h).map(|i| data[i * 3 + c] as f64).collect();
+                let chan: Vec<f64> = (0..w * h).map(|i| f64::from(data[i * 3 + c])).collect();
                 let blurred = spektrafilm_math::fft_conv::convolve2d_reflect(&chan, h, w, &psf, k);
                 for i in 0..w * h {
-                    let expected = (1.0 - p_s as f64) * chan[i] + p_s as f64 * blurred[i];
-                    worst = worst.max((got[i * 3 + c] as f64 - expected).abs());
+                    let expected = (1.0 - f64::from(p_s)) * chan[i] + f64::from(p_s) * blurred[i];
+                    worst = worst.max((f64::from(got[i * 3 + c]) - expected).abs());
                 }
             }
             eprintln!("{w}x{h}, r {r}: max |GPU − f64| = {worst:.2e}");
@@ -9722,7 +9725,7 @@ mod grain_tests {
             limits.max_buffer_size, limits.max_storage_buffer_binding_size, bytes
         );
         assert!(limits.max_buffer_size >= bytes);
-        assert!(limits.max_storage_buffer_binding_size as u64 >= bytes);
+        assert!(u64::from(limits.max_storage_buffer_binding_size) >= bytes);
     }
 
     fn run_and_read(
@@ -9790,18 +9793,18 @@ mod grain_tests {
             &ImageBuf::from_data(width, height, f32_to_scalars(data)),
             &gp,
         );
-        let out: Vec<f32> = out.data.to_vec();
+        let out: Vec<f32> = out.data;
 
         for c in 0..3 {
-            let d_in = (density[c] + density_min[c]) as f64;
-            let dmax = density_max[c] as f64;
+            let d_in = f64::from(density[c] + density_min[c]);
+            let dmax = f64::from(density_max[c]);
             let p = (d_in / dmax).clamp(1e-6, 1.0 - 1e-6);
-            let sat = 1.0 - p * uniformity[c] as f64 * (1.0 - 1e-6);
-            let lambda = npp[c] as f64 / sat;
-            let od = dmax / npp[c] as f64;
-            let expected_mean = lambda * p * od * sat - density_min[c] as f64;
+            let sat = 1.0 - p * f64::from(uniformity[c]) * (1.0 - 1e-6);
+            let lambda = f64::from(npp[c]) / sat;
+            let od = dmax / f64::from(npp[c]);
+            let expected_mean = lambda * p * od * sat - f64::from(density_min[c]);
             let expected_var = lambda * p * (od * sat).powi(2);
-            let values: Vec<f64> = out.iter().skip(c).step_by(3).map(|&v| v as f64).collect();
+            let values: Vec<f64> = out.iter().skip(c).step_by(3).map(|&v| f64::from(v)).collect();
             let mean = values.iter().sum::<f64>() / n as f64;
             let var = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
             let mean_tol = 5.0 * (expected_var / n as f64).sqrt() + 1e-5;
@@ -10001,84 +10004,84 @@ mod film_cache_tests {
                 }
             }),
             ("film log exposure", |p| {
-                p.film_log_exposure = leak(vec![-2.0, -1.0, 0.0, 1.0, 2.5]).as_slice()
+                p.film_log_exposure = leak(vec![-2.0, -1.0, 0.0, 1.0, 2.5]).as_slice();
             }),
             ("film curves", |p| {
-                p.film_density_curves_normalized = leak(vec![[0.1, 0.2, 0.3]; 6]).as_slice()
+                p.film_density_curves_normalized = leak(vec![[0.1, 0.2, 0.3]; 6]).as_slice();
             }),
             ("highlight boost off", |p| p.highlight_boost = None),
             ("highlight boost", |p| {
-                p.highlight_boost.as_mut().unwrap().protect_ev = 1.5
+                p.highlight_boost.as_mut().unwrap().protect_ev = 1.5;
             }),
             ("camera diffusion off", |p| p.diffusion = None),
             ("camera diffusion", |p| {
-                p.diffusion.as_mut().unwrap().psf.components[2][0].1 = 0.6
+                p.diffusion.as_mut().unwrap().psf.components[2][0].1 = 0.6;
             }),
             ("camera diffusion factor", |p| {
-                p.diffusion.as_mut().unwrap().d = 3
+                p.diffusion.as_mut().unwrap().d = 3;
             }),
             ("camera lens blur off", |p| p.camera_lens_blur_px = None),
             ("camera lens blur", |p| p.camera_lens_blur_px = Some(1.6)),
             ("halation off", |p| p.halation = None),
             ("scatter", |p| {
-                p.halation.as_mut().unwrap().scatter_amount = 0.9
+                p.halation.as_mut().unwrap().scatter_amount = 0.9;
             }),
             ("scatter tail", |p| {
-                p.halation.as_mut().unwrap().scatter_tail_px[2] = 2.3
+                p.halation.as_mut().unwrap().scatter_tail_px[2] = 2.3;
             }),
             ("halation strength", |p| {
-                p.halation.as_mut().unwrap().halation_a_tot[0] = 0.04
+                p.halation.as_mut().unwrap().halation_a_tot[0] = 0.04;
             }),
             ("halation sigma", |p| {
-                p.halation.as_mut().unwrap().halation_first_sigma_px[1] = 11.5
+                p.halation.as_mut().unwrap().halation_first_sigma_px[1] = 11.5;
             }),
             ("halation bounces", |p| {
-                p.halation.as_mut().unwrap().halation_n_bounces = 4
+                p.halation.as_mut().unwrap().halation_n_bounces = 4;
             }),
             ("halation renormalize", |p| {
-                p.halation.as_mut().unwrap().halation_renormalize = false
+                p.halation.as_mut().unwrap().halation_renormalize = false;
             }),
             ("DIR off", |p| p.dir_couplers = None),
             ("DIR matrix", |p| {
-                p.dir_couplers.as_mut().unwrap().couplers_matrix_scaled[1][0] = 0.2
+                p.dir_couplers.as_mut().unwrap().couplers_matrix_scaled[1][0] = 0.2;
             }),
             ("DIR donor", |p| {
-                p.dir_couplers.as_mut().unwrap().donor = None
+                p.dir_couplers.as_mut().unwrap().donor = None;
             }),
             ("DIR receiver", |p| {
                 p.dir_couplers.as_mut().unwrap().receiver = Some(crate::LangmuirGpuParams {
                     k: [1.0; 3],
                     x_ref: [1.0; 3],
                     saturating: [true; 3],
-                })
+                });
             }),
             ("DIR diffusion", |p| {
-                p.dir_couplers.as_mut().unwrap().diffusion_size_px = 6.0
+                p.dir_couplers.as_mut().unwrap().diffusion_size_px = 6.0;
             }),
             ("DIR curves", |p| {
                 p.dir_couplers.as_mut().unwrap().density_curves_0 =
-                    leak(vec![[0.15, 0.25, 0.36]; 5]).as_slice()
+                    leak(vec![[0.15, 0.25, 0.36]; 5]).as_slice();
             }),
             ("grain off", |p| p.grain = None),
             ("grain seed", |p| p.grain.as_mut().unwrap().base_seed = 8),
             ("grain particles", |p| {
-                p.grain.as_mut().unwrap().n_particles_per_pixel[1][2] = 101.0
+                p.grain.as_mut().unwrap().n_particles_per_pixel[1][2] = 101.0;
             }),
             ("grain blur", |p| p.grain.as_mut().unwrap().blur_px = 0.7),
             ("grain micro-structure", |p| {
-                p.grain.as_mut().unwrap().micro_structure = None
+                p.grain.as_mut().unwrap().micro_structure = None;
             }),
             ("grain unsharp", |p| {
-                p.grain.as_mut().unwrap().mult_usm = Some([1.0, 0.2])
+                p.grain.as_mut().unwrap().mult_usm = Some([1.0, 0.2]);
             }),
             ("grain monochrome", |p| {
-                p.grain.as_mut().unwrap().monochrome = true
+                p.grain.as_mut().unwrap().monochrome = true;
             }),
             ("grain uniformity", |p| {
-                p.grain.as_mut().unwrap().grain_uniformity[0] = 0.97
+                p.grain.as_mut().unwrap().grain_uniformity[0] = 0.97;
             }),
             ("grain layers", |p| {
-                p.grain.as_mut().unwrap().curves_layers.push([0.5; 3])
+                p.grain.as_mut().unwrap().curves_layers.push([0.5; 3]);
             }),
         ];
         for (what, edit) in film {
@@ -10094,32 +10097,32 @@ mod film_cache_tests {
         let after: &[(&str, Edit)] = &[
             ("upload key", |p| p.image_key = Some(3)),
             ("film spectral densities (print input)", |p| {
-                p.film_channel_density = leak(vec![[0.4; 3]; 81]).as_slice()
+                p.film_channel_density = leak(vec![[0.4; 3]; 81]).as_slice();
             }),
             ("film base (print input)", |p| {
-                p.film_base_density = leak(vec![0.06; 81]).as_slice()
+                p.film_base_density = leak(vec![0.06; 81]).as_slice();
             }),
             ("enlarger filters", |p| {
-                p.print_illuminant = leak(vec![1.5; 81]).as_slice()
+                p.print_illuminant = leak(vec![1.5; 81]).as_slice();
             }),
             ("paper", |p| {
-                p.print_sensitivity = leak(vec![[0.3; 3]; 81]).as_slice()
+                p.print_sensitivity = leak(vec![[0.3; 3]; 81]).as_slice();
             }),
             ("print exposure", |p| p.print_normalization_factor = 1.6),
             ("print exposure scale", |p| p.print_exposure_scale = 1.2),
             ("print curves", |p| {
-                p.print_density_curves = leak(vec![[0.5; 3]; 5]).as_slice()
+                p.print_density_curves = leak(vec![[0.5; 3]; 5]).as_slice();
             }),
             ("paper densities", |p| {
-                p.print_channel_density = leak(vec![[0.7; 3]; 81]).as_slice()
+                p.print_channel_density = leak(vec![[0.7; 3]; 81]).as_slice();
             }),
             ("preflash", |p| p.preflash = [0.01; 3]),
             ("viewing light", |p| {
-                p.viewing_illuminant = leak(vec![3.0; 81]).as_slice()
+                p.viewing_illuminant = leak(vec![3.0; 81]).as_slice();
             }),
             ("scan normalization", |p| p.scan_normalization = 101.0),
             ("output space", |p| {
-                p.scan_xyz_to_rgb = leak([[3.0, -1.5, -0.5], [-1.0, 1.9, 0.0], [0.05, -0.2, 1.05]])
+                p.scan_xyz_to_rgb = leak([[3.0, -1.5, -0.5], [-1.0, 1.9, 0.0], [0.05, -0.2, 1.05]]);
             }),
             ("B&W remap", |p| p.bw_xyz_remap = Some((1.1, 0.0))),
             ("scan the film", |p| p.scan_film = true),
@@ -10128,7 +10131,7 @@ mod film_cache_tests {
             ("unsharp", |p| p.unsharp = None),
             ("scanner lens blur", |p| p.scanner_lens_blur_px = Some(0.5)),
             ("enlarger diffusion", |p| {
-                p.enlarger_diffusion = p.diffusion.clone()
+                p.enlarger_diffusion = p.diffusion.clone();
             }),
             ("output encoding", |p| p.output_cctf_encoding = false),
             ("output matrix", |p| p.output_encode_matrix[0][0] = 1.00001),
@@ -10180,10 +10183,10 @@ fn display_shape_params(p: &crate::DisplayPost) -> Vec<f32> {
     v.extend(p.hue_shaper.densities);
     v.extend(p.hue_shaper.ranges);
     v.extend([
-        p.hue_shaper.channel_model as u8 as f32,
+        f32::from(u8::from(p.hue_shaper.channel_model)),
         p.hue_shaper.deep,
         p.hue_shaper.protect,
-        p.hue_shaper.preserve_luma as u8 as f32,
+        f32::from(u8::from(p.hue_shaper.preserve_luma)),
         p.hue_shaper.mix,
     ]);
     v.extend(p.split_tone.shadow);
@@ -10195,7 +10198,7 @@ fn display_shape_params(p: &crate::DisplayPost) -> Vec<f32> {
         p.split_tone.shadow_knee,
         p.split_tone.highlight_knee,
         p.split_tone.pivot,
-        p.split_tone.pivot_lock as u8 as f32,
+        f32::from(u8::from(p.split_tone.pivot_lock)),
         p.split_tone.master,
         p.split_tone.black_guard,
         p.split_tone.black_pivot,
@@ -10207,7 +10210,7 @@ fn display_shape_params(p: &crate::DisplayPost) -> Vec<f32> {
         p.split_tone.chroma_guard,
         p.split_tone.density_lock,
         p.split_tone.blend,
-        p.split_tone.perceptual_luma as u8 as f32,
+        f32::from(u8::from(p.split_tone.perceptual_luma)),
         p.mid_encoded,
         p.neutral_a,
         p.neutral_b,
@@ -10231,6 +10234,6 @@ fn display_shape_params(p: &crate::DisplayPost) -> Vec<f32> {
         && (p.split_tone.shadow.iter().any(|v| *v != 0.0)
             || p.split_tone.mid.iter().any(|v| *v != 0.0)
             || p.split_tone.highlight.iter().any(|v| *v != 0.0));
-    v.push((elastic || hue || split) as u8 as f32);
+    v.push(f32::from(u8::from(elastic || hue || split)));
     v
 }

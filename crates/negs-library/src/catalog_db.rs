@@ -1,4 +1,4 @@
-//! DuckDB catalog store: albums, folders and their photographs in one local
+//! `DuckDB` catalog store: albums, folders and their photographs in one local
 //! database file. `Catalog` stays the pure model; this writes and reads it.
 
 use std::path::{Path, PathBuf};
@@ -13,11 +13,14 @@ CREATE TABLE IF NOT EXISTS folders (album VARCHAR NOT NULL, name VARCHAR NOT NUL
 CREATE TABLE IF NOT EXISTS folder_photos (album VARCHAR NOT NULL, folder VARCHAR NOT NULL, position INTEGER NOT NULL, path VARCHAR NOT NULL, PRIMARY KEY (album, folder, position));
 ";
 
+/// Catalog database at one local path.
+#[derive(Debug)]
 pub struct CatalogDb {
     path: PathBuf,
 }
 
 impl CatalogDb {
+    /// Database stored at `path`.
     pub fn at(path: impl AsRef<Path>) -> Self {
         Self { path: path.as_ref().to_path_buf() }
     }
@@ -32,10 +35,16 @@ impl CatalogDb {
         Self::at(root.join("negs").join("catalog.duckdb"))
     }
 
+    /// Path of the database file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Loads the stored catalog, or `None` when the database has no file yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the database cannot be opened or read.
     pub fn load(&self) -> Result<Option<Catalog>, String> {
         if !self.path.is_file() {
             return Ok(None);
@@ -56,7 +65,7 @@ impl CatalogDb {
                 .prepare("SELECT name FROM folders WHERE album = ? ORDER BY position")
                 .map_err(|error| error.to_string())?;
             let folder_names: Vec<String> = folder_stmt
-                .query_map(params![album.clone()], |row| row.get::<_, String>(0))
+                .query_map(params![album.as_str()], |row| row.get::<_, String>(0))
                 .map_err(|error| error.to_string())?
                 .collect::<Result<_, _>>()
                 .map_err(|error| error.to_string())?;
@@ -66,7 +75,7 @@ impl CatalogDb {
                     .prepare("SELECT path FROM folder_photos WHERE album = ? AND folder = ? ORDER BY position")
                     .map_err(|error| error.to_string())?;
                 let photos: Vec<PathBuf> = photo_stmt
-                    .query_map(params![album.clone(), folder.clone()], |row| row.get::<_, String>(0))
+                    .query_map(params![album.as_str(), folder.as_str()], |row| row.get::<_, String>(0))
                     .map_err(|error| error.to_string())?
                     .collect::<Result<Vec<String>, _>>()
                     .map_err(|error| error.to_string())?
@@ -81,6 +90,10 @@ impl CatalogDb {
     }
 
     /// Replaces the stored catalog in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the database cannot be opened or written.
     pub fn save(&self, catalog: &Catalog) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -95,14 +108,14 @@ impl CatalogDb {
             transaction
                 .execute(
                     "INSERT INTO albums (name, position) VALUES (?, ?)",
-                    params![album.name.clone(), album_index as i64],
+                    params![album.name.clone(), i64::try_from(album_index).unwrap_or(i64::MAX)],
                 )
                 .map_err(|error| error.to_string())?;
             for (folder_index, folder) in album.folders.iter().enumerate() {
                 transaction
                     .execute(
                         "INSERT INTO folders (album, name, position) VALUES (?, ?, ?)",
-                        params![album.name.clone(), folder.name.clone(), folder_index as i64],
+                        params![album.name.clone(), folder.name.clone(), i64::try_from(folder_index).unwrap_or(i64::MAX)],
                     )
                     .map_err(|error| error.to_string())?;
                 for (photo_index, photo) in folder.photos.iter().enumerate() {
@@ -112,7 +125,7 @@ impl CatalogDb {
                             params![
                                 album.name.clone(),
                                 folder.name.clone(),
-                                photo_index as i64,
+                                i64::try_from(photo_index).unwrap_or(i64::MAX),
                                 photo.to_string_lossy().into_owned()
                             ],
                         )
@@ -140,7 +153,7 @@ mod tests {
         let scope = catalog.add_folder("Trip", "Day 1").unwrap();
         let photo = dir.join("a.jpg");
         std::fs::write(&photo, b"x").unwrap();
-        catalog.add_photos(&scope, &[photo.clone()]).unwrap();
+        catalog.add_photos(&scope, std::slice::from_ref(&photo)).unwrap();
         db.save(&catalog).unwrap();
         let loaded = db.load().unwrap().unwrap();
         assert_eq!(loaded, catalog);

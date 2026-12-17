@@ -8,7 +8,6 @@ use spektrafilm_math::npy;
 use spektrafilm_math::spectral::{self, N_WAVELENGTHS, TcLut};
 
 // BLAS contraction matches numpy's pairwise summation.
-#[allow(unused_imports)]
 use blas_src as _;
 
 fn dgemm_no_transpose(a: &[f64], b: &[f64], c: &mut [f64], m: usize, n: usize, k: usize) {
@@ -16,6 +15,8 @@ fn dgemm_no_transpose(a: &[f64], b: &[f64], c: &mut [f64], m: usize, n: usize, k
     assert_eq!(b.len(), k * n, "dgemm_no_transpose: b.len() != k*n");
     assert_eq!(c.len(), m * n, "dgemm_no_transpose: c.len() != m*n");
 
+    // SAFETY: the assertions above bound each matrix to its row-major
+    // dimensions, and the leading dimensions match the allocated slices.
     unsafe {
         cblas::dgemm(
             cblas::Layout::RowMajor,
@@ -162,12 +163,12 @@ pub fn neutral_spectrum(lut: &SpectraLut, xy: (f64, f64)) -> Vec<f64> {
 pub struct SpectraLut {
     pub size: usize,
     pub n_wavelengths: usize,
-    /// Flat: [size * size * n_wavelengths]
+    /// Flat: [size * size * `n_wavelengths`]
     pub data: Vec<f32>,
 }
 
 impl SpectraLut {
-    /// Get spectrum at grid position (i, j). Returns slice of n_wavelengths.
+    /// Get spectrum at grid position (i, j). Returns slice of `n_wavelengths`.
     pub fn spectrum(&self, i: usize, j: usize) -> &[f32] {
         let start = (i * self.size + j) * self.n_wavelengths;
         &self.data[start..start + self.n_wavelengths]
@@ -177,7 +178,7 @@ impl SpectraLut {
 /// Compute the TC LUT for a given film stock.
 ///
 /// Port of Python `compute_hanatos2025_tc_lut`:
-///   tc_lut[i][j][c] = sum_wl( spectra_lut[i][j][wl] * sensitivity[wl][c] )
+///   `tc_lut`[i][j][c] = `sum_wl`( `spectra_lut`[i][j][wl] * sensitivity[wl][c] )
 ///
 /// The result maps tc coordinates → per-channel film raw exposure,
 /// normalized so that the reference illuminant midgray produces balanced
@@ -195,7 +196,7 @@ pub fn compute_tc_lut(spectra_lut: &SpectraLut, sensitivity: &[[f64; 3]]) -> TcL
             let mut raw = [0.0f64; 3];
             for wl in 0..n_wl {
                 for c in 0..3 {
-                    raw[c] += spectrum[wl] as f64 * sensitivity[wl][c];
+                    raw[c] += f64::from(spectrum[wl]) * sensitivity[wl][c];
                 }
             }
             let base = (i * size + j) * channels;
@@ -242,7 +243,7 @@ pub fn compute_reflectance_tc_lut(
         let src = &reflectance_lut.data[i * stride..i * stride + n_wl];
         let dst = &mut relit[i * n_wl..(i + 1) * n_wl];
         for ((d, &r), &e) in dst.iter_mut().zip(src).zip(illuminant) {
-            *d = r as f64 * e;
+            *d = f64::from(r) * e;
         }
     }
     let mut sens_flat = vec![0.0f64; n_wl * 3];
@@ -279,7 +280,7 @@ pub fn compute_reflectance_tc_lut(
 /// to the sensitivity before integration, with normalization to preserve
 /// white balance.
 ///
-/// `window_params`: (c_uv, sigma_uv, c_ir, sigma_ir) — erf4 bandpass parameters.
+/// `window_params`: (`c_uv`, `sigma_uv`, `c_ir`, `sigma_ir`) — erf4 bandpass parameters.
 /// `neutral`: the spectrum white balance is preserved for. Upstream
 /// experimental (`e301791`) uses the neutral the LUT actually emits, the
 /// cubic-sampled reconstruction at the reference illuminant's chromaticity
@@ -355,7 +356,7 @@ pub fn compute_tc_lut_with_window(
             &spectra_lut.data[i * spectra_lut.n_wavelengths..i * spectra_lut.n_wavelengths + n_wl];
         let dst = &mut spec_f64[i * n_wl..(i + 1) * n_wl];
         for (d, s) in dst.iter_mut().zip(src.iter()) {
-            *d = *s as f64;
+            *d = f64::from(*s);
         }
     }
     // Build sens*window as (n_wl × 3) row-major.
@@ -384,7 +385,7 @@ pub fn compute_midgray_normalization(sensitivity: &[[f64; 3]], illuminant: &[f32
     let mut raw_midgray = [0.0f64; 3];
     for wl in 0..n_wl {
         for c in 0..3 {
-            raw_midgray[c] += illuminant[wl] as f64 * 0.184 * sensitivity[wl][c];
+            raw_midgray[c] += f64::from(illuminant[wl]) * 0.184 * sensitivity[wl][c];
         }
     }
     if raw_midgray[1] > 1e-10 {
@@ -418,7 +419,7 @@ fn pairwise_sum_f64(xs: &[f64]) -> f64 {
 }
 
 /// Evaluate the erf4 spectral bandpass window.
-/// params: (c_uv, sigma_uv, c_ir, sigma_ir)
+/// params: (`c_uv`, `sigma_uv`, `c_ir`, `sigma_ir`)
 /// Returns [81][3] window values (same for all 3 channels in erf4 model).
 fn eval_erf4_bandpass(params: &[f64]) -> Vec<[f64; 3]> {
     let sqrt2 = std::f64::consts::SQRT_2;
@@ -429,8 +430,8 @@ fn eval_erf4_bandpass(params: &[f64]) -> Vec<[f64; 3]> {
 
     let mut window = vec![[0.0f64; 3]; N_WAVELENGTHS];
     for (i, value) in window.iter_mut().enumerate() {
-        let wl = spectral::WAVELENGTH_MIN as f64 + (i as f64) * spectral::WAVELENGTH_STEP as f64;
-        let edge_uv = 0.5 * (1.0 + erf((wl - c_uv) / (sigma_uv * sqrt2)));
+        let wl = f64::from(spectral::WAVELENGTH_MIN) + (i as f64) * f64::from(spectral::WAVELENGTH_STEP);
+        let edge_uv = f64::midpoint(1.0, erf((wl - c_uv) / (sigma_uv * sqrt2)));
         let edge_ir = 0.5 * (1.0 - erf((wl - c_ir) / (sigma_ir * sqrt2)));
         let w = edge_uv * edge_ir;
         *value = [w, w, w];

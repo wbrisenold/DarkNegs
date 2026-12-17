@@ -12,7 +12,7 @@ Track which outputs belong to this Carousel project. Preserve ambiguous files, i
 
 - [ ] Export two Wedding Slides beside an unrelated 03-wedding-archive.raw, a matching numbered copy, another project's output and an existing unrelated captions file. Re-export fewer Slides and an empty Caption. Preserve all unrelated bytes. Retire only verified obsolete outputs after success. Cancel midway and verify there is no cleanup of earlier files.
 - [ ] Two projects with the same normalized name cannot remove or overwrite each other's files.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

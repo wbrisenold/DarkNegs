@@ -142,7 +142,7 @@ fn block_means(image: &ImageBuf, p: &ChromaDenoiseParams) -> Vec<f32> {
 /// weighted mean of its window's, the cell's own luma kept. Rows, then
 /// columns of the window, as the shader sums.
 fn bilateral(grid: &[f32], gw: usize, gh: usize, p: &ChromaDenoiseParams) -> Vec<f32> {
-    let r = p.radius as i64;
+    let r = i64::from(p.radius);
     let mut out = vec![0.0f32; grid.len()];
     out.par_chunks_mut(gw * 3).enumerate().for_each(|(y, row)| {
         for x in 0..gw {
@@ -236,12 +236,12 @@ pub fn apply(image: &mut ImageBuf, p: &ChromaDenoiseParams) {
             let (mut sw, mut sr, mut sb) = (0.0f32, 0.0f32, 0.0f32);
             let (mut fw, mut fr, mut fb) = (0.0f32, 0.0f32, 0.0f32);
             for gy in cy - 1..=cy + 1 {
-                if gy < 0 || gy >= gh as i64 {
+                if gy < 0 || gy >= i64::from(gh) {
                     continue;
                 }
                 let wy = tent(gy as f32 - v);
                 for gx in cx - 1..=cx + 1 {
-                    if gx < 0 || gx >= gw as i64 {
+                    if gx < 0 || gx >= i64::from(gw) {
                         continue;
                     }
                     let ws = wy * tent(gx as f32 - u);

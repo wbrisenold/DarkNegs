@@ -85,7 +85,7 @@ mod linux {
     }
 
     impl negs_library::Bin for RecycleBin {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "Trash"
         }
 

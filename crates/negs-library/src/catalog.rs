@@ -14,17 +14,23 @@ use std::path::{Path, PathBuf};
 /// a scope can be its `"Album/Folder"` path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
+    /// Albums in the order made.
     pub albums: Vec<Album>,
 }
 
+/// One album, holding folders.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Album {
+    /// Album name, unique among albums.
     pub name: String,
+    /// Folders in the order made.
     pub folders: Vec<Folder>,
 }
 
+/// One folder in an album, holding photograph paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folder {
+    /// Folder name, unique in its album.
     pub name: String,
     /// The photographs imported into it, in import order.
     pub photos: Vec<PathBuf>,
@@ -33,15 +39,19 @@ pub struct Folder {
 /// What an import added: photographs, and sources it could not use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Added {
+    /// Photographs added.
     pub added: usize,
+    /// Sources already present or not photographs.
     pub skipped: usize,
 }
 
 impl Catalog {
+    /// The album named `name`, when present.
     pub fn album(&self, name: &str) -> Option<&Album> {
         self.albums.iter().find(|album| album.name == name)
     }
 
+    /// The album named `name`, when present, for changes.
     pub fn album_mut(&mut self, name: &str) -> Option<&mut Album> {
         self.albums.iter_mut().find(|album| album.name == name)
     }
@@ -53,6 +63,7 @@ impl Catalog {
         Some((album, album.folders.iter().find(|f| f.name == folder)?))
     }
 
+    /// The folder of an `"Album/Folder"` scope, for changes.
     pub fn folder_mut(&mut self, scope: &str) -> Option<&mut Folder> {
         let (album, folder) = scope.split_once('/')?;
         self.album_mut(album)?.folders.iter_mut().find(|f| f.name == folder)
@@ -66,6 +77,11 @@ impl Catalog {
         }
     }
 
+    /// Makes an album named `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the name is invalid or already used.
     pub fn add_album(&mut self, name: &str) -> Result<String, String> {
         let name = clean(name)?;
         if self.album(&name).is_some() {
@@ -76,6 +92,11 @@ impl Catalog {
     }
 
     /// Makes a folder in `album` and returns its `"Album/Folder"` scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the album is missing, or the name is invalid or
+    /// already used in that album.
     pub fn add_folder(&mut self, album: &str, name: &str) -> Result<String, String> {
         let name = clean(name)?;
         let album = self.album_mut(album).ok_or("Choose an album first.")?;
@@ -89,6 +110,10 @@ impl Catalog {
 
     /// Adds `sources` to the folder `scope`, a directory's photographs or
     /// the photographs named. Files stay where they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the folder is missing.
     pub fn add_photos(&mut self, scope: &str, sources: &[PathBuf]) -> Result<Added, String> {
         let folder = self.folder_mut(scope).ok_or("Choose a folder to import into.")?;
         let mut added = Added::default();
@@ -152,6 +177,7 @@ impl Catalog {
         }
     }
 
+    /// The catalog as JSON.
     pub fn to_json(&self) -> Json {
         let albums = self
             .albums
@@ -173,6 +199,7 @@ impl Catalog {
         Json::from_pairs([("albums", Json::Array(albums))])
     }
 
+    /// Reads a catalog from JSON; unreadable entries are skipped.
     pub fn from_json(json: &Json) -> Catalog {
         let mut catalog = Catalog::default();
         for album in json.get("albums").as_array().into_iter().flatten() {

@@ -5,7 +5,9 @@
 //! (`spektrafilm_io::film35`); run this after changing that code or
 //! `material.png`.
 //!
-//! cargo run --release -p spektrafilm-io --example film35_borders [-- DATA_DIR [PX_PER_MM]]
+//! cargo run --release -p spektrafilm-io --example `film35_borders` [-- `DATA_DIR` [`PX_PER_MM`]]
+
+#![expect(clippy::print_stderr, reason = "border example prints progress to stderr")]
 
 use std::fs::{self, File};
 use std::io::BufWriter;
@@ -54,7 +56,7 @@ fn main() -> Result<()> {
     }
     fs::write(
         root.join("frames.json"),
-        serde_json::to_string_pretty(&frames)? + "\n",
+        format!("{}\n", serde_json::to_string_pretty(&frames)?),
     )?;
     Ok(())
 }

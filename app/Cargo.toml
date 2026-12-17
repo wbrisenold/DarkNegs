@@ -16,6 +16,10 @@ publish = false
 name = "Negs"
 path = "src/main.rs"
 
+[[bin]]
+name = "negs-iced-spike"
+path = "src/iced_spike.rs"
+
 [features]
 default = []
 # In-process ONNX Runtime for Masks › Subject and Depth. Off, the app falls
@@ -36,6 +40,7 @@ gpui = { version = "0.3.0", default-features = false, features = ["font-kit"] }
 # the app starts headless: no window, no error. Wayland only: the x11 feature
 # needs zed-xim `=0.3.0`, which is not on crates.io (upstream pin).
 gpui_platform = { version = "0.3.0", features = ["wayland"] }
+iced = { version = "0.14", default-features = false, features = ["image", "tokio", "wayland", "x11", "tiny-skia"] }
 negs-app = { path = "../crates/negs-app" }
 negs-marks = { path = "../crates/negs-marks" }
 negs-library = { path = "../crates/negs-library" }

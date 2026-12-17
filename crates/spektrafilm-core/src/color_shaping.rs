@@ -935,7 +935,7 @@ pub fn split_tone(
         if neutral[0].min(neutral[1]).min(neutral[2]) >= floor {
             let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
             for _ in 0..5 {
-                let m = 0.5 * (lo + hi);
+                let m = f32::midpoint(lo, hi);
                 let trial = linear_from_oklab([lab[0], lab[1] * m, lab[2] * m], &ctx.from_xyz);
                 if trial[0].min(trial[1]).min(trial[2]) < floor {
                     hi = m;

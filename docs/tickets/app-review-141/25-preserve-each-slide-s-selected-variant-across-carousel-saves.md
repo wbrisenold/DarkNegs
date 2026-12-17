@@ -12,7 +12,7 @@ Retain the variant when creating and reopening Slides and when resolving their s
 
 - [ ] Add a primary and two differently edited duplicates to a Carousel. Save, reopen, preview and export. Each Slide uses its selected look in order. A missing variant is named. A legacy Slide without a variant still resolves to the primary.
 - [ ] Compare distinct looks from a single source without collapsing Slides that share a path. Removing one variant cannot silently substitute the primary.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

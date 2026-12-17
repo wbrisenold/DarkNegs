@@ -2,13 +2,13 @@ use crate::image::ImageBuf;
 use crate::precision::{Scalar, ZERO, from_f32, from_f64};
 use rayon::prelude::*;
 
-/// Separable Gaussian blur on an ImageBuf.
+/// Separable Gaussian blur on an `ImageBuf`.
 ///
 /// FIR convolution for σ ≤ 3.0, recursive IIR (Young-van Vliet) above. Each
 /// channel independent; rows in parallel via rayon.
 /// Single-channel 2D Gaussian blur: same FIR (σ ≤ 3) / Young-van Vliet IIR
 /// (σ > 3) dispatch on a `Vec<Scalar>` of `w * h`. For per-channel σ, it avoids
-/// the 3× redundant work of blurring a 3-channel ImageBuf with equal channels.
+/// the 3× redundant work of blurring a 3-channel `ImageBuf` with equal channels.
 pub fn gaussian_blur_channel(data: &[Scalar], w: u32, h: u32, sigma: f32) -> Vec<Scalar> {
     let wu = w as usize;
     let hu = h as usize;
@@ -39,7 +39,7 @@ pub fn exponential_filter_channel(
     const FIT: [(f64, f64); 3] = [(0.1633, 0.5360), (0.6496, 1.5236), (0.1870, 2.7684)];
     let n = data.len();
     let mut result = vec![ZERO; n];
-    let decay_f64 = decay_constant as f64;
+    let decay_f64 = f64::from(decay_constant);
     for &(amp, ratio) in &FIT {
         let sigma_k = (ratio * decay_f64) as f32;
         let component = gaussian_blur_channel(data, w, h, sigma_k);
@@ -201,7 +201,7 @@ fn iir_blur_1d(
     // bias even a constant image (notably the wide DIR tail), and native/WASM
     // libm rounding amplified into visible differences. Buffers stay in Scalar
     // precision.
-    let sigma = sigma as f64;
+    let sigma = f64::from(sigma);
     let q = if sigma >= 2.5 {
         0.98711 * sigma - 0.96330
     } else {
@@ -270,23 +270,23 @@ fn iir_filter_row(src: &[Scalar], dst: &mut [Scalar], a: f64, b1: f64, b2: f64, 
     // directions (not n-3..0). Old Rust code zeroed state and skipped the last
     // three backward positions, a small visible edge bias vs Python at every
     // halation σ.
-    let x0 = src[0] as f64;
+    let x0 = f64::from(src[0]);
     let mut w1 = x0;
     let mut w2 = x0;
     let mut w3 = x0;
     for j in 0..n {
-        let w = a * src[j] as f64 + b1 * w1 + b2 * w2 + b3 * w3;
+        let w = a * f64::from(src[j]) + b1 * w1 + b2 * w2 + b3 * w3;
         dst[j] = from_f64(w);
         w3 = w2;
         w2 = w1;
         w1 = w;
     }
-    let xn = dst[n - 1] as f64;
+    let xn = f64::from(dst[n - 1]);
     w1 = xn;
     w2 = xn;
     w3 = xn;
     for j in (0..n).rev() {
-        let w = a * dst[j] as f64 + b1 * w1 + b2 * w2 + b3 * w3;
+        let w = a * f64::from(dst[j]) + b1 * w1 + b2 * w2 + b3 * w3;
         dst[j] = from_f64(w);
         w3 = w2;
         w2 = w1;
@@ -342,7 +342,7 @@ mod tests {
             let out = gaussian_blur_channel(&input, 97, 61, sigma);
             let worst = out
                 .iter()
-                .map(|&x| (x as f64 - input[0] as f64).abs())
+                .map(|&x| (f64::from(x) - f64::from(input[0])).abs())
                 .fold(0.0, f64::max);
             assert!(worst < 1e-7, "sigma {sigma}: DC error {worst}");
         }

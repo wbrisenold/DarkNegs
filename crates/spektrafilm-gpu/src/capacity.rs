@@ -91,6 +91,10 @@ impl CapacityLimits {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[expect(
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "one Vulkan memory query spans wgpu and ash unsafe calls"
+)]
 pub(crate) fn vulkan_limits(adapter: &wgpu::Adapter) -> CapacityLimits {
     let limits = adapter.limits();
     // A static heap-size estimate deliberately leaves 20% for the desktop,

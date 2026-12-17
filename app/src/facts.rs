@@ -66,14 +66,14 @@ impl Facts {
     /// its placeholder, so the next paint asks again.
     pub fn get(&self, path: &Path) -> Option<PhotoFacts> {
         {
-            let mut known = self.shared.known.lock().unwrap_or_else(|error| error.into_inner());
+            let mut known = self.shared.known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(facts) = known.get(path) {
                 return facts.clone();
             }
             known.insert(path.to_path_buf(), None);
         }
         self.start();
-        let mut queue = self.shared.queue.lock().unwrap_or_else(|error| error.into_inner());
+        let mut queue = self.shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if !queue.iter().any(|queued| queued == path) {
             queue.push_back(path.to_path_buf());
             self.shared.wake.notify_one();
@@ -82,7 +82,7 @@ impl Facts {
     }
 
     fn start(&self) {
-        let mut started = self.shared.started.lock().unwrap_or_else(|error| error.into_inner());
+        let mut started = self.shared.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if *started {
             return;
         }
@@ -101,9 +101,9 @@ impl Facts {
 fn worker(shared: Arc<Shared>) {
     loop {
         let path = {
-            let mut queue = shared.queue.lock().unwrap_or_else(|error| error.into_inner());
+            let mut queue = shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             while queue.is_empty() {
-                queue = shared.wake.wait(queue).unwrap_or_else(|error| error.into_inner());
+                queue = shared.wake.wait(queue).unwrap_or_else(|poisoned| poisoned.into_inner());
             }
             match queue.pop_front() {
                 Some(path) => path,
@@ -113,7 +113,7 @@ fn worker(shared: Arc<Shared>) {
         let facts = (shared.read)(&path);
         let found = facts.is_some();
         {
-            let mut known = shared.known.lock().unwrap_or_else(|error| error.into_inner());
+            let mut known = shared.known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match facts {
                 Some(facts) => {
                     known.insert(path, Some(facts));

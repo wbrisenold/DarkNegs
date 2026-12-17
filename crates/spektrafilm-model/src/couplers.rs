@@ -167,10 +167,10 @@ impl DirCouplersModel {
 
 /// Apply exposure correction from DIR couplers.
 ///
-/// density_cmy contributes inhibitor to other layers through the couplers
+/// `density_cmy` contributes inhibitor to other layers through the couplers
 /// matrix after donor saturation. Inhibitor diffuses spatially (Gaussian plus
 /// exponential tail), then receiver saturation applies.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 pub fn compute_exposure_correction(
     log_raw: ImageBuf,
     density_cmy: ImageBuf,
@@ -261,7 +261,7 @@ pub fn compute_exposure_correction(
 ///
 /// Port of Python `apply_density_correction_dir_couplers`. `log_exposure` and
 /// `density_curves` (normalized) are the f64 profile tables.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 pub fn apply_density_correction(
     density_cmy: ImageBuf,
     log_raw: ImageBuf,
@@ -274,8 +274,8 @@ pub fn apply_density_correction(
     gamma_factor: f32,
     backend: &dyn ComputeBackend,
 ) -> ImageBuf {
-    let diffusion_size_px = (diffusion_size_um / pixel_size_um as f64) as f32;
-    let diffusion_tail_px = (diffusion_tail_um / pixel_size_um as f64) as f32;
+    let diffusion_size_px = (diffusion_size_um / f64::from(pixel_size_um)) as f32;
+    let diffusion_tail_px = (diffusion_tail_um / f64::from(pixel_size_um)) as f32;
 
     let log_raw_corrected = compute_exposure_correction(
         log_raw,
@@ -294,7 +294,7 @@ pub fn apply_density_correction(
         &log_raw_corrected,
         log_exposure,
         &model.density_curves_0,
-        gamma_factor as f64,
+        f64::from(gamma_factor),
     )
 }
 

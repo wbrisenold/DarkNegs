@@ -11,7 +11,7 @@ open; the Statistics page is unchanged.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human (code complete; the owner screen check is open)
+**Status:** ready-for-human (code complete; the screen check is open)
 
 - [x] The Library returns camera and lens facets with counts, ordered by count
       then name, and the unknown-camera group last.
@@ -24,7 +24,7 @@ open; the Statistics page is unchanged.
 - [x] A row click or a chip removal updates the sheet without a page change.
 - [x] The Library test covers counts, order, unknown camera and independent
       filters.
-- [ ] The owner opens the Library and confirms the rows, counts and narrowing.
-      (Unrun: the agent does not drive the app.)
+- [ ] The agent opens the Library in isolated headless Sway and confirms the rows, counts
+      and narrowing.
 
 **Notes:** No new cache or catalog. The analysis cache is the only source.

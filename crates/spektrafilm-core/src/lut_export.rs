@@ -71,7 +71,7 @@ fn grid(size: u32) -> Result<ImageBuf, String> {
         let s = size as usize;
         let rgb = [i % s, (i / s) % s, i / (s * s)];
         for c in 0..3 {
-            pixel[c] = from_f64(rgb[c] as f64 / (size - 1) as f64);
+            pixel[c] = from_f64(rgb[c] as f64 / f64::from(size - 1));
         }
     }
     Ok(image)

@@ -106,7 +106,7 @@ fn new_materials_match_independent_python_extremes_and_colours() {
                     continue;
                 }
                 assert!(
-                    (got as f64 - expected.as_f64().unwrap()).abs() < tolerance,
+                    (f64::from(got) - expected.as_f64().unwrap()).abs() < tolerance,
                     "{} LUT={lut} {boundary:?}: {got} vs {expected}",
                     case["name"]
                 );
@@ -216,7 +216,7 @@ fn normalized_neutral_negative_printing_is_independent_of_paper_spectral_weight(
             .unwrap()
             .process(input.clone(), &CpuBackend);
         for (&a, &b) in out.data.iter().zip(&baseline.data) {
-            assert!(a.is_finite() && (a as f64 - b as f64).abs() < 3e-5);
+            assert!(a.is_finite() && (f64::from(a) - f64::from(b)).abs() < 3e-5);
         }
     }
     for pair in baseline

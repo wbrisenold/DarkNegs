@@ -86,7 +86,7 @@ impl Encoding {
             return rgb;
         }
         let lin = if self.encoded {
-            rgb.map(|v| to_f64(srgb_decode(from_f64(v as f64))) as f32)
+            rgb.map(|v| to_f64(srgb_decode(from_f64(f64::from(v)))) as f32)
         } else {
             rgb
         };

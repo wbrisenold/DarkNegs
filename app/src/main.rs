@@ -10,7 +10,6 @@
 mod alert;
 mod bench;
 mod canvas;
-mod carousel_export;
 mod color_display;
 mod batch_view;
 mod compare_view;
@@ -102,8 +101,6 @@ actions!(
     [
         OpenPhoto,
         TogglePass,
-        OpenCarousel,
-        NewCarousel,
         NewAlbum,
         SavePreview,
         ExportPhoto,
@@ -234,6 +231,19 @@ impl StartupReport {
 
 /// Root GPUI view owning the pure-Rust `Model`, canvas state, inspector state,
 /// active theme, and host handle.
+#[derive(Clone)]
+pub struct PendingExportCrop {
+    pub path: PathBuf,
+    pub ratio: Option<(u32, u32)>,
+}
+
+pub struct ExportPreview {
+    pub slide_id: String,
+    pub image: Arc<gpui::RenderImage>,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub struct NegsApp {
     pub model: Model,
     pub host: Arc<GpuiHost>,
@@ -284,44 +294,23 @@ pub struct NegsApp {
     pub pass_next_edit: Option<negs_library::Item>,
     /// The reason the save-refusal alert is up for, if it is.
     refusal_shown: Option<String>,
-    pub last_export_output: negs_app::export_flow::Output,
     /// The batch panel over the current workspace. Never a surface.
     pub progress_open: bool,
-    pub social_project_id: Option<String>,
-    /// The open Carousel project, loaded once.
-    pub social: Option<negs_app::social::SocialSession>,
-    /// The Carousel list, read when the mode opens, not on every paint.
-    pub social_projects: Vec<negs_app::social::Project>,
-    pub social_projects_loaded: bool,
-    pub social_save_scheduled: bool,
-    pub social_generation: u64,
-    /// Serialises the debounced save and the flush path, so an older snapshot
-    /// cannot land after a newer one.
-    pub social_save_lock: Arc<std::sync::Mutex<()>>,
-    pub social_save_epoch: Arc<std::sync::atomic::AtomicU64>,
     /// The photographer chose to lose unsaved edits at quit.
     discard_unsaved_on_quit: bool,
-    pub social_selected_slide_id: Option<String>,
-    pub social_folder_filter: Option<String>,
-    pub social_caption: crate::widgets::text_input::InlineTextState,
-    pub social_project_name: crate::widgets::text_input::InlineTextState,
-    pub social_project_folder: crate::widgets::text_input::InlineTextState,
-    pub social_export_format: negs_app::social::SlideExportFormat,
-    pub social_preview: Option<carousel_export::Preview>,
-    pub social_preview_busy: bool,
-    pub social_preview_token: u64,
     /// The last finished export's frame, for the Photos page.
-    pub export_preview: Option<carousel_export::Preview>,
+    pub export_preview: Option<ExportPreview>,
+    pub export_preview_cache: export_card::ExportPreviewCache,
     pub export_preview_path: Option<PathBuf>,
     pub export_preview_busy: bool,
     pub export_preview_token: u64,
     pub export_destination: Option<PathBuf>,
     /// The view the Export card's fit replaced, given back when it closes.
     pub export_view: Option<canvas::CanvasView>,
-    /// Recrop came from the Export card: reopen it when the crop is applied.
-    pub recrop_return: bool,
-    /// Why the selected slide will fail export, if it will.
-    pub social_asset_warning: Option<String>,
+    /// The workspace Export opened over; restored when it closes.
+    pub export_return_workspace: Option<Workspace>,
+    /// Crop requested from Export while another photo was loading.
+    pub pending_export_crop: Option<PendingExportCrop>,
     /// Copy Edits…'s open card, while it shows.
     pub copy_edits: Option<copy_edits::Card>,
     /// A one-second tick runs while an export or a batch does (its seconds, its rule).
@@ -338,7 +327,9 @@ pub struct NegsApp {
     /// The Lightroom kinds File lists.
     menu_lightroom: Vec<negs_app::lightroom::Kind>,
     menu_recent: Vec<PathBuf>,
-    pub settings_window: Option<gpui::WindowHandle<settings_window::SettingsView>>,
+    pub settings_window: Option<gpui::Entity<settings_window::SettingsView>>,
+    /// Focus the floating Settings card on its next render.
+    pub settings_focus_pending: bool,
     /// The library's context or filter menu, when open.
     pub menu: Option<MenuState>,
     /// The alert sheet and the alerts waiting (L40).
@@ -551,37 +542,21 @@ impl NegsApp {
             pass_next_cull: None,
             pass_next_edit: None,
             refusal_shown: None,
-            last_export_output: negs_app::export_flow::Output::Separate,
             progress_open: false,
-            social_project_id: None,
-            social: None,
-            social_projects: Vec::new(),
-            social_projects_loaded: false,
-            social_save_scheduled: false,
-            social_generation: 0,
-            social_save_lock: Arc::new(std::sync::Mutex::new(())),
-            social_save_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             discard_unsaved_on_quit: false,
-            social_selected_slide_id: None,
-            social_folder_filter: None,
-            social_caption: crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""),
-            social_project_name: crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""),
-            social_project_folder: crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""),
-            social_export_format: negs_app::social::SlideExportFormat::Png,
-            social_preview: None,
-            social_preview_busy: false,
-            social_preview_token: 0,
             export_preview: None,
+            export_preview_cache: export_card::ExportPreviewCache::default(),
             export_preview_path: None,
             export_preview_busy: false,
             export_preview_token: 0,
             export_destination: None,
             export_view: None,
-            recrop_return: false,
-            social_asset_warning: None,
+            export_return_workspace: None,
+            pending_export_crop: None,
             copy_edits: None,
             ticking: false,
             settings_window: None,
+            settings_focus_pending: false,
             menu_bar: None,
             alt: menu_bar::AltState::default(),
             window_place: None,
@@ -840,6 +815,7 @@ impl NegsApp {
     }
 
     pub fn after_model_update(&mut self, cx: &mut Context<Self>) {
+        export_card::start_pending_crop(self);
         self.pass_refresh();
         // A failed save stopped an open: ask what to do about it.
         if self.model.refused_open().is_none() {
@@ -1040,7 +1016,7 @@ impl NegsApp {
                 }
                 app.export_preview_busy = false;
                 if let Some((width, height, bgra)) = loaded {
-                    app.export_preview = Some(carousel_export::Preview {
+                    app.export_preview = Some(ExportPreview {
                         slide_id: app.export_preview_path.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
                         image: crate::color_display::bgra_to_render_image(bgra, width, height),
                         width,
@@ -1395,10 +1371,6 @@ impl NegsApp {
             return true;
         }
         if !self.discard_unsaved_on_quit {
-            // Pending carousel edits go first: they have no session store.
-            if !self.flush_social() {
-                return false;
-            }
             // The tray's trial put back, and the edits written before the session.
             self.model.end_tray(true);
             if let Err(error) = self.model.library_save_now() {
@@ -1585,7 +1557,7 @@ impl NegsApp {
             return true;
         }
         // The export card and Copy Edits… are modal: every key is theirs.
-        if export_card::key(self, event.keystroke.key.as_str(), window, cx)
+        if (!self.model.cropping() && export_card::key(self, event.keystroke.key.as_str(), window, cx))
             || copy_edits::key(self, event.keystroke.key.as_str(), window, cx)
         {
             return true;
@@ -1630,12 +1602,9 @@ impl NegsApp {
         // Cropping: Return applies, Esc cancels.
         if self.model.cropping() {
             if let Some(apply) = crop_view::key(key, false).filter(|_| plain) {
-                let recrop_return = std::mem::take(&mut self.recrop_return);
                 self.model.end_crop(apply);
                 self.after_model_update(cx);
-                if apply && recrop_return {
-                    export_card::open_photo(self, cx);
-                }
+                export_card::resume_after_crop(self, cx);
                 cx.notify();
                 return true;
             }
@@ -1701,10 +1670,19 @@ impl gpui::Render for NegsApp {
             bench.tick(self, window, cx);
             self.bench = Some(bench);
         }
+        if self.export_card.is_none() || self.model.source.is_none() || self.model.image.is_none() {
+            self.export_preview_cache.clear();
+        }
         thumbs::flush_drops(window);
         // None over an open menu or alert either.
         tooltip::set_quiet(self.inspector.active_slider_drag.is_some() || self.menu.is_some() || self.alerts.showing());
         self.present_notice(cx);
+        if std::mem::take(&mut self.settings_focus_pending) {
+            if let Some(view) = self.settings_window.clone() {
+                let focus = gpui::Focusable::focus_handle(view.read(cx), cx);
+                window.focus(&focus, cx);
+            }
+        }
         if std::mem::take(&mut self.resume_offer) && self.bench.is_none() {
             batch_view::offer_resume(self, window, cx);
         }
@@ -1761,6 +1739,7 @@ impl gpui::Render for NegsApp {
             None
         };
         let copy_edits_el = copy_edits::render(self, cx);
+        let settings_el = settings_window::render(self, window, cx);
         let alert_el = alert::render(self, window, cx);
         let menu_scrim = menu_bar::render_scrim(self, cx);
         self.stamp_startup("inspector_shown");
@@ -1784,7 +1763,7 @@ impl gpui::Render for NegsApp {
         div()
             .id("negs-app-root")
             .track_focus(&self.focus_handle)
-            .key_context(if self.export_card.is_some() || self.alerts.showing() || self.menu.is_some() {
+            .key_context(if (self.export_card.is_some() && !self.model.cropping()) || self.alerts.showing() || self.menu.is_some() {
                 "NegsApp Modal"
             } else if self.menu_bar.is_some() {
                 "NegsApp MenuBar"
@@ -1795,6 +1774,13 @@ impl gpui::Render for NegsApp {
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // An alert takes every key, then an open menu.
                 if alert::key(this, event.keystroke.key.as_str(), cx) || library_menu::menu_key(this, event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.settings_window.is_some() {
+                    if event.keystroke.key == "escape" {
+                        settings_window::escape(this, cx);
+                    }
                     cx.stop_propagation();
                     return;
                 }
@@ -1910,12 +1896,9 @@ impl gpui::Render for NegsApp {
             )
             .on_action(cx.listener(|this, _: &ToggleCrop, _window, cx| {
                 if this.model.cropping() {
-                    let recrop_return = std::mem::take(&mut this.recrop_return);
                     this.model.end_crop(true);
                     this.after_model_update(cx);
-                    if recrop_return {
-                        export_card::open_photo(this, cx);
-                    }
+                    export_card::resume_after_crop(this, cx);
                 } else {
                     this.model.begin_crop();
                     this.after_model_update(cx);
@@ -1981,12 +1964,6 @@ impl gpui::Render for NegsApp {
                     this.pass_advance(cx);
                 }
                 cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &OpenCarousel, _window, cx| {
-                export_card::open_carousel(this, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NewCarousel, _window, cx| {
-                export_card::open_carousel_selection(this, cx);
             }))
             .on_action(cx.listener(|this, _: &NewAlbum, window, cx| {
                 export_card::close(this, cx);
@@ -2304,6 +2281,7 @@ impl gpui::Render for NegsApp {
             .when_some(card_el, |el, card| el.child(card))
             .when_some(progress_el, |el, panel| el.child(panel))
             .when_some(copy_edits_el, |el, card| el.child(card))
+            .when_some(settings_el, |el, settings| el.child(settings))
             .when_some(alert_el, |el, alert| el.child(alert))
     }
 }
@@ -2436,8 +2414,6 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
     }
     file.push(MenuItem::separator());
     file.extend([
-        MenuItem::action("Open &Carousel…", OpenCarousel),
-        MenuItem::action("New Carousel &from Selection", NewCarousel),
         MenuItem::action("New &Album…", NewAlbum),
     ]);
     file.push(MenuItem::separator());

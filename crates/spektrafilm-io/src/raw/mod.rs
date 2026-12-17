@@ -3,8 +3,8 @@
 //! photographic tone curve. Interactive previews may request a reduced RAW
 //! decode; settled renders and exports use full resolution.
 //!
-//! FlashRaw develops every RAW. The saved `io.raw_decoder` names are still
-//! read so older edits open, but every one of them develops with FlashRaw.
+//! `FlashRaw` develops every RAW. The saved `io.raw_decoder` names are still
+//! read so older edits open, but every one of them develops with `FlashRaw`.
 
 use std::{fmt, path::Path, str::FromStr};
 
@@ -29,7 +29,7 @@ pub enum RawDecoderPreference {
     #[default]
     Auto,
     /// Legacy saved values, kept so older edits open. Every one of them is
-    /// developed by FlashRaw; there is no second decoder to select.
+    /// developed by `FlashRaw`; there is no second decoder to select.
     Apple,
     Apple9,
     Apple8,
@@ -149,7 +149,7 @@ impl DecodedRaw {
     }
 }
 
-/// Every native RAW file is developed by FlashRaw. `preference` is the saved
+/// Every native RAW file is developed by `FlashRaw`. `preference` is the saved
 /// edit's name and no longer selects a backend.
 pub fn decode_raw(
     path: &Path,

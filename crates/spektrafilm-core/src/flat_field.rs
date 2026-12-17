@@ -70,7 +70,7 @@ impl Shot {
             (None, None) => None,
             (make, model) => Some(format!("{} {}", make.unwrap_or_default(), model.unwrap_or_default()).trim().to_string()),
         };
-        let ratio = |n: u32, d: u32| Some(n as f64 / d as f64).filter(|v| d != 0 && *v > 0.0);
+        let ratio = |n: u32, d: u32| Some(f64::from(n) / f64::from(d)).filter(|v| d != 0 && *v > 0.0);
         Self {
             camera,
             lens: text(&meta.exif.lens_model),
@@ -155,8 +155,8 @@ impl FlatField {
         let light = if shot.orientation == 1 { light.clone() } else { light.clone().oriented(inverse_orientation(shot.orientation)) };
         let long = light.width.max(light.height);
         let small = if long > FIELD_SIDE {
-            let scale = FIELD_SIDE as f64 / long as f64;
-            let size = |v: u32| ((v as f64 * scale).round() as u32).max(1);
+            let scale = f64::from(FIELD_SIDE) / f64::from(long);
+            let size = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
             crate::preview::downsample_area(&light, (size(light.width), size(light.height)))
         } else {
             light
@@ -211,9 +211,9 @@ impl FlatField {
         let sensor = |(w, h): (u32, u32), orientation: u16| if orientation >= 5 { (h, w) } else { (w, h) };
         let (sw, sh) = sensor(size, scan.orientation);
         let (fw, fh) = (self.field.width, self.field.height);
-        let shape = |w: u32, h: u32| w as f64 / h.max(1) as f64;
+        let shape = |w: u32, h: u32| f64::from(w) / f64::from(h.max(1));
         // The field's own rounding to FIELD_SIDE moves its shape a little.
-        let rounding = 1.0 / fw.min(fh).max(1) as f64;
+        let rounding = 1.0 / f64::from(fw.min(fh).max(1));
         if (shape(sw, sh) / shape(fw, fh) - 1.0).abs() > SHAPE_TOLERANCE + rounding {
             return Some("The light frame isn't the shape of this frame.".into());
         }
@@ -404,7 +404,7 @@ mod tests {
             1.0 + ((seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 0.02
         };
         image(w, h, |x, y| {
-            let f = falloff(x as f64, y as f64, w as f64, h as f64, 0.6);
+            let f = falloff(f64::from(x), f64::from(y), f64::from(w), f64::from(h), 0.6);
             let dust = if (x as i32 - 300).abs() < 4 && (y as i32 - 100).abs() < 4 { 0.3 } else { 1.0 };
             [0.8 * f.powf(0.9) * dust * noise(), 0.7 * f * dust * noise(), 0.5 * f.powf(1.1) * dust * noise()]
         })
@@ -416,7 +416,7 @@ mod tests {
         let flat = FlatField::from_light(&light_frame(w, h), shot()).unwrap();
         // An even grey shot through the same light and lens.
         let mut scan = image(w, h, |x, y| {
-            let f = falloff(x as f64, y as f64, w as f64, h as f64, 0.6);
+            let f = falloff(f64::from(x), f64::from(y), f64::from(w), f64::from(h), 0.6);
             [0.3 * f.powf(0.9), 0.2 * f, 0.1 * f.powf(1.1)]
         });
         let corner = scan.get(2, 2);
@@ -437,7 +437,7 @@ mod tests {
     fn a_turned_scan_meets_the_light_frame_as_the_sensor_saw_both() {
         let (w, h) = (600, 400);
         // Light brighter to the sensor's left.
-        let lit = |x: u32| 0.5 + 0.5 * (1.0 - x as f64 / w as f64);
+        let lit = |x: u32| 0.5 + 0.5 * (1.0 - f64::from(x) / f64::from(w));
         let light = image(w, h, |x, _| [lit(x); 3]);
         let flat = FlatField::from_light(&light, shot()).unwrap();
         // The scan, tagged as turned (6: shown turned a quarter clockwise).

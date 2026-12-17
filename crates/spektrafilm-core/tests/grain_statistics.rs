@@ -317,7 +317,7 @@ fn field_statistics(
             }
             let hs = hs / (h * (w - lag)) as f64;
             let vs = vs / ((h - lag) * w) as f64;
-            acf[i].push(0.5 * (hs + vs) / var);
+            acf[i].push(f64::midpoint(hs, vs) / var);
         }
     }
     stats.insert("pixel_rms".into(), pixel_rms.into());

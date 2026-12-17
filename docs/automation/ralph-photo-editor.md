@@ -26,7 +26,7 @@ tickets ([issue tracker](../agents/issue-tracker.md)). A **score** is one axis,
 | --- | --- |
 | Spec | Every requirement in the audited scope is met, and nothing unasked was added. |
 | Design | The right owner does the work, existing code is reused, the change is the smallest that works, and no dependency arrived without a reason. |
-| Correctness | A command the owner can rerun proves the behaviour; anything only a screen can settle says so; no failure is silent. |
+| Correctness | A command the owner can rerun proves the behaviour; local isolated headless Sway UI testing covers the screen; no failure is silent. |
 | Quality | House comment style, no dead code, no debug leftovers, `./bin/tpl check` green, and app code built by CI or by an owner-run `./bin/tpl build`. |
 | Result | A fixed sample set develops and exports to the expected pixels: a named test or hash, correct depth, colour space and metadata, and no clipping the reference does not have. |
 | Workflow | Open to export takes a counted number of steps and a measured time on this host; the keyboard alone reaches the same result; undo and redo hold. |
@@ -80,8 +80,9 @@ Both need the same properties, and the second needs them proven.
 | Provenance | Every LUT, model and font has its licence in the repo; `git ls-files` holds no user photo; CI builds the artifact that is shown, and its commit is named. |
 | Story | A timed five-minute script, cull then develop then export, whose result a non-photographer can see is better. The script lives in `docs/audit/` and survives a cold run. |
 
-Gate: 10 on all five, on one commit, evidence per axis. The screen stays the owner's
-to confirm; an agent never drives or screenshots the app.
+Gate: 10 on all five, on one commit, evidence per axis. The screen is tested
+locally in isolated headless Sway with `tidynest/headless-wayland-harness`;
+record the commands and screenshots.
 
 ## Stage 3: audit the audit
 
@@ -95,7 +96,7 @@ it. The Stage 3 ticket is filed by the second clean Stage 2 audit.
 
 - The audit files tickets and changes no code.
 - A finding without evidence and a runnable acceptance check is dropped.
-- `ready-for-human` for anything only a screen can settle.
+- `ready-for-human` for decisions only a person can settle.
 - `needs-decision` stops the loop for the owner.
 - Ralph iterations do not build or package the app; its prompt forbids it. App
   evidence is CI, or `./bin/tpl build` run by a person, and the report says which.

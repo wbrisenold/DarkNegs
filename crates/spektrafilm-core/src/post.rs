@@ -50,7 +50,7 @@ pub struct PostParams {
     /// colours outside the subject are left alone.
     #[serde(default)]
     pub skin_subject_mask_png_base64: String,
-    /// ME deSatch cone-space density controls from SpektraFilm Studio.
+    /// ME deSatch cone-space density controls from `SpektraFilm` Studio.
     #[serde(default)]
     pub color_density: ColorDensityParams,
     /// Elastic Colour: colours near a target are pulled toward it.
@@ -146,13 +146,13 @@ pub struct BackgroundMaskLayer {
     /// Minimum chroma for the hue band.
     #[serde(default = "default_hue_min_chroma")]
     pub hue_min_chroma: f32,
-    /// LaMa's repaired crop, kept as an editable patch in this mask layer.
+    /// `LaMa`'s repaired crop, kept as an editable patch in this mask layer.
     #[serde(default)]
     pub inpaint_patch_png_base64: String,
     /// Normalized top-left x, y, width, height in the source frame.
     #[serde(default)]
     pub inpaint_bounds: [f32; 4],
-    /// Colour space used to develop the input given to LaMa.
+    /// Colour space used to develop the input given to `LaMa`.
     #[serde(default)]
     pub inpaint_color_space: String,
     /// Brush strokes that made the repair patch, kept so an export reruns the
@@ -332,9 +332,9 @@ fn density_control(value: f32) -> f32 {
     value.clamp(-1.0, 0.0)
 }
 
-/// GPL-3.0 adaptation of ME_Desatch.dctl's RGB→cone→RGB transfer. Keep its
+/// GPL-3.0 adaptation of `ME_Desatch.dctl`'s RGB→cone→RGB transfer. Keep its
 /// spherical radius, hue, and polar coordinate intact; only density radius
-/// changes. See docs/ME_Desatch_NOTICE.md.
+/// changes. See `docs/ME_Desatch_NOTICE.md`.
 fn apply_color_density(rgb: [f32; 3], settings: ColorDensityParams) -> [f32; 3] {
     const TAU: f32 = std::f32::consts::TAU;
     const HUE_RADIUS: f32 = 0.1666;
@@ -476,7 +476,7 @@ fn rgb_to_hsl(rgb: [f32; 3]) -> [f32; 3] {
     let max = rgb[0].max(rgb[1]).max(rgb[2]);
     let min = rgb[0].min(rgb[1]).min(rgb[2]);
     let delta = max - min;
-    let lightness = (max + min) * 0.5;
+    let lightness = f32::midpoint(max, min);
     if delta <= 1e-6 {
         return [0.0, 0.0, lightness];
     }
@@ -664,12 +664,12 @@ impl Transfer {
 fn tone(params: &PostParams, mut e: f64) -> f64 {
     // Brightness: a rational curve with finite slope at both ends, so lifting
     // the midtones doesn't amplify the grain in the deepest shadows.
-    let k = 2f64.powf(1.25 * params.brightness as f64 / 100.0);
+    let k = 2f64.powf(1.25 * f64::from(params.brightness) / 100.0);
     e = k * e / (1.0 + (k - 1.0) * e);
     // Contrast: blend toward (or away from) a quadratic S-curve that keeps
     // black and white. The slope at the pivot is 1 + a, so a ≥ -0.75 keeps
     // the curve rising.
-    let c = params.contrast as f64 / 100.0;
+    let c = f64::from(params.contrast) / 100.0;
     let a = if c < 0.0 { 0.75 * c } else { c };
     let s = if e < PIVOT {
         PIVOT * (e / PIVOT).powi(2)
@@ -678,8 +678,8 @@ fn tone(params: &PostParams, mut e: f64) -> f64 {
     };
     e += a * (s - e);
     // Whites and blacks: levels on the end points.
-    let black = -LEVELS_RANGE * params.blacks as f64 / 100.0;
-    let white = 1.0 - LEVELS_RANGE * params.whites as f64 / 100.0;
+    let black = -LEVELS_RANGE * f64::from(params.blacks) / 100.0;
+    let white = 1.0 - LEVELS_RANGE * f64::from(params.whites) / 100.0;
     ((e - black) / (white - black)).clamp(0.0, 1.0)
 }
 
@@ -805,7 +805,7 @@ pub fn shape_mask(mask: &image::GrayImage, feather: f32, expand: f32) -> image::
     if expand_radius == 0 && feather_radius == 0 {
         return mask.clone();
     }
-    let mut values: Vec<f32> = mask.pixels().map(|pixel| pixel.0[0] as f32 / 255.0).collect();
+    let mut values: Vec<f32> = mask.pixels().map(|pixel| f32::from(pixel.0[0]) / 255.0).collect();
     if expand_radius > 0 {
         values = box_pass(&values, width, height, expand_radius.min(50), expand > 0.0);
     }
@@ -906,10 +906,10 @@ fn sample_inpaint(
     let fx = gx - x0 as f32;
     let fy = gy - y0 as f32;
     let rgb: [f64; 3] = std::array::from_fn(|c| {
-        let p00 = patch.get_pixel(x0, y0)[c] as f32 / 255.0;
-        let p10 = patch.get_pixel(x1, y0)[c] as f32 / 255.0;
-        let p01 = patch.get_pixel(x0, y1)[c] as f32 / 255.0;
-        let p11 = patch.get_pixel(x1, y1)[c] as f32 / 255.0;
+        let p00 = f32::from(patch.get_pixel(x0, y0)[c]) / 255.0;
+        let p10 = f32::from(patch.get_pixel(x1, y0)[c]) / 255.0;
+        let p01 = f32::from(patch.get_pixel(x0, y1)[c]) / 255.0;
+        let p11 = f32::from(patch.get_pixel(x1, y1)[c]) / 255.0;
         let top = p00 + (p10 - p00) * fx;
         let bottom = p01 + (p11 - p01) * fx;
         f64::from(top + (bottom - top) * fy)
@@ -1172,7 +1172,7 @@ impl PostProcess {
         };
         let mx = (x * mask.width() as usize / width.max(1)).min(mask.width() as usize - 1);
         let my = (y * mask.height() as usize / height.max(1)).min(mask.height() as usize - 1);
-        mask.get_pixel(mx as u32, my as u32)[0] as f32 / 255.0
+        f32::from(mask.get_pixel(mx as u32, my as u32)[0]) / 255.0
     }
 
     /// Applies the preview/export pixel adjustments and samples every saved
@@ -1192,7 +1192,7 @@ impl PostProcess {
                 .min(layer.mask.width() as usize - 1);
             let my = (y * layer.mask.height() as usize / height.max(1))
                 .min(layer.mask.height() as usize - 1);
-            let mut amount = layer.mask.get_pixel(mx as u32, my as u32)[0] as f32 / 255.0;
+            let mut amount = f32::from(layer.mask.get_pixel(mx as u32, my as u32)[0]) / 255.0;
             if amount > 0.0 {
                 amount *= range_coverage(
                     rgb,
@@ -1531,7 +1531,7 @@ mod tests {
                 p.contrast = c;
             });
             assert!(tone(&p, 0.0).abs() < 1e-12 && (tone(&p, 1.0) - 1.0).abs() < 1e-12);
-            let values: Vec<f64> = (0..=100).map(|i| tone(&p, i as f64 / 100.0)).collect();
+            let values: Vec<f64> = (0..=100).map(|i| tone(&p, f64::from(i) / 100.0)).collect();
             assert!(values.windows(2).all(|w| w[1] >= w[0]), "b {b} c {c}");
         }
         assert!(tone(&params(|p| p.brightness = 50.0), PIVOT) > PIVOT);
@@ -1597,7 +1597,7 @@ mod tests {
     }
 
     /// The same settings change a colour the same way whatever space it is
-    /// encoded in: adjust in sRGB, or in ProPhoto RGB and convert.
+    /// encoded in: adjust in sRGB, or in `ProPhoto` RGB and convert.
     #[test]
     fn adjustments_agree_across_output_spaces() {
         use crate::stages::scanning::convert_output;

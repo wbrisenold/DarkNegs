@@ -9,11 +9,11 @@
 //!   accumulates exact 64-bit fixed-point `(Σ_before, Σ_after)` sums over each
 //!   tile's non-overlapping interior rectangle and feeds the global sums into
 //!   Pass 2's `grain_finalize`, matching whole-frame bit for bit.
-//! - **Zero fake edge padding**: every tile has the exact same `(padded_w, padded_h)`
-//!   so GPU buffer pools allocate ONE buffer set and reuse it across all tiles,
-//!   while right/bottom tiles shift `(ox, oy)` inward to `full - padded` so
-//!   every tile lies 100% inside `[0..full_w, 0..full_h]` and touches the true
-//!   image boundaries for FIR reflect and IIR backward init.
+//! - **Zero fake edge padding**: fixed `(padded_w, padded_h)` all tiles: GPU
+//!   pools reuse sets across tiles (two live while tile window overlaps).
+//!   Right/bottom tiles shift `(ox, oy)` inward to `full - padded`, so every
+//!   tile stays 100% inside `[0..full_w, 0..full_h]`, touching true image
+//!   boundaries for FIR reflect and IIR backward init.
 //! - **Exact 8-bit & 16-bit quantization**: GPU `display_rgba8.wgsl` and CPU
 //!   quantization both use IEEE round-half-to-even (`round_ties_even`),
 //!   matching `spektrafilm_io::save::quantize_u8` / `quantize_u16`.
@@ -26,12 +26,13 @@
 //!   resizing, output color-space conversion, 8/16-bit JPEG/PNG/TIFF, EXIF,
 //!   and ICC profiles.
 
+use std::collections::VecDeque;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use image::ImageDecoder;
 use rayon::prelude::*;
-use spektrafilm_gpu::{ChainOutput, ChainResult, ComputeBackend, cpu_backend::CpuBackend};
+use spektrafilm_gpu::{ChainOutput, ChainResult, ComputeBackend, PendingFilmChain, cpu_backend::CpuBackend};
 use spektrafilm_io::{
     Formats, InputColour, InputInterpretation, LensCorrection, RawWhiteBalance,
     border::{
@@ -61,12 +62,12 @@ use crate::{
     stages,
 };
 
-/// Minimum sensor pixel count to keep RAWs in compact `u16` CFA / LinearRaw
+/// Minimum sensor pixel count to keep RAWs in compact `u16` CFA / `LinearRaw`
 /// storage instead of developing into a full-frame `f32` `ImageBuf`.
 pub const COMPACT_RAW_MIN_PIXELS: usize = 8_000_000;
 
-/// Default target padded tile pixel count for GPU tiled rendering (~2.4 MP →
-/// ~29 MiB/buffer, ~115 MiB 4-buffer GPU working set, reused across every tile).
+/// Default padded tile pixels for GPU tiled export (~2.4 MP → ~29 MiB/buffer;
+/// two ~115 MiB working sets live while tile window overlaps).
 pub const DEFAULT_GPU_TILE_PIXELS: u64 = 2_400_000;
 
 /// Conservative tile pixel count for low-RAM (<5 GiB) GPUs / WebGPU workers.
@@ -84,7 +85,6 @@ pub const DEFAULT_MAX_TILE_HALO: u32 = 384;
 /// `Full` keeps its `ImageBuf` inline on purpose: one handle is built per
 /// export and moved a handful of times, so the few kilobytes the variant adds
 /// cost less than indirection on every access to the full-frame buffer.
-#[allow(clippy::large_enum_variant)]
 pub enum ExportSource {
     RasterRgb8 {
         img: image::RgbImage,
@@ -101,7 +101,7 @@ impl ExportSource {
         Self::Full(image)
     }
 
-    /// Open a native file path. A RAW is a whole FlashRaw develop. Returns
+    /// Open a native file path. A RAW is a whole `FlashRaw` develop. Returns
     /// `(source, input_colour, lens_supported)`.
     pub fn open_path(
         path: &Path,
@@ -222,14 +222,11 @@ impl ExportSource {
     /// matching whole-frame `stages::filming::metering_preview` without
     /// materializing a full-resolution `f32` frame.
     pub fn metering_preview(&self) -> Result<ImageBuf> {
-        match self {
-            Self::Full(buf) => Ok(stages::filming::metering_preview(buf)),
-            _ => {
-                let (w, h) = self.full_size();
-                stages::filming::metering_preview_streaming(w, h, |y0, rows| {
-                    self.extract_rect(0, y0, w, rows)
-                })
-            }
+        if let Self::Full(buf) = self { Ok(stages::filming::metering_preview(buf)) } else {
+            let (w, h) = self.full_size();
+            stages::filming::metering_preview_streaming(w, h, |y0, rows| {
+                self.extract_rect(0, y0, w, rows)
+            })
         }
     }
 }
@@ -334,7 +331,7 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
     let converting = params.workflow.converts_film();
     let film_effects = !converting;
     let scan_film = params.io.scan_film && !converting;
-    let pix_um = stages::filming::pixel_size_um(params.camera.film_format_mm, full_w, full_h) as f64;
+    let pix_um = f64::from(stages::filming::pixel_size_um(params.camera.film_format_mm, full_w, full_h));
     // FIR Gaussian (σ < 3): exact radius = floor(3σ + 0.5).
     // IIR Gaussian (σ ≥ 3): 5.5σ puts the tail at < 3e-7.
     let gauss_radius = |sigma: f64| -> f64 {
@@ -357,10 +354,10 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
             full_h,
         )
     {
-        halo += plan.psf.radius as f64;
+        halo += f64::from(plan.psf.radius);
     }
     if film_effects && params.camera.lens_blur_um > 0.0 {
-        halo += gauss_radius(params.camera.lens_blur_um as f64 / pix_um);
+        halo += gauss_radius(f64::from(params.camera.lens_blur_um) / pix_um);
     }
     if film_effects && params.film_render.halation.active {
         let h = &params.film_render.halation;
@@ -375,7 +372,7 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
         }
         if h.halation_amount > 0.0 && h.halation_n_bounces > 0 {
             let max_first = h.first_sigma_um().into_iter().fold(0.0_f64, f64::max);
-            let max_sigma = max_first * h.halation_spatial_scale / pix_um * (h.halation_n_bounces as f64).sqrt();
+            let max_sigma = max_first * h.halation_spatial_scale / pix_um * f64::from(h.halation_n_bounces).sqrt();
             halo += gauss_radius(max_sigma);
         }
     }
@@ -396,16 +393,16 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
         let mut dye_rad = 0.0_f64;
         for sigmas in &gp.dye_cloud_sigma_px {
             for &s in sigmas {
-                dye_rad = dye_rad.max(gauss_radius(s as f64));
+                dye_rad = dye_rad.max(gauss_radius(f64::from(s)));
             }
         }
         halo += dye_rad;
         if let Some([_, blur]) = gp.micro_structure {
-            halo += gauss_radius(blur as f64);
+            halo += gauss_radius(f64::from(blur));
         }
-        halo += gauss_radius(gp.blur_px as f64);
+        halo += gauss_radius(f64::from(gp.blur_px));
         if let Some([sigma, _]) = gp.mult_usm {
-            halo += gauss_radius(sigma as f64);
+            halo += gauss_radius(f64::from(sigma));
         }
     }
     if !scan_film
@@ -417,21 +414,21 @@ pub fn required_halo(pipeline: &Pipeline, full_w: u32, full_h: u32, max_halo: u3
             full_h,
         )
     {
-        halo += plan.psf.radius as f64;
+        halo += f64::from(plan.psf.radius);
     }
     let glare = if scan_film { &params.film_render.glare } else { &params.print_render.glare };
     if glare.active && glare.percent > 0.0 && glare.blur > 0.0 {
-        halo += gauss_radius(glare.blur as f64);
+        halo += gauss_radius(f64::from(glare.blur));
     }
     if params.scanner.lens_blur > 0.0 {
-        halo += gauss_radius(params.scanner.lens_blur as f64);
+        halo += gauss_radius(f64::from(params.scanner.lens_blur));
     }
     if let Some(cd) = stages::scanning::chroma_denoise_params(params, full_w, full_h) {
-        halo += (cd.factor * (cd.radius + 2)) as f64;
+        halo += f64::from(cd.factor * (cd.radius + 2));
     }
     let [usm_sigma, usm_amount] = params.scanner.unsharp_mask;
     if usm_sigma > 0.0 && usm_amount > 0.0 {
-        halo += gauss_radius(usm_sigma as f64);
+        halo += gauss_radius(f64::from(usm_sigma));
     }
     (halo.ceil() as u32).min(max_halo)
 }
@@ -493,7 +490,7 @@ impl TileGrid {
         max_halo: u32,
         min_halo: u32,
     ) -> Self {
-        if (full_w as u64) * (full_h as u64) <= target_pixels {
+        if u64::from(full_w) * u64::from(full_h) <= target_pixels {
             return Self {
                 full_w,
                 full_h,
@@ -511,7 +508,7 @@ impl TileGrid {
             .map_or(1, |cd| cd.factor.max(1));
         let side = (target_pixels as f64).sqrt().floor() as u32;
         let raw_pw = side.min(full_w).max(1);
-        let raw_ph = ((target_pixels / raw_pw as u64) as u32).min(full_h).max(1);
+        let raw_ph = ((target_pixels / u64::from(raw_pw)) as u32).min(full_h).max(1);
         // Ensure the tile interior stays at least ~1/3 of the tile side so
         // huge halos don't blow up tile count into 10× redundant work.
         let effective_max_halo = max_halo.min((raw_pw.min(raw_ph) / 3).max(min_halo));
@@ -589,6 +586,171 @@ impl TileGrid {
             padded_h: self.padded_h,
         }
     }
+}
+
+/// Pending tile chains max. Two overlaps GPU with CPU prep/readback; one when
+/// admission budget can't hold two tile working sets.
+const TILED_GPU_TILES_IN_FLIGHT: usize = 2;
+
+/// Tiles in flight: two if budget holds two tile working sets, else one.
+fn gpu_tile_window(grid: &TileGrid, max_image_pixels: Option<u64>) -> usize {
+    let two_tiles = u64::from(grid.padded_w)
+        .saturating_mul(u64::from(grid.padded_h))
+        .saturating_mul(u64::try_from(TILED_GPU_TILES_IN_FLIGHT).unwrap_or(u64::MAX));
+    if max_image_pixels.is_none_or(|max| two_tiles <= max) {
+        TILED_GPU_TILES_IN_FLIGHT
+    } else {
+        1
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TileOutputKind {
+    Scan,
+    Rgba8 { encoded: bool },
+    Sums { crop_x: u32, crop_y: u32, crop_w: u32, crop_h: u32 },
+}
+
+impl TileOutputKind {
+    fn chain_output(self) -> ChainOutput {
+        match self {
+            Self::Scan => ChainOutput::Scan,
+            Self::Rgba8 { encoded } => ChainOutput::Rgba8 { encoded, post: None },
+            Self::Sums { crop_x, crop_y, crop_w, crop_h } => ChainOutput::GrainUsmSums { crop_x, crop_y, crop_w, crop_h },
+        }
+    }
+}
+
+enum TileOutcome {
+    Rgba8 { width: usize, rgba: Vec<u8>, backend: String },
+    Scan { scan: ImageBuf, backend: String },
+    Sums([u64; 6]),
+}
+
+enum TileSlot {
+    Gpu { tpipe: Pipeline, pending: Box<dyn PendingFilmChain>, kind: TileOutputKind },
+    Ready(TileOutcome),
+}
+
+/// Run tiles with a bounded window in flight, finishing and copying in order.
+fn drive_tile_window<P, T>(
+    total: u32,
+    window: usize,
+    mut submit: impl FnMut(u32) -> Result<P>,
+    mut finish: impl FnMut(u32, P) -> Result<T>,
+    mut consume: impl FnMut(u32, T) -> Result<()>,
+) -> Result<()> {
+    let window = window.max(1);
+    let mut queue = VecDeque::with_capacity(window);
+    let mut next = 0;
+    while next < total && queue.len() < window {
+        queue.push_back((next, submit(next)?));
+        next += 1;
+    }
+    while let Some((idx, slot)) = queue.pop_front() {
+        let value = finish(idx, slot)?;
+        if next < total {
+            queue.push_back((next, submit(next)?));
+            next += 1;
+        }
+        consume(idx, value)?;
+    }
+    Ok(())
+}
+
+fn prepare_tile(
+    source: &ExportSource,
+    grid: &TileGrid,
+    pipeline: &Pipeline,
+    tiled_prep: Option<&TiledPrep>,
+    ae_ev: f64,
+    grain_usm_sums: Option<[f32; 6]>,
+    idx: u32,
+) -> Result<(TileSpec, ImageBuf, Pipeline)> {
+    let tile = grid.tile(idx);
+    let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
+    let mut tpipe = pipeline
+        .clone()
+        .with_autoexposure_ev(ae_ev)
+        .with_tile(grid.full_w, grid.full_h, tile.ox, tile.oy);
+    if let Some(sums) = grain_usm_sums {
+        tpipe = tpipe.with_grain_usm_sums(sums);
+    }
+    if let Some(prep) = tiled_prep {
+        prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
+        tpipe = tpipe.with_prep_applied();
+    }
+    Ok((tile, tile_buf, tpipe))
+}
+
+fn cpu_tile_outcome(tpipe: &Pipeline, tile_buf: ImageBuf, tile: &TileSpec, kind: TileOutputKind) -> TileOutcome {
+    match kind {
+        TileOutputKind::Sums { .. } => TileOutcome::Sums(
+            tpipe.grain_usm_sums_cpu(tile_buf, (tile.src_dx, tile.src_dy, tile.copy_w, tile.copy_h)),
+        ),
+        TileOutputKind::Scan | TileOutputKind::Rgba8 { .. } => {
+            let (scan, backend) = tpipe.process_with_backend(tile_buf, &CpuBackend);
+            TileOutcome::Scan { scan, backend: backend.to_owned() }
+        }
+    }
+}
+
+/// Overlap tiled GPU work across every tile branch; CPU fallback stays exact.
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
+fn run_tiled_tiles(
+    source: &ExportSource,
+    grid: &TileGrid,
+    pipeline: &Pipeline,
+    tiled_prep: Option<&TiledPrep>,
+    ae_ev: f64,
+    grain_usm_sums: Option<[f32; 6]>,
+    backend: &dyn ComputeBackend,
+    slide_scan: bool,
+    output_kind: &dyn Fn(&Pipeline, &TileSpec) -> TileOutputKind,
+    mut consume: impl FnMut(TileSpec, TileOutcome) -> Result<()>,
+) -> Result<()> {
+    let total = grid.total();
+    if slide_scan || !backend.is_gpu() || !backend.is_healthy() {
+        for idx in 0..total {
+            let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
+            let kind = output_kind(&tpipe, &tile);
+            let outcome = cpu_tile_outcome(&tpipe, tile_buf, &tile, kind);
+            consume(tile, outcome)?;
+        }
+        return Ok(());
+    }
+    drive_tile_window(
+        total,
+        gpu_tile_window(grid, backend.max_image_pixels()),
+        |idx| {
+            let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
+            let kind = output_kind(&tpipe, &tile);
+            if backend.is_healthy()
+                && let Some(pending) = tpipe.submit_resident(&tile_buf, None, backend, kind.chain_output(), Box::new(|| {}))
+            {
+                return Ok(TileSlot::Gpu { tpipe, pending, kind });
+            }
+            let outcome = cpu_tile_outcome(&tpipe, tile_buf, &tile, kind);
+            Ok(TileSlot::Ready(outcome))
+        },
+        |idx, slot| match slot {
+            TileSlot::Ready(outcome) => Ok(outcome),
+            TileSlot::Gpu { tpipe, pending, kind } => match tpipe.try_finish_submitted(pending, backend) {
+                Ok(ChainResult::Rgba8 { width, rgba, .. }) => Ok(TileOutcome::Rgba8 {
+                    width: width as usize,
+                    rgba,
+                    backend: backend.name().to_owned(),
+                }),
+                Ok(ChainResult::Scan(scan)) => Ok(TileOutcome::Scan { scan, backend: backend.name().to_owned() }),
+                Ok(ChainResult::GrainUsmSums(sums)) => Ok(TileOutcome::Sums(sums)),
+                Ok(ChainResult::Presented { .. }) | Err(_) => {
+                    let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
+                    Ok(cpu_tile_outcome(&tpipe, tile_buf, &tile, kind))
+                }
+            },
+        },
+        |idx, outcome| consume(grid.tile(idx), outcome),
+    )
 }
 
 /// Whether this pipeline & grid needs Pass 1 to compute the global grain
@@ -791,7 +953,7 @@ pub fn apply_crop_flip_rotate_rgb8(
         return crop_flip_rotate_rgb8(rgb, width, height, crop, flip, rotate_cw);
     };
     let (cw, ch) = c.straightened_size(width, height);
-    let (iw, ih) = (width as f64, height as f64);
+    let (iw, ih) = (f64::from(width), f64::from(height));
     let (cx, cy) = (iw / 2.0, ih / 2.0);
     let (origin_x, origin_y) = (c.x * iw, c.y * ih);
     let (sin, cos) = c.angle.to_radians().sin_cos();
@@ -805,7 +967,7 @@ pub fn apply_crop_flip_rotate_rgb8(
             let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
             let (x1, y1) = ((x0 + 1).min(max_x), (y0 + 1).min(max_y));
             let (fx, fy) = (sx - x0 as f64, sy - y0 as f64);
-            let at = |x: usize, y: usize, ch_i: usize| rgb[(y * width as usize + x) * 3 + ch_i] as f64;
+            let at = |x: usize, y: usize, ch_i: usize| f64::from(rgb[(y * width as usize + x) * 3 + ch_i]);
             for ch_i in 0..3 {
                 let top = at(x0, y0, ch_i) * (1.0 - fx) + at(x1, y0, ch_i) * fx;
                 let bot = at(x0, y1, ch_i) * (1.0 - fx) + at(x1, y1, ch_i) * fx;
@@ -877,60 +1039,41 @@ pub fn export_tiled_rgb8(
     let post_cpu = (!post.is_identity()).then(|| PostProcess::new(post, encoding.encoded, encoding.space.name));
     let slide_scan = params.io.scan_film && pipeline.film.is_positive();
 
-    for idx in 0..total_tiles {
-        let tile = grid.tile(idx);
-        let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
-        let mut tpipe = pipeline
-            .clone()
-            .with_autoexposure_ev(ae_ev)
-            .with_tile(full_w, full_h, tile.ox, tile.oy);
-        if let Some(sums) = grain_usm_sums {
-            tpipe = tpipe.with_grain_usm_sums(sums);
-        }
-        if let Some(prep) = &tiled_prep {
-            prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
-            tpipe = tpipe.with_prep_applied();
-        }
-
-        let gpu_rgba = if !slide_scan
-            && post_cpu.is_none()
-            && backend.is_gpu()
-            && backend.is_healthy()
-            && tpipe.display_on_gpu(backend)
-        {
-            let output = ChainOutput::Rgba8 {
-                encoded: encoding.encoded,
-                post: None,
-            };
-            tpipe
-                .submit_resident(&tile_buf, None, backend, output, Box::new(|| {}))
-                .and_then(|pending| match tpipe.try_finish_submitted(pending, backend) {
-                    Ok(ChainResult::Rgba8 { width, rgba, .. }) => Some((width as usize, rgba)),
-                    _ => None,
-                })
-        } else {
-            None
-        };
-
-        if let Some((tw, rgba)) = gpu_rgba {
-            copy_rgba_interior_to_rgb8(&rgba, tw, &tile, full_w as usize, &mut out_rgb);
-        } else {
-            let (mut scan, ub) = if !slide_scan && backend.is_gpu() && backend.is_healthy() {
-                tpipe
-                    .process_resident_borrowed(&tile_buf, backend)
-                    .map(|s| (s, backend.name()))
-                    .unwrap_or_else(|| tpipe.process_with_backend(tile_buf, &CpuBackend))
+    run_tiled_tiles(
+        source,
+        &grid,
+        &pipeline,
+        tiled_prep.as_ref(),
+        ae_ev,
+        grain_usm_sums,
+        backend,
+        slide_scan,
+        &|tpipe, _tile| {
+            if !slide_scan && post_cpu.is_none() && tpipe.display_on_gpu(backend) {
+                TileOutputKind::Rgba8 { encoded: encoding.encoded }
             } else {
-                tpipe.process_with_backend(tile_buf, &CpuBackend)
-            };
-            used_backend = ub.to_owned();
-            clip_to_display(&mut scan, encoding.encoded);
-            if let Some(pp) = &post_cpu {
-                pp.apply(&mut scan);
+                TileOutputKind::Scan
             }
-            copy_scan_interior_to_rgb8(&scan, &tile, full_w as usize, &mut out_rgb);
-        }
-    }
+        },
+        |tile, outcome| {
+            match outcome {
+                TileOutcome::Rgba8 { width, rgba, backend: ub } => {
+                    used_backend = ub;
+                    copy_rgba_interior_to_rgb8(&rgba, width, &tile, full_w as usize, &mut out_rgb);
+                }
+                TileOutcome::Scan { mut scan, backend: ub } => {
+                    used_backend = ub;
+                    clip_to_display(&mut scan, encoding.encoded);
+                    if let Some(pp) = &post_cpu {
+                        pp.apply(&mut scan);
+                    }
+                    copy_scan_interior_to_rgb8(&scan, &tile, full_w as usize, &mut out_rgb);
+                }
+                TileOutcome::Sums(_) => return Err(anyhow::anyhow!("unexpected grain sums tile in RGB8 export")),
+            }
+            Ok(())
+        },
+    )?;
     let render_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
     let report = TiledExportReport {
         source_width: full_w,
@@ -956,7 +1099,7 @@ pub fn export_tiled_rgb8(
 /// Full native tiled export from `input_path` to `output_path` with complete
 /// finishing (Post, crop/straighten, flip/rotate, border/Instagram, fit,
 /// color space conversion, 8/16-bit JPEG/PNG/TIFF, EXIF, and ICC).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 pub fn export_tiled_to_file(
     input_path: &Path,
     output_path: &Path,
@@ -1010,11 +1153,11 @@ pub fn export_tiled_to_file(
     image_size::clear(&mut params);
     // If the user explicitly asked for a custom Image Size working resolution
     // different from the source, resample once before tiling.
-    let source = if size.working != (full_w, full_h) {
+    let source = if size.working == (full_w, full_h) {
+        source
+    } else {
         let full = source.extract_rect(0, 0, full_w, full_h)?;
         ExportSource::Full(spektrafilm_io::resize::catmull_rom(&full, size.working))
-    } else {
-        source
     };
     let (work_w, work_h) = source.full_size();
 
@@ -1085,53 +1228,41 @@ pub fn export_tiled_to_file(
 
     let (out_w, out_h, render_ms, finish_ms) = if fast_rgb8 {
         let mut out_rgb = vec![0u8; (work_w as usize) * (work_h as usize) * 3];
-        for idx in 0..total_tiles {
-            let tile = grid.tile(idx);
-            let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
-            let mut tpipe = pipeline
-                .clone()
-                .with_autoexposure_ev(ae_ev)
-                .with_tile(work_w, work_h, tile.ox, tile.oy);
-            if let Some(sums) = grain_usm_sums {
-                tpipe = tpipe.with_grain_usm_sums(sums);
-            }
-            if let Some(prep) = &tiled_prep {
-                prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
-                tpipe = tpipe.with_prep_applied();
-            }
-
-            let gpu_rgba = if !slide_scan
-                && post_cpu.is_none()
-                && backend.is_gpu()
-                && backend.is_healthy()
-                && tpipe.display_on_gpu(backend)
-            {
-                let output = ChainOutput::Rgba8 {
-                    encoded: encoding.encoded,
-                    post: None,
-                };
-                tpipe
-                    .submit_resident(&tile_buf, None, backend, output, Box::new(|| {}))
-                    .and_then(|pending| match tpipe.try_finish_submitted(pending, backend) {
-                        Ok(ChainResult::Rgba8 { width, rgba, .. }) => Some((width as usize, rgba)),
-                        _ => None,
-                    })
-            } else {
-                None
-            };
-
-            if let Some((tw, rgba)) = gpu_rgba {
-                copy_rgba_interior_to_rgb8(&rgba, tw, &tile, work_w as usize, &mut out_rgb);
-            } else {
-                let (mut scan, ub) = render_tile_scan(&tpipe, tile_buf, slide_scan, backend);
-                used_backend = ub;
-                clip_to_display(&mut scan, encoding.encoded);
-                if let Some(pp) = &post_cpu {
-                    pp.apply(&mut scan);
+        run_tiled_tiles(
+            &source,
+            &grid,
+            &pipeline,
+            tiled_prep.as_ref(),
+            ae_ev,
+            grain_usm_sums,
+            backend,
+            slide_scan,
+            &|tpipe, _tile| {
+                if !slide_scan && post_cpu.is_none() && tpipe.display_on_gpu(backend) {
+                    TileOutputKind::Rgba8 { encoded: encoding.encoded }
+                } else {
+                    TileOutputKind::Scan
                 }
-                copy_scan_interior_to_rgb8(&scan, &tile, work_w as usize, &mut out_rgb);
-            }
-        }
+            },
+            |tile, outcome| {
+                match outcome {
+                    TileOutcome::Rgba8 { width, rgba, backend: ub } => {
+                        used_backend = ub;
+                        copy_rgba_interior_to_rgb8(&rgba, width, &tile, work_w as usize, &mut out_rgb);
+                    }
+                    TileOutcome::Scan { mut scan, backend: ub } => {
+                        used_backend = ub;
+                        clip_to_display(&mut scan, encoding.encoded);
+                        if let Some(pp) = &post_cpu {
+                            pp.apply(&mut scan);
+                        }
+                        copy_scan_interior_to_rgb8(&scan, &tile, work_w as usize, &mut out_rgb);
+                    }
+                    TileOutcome::Sums(_) => return Err(anyhow::anyhow!("unexpected grain sums tile in RGB8 export")),
+                }
+                Ok(())
+            },
+        )?;
         let render_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
         // Release source & prep before finishing/encoding to keep peak RSS low.
         drop(source);
@@ -1178,31 +1309,32 @@ pub fn export_tiled_to_file(
     } else if depth == 16 && !straightened && finish.fit.is_none() && finish.border.is_none() {
         // Compact 16-bit RGB16 accumulator (6 B/px, half of f32) for 16-bit PNG/TIFF.
         let mut out_rgb16 = vec![0u16; (work_w as usize) * (work_h as usize) * 3];
-        for idx in 0..total_tiles {
-            let tile = grid.tile(idx);
-            let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
-            let mut tpipe = pipeline
-                .clone()
-                .with_autoexposure_ev(ae_ev)
-                .with_tile(work_w, work_h, tile.ox, tile.oy);
-            if let Some(sums) = grain_usm_sums {
-                tpipe = tpipe.with_grain_usm_sums(sums);
-            }
-            if let Some(prep) = &tiled_prep {
-                prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
-                tpipe = tpipe.with_prep_applied();
-            }
-            let (mut scan, ub) = render_tile_scan(&tpipe, tile_buf, slide_scan, backend);
-            used_backend = ub;
-            clip_to_display(&mut scan, encoding.encoded);
-            if let Some(pp) = &post_cpu {
-                pp.apply(&mut scan);
-            }
-            if space_differs {
-                stages::scanning::convert_output(&mut scan, encoding.space.name, target_space.name, encoding.encoded);
-            }
-            copy_scan_interior_to_rgb16(&scan, &tile, work_w as usize, &mut out_rgb16);
-        }
+        run_tiled_tiles(
+            &source,
+            &grid,
+            &pipeline,
+            tiled_prep.as_ref(),
+            ae_ev,
+            grain_usm_sums,
+            backend,
+            slide_scan,
+            &|_, _| TileOutputKind::Scan,
+            |tile, outcome| {
+                let TileOutcome::Scan { mut scan, backend: ub } = outcome else {
+                    return Err(anyhow::anyhow!("unexpected tile output in 16-bit export"));
+                };
+                used_backend = ub;
+                clip_to_display(&mut scan, encoding.encoded);
+                if let Some(pp) = &post_cpu {
+                    pp.apply(&mut scan);
+                }
+                if space_differs {
+                    stages::scanning::convert_output(&mut scan, encoding.space.name, target_space.name, encoding.encoded);
+                }
+                copy_scan_interior_to_rgb16(&scan, &tile, work_w as usize, &mut out_rgb16);
+                Ok(())
+            },
+        )?;
         let render_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
         drop(source);
         drop(tiled_prep);
@@ -1224,60 +1356,61 @@ pub fn export_tiled_to_file(
         // AND stay bit-identical to whole-frame `Crop::apply` on `f32`.
         let crop = finish.crop.unwrap();
         let (cw, ch) = crop.straightened_size(work_w, work_h);
-        let (iw, ih) = (work_w as f64, work_h as f64);
+        let (iw, ih) = (f64::from(work_w), f64::from(work_h));
         let (cx, cy) = (iw / 2.0, ih / 2.0);
         let (origin_x, origin_y) = (crop.x * iw, crop.y * ih);
         let (sin, cos) = crop.angle.to_radians().sin_cos();
         let (max_x, max_y) = (work_w as usize - 1, work_h as usize - 1);
         let mut cropped_data = vec![from_f64(0.0); (cw as usize) * (ch as usize) * 3];
 
-        for idx in 0..total_tiles {
-            let tile = grid.tile(idx);
-            let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
-            let mut tpipe = pipeline
-                .clone()
-                .with_autoexposure_ev(ae_ev)
-                .with_tile(work_w, work_h, tile.ox, tile.oy);
-            if let Some(sums) = grain_usm_sums {
-                tpipe = tpipe.with_grain_usm_sums(sums);
-            }
-            if let Some(prep) = &tiled_prep {
-                prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
-                tpipe = tpipe.with_prep_applied();
-            }
-            let (mut scan, ub) = render_tile_scan(&tpipe, tile_buf, slide_scan, backend);
-            used_backend = ub;
-            clip_to_display(&mut scan, encoding.encoded);
-            if finish.crop_after_post && let Some(pp) = &post_cpu {
-                pp.apply(&mut scan);
-            }
-            let (ix0, iy0, ix1, iy1) = (tile.ix0 as usize, tile.iy0 as usize, tile.ix1 as usize, tile.iy1 as usize);
-            let (ox, oy, tw) = (tile.ox as usize, tile.oy as usize, scan.width as usize);
-            cropped_data
-                .par_chunks_exact_mut(cw as usize * 3)
-                .enumerate()
-                .for_each(|(v, row)| {
-                    for u in 0..cw as usize {
-                        let (dx, dy) = (origin_x + u as f64 + 0.5 - cx, origin_y + v as f64 + 0.5 - cy);
-                        let sx = (cx + dx * cos + dy * sin - 0.5).clamp(0.0, max_x as f64);
-                        let sy = (cy - dx * sin + dy * cos - 0.5).clamp(0.0, max_y as f64);
-                        let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
-                        if x0 < ix0 || x0 >= ix1 || y0 < iy0 || y0 >= iy1 {
-                            continue;
+        run_tiled_tiles(
+            &source,
+            &grid,
+            &pipeline,
+            tiled_prep.as_ref(),
+            ae_ev,
+            grain_usm_sums,
+            backend,
+            slide_scan,
+            &|_, _| TileOutputKind::Scan,
+            |tile, outcome| {
+                let TileOutcome::Scan { mut scan, backend: ub } = outcome else {
+                    return Err(anyhow::anyhow!("unexpected tile output in straightened export"));
+                };
+                used_backend = ub;
+                clip_to_display(&mut scan, encoding.encoded);
+                if finish.crop_after_post && let Some(pp) = &post_cpu {
+                    pp.apply(&mut scan);
+                }
+                let (ix0, iy0, ix1, iy1) = (tile.ix0 as usize, tile.iy0 as usize, tile.ix1 as usize, tile.iy1 as usize);
+                let (ox, oy, tw) = (tile.ox as usize, tile.oy as usize, scan.width as usize);
+                cropped_data
+                    .par_chunks_exact_mut(cw as usize * 3)
+                    .enumerate()
+                    .for_each(|(v, row)| {
+                        for u in 0..cw as usize {
+                            let (dx, dy) = (origin_x + u as f64 + 0.5 - cx, origin_y + v as f64 + 0.5 - cy);
+                            let sx = (cx + dx * cos + dy * sin - 0.5).clamp(0.0, max_x as f64);
+                            let sy = (cy - dx * sin + dy * cos - 0.5).clamp(0.0, max_y as f64);
+                            let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
+                            if x0 < ix0 || x0 >= ix1 || y0 < iy0 || y0 >= iy1 {
+                                continue;
+                            }
+                            let (x1, y1) = ((x0 + 1).min(max_x), (y0 + 1).min(max_y));
+                            let (fx, fy) = (sx - x0 as f64, sy - y0 as f64);
+                            let at = |gx: usize, gy: usize, c: usize| {
+                                to_f64(scan.data[((gy - oy) * tw + (gx - ox)) * 3 + c])
+                            };
+                            for c in 0..3 {
+                                let top = at(x0, y0, c) * (1.0 - fx) + at(x1, y0, c) * fx;
+                                let bot = at(x0, y1, c) * (1.0 - fx) + at(x1, y1, c) * fx;
+                                row[u * 3 + c] = from_f64(top * (1.0 - fy) + bot * fy);
+                            }
                         }
-                        let (x1, y1) = ((x0 + 1).min(max_x), (y0 + 1).min(max_y));
-                        let (fx, fy) = (sx - x0 as f64, sy - y0 as f64);
-                        let at = |gx: usize, gy: usize, c: usize| {
-                            to_f64(scan.data[((gy - oy) * tw + (gx - ox)) * 3 + c])
-                        };
-                        for c in 0..3 {
-                            let top = at(x0, y0, c) * (1.0 - fx) + at(x1, y0, c) * fx;
-                            let bot = at(x0, y1, c) * (1.0 - fx) + at(x1, y1, c) * fx;
-                            row[u * 3 + c] = from_f64(top * (1.0 - fy) + bot * fy);
-                        }
-                    }
-                });
-        }
+                    });
+                Ok(())
+            },
+        )?;
         let render_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
         drop(source);
         drop(tiled_prep);
@@ -1308,46 +1441,47 @@ pub fn export_tiled_to_file(
             None => (0, 0, work_w, work_h),
         };
         let mut acc = vec![from_f32(0.0); (cw as usize) * (ch as usize) * 3];
-        for idx in 0..total_tiles {
-            let tile = grid.tile(idx);
-            let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
-            let mut tpipe = pipeline
-                .clone()
-                .with_autoexposure_ev(ae_ev)
-                .with_tile(work_w, work_h, tile.ox, tile.oy);
-            if let Some(sums) = grain_usm_sums {
-                tpipe = tpipe.with_grain_usm_sums(sums);
-            }
-            if let Some(prep) = &tiled_prep {
-                prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
-                tpipe = tpipe.with_prep_applied();
-            }
-            let (mut scan, ub) = render_tile_scan(&tpipe, tile_buf, slide_scan, backend);
-            used_backend = ub;
-            clip_to_display(&mut scan, encoding.encoded);
-            if let Some(pp) = &post_cpu {
-                pp.apply(&mut scan);
-            }
-            // Intersect tile interior [ix0..ix1, iy0..iy1] with crop [cx0..cx0+cw, cy0..cy0+ch].
-            let x_start = tile.ix0.max(cx0);
-            let x_end = tile.ix1.min(cx0 + cw);
-            let y_start = tile.iy0.max(cy0);
-            let y_end = tile.iy1.min(cy0 + ch);
-            if x_start < x_end && y_start < y_end {
-                let copy_w = (x_end - x_start) as usize;
-                let tw = scan.width as usize;
-                for gy in y_start..y_end {
-                    let sy = (gy - tile.oy) as usize;
-                    let sx = (x_start - tile.ox) as usize;
-                    let dy = (gy - cy0) as usize;
-                    let dx = (x_start - cx0) as usize;
-                    let src_i = (sy * tw + sx) * 3;
-                    let dst_i = (dy * cw as usize + dx) * 3;
-                    acc[dst_i..dst_i + copy_w * 3]
-                        .copy_from_slice(&scan.data[src_i..src_i + copy_w * 3]);
+        run_tiled_tiles(
+            &source,
+            &grid,
+            &pipeline,
+            tiled_prep.as_ref(),
+            ae_ev,
+            grain_usm_sums,
+            backend,
+            slide_scan,
+            &|_, _| TileOutputKind::Scan,
+            |tile, outcome| {
+                let TileOutcome::Scan { mut scan, backend: ub } = outcome else {
+                    return Err(anyhow::anyhow!("unexpected tile output in f32 export"));
+                };
+                used_backend = ub;
+                clip_to_display(&mut scan, encoding.encoded);
+                if let Some(pp) = &post_cpu {
+                    pp.apply(&mut scan);
                 }
-            }
-        }
+                // Intersect tile interior [ix0..ix1, iy0..iy1] with crop [cx0..cx0+cw, cy0..cy0+ch].
+                let x_start = tile.ix0.max(cx0);
+                let x_end = tile.ix1.min(cx0 + cw);
+                let y_start = tile.iy0.max(cy0);
+                let y_end = tile.iy1.min(cy0 + ch);
+                if x_start < x_end && y_start < y_end {
+                    let copy_w = (x_end - x_start) as usize;
+                    let tw = scan.width as usize;
+                    for gy in y_start..y_end {
+                        let sy = (gy - tile.oy) as usize;
+                        let sx = (x_start - tile.ox) as usize;
+                        let dy = (gy - cy0) as usize;
+                        let dx = (x_start - cx0) as usize;
+                        let src_i = (sy * tw + sx) * 3;
+                        let dst_i = (dy * cw as usize + dx) * 3;
+                        acc[dst_i..dst_i + copy_w * 3]
+                            .copy_from_slice(&scan.data[src_i..src_i + copy_w * 3]);
+                    }
+                }
+                Ok(())
+            },
+        )?;
         let render_ms = t_ren.elapsed().as_secs_f64() * 1000.0;
         drop(source);
         drop(tiled_prep);
@@ -1388,24 +1522,92 @@ pub fn export_tiled_to_file(
     })
 }
 
-fn render_tile_scan(
-    tpipe: &Pipeline,
-    tile_buf: ImageBuf,
-    slide_scan: bool,
-    backend: &dyn ComputeBackend,
-) -> (ImageBuf, String) {
-    if !slide_scan
-        && backend.is_gpu()
-        && backend.is_healthy()
-        && let Some(scan) = tpipe.process_resident_borrowed(&tile_buf, backend)
-    {
-        return (scan, backend.name().to_owned());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tile_window_drops_to_one_when_two_tiles_exceed_admission() {
+        let grid = TileGrid {
+            full_w: 4000,
+            full_h: 3000,
+            step_w: 1600,
+            step_h: 1200,
+            padded_w: 1600,
+            padded_h: 1200,
+            cols: 3,
+            rows: 3,
+            halo: 0,
+            align: 1,
+        };
+        assert_eq!(gpu_tile_window(&grid, Some(3_839_999)), 1);
+        assert_eq!(gpu_tile_window(&grid, Some(3_840_000)), 2);
+        assert_eq!(gpu_tile_window(&grid, None), 2);
     }
-    let (scan, ub) = tpipe.process_with_backend(tile_buf, &CpuBackend);
-    (scan, ub.to_owned())
+
+    #[test]
+    fn tile_window_overlaps_without_passing_two_in_flight() {
+        let mut events = Vec::new();
+        let mut active = 0usize;
+        let mut max_active = 0usize;
+        let mut submitted = Vec::new();
+        let mut finished = Vec::new();
+        let mut consumed = Vec::new();
+        drive_tile_window(
+            5,
+            TILED_GPU_TILES_IN_FLIGHT,
+            |idx| {
+                submitted.push(idx);
+                active += 1;
+                max_active = max_active.max(active);
+                events.push(format!("submit {idx}"));
+                Ok(idx)
+            },
+            |idx, slot| {
+                assert_eq!(idx, slot);
+                assert!(active <= TILED_GPU_TILES_IN_FLIGHT);
+                finished.push(idx);
+                active -= 1;
+                events.push(format!("finish {idx}"));
+                Ok(idx)
+            },
+            |idx, slot| {
+                assert_eq!(idx, slot);
+                consumed.push(idx);
+                events.push(format!("consume {idx}"));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(max_active, 2, "two tiles in flight");
+        assert_eq!(submitted, vec![0, 1, 2, 3, 4], "submit order");
+        assert_eq!(finished, vec![0, 1, 2, 3, 4], "finish order");
+        assert_eq!(consumed, vec![0, 1, 2, 3, 4], "consume order");
+        assert_eq!(
+            events,
+            vec![
+                "submit 0",
+                "submit 1",
+                "finish 0",
+                "submit 2",
+                "consume 0",
+                "finish 1",
+                "submit 3",
+                "consume 1",
+                "finish 2",
+                "submit 4",
+                "consume 2",
+                "finish 3",
+                "consume 3",
+                "finish 4",
+                "consume 4",
+            ],
+            "next tile submits before current result is copied"
+        );
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 fn finish_and_save_f32(
     mut image: ImageBuf,
     film_name: &str,
@@ -1450,41 +1652,31 @@ fn run_grain_usm_pass1(
     backend: &dyn ComputeBackend,
 ) -> Result<[f32; 6]> {
     let mut totals = [0u64; 6];
-    for idx in 0..grid.total() {
-        let tile = grid.tile(idx);
-        let mut tile_buf = source.extract_rect(tile.ox, tile.oy, tile.padded_w, tile.padded_h)?;
-        let mut tpipe = pipeline
-            .clone()
-            .with_autoexposure_ev(ae_ev)
-            .with_tile(grid.full_w, grid.full_h, tile.ox, tile.oy);
-        if let Some(prep) = tiled_prep {
-            prep.apply_tile(&mut tile_buf, tile.ox, tile.oy).map_err(anyhow::Error::msg)?;
-            tpipe = tpipe.with_prep_applied();
-        }
-        let tile_sums = if backend.is_gpu() && backend.is_healthy() {
-            let output = ChainOutput::GrainUsmSums {
-                crop_x: tile.src_dx,
-                crop_y: tile.src_dy,
-                crop_w: tile.copy_w,
-                crop_h: tile.copy_h,
+    run_tiled_tiles(
+        source,
+        grid,
+        pipeline,
+        tiled_prep,
+        ae_ev,
+        None,
+        backend,
+        false,
+        &|_, tile| TileOutputKind::Sums {
+            crop_x: tile.src_dx,
+            crop_y: tile.src_dy,
+            crop_w: tile.copy_w,
+            crop_h: tile.copy_h,
+        },
+        |_tile, outcome| {
+            let TileOutcome::Sums(s) = outcome else {
+                return Err(anyhow::anyhow!("unexpected tile output in grain USM pass 1"));
             };
-            tpipe
-                .submit_resident(&tile_buf, None, backend, output, Box::new(|| {}))
-                .and_then(|pending| match tpipe.try_finish_submitted(pending, backend) {
-                    Ok(ChainResult::GrainUsmSums(s)) => Some(s),
-                    _ => None,
-                })
-        } else {
-            None
-        };
-        let s = match tile_sums {
-            Some(s) => s,
-            None => tpipe.grain_usm_sums_cpu(tile_buf, (tile.src_dx, tile.src_dy, tile.copy_w, tile.copy_h)),
-        };
-        for c in 0..6 {
-            totals[c] = totals[c].wrapping_add(s[c]);
-        }
-    }
+            for c in 0..6 {
+                totals[c] = totals[c].wrapping_add(s[c]);
+            }
+            Ok(())
+        },
+    )?;
     Ok(usm_totals_to_f32(totals))
 }
 

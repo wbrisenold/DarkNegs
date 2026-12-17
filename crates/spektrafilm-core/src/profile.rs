@@ -242,7 +242,7 @@ where
 }
 
 /// Deserialize a Vec<Vec<f64>> where elements may be null.
-/// For channel_density, null means "no data at this wavelength" — we use NaN
+/// For `channel_density`, null means "no data at this wavelength" — we use NaN
 /// to propagate this correctly through spectral calculations (matching Python).
 fn deser_nullable_matrix<'de, D>(deserializer: D) -> Result<Vec<Vec<f64>>, D::Error>
 where
@@ -256,7 +256,7 @@ where
 }
 
 /// Base+fog density: accepts both the colour shape (1-D, one value per
-/// wavelength) and the B&W development-time family shape (n_wl × N rows).
+/// wavelength) and the B&W development-time family shape (`n_wl` × N rows).
 /// Normalized to one row per wavelength; nulls → NaN.
 fn deser_base_density_rows<'de, D>(deserializer: D) -> Result<Vec<Vec<f64>>, D::Error>
 where
@@ -348,7 +348,7 @@ impl Profile {
         )
     }
 
-    /// Get log_exposure as f64 slice.
+    /// Get `log_exposure` as f64 slice.
     pub fn log_exposure_f64(&self) -> Vec<f64> {
         self.data.log_exposure.clone()
     }
@@ -368,12 +368,12 @@ impl Profile {
             .collect()
     }
 
-    /// Get log_exposure as f32 slice.
+    /// Get `log_exposure` as f32 slice.
     pub fn log_exposure_f32(&self) -> Vec<f32> {
         self.data.log_exposure.iter().map(|&v| v as f32).collect()
     }
 
-    /// Get log_sensitivity as [81][3] f32 array.
+    /// Get `log_sensitivity` as [81][3] f32 array.
     pub fn log_sensitivity_f32(&self) -> Vec<[f32; 3]> {
         self.data
             .log_sensitivity
@@ -388,7 +388,7 @@ impl Profile {
             .collect()
     }
 
-    /// Get log_sensitivity as [81][3] f64 array (precision-preserving).
+    /// Get `log_sensitivity` as [81][3] f64 array (precision-preserving).
     pub fn log_sensitivity_f64(&self) -> Vec<[f64; 3]> {
         self.data
             .log_sensitivity
@@ -506,8 +506,7 @@ pub fn development_time_index(times: &[f64], requested: Option<f64>) -> usize {
                     .partial_cmp(&(*b - t).abs())
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
-            .map(|(i, _)| i)
-            .unwrap_or(0),
+            .map_or(0, |(i, _)| i),
         None => (times.len() - 1) / 2,
     }
 }
@@ -552,8 +551,7 @@ pub fn resolve_for_render(mut profile: Profile, development_time: Option<f64>) -
         let pick = |m: &[Vec<f64>]| -> Vec<Vec<f64>> {
             m.get(idx.min(m.len().saturating_sub(1)))
                 .cloned()
-                .map(|row| vec![row])
-                .unwrap_or_default()
+                .map_or_default(|row| vec![row])
         };
         model.centers = pick(&model.centers);
         model.amplitudes = pick(&model.amplitudes);
@@ -700,8 +698,8 @@ mod tests {
         // load_profile resolves the default (floor-middle) base column.
         assert_eq!(p.data.base_density.len(), 81);
         // Whole-field nulls parse as empty.
-        assert!(p.data.midscale_neutral_density.is_empty());
-        assert!(p.data.hanatos2025_adaptation_window_params.is_empty());
+        assert_eq!(p.data.midscale_neutral_density, [] as [f64; 0]);
+        assert_eq!(p.data.hanatos2025_adaptation_window_params, [] as [f64; 0]);
     }
 
     #[test]

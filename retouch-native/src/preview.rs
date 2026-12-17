@@ -1,19 +1,26 @@
 //! JPEG/TIFF load, upright, area resize and preview JPEG encode.
 
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "preview resampling clamps values and casts bounded image dimensions"
+)]
+
 use base64::Engine as _;
 use image::{
     ColorType, DynamicImage, ExtendedColorType, ImageDecoder, ImageReader, Rgb, Rgb32FImage,
 };
 
-pub const PREVIEW_EDGE: u32 = 2048;
+pub(crate) const PREVIEW_EDGE: u32 = 2048;
 
-pub struct Loaded {
+pub(crate) struct Loaded {
     pub rgb: Rgb32FImage,
     pub bit_depth: u8,
     pub icc: Option<Vec<u8>>,
 }
 
-pub fn load(path: &str, turns: i64) -> Result<Loaded, String> {
+pub(crate) fn load(path: &str, turns: i64) -> Result<Loaded, String> {
     let path = std::path::Path::new(path);
     let extension = path
         .extension()
@@ -96,17 +103,6 @@ fn cmyk_to_rgb([c, m, y, k]: [u8; 4]) -> [u8; 3] {
     [channel(c), channel(m), channel(y)]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::cmyk_to_rgb;
-
-    #[test]
-    fn cmyk_pixel_matches_pillow() {
-        assert_eq!(cmyk_to_rgb([156, 171, 168, 255]), [156, 171, 168]);
-        assert_eq!(cmyk_to_rgb([0, 0, 0, 255]), [0, 0, 0]);
-    }
-}
-
 fn load_tiff(path: &std::path::Path) -> Result<(DynamicImage, u8, Option<Vec<u8>>), String> {
     let reader = ImageReader::open(path)
         .map_err(|error| error.to_string())?
@@ -131,7 +127,7 @@ fn load_tiff(path: &std::path::Path) -> Result<(DynamicImage, u8, Option<Vec<u8>
     Ok((image, bit_depth, icc))
 }
 
-pub fn encode_preview(rgb: &Rgb32FImage, icc: Option<&[u8]>) -> Result<String, String> {
+pub(crate) fn encode_preview(rgb: &Rgb32FImage, icc: Option<&[u8]>) -> Result<String, String> {
     let preview = area_resize(rgb, PREVIEW_EDGE);
     let width = preview.width() as usize;
     let height = preview.height() as usize;
@@ -179,15 +175,15 @@ fn to_display(pixels: Vec<u8>, icc: Option<&[u8]>) -> Vec<u8> {
     output
 }
 
-/// OpenCV INTER_AREA equivalent: average source area, fractional edges included.
+/// `OpenCV` `INTER_AREA` equivalent: average source area, fractional edges included.
 fn area_resize(source: &Rgb32FImage, edge: u32) -> Rgb32FImage {
     let (width, height) = source.dimensions();
     if width.max(height) <= edge {
         return source.clone();
     }
-    let scale = edge as f64 / width.max(height) as f64;
-    let out_width = ((width as f64 * scale).round() as u32).max(1);
-    let out_height = ((height as f64 * scale).round() as u32).max(1);
+    let scale = f64::from(edge) / f64::from(width.max(height));
+    let out_width = ((f64::from(width) * scale).round() as u32).max(1);
+    let out_height = ((f64::from(height) * scale).round() as u32).max(1);
     let x_weights = axis_weights(width, out_width);
     let y_weights = axis_weights(height, out_height);
     let mut rows = vec![[0.0f32; 3]; out_width as usize * height as usize];
@@ -226,26 +222,37 @@ fn area_resize(source: &Rgb32FImage, edge: u32) -> Rgb32FImage {
 }
 
 fn axis_weights(source: u32, target: u32) -> Vec<Vec<(u32, f32)>> {
-    let scale = source as f64 / target as f64;
+    let scale = f64::from(source) / f64::from(target);
     (0..target)
         .map(|index| {
-            let start = index as f64 * scale;
+            let start = f64::from(index) * scale;
             let end = start + scale;
-            let cell = scale.min(source as f64 - start);
-            let first = start.ceil().min(source as f64 - 1.0) as u32;
-            let last = end.floor().min(source as f64 - 1.0) as u32;
+            let cell = scale.min(f64::from(source) - start);
+            let first = start.ceil().min(f64::from(source) - 1.0) as u32;
+            let last = end.floor().min(f64::from(source) - 1.0) as u32;
             let first = first.min(last);
             let mut weights = Vec::new();
-            if first as f64 - start > 1e-3 {
-                weights.push((first - 1, ((first as f64 - start) / cell) as f32));
+            if f64::from(first) - start > 1e-3 {
+                weights.push((first - 1, ((f64::from(first) - start) / cell) as f32));
             }
             for pixel in first..last {
                 weights.push((pixel, (1.0 / cell) as f32));
             }
-            if end - last as f64 > 1e-3 {
-                weights.push((last, ((end - last as f64).min(1.0).min(cell) / cell) as f32));
+            if end - f64::from(last) > 1e-3 {
+                weights.push((last, ((end - f64::from(last)).min(1.0).min(cell) / cell) as f32));
             }
             weights
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cmyk_to_rgb;
+
+    #[test]
+    fn cmyk_pixel_matches_pillow() {
+        assert_eq!(cmyk_to_rgb([156, 171, 168, 255]), [156, 171, 168]);
+        assert_eq!(cmyk_to_rgb([0, 0, 0, 255]), [0, 0, 0]);
+    }
 }

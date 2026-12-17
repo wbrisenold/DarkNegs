@@ -12,7 +12,7 @@ Load the catalog and editor when the native helper and data are present. Resolve
 
 - [ ] In an isolated installation with app, helper and required data, omit each exporter in turn. Catalog loading and Develop remain available. An unavailable export choice identifies the missing tool. Check the packaged configuration with both exporters as well.
 - [ ] Use an isolated installation with no fallback to checkout binaries. Verify Fast and Reference availability independently.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

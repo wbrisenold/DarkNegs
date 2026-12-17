@@ -1,7 +1,7 @@
 # Retouch studio: masks, erase and the white-balance picker
 
-Status: implemented in the working tree. The owner screen check and the CI
-cargo tests are the remaining acceptance. Tickets:
+Status: implemented in the working tree. The local isolated Sway screen check
+and the CI cargo tests are the remaining acceptance. Tickets:
 [`docs/tickets/retouch-studio/`](../tickets/retouch-studio/README.md). Audit
 findings: F3 (masks), F5 (detail is separate), F13 (object erase) and the
 white-balance gap in
@@ -170,9 +170,9 @@ tool.
   the brush margin, and a full-size crop keeps its normalized place.
 - The picker's engine reply has no unit test: CI has no engine. Its Kelvin
   and tint snapping uses the helper the pad's existing test already covers.
-  The owner checks the picker on screen with a grey card and a clipped spot.
+  Verify the picker locally in isolated headless Sway with a grey card and a clipped spot.
 - CI runs the cargo tests because the local warm gate blocks them. A build
-  proves compilation only. The owner checks the screen.
+  proves compilation only. Local isolated Sway checks the screen.
 
 ## Out of scope
 

@@ -396,7 +396,7 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
             border_options: border_opts,
             instagram: false,
             fit: None,
-            save_options: save_jpg.clone(),
+            save_options: save_jpg,
         },
         &data,
         backend.as_ref(),
@@ -479,7 +479,98 @@ fn export_tiled_to_file_matches_whole_frame_save_with_finishing_and_metadata() {
         "straightened crop PNG must be byte-identical (including EXIF + ICC)"
     );
 
-    // 3. Direct save_rgb8_with_options & save_rgb16_with_options byte parity
+    // 3. Bounded fit export keeps full working resolution then fits like whole-frame.
+    let fit = spektrafilm_io::resize::Fit::LongEdge(160);
+    let save_fit = SaveOptions { bit_depth: Some(16), copy_metadata: false, ..SaveOptions::default() };
+    let save_16 = SaveOptions { bit_depth: Some(16), copy_metadata: false, ..SaveOptions::default() };
+    let whole_fit = tmp.join("whole_fit.png");
+    let tiled_fit = tmp.join("tiled_fit.png");
+    let whole_16 = tmp.join("whole16.png");
+    let tiled_16 = tmp.join("tiled16.png");
+    {
+        let loaded = spektrafilm_io::load_image_colour(
+            &input_path,
+            spektrafilm_io::Formats::Any,
+            RawWhiteBalance::default(),
+            LensCorrection::default(),
+            &spektrafilm_io::InputInterpretation::default(),
+            spektrafilm_io::RawDecoderPreference::Auto,
+        )
+        .unwrap();
+        let mut p = params.clone();
+        p.io.apply_input_colour(&loaded.colour);
+        let post = std::mem::take(&mut p.post);
+        let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+        let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+        let metering = stages::filming::metering_preview(&loaded.image);
+        let pipe = Pipeline::new_with_spectral(film, paper, p.clone(), &data)
+            .unwrap()
+            .with_metering_preview(metering);
+        let mut scan = pipe
+            .process_resident_borrowed(&loaded.image, backend.as_ref())
+            .unwrap_or_else(|| pipe.process_with_backend(loaded.image.clone(), backend.as_ref()).0);
+        let encoding = Encoding::new(&p.io.output_color_space, p.io.output_cctf_encoding);
+        clip_to_display(&mut scan, encoding.encoded);
+        PostProcess::new(&post, encoding.encoded, encoding.space.name).apply(&mut scan);
+        save_image_with_options(&scan, &whole_16, None, &save_16).unwrap();
+        let fitted = spektrafilm_io::resize::fit(&scan, fit, encoding).expect("fit reduces the frame");
+        assert_eq!((fitted.width, fitted.height), (160, 107));
+        save_image_with_options(&fitted, &whole_fit, None, &save_fit).unwrap();
+    }
+    let rep_fit = export_tiled_to_file(
+        &input_path,
+        &tiled_fit,
+        "kodak_portra_400",
+        "kodak_portra_endura",
+        params.clone(),
+        ExportFinish {
+            post: params.post.clone(),
+            fit: Some(fit),
+            save_options: save_fit,
+            ..ExportFinish::default()
+        },
+        &data,
+        backend.as_ref(),
+        60_000,
+        DEFAULT_MAX_TILE_HALO,
+    )
+    .unwrap();
+    assert!(rep_fit.total_tiles > 1, "bounded export still tiles at full working size");
+    assert_eq!((rep_fit.source_width, rep_fit.source_height), (480, 320));
+    assert_eq!((rep_fit.output_width, rep_fit.output_height), (160, 107));
+    assert_eq!(
+        std::fs::read(&whole_fit).unwrap(),
+        std::fs::read(&tiled_fit).unwrap(),
+        "bounded fit export matches whole-frame render followed by the same fit"
+    );
+
+    // 3b. Compact 16-bit branch (no fit) matches whole-frame 16-bit save.
+    let rep_16 = export_tiled_to_file(
+        &input_path,
+        &tiled_16,
+        "kodak_portra_400",
+        "kodak_portra_endura",
+        params.clone(),
+        ExportFinish {
+            post: params.post.clone(),
+            save_options: save_16,
+            ..ExportFinish::default()
+        },
+        &data,
+        backend.as_ref(),
+        60_000,
+        DEFAULT_MAX_TILE_HALO,
+    )
+    .unwrap();
+    assert!(rep_16.total_tiles > 1, "16-bit export tiles at full working size");
+    assert_eq!((rep_16.output_width, rep_16.output_height), (480, 320));
+    assert_eq!(
+        std::fs::read(&whole_16).unwrap(),
+        std::fs::read(&tiled_16).unwrap(),
+        "compact 16-bit tiled export matches whole-frame 16-bit save"
+    );
+
+    // 4. Direct save_rgb8_with_options & save_rgb16_with_options byte parity
     let p8_a = tmp.join("direct8_a.png");
     let p8_b = tmp.join("direct8_b.png");
     let p16_a = tmp.join("direct16_a.tif");

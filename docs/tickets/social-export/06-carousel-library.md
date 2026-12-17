@@ -22,5 +22,5 @@ selection in order. An empty library shows the create action and nothing else.
 - [ ] Empty state shows "Add photos" or an equivalent single create action.
       The library generates and refreshes `preview.png` after a project save or
       a cover change; a missing cover falls back to the first Slide thumbnail.
-- [ ] Model tests cover ordering, folders, operations and duplicate. The owner
-      opens the library and confirms the surfaces; no UI automation.
+- [ ] Model tests cover ordering, folders, operations and duplicate. The agent
+      opens the library in isolated headless Sway and confirms the surfaces.

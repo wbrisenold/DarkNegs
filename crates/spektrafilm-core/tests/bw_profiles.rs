@@ -64,7 +64,7 @@ fn bw_stocks_match_python_with_and_without_luts() {
                 4,
                 4,
                 (0..48)
-                    .map(|i| from_f32((0.05 + 0.5 * ((i * 37) % 256) as f64 / 255.0) as f32))
+                    .map(|i| from_f32((0.05 + 0.5 * f64::from((i * 37) % 256) / 255.0) as f32))
                     .collect(),
             );
             let output = pipeline.process(input, &CpuBackend);
@@ -75,7 +75,7 @@ fn bw_stocks_match_python_with_and_without_luts() {
             let tolerance = 3e-3;
             for (i, (&got, &expected)) in output.data.iter().zip(&case.expected_rgb).enumerate() {
                 assert!(
-                    got.is_finite() && (got as f64 - expected).abs() < tolerance,
+                    got.is_finite() && (f64::from(got) - expected).abs() < tolerance,
                     "{} -> {paper}, film dev {:?}, print dev {:?}, LUT={lut}, component {i}: {got} vs {expected}",
                     case.film,
                     case.film_development_time,

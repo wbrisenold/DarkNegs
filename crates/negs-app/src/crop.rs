@@ -639,6 +639,8 @@ pub struct CropSession {
     /// The crop when straightening began. The crop shrinks from it to stay on
     /// the turned photograph, and grows back as the angle returns.
     intended: Option<Rect>,
+    /// A format ratio this session must keep, e.g. a carousel Story frame.
+    pub locked: Option<Size>,
 }
 
 impl CropSession {
@@ -665,7 +667,19 @@ impl CropSession {
             typing: false,
             start,
             intended: None,
+            locked: None,
         }
+    }
+
+    /// Lock the crop to one format ratio; aspect changes are ignored until done.
+    pub fn lock_ratio(&mut self, width: f64, height: f64) {
+        if width <= 0.0 || height <= 0.0 { return; }
+        let size = Size::new(width, height);
+        self.locked = Some(size);
+        self.aspect = CropAspect::Custom;
+        self.custom = size;
+        self.portrait = height > width;
+        self.refit();
     }
 
     pub fn settings(&self) -> CropSettings {
@@ -688,6 +702,9 @@ impl CropSession {
 
     /// Width over height of the locked ratio, as shown; None for freeform.
     pub fn ratio(&self) -> Option<f64> {
+        if let Some(locked) = self.locked {
+            return (locked.width > 0.0 && locked.height > 0.0).then(|| locked.width / locked.height);
+        }
         if self.aspect == CropAspect::Custom {
             return (self.custom.width > 0.0 && self.custom.height > 0.0).then(|| self.custom.width / self.custom.height);
         }
@@ -718,7 +735,7 @@ impl CropSession {
     /// as the rectangle turns with the photograph. A flip mirrors the
     /// rectangle and the straightening with it.
     pub fn update(&mut self, photo: Size, rotation: i32, flip: bool) {
-        if (rotation - self.rotation) % 2 != 0 {
+        if self.locked.is_none() && (rotation - self.rotation) % 2 != 0 {
             self.portrait = !self.portrait;
             self.custom = self.custom.swapped();
         }
@@ -732,6 +749,7 @@ impl CropSession {
     }
 
     pub fn choose(&mut self, aspect: CropAspect) {
+        if self.locked.is_some() { return; }
         self.aspect = aspect;
         if aspect == CropAspect::Original {
             self.portrait = self.photo.height > self.photo.width;
@@ -740,6 +758,7 @@ impl CropSession {
     }
 
     pub fn orient(&mut self, portrait: bool) {
+        if self.locked.is_some() { return; }
         if self.aspect == CropAspect::Custom {
             if (self.custom.height > self.custom.width) != portrait {
                 self.custom = self.custom.swapped();
@@ -751,6 +770,7 @@ impl CropSession {
     }
 
     pub fn set_custom(&mut self, width: Option<f64>, height: Option<f64>) {
+        if self.locked.is_some() { return; }
         if let Some(width) = width {
             self.custom.width = width.clamp(0.1, 1000.0);
         }
@@ -761,6 +781,12 @@ impl CropSession {
     }
 
     pub fn reset(&mut self) {
+        if self.locked.is_some() {
+            self.rect = Rect::UNIT;
+            self.angle = 0.0;
+            self.refit();
+            return;
+        }
         self.rect = Rect::UNIT;
         self.aspect = CropAspect::Original;
         self.angle = 0.0;

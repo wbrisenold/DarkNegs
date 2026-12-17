@@ -38,7 +38,7 @@ fn cbrt0(value: f32) -> f32 {
 }
 
 fn from_others(roots: [f32; 3], k: usize) -> f32 {
-    let mean = 0.5 * (roots[(k + 1) % 3] + roots[(k + 2) % 3]);
+    let mean = f32::midpoint(roots[(k + 1) % 3], roots[(k + 2) % 3]);
     mean * mean * mean
 }
 
@@ -57,7 +57,7 @@ impl Corrections {
     fn build(cell: usize, w: usize, h: usize, weight: Vec<[f32; 3]>, sum: Vec<[f32; 3]>) -> Self {
         let mut levels = vec![(w, h, weight, sum)];
         while levels.last().is_some_and(|level| level.0 > 1 || level.1 > 1) {
-            let (lw, lh, lwt, lsum) = levels.last().unwrap();
+            let (lw, lh, lwt, lsum) = levels.last().expect("levels starts non-empty and grows each pass");
             let (nw, nh) = (lw.div_ceil(2), lh.div_ceil(2));
             let mut nwt = vec![[0.0f32; 3]; nw * nh];
             let mut nsum = vec![[0.0f32; 3]; nw * nh];
@@ -72,7 +72,7 @@ impl Corrections {
             }
             levels.push((nw, nh, nwt, nsum));
         }
-        let top = levels.last().unwrap();
+        let top = levels.last().expect("levels always has a top entry");
         let mut value: Vec<[f32; 3]> = top
             .2
             .iter()
@@ -299,7 +299,7 @@ pub fn reconstruct_rgb(width: usize, height: usize, rgb: &mut [f32], clip: [f32;
             *p = std::array::from_fn(|k| p[k] + (level * tint[k] - p[k]) * full);
         });
     }
-    for (pixel, rebuilt) in rgb.chunks_exact_mut(3).zip(&out) {
+    for (pixel, rebuilt) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(&out) {
         pixel[0] = rebuilt[0];
         pixel[1] = rebuilt[1];
         pixel[2] = rebuilt[2];
@@ -335,11 +335,15 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::chunks_exact_to_as_chunks,
+        reason = "test compares a 3-channel image with chunks_exact"
+    )]
     fn clipped_channels_rise_and_keep_colour() {
         let (w, h, mut rgb, clip) = stick();
         let before = rgb.clone();
         assert!(reconstruct_rgb(w, h, &mut rgb, clip));
-        for (c, o) in before.chunks_exact(3).zip(rgb.chunks_exact(3)) {
+        for (c, o) in before.as_chunks::<3>().0.iter().zip(rgb.chunks_exact(3)) {
             for k in 0..3 {
                 assert!(o[k] >= c[k] - 1e-5, "{c:?} -> {o:?}");
             }

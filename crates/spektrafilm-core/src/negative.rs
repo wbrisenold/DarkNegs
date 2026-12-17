@@ -45,8 +45,8 @@ pub fn analysis_frame(image: &ImageBuf) -> ImageBuf {
     if long <= ANALYSIS_SIDE {
         return image.clone();
     }
-    let scale = ANALYSIS_SIDE as f64 / long as f64;
-    let size = |v: u32| ((v as f64 * scale).round() as u32).max(1);
+    let scale = f64::from(ANALYSIS_SIDE) / f64::from(long);
+    let size = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
     crate::preview::downsample_area(image, (size(image.width), size(image.height)))
 }
 
@@ -114,9 +114,9 @@ pub fn looks_negative(converter: &crate::convert::FilmConverter, base_rgb: [f64;
         return false;
     }
     let (w, h) = (linear.width, linear.height);
-    let (mx, my) = ((w as f64 * AUTO_MARGIN) as u32, (h as f64 * AUTO_MARGIN) as u32);
+    let (mx, my) = ((f64::from(w) * AUTO_MARGIN) as u32, (f64::from(h) * AUTO_MARGIN) as u32);
     // About 8000 pixels, evenly.
-    let step = ((((w - 2 * mx) as f64 * (h - 2 * my) as f64) / 8000.0).sqrt().floor() as u32).max(1);
+    let step = (((f64::from(w - 2 * mx) * f64::from(h - 2 * my)) / 8000.0).sqrt().floor() as u32).max(1);
     let (mut n, mut off) = (0usize, 0usize);
     for y in (my..h - my).step_by(step as usize) {
         for x in (mx..w - mx).step_by(step as usize) {
@@ -129,7 +129,7 @@ pub fn looks_negative(converter: &crate::convert::FilmConverter, base_rgb: [f64;
             let back = converter.forward(converter.convert(rgb));
             let worst = (0..3).map(|c| (back[c].max(1e-9).log10() - wanted[c].max(1e-9).log10()).abs()).fold(0.0, f64::max);
             n += 1;
-            off += (worst > GAMUT_OFF) as usize;
+            off += usize::from(worst > GAMUT_OFF);
         }
     }
     n > 0 && (off as f64) <= GAMUT_SHARE * n as f64
@@ -532,7 +532,7 @@ pub fn meter_print_exposure(
     let (axis, density, range) = read_frame(&pipeline, frame);
     let metered = meter(&axis, &density, range, bounds)?;
     let target = patch(printed_grey(&axis, &metered, false));
-    let x0 = vec![(params.enlarger.print_exposure as f64).max(1e-3).log2()];
+    let x0 = vec![f64::from(params.enlarger.print_exposure).max(1e-3).log2()];
     let x = levenberg_marquardt_with_step(
         |x| {
             pipeline.params.enlarger.print_exposure = x[0].exp2() as f32;
@@ -565,7 +565,7 @@ pub fn neutral_print(
     let mut pipeline = balance_pipeline(film, print, params, data_dir)?;
     let density = frame_density(&pipeline, frame);
     let target = patch(sample_point_rgb(&density, point.0, point.1, POINT_SIZE));
-    let x0 = vec![params.enlarger.m_filter_shift as f64, params.enlarger.y_filter_shift as f64];
+    let x0 = vec![f64::from(params.enlarger.m_filter_shift), f64::from(params.enlarger.y_filter_shift)];
     let x = levenberg_marquardt_with_step(
         |x| {
             pipeline.set_print_filter_shifts(x[0], x[1]);
@@ -578,7 +578,7 @@ pub fn neutral_print(
         50,
         Some(0.05),
     );
-    Ok(PrintSettings { m_filter_shift: x[0], y_filter_shift: x[1], print_exposure: params.enlarger.print_exposure as f64 })
+    Ok(PrintSettings { m_filter_shift: x[0], y_filter_shift: x[1], print_exposure: f64::from(params.enlarger.print_exposure) })
 }
 
 #[cfg(test)]
@@ -605,8 +605,8 @@ mod tests {
                 let cmy = if x < 5 {
                     [0.0; 3]
                 } else {
-                    let t = x as f64 / w as f64;
-                    [0.5 + 0.6 * t, 0.7 + 0.3 * (y as f64 / h as f64), 0.9 - 0.2 * t]
+                    let t = f64::from(x) / f64::from(w);
+                    [0.5 + 0.6 * t, 0.7 + 0.3 * (f64::from(y) / f64::from(h)), 0.9 - 0.2 * t]
                 };
                 let rgb = converter.forward(cmy).map(|v| v * 0.6);
                 let i = ((y * w + x) * 3) as usize;
@@ -654,7 +654,7 @@ mod tests {
         let mut photo = ImageBuf::new(w, h);
         for y in 0..h {
             for x in 0..w {
-                let (t, s) = (x as f64 / w as f64, y as f64 / h as f64);
+                let (t, s) = (f64::from(x) / f64::from(w), f64::from(y) / f64::from(h));
                 let rgb = if t > 0.9 { [0.95, 0.95, 0.95] } else { [0.05 + 0.6 * t, 0.1 + 0.5 * s, 0.4 - 0.3 * t * s] };
                 let i = ((y * w + x) * 3) as usize;
                 for (dst, &src) in photo.data[i..i + 3].iter_mut().zip(&rgb) {
@@ -896,13 +896,13 @@ mod tests {
         // Greys from three stops under to three over, left to right, after
         // a strip of clear film.
         let (w, h) = (70u32, 10u32);
-        let scene_stops = |x: u32| -3.0 + 6.0 * (x.max(w / 5) - w / 5) as f64 / (w - w / 5 - 1) as f64;
+        let scene_stops = |x: u32| -3.0 + 6.0 * f64::from(x.max(w / 5) - w / 5) / f64::from(w - w / 5 - 1);
         let negative = negative_of(&params, w, h, true, |x, _| [MIDGRAY * scene_stops(x).exp2(); 3]);
         let stops = film_stops(&pipeline, &negative);
         assert_eq!(stops.len(), ((w - w / 5) * h) as usize, "the clear film isn't counted");
         for (i, s) in stops.iter().enumerate() {
             let want = scene_stops(w / 5 + i as u32 % (w - w / 5));
-            assert!(s.iter().all(|v| (*v as f64 - want).abs() < 0.02), "{i}: {s:?} want {want}");
+            assert!(s.iter().all(|v| (f64::from(*v) - want).abs() < 0.02), "{i}: {s:?} want {want}");
         }
     }
 }

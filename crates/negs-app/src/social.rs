@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::picture::Picture;
+
 pub const DESIGN_WIDTH: u32 = 1080;
 pub const CUSTOM_HEIGHT: std::ops::RangeInclusive<u32> = 180..=3840;
 
@@ -302,19 +304,33 @@ where
     Ok(report)
 }
 
-/// Compose an already-developed, already-cropped photograph onto a slide.
-/// Fitting preserves the single saved photo crop; the slide background fills
-/// any bars created by a different aspect ratio.
-pub fn compose_photo(source: &image::RgbaImage, format: SlideFormat, background: image::Rgba<u8>) -> image::RgbaImage {
+/// Compose an already-developed, already-cropped photograph onto a slide by
+/// cropping into it to fill the frame, never adding bars. Centred by default;
+/// a saved photo crop controls the framing inside the slide format.
+pub fn compose_photo(source: &image::RgbaImage, format: SlideFormat, _background: image::Rgba<u8>) -> image::RgbaImage {
     let (width, height) = format.pixels();
-    let mut canvas = image::RgbaImage::from_pixel(width, height, background);
-    if source.width() == 0 || source.height() == 0 { return canvas; }
-    let scale = (f64::from(width) / f64::from(source.width())).min(f64::from(height) / f64::from(source.height()));
-    let fitted_width = (f64::from(source.width()) * scale).round().clamp(1.0, f64::from(width)) as u32;
-    let fitted_height = (f64::from(source.height()) * scale).round().clamp(1.0, f64::from(height)) as u32;
-    let fitted = image::imageops::resize(source, fitted_width, fitted_height, image::imageops::FilterType::Lanczos3);
-    image::imageops::overlay(&mut canvas, &fitted, i64::from((width - fitted_width) / 2), i64::from((height - fitted_height) / 2));
-    canvas
+    compose_photo_sized(source, format, width, height)
+}
+
+/// Cover-crop `source` into the slide's shape at an explicit pixel size.
+/// Export calls it at 1080 wide; previews call it at display size.
+pub fn compose_photo_sized(source: &image::RgbaImage, format: SlideFormat, width: u32, height: u32) -> image::RgbaImage {
+    let (format_w, format_h) = format.pixels();
+    if source.width() == 0 || source.height() == 0 || width == 0 || height == 0 {
+        return image::RgbaImage::new(width, height);
+    }
+    let (sw, sh) = (source.width(), source.height());
+    let target = f64::from(format_w) / f64::from(format_h);
+    let source_ratio = f64::from(sw) / f64::from(sh);
+    let (crop_w, crop_h) = if source_ratio > target {
+        (((f64::from(sh) * target).round() as u32).clamp(1, sw), sh)
+    } else {
+        (sw, ((f64::from(sw) / target).round() as u32).clamp(1, sh))
+    };
+    let left = (sw - crop_w) / 2;
+    let top = (sh - crop_h) / 2;
+    let cropped = image::imageops::crop_imm(source, left, top, crop_w, crop_h).to_image();
+    image::imageops::resize(&cropped, width, height, image::imageops::FilterType::Lanczos3)
 }
 
 /// Fit a developed temporary file whole into a named social frame and encode
@@ -343,6 +359,41 @@ pub fn preview_bitmap(render: &image::RgbaImage, max_width: u32, max_height: u32
     let width = (f64::from(render.width()) * scale).round().max(1.0) as u32;
     let height = (f64::from(render.height()) * scale).round().max(1.0) as u32;
     image::imageops::resize(render, width, height, image::imageops::FilterType::Lanczos3)
+}
+
+/// Cache key for one rendered slide: project format, slide layout and the
+/// developed photo state. Any edit, crop, layer or format change makes a new
+/// key, so preview and export never reuse a stale bitmap.
+pub fn slide_render_key(project: &Project, slide: &Slide, photo: Option<&crate::state::EditState>) -> String {
+    #[derive(Serialize)]
+    struct Key<'a> {
+        project_format: SlideFormat,
+        slide: &'a Slide,
+        photo: Option<String>,
+    }
+    let photo = photo.and_then(|state| serde_json::to_string(state).ok());
+    let payload = serde_json::to_vec(&Key { project_format: project.format, slide, photo }).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(payload);
+    format!("{:x}", hasher.finalize())
+}
+
+/// Key for a developed slide photo preview: photo identity plus the render
+/// settings, without crop placement, rotation or slide format, so format and
+/// crop changes reuse the cached preview.
+pub fn photo_preview_key(slide: &Slide, state: &crate::state::EditState) -> Option<String> {
+    let SlideSource::Photo { path, variant, .. } = &slide.source else { return None };
+    #[derive(Serialize)]
+    struct Key<'a> {
+        path: &'a Path,
+        variant: Option<&'a str>,
+        state: crate::state::EditState,
+    }
+    let key = Key { path, variant: variant.as_deref(), state: state.rendered() };
+    let payload = serde_json::to_vec(&key).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(payload);
+    Some(format!("{:x}", hasher.finalize()))
 }
 
 /// A slide colour from `#rrggbb`; white when the colour is bad.
@@ -709,13 +760,26 @@ pub struct ProjectStore { root: PathBuf }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovery { Main, Backup }
 
+struct CachedRender {
+    key: String,
+    bitmap: image::RgbaImage,
+}
+
 pub struct SocialSession {
     pub project: Project,
     pub selected_slide: Option<String>,
     dirty_since: Option<Instant>,
-    render_cache: std::collections::HashMap<String, image::RgbaImage>,
+    render_cache: std::collections::HashMap<String, CachedRender>,
+    cache_order: Vec<String>,
+    /// Developed previews of slide photos, keyed by `photo_preview_key`.
+    photo_previews: Vec<(String, Picture)>,
     cancelled: AtomicBool,
 }
+
+/// Selected slide plus its neighbours stay cached at full size.
+pub const RENDER_CACHE_LIMIT: usize = 3;
+/// Cached photo previews kept in memory for fast slide recomposition.
+pub const PHOTO_PREVIEW_LIMIT: usize = 4;
 
 #[derive(Clone, Debug, Default)]
 pub struct ProjectHistory { states: Vec<Project>, cursor: usize }
@@ -769,7 +833,9 @@ pub fn unsupported_notice_for<'a>(slides: impl IntoIterator<Item = &'a Slide>) -
 }
 
 impl SocialSession {
-    pub fn new(project: Project) -> Self { Self { project, selected_slide: None, dirty_since: None, render_cache: Default::default(), cancelled: AtomicBool::new(false) } }
+    pub fn new(project: Project) -> Self {
+        Self { project, selected_slide: None, dirty_since: None, render_cache: Default::default(), cache_order: Vec::new(), photo_previews: Vec::new(), cancelled: AtomicBool::new(false) }
+    }
 
     pub fn mark_changed(&mut self) { self.dirty_since = Some(Instant::now()); }
 
@@ -802,13 +868,59 @@ impl SocialSession {
         Ok(())
     }
 
-    pub fn cache_render(&mut self, slide_id: impl Into<String>, rendered: image::RgbaImage) {
-        self.render_cache.insert(slide_id.into(), rendered);
+    fn insert_render(&mut self, slide_id: String, key: String, rendered: image::RgbaImage) {
+        self.cache_order.retain(|id| id != &slide_id);
+        self.cache_order.push(slide_id.clone());
+        self.render_cache.insert(slide_id, CachedRender { key, bitmap: rendered });
+        while self.cache_order.len() > RENDER_CACHE_LIMIT {
+            let evicted = self.cache_order.remove(0);
+            self.render_cache.remove(&evicted);
+        }
     }
 
-    pub fn rendered(&self, slide_id: &str) -> Option<&image::RgbaImage> { self.render_cache.get(slide_id) }
+    pub fn cache_render(&mut self, slide_id: impl Into<String>, rendered: image::RgbaImage) {
+        self.insert_render(slide_id.into(), String::new(), rendered);
+    }
 
-    pub fn invalidate_render(&mut self, slide_id: &str) { self.render_cache.remove(slide_id); }
+    /// Cache a render under its key so preview and export can reuse it only
+    /// while the slide and its edits still match.
+    pub fn cache_render_keyed(&mut self, slide_id: impl Into<String>, key: impl Into<String>, rendered: image::RgbaImage) {
+        self.insert_render(slide_id.into(), key.into(), rendered);
+    }
+
+    pub fn rendered(&self, slide_id: &str) -> Option<&image::RgbaImage> {
+        self.render_cache.get(slide_id).map(|entry| &entry.bitmap)
+    }
+
+    pub fn rendered_keyed(&self, slide_id: &str, key: &str) -> Option<&image::RgbaImage> {
+        self.render_cache.get(slide_id).filter(|entry| entry.key == key).map(|entry| &entry.bitmap)
+    }
+
+    pub fn invalidate_render(&mut self, slide_id: &str) {
+        self.render_cache.remove(slide_id);
+        self.cache_order.retain(|id| id != slide_id);
+    }
+
+    pub fn invalidate_renders(&mut self) {
+        self.render_cache.clear();
+        self.cache_order.clear();
+    }
+
+    /// Keep a developed slide photo preview for format and crop changes.
+    pub fn cache_photo_preview(&mut self, key: String, picture: Picture) {
+        self.photo_previews.retain(|(existing, _)| existing != &key);
+        self.photo_previews.push((key, picture));
+        while self.photo_previews.len() > PHOTO_PREVIEW_LIMIT {
+            self.photo_previews.remove(0);
+        }
+    }
+
+    pub fn photo_preview(&self, key: &str) -> Option<Picture> {
+        self.photo_previews
+            .iter()
+            .find(|(existing, _)| existing == key)
+            .map(|(_, picture)| picture.clone())
+    }
 
     pub fn cancel(&self) { self.cancelled.store(true, Ordering::Release); }
 
@@ -1151,12 +1263,13 @@ mod tests {
     }
 
     #[test]
-    fn photo_fit_keeps_the_whole_crop_and_preview_is_a_downscale() {
-        let source = image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
+    fn photo_fills_the_frame_by_cropping_inside_and_preview_is_a_downscale() {
         let background = image::Rgba([0, 0, 255, 255]);
+        // 3×2 with blue side columns, red centre: a 9:16 frame crops to the centre column.
+        let source = image::RgbaImage::from_fn(3, 2, |x, _| if x == 1 { image::Rgba([255, 0, 0, 255]) } else { background });
         let rendered = compose_photo(&source, SlideFormat::Post, background);
         assert_eq!(rendered.dimensions(), (1080, 1350));
-        assert_eq!(rendered.get_pixel(0, 0), &background);
+        assert_eq!(rendered.get_pixel(0, 0), &image::Rgba([255, 0, 0, 255]));
         assert_eq!(rendered.get_pixel(540, 675), &image::Rgba([255, 0, 0, 255]));
         let preview = preview_bitmap(&rendered, 270, 338);
         assert_eq!(preview.dimensions(), (270, 338));
@@ -1173,7 +1286,7 @@ mod tests {
         let photo = image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
         let rendered = render_slide(&project, &photo_slide, Some(&photo), &mut |_| None);
         assert_eq!(rendered.dimensions(), (1080, 1350));
-        assert_eq!(rendered.get_pixel(0, 0), &image::Rgba([0, 0, 255, 255]));
+        assert_eq!(rendered.get_pixel(0, 0), &image::Rgba([255, 0, 0, 255]));
         assert_eq!(rendered.get_pixel(540, 675), &image::Rgba([255, 0, 0, 255]));
 
         let solid = Slide::solid("Solid", "#00ff00");
@@ -1412,6 +1525,39 @@ mod tests {
         assert!(session.is_cancelled());
         session.reset_cancel();
         assert!(!session.is_cancelled());
+    }
+
+    #[test]
+    fn render_key_changes_with_edits_format_and_slide_layout() {
+        let mut project = Project::new("Trip");
+        let mut slide = Slide::solid("One", "#ffffff");
+        let state = crate::state::EditState::default();
+        let key = slide_render_key(&project, &slide, Some(&state));
+        assert_eq!(key, slide_render_key(&project, &slide, Some(&state)));
+        let mut edited = state.clone();
+        edited.film = "kodak_portra_400".into();
+        assert_ne!(key, slide_render_key(&project, &slide, Some(&edited)));
+        project.format = SlideFormat::Story;
+        assert_ne!(key, slide_render_key(&project, &slide, Some(&state)));
+        slide.background = "#000000".into();
+        assert_ne!(key, slide_render_key(&project, &slide, Some(&state)));
+    }
+
+    #[test]
+    fn keyed_render_cache_matches_keys_and_evicts_oldest_entries() {
+        let mut session = SocialSession::new(Project::new("Trip"));
+        let bitmap = |v: u8| image::RgbaImage::from_pixel(1, 1, image::Rgba([v, v, v, 255]));
+        session.cache_render_keyed("one", "k1", bitmap(1));
+        assert!(session.rendered_keyed("one", "k1").is_some());
+        assert!(session.rendered_keyed("one", "other").is_none());
+        for (id, key) in [("two", "k2"), ("three", "k3"), ("four", "k4")] {
+            session.cache_render_keyed(id, key, bitmap(2));
+        }
+        assert!(session.rendered_keyed("one", "k1").is_none(), "oldest entry evicted");
+        assert!(session.rendered_keyed("two", "k2").is_some());
+        assert!(session.rendered_keyed("four", "k4").is_some());
+        session.cache_render_keyed("one", "k5", bitmap(3));
+        assert!(session.rendered_keyed("two", "k2").is_none(), "new entry evicts the next oldest");
     }
 
     #[test]

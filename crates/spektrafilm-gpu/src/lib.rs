@@ -1,3 +1,34 @@
+// Reference GPU kernels and shader ports keep explicit numeric casts, closed
+// enums and bit-exact source tables. Suppress these lints at crate scope on
+// purpose: changing the casts or table precision must not alter renders.
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::exhaustive_enums,
+    missing_docs,
+    missing_debug_implementations,
+    clippy::missing_panics_doc,
+    clippy::missing_errors_doc,
+    clippy::missing_assert_message,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::unreadable_literal,
+    reason = "GPU ports keep source casts, tables and closed engine enum sets"
+)]
+#![expect(
+    clippy::default_trait_access,
+    clippy::fn_params_excessive_bools,
+    clippy::items_after_statements,
+    clippy::needless_for_each,
+    clippy::too_many_lines,
+    clippy::unwrap_used,
+    clippy::print_stderr,
+    reason = "backend setup keeps wgpu descriptor shapes, GPU probe output and invariant unwraps"
+)]
+
 #[cfg(all(
     feature = "wgpu-backend",
     any(
@@ -71,7 +102,7 @@ pub struct FilmChainEffects<'a> {
 /// spectral methods for massive speedups.
 pub trait ComputeBackend: MaybeSendSync {
     /// Reject work before allocating GPU images. The pipeline routes the
-    /// entire render through CpuBackend on rejection, including stage paths.
+    /// entire render through `CpuBackend` on rejection, including stage paths.
     fn image_capacity(&self, _width: u32, _height: u32) -> Result<(), String> {
         Ok(())
     }
@@ -174,7 +205,7 @@ pub trait ComputeBackend: MaybeSendSync {
         )
     }
 
-    /// log_raw → density_cmy via per-channel curve interpolation.
+    /// `log_raw` → `density_cmy` via per-channel curve interpolation.
     ///
     /// Called twice per render (filming.develop + printing.develop). GPU
     /// backends override with `density_curve_interp.wgsl`; CPU falls back to
@@ -459,8 +490,8 @@ pub struct FilmChainParams<'a> {
     /// caller into `rgb_to_adapted_xyz` / `print_normalization_factor`.
     pub bw_xyz_remap: Option<(f64, f64)>,
     /// Scan the developed film directly instead of printing onto paper.
-    /// When true the print_spectral + print density-curve passes are
-    /// skipped and scan_spectral runs on the film density buffer using the
+    /// When true the `print_spectral` + print density-curve passes are
+    /// skipped and `scan_spectral` runs on the film density buffer using the
     /// film's `film_channel_density` / `film_base_density` (the caller sets
     /// `viewing_illuminant` / `scan_normalization` / `scan_xyz_to_rgb` from
     /// the film's viewing illuminant). Mirrors the CPU `scan_film` path.
@@ -483,7 +514,7 @@ pub struct FilmChainParams<'a> {
     pub glare: Option<GlareGpuParams>,
     /// Optional output gamut compression pass — applied after glare on
     /// the final RGB buffer, before unsharp (matching the CPU scanning
-    /// order). When set, scan_spectral skips its [0,1] clamp so the
+    /// order). When set, `scan_spectral` skips its [0,1] clamp so the
     /// compressor sees the out-of-gamut values it needs.
     pub gamut: Option<GamutGpuParams<'a>>,
     /// Optional unsharp mask pass — applied after glare (last step
@@ -509,9 +540,9 @@ pub struct FilmChainParams<'a> {
     /// `DiffusionGpuPlan`.
     pub diffusion: Option<DiffusionGpuPlan>,
     /// Optional enlarger diffusion filter. Applied in the print stage on
-    /// linear print raw between print_spectral and print density curves.
+    /// linear print raw between `print_spectral` and print density curves.
     pub enlarger_diffusion: Option<DiffusionGpuPlan>,
-    /// The print_exposure × B&W printing correction scalar. Used by CUDA
+    /// The `print_exposure` × B&W printing correction scalar. Used by CUDA
     /// when `enlarger_diffusion` is active so it can preserve the CPU
     /// print-stage ordering around preflash.
     pub print_exposure_scale: f64,
@@ -628,7 +659,7 @@ pub struct DiffusionGpuPlan {
     pub small_w: u32,
     pub small_h: u32,
     pub p_s: f32,
-    /// σ at the downsampled working resolution (σ_full / d).
+    /// σ at the downsampled working resolution (`σ_full` / d).
     pub sigmas: Vec<f32>,
     pub coeffs: Vec<[f32; 3]>,
     /// The exact PSF, for backends that convolve by FFT (wgpu).
@@ -742,19 +773,19 @@ impl GrainGpuParams {
 /// perceptual transform + Reinhard knee.
 #[derive(Debug, Clone, Copy)]
 pub struct GamutGpuParams<'a> {
-    /// 0 = aces_rgc, 1 = oklch, 2 = oklrab, 3 = cam16ucs — must match the
+    /// 0 = `aces_rgc`, 1 = oklch, 2 = oklrab, 3 = cam16ucs — must match the
     /// mode dispatch in `gamut_compress.wgsl`.
     pub mode: u32,
     /// Reinhard knee on normalized chroma: (threshold, limit, power).
     pub knee: [f32; 3],
     /// One-sided lightness compression (threshold, limit, power); `None` off.
     pub lightness: Option<[f32; 3]>,
-    /// Perceptual lightness of the output white (1.0 OkLab, ~100 CAM16-UCS).
+    /// Perceptual lightness of the output white (1.0 `OkLab`, ~100 CAM16-UCS).
     pub l_white: f32,
     /// Lightness-axis bounds of the `C_max` table grid.
     pub l_min: f32,
     pub l_max: f32,
-    /// `C_max(L, h)` table, row-major `[n_l][n_h]`. Empty for aces_rgc.
+    /// `C_max(L, h)` table, row-major `[n_l][n_h]`. Empty for `aces_rgc`.
     pub cmax: &'a [f64],
     pub n_l: u32,
     pub n_h: u32,
@@ -779,7 +810,7 @@ pub struct UnsharpGpuParams {
 /// `add_glare_with_amount`.
 #[derive(Debug, Clone, Copy)]
 pub struct GlareGpuParams {
-    /// LogNormal μ and σ derived on the CPU from `percent` + `roughness`.
+    /// `LogNormal` μ and σ derived on the CPU from `percent` + `roughness`.
     pub mu: f32,
     pub sigma: f32,
     pub blur_px: f32,

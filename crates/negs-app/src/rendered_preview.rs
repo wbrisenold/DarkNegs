@@ -49,6 +49,7 @@ struct Header {
 type Work = Box<dyn FnOnce(&Path) + Send>;
 
 pub struct RenderedPreviewCache {
+    root: PathBuf,
     sender: Sender<Work>,
     ack: Sender<()>,
     pings: Mutex<Receiver<()>>,
@@ -62,26 +63,26 @@ impl Default for RenderedPreviewCache {
 
 impl RenderedPreviewCache {
     pub fn new(file: PathBuf) -> Self {
+        let root = file.with_extension("entries");
+        let worker_root = root.clone();
         let (sender, receiver) = mpsc::channel::<Work>();
         std::thread::spawn(move || {
             for work in receiver {
-                work(&file);
+                work(&worker_root);
             }
         });
         let (ack, pings) = mpsc::channel();
-        Self { sender, ack, pings: Mutex::new(pings) }
+        Self { root, sender, ack, pings: Mutex::new(pings) }
     }
 
     pub fn invalidate(&self) {
-        let _ = self.sender.send(Box::new(|file| {
-            let _ = std::fs::remove_file(file);
-        }));
+        // Entries are keyed by source and edits; stale entries are harmless.
     }
 
     pub fn flush(&self) {
         // Hold the receiver lock across send and recv, so a concurrent flush
         // cannot take this call's completion ping.
-        let pings = self.pings.lock().unwrap_or_else(|e| e.into_inner());
+        let pings = self.pings.lock().expect("lock poisoned");
         let ack = self.ack.clone();
         if self.sender.send(Box::new(move |_| { let _ = ack.send(()); })).is_ok() {
             let _ = pings.recv();
@@ -89,17 +90,23 @@ impl RenderedPreviewCache {
     }
 
     pub fn load(&self, source: PathBuf, state: EditState, paths: EnginePaths, done: impl FnOnce(Option<Frame>) + Send + 'static) {
-        let _ = self.sender.send(Box::new(move |file| {
-            let frame = key(&source, &state, &paths).and_then(|key| read(file, &key).ok());
+        let _ = self.sender.send(Box::new(move |root| {
+            let frame = key(&source, &state, &paths).and_then(|key| read(&entry(root, &key), &key).ok());
             done(frame);
         }));
     }
 
     pub fn save(&self, key: String, frame: Frame) {
-        let _ = self.sender.send(Box::new(move |file| {
-            let _ = write(file, key, frame);
+        let _ = self.sender.send(Box::new(move |root| {
+            let _ = write(&entry(root, &key), key, frame);
         }));
     }
+}
+
+fn entry(root: &Path, key: &str) -> PathBuf {
+    let mut hash = DefaultHasher::new();
+    key.hash(&mut hash);
+    root.join(format!("{:016x}.cache", hash.finish()))
 }
 
 /// Compare the entire canonical identity, so settings cannot hash-collide.
@@ -192,21 +199,45 @@ mod tests {
         let cache = RenderedPreviewCache::new(file.clone());
         cache.save("settings".into(), frame);
         cache.flush();
-        let loaded = read(&file, "settings").unwrap();
+        let loaded = read(&entry(&cache.root, "settings"), "settings").unwrap();
         assert_eq!(loaded.pixels, pixels);
         assert_eq!(loaded.photo_width, 4000.0);
         assert_eq!((loaded.source_width, loaded.working_width), (2000.0, 8000.0));
         assert!(loaded.raw && loaded.lens_correction_supported);
         assert_eq!(loaded.display_space, crate::picture::WIDE_DISPLAY_SPACE);
-        assert!(read(&file, "other settings").is_err());
-        let mut bytes = std::fs::read(&file).unwrap();
+        assert!(read(&entry(&cache.root, "other settings"), "other settings").is_err());
+        let cached = entry(&cache.root, "settings");
+        let mut bytes = std::fs::read(&cached).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
-        std::fs::write(&file, &bytes).unwrap();
-        assert!(read(&file, "settings").is_err());
+        std::fs::write(&cached, &bytes).unwrap();
+        assert!(read(&cached, "settings").is_err());
         cache.save("settings".into(), loaded);
-        cache.invalidate();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_frames_for_multiple_photos_and_edit_states() {
+        let dir = std::env::temp_dir().join(format!("negs-preview-many-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("photo.raw");
+        let helper = dir.join("helper");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        for file in [&source, &helper] { std::fs::write(file, b"source").unwrap(); }
+        let paths = EnginePaths { helper, exporter: None, data, fast_exporter: None };
+        let cache = RenderedPreviewCache::new(dir.join("frame.cache"));
+        let mut state = EditState::default();
+        let first = key(&source, &state, &paths).unwrap();
+        let frame = Frame { width: 1, height: 1, photo_width: 1.0, photo_height: 1.0, source_width: 1.0, source_height: 1.0,
+            working_width: 1.0, working_height: 1.0, raw: false, display_space: String::new(), lens_correction_supported: false, pixels: vec![1, 2, 3, 4] };
+        cache.save(first.clone(), frame);
+        state.params["changed"] = serde_json::json!(true);
+        let second = key(&source, &state, &paths).unwrap();
+        cache.save(second.clone(), Frame { width: 1, height: 1, photo_width: 1.0, photo_height: 1.0, source_width: 1.0, source_height: 1.0,
+            working_width: 1.0, working_height: 1.0, raw: false, display_space: String::new(), lens_correction_supported: false, pixels: vec![5, 6, 7, 8] });
         cache.flush();
-        assert!(!file.exists(), "An earlier save cannot resurrect an invalidated frame");
+        assert_eq!(read(&entry(&cache.root, &first), &first).unwrap().pixels, vec![1, 2, 3, 4]);
+        assert_eq!(read(&entry(&cache.root, &second), &second).unwrap().pixels, vec![5, 6, 7, 8]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

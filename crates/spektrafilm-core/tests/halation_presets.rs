@@ -1,5 +1,5 @@
 //! Halation presets against frozen upstream experimental 28bf883 references
-//! (scripts/parity/freeze_halation_presets.py): the `(use, antihalation)`
+//! (`scripts/parity/freeze_halation_presets.py)`: the `(use, antihalation)`
 //! table, and the effective halation params after upstream's `digest_params`
 //! for every profile this repository ships.
 

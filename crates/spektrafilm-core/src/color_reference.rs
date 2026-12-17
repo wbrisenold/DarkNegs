@@ -10,10 +10,10 @@
 //!
 //! Two faithful paths are covered:
 //!
-//! * **scan_film + positive (slide)** — filming exposure correction +
+//! * **`scan_film` + positive (slide)** — filming exposure correction +
 //!   the scan-XYZ luminance remap, with `y_white`/`y_black` taken off the
 //!   film at zero / maximum dye density.
-//! * **print (not scan_film, negative paper)** — the print *raw* exposure
+//! * **print (not `scan_film`, negative paper)** — the print *raw* exposure
 //!   correction + the scan-XYZ luminance remap, with `y_white`/`y_black`
 //!   taken off the film's black/white reference exposures pushed through the
 //!   enlarger (print-spectral) and developed on the paper. Mirrors Python's
@@ -21,7 +21,7 @@
 //!   `_update_cmy_black_white_references`.
 //!
 //! Both build the same `clip(m·Y + q, 0, 1)` remap (`_correction_fucntion`).
-//! Combos neither path covers get no correction: scan_film+negative because
+//! Combos neither path covers get no correction: `scan_film+negative` because
 //! Python explicitly skips it (`black_white_xyz_correction`: "do not correct
 //! negative film scans"), and a positive print paper because Python crashes
 //! there (unsupported upstream; all shipped papers are negative anyway).
@@ -45,7 +45,7 @@ pub struct ColorReference {
     /// `None` when no correction is active.
     xyz_remap: Option<(f64, f64)>,
     /// Multiplicative exposure correction applied to the filming raw
-    /// (scan_film + positive film). `1.0` otherwise.
+    /// (`scan_film` + positive film). `1.0` otherwise.
     pub filming_exposure_correction: f64,
     /// Multiplicative exposure correction applied to the print raw
     /// (print path). `1.0` otherwise.
@@ -197,7 +197,7 @@ impl ColorReference {
     /// the references are *print* densities. The correction shifts the
     /// *printing* raw exposure. Mirrors the `in_print=True` branch of
     /// `_update_cmy_black_white_references` + `black_white_printing_exposure_correction`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
     fn compute_print(
         film: &Profile,
         print: &Profile,
@@ -347,8 +347,8 @@ fn build_remap(
     white_corr: bool,
     black_corr: bool,
 ) -> (f64, f64, f64) {
-    let mut white_level = remove_srgb_cctf(params.scanner.white_level as f64);
-    let mut black_level = remove_srgb_cctf(params.scanner.black_level as f64);
+    let mut white_level = remove_srgb_cctf(f64::from(params.scanner.white_level));
+    let mut black_level = remove_srgb_cctf(f64::from(params.scanner.black_level));
     if black_corr && !white_corr {
         white_level = y_white;
     }
@@ -386,7 +386,7 @@ fn develop_single(
     );
     let out = fast_interp_image_f64(&img, &scaled, density_curves);
     let p = out.get(0, 0);
-    [p[0] as f64, p[1] as f64, p[2] as f64]
+    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
 }
 
 /// Print sensitivity: `nan_to_num(10^log_sensitivity)`, matching the
@@ -516,7 +516,7 @@ mod parity_tests {
     /// Print-path B&W correction regression guard. The luminance remap
     /// `(m, q)` and the printing-exposure correction come from upstream
     /// experimental 28bf883's `ColorReferenceService`
-    /// (kodak_portra_400 → kodak_portra_endura, with the 28bf883 profiles);
+    /// (`kodak_portra_400` → `kodak_portra_endura`, with the 28bf883 profiles);
     /// they agree to ~1e-7, the residual being the f32 storage of the scanner
     /// white/black levels.
     #[test]

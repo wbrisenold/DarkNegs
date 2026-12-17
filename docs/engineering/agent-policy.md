@@ -57,7 +57,8 @@ or a public interface, and the deep checklist for data, security, releases,
 destructive actions or another repository. Record the objective and
 requirements, reuse existing code, then check scope, tests, docs, secrets and
 git state before calling the work done. The structural gate does not prove app
-behaviour; the macOS CI result and the user's screen check cover that. Use an
+behaviour; local isolated headless Sway UI checks cover the screen. GitHub CI
+builds, tests and packages the app and does not run UI checks. Use an
 independent reviewer only when one actually ran; otherwise say `self-review`.
 
 ## Context: long work and recovery
@@ -79,11 +80,14 @@ subagent, parallel run or independent review that did not happen.
 
 ## This repository's limits still win
 
-- CI builds, tests and packages the app. Locally, only
-  `scripts/warm_app_build.sh` (and `./bin/tpl build`) may compile the GPUI app.
-  Do not run Cargo, SwiftPM, packaging or release builds.
-- A green CI app build proves compilation, not behaviour. The user verifies the
-  screen. Never drive, screenshot or read the running app's accessibility tree.
+- CI builds, tests and packages the app. GitHub CI does not run UI checks; UI
+  checks are local only. Locally, only `scripts/warm_app_build.sh` (and
+  `./bin/tpl build`) may compile the GPUI app. Do not run Cargo, SwiftPM,
+  packaging or release builds.
+- A green CI app build proves compilation, not behaviour. Always test app
+  changes locally in isolated headless Sway with
+  `tidynest/headless-wayland-harness` virtual pointer and keyboard input; see
+  `AGENTS.md`.
 - Never push to `upstream`, and never publish a release without a human.
 - One canonical checkout; keep `target/macos-app` warm; reclaim space only
   through `scripts/cleanup_storage.py`.

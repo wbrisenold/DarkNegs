@@ -80,7 +80,7 @@ mod integration_tests {
                     result.data.iter().copied().sum::<Scalar>() / result.data.len() as Scalar;
                 eprintln!("Spectral pipeline output mean: {mean}");
                 let px = result.get(4, 4);
-                eprintln!("Spectral pipeline pixel(4,4): {:?}", px);
+                eprintln!("Spectral pipeline pixel(4,4): {px:?}");
                 assert!(
                     mean > from_f64(0.01),
                     "spectral output near-black: mean={mean}"
@@ -135,7 +135,7 @@ mod integration_tests {
         let out = pipeline.process(img, &backend);
         let want = [0.18168434872454148, 0.1816510949027062, 0.18153344933652843];
         for (c, &expected) in want.iter().enumerate() {
-            let got = out.get(0, 0)[c] as f64;
+            let got = f64::from(out.get(0, 0)[c]);
             assert!(
                 (got - expected).abs() < TOL,
                 "midgray ch {c}: {got} vs {} (diff {:.3e})",
@@ -147,7 +147,7 @@ mod integration_tests {
         // 4×4 deterministic gradient (same integer formula on both sides).
         let (w, h) = (4u32, 4u32);
         let data: Vec<_> = (0..w * h * 3)
-            .map(|i| from_f64(0.05 + 0.5 * ((i * 37) % 256) as f64 / 255.0))
+            .map(|i| from_f64(0.05 + 0.5 * f64::from((i * 37) % 256) / 255.0))
             .collect();
         let img = ImageBuf::from_data(w, h, data);
         let out = pipeline.process(img, &backend);
@@ -174,7 +174,7 @@ mod integration_tests {
         for (i, want_px) in want.iter().enumerate() {
             let px = out.get(i as u32 % w, i as u32 / w);
             for c in 0..3 {
-                let d = (px[c] as f64 - want_px[c]).abs();
+                let d = (f64::from(px[c]) - want_px[c]).abs();
                 max_diff = max_diff.max(d);
                 assert!(
                     d < TOL,
@@ -221,7 +221,7 @@ mod integration_tests {
             8,
             8,
             (0..8 * 8 * 3)
-                .map(|i| from_f64((i % 17) as f64 / 16.0))
+                .map(|i| from_f64(f64::from(i % 17) / 16.0))
                 .collect(),
         );
         let cached = Pipeline::new_with_spectral(
@@ -266,7 +266,7 @@ mod integration_tests {
             8,
             8,
             (0..8 * 8 * 3)
-                .map(|i| from_f64((i % 17) as f64 / 16.0))
+                .map(|i| from_f64(f64::from(i % 17) / 16.0))
                 .collect(),
         );
         let mut built = RuntimeParams::default();
@@ -425,9 +425,9 @@ mod integration_tests {
         let mut data = Vec::with_capacity(64 * 64 * 3);
         for y in 0..64 {
             for x in 0..64 {
-                data.push(from_f64(x as f64 / 63.0));
-                data.push(from_f64(y as f64 / 63.0));
-                data.push(from_f64(((x + y) as f64 / 126.0).powf(1.2)));
+                data.push(from_f64(f64::from(x) / 63.0));
+                data.push(from_f64(f64::from(y) / 63.0));
+                data.push(from_f64((f64::from(x + y) / 126.0).powf(1.2)));
             }
         }
         let img = ImageBuf::from_data(64, 64, data);

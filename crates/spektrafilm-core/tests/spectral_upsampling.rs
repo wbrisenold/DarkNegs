@@ -1,6 +1,6 @@
 //! Spectral upsampling and neutral print filters against frozen upstream
 //! experimental 28bf883 references
-//! (scripts/parity/freeze_spectral_upsampling_reference.py): the tc LUT of
+//! (`scripts/parity/freeze_spectral_upsampling_reference.py)`: the tc LUT of
 //! every shipped method with its white-balance normalisation, and the filter
 //! database lookup with its C0 M50 Y50 fallback.
 
@@ -161,23 +161,23 @@ fn reflectance_methods_gpu_resident_matches_cpu() {
 
         let (w, h) = (16u32, 16u32);
         let data: Vec<_> = (0..w * h * 3)
-            .map(|i| from_f64(0.05 + 0.5 * ((i * 37) % 256) as f64 / 255.0))
+            .map(|i| from_f64(0.05 + 0.5 * f64::from((i * 37) % 256) / 255.0))
             .collect();
         let img = ImageBuf::from_data(w, h, data);
         let out_gpu = pipe.process(img.clone(), &gpu);
         let out_cpu = pipe.process(img, &spektrafilm_gpu::cpu_backend::CpuBackend);
         assert!(
-            out_cpu.data.iter().all(|v| (*v as f64).is_finite()),
+            out_cpu.data.iter().all(|v| f64::from(*v).is_finite()),
             "{method}"
         );
         let diffs: Vec<f64> = out_gpu
             .data
             .iter()
             .zip(&out_cpu.data)
-            .map(|(g, c)| (*g as f64 - *c as f64).abs())
+            .map(|(g, c)| (f64::from(*g) - f64::from(*c)).abs())
             .collect();
         let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
-        let max = diffs.iter().cloned().fold(0.0, f64::max);
+        let max = diffs.iter().copied().fold(0.0, f64::max);
         assert!(
             mean < 5e-3 && max < 5e-2,
             "{method}: GPU vs CPU mean {mean:.2e} max {max:.2e}"

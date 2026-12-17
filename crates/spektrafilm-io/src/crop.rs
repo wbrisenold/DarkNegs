@@ -62,7 +62,7 @@ impl Crop {
     /// image: edges round to the nearest pixel, and at least one remains.
     pub fn pixels(&self, width: u32, height: u32) -> (u32, u32, u32, u32) {
         let edge = |fraction: f64, size: u32| {
-            (fraction * size as f64).round().clamp(0.0, size as f64) as u32
+            (fraction * f64::from(size)).round().clamp(0.0, f64::from(size)) as u32
         };
         let (x0, y0) = (edge(self.x, width), edge(self.y, height));
         let x1 = edge(self.x + self.width, width).max(x0 + 1).min(width);
@@ -75,8 +75,8 @@ impl Crop {
     /// nearest pixel, keeping at least one.
     pub fn straightened_size(&self, width: u32, height: u32) -> (u32, u32) {
         (
-            ((self.width * width as f64).round() as u32).max(1),
-            ((self.height * height as f64).round() as u32).max(1),
+            ((self.width * f64::from(width)).round() as u32).max(1),
+            ((self.height * f64::from(height)).round() as u32).max(1),
         )
     }
 
@@ -107,7 +107,7 @@ impl Crop {
     /// those samples repeat its edge pixels.
     fn straighten(&self, image: &ImageBuf) -> ImageBuf {
         let (w, h) = self.straightened_size(image.width, image.height);
-        let (iw, ih) = (image.width as f64, image.height as f64);
+        let (iw, ih) = (f64::from(image.width), f64::from(image.height));
         let (cx, cy) = (iw / 2.0, ih / 2.0);
         let (origin_x, origin_y) = (self.x * iw, self.y * ih);
         let (sin, cos) = self.angle.to_radians().sin_cos();

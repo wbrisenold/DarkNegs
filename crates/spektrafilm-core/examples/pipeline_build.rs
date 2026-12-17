@@ -55,7 +55,7 @@ fn build(data: &Path, film: &str, paper: &str, params: &RuntimeParams) -> (Pipel
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let data = Path::new(&args[1]);
-    let reps: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(5);
+    let reps: usize = args.get(2).map_or(5, |s| s.parse().unwrap());
     let paper = "kodak_portra_endura";
     let mut films: Vec<String> = std::fs::read_dir(data.join("profiles"))
         .unwrap()

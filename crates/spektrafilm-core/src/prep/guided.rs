@@ -1,8 +1,8 @@
-//! Self-guided luminance base used by Resolve 21.1 CameraRawAdjustFilter.
+//! Self-guided luminance base used by Resolve 21.1 `CameraRawAdjustFilter`.
 //!
 //! Recovered call: GuidedFilter(gray, base, gray, 0.5, 0.01, 4, false).
 //! Evidence: work/resolve-raw-rea-2026-10-26/rawcontrols-helper-*.asm and the
-//! shipped ImageFilters source. This preserves the observed schedule, radius,
+//! shipped `ImageFilters` source. This preserves the observed schedule, radius,
 //! edge replication and coefficient equations, not GPU/MPS rounding bit-for-bit.
 //! It requires the complete frame: using a cropped tile changes its context.
 //! From yosoyelchris's Negs fork (`prep-raw-scopes`, d2a144d); see docs/prep.md.
@@ -49,12 +49,12 @@ fn box_mean(
         .zip(src.par_chunks(w))
         .try_for_each(|(out, row)| {
             cancelled(cancel)?;
-            let mut sum = row[0] as f64 * (r + 1) as f64;
-            sum += row[1..=r.min(w - 1)].iter().map(|&v| v as f64).sum::<f64>();
-            sum += row[w - 1] as f64 * r.saturating_sub(w - 1) as f64;
+            let mut sum = f64::from(row[0]) * (r + 1) as f64;
+            sum += row[1..=r.min(w - 1)].iter().map(|&v| f64::from(v)).sum::<f64>();
+            sum += f64::from(row[w - 1]) * r.saturating_sub(w - 1) as f64;
             for x in 0..w {
                 out[x] = (sum / divisor) as f32;
-                sum += row[(x + r + 1).min(w - 1)] as f64 - row[x.saturating_sub(r)] as f64;
+                sum += f64::from(row[(x + r + 1).min(w - 1)]) - f64::from(row[x.saturating_sub(r)]);
             }
             Ok::<_, String>(())
         })?;
@@ -69,12 +69,12 @@ fn box_mean(
             let mut sums = vec![0.0_f64; sw];
             for (i, sum) in sums.iter_mut().enumerate() {
                 let x = x0 + i;
-                *sum = horizontal[x] as f64 * (r + 1) as f64
-                    + horizontal[(h - 1) * w + x] as f64 * r.saturating_sub(h - 1) as f64;
+                *sum = f64::from(horizontal[x]) * (r + 1) as f64
+                    + f64::from(horizontal[(h - 1) * w + x]) * r.saturating_sub(h - 1) as f64;
             }
             for y in 1..=r.min(h - 1) {
                 for (i, sum) in sums.iter_mut().enumerate() {
-                    *sum += horizontal[y * w + x0 + i] as f64;
+                    *sum += f64::from(horizontal[y * w + x0 + i]);
                 }
             }
             let mut out = vec![0.0_f32; sw * h];
@@ -84,7 +84,7 @@ fn box_mean(
                 let outgoing = y.saturating_sub(r) * w + x0;
                 for (i, sum) in sums.iter_mut().enumerate() {
                     out[y * sw + i] = (*sum / divisor) as f32;
-                    *sum += horizontal[incoming + i] as f64 - horizontal[outgoing + i] as f64;
+                    *sum += f64::from(horizontal[incoming + i]) - f64::from(horizontal[outgoing + i]);
                 }
             }
             Ok(out)
@@ -138,7 +138,7 @@ pub(super) fn bilinear(src: &[f32], w: usize, x: Axis, y: Axis) -> f32 {
 /// Precomputed whole-frame guided-filter coefficients `(mean_a, mean_b)` on
 /// the subsampled `(lw, lh)` grid, so Prep can be applied seamlessly tile by
 /// tile without materializing a full-frame f32 image.
-pub struct GuidedBase {
+pub(super) struct GuidedBase {
     w: usize,
     h: usize,
     lw: usize,
@@ -336,7 +336,7 @@ mod tests {
                     for dx in -(r as isize)..=r as isize {
                         let x = (i as isize % w as isize + dx).clamp(0, w as isize - 1) as usize;
                         let y = (i as isize / w as isize + dy).clamp(0, h as isize - 1) as usize;
-                        sum += src[y * w + x] as f64;
+                        sum += f64::from(src[y * w + x]);
                     }
                 }
                 (sum / ((2 * r + 1) * (2 * r + 1)) as f64) as f32

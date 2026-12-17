@@ -190,9 +190,9 @@ struct Grid {
 
 impl Grid {
     fn new(image: &ImageBuf) -> Self {
-        let long = image.width.max(image.height) as f64;
-        let scale = GRID_SIDE as f64 / long;
-        let size = |v: u32| ((v as f64 * scale).round() as usize).max(1);
+        let long = f64::from(image.width.max(image.height));
+        let scale = f64::from(GRID_SIDE) / long;
+        let size = |v: u32| ((f64::from(v) * scale).round() as usize).max(1);
         let (w, h) = (size(image.width), size(image.height));
         let pixel = |x: u32, y: u32| {
             let p = image.get(x, y);
@@ -205,7 +205,7 @@ impl Grid {
             reduced.data.as_chunks::<3>().0.iter().map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect()
         } else {
             // Enlarged by nearest neighbour: a step stays a step.
-            let (sx, sy) = (image.width as f64 / w as f64, image.height as f64 / h as f64);
+            let (sx, sy) = (f64::from(image.width) / w as f64, f64::from(image.height) / h as f64);
             (0..h)
                 .flat_map(|y| (0..w).map(move |x| (x, y)))
                 .map(|(x, y)| {
@@ -586,7 +586,7 @@ fn runs(place: usize, p: &[[f64; 3]]) -> Vec<Run> {
                 return None;
             }
             // Where it crosses halfway, between pixel centres.
-            let mid = (here + after) / 2.0;
+            let mid = f64::midpoint(here, after);
             let lo = end.saturating_sub(2).max(start + 1);
             let crossing = (lo..end + 10).find(|&t| mean_at(t) < mid)?;
             let (a, b) = (mean_at(crossing - 1), mean_at(crossing));
@@ -700,7 +700,7 @@ fn consensus_line(points: &[(usize, f64, f64)]) -> Option<(f64, f64)> {
                 continue;
             }
             let intercept = a.2 - slope * a.1;
-            seen.iter_mut().for_each(|s| *s = false);
+            seen.fill(false);
             let mut spread = 0.0;
             for p in points {
                 let off = (p.2 - (slope * p.1 + intercept)).abs();
@@ -768,7 +768,7 @@ mod tests {
     fn hash(x: u32, y: u32, c: u32) -> f64 {
         let mut h = x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ c.wrapping_mul(2_147_483_647);
         h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
-        (h ^ (h >> 16)) as f64 / u32::MAX as f64
+        f64::from(h ^ (h >> 16)) / f64::from(u32::MAX)
     }
 
     /// The base under a varied picture, at least 0.1 denser than the base.
@@ -784,7 +784,7 @@ mod tests {
         let mut image = ImageBuf::new(w, h);
         for y in 0..h {
             for x in 0..w {
-                let rgb = f(x as f64 + 0.5, y as f64 + 0.5);
+                let rgb = f(f64::from(x) + 0.5, f64::from(y) + 0.5);
                 let i = ((y * w + x) * 3) as usize;
                 for (dst, &src) in image.data[i..i + 3].iter_mut().zip(&rgb) {
                     *dst = from_f64(src);
@@ -817,7 +817,7 @@ mod tests {
 
     #[test]
     fn rebate_on_both_long_edges() {
-        let found = find(&scan(900, 600, |x, y| if !(70.0..530.0).contains(&y) { BASE } else { picture(x, y) }));
+        let found = find(&scan(900, 600, |x, y| if (70.0..530.0).contains(&y) { picture(x, y) } else { BASE }));
         let clear = found.clear_film.expect("clear film");
         assert_eq!(clear.edges, vec![Edge::Top, Edge::Bottom]);
         assert!(close(clear.rgb, BASE, 0.005), "{:?}", clear.rgb);
@@ -943,7 +943,7 @@ mod tests {
             // Back to the film's own square coordinates.
             let (dx, dy) = (x - cx, y - cy);
             let (fx, fy) = (cx + dx * cos + dy * sin, cy - dx * sin + dy * cos);
-            if !(0.0..600.0).contains(&fy) { HOLDER } else { strip(fx, fy) }
+            if (0.0..600.0).contains(&fy) { strip(fx, fy) } else { HOLDER }
         }));
         let clear = found.clear_film.expect("clear film");
         assert!(close(clear.rgb, BASE, 0.01), "{:?}", clear.rgb);

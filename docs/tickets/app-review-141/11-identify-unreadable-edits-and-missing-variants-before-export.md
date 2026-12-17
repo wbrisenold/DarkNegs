@@ -12,7 +12,7 @@ Distinguish an unedited photo from an unreadable sidecar or an unavailable reque
 
 - [ ] Try a clean photograph, a malformed sidecar, unknown defaults, an unreadable edit group and a removed duplicate. Only the clean photograph receives defaults. Identify each affected item and reason. Skip only by explicit choice. Preserve the stored bytes.
 - [ ] In a mixed Export set, Cancel writes nothing. Explicit Skip exports the remaining valid photographs only. Test a set with no valid items.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

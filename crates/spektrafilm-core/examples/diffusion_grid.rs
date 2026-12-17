@@ -9,7 +9,7 @@ fn main() {
     }
     let cases: [Preset; 3] = [
         ("pro_mist default", |p| {
-            p.camera.diffusion_filter.active = true
+            p.camera.diffusion_filter.active = true;
         }),
         ("spatial scale 3", |p| {
             p.camera.diffusion_filter.active = true;
@@ -35,18 +35,18 @@ fn main() {
                 spektrafilm_core::stages::filming::pixel_size_um(p.camera.film_format_mm, w, h);
             let spec = spektrafilm_model::diffusion::diffusion_psf_spec(
                 &p.camera.diffusion_filter.to_model(),
-                pitch as f64,
+                f64::from(pitch),
                 w,
                 h,
             );
             let r = spec.map_or(0, |s| s.radius as u64);
             // (h + 2r) × (w + 2r) cells, 20 bytes each (two complex grids, a spectrum),
             // before smoothing to an FFT size.
-            let cells = (h as u64 + 2 * r) * (w as u64 + 2 * r);
+            let cells = (u64::from(h) + 2 * r) * (u64::from(w) + 2 * r);
             println!(
                 "{label:18} {w:5}x{h:<5} radius {r:5}  grid {:6.0} MiB  image buffer {:5.0} MiB",
                 (cells * 20) as f64 / 1048576.0,
-                (w as u64 * h as u64 * 12) as f64 / 1048576.0
+                (u64::from(w) * u64::from(h) * 12) as f64 / 1048576.0
             );
         }
     }
@@ -62,7 +62,7 @@ fn print_terms() {
     let pitch = spektrafilm_core::stages::filming::pixel_size_um(p.camera.film_format_mm, w, h);
     let spec = spektrafilm_model::diffusion::diffusion_psf_spec(
         &p.camera.diffusion_filter.to_model(),
-        pitch as f64,
+        f64::from(pitch),
         w,
         h,
     )

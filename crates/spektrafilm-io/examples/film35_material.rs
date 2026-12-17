@@ -2,7 +2,7 @@
 //! border, from a raw (uninverted) scan of a blank 135 colour negative:
 //!
 //! "135 film. Konica VX 10. DX encoding" by Dmitry Makeev, CC BY-SA 4.0,
-//! https://commons.wikimedia.org/wiki/File:135_film._Konica_VX_10._DX_encoding.jpg
+//! <https://commons.wikimedia.org/wiki/File:135_film>._`Konica_VX_10`._`DX_encoding.jpg`
 //!
 //! The tool finds the film's edges and perforations, maps the scan onto
 //! ISO 1007 strip coordinates (millimetres along and across the film), and
@@ -14,7 +14,20 @@
 //! The edge print, DX code, frame numbers and colour patches are thick,
 //! large marks; they are removed, and the renderer draws its own.
 //!
-//! cargo run --release -p spektrafilm-io --example film35_material -- SCAN.jpg [DATA_DIR] [FIRST_PERF]
+//! cargo run --release -p spektrafilm-io --example `film35_material` -- SCAN.jpg [`DATA_DIR`] [`FIRST_PERF`]
+
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    clippy::print_stderr,
+    clippy::trivially_copy_pass_by_ref,
+    clippy::too_many_lines,
+    clippy::unwrap_used,
+    reason = "material extractor example follows the image-analysis port and expects valid scan input"
+)]
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -49,14 +62,11 @@ fn main() -> Result<()> {
     let geometry = Registration::find(&rgb)?;
     eprintln!("{geometry:#?}");
 
-    let start = match first_perf {
-        Some(i) => i,
-        None => {
-            for (i, u) in geometry.perfs.iter().enumerate() {
-                eprintln!("perf {i}: {u:.2} mm");
-            }
-            bail!("pass FIRST_PERF: the strip starts half a pitch before that perforation");
+    let Some(start) = first_perf else {
+        for (i, u) in geometry.perfs.iter().enumerate() {
+            eprintln!("perf {i}: {u:.2} mm");
         }
+        bail!("pass FIRST_PERF: the strip starts half a pitch before that perforation");
     };
     let u0 = geometry.perfs.get(start).context("no such perforation")? - PERF_PITCH / 2.0;
     ensure!(
@@ -110,7 +120,7 @@ impl Registration {
         }
         let (top, top_slope) = fit_line(&top)?;
         let (bottom, bottom_slope) = fit_line(&bottom)?;
-        let slope = (top_slope + bottom_slope) / 2.0;
+        let slope = f32::midpoint(top_slope, bottom_slope);
         let cos = 1.0 / (1.0 + slope * slope).sqrt();
         let across = (bottom - top) * cos / FILM_WIDTH;
 
@@ -149,8 +159,8 @@ impl Registration {
         // Pitch from the top row: a straight line through the centres.
         let mut rows: Vec<Vec<_>> = vec![Vec::new(), Vec::new()];
         for &((u0, u1), (v0, v1)) in &found {
-            let row = usize::from((v0 + v1) / 2.0 > FILM_WIDTH / 2.0 * across);
-            rows[row].push(((u0 + u1) / 2.0, (u1 - u0, v1 - v0), (v0, v1)));
+            let row = usize::from(f32::midpoint(v0, v1) > FILM_WIDTH / 2.0 * across);
+            rows[row].push((f32::midpoint(u0, u1), (u1 - u0, v1 - v0), (v0, v1)));
         }
         for row in &mut rows {
             row.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -206,11 +216,11 @@ fn fit_line(points: &[(f32, f32)]) -> Result<(f32, f32)> {
         let n = p.len() as f64;
         let (sx, sy) = p
             .iter()
-            .fold((0.0, 0.0), |(a, b), &(x, y)| (a + x as f64, b + y as f64));
+            .fold((0.0, 0.0), |(a, b), &(x, y)| (a + f64::from(x), b + f64::from(y)));
         let (mx, my) = (sx / n, sy / n);
         let (sxx, sxy) = p.iter().fold((0.0, 0.0), |(a, b), &(x, y)| {
-            let dx = x as f64 - mx;
-            (a + dx * dx, b + dx * (y as f64 - my))
+            let dx = f64::from(x) - mx;
+            (a + dx * dx, b + dx * (f64::from(y) - my))
         });
         let slope = sxy / sxx;
         ((my - slope * mx) as f32, slope as f32)
@@ -339,13 +349,13 @@ fn extract(rgb: &RgbImage, geometry: &Registration, u0: f32) -> GrayAlphaImage {
         (FILM_WIDTH * m).round() as usize,
     );
     // The scan on the strip grid, bilinearly resampled.
-    let (sw, sh) = (rgb.width() as i64, rgb.height() as i64);
+    let (sw, sh) = (i64::from(rgb.width()), i64::from(rgb.height()));
     let sample = |x: f32, y: f32| -> [f32; 3] {
         let (x0, y0) = (x.floor() as i64, y.floor() as i64);
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let at = |x: i64, y: i64, c: usize| {
-            rgb.get_pixel(x.clamp(0, sw - 1) as u32, y.clamp(0, sh - 1) as u32)
-                .0[c] as f32
+            f32::from(rgb.get_pixel(x.clamp(0, sw - 1) as u32, y.clamp(0, sh - 1) as u32)
+                .0[c])
         };
         std::array::from_fn(|c| {
             let top = at(x0, y0, c) * (1.0 - fx) + at(x0 + 1, y0, c) * fx;

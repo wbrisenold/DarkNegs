@@ -1,6 +1,6 @@
 # Library facets
 
-Status: implemented in the working tree. The owner screen check is the
+Status: implemented in the working tree. The isolated Sway screen check is the
 remaining acceptance. Audit finding: F2 in
 [the competitive audit](../audits/2026-12-12-competitive-audit.md). Tickets:
 [`docs/tickets/library-facets/`](../tickets/library-facets/README.md).
@@ -97,7 +97,7 @@ says that analysis is needed.
   the unknown-camera group.
 - Tests run without a filesystem: the model takes analyses directly, as the
   existing browse tests do.
-- The GPUI rows compile but are not unit-tested; the owner checks the screen.
+- The GPUI rows compile but are not unit-tested; isolated headless Sway checks the screen.
 
 ## Out of Scope
 

@@ -564,12 +564,12 @@ fn entry_of<'a>(list: &'a [Entry], name: &str) -> Option<&'a Entry> {
 }
 
 fn stopped(stop: &WatchStop) -> bool {
-    *stop.stopped.lock().unwrap_or_else(|e| e.into_inner())
+    *stop.stopped.lock().expect("lock poisoned")
 }
 
 /// Waits `wait`, or less when Drop asks. `false`: the watch is over.
 fn sleep_until(wait: Duration, stop: &WatchStop) -> bool {
-    let guard = stop.stopped.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = stop.stopped.lock().expect("lock poisoned");
     let (guard, _) = stop.condvar.wait_timeout(guard, wait).unwrap_or_else(|e| e.into_inner());
     !*guard
 }
@@ -639,7 +639,7 @@ impl Drop for Events {
 /// Linux has the events; elsewhere the timer reads the folder.
 impl Drop for FolderWatch {
     fn drop(&mut self) {
-        let mut stopped = self.0.stopped.lock().unwrap_or_else(|error| error.into_inner());
+        let mut stopped = self.0.stopped.lock().expect("lock poisoned");
         *stopped = true;
         self.0.condvar.notify_all();
     }

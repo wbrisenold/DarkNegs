@@ -32,7 +32,7 @@ const INFINITY: &str = "\u{1}Infinity";
 const NEG_INFINITY: &str = "\u{1}-Infinity";
 const NAN: &str = "\u{1}NaN";
 
-/// GUI-state sections whose keys are the Negs group's: params_mapper copies
+/// GUI-state sections whose keys are the Negs group's: `params_mapper` copies
 /// them whole.
 const SECTIONS: [(&str, &str); 14] = [
     ("grain", "film_render.grain"),
@@ -103,7 +103,7 @@ const FIELDS: [(&str, &str); 17] = [
 ];
 
 /// Keys inside [`SECTIONS`] that aren't copied: unused upstream, overwritten
-/// by `camera_diffusion` (params_mapper `_apply_camera`), or translated
+/// by `camera_diffusion` (`params_mapper` `_apply_camera`), or translated
 /// separately (`active: false` is Negs's algorithm `"off"`).
 const SKIPPED: [&str; 3] = [
     "grain.micro_sublayers",
@@ -295,7 +295,9 @@ pub fn export(
     }
     let text = serde_json::to_string_pretty(&state).expect("JSON values serialize");
     let marker = serde_json::to_string(INFINITY).expect("strings serialize");
-    Ok(text.replace(&marker, "Infinity") + "\n")
+    let mut text = text.replace(&marker, "Infinity");
+    text.push('\n');
+    Ok(text)
 }
 
 /// `params` with every value the engine takes from the stocks when unset.
@@ -646,7 +648,7 @@ fn check(state: &Value, params: &RuntimeParams) -> Result<(), String> {
                     && order
                         .iter()
                         .zip(0..)
-                        .all(|(c, i)| c.as_f64() == Some(i as f64))
+                        .all(|(c, i)| c.as_f64() == Some(f64::from(i)))
             });
         if !identity {
             return Err("The preset swaps colour channels, which Negs can't do.".into());

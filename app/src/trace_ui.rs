@@ -10,7 +10,7 @@ use std::time::Instant;
 static FILE: Mutex<Option<Option<std::io::BufWriter<std::fs::File>>>> = Mutex::new(None);
 
 pub fn on() -> bool {
-    let mut f = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = FILE.lock().expect("lock poisoned");
     if f.is_none() {
         *f = Some(std::env::var_os("NEGS_TRACE_UI").and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new));
     }
@@ -18,7 +18,7 @@ pub fn on() -> bool {
 }
 
 pub fn record(what: &str, since: Instant) {
-    let mut f = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = FILE.lock().expect("lock poisoned");
     if let Some(Some(w)) = f.as_mut() {
         let _ = writeln!(w, "{what} {}", since.elapsed().as_micros());
         let _ = w.flush();

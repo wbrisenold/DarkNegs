@@ -97,7 +97,7 @@ fn exported_cube_matches_spectral_render_of_independent_pixels() {
             let got = values[b * 33 * 33 + g * 33 + r];
             for (c, &actual) in got.iter().enumerate() {
                 assert!(
-                    (actual - expected.data[c] as f64).abs() < 2e-6,
+                    (actual - f64::from(expected.data[c])).abs() < 2e-6,
                     "{film}, [{r}, {g}, {b}], channel {c}: {} vs {}",
                     actual,
                     expected.data[c]
@@ -105,7 +105,7 @@ fn exported_cube_matches_spectral_render_of_independent_pixels() {
             }
         }
         // Image Size never enlarges the grid or changes its entries.
-        let mut sized = params.clone();
+        let mut sized = params;
         sized.io.upscale_factor = 1.0;
         sized.io.photo_long_side_px = Some(12_000);
         assert_eq!(

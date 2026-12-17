@@ -10,7 +10,7 @@ reads the existing undo stack; it records nothing.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human (code complete; the owner screen check is open)
+**Status:** ready-for-human (code complete; the screen check is open)
 
 - [x] The capsule has a History control with the same shape and help text as the
       other controls; the existing three are unchanged when History is closed.
@@ -23,8 +23,8 @@ reads the existing undo stack; it records nothing.
       popovers close.
 - [x] No sidecar field, export or engine call changes. The list is a read of the
       undo stack.
-- [ ] The owner opens the app, makes three edits and confirms the names, the
-      current marker and the scroll. (Unrun: the agent does not drive the app.)
+- [ ] The agent opens the app in isolated headless Sway, makes three edits and confirms
+      the names, the current marker and the scroll.
 
 **Notes:** The model projection and its test live in the shared crate. The
 local build confirms compilation only.

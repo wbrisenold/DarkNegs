@@ -14,10 +14,10 @@ not publish them to GitHub until the owner asks.
 ## Status
 
 - 01: done; first frame 2.7 s to 0.8 s on the test host.
-- 02: `ready-for-human`; the owner opens a large RAW in the built app. The agent
-  does not drive or screenshot it.
+- 02: `ready-for-human`; the owner opens a large RAW in the built app after the
+  isolated headless Sway check.
 - 03: `ready-for-human`; the badge says "Camera preview" and the first
-  developed frame fades over the camera JPEG. The owner screen check is open.
+  developed frame fades over the camera JPEG. The screen check is open.
 - Idle pipeline warm: the helper's `warm_film` command runs 1.5 s after start
   when no photograph is open. First photo reuses the pipeline when its key
   matches; otherwise the GPU backend is warm but its stock pipeline builds.

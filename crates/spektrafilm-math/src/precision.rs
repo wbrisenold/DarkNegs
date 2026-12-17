@@ -12,25 +12,25 @@ pub type Scalar = f64;
 pub type Scalar = f32;
 
 /// Convert f64 to Scalar (no-op in f64 mode, truncation in f32 mode).
-#[inline(always)]
+#[inline]
 pub fn from_f64(v: f64) -> Scalar {
     v as Scalar
 }
 
 /// Convert Scalar to f64 (no-op in f64 mode, promotion in f32 mode).
-#[inline(always)]
+#[inline]
 pub fn to_f64(v: Scalar) -> f64 {
-    v as f64
+    f64::from(v)
 }
 
 /// Convert f32 to Scalar.
-#[inline(always)]
+#[inline]
 pub fn from_f32(v: f32) -> Scalar {
     v as Scalar
 }
 
 /// Convert Scalar to f32.
-#[inline(always)]
+#[inline]
 pub fn to_f32(v: Scalar) -> f32 {
     #[cfg(feature = "precision-f64")]
     {
@@ -48,25 +48,25 @@ pub const ZERO: Scalar = 0.0;
 pub const ONE: Scalar = 1.0;
 
 /// Scalar-aware pow(10, x).
-#[inline(always)]
+#[inline]
 pub fn pow10(x: Scalar) -> Scalar {
     from_f64(10.0).powf(x)
 }
 
 /// Scalar-aware log10.
-#[inline(always)]
+#[inline]
 pub fn log10(x: Scalar) -> Scalar {
     x.log10()
 }
 
 /// Scalar-aware powf.
-#[inline(always)]
+#[inline]
 pub fn powf(base: Scalar, exp: Scalar) -> Scalar {
     base.powf(exp)
 }
 
 /// sRGB OETF (linear → gamma) for Scalar.
-#[inline(always)]
+#[inline]
 pub fn srgb_encode(x: Scalar) -> Scalar {
     let threshold = from_f64(0.0031308);
     if x <= threshold {
@@ -77,7 +77,7 @@ pub fn srgb_encode(x: Scalar) -> Scalar {
 }
 
 /// sRGB EOTF (gamma → linear) for Scalar.
-#[inline(always)]
+#[inline]
 pub fn srgb_decode(x: Scalar) -> Scalar {
     let threshold = from_f64(0.04045);
     if x <= threshold {

@@ -27,6 +27,60 @@ and regression gates.
 `./bin/tpl build` is the supported local build command. Platform-specific
 packaging from older ports is no longer part of this repository.
 
+## UI checks (local only)
+
+GitHub CI builds, tests and packages the app. It does not run UI checks. Test
+app changes locally in an isolated headless Sway session with
+[`tidynest/headless-wayland-harness`](https://github.com/tidynest/headless-wayland-harness)
+and its persistent virtual pointer and keyboard input. Never use the host
+desktop for UI tests.
+
+Build the harness once:
+
+```sh
+git clone --depth 1 https://github.com/tidynest/headless-wayland-harness.git /tmp/headless-wayland-harness
+(
+  cd /tmp/headless-wayland-harness
+  mkdir -p build
+  wayland-scanner client-header protocol/wlr-virtual-pointer-unstable-v1.xml build/vp-client.h
+  wayland-scanner private-code protocol/wlr-virtual-pointer-unstable-v1.xml build/vp-code.c
+  gcc src/vp.c build/vp-code.c -Ibuild -o build/vp $(pkg-config --cflags --libs wayland-client)
+)
+```
+
+Use a temporary runtime directory for each session, run these commands from
+the checkout root, and set `WLR_RENDERER=gles2` so the GPUI window renders on
+headless Sway:
+
+```sh
+session=/tmp/negs-ui-session
+mkdir -p "$session"/{run,home,profile,config,cache,data,state,out}
+export XDG_RUNTIME_DIR="$session/run"
+export HOME="$session/home"
+export NEGS_PROFILE_DIR="$session/profile"
+export XDG_CONFIG_HOME="$session/config"
+export XDG_CACHE_HOME="$session/cache"
+export XDG_DATA_HOME="$session/data"
+export XDG_STATE_HOME="$session/state"
+app="$PWD/app/target/release/Negs"
+WLR_RENDERER=gles2 /tmp/headless-wayland-harness/hgui start -r 1600x1000 -- "$app" /path/to/photo.jpg
+```
+
+Keep the same `XDG_RUNTIME_DIR` for every `hgui` command. Use `hgui shot`,
+`hgui click`, `hgui drag`, `hgui key`, `hgui type` and `hgui move` for screenshots
+and input. For keyboard shortcuts with modifiers, use `wtype` in the sandbox
+display:
+
+```sh
+WAYLAND_DISPLAY=$(cut -d'|' -f1 "$session/run/hgui/env")
+WAYLAND_DISPLAY="$WAYLAND_DISPLAY" wtype -M ctrl -M shift -k e -m shift -m ctrl
+/tmp/headless-wayland-harness/hgui shot "$session/out/export.png"
+/tmp/headless-wayland-harness/hgui stop
+```
+
+Record the harness revision, commands, screenshots and results in the ticket or
+audit. Delete the temporary session directory when done.
+
 WGSL is the default GPU backend and can be selected explicitly with `SPEKTRAFILM_BACKEND=wgpu`. An experimental native CUDA backend can be built with `--features spektrafilm-gpu/cuda-backend` and selected with `SPEKTRAFILM_BACKEND=cuda`. It uses CUDA 12 driver/NVRTC bindings through dynamic loading, so the NVIDIA driver and NVRTC runtime DLLs must be available. Set `SPEKTRAFILM_CUDA_DEVICE=1` (or another zero-based index) to pick a non-default CUDA device. Both GPU paths have a resident preview implementation: front pass, highlight boost, camera diffusion, camera lens blur, halation, DIR couplers, grain, density curves, enlarger diffusion, print/scan spectral reductions, glare, output gamut compression, scanner lens blur, unsharp, and one readback.
 
 ## Build storage

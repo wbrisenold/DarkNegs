@@ -94,7 +94,7 @@ pub enum EdgePrint {
     /// barcode along the bottom.
     Still(&'static [&'static str]),
     /// Cine camera negative: Bell & Howell perforations and, along the
-    /// bottom edge, the KeyKode number and barcode (when the film code is
+    /// bottom edge, the `KeyKode` number and barcode (when the film code is
     /// known) and the manufacturing line, which starts with the product
     /// code.
     Cine {
@@ -285,7 +285,7 @@ fn font() -> &'static FontRef<'static> {
 }
 
 fn srgb_to_linear(v: u8) -> f32 {
-    let v = v as f32 / 255.0;
+    let v = f32::from(v) / 255.0;
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -324,8 +324,7 @@ impl Strip {
         let (kind, print) = STOCKS
             .iter()
             .find(|(id, ..)| *id == film)
-            .map(|&(_, kind, print)| (kind, print))
-            .unwrap_or(GENERIC);
+            .map_or(GENERIC, |&(_, kind, print)| (kind, print));
         Self {
             format,
             kind,
@@ -338,6 +337,7 @@ impl Strip {
 
     /// This strip as a still film of `kind` printed with `words` along its
     /// top edge (Film Borders' custom text).
+    #[must_use]
     pub fn with_words(self, kind: Kind, words: Vec<String>) -> Self {
         Self {
             kind,
@@ -399,8 +399,8 @@ impl Strip {
     /// strip laid out horizontally: [x, y, width, height].
     pub fn window(format: FilmFormat) -> [f64; 4] {
         let (length, gate) = Self::size(format);
-        let (length, gate, film) = (length as f64, gate as f64, FILM_WIDTH as f64);
-        let height = GATE_HEIGHT as f64;
+        let (length, gate, film) = (f64::from(length), f64::from(gate), f64::from(FILM_WIDTH));
+        let height = f64::from(GATE_HEIGHT);
         [
             (length - gate) / 2.0 / length,
             (film - height) / 2.0 / film,
@@ -419,12 +419,12 @@ impl Strip {
     /// its gate covers the photograph.
     pub fn canvas(&self, width: u32, height: u32) -> (u32, u32) {
         let (length, _) = Self::size(self.format);
-        let (mut tw, mut th) = (length as f64, FILM_WIDTH as f64);
+        let (mut tw, mut th) = (f64::from(length), f64::from(FILM_WIDTH));
         let [_, _, mut ww, mut wh] = Self::window(self.format);
         if self.turned(width, height) {
             (tw, th, ww, wh) = (th, tw, wh, ww);
         }
-        let k = (width as f64 / (ww * tw)).max(height as f64 / (wh * th));
+        let k = (f64::from(width) / (ww * tw)).max(f64::from(height) / (wh * th));
         ((tw * k).round() as u32, (th * k).round() as u32)
     }
 
@@ -535,10 +535,10 @@ impl Band {
                 let bounds = outline.px_bounds();
                 outline.draw(|gx, gy, k| {
                     self.add(
-                        bounds.min.x as i64 + gx as i64,
-                        bounds.min.y as i64 + gy as i64,
+                        bounds.min.x as i64 + i64::from(gx),
+                        bounds.min.y as i64 + i64::from(gy),
                         k,
-                    )
+                    );
                 });
             }
             pen += scaled.h_advance(id) + tracking;
@@ -729,7 +729,7 @@ impl<'a> Renderer<'a> {
             (width, height)
         };
         let (along, across) = (along_px as f32 / length, across_px as f32 / FILM_WIDTH);
-        let scale = (along + across) / 2.0;
+        let scale = f32::midpoint(along, across);
         let mut top = Band::new(0.0, PERF_EDGE, length, scale);
         let mut bottom = Band::new(FILM_WIDTH - PERF_EDGE, FILM_WIDTH, length, scale);
         let perf = match strip.print {
@@ -740,9 +740,9 @@ impl<'a> Renderer<'a> {
             EdgePrint::Still(words) => words
                 .iter()
                 .flat_map(|w| w.bytes())
-                .fold(17, |h, b| hash(h, b as u32, 3)),
+                .fold(17, |h, b| hash(h, u32::from(b), 3)),
             EdgePrint::Cine { product, .. } | EdgePrint::Print(product) => {
-                product.bytes().fold(29, |h, b| hash(h, b as u32, 5))
+                product.bytes().fold(29, |h, b| hash(h, u32::from(b), 5))
             }
         };
         edge_print(strip, &mut top, &mut bottom, length, seed);
@@ -878,7 +878,7 @@ impl<'a> Renderer<'a> {
             (u + offset) * MATERIAL_PX_PER_MM - 0.5,
             v * MATERIAL_PX_PER_MM - 0.5,
         );
-        let (w, h) = (material.width() as i64, material.height() as i64);
+        let (w, h) = (i64::from(material.width()), i64::from(material.height()));
         let (x0, y0) = (x.floor() as i64, y.floor() as i64);
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let at = |x: i64, y: i64| {
@@ -888,8 +888,8 @@ impl<'a> Renderer<'a> {
         };
         let mut out = [0.0; 2];
         for (c, value) in out.iter_mut().enumerate() {
-            let top = at(x0, y0)[c] as f32 * (1.0 - fx) + at(x0 + 1, y0)[c] as f32 * fx;
-            let bottom = at(x0, y0 + 1)[c] as f32 * (1.0 - fx) + at(x0 + 1, y0 + 1)[c] as f32 * fx;
+            let top = f32::from(at(x0, y0)[c]) * (1.0 - fx) + f32::from(at(x0 + 1, y0)[c]) * fx;
+            let bottom = f32::from(at(x0, y0 + 1)[c]) * (1.0 - fx) + f32::from(at(x0 + 1, y0 + 1)[c]) * fx;
             *value = top * (1.0 - fy) + bottom * fy;
         }
         (out[0] / 255.0, (out[1] - 128.0) / 500.0)

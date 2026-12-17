@@ -21,8 +21,8 @@ fn image() -> ImageBuf {
         32,
         (0..48 * 32)
             .flat_map(|i| {
-                let x = (i % 48) as f64 / 47.;
-                let y = (i / 48) as f64 / 31.;
+                let x = f64::from(i % 48) / 47.;
+                let y = f64::from(i / 48) / 31.;
                 [0.04 + x * 1.1, 0.03 + x * y, 0.06 + y * 0.6]
             })
             .map(from_f64)
@@ -154,7 +154,7 @@ fn placement_precedes_recovered_controls() {
     let mut actual = source.clone();
     prep::apply_linear(&mut actual, &p, "ProPhoto RGB").unwrap();
     let mut expected = source;
-    let gain = from_f64((p.exposure_ev as f64).exp2());
+    let gain = from_f64(f64::from(p.exposure_ev).exp2());
     for v in &mut expected.data {
         *v *= gain;
     }
@@ -233,7 +233,7 @@ fn prepared(source: &ImageBuf, p: &RuntimeParams) -> (ImageBuf, RuntimeParams) {
             *v = from_f64(transfer.decode(to_f64(*v)));
         }
         *v *= from_f64(0.4f64.exp2());
-        *v *= from_f32((p.camera.exposure_compensation_ev as f64).exp2() as f32);
+        *v *= from_f32(f64::from(p.camera.exposure_compensation_ev).exp2() as f32);
     }
     prep::apply_linear(&mut frame, &p.prep, &p.io.input_color_space).unwrap();
     let mut neutral = p.clone();

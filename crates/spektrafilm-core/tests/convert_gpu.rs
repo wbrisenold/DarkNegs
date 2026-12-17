@@ -37,7 +37,7 @@ fn negative(width: u32, height: u32) -> ImageBuf {
         height,
         (0..width * height)
             .flat_map(|i| {
-                let (x, y) = ((i % width) as f64 / (width - 1) as f64, (i / width) as f64 / (height - 1) as f64);
+                let (x, y) = (f64::from(i % width) / f64::from(width - 1), f64::from(i / width) / f64::from(height - 1));
                 let cmy = if x < 0.08 { [0.0; 3] } else { [0.05 + 1.6 * x, 0.1 + 1.4 * x * y, 0.2 + 1.2 * y] };
                 converter.forward(cmy)
             })

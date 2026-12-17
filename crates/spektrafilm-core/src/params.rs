@@ -36,15 +36,15 @@ impl DiffusionFilterParams {
     pub fn to_model(&self) -> spektrafilm_model::diffusion::DiffusionFilter<'_> {
         spektrafilm_model::diffusion::DiffusionFilter {
             family: &self.filter_family,
-            strength: self.strength as f64,
-            spatial_scale: self.spatial_scale as f64,
-            halo_warmth: self.halo_warmth as f64,
-            core_intensity: self.core_intensity as f64,
-            core_size: self.core_size as f64,
-            halo_intensity: self.halo_intensity as f64,
-            halo_size: self.halo_size as f64,
-            bloom_intensity: self.bloom_intensity as f64,
-            bloom_size: self.bloom_size as f64,
+            strength: f64::from(self.strength),
+            spatial_scale: f64::from(self.spatial_scale),
+            halo_warmth: f64::from(self.halo_warmth),
+            core_intensity: f64::from(self.core_intensity),
+            core_size: f64::from(self.core_size),
+            halo_intensity: f64::from(self.halo_intensity),
+            halo_size: f64::from(self.halo_size),
+            bloom_intensity: f64::from(self.bloom_intensity),
+            bloom_size: f64::from(self.bloom_size),
         }
     }
 }
@@ -209,7 +209,7 @@ impl Default for ScannerParams {
 pub struct GrainParams {
     #[serde(default = "default_true")]
     pub active: bool,
-    /// Per channel, σ_D × 1000 at a 48 µm aperture and net density 1.0.
+    /// Per channel, `σ_D` × 1000 at a 48 µm aperture and net density 1.0.
     #[serde(default)]
     pub rms_granularity: Option<[f64; 3]>,
     #[serde(default)]
@@ -233,7 +233,7 @@ pub struct GrainParams {
     pub micro_structure: [f64; 2],
     /// One shared noise field across all channels instead of independent
     /// per-channel RNG streams. Set by the pipeline for B&W films
-    /// (upstream n_channels==1 has a single emulsion); not user-facing.
+    /// (upstream `n_channels==1` has a single emulsion); not user-facing.
     #[serde(default)]
     pub monochrome: bool,
 }
@@ -398,7 +398,7 @@ pub struct DirCouplersParams {
     #[serde(default)]
     pub gamma_interlayer_b_to_rg: Option<[f64; 2]>,
     /// Langmuir knee of the donor saturation (negatives), per channel, as a
-    /// fraction of the channel's d_max. Infinity is the linear law; JSON
+    /// fraction of the channel's `d_max`. Infinity is the linear law; JSON
     /// writes it as `null` and reads `null` back as infinity.
     #[serde(default = "default_langmuir_k", deserialize_with = "langmuir_k_rgb")]
     pub langmuir_donor_k_rgb: [f64; 3],
@@ -692,7 +692,7 @@ impl WorkflowParams {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PrintRenderingParams {
-    /// Development time (minutes) for B&W print stocks (e.g. kodak_2302) —
+    /// Development time (minutes) for B&W print stocks (e.g. `kodak_2302`) —
     /// same semantics as `FilmRenderingParams::development_time`.
     #[serde(default)]
     pub development_time: Option<f64>,
@@ -746,8 +746,8 @@ impl Default for CurvesMorphParams {
     }
 }
 
-/// Blender's AgX contrast looks, baked from its OCIO configuration in the
-/// `AgX Log` process space and applied before the AgX Base formation LUT.
+/// Blender's `AgX` contrast looks, baked from its OCIO configuration in the
+/// `AgX Log` process space and applied before the `AgX` Base formation LUT.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AgxLook {
@@ -790,11 +790,11 @@ pub enum RenderLook {
         alias = "referent_output_hncs_smooth_tone"
     )]
     Off,
-    /// Blender's reference AgX Base view transform, matching Blender 4.5.0's
+    /// Blender's reference `AgX` Base view transform, matching Blender 4.5.0's
     /// OCIO `AgX` view.
     #[serde(rename = "blender_agx_base")]
     BlenderAgxBase,
-    /// AgX tone and saturation with Referent's hues: AgX owns contrast,
+    /// `AgX` tone and saturation with Referent's hues: `AgX` owns contrast,
     /// roll-off, chroma magnitude; Referent owns hue (see
     /// [`crate::referent`]). Bundled LUT runs without an install; installed
     /// copy overrides.
@@ -824,7 +824,7 @@ pub struct IoParams {
     pub lens_correction: spektrafilm_io::LensCorrection,
     /// Which RAW developer reads the photograph: `auto` (Apple RAW where it
     /// reads the file), kept so older edits open. Every value develops with
-    /// FlashRaw. It is part of the edit so a saved photograph opens
+    /// `FlashRaw`. It is part of the edit so a saved photograph opens
     /// with the decoder it was judged with, and previews and exports use the
     /// same one. Non-RAW inputs ignore it.
     #[serde(default)]
@@ -847,7 +847,7 @@ pub struct IoParams {
     pub render_look: Option<RenderLook>,
     /// Contrast look applied by `RenderLook::BlenderAgxBase`; ignored by the
     /// other output transforms, and by `RenderLook::ReferentAgx` because its
-    /// AgX tone is applied after the colour transplant.
+    /// `AgX` tone is applied after the colour transplant.
     #[serde(default)]
     pub blender_agx_look: AgxLook,
     /// Set by the loader; rendered JPEG/PNG sources are not scene-referred.
@@ -961,7 +961,7 @@ pub fn infer_input_interpretation(params: &mut serde_json::Value) {
 }
 
 /// Input gamut compression config — mirrors upstream `InputGamutCompressSpec`.
-/// Baked into the tc_lut at build time, so the per-pixel path stays
+/// Baked into the `tc_lut` at build time, so the per-pixel path stays
 /// compression-agnostic. `"xy"` applies the ACES-RGC-style radial compression
 /// toward the boundary; `algorithm = "off"` passes input chromaticities
 /// through unchanged. The defaults are experimental 28bf883's: the inscribed
@@ -998,7 +998,7 @@ impl Default for InputGamutCompressParams {
 }
 
 /// Output gamut compression config — mirrors upstream `OutputGamutCompressSpec`.
-/// `"oklch"` (the default, as in experimental 28bf883) applies the OkLCh
+/// `"oklch"` (the default, as in experimental 28bf883) applies the `OkLCh`
 /// chroma knee + one-sided lightness roll-off; `"off"` passes RGB through
 /// unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1042,6 +1042,10 @@ fn default_input_gamut_knee() -> [f32; 3] {
 fn default_output_gamut_knee() -> [f32; 3] {
     [0.95, 1.0, 1.6]
 }
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "serde default for an Option field uses an Option-returning helper"
+)]
 fn default_gamut_lightness() -> Option<[f32; 3]> {
     Some([0.95, 1.0, 1.6])
 }
@@ -1084,7 +1088,7 @@ pub struct SettingsParams {
     #[serde(default = "default_true")]
     pub use_cat16: bool,
     /// How the scan's white reaches an output colour space whose white is
-    /// not D65 (ProPhoto RGB, DCI-P3, ACES); see [`OutputAdaptation`].
+    /// not D65 (`ProPhoto` RGB, DCI-P3, ACES); see [`OutputAdaptation`].
     #[serde(default)]
     pub output_adaptation: OutputAdaptation,
     /// Input values no light can produce, at the spectral model's input; see
@@ -1094,7 +1098,7 @@ pub struct SettingsParams {
 }
 
 /// The engine's input is linear and unclamped, so it can hold colours beyond
-/// the xy triangle (wide camera gamuts such as V-Gamut or DaVinci Wide
+/// the xy triangle (wide camera gamuts such as V-Gamut or `DaVinci` Wide
 /// Gamut, and noise) and no light at all.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1122,7 +1126,7 @@ pub enum OutputAdaptation {
     /// unaffected.
     #[default]
     ViaD65,
-    /// Upstream: CAT02 straight to the output space's white. A ProPhoto RGB
+    /// Upstream: CAT02 straight to the output space's white. A `ProPhoto` RGB
     /// file then differs from the sRGB one by up to ~1.4 ΔE00 once a viewer
     /// adapts it back to D65. For reference comparisons.
     Direct,
@@ -1213,7 +1217,7 @@ impl RuntimeParams {
         let defaults = serde_json::to_value(Self::default()).expect("RuntimeParams serializes");
         let mut paths = Vec::new();
         walk(&defaults, "", &mut paths);
-        paths.extend(NULLABLE_WITH_VALUE.iter().map(|path| path.to_string()));
+        paths.extend(NULLABLE_WITH_VALUE.iter().map(std::string::ToString::to_string));
         paths.sort();
         paths
     }

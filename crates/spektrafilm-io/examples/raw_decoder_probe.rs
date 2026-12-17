@@ -1,5 +1,18 @@
 //! Reproducible decode-only timing/quality probe. No film rendering or file
 //! writing is included in the timings. Optional artifacts stay local.
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::print_stdout,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::unreadable_literal,
+    clippy::unwrap_used,
+    reason = "probe example reports decoder timings and expects valid CLI input"
+)]
+
 use std::{path::PathBuf, time::Instant};
 
 use anyhow::{Context, Result, bail};
@@ -22,14 +35,14 @@ fn main() -> Result<()> {
             "--decoder" => decoder = args.next().context("missing decoder")?.parse()?,
             "--iterations" => iterations = args.next().context("missing iterations")?.parse()?,
             "--scale" => {
-                options.decode_scale = args.next().context("missing RAW scale")?.parse()?
+                options.decode_scale = args.next().context("missing RAW scale")?.parse()?;
             }
             "--no-orient" => options.apply_orientation = false,
             "--max-long-side" => options.max_long_side = args.next().context("missing size")?.parse()?,
             "--lens-correction" => options.lens_correction.enabled = true,
             "--wb" => {
                 options.white_balance =
-                    serde_json::from_value(json!({"mode":args.next().context("missing WB")?}))?
+                    serde_json::from_value(json!({"mode":args.next().context("missing WB")?}))?;
             }
             "--temperature" => {
                 options.white_balance.mode = RawWhiteBalanceMode::Custom;
@@ -43,7 +56,7 @@ fn main() -> Result<()> {
             "--output" => {
                 output = Some(PathBuf::from(
                     args.next().context("missing output directory")?,
-                ))
+                ));
             }
             "--help" => {
                 println!(

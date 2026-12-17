@@ -3,7 +3,7 @@
 //!
 //! Every loader returns an [`ImageBuf`] in the engine's input representation:
 //! linear light, unclamped, in sRGB (BT.709) primaries with a D65 white.
-//! - RAW files use FlashRaw on native builds (scene-referred).
+//! - RAW files use `FlashRaw` on native builds (scene-referred).
 //! - JPEG, PNG and TIFF are read through their embedded profile or colour
 //!   metadata, with documented fallbacks for untagged files ([`colour`]).
 //!
@@ -12,6 +12,42 @@
 //!
 //! [`save_image`] writes the rendered result as TIFF/PNG/JPEG, carrying
 //! over the source file's camera metadata read by [`read_metadata`].
+
+// Reference numeric tables and image-format ports keep explicit casts and their
+// source precision; the lints below are suppressed at crate scope on purpose.
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::unreadable_literal,
+    missing_docs,
+    missing_debug_implementations,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::missing_assert_message,
+    clippy::exhaustive_enums,
+    reason = "bit-exact image/colour ports keep source casts, tables and closed enums"
+)]
+#![expect(
+    clippy::default_trait_access,
+    clippy::float_cmp,
+    clippy::fn_params_excessive_bools,
+    clippy::struct_excessive_bools,
+    clippy::format_push_string,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::match_same_arms,
+    clippy::needless_for_each,
+    clippy::needless_pass_by_value,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::trivially_copy_pass_by_ref,
+    clippy::unnecessary_wraps,
+    clippy::verbose_bit_mask,
+    reason = "codec and geometry helpers follow ported reference shapes and lowercase format suffixes"
+)]
 
 pub mod border;
 pub mod bounded;
@@ -34,7 +70,7 @@ pub use colour::{InputColour, InputInterpretation, InputMode};
 pub use metadata::{ImageMetadata, read_metadata};
 pub use raw::{LensCorrection, RawDecoderPreference};
 /// X-Trans demosaic choice. Kept for the engine's public decode options; the
-/// native FlashRaw decoder chooses its own edge-aware demosaic.
+/// native `FlashRaw` decoder chooses its own edge-aware demosaic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum XTransDemosaic {
     #[default]
@@ -204,7 +240,7 @@ pub fn load_image_colour_limited(
 
 /// As `load_image_colour`, with a reduced decode for interactive previews.
 /// Non-RAW formats and the default full-resolution decode are unchanged.
-/// A RAW preview uses FlashRaw's 2x2 binning, then shrinks the half-size
+/// A RAW preview uses `FlashRaw`'s 2x2 binning, then shrinks the half-size
 /// frame; `decoder` is kept for saved edits and no longer selects a backend.
 pub fn load_image_colour_scaled(
     path: &Path,
@@ -265,9 +301,9 @@ pub fn load_image_colour_scaled(
 /// As [`load_image_colour_limited`], optionally bounding the kept working copy
 /// to at most `max_pixels` pixels (0 disables the pixel cap and matches
 /// [`load_image_colour_limited`] identically). A native RAW is developed by
-/// FlashRaw and shrunk to both limits; [`LoadedImage::full_size`] still reports
+/// `FlashRaw` and shrunk to both limits; [`LoadedImage::full_size`] still reports
 /// the true upright photograph dimensions.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "loader accepts the full documented option set")]
 pub fn load_image_colour_bounded(
     path: &Path,
     formats: Formats,
@@ -367,10 +403,10 @@ fn decode_no_limits(
     match format {
         image::ImageFormat::Png => info.png = open().ok().and_then(colour::tags::png_chunks),
         image::ImageFormat::Jpeg => {
-            info.cmyk |= open().ok().and_then(colour::tags::jpeg_components) == Some(4)
+            info.cmyk |= open().ok().and_then(colour::tags::jpeg_components) == Some(4);
         }
         image::ImageFormat::Tiff if info.icc.is_none() => {
-            info.icc = open().ok().and_then(colour::tags::tiff_icc)
+            info.icc = open().ok().and_then(colour::tags::tiff_icc);
         }
         _ => {}
     }
@@ -388,7 +424,7 @@ fn decode_no_limits(
 /// Decode a camera RAW file to **linear** sRGB primaries, with its EXIF
 /// orientation applied.
 ///
-/// FlashRaw produces unclamped linear sRGB: values above 1 and negative
+/// `FlashRaw` produces unclamped linear sRGB: values above 1 and negative
 /// (outside-sRGB) coordinates are kept.
 pub fn load_raw(path: &Path) -> Result<ImageBuf> {
     load_raw_with_wb(path, RawWhiteBalance::default())

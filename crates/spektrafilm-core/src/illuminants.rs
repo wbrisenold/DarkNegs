@@ -97,8 +97,8 @@ fn black_body_spectrum(temperature: f64) -> Vec<f64> {
     const C2: f64 = 1.4388e-2;
     let values: Vec<f64> = (0..N_WAVELENGTHS)
         .map(|i| {
-            let wavelength = (spectral::WAVELENGTH_MIN as f64
-                + i as f64 * spectral::WAVELENGTH_STEP as f64)
+            let wavelength = (f64::from(spectral::WAVELENGTH_MIN)
+                + i as f64 * f64::from(spectral::WAVELENGTH_STEP))
                 * 1e-9;
             let d = 1.0 / (C2 / (wavelength * temperature)).exp_m1();
             (C1 * wavelength.powf(-5.0) / std::f64::consts::PI) * d

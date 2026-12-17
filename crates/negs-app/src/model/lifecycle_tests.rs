@@ -2673,7 +2673,7 @@ lifecycle_test! {
         assert_ne!(new_film, film, "c has the default film, not the open photograph's");
         assert_eq!(names, [format!("a_{film}.png"), "b_kodak_portra_400.png".into(), format!("c_{new_film}.png")]);
         assert_eq!(needs, [false, true, true]);
-        assert!(running && !h.model().can_export_any(), "one batch at a time");
+        assert!(running && h.model().can_export_any(), "selection can be added to running batch");
         assert!(h.model().batch_journal.exists(), "journalled");
         h.run_until("the batch", |m| !m.batch_running());
         h.idle();
@@ -2722,6 +2722,150 @@ lifecycle_test! {
         assert_eq!(h.model().status, "Exported 0 photographs to “out”; 1 skipped");
         assert!(!out.join("b_kodak_portra_400 3.png").exists());
         let _ = Status::Skipped;
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Appending during batch keeps order and per-item settings.
+    fn appending_to_a_running_batch_keeps_per_item_settings() {
+        use crate::batch::Options;
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-batch-append-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (photos, out) = (dir.join("photos"), dir.join("out"));
+        for folder in [&photos, &out] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let small = image::open(&h.photo).unwrap().resize_exact(480, 320, image::imageops::FilterType::Triangle);
+        let paths: Vec<_> = ["a.png", "b.png", "c.png", "d.png", "e.png"].iter().map(|name| photos.join(name)).collect();
+        for photo in &paths {
+            small.save(photo).unwrap();
+        }
+        h.model().batch_journal = dir.join("journal").join("active-export.json");
+        h.model().shelf.enabled = true;
+        h.open(&paths[0]);
+        h.idle();
+        h.edit(|m| {
+            m.shelf.in_grid = true;
+            let shown = m.shown_items();
+            m.shelf.selection.select_all(&shown);
+        });
+        let targets = h.model().export_targets();
+        assert_eq!(targets.len(), 5);
+        let first = targets[..3].to_vec();
+        let fourth = targets[3].clone();
+        let fifth = targets[4].clone();
+        let png = Options { format: "png".into(), edge: "long".into(), pixels: 256, ..Options::default() };
+        let jpg = Options { format: "jpeg".into(), edge: "long".into(), pixels: 128, ..Options::default() };
+        h.edit(|m| {
+            m.export_batch(first.clone(), out.clone(), png.clone(), None);
+            m.export_batch(vec![fourth.clone()], out.clone(), jpg.clone(), None);
+            let added = m.append_batch(vec![fifth.clone()], out.clone(), png.clone(), None).expect("append");
+            assert_eq!(added, 1);
+            let duplicate = m.append_batch(vec![fifth.clone()], out.clone(), png.clone(), None).unwrap_err();
+            assert!(duplicate.contains("already in the active export"), "{duplicate}");
+        });
+        {
+            let run = h.model().batch.as_ref().expect("started");
+            assert!(run.running, "batch still running");
+            assert_eq!(run.journal.items.len(), 5);
+            assert_eq!(run.journal.items[3].options.as_ref().expect("item options").format, "jpeg");
+            assert_eq!(run.journal.items[3].options.as_ref().unwrap().pixels, 128);
+            assert_eq!(run.journal.items[4].options.as_ref().unwrap().format, "png");
+            assert_eq!(run.journal.items[4].options.as_ref().unwrap().pixels, 256);
+        }
+        h.run_until("the batch", |m| !m.batch_running());
+        h.idle();
+        let mut pngs = Vec::new();
+        let mut jpgs = Vec::new();
+        for entry in std::fs::read_dir(&out).unwrap() {
+            let path = entry.unwrap().path();
+            match path.extension().and_then(|e| e.to_str()) {
+                Some("png") => pngs.push(path),
+                Some("jpg") => jpgs.push(path),
+                _ => {}
+            }
+        }
+        assert_eq!(pngs.len(), 4, "three initial plus appended png");
+        assert_eq!(jpgs.len(), 1, "appended jpeg");
+        for path in pngs {
+            let image = image::open(&path).unwrap();
+            assert_eq!(image.width().max(image.height()), 256, "{}", path.display());
+        }
+        let jpeg = image::open(&jpgs[0]).unwrap();
+        assert_eq!(jpeg.width().max(jpeg.height()), 128);
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Resumed journal keeps each item's own options.
+    fn resuming_a_journal_keeps_per_item_options() {
+        use crate::batch::{Item, Journal, Options, Status};
+        use std::path::PathBuf;
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-batch-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (photos, out) = (dir.join("photos"), dir.join("out"));
+        for folder in [&photos, &out] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let small = image::open(&h.photo).unwrap().resize_exact(480, 320, image::imageops::FilterType::Triangle);
+        let (a, b) = (photos.join("a.png"), photos.join("b.png"));
+        for photo in [&a, &b] {
+            small.save(photo).unwrap();
+        }
+        h.model().batch_journal = dir.join("journal").join("active-export.json");
+        h.open(&a);
+        h.idle();
+        let state = h.model().state.clone();
+        let item = |photo: &PathBuf, name: &str, options: Options| Item {
+            photo: photo.clone(),
+            variant: None,
+            title: name.to_string(),
+            state: state.clone(),
+            needs_match: false,
+            stores_match: false,
+            rating: None,
+            file_name: options.file_name(name.trim_end_matches(".png"), &state.film),
+            size: None,
+            look: None,
+            options: Some(options),
+            status: Status::Waiting,
+            reason: None,
+            written: None,
+            seconds: None,
+        };
+        let png = Options { format: "png".into(), edge: "long".into(), pixels: 256, ..Options::default() };
+        let jpg = Options { format: "jpeg".into(), edge: "long".into(), pixels: 128, ..Options::default() };
+        let journal = Journal::new(out.clone(), Options::default(), vec![item(&a, "a", png), item(&b, "b", jpg)]);
+        h.edit(|m| {
+            assert!(m.resume_batch(journal, true), "journal resumed");
+        });
+        h.run_until("the resumed batch", |m| !m.batch_running());
+        h.idle();
+        let mut jpgs = 0;
+        let mut pngs = 0;
+        for entry in std::fs::read_dir(&out).unwrap() {
+            let path = entry.unwrap().path();
+            match path.extension().and_then(|e| e.to_str()) {
+                Some("png") => {
+                    assert_eq!(image::open(&path).unwrap().width().max(image::open(&path).unwrap().height()), 256);
+                    pngs += 1;
+                }
+                Some("jpg") => {
+                    assert_eq!(image::open(&path).unwrap().width().max(image::open(&path).unwrap().height()), 128);
+                    jpgs += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((pngs, jpgs), (1, 1));
         assert!(h.errors.is_empty(), "{:?}", h.errors);
         drop(h);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2870,6 +3014,35 @@ lifecycle_test! {
         h.edit(|m| m.step_photo(-by));
         h.idle();
         assert_eq!(h.model().state.film, edited.film, "stepping returns with the edit");
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Late catalog keeps open photo's edits in folder library.
+    fn a_late_catalog_keeps_open_edits_in_library() {
+        let Some(mut h) = Harness::start(harness::prefs(true)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-late-catalog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(240, 160, image::imageops::FilterType::Triangle);
+        let a = dir.join("a.png");
+        small.save(&a).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&a);
+        h.idle();
+        let film = other(&h.model().state.film);
+        h.edit(|m| m.choose_film(film));
+        h.idle();
+        let catalog = h.model().catalog.clone();
+        h.edit(|m| m.apply_catalog(catalog));
+        h.idle();
+        assert_eq!(h.model().state.film, film, "open edits stay after late catalog");
+        assert_eq!(h.model().library_item().map(|i| i.photo), Some(a.clone()), "same photo stays open");
+        let sidecar = std::fs::read_to_string(negs_library::sidecar::sidecar_path(&a)).unwrap_or_default();
+        assert!(sidecar.contains(film), "sidecar keeps edit: {sidecar}");
         assert!(h.errors.is_empty(), "{:?}", h.errors);
         drop(h);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3305,6 +3478,42 @@ lifecycle_test! {
         h.edit(|m| m.perform_undo());
         assert_eq!(h.model().state, before, "undo reverts only the look");
         assert_eq!(h.model().shelf.library.as_ref().unwrap().summary(&negs_library::Item::photo(&photo)).rating, 3, "the rating stays");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+lifecycle_test! {
+    /// Switching back to an unchanged photograph uses its exact cached frame
+    /// without asking the helper to develop it again.
+    fn reopening_an_unchanged_photograph_skips_the_render() {
+        let Some(mut h) = Harness::start(harness::prefs(false)) else { return };
+        let dir = std::env::temp_dir().join(format!("negs-harness-cache-reopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = image::open(&h.photo).unwrap().resize_exact(120, 80, image::imageops::FilterType::Triangle);
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        small.save(&a).unwrap();
+        small.save(&b).unwrap();
+        h.model().shelf.enabled = true;
+        h.open(&a);
+        h.model().preview_cache.flush();
+        let cache = crate::session::cache_dir().join("rendered-preview.cache");
+        let saved = dir.join("a.cache");
+        std::fs::copy(&cache, &saved).unwrap();
+        h.open(&b);
+        h.model().preview_cache.flush();
+        std::fs::copy(&saved, &cache).unwrap();
+        h.clear_logs();
+        h.open(&a);
+        {
+            let m = h.model();
+            assert!(m.preview_current && m.image.is_some(), "the cached frame is the preview");
+            assert!(m.showing_cached_preview && m.render_id == 0, "the frame came from the cache");
+        }
+        assert!(h.renders().is_empty(), "no render for an unchanged cached photograph: {:?}", h.renders());
+        assert!(h.command_names().iter().all(|name| name != "render"), "no helper render: {:?}", h.command_names());
+        assert!(h.errors.is_empty(), "{:?}", h.errors);
         drop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }

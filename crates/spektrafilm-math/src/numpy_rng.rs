@@ -7,7 +7,7 @@
 //! scalar seed (checked against `numpy.random.RandomState(0)`: first five draws
 //! 2357136044, 2546248239, 3071714933, 3626093760, 2588848963 on both).
 //!
-//! Source for the distribution algorithms: NumPy's legacy
+//! Source for the distribution algorithms: `NumPy`'s legacy
 //! `numpy/random/src/mt19937/randomkit.c` (now `_mt19937.pyx`):
 //!   * `rk_double`            — 53-bit double from two MT19937 outputs
 //!   * `rk_poisson_mult`      — multiplication of uniforms (λ < 10)
@@ -21,14 +21,15 @@ use rand_mt::Mt;
 /// `(hi >> 5) * 2^26 + (lo >> 6)` then divide by 2^53.
 #[inline]
 pub fn rk_double(rng: &mut Mt) -> f64 {
-    let a = (rng.next_u32() as u64) >> 5; // 27 bits
-    let b = (rng.next_u32() as u64) >> 6; // 26 bits
+    let a = u64::from(rng.next_u32()) >> 5; // 27 bits
+    let b = u64::from(rng.next_u32()) >> 6; // 26 bits
     (a as f64 * 67108864.0 + b as f64) / 9007199254740992.0
 }
 
 /// Stateful numpy `rk_gauss`: `Mt` plus the one-sample cache polar Box-Muller
 /// needs. Each rejection pass makes two normals; one returns, one caches.
 /// Bit-exact with `numpy.random.RandomState.standard_normal` on the same seed.
+#[derive(Debug)]
 pub struct GaussRng {
     pub rng: Mt,
     has_gauss: bool,
@@ -184,7 +185,10 @@ fn rk_binomial_inversion(rng: &mut Mt, n: u64, p: f64) -> u64 {
 /// BTPE (Binomial Transformed P-rejection Even) for n·p > 30. Verbatim port of
 /// numpy's `rk_binomial_btpe`, i.e. Kachitvichyanukul-Schmeiser 1988; literal
 /// `goto` control flow kept as loops plus labels.
-#[allow(clippy::many_single_char_names)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verbatim port of numpy rk_binomial_btpe keeps its loop labels"
+)]
 fn rk_binomial_btpe(rng: &mut Mt, n: u64, p: f64) -> u64 {
     let r = p.min(1.0 - p);
     let q = 1.0 - r;

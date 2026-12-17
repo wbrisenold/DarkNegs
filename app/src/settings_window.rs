@@ -3,7 +3,7 @@
 //! Photographs, Speed, Upkeep and Look. It reads and changes the main
 //! window's `NegsApp` through its entity, and redraws when that changes.
 
-use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size};
+use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, size};
 use negs_app::edits::Tab as InspectorTab;
 use negs_app::inspector_view;
 use negs_app::lightroom::Kind;
@@ -98,7 +98,7 @@ pub enum Hint {
     AppDataBusy,
 }
 
-const NEW_PHOTOS: &str = "A photo you haven’t edited opens with this film and paper, and its thumbnail shows them. Photos you’ve edited keep their own.";
+const NEW_PHOTOS: &str = "A photo you haven’t edited opens with this film and paper, and its thumbnail shows them. Photos you’ve edited keep their own. A saved Global Reset default wins for the groups it keeps.";
 const SEPARATE_JPEGS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are two photos.";
 const PAIRED_JPEGS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are one photo: the RAW develops, the JPEG goes to the Trash with it, and Original can show it. A JPEG you’ve already rated or edited stays a photo of its own.";
 const SIDECARS_ON: &str = "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the film and paper above, default Prep and Lab settings and no border; the Image Size and output colour stay.";
@@ -622,7 +622,7 @@ impl Focusable for SettingsView {
 }
 
 /// Settings' width (`SettingsWindowController.width`); the height fits the page.
-const WIDTH: f32 = 440.0;
+const WIDTH: f32 = 620.0;
 /// The title band over the tabs (`Theme.Size.titleBar`).
 const BAND: f32 = 38.0;
 
@@ -723,29 +723,30 @@ impl Render for SettingsView {
         let (value_font, value_size) = theme.serif_spec(14.5, 400.0, false);
 
 
-        // The title band: "Settings" in serif 15 600 after the traffic
-        // lights (off the Mac a strip to drag by, with Close).
+        // The title band: "Settings" in serif 15 600, with Close.
         let (title_font, title_size) = theme.serif_spec(15.0, 600.0, false);
+        let close_button = render_outlined_button(
+            "settings-close",
+            "✕",
+            true,
+            Some("Close settings.".into()),
+            &theme,
+            cx,
+            |view: &mut SettingsView, _w, cx| {
+                let app = view.app.clone();
+                app.update(cx, |app, cx| close(app, cx));
+            },
+        );
         let band = div()
             .flex()
             .items_center()
+            .justify_between()
             .h(px(BAND))
             .flex_none()
+            .px(px(14.0))
             .bg(hex(theme.tokens.hex.bg))
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .pl(px(16.0))
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .font(title_font)
-                    .text_size(px(title_size))
-                    .text_color(paper)
-                    .child("Settings"),
-            )
-            .children(crate::titlebar::caption_buttons(&theme, window, true));
+            .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child("Settings"))
+            .child(close_button);
 
         // The tabs: the inspector's serif words, the pencil under the chosen one.
         // 5 over them, not SwiftUI's 8: GPUI's taller line puts the words 3 lower.
@@ -1114,54 +1115,33 @@ impl Render for SettingsView {
         if in_section {
             page = page.child(ink_rule(&theme));
         }
-        // Measures the page for the window's height.
-        let entity = cx.entity();
-        page = page.child(
-            gpui::canvas(
-                // The window fits the page, its top edge kept
-                // (`fit(contentHeight:)`): resized as the page is laid out,
-                // not at the next render, which waits for another event.
-                move |b, window, cx| {
-                    let h = f32::from(b.size.height) + 50.0;
-                    let changed = entity.update(cx, |view, _| {
-                        let changed = (view.measured - h).abs() > 0.5;
-                        view.measured = h;
-                        changed
-                    });
-                    let want = (h + BAND).ceil();
-                    if changed && (want - f32::from(window.viewport_size().height)).abs() > 0.5 {
-                        window.resize(size(px(WIDTH), px(want)));
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        );
 
         div()
             .id("settings-root")
             .track_focus(&self.focus)
             .key_context("Settings")
-            .on_key_down(cx.listener(|view, e: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|view, e: &KeyDownEvent, _window, cx| {
                 if e.keystroke.key == "escape" {
                     if view.arranging.take().is_none() && view.open.take().is_none() {
-                        window.remove_window();
+                        let app = view.app.clone();
+                        app.update(cx, |app, cx| close(app, cx));
                     }
+                    cx.stop_propagation();
                     cx.notify();
                 }
             }))
-            .size_full()
+            .w(px(WIDTH))
+            .h(px(640.0))
+            .max_h_full()
             .relative()
             .flex()
             .flex_col()
+            .overflow_hidden()
             .bg(theme.panel)
             .text_color(paper)
             .font_family(theme.ui_family.clone())
             .child(band)
             .child(tabs)
-            // A column, the page `flex_none`: it keeps its own height, so the window
-            // shrinks to a shorter page as well as growing to a taller one.
             .child(div().id("settings-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().child(page))
             .children(sheet)
     }
@@ -1244,39 +1224,81 @@ fn order_step(
         .into_any_element()
 }
 
-/// Opens Settings, or brings it to the front. The window opens after this
-/// update: `open_window` draws it at once, and its view reads the app.
+/// Opens Settings over the app, or brings it forward.
 pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    if let Some(handle) = app.settings_window
-        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
-    {
+    if app.settings_window.is_some() {
+        app.settings_focus_pending = true;
+        cx.notify();
         return;
     }
-    let entity = cx.entity();
-    cx.defer(move |cx| {
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(640.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            is_resizable: false,
-            titlebar: Some(gpui::TitlebarOptions { title: Some(SharedString::from("Settings")), appears_transparent: true, traffic_light_position: Some(gpui::Point::new(px(14.0), px(12.0))) }),
-            app_id: Some("negs".to_string()),
-            ..Default::default()
-        };
-        let app_entity = entity.clone();
-        // GPUI 0.3 opens windows through a task, so the handle arrives later.
-        // Clearing it first keeps a second click from opening two windows.
-        let task = cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| SettingsView::new(app_entity, cx));
-            window.focus(&view.read(cx).focus.clone(), cx);
-            view
-        });
-        entity.update(cx, |app, _| app.settings_window = None);
-        cx.spawn(async move |cx| {
-            let handle = task.await.ok();
-            let _ = entity.update(cx, |app, _| app.settings_window = handle);
-        })
-        .detach();
+    let app_entity = cx.entity();
+    let view = cx.new(|cx| SettingsView::new(app_entity, cx));
+    app.settings_window = Some(view);
+    app.settings_focus_pending = true;
+    cx.notify();
+}
+
+/// Close Settings and return focus to the app.
+pub fn close(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    app.settings_window = None;
+    app.settings_focus_pending = false;
+    cx.notify();
+}
+
+/// Escape closes an open list, then Settings itself.
+pub fn escape(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
+    let Some(view) = app.settings_window.clone() else { return };
+    let consumed = view.update(cx, |view, cx| {
+        let consumed = view.arranging.take().is_some() || view.open.take().is_some();
+        if consumed {
+            cx.notify();
+        }
+        consumed
     });
+    if !consumed {
+        close(app, cx);
+    }
+}
+
+/// The floating Settings card over the whole app; it blocks clicks behind it.
+pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+    let view = app.settings_window.clone()?;
+    let theme = app.theme.clone();
+    let (dim_hex, dim_alpha) = theme.tokens.dimming();
+    Some(
+        div()
+            .id("settings-cover")
+            .absolute()
+            .top(px(crate::titlebar::TITLEBAR_HEIGHT))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(26.0))
+            .bg(crate::theme_gpui::hex_alpha(dim_hex, dim_alpha))
+            .occlude()
+            // It takes the clicks meant for what's under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .id("settings-card")
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(theme.line)
+                    .overflow_hidden()
+                    .shadow(vec![
+                        gpui::BoxShadow { inset: false, color: gpui::hsla(0.0, 0.0, 0.0, 0.7 * theme.tokens.shadow_strength()), offset: gpui::point(px(0.0), px(18.0)), blur_radius: px(50.0), spread_radius: px(0.0) },
+                        gpui::BoxShadow { inset: false, color: gpui::hsla(0.0, 0.0, 0.0, 0.5 * theme.tokens.shadow_strength()), offset: gpui::point(px(0.0), px(3.0)), blur_radius: px(10.0), spread_radius: px(0.0) },
+                    ])
+                    .child(view),
+            )
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]

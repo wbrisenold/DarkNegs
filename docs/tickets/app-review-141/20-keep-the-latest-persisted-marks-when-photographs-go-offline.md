@@ -14,7 +14,7 @@ Keep the existing per-catalog record current after changes from either Library o
 - [ ] When touching the mark synchronization paths, remove repeated narration. Keep the reason for synchronization and the sidecars-off guarantee clear. Preserve full warnings about destructive actions. Avoid unrelated comment churn.
 - [ ] Compare the rating and flag pair used across synchronization calls with the existing KnownMark value. Reuse it when the semantics agree. Otherwise document the meaningful difference. Preserve the sidecar shape and verify both update directions with the same behavioral cases.
 - [ ] A failed or disabled write cannot replace the last persisted offline value. Check both directions of synchronization without creating a second mark store.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

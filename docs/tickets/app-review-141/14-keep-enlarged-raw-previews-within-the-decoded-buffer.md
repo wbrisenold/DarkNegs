@@ -12,7 +12,7 @@ Limit interactive downsampling to the actual decoded dimensions, even when the r
 
 - [ ] With the optional preview limit off, request a 12,000-pixel long edge from a 6,000 by 4,000 RAW with reduced decoding. Drag a control and settle it. The helper stays alive, the downsampler never enlarges its actual input and full export retains the requested size.
 - [ ] Cover reduced and full decode paths. Confirm the helper answers another request after the enlarged preview settles.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

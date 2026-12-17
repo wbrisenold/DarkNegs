@@ -30,7 +30,7 @@ pub fn png_chunks(mut reader: impl Read) -> Option<PngChunks> {
         if reader.read_exact(&mut head).is_err() {
             return Some(chunks);
         }
-        let length = u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
+        let length = u32::from_be_bytes(head[..4].try_into().expect("PNG header length is 4 bytes")) as usize;
         let kind = &head[4..8];
         if kind == b"IDAT" || kind == b"IEND" {
             return Some(chunks);
@@ -42,18 +42,18 @@ pub fn png_chunks(mut reader: impl Read) -> Option<PngChunks> {
             reader.read_exact(&mut body).ok()?;
             let u32_at = |i: usize| {
                 body.get(i..i + 4)
-                    .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+                    .map(|b| u32::from_be_bytes(b.try_into().expect("PNG chunk value is 4 bytes")))
             };
             match kind {
                 b"cICP" if length == 4 => chunks.cicp = Some([body[0], body[1], body[2], body[3]]),
                 b"sRGB" if length == 1 => chunks.srgb = true,
                 b"gAMA" if length == 4 => {
-                    chunks.gamma = u32_at(0).filter(|&g| g > 0).map(|g| g as f64 / 100_000.0)
+                    chunks.gamma = u32_at(0).filter(|&g| g > 0).map(|g| f64::from(g) / 100_000.0);
                 }
                 b"cHRM" if length == 32 => {
                     let v: Vec<f64> = (0..8)
                         .filter_map(|i| u32_at(4 * i))
-                        .map(|v| v as f64 / 100_000.0)
+                        .map(|v| f64::from(v) / 100_000.0)
                         .collect();
                     chunks.chromaticities =
                         Some([[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]]]);
@@ -177,7 +177,7 @@ pub fn tiff_icc(mut file: impl Read + std::io::Seek) -> Option<Vec<u8>> {
     if u16v([head[2], head[3]]) != 42 {
         return None; // BigTIFF and others: let `image` speak for them
     }
-    file.seek(SeekFrom::Start(u32v(head[4..8].try_into().ok()?) as u64))
+    file.seek(SeekFrom::Start(u64::from(u32v(head[4..8].try_into().ok()?))))
         .ok()?;
     let mut count = [0u8; 2];
     file.read_exact(&mut count).ok()?;
@@ -198,7 +198,7 @@ pub fn tiff_icc(mut file: impl Read + std::io::Seek) -> Option<Vec<u8>> {
     if length <= 4 || length > 64 << 20 {
         return None;
     }
-    file.seek(SeekFrom::Start(u32v(entry[8..12].try_into().ok()?) as u64))
+    file.seek(SeekFrom::Start(u64::from(u32v(entry[8..12].try_into().ok()?))))
         .ok()?;
     let mut icc = vec![0u8; length];
     file.read_exact(&mut icc).ok()?;
@@ -247,7 +247,7 @@ pub fn jpeg_components(mut reader: impl Read) -> Option<u8> {
 pub(crate) mod tests {
     use super::*;
 
-    /// A TIFF-structured EXIF block with ColorSpace and an interoperability index.
+    /// A TIFF-structured EXIF block with `ColorSpace` and an interoperability index.
     pub(crate) fn exif_block(colour_space: u16, index: Option<&[u8; 4]>, little: bool) -> Vec<u8> {
         let u16b = |v: u16| {
             if little {

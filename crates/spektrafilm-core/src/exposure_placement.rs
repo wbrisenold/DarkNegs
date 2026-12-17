@@ -98,7 +98,7 @@ fn distribution(
             if p.iter().any(|v| !v.is_finite()) || p[3] < 0.95 {
                 continue;
             }
-            let rgb = [p[0] as f64, p[1] as f64, p[2] as f64];
+            let rgb = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
             let luma = y(rgb.map(inverse_srgb));
             if !luma.is_finite() || luma < 0. {
                 continue;
@@ -116,7 +116,7 @@ fn distribution(
     Ok(Distribution {
         quantiles: QUANTILES
             .map(|q| luminances[((luminances.len() - 1) as f64 * q).round() as usize]),
-        near_white_fraction: near_white as f64 / luminances.len() as f64,
+        near_white_fraction: f64::from(near_white) / luminances.len() as f64,
         samples: luminances.len(),
     })
 }
@@ -248,21 +248,21 @@ async fn solve_with(target: &Distribution, trials: &mut dyn Trials) -> Result<So
         }
     }
     for _ in 0..8 {
-        let mid = (lo + hi) * 0.5;
+        let mid = f64::midpoint(lo, hi);
         if residual(&trials.render(mid).await?) < 0. {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    let requested = (((lo + hi) * 0.5) * 100.).round() / 100.;
+    let requested = (f64::midpoint(lo, hi) * 100.).round() / 100.;
     let mut ev = requested;
     let mut after = trials.render(ev).await?;
     let limited = ev > 0. && after.near_white_fraction > budget;
     if limited {
         let (mut lo, mut hi) = (0., ev);
         for _ in 0..10 {
-            let mid = (lo + hi) * 0.5;
+            let mid = f64::midpoint(lo, hi);
             if trials.render(mid).await?.near_white_fraction <= budget {
                 lo = mid;
             } else {
@@ -294,10 +294,10 @@ fn valid_dimensions(image: &ImageBuf) -> bool {
             == Some(image.data.len())
 }
 fn proxy(image: &ImageBuf) -> ImageBuf {
-    let scale = (EDGE as f64 / image.width.max(image.height) as f64).min(1.0);
+    let scale = (f64::from(EDGE) / f64::from(image.width.max(image.height))).min(1.0);
     let size = (
-        (image.width as f64 * scale).round().max(1.) as u32,
-        (image.height as f64 * scale).round().max(1.) as u32,
+        (f64::from(image.width) * scale).round().max(1.) as u32,
+        (f64::from(image.height) * scale).round().max(1.) as u32,
     );
     preview::downsample_area(image, size)
 }
@@ -386,7 +386,7 @@ pub async fn place_exposure_with(
     if !valid_dimensions(source) || !valid_dimensions(reference) {
         return Err("Invalid exposure placement image dimensions".into());
     }
-    let aspect = |i: &ImageBuf| i.width as f64 / i.height as f64;
+    let aspect = |i: &ImageBuf| f64::from(i.width) / f64::from(i.height);
     if (aspect(source) / aspect(reference) - 1.).abs() > 0.03 {
         return Err("Camera preview aspect ratio does not match the full source".into());
     }
@@ -467,7 +467,7 @@ impl Trials for Placement<'_> {
         Box::pin(async move {
             // Prep's stored value is f32; use that same value in every trial/cache.
             let ev = ev as f32;
-            let key = (ev as f64).to_bits();
+            let key = f64::from(ev).to_bits();
             if let Some(d) = self.cache.get(&key) {
                 return Ok(d.clone());
             }
@@ -493,7 +493,7 @@ mod tests {
     fn simple_frame(ev: f64) -> Vec<[f32; 4]> {
         (0..1024)
             .map(|i| {
-                let x = (0.018 + 0.30 * (i % 32) as f64 / 31.) * ev.exp2();
+                let x = (0.018 + 0.30 * f64::from(i % 32) / 31.) * ev.exp2();
                 let v = srgb(x.min(1.)) as f32;
                 [v, v, v, 1.]
             })
@@ -624,7 +624,7 @@ mod tests {
             24,
             (0..32 * 24)
                 .flat_map(|i| {
-                    let x = 0.015 + 0.35 * (i % 32) as f64 / 31.;
+                    let x = 0.015 + 0.35 * f64::from(i % 32) / 31.;
                     [x * 1.1, x, x * 0.8].map(from_f64)
                 })
                 .collect(),

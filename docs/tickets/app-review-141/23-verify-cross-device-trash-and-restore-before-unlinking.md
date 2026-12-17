@@ -12,7 +12,7 @@ Keep the source until the destination is complete and durably synchronized in bo
 
 - [ ] Simulate a cross-device move, short copy, destination reopen failure and synchronization failure on Trash and restore. Preserve the source on every failure. Remove it only after a complete verified copy and successful synchronization. Report partial failures.
 - [ ] Use fault injection with disposable fixtures. Compare contents after a successful round trip and verify that failed moves keep a complete source.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

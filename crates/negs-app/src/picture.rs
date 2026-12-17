@@ -97,7 +97,7 @@ impl Picture {
     /// Uploads the pixels if a GPU uploader is registered and ready; a no-op otherwise.
     pub fn upload(&self) {
         let Some(upload) = UPLOADER.get() else { return };
-        let mut cpu = self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cpu = self.inner.cpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(rgba) = cpu.as_ref() {
             if self.inner.gpu_slot.get().is_none() {
                 let Some(image) = upload(rgba, self.width, self.height) else { return };
@@ -111,21 +111,21 @@ impl Picture {
 
     /// The pixels are in memory (`with_pixels` has them).
     pub fn has_pixels(&self) -> bool {
-        self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        self.inner.cpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some()
     }
 
     /// A kept picture lets its pixels go once it is on the GPU; until then
     /// (no GPU yet, the software canvas) they stay.
     pub fn release_kept(&self) {
         if self.inner.gpu_slot.get().is_some() {
-            *self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *self.inner.cpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         }
     }
 
     /// Tests, which have no GPU: what an upload leaves in memory.
     pub fn as_if_uploaded(&self) {
         if !self.inner.keep {
-            *self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *self.inner.cpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         }
     }
 
@@ -144,7 +144,7 @@ impl Picture {
 
     /// Borrows retained pixels for software or CPU-exact-fit presentation.
     pub fn with_pixels<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-        let cpu = self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner());
+        let cpu = self.inner.cpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         cpu.as_deref().map(f)
     }
 
@@ -166,10 +166,7 @@ impl Picture {
         Scopes::shown(rgba, *w as usize, *h as usize, crop, orientation, 1 << 20)
     }
 
-    /// The crop as the canvas shows it: RGBA8, turned upright and mirrored as
-    /// `orientation` says, sampled on an even grid of at most `max_pixels`.
-    /// The overlays and the scope rasters read this copy.
-    pub fn shown_pixels(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(Vec<u8>, usize, usize)> {
+    fn shown_layout(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(usize, usize, usize, usize)> {
         let (rgba, width, height) = &self.inner.small;
         let (width, height) = (*width as usize, *height as usize);
         let area = crop.pixels(crate::crop::Size::new(width as f64, height as f64));
@@ -181,6 +178,24 @@ impl Picture {
         let rows = ah.min((max_pixels / columns).max(1));
         let turn = orientation.turns.rem_euclid(4);
         let (shown_width, shown_height) = if turn % 2 == 0 { (columns, rows) } else { (rows, columns) };
+        Some((columns, rows, shown_width, shown_height))
+    }
+
+    /// The shown sample dimensions without resampling.
+    pub fn shown_dimensions(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(usize, usize)> {
+        let (_, _, shown_width, shown_height) = self.shown_layout(crop, orientation, max_pixels)?;
+        Some((shown_width, shown_height))
+    }
+
+    /// The crop as the canvas shows it: RGBA8, turned upright and mirrored as
+    /// `orientation` says, sampled on an even grid of at most `max_pixels`.
+    /// The overlays and the scope rasters read this copy.
+    pub fn shown_pixels(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(Vec<u8>, usize, usize)> {
+        let (columns, rows, shown_width, shown_height) = self.shown_layout(crop, orientation, max_pixels)?;
+        let (rgba, width, height) = &self.inner.small;
+        let (width, height) = (*width as usize, *height as usize);
+        let area = crop.pixels(crate::crop::Size::new(width as f64, height as f64));
+        let turn = orientation.turns.rem_euclid(4);
         let mut shown = vec![0u8; shown_width * shown_height * 4];
         // A straightened crop is in the turned frame: turn each sample back
         // to the photograph.
@@ -213,7 +228,7 @@ impl Picture {
     /// Like `shown_pixels`, but from the full-resolution pixels when they are
     /// still in memory: the Retouch saved copy uses this.
     pub fn shown_pixels_large(&self, crop: &CropSettings, orientation: Orientation, max_pixels: usize) -> Option<(Vec<u8>, usize, usize)> {
-        let cpu = self.inner.cpu.lock().unwrap_or_else(|e| e.into_inner());
+        let cpu = self.inner.cpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (rgba, width, height) = match cpu.as_deref() {
             Some(rgba) => (rgba, self.width as usize, self.height as usize),
             None => {
@@ -335,7 +350,7 @@ pub fn borders() -> Option<&'static BorderTextures> {
 /// first time it's asked for.
 pub fn strip(film: &str, format: crate::border::FilmFormat) -> Option<Picture> {
     let borders = BORDERS.get()?;
-    let mut strips = borders.strips.lock().unwrap_or_else(|e| e.into_inner());
+    let mut strips = borders.strips.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((_, _, picture)) = strips.iter().find(|(f, fmt, _)| f == film && *fmt == format) {
         return (picture.width > 0).then(|| picture.clone());
     }
@@ -345,7 +360,7 @@ pub fn strip(film: &str, format: crate::border::FilmFormat) -> Option<Picture> {
     std::thread::spawn(move || {
         let loaded = crate::border::FilmStripTexture::load(&data, &film, format);
         let Some(borders) = BORDERS.get() else { return };
-        let mut strips = borders.strips.lock().unwrap_or_else(|e| e.into_inner());
+        let mut strips = borders.strips.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         strips.retain(|(f, fmt, _)| !(f == &film && *fmt == format));
         match loaded {
             Some(strip) => {

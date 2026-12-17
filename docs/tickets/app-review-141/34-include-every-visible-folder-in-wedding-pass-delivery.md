@@ -12,7 +12,7 @@ Compute progress, next unfinished photograph and the Export set from the same or
 
 - [ ] Make one catalog set from two physical folders with marked and edited frames in both. Compare progress, next unfinished frame and the Export set with the visible items. A frame outside the open folder cannot silently count as new or disappear from delivery.
 - [ ] Verify readable output files and the intended looks from both folders. Exclude hidden items, verify no duplicates and repeat with a different open folder.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

@@ -10,8 +10,8 @@ use crate::density_curves::{interpolate_exposure_to_density, normalize_density_c
 /// Spectral density from CMY density and channel density spectra.
 ///
 /// Port of Python `compute_density_spectral`:
-///   density_spectral = einsum('ijk, lk->ijl', density_cmy, channel_density)
-///   + base_density
+///   `density_spectral` = einsum('ijk, lk->ijl', `density_cmy`, `channel_density`)
+///   + `base_density`
 ///
 /// `channel_density`: [81][3] spectral dye density per channel.
 /// `density_cmy`: image of CMY densities [H][W][3].
@@ -47,7 +47,7 @@ pub fn compute_density_spectral(
     result
 }
 
-/// Simple development: log_raw to density_cmy by curve interpolation.
+/// Simple development: `log_raw` to `density_cmy` by curve interpolation.
 pub fn develop_simple(
     log_raw: &ImageBuf,
     log_exposure: &[f32],
@@ -58,7 +58,7 @@ pub fn develop_simple(
     interpolate_exposure_to_density(log_raw, &norm_curves, log_exposure, gamma_factor)
 }
 
-/// f64 variant of develop_simple: full precision through curve interpolation.
+/// f64 variant of `develop_simple`: full precision through curve interpolation.
 /// Python parity: `develop_simple(log_raw, log_exposure, normalized_density_curves, gamma_factor)`.
 pub fn develop_simple_f64(
     log_raw: &ImageBuf,

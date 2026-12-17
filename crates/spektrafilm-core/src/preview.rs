@@ -23,7 +23,7 @@ pub fn cpu_diffusion_fft_buffer_bytes(params: &RuntimeParams, width: u32, height
     .filter_map(|filter| {
         spektrafilm_model::diffusion::diffusion_psf_spec(
             &filter.to_model(),
-            pitch as f64,
+            f64::from(pitch),
             width,
             height,
         )
@@ -150,8 +150,8 @@ pub fn preview_cap_to((width, height): (u32, u32), max_pixels: u64) -> (u32, u32
     let scale = (max_pixels as f64 / pixels as f64).sqrt();
     // Floor so rounding cannot exceed the cap. Bound each axis for the
     // degenerate case of a one-pixel-high or one-pixel-wide panorama.
-    let mut width = ((width as f64 * scale).floor() as u32).max(1);
-    let mut height = ((height as f64 * scale).floor() as u32).max(1);
+    let mut width = ((f64::from(width) * scale).floor() as u32).max(1);
+    let mut height = ((f64::from(height) * scale).floor() as u32).max(1);
     // One-pixel clamping can still exceed the budget on a very thin frame;
     // keep the short side and shrink the long side to the remaining pixels.
     if u64::from(width) * u64::from(height) > max_pixels {
@@ -313,7 +313,7 @@ pub enum DisplaySpace {
     /// ITU-R BT.2020 primaries and white with the sRGB transfer function, for
     /// renders in any other output space: it holds Display P3, Adobe RGB and
     /// DCI-P3 whole, so the preview shows their colours outside sRGB on a
-    /// wide-gamut display. ProPhoto colours beyond it are clipped, as no
+    /// wide-gamut display. `ProPhoto` colours beyond it are clipped, as no
     /// display shows them.
     Rec2020SrgbTransfer,
 }
@@ -347,7 +347,7 @@ fn tpdf_dither(x: usize, y: usize, c: usize) -> f64 {
     h ^= h >> 15;
     h = h.wrapping_mul(0x846C_A68B);
     h ^= h >> 16;
-    (h & 0xFFFF) as f64 / 65536.0 - (h >> 16) as f64 / 65536.0
+    f64::from(h & 0xFFFF) / 65536.0 - f64::from(h >> 16) / 65536.0
 }
 
 /// An RGBA8 display proxy of `image`, fitted within `max_dim` on its longer
@@ -660,7 +660,7 @@ mod tests {
             unreachable!("capacity-only test backend")
         }
 
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "effect-cap test backend"
         }
     }

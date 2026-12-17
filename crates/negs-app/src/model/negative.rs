@@ -116,7 +116,7 @@ impl Asker {
         });
         let reply = rx.recv().map_err(|_| anyhow!("The helper stopped"))??.1;
         if !reply["flat_field"].is_null() {
-            *self.flat.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply["flat_field"].clone());
+            *self.flat.lock().expect("lock poisoned") = Some(reply["flat_field"].clone());
         }
         Ok(reply)
     }

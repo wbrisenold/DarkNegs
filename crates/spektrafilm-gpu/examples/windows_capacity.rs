@@ -1,6 +1,10 @@
 //! Inspect Windows admission decisions without allocating large images.
 //! This does not measure live free VRAM or prove watchdog safety.
-//! cargo run --release -p spektrafilm-gpu --example windows_capacity
+//! cargo run --release -p spektrafilm-gpu --example `windows_capacity`
+#![expect(
+    clippy::print_stderr,
+    reason = "diagnostic example prints the unsupported-platform note"
+)]
 
 #[cfg(all(target_os = "windows", feature = "wgpu-backend"))]
 fn main() {

@@ -23,14 +23,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A sidebar set: which photographs the rail shows (`LibraryFilter`). The
 /// folder tree and a search narrow within it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "app matches every set exhaustively")]
 pub enum Set {
+    /// Every listed photograph.
     #[default]
     All,
+    /// Photographs with no flag.
     Unflagged,
+    /// Pick-flagged photographs.
     Picks,
+    /// Reject-flagged photographs.
     Rejected,
+    /// Photographs with no rating.
     Unrated,
+    /// Five-star photographs.
     FiveStars,
+    /// Remembered paths no longer on disk.
     Missing,
 }
 
@@ -64,6 +72,7 @@ impl Set {
         }
     }
 
+    /// The set for a saved preference key.
     pub fn from_key(key: &str) -> Option<Set> {
         Set::ALL.into_iter().find(|s| s.key() == key)
     }
@@ -71,17 +80,24 @@ impl Set {
 
 /// The grid's order (`LibrarySort`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "app matches every sort exhaustively")]
 pub enum Sort {
+    /// Newest modified first.
     #[default]
     Newest,
+    /// Oldest modified first.
     Oldest,
+    /// By file name.
     Name,
+    /// Highest rated first.
     Rating,
 }
 
 impl Sort {
+    /// Every sort in menu order.
     pub const ALL: [Sort; 4] = [Sort::Newest, Sort::Oldest, Sort::Name, Sort::Rating];
 
+    /// The menu word for this sort.
     pub fn title(self) -> &'static str {
         match self {
             Sort::Newest => "Newest First",
@@ -96,11 +112,13 @@ impl Sort {
 /// its sidecar holds (those belong to Develop).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Browsed {
+    /// The photograph file.
     pub file: PhotoFile,
     /// The folder holding it, its `"Album/Folder"` scope.
     pub folder: String,
     /// 0 (unrated) to 5 stars.
     pub rating: u8,
+    /// Pick, reject, or none.
     pub flag: Option<Flag>,
     /// Its sidecar keeps edits.
     pub edited: bool,
@@ -110,14 +128,17 @@ pub struct Browsed {
     pub missing: bool,
     /// The sidecar's first variant, which a mark patches; `None` makes one.
     pub variant: Option<String>,
+    /// Defaults version the sidecar was written against.
     pub defaults_version: i64,
 }
 
 impl Browsed {
+    /// The item this row stands for.
     pub fn item(&self) -> Item {
         Item::photo(&self.file.path)
     }
 
+    /// File name for display.
     pub fn name(&self) -> &str {
         &self.file.name
     }
@@ -127,6 +148,7 @@ impl Browsed {
         if self.folder.is_empty() { "Library root" } else { &self.folder }
     }
 
+    /// Whether this row belongs to `set`.
     pub fn matches(&self, set: Set) -> bool {
         match set {
             Set::All => true,
@@ -158,7 +180,9 @@ pub struct Folder {
 /// What a photograph was marked before it went offline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KnownMark {
+    /// Rating the photograph had.
     pub rating: u8,
+    /// Flag the photograph had.
     pub flag: Option<Flag>,
 }
 
@@ -167,18 +191,21 @@ pub struct KnownMark {
 /// choosing another root starts separate tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Known {
+    /// Paths seen under the root.
     pub paths: BTreeSet<String>,
+    /// Marks by path key.
     pub marks: BTreeMap<String, KnownMark>,
 }
 
 impl Known {
+    /// Serializes the table.
     pub fn to_json(&self) -> Json {
         let marks = self
             .marks
             .iter()
             .map(|(path, mark)| {
-                let flag = mark.flag.map(|f| Json::string(f.as_str())).unwrap_or(Json::Null);
-                (path.clone(), Json::from_pairs([("rating", Json::from(mark.rating as i64)), ("flag", flag)]))
+                let flag = mark.flag.map_or(Json::Null, |f| Json::string(f.as_str()));
+                (path.clone(), Json::from_pairs([("rating", Json::from(i64::from(mark.rating))), ("flag", flag)]))
             })
             .collect();
         Json::from_pairs([
@@ -200,7 +227,7 @@ impl Known {
                 known.marks.insert(
                     path.clone(),
                     KnownMark {
-                        rating: mark.get("rating").as_integer().unwrap_or(0).clamp(0, 5) as u8,
+                        rating: u8::try_from(mark.get("rating").as_integer().unwrap_or(0).clamp(0, 5)).unwrap_or(0),
                         flag: mark.get("flag").as_str().and_then(Flag::parse),
                     },
                 );
@@ -209,6 +236,7 @@ impl Known {
         known
     }
 
+    /// The remembered mark for `photo`.
     pub fn mark(&self, photo: &Path) -> KnownMark {
         self.marks.get(&key_of(photo)).copied().unwrap_or_default()
     }
@@ -250,8 +278,11 @@ fn day_of(analysis: Option<&Analysis>, modified: Option<SystemTime>) -> Option<i
 /// The camera a Statistics row scopes the sheet by: one body, or the frames
 /// whose analysis found no name (`LibraryStatsSelection`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "app matches known and unknown cameras exhaustively")]
 pub enum Camera {
+    /// Camera with this name.
     Named(String),
+    /// Analyzed frames with no camera name.
     Unknown,
 }
 
@@ -259,13 +290,16 @@ pub enum Camera {
 /// first day to the day after the last (`LibraryStatsDateFilter`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Days {
+    /// First capture day, inclusive.
     pub start: i64,
+    /// Last capture day, exclusive.
     pub end: i64,
     /// What the chip says: the page's range, or one calendar square's day.
     pub title: String,
 }
 
 impl Days {
+    /// Whether `day` falls in this half-open range.
     pub fn contains(&self, day: i64) -> bool {
         day >= self.start && day < self.end
     }
@@ -275,8 +309,11 @@ impl Days {
 /// folder and search, and whether it is the measured-but-unnamed camera.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GearFacet {
+    /// Camera or lens name.
     pub name: String,
+    /// Frames in this facet.
     pub count: usize,
+    /// Measured-but-unnamed camera row.
     pub unknown: bool,
 }
 
@@ -285,16 +322,22 @@ pub struct GearFacet {
 /// capture day (`day_of`), so applying it never shows an uncounted frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct YearFacet {
+    /// Four-digit capture year.
     pub year: i32,
+    /// Frames in this year.
     pub count: usize,
+    /// Half-open days of the year.
     pub days: Days,
 }
 
 /// The sidebar's facet rows, built once per generation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facets {
+    /// Camera facet rows.
     pub cameras: Vec<GearFacet>,
+    /// Lens facet rows.
     pub lenses: Vec<GearFacet>,
+    /// Year facet rows.
     pub years: Vec<YearFacet>,
 }
 
@@ -304,11 +347,15 @@ pub struct Facets {
 /// narrowing, as the Mac's `applyStatsSelection` does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
+    /// Camera to scope by.
     pub camera: Option<Camera>,
+    /// Lens to scope by.
     pub lens: Option<String>,
+    /// Histogram bar to scope by.
     pub stat: Option<StatFilter>,
     /// A folder's relative path; empty at the root.
     pub folder: Option<String>,
+    /// Capture-day range to scope by.
     pub days: Option<Days>,
     /// A KPI card's rail set: Picks, Rejected or Unrated.
     pub set: Option<Set>,
@@ -320,18 +367,28 @@ pub struct Scope {
 
 /// One active narrowing, as the chip row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "app matches every chip exhaustively")]
 pub enum Chip {
+    /// Rail set.
     Set(Set),
+    /// Camera scope.
     Camera(Camera),
+    /// Lens scope.
     Lens(String),
+    /// Statistics bar scope.
     Stat(String),
+    /// Folder scope.
     Folder(String),
+    /// Capture-day scope.
     Days(String),
+    /// Only dated frames.
     Dated,
+    /// Search text.
     Search,
 }
 
 impl Chip {
+    /// Chip label for the dated-only scope.
     pub const DATED_TITLE: &'static str = "Dated photographs";
 
     /// A narrowing the chip row shows; a set and a search are not.
@@ -344,6 +401,7 @@ impl Chip {
         !matches!(self, Chip::Set(_) | Chip::Folder(_))
     }
 
+    /// The chip's visible word.
     pub fn label(&self, search: &str) -> String {
         match self {
             Chip::Set(set) => set.title().to_string(),
@@ -364,12 +422,16 @@ impl Chip {
 /// What an import did, in words the Library shows (`LibraryFileReport`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
+    /// Photographs added.
     pub imported: usize,
+    /// Sources skipped.
     pub skipped: usize,
+    /// Why sources failed.
     pub failures: Vec<String>,
 }
 
 impl ImportReport {
+    /// One-line import summary.
     pub fn summary(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         if self.imported > 0 {
@@ -404,7 +466,7 @@ pub struct Browse {
     failure: Option<String>,
     /// The scan's count of photographs, before filters.
     scanned: usize,
-    /// OpenPhotoCull's stored measurements, by photograph path.
+    /// `OpenPhotoCull`'s stored measurements, by photograph path.
     analysis: HashMap<String, Analysis>,
     /// The cull chips narrowing the sheet; independent of the rail's set.
     review: BTreeSet<CullFilter>,
@@ -432,16 +494,19 @@ pub struct Browse {
 }
 
 impl Browse {
+    /// Empty library, ready to scan.
     pub fn new() -> Browse {
         Browse::default()
     }
 
     // MARK: The catalog
 
+    /// Current album hierarchy.
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
     }
 
+    /// Whether the catalog has any album.
     pub fn has_catalog(&self) -> bool {
         !self.catalog.albums.is_empty()
     }
@@ -464,6 +529,10 @@ impl Browse {
     }
 
     /// Makes an album; the front end saves the catalog and scans again.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the name is invalid or already used.
     pub fn new_album(&mut self, name: &str) -> Result<String, String> {
         let album = self.catalog.add_album(name)?;
         self.touch();
@@ -471,6 +540,10 @@ impl Browse {
     }
 
     /// Makes a folder in `album`; the front end saves the catalog and scans.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the album is missing or the folder name is invalid or used.
     pub fn new_folder(&mut self, album: &str, name: &str) -> Result<String, String> {
         let scope = self.catalog.add_folder(album, name)?;
         self.touch();
@@ -495,10 +568,12 @@ impl Browse {
         report
     }
 
+    /// Remembered offline marks.
     pub fn known(&self) -> &Known {
         &self.known
     }
 
+    /// Replaces remembered offline marks.
     pub fn set_known(&mut self, known: Known) {
         self.known = known;
     }
@@ -535,15 +610,15 @@ impl Browse {
     /// forgot `touch()`.
     fn stamp(&self) -> u64 {
         let mut digest = 0xcbf2_9ce4_8422_2325u64 ^ self.generation;
-        digest = (digest ^ self.photos.len() as u64).wrapping_mul(0x0100_0000_01b3);
-        digest = (digest ^ self.analysis.len() as u64).wrapping_mul(0x0100_0000_01b3);
+        digest = (digest ^ u64::try_from(self.photos.len()).unwrap_or(u64::MAX)).wrapping_mul(0x0100_0000_01b3);
+        digest = (digest ^ u64::try_from(self.analysis.len()).unwrap_or(u64::MAX)).wrapping_mul(0x0100_0000_01b3);
         for photo in &self.photos {
             let flag = match photo.flag {
                 Some(Flag::Pick) => 1,
                 Some(Flag::Reject) => 2,
                 None => 0,
             };
-            let marks = photo.rating as u64 | (flag << 3) | ((photo.missing as u64) << 5);
+            let marks = u64::from(photo.rating) | (flag << 3) | (u64::from(photo.missing) << 5);
             digest = (digest ^ marks).wrapping_mul(0x0100_0000_01b3);
         }
         digest
@@ -560,6 +635,11 @@ impl Browse {
     /// photographs, every album and folder with its count, and the paths no
     /// longer on disk. Returns how many photographs were found. The selection
     /// is pruned to what is still shown.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the root cannot be read.
+    #[expect(clippy::fn_params_excessive_bools, reason = "pairing and sidecars are independent settings")]
     pub fn scan(&mut self, pairing: bool, sidecars: bool) -> Result<usize, String> {
         self.sidecars = sidecars;
         // Before the list goes: the cache's indices point at it.
@@ -620,15 +700,15 @@ impl Browse {
         }
         for album in &self.catalog.albums {
             let mut total = 0;
-            let mut rows = Vec::with_capacity(album.folders.len());
+            let mut folder_rows = Vec::with_capacity(album.folders.len());
             for folder in &album.folders {
                 let path = format!("{}/{}", album.name, folder.name);
                 let count = counts.get(path.as_str()).copied().unwrap_or(0);
                 total += count;
-                rows.push(Folder { name: folder.name.clone(), depth: 1, count, path });
+                folder_rows.push(Folder { name: folder.name.clone(), depth: 1, count, path });
             }
             self.folders.push(Folder { name: album.name.clone(), depth: 0, count: total, path: album.name.clone() });
-            self.folders.extend(rows);
+            self.folders.extend(folder_rows);
         }
         self.scanned = photos.len();
         self.photos = photos;
@@ -638,10 +718,12 @@ impl Browse {
 
     // MARK: What it shows
 
+    /// Listed photographs.
     pub fn photos(&self) -> &[Browsed] {
         &self.photos
     }
 
+    /// Album and folder rows.
     pub fn folders(&self) -> &[Folder] {
         &self.folders
     }
@@ -651,30 +733,37 @@ impl Browse {
         self.scanned
     }
 
+    /// Active sidebar set.
     pub fn set(&self) -> Set {
         self.set
     }
 
+    /// Active search text.
     pub fn search(&self) -> &str {
         &self.search
     }
 
+    /// Active folder scope, when any.
     pub fn folder_filter(&self) -> Option<&str> {
         self.folder.as_deref()
     }
 
+    /// Active grid sort.
     pub fn sort(&self) -> Sort {
         self.sort
     }
 
+    /// Selected items.
     pub fn selection(&self) -> &Selection {
         &self.selection
     }
 
+    /// Mutable selected items.
     pub fn selection_mut(&mut self) -> &mut Selection {
         &mut self.selection
     }
 
+    /// The current photograph's row.
     pub fn current(&self) -> Option<&Browsed> {
         let current = self.selection.current()?;
         self.photos.iter().find(|p| p.file.path == current.photo)
@@ -690,6 +779,7 @@ impl Browse {
         }
     }
 
+    /// Replaces the search text.
     pub fn set_search(&mut self, search: impl Into<String>) {
         let search = search.into();
         if self.search != search {
@@ -708,6 +798,7 @@ impl Browse {
         }
     }
 
+    /// Replaces the grid sort.
     pub fn set_sort(&mut self, sort: Sort) {
         if self.sort != sort {
             self.sort = sort;
@@ -796,10 +887,7 @@ impl Browse {
                 {
                     return false;
                 }
-                if self.dated && day_of(analysis, self.photos[index].file.modified).is_none() {
-                    return false;
-                }
-                true
+                !(self.dated && day_of(analysis, self.photos[index].file.modified).is_none())
             })
             .collect();
         list.sort_by(|&a, &b| self.compare_at(a, b, &keys));
@@ -847,6 +935,7 @@ impl Browse {
         self.photos.iter().filter(|p| p.matches(set)).count()
     }
 
+    /// How many photographs show.
     pub fn visible_count(&self) -> usize {
         self.shown().len()
     }
@@ -882,6 +971,7 @@ impl Browse {
         chips
     }
 
+    /// Clears one active chip.
     pub fn clear_chip(&mut self, chip: &Chip) {
         match chip {
             Chip::Set(_) => self.set_set(Set::All),
@@ -917,6 +1007,10 @@ impl Browse {
 
     /// Every sidebar facet, built once per generation. The sidebar paints on
     /// every scroll tick; the scan is not repeated.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the facet cache is missing after it was just built.
     pub fn facets(&self) -> std::cell::Ref<'_, Facets> {
         let stamp = self.stamp();
         let stale = self.facet_cache.borrow().as_ref().is_none_or(|(cached, _)| *cached != stamp);
@@ -961,7 +1055,7 @@ impl Browse {
                 .into_iter()
                 .rev()
                 .map(|(year, count)| YearFacet {
-                    year: year as i32,
+                    year: i32::try_from(year).unwrap_or(0),
                     count,
                     days: Days {
                         start: stats::days_from_civil(year, 1, 1),
@@ -1041,18 +1135,22 @@ impl Browse {
 
     // MARK: The Statistics page's scope
 
+    /// Active camera scope, when any.
     pub fn camera_filter(&self) -> Option<&Camera> {
         self.camera.as_ref()
     }
 
+    /// Active lens scope, when any.
     pub fn lens_filter(&self) -> Option<&str> {
         self.lens.as_deref()
     }
 
+    /// Active Statistics bar scope, when any.
     pub fn stat_filter(&self) -> Option<&StatFilter> {
         self.stat.as_ref()
     }
 
+    /// Active capture-day scope, when any.
     pub fn date_filter(&self) -> Option<&Days> {
         self.days.as_ref()
     }
@@ -1099,10 +1197,12 @@ impl Browse {
 
     // MARK: Culling
 
+    /// Current cull thresholds.
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
+    /// Replaces cull thresholds.
     pub fn set_settings(&mut self, settings: Settings) {
         if self.settings != settings {
             self.settings = settings;
@@ -1116,6 +1216,7 @@ impl Browse {
         CullFilter::ALL.into_iter().filter(|filter| self.review.contains(filter)).collect()
     }
 
+    /// Whether any cull chip is active.
     pub fn has_review_filters(&self) -> bool {
         !self.review.is_empty()
     }
@@ -1130,6 +1231,7 @@ impl Browse {
         self.prune_selection();
     }
 
+    /// Clears all cull chips.
     pub fn clear_review(&mut self) {
         if !self.review.is_empty() {
             self.review.clear();
@@ -1138,10 +1240,12 @@ impl Browse {
         }
     }
 
+    /// Stored cull analysis for `photo`.
     pub fn analysis(&self, photo: &Path) -> Option<&Analysis> {
         self.analysis.get(&key_of(photo))
     }
 
+    /// Stores cull analysis for `photo`.
     pub fn set_analysis(&mut self, photo: &Path, analysis: Analysis) {
         self.analysis.insert(key_of(photo), analysis);
         self.touch();
@@ -1158,6 +1262,7 @@ impl Browse {
         self.touch();
     }
 
+    /// Drops stored cull analysis for `photo`.
     pub fn clear_analysis(&mut self, photo: &Path) {
         self.analysis.remove(&key_of(photo));
         self.touch();
@@ -1180,6 +1285,7 @@ impl Browse {
             .count()
     }
 
+    /// How many photographs have cull analysis.
     pub fn analyzed_count(&self) -> usize {
         self.photos.iter().filter(|photo| self.analysis.contains_key(&key_of(&photo.file.path))).count()
     }
@@ -1195,7 +1301,7 @@ impl Browse {
             .collect()
     }
 
-    /// The sharpest frame of a duplicate group; OpenPhotoCull's Pick Best uses
+    /// The sharpest frame of a duplicate group; `OpenPhotoCull`'s Pick Best uses
     /// the Laplacian variance for the same reason.
     pub fn best_duplicate(&self, photo: &Path) -> Option<&Browsed> {
         self.duplicate_members(photo).into_iter().max_by(|a, b| {
@@ -1217,6 +1323,7 @@ impl Browse {
 
     /// A plain click selects one and makes it current; Ctrl/Cmd toggles;
     /// Shift extends from the last click.
+    #[expect(clippy::fn_params_excessive_bools, reason = "command and shift are independent click modifiers")]
     pub fn click(&mut self, item: &Item, command: bool, shift: bool) {
         let order: Vec<Item> = self.shown().iter().map(|p| p.item()).collect();
         if command {
@@ -1228,6 +1335,7 @@ impl Browse {
         }
     }
 
+    /// Selects every shown photograph.
     pub fn select_all(&mut self) {
         let order: Vec<Item> = self.shown().iter().map(|p| p.item()).collect();
         self.selection.select_all(&order);
@@ -1248,7 +1356,7 @@ impl Browse {
     /// Rates `items`, 0 (none) to 5 stars, in their sidecars. Returns how many
     /// changed and the first reason one couldn't be saved.
     pub fn set_rating(&mut self, items: &[Item], stars: i64, app: &str) -> (usize, Option<String>) {
-        let stars = stars.clamp(0, 5) as u8;
+        let stars = u8::try_from(stars.clamp(0, 5)).unwrap_or(0);
         self.write_marks(items, Some(stars), None, app)
     }
 
@@ -1258,7 +1366,7 @@ impl Browse {
         let mut failure = None;
         for item in items {
             let Some(photo) = self.photos.iter().find(|p| p.file.path == item.photo) else { continue };
-            let stars = (photo.rating as i64 + by).clamp(0, 5) as u8;
+            let stars = u8::try_from((i64::from(photo.rating) + by).clamp(0, 5)).unwrap_or(0);
             let (did, why) = self.write_marks(std::slice::from_ref(item), Some(stars), None, app);
             changed += did;
             failure = failure.or(why);
@@ -1266,12 +1374,14 @@ impl Browse {
         (changed, failure)
     }
 
+    /// Sets or clears the flag on `items` in their sidecars.
     pub fn set_flag(&mut self, items: &[Item], flag: Option<Flag>, app: &str) -> (usize, Option<String>) {
         self.write_marks(items, None, Some(flag), app)
     }
 
     /// Writes a rating, a flag or both into each item's sidecar, and into the
     /// known table, so a file gone offline keeps them.
+    #[expect(clippy::option_option, reason = "outer None leaves flag unchanged, Some(None) clears it, Some(Some) sets it")]
     fn write_marks(&mut self, items: &[Item], rating: Option<u8>, flag: Option<Option<Flag>>, app: &str) -> (usize, Option<String>) {
         let mut changed = 0;
         let mut failure = None;
@@ -1296,7 +1406,7 @@ impl Browse {
             let variant = photo.variant.clone().unwrap_or_else(new_variant_id);
             let patch = Patch {
                 primary: photo.variant.is_none(),
-                rating: rating.map(|stars| stars as i64),
+                rating: rating.map(i64::from),
                 flag,
                 ..Patch::new(variant, photo.defaults_version, app)
             };
@@ -1309,8 +1419,8 @@ impl Browse {
                     let photo = &mut self.photos[index];
                     photo.rating = next_rating;
                     photo.flag = next_flag;
-                    let path = photo.file.path.clone();
-                    self.known.set(&path, next_rating, next_flag);
+                    let mark_path = photo.file.path.clone();
+                    self.known.set(&mark_path, next_rating, next_flag);
                     changed += 1;
                 }
                 Err(reason) => {
@@ -1346,6 +1456,7 @@ impl Browse {
     }
 
     /// The question before deleting `plan`.
+    #[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether the delete skips the bin")]
     pub fn delete_question(&self, plan: &DeletePlan, permanent: bool, bin: &dyn Bin) -> Question {
         plan.question(Item::file_name, permanent, bin.name())
     }
@@ -1353,6 +1464,7 @@ impl Browse {
     /// Moves each file of `plan` to `bin` (or removes it when the volume has
     /// none), returning where each went for Undo. A file that can't go is
     /// reported and the rest still do.
+    #[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether the delete skips the bin")]
     pub fn delete(&self, plan: &DeletePlan, permanent: bool, bin: &mut dyn Bin) -> (Vec<(PathBuf, PathBuf)>, Option<String>) {
         let mut moved = Vec::new();
         let mut failure = None;
@@ -1361,7 +1473,7 @@ impl Browse {
                 if !file.exists() {
                     continue;
                 }
-                let result = if permanent { bin.remove(&file).map(|_| file.clone()) } else { bin.trash(&file) };
+                let result = if permanent { bin.remove(&file).map(|()| file.clone()) } else { bin.trash(&file) };
                 match result {
                     Ok(landed) => {
                         if !permanent {
@@ -1397,7 +1509,7 @@ fn in_scope(folder: &str, scope: &str) -> bool {
 }
 
 /// A sidecar's marks, and what a write needs to patch it.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::fn_params_excessive_bools, reason = "single flag says whether sidecars are read")]
 fn read_marks(photo: &Path, sidecars: bool) -> (Option<String>, i64, u8, Option<Flag>, bool, Option<String>) {
     if !sidecars {
         return (None, LATEST_DEFAULTS, 0, None, false, None);
@@ -1409,7 +1521,7 @@ fn read_marks(photo: &Path, sidecars: bool) -> (Option<String>, i64, u8, Option<
             None => (None, found.defaults_version, 0, None, false, None),
         },
         Err(problem) => {
-            let name = photo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = photo.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             (None, LATEST_DEFAULTS, 0, None, false, Some(problem.message(&name)))
         }
     }
@@ -1418,9 +1530,10 @@ fn read_marks(photo: &Path, sidecars: bool) -> (Option<String>, i64, u8, Option<
 /// A variant id for a sidecar that had none: 8 lowercase hex digits, as macOS
 /// makes them.
 fn new_variant_id() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let mixed = (nanos as u64) ^ ((std::process::id() as u64) << 32);
-    format!("{:08x}", (mixed ^ (mixed >> 29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) as u32)
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let mixed = u64::try_from(nanos).unwrap_or(0) ^ (u64::from(std::process::id()) << 32);
+    let id = (mixed ^ (mixed >> 29)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!("{:08x}", u32::try_from(id & 0xFFFF_FFFF).unwrap_or(0))
 }
 
 /// A file's date as `12 Nov 2026, 14:03`, UTC as the file system wrote it
@@ -1432,13 +1545,14 @@ fn new_variant_id() -> String {
 pub fn modified_text(time: SystemTime) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let seconds = match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => after.as_secs() as i64,
-        Err(before) => -(before.duration().as_secs() as i64),
+        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => -i64::try_from(before.duration().as_secs()).unwrap_or(i64::MAX),
     };
     let days = seconds.div_euclid(86_400);
     let of_day = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
-    format!("{day} {} {year}, {:02}:{:02}", MONTHS[(month - 1) as usize], of_day / 3600, (of_day % 3600) / 60)
+    let month_index = usize::try_from(month.saturating_sub(1)).unwrap_or(0);
+    format!("{day} {} {year}, {:02}:{:02}", MONTHS[month_index], of_day / 3600, (of_day % 3600) / 60)
 }
 
 /// Howard Hinnant's days-from-civil, inverted: 1970-01-01 is day 0.
@@ -1450,8 +1564,8 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let day = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(0);
+    let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(0);
     (if month <= 2 { y + 1 } else { y }, month, day)
 }
 
@@ -1471,7 +1585,7 @@ mod tests {
             let file = dir.join(path);
             std::fs::write(&file, b"x").unwrap();
             if rating > 0 {
-                let patch = Patch { rating: Some(rating as i64), ..Patch::new("abcdef01", LATEST_DEFAULTS, "test") };
+                let patch = Patch { rating: Some(i64::from(rating)), ..Patch::new("abcdef01", LATEST_DEFAULTS, "test") };
                 let next = patch.applied(None).unwrap();
                 sidecar::write_raw(&file, next.as_ref()).unwrap();
             }
@@ -1528,7 +1642,7 @@ mod tests {
         assert_eq!(browse.shown().len(), 3, "a folder shows its own photographs");
         assert_eq!(browse.chips()[0].label(""), "a");
         browse.clear_filters();
-        assert!(browse.chips().is_empty());
+        assert_eq!(browse.chips(), []);
         assert_eq!(browse.shown().len(), 4);
         browse.set_sort(Sort::Rating);
         let ratings: Vec<u8> = browse.shown().iter().map(|p| p.rating).collect();
@@ -1655,7 +1769,7 @@ mod tests {
         let order: Vec<&str> = browse.shown().iter().map(|p| p.name()).collect();
         assert_eq!(order, ["four.jpg", "two.jpg", "one.jpg", "three.cr3"], "the later duplicate joins its group's first frame");
         assert_eq!(browse.duplicate_members(&two).len(), 2);
-        assert_eq!(browse.best_duplicate(&two).map(|photo| photo.name()), Some("four.jpg"), "the sharpest frame wins");
+        assert_eq!(browse.best_duplicate(&two).map(Browsed::name), Some("four.jpg"), "the sharpest frame wins");
 
         browse.set_set(Set::Picks);
         assert!(!browse.has_review_filters(), "a rail set clears the cull chips");
@@ -1685,7 +1799,7 @@ mod tests {
         assert_eq!(browse.shown().len(), 4, "warm");
         browse.set_catalog(Catalog::default());
         assert_eq!(browse.scan(true, true).unwrap(), 0);
-        assert!(browse.shown().is_empty());
+        assert_eq!(browse.shown().len(), 0);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1809,7 +1923,7 @@ mod tests {
     fn a_modified_date_reads_as_the_details_rail_says_it() {
         assert_eq!(modified_text(UNIX_EPOCH), "1 Jan 1970, 00:00");
         assert_eq!(modified_text(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)), "14 Nov 2023, 22:13");
-        assert_eq!(modified_text(UNIX_EPOCH + std::time::Duration::from_secs(1_702_944_780)), "19 Dec 2023, 00:13");
+        assert_eq!(modified_text(UNIX_EPOCH + std::time::Duration::from_mins(28_382_413)), "19 Dec 2023, 00:13");
     }
 
     #[test]

@@ -16,7 +16,7 @@
 //! preserved), so it does not move midgray.
 //!
 //! Properties preserved by construction: per-layer amplitudes, D(0), and
-//! D_max = sum A_i; identity at all defaults reproduces the fitted model.
+//! `D_max` = sum `A_i`; identity at all defaults reproduces the fitted model.
 
 use crate::params::CurvesMorphParams;
 use crate::profile::DensityCurvesModel;
@@ -204,7 +204,7 @@ fn brentq(f: &dyn Fn(f64) -> f64, xa: f64, xb: f64, xtol: f64) -> f64 {
             fblk = fpre;
         }
 
-        let delta = (xtol + RTOL * xcur.abs()) / 2.0;
+        let delta = f64::midpoint(xtol, RTOL * xcur.abs());
         let sbis = (xblk - xcur) / 2.0;
         if fcur == 0.0 || sbis.abs() < delta {
             return xcur;
@@ -315,7 +315,7 @@ pub fn morph_density_curves(
 /// morph. The total is the in-order sum of the layers, which is also how
 /// upstream's `apply_print_curves_morph` accumulates it, so both agree
 /// bit for bit.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "public plan type matches the engine stage signature")]
 pub fn morph_density_curves_with_layers(
     log_exposure: &[f64],
     model: &DensityCurvesModel,
@@ -417,7 +417,7 @@ mod parity_tests {
     }
 
     /// s023 print-curve morph regression guard. Morphed density curves for the
-    /// kodak_portra_endura fitted model are cross-checked against upstream
+    /// `kodak_portra_endura` fitted model are cross-checked against upstream
     /// experimental 28bf883's `morph_curves.py` (scipy `norm.cdf` + `brentq`)
     /// with a non-identity setting that exercises every control, including the
     /// developer-exhaustion offset solve.
@@ -494,8 +494,7 @@ mod parity_tests {
             for (c, (&got, expected)) in morphed[i].iter().zip(want).enumerate() {
                 assert!(
                     (got - expected).abs() <= 1e-9 + 1e-9 * expected.abs(),
-                    "row {i} ch {c}: {got} vs {}",
-                    expected
+                    "row {i} ch {c}: {got} vs {expected}"
                 );
             }
         }

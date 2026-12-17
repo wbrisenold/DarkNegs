@@ -56,7 +56,7 @@ fn preview_and_export_use_the_same_decoder() {
     assert_eq!(preview.colour.source, export.colour.source);
 }
 
-/// FlashRaw develops the whole frame, and the loader turns that into a smaller
+/// `FlashRaw` develops the whole frame, and the loader turns that into a smaller
 /// copy: the preview is reduced, not the whole frame thrown away.
 #[test]
 fn preview_is_actually_reduced() {

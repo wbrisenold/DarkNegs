@@ -26,5 +26,5 @@ metadata-only. Do not change the film maths or the current export bytes.
 - [ ] Unrelated local work, including the app canvas change, is preserved.
 
 **Notes:** This ticket closes the cleanup already started; it does not re-add
-GTK, wasm, Android or `vendor/`. The owner screen check is ticket 14; a build is
+GTK, wasm, Android or `vendor/`. The screen check is ticket 14; a build is
 not a screen pass.

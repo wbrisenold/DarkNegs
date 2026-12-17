@@ -59,7 +59,7 @@ impl Rgb {
     /// The colour's values in an image with this encoding.
     fn values(self, encoding: Encoding) -> [Scalar; 3] {
         let srgb = self.0.map(|v| {
-            let v = from_f32(v as f32 / 255.0);
+            let v = from_f32(f32::from(v) / 255.0);
             to_f32(if encoding.encoded { v } else { srgb_decode(v) })
         });
         encoding.from_srgb(srgb).map(from_f32)
@@ -74,7 +74,7 @@ impl FromStr for Rgb {
             hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid colour: {s} (expected #rrggbb)"
         );
-        let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+        let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).expect("validated hex colour channel");
         Ok(Self([channel(0), channel(2), channel(4)]))
     }
 }
@@ -128,7 +128,7 @@ impl BorderOptions {
 
 /// A margin of `fraction` of the long edge, rounded down.
 pub fn margin(width: u32, height: u32, fraction: f64) -> u32 {
-    (width.max(height) as f64 * fraction).floor() as u32
+    (f64::from(width.max(height)) * fraction).floor() as u32
 }
 
 /// White margin on every side: 3% of the long edge, as in the Python GUI.
@@ -138,13 +138,13 @@ pub fn white_margin(width: u32, height: u32) -> u32 {
 
 /// Width of the keyline's line, `fraction` of the long edge.
 pub fn keyline_width(width: u32, height: u32, fraction: f64) -> u32 {
-    ((width.max(height) as f64 * fraction).round() as u32).max(1)
+    ((f64::from(width.max(height)) * fraction).round() as u32).max(1)
 }
 
 /// The film frame's (inset, nine-patch size). The inset grows the canvas
 /// a little; the frame's irregular edge still overlaps the photograph.
 pub fn film_geometry(width: u32, height: u32) -> (u32, u32) {
-    let short = width.min(height) as f64;
+    let short = f64::from(width.min(height));
     (
         ((short * 0.003).round() as u32).max(1),
         ((short * 0.025).round() as u32).max(2),
@@ -322,9 +322,9 @@ fn framed_rgb8(
 }
 
 fn overlay_nine_patch_rgb8(out: &mut [u8], dw: u32, dh: u32, mut texture: RgbaImage, pad: u32) {
-    let scale = dw.min(dh) as f64 / texture.width().min(texture.height()) as f64;
+    let scale = f64::from(dw.min(dh)) / f64::from(texture.width().min(texture.height()));
     if scale < 1.0 {
-        let size = |v: u32| ((v as f64 * scale).round() as u32).max(2 * pad + 1);
+        let size = |v: u32| ((f64::from(v) * scale).round() as u32).max(2 * pad + 1);
         texture = imageops::resize(
             &texture,
             size(texture.width()),
@@ -332,7 +332,7 @@ fn overlay_nine_patch_rgb8(out: &mut [u8], dw: u32, dh: u32, mut texture: RgbaIm
             imageops::FilterType::Triangle,
         );
     }
-    let scale = dw.min(dh) as f64 / texture.width().min(texture.height()) as f64;
+    let scale = f64::from(dw.min(dh)) / f64::from(texture.width().min(texture.height()));
     let xs = axis(dw, texture.width(), scale, pad);
     let ys = axis(dh, texture.height(), scale, pad);
     let (tw, texels) = (texture.width() as usize, texture.as_raw());
@@ -346,20 +346,20 @@ fn overlay_nine_patch_rgb8(out: &mut [u8], dw: u32, dh: u32, mut texture: RgbaIm
                     ((y1 * tw + x0) * 4, (1.0 - fx) * fy),
                     ((y1 * tw + x1) * 4, fx * fy),
                 ];
-                let alpha: f32 = taps.iter().map(|&(i, k)| texels[i + 3] as f32 * k).sum::<f32>() / 255.0;
+                let alpha: f32 = taps.iter().map(|&(i, k)| f32::from(texels[i + 3]) * k).sum::<f32>() / 255.0;
                 if alpha <= 0.0 {
                     continue;
                 }
                 for c in 0..3 {
-                    let tex: f32 = taps.iter().map(|&(i, k)| texels[i + c] as f32 * k).sum::<f32>() / 255.0;
-                    let dst = pixel[c] as f32 / 255.0;
+                    let tex: f32 = taps.iter().map(|&(i, k)| f32::from(texels[i + c]) * k).sum::<f32>() / 255.0;
+                    let dst = f32::from(pixel[c]) / 255.0;
                     pixel[c] = ((tex * alpha + dst * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
                 }
             }
         });
 }
 
-fn overlay_strip_rgb8(out: &mut [u8], width: u32, _height: u32, renderer: &Renderer) {
+fn overlay_strip_rgb8(out: &mut [u8], width: u32, _height: u32, renderer: &Renderer<'_>) {
     let encoding = Encoding::new("sRGB", true);
     let w = width as usize;
     out.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
@@ -371,7 +371,7 @@ fn overlay_strip_rgb8(out: &mut [u8], width: u32, _height: u32, renderer: &Rende
             }
             let colour = encoding.from_linear_srgb([r, g, b]);
             for (value, c) in pixel.iter_mut().zip(colour) {
-                let dst = *value as f32 / 255.0;
+                let dst = f32::from(*value) / 255.0;
                 *value = ((c * alpha + dst * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
             }
         }
@@ -394,7 +394,7 @@ impl FilmFormat {
     /// The format whose frame matches a `width` × `height` photograph in
     /// either orientation, to within 1%. The border hides the difference.
     pub fn of(width: u32, height: u32) -> Option<Self> {
-        let ratio = width.max(height) as f64 / width.min(height).max(1) as f64;
+        let ratio = f64::from(width.max(height)) / f64::from(width.min(height).max(1));
         [(Self::Full, 1.5), (Self::Half, 4.0 / 3.0)]
             .into_iter()
             .find(|&(_, frame)| (ratio / frame - 1.0).abs() <= 0.01)
@@ -491,7 +491,7 @@ pub fn add_border_with(
 
 /// Draws the 35mm strip over `out`, which is the strip's canvas, at the
 /// canvas's own resolution.
-fn overlay_strip(out: &mut ImageBuf, renderer: &Renderer, encoding: Encoding) {
+fn overlay_strip(out: &mut ImageBuf, renderer: &Renderer<'_>, encoding: Encoding) {
     let width = out.width as usize;
     out.data
         .par_chunks_exact_mut(width * 3)
@@ -564,9 +564,9 @@ fn overlay_nine_patch(out: &mut ImageBuf, mut texture: RgbaImage, pad: u32, enco
     let (dw, dh) = (out.width, out.height);
     // Scale with the short side. Shrink once up front, so minification
     // doesn't alias; bilinear sampling is enough for magnification.
-    let scale = dw.min(dh) as f64 / texture.width().min(texture.height()) as f64;
+    let scale = f64::from(dw.min(dh)) / f64::from(texture.width().min(texture.height()));
     if scale < 1.0 {
-        let size = |v: u32| ((v as f64 * scale).round() as u32).max(2 * pad + 1);
+        let size = |v: u32| ((f64::from(v) * scale).round() as u32).max(2 * pad + 1);
         texture = imageops::resize(
             &texture,
             size(texture.width()),
@@ -574,12 +574,12 @@ fn overlay_nine_patch(out: &mut ImageBuf, mut texture: RgbaImage, pad: u32, enco
             imageops::FilterType::Triangle,
         );
     }
-    let scale = dw.min(dh) as f64 / texture.width().min(texture.height()) as f64;
+    let scale = f64::from(dw.min(dh)) / f64::from(texture.width().min(texture.height()));
     let xs = axis(dw, texture.width(), scale, pad);
     let ys = axis(dh, texture.height(), scale, pad);
     let color: Vec<f32> = (0..=255u8)
         .map(|v| {
-            let v = from_f32(v as f32 / 255.0);
+            let v = from_f32(f32::from(v) / 255.0);
             to_f32(if encoding.encoded { v } else { srgb_decode(v) })
         })
         .collect();
@@ -597,7 +597,7 @@ fn overlay_nine_patch(out: &mut ImageBuf, mut texture: RgbaImage, pad: u32, enco
                 ];
                 let alpha: f32 = taps
                     .iter()
-                    .map(|&(i, k)| texels[i + 3] as f32 * k)
+                    .map(|&(i, k)| f32::from(texels[i + 3]) * k)
                     .sum::<f32>()
                     / 255.0;
                 if alpha <= 0.0 {
@@ -621,7 +621,7 @@ fn overlay_nine_patch(out: &mut ImageBuf, mut texture: RgbaImage, pad: u32, enco
 /// the weight of the second. The first and last `pad` pixels map 1:1 (at
 /// `scale`) to the texture's ends; the middle stretches.
 fn axis(dest: u32, tex: u32, scale: f64, pad: u32) -> Vec<(usize, usize, f32)> {
-    let (dest, tex, pad) = (dest as f64, tex as f64, pad as f64);
+    let (dest, tex, pad) = (f64::from(dest), f64::from(tex), f64::from(pad));
     let tex_pad = pad / scale;
     (0..dest as usize)
         .map(|d| {
@@ -677,7 +677,7 @@ mod tests {
             let p = [(i % 251) as u8, ((i * 7) % 251) as u8, ((i * 13) % 251) as u8];
             rgb.extend_from_slice(&p);
             for v in p {
-                f32_data.push(from_f32(v as f32 / 255.0));
+                f32_data.push(from_f32(f32::from(v) / 255.0));
             }
         }
         let img = ImageBuf::from_data(w, h, f32_data);
@@ -695,7 +695,7 @@ mod tests {
                 .zip(&u8_out)
                 .map(|(&f, &u)| {
                     let q = (to_f32(f).clamp(0.0, 1.0) * 255.0).round() as i32;
-                    (q - u as i32).abs()
+                    (q - i32::from(u)).abs()
                 })
                 .max()
                 .unwrap_or(0);
@@ -769,7 +769,7 @@ mod tests {
 
     /// In another output space a border keeps its sRGB colour (the same
     /// XYZ), and white stays white: in Display P3, encoded and linear, and in
-    /// ProPhoto RGB with its D50 white.
+    /// `ProPhoto` RGB with its D50 white.
     #[test]
     fn border_colours_are_converted_to_the_output_space() {
         use spektrafilm_math::colorspace::{RgbColourspace, SRGB, mat3_vec_f64};
@@ -779,7 +779,7 @@ mod tests {
             ..Default::default()
         };
         let srgb_lin =
-            [0x20, 0x40, 0x60].map(|v| to_f32(srgb_decode(from_f32(v as f32 / 255.0))) as f64);
+            [0x20, 0x40, 0x60].map(|v| f64::from(to_f32(srgb_decode(from_f32(v as f32 / 255.0)))));
         let srgb_xyz = mat3_vec_f64(&SRGB.rgb_to_xyz, srgb_lin);
         for encoded in [true, false] {
             let encoding = Encoding::new("Display P3", encoded);
@@ -1103,9 +1103,9 @@ mod tests {
             // the 35 mm film is 24 mm of picture and 11 mm of rebate.
             let full = w.max(h) * 2 == w.min(h) * 3;
             let (along, across) = if full == (w > h) {
-                (out.width as f64 / w as f64, out.height as f64 / h as f64)
+                (f64::from(out.width) / f64::from(w), f64::from(out.height) / f64::from(h))
             } else {
-                (out.height as f64 / h as f64, out.width as f64 / w as f64)
+                (f64::from(out.height) / f64::from(h), f64::from(out.width) / f64::from(w))
             };
             // 38 mm of strip per 36 mm frame, 19 mm per 18 mm half-frame.
             assert!((along - 19.0 / 18.0).abs() < 0.01, "{w}x{h}: {along}");
@@ -1129,7 +1129,7 @@ mod tests {
         let strip = Strip::new("kodak_gold_200", FilmFormat::Full);
         assert_eq!((out.width, out.height), strip.canvas(604, 400));
         // Just outside the window, at mid-height, is rebate, not photograph.
-        let edge = (Strip::window(FilmFormat::Full)[0] * out.width as f64) as u32;
+        let edge = (Strip::window(FilmFormat::Full)[0] * f64::from(out.width)) as u32;
         assert!(out.get(edge.saturating_sub(2), out.height / 2)[0] < from_f32(0.05));
     }
 

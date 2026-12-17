@@ -61,7 +61,7 @@ pub fn loose_key(path: &str, size: Option<u64>, modified: f64, variant: Option<&
 
 /// The size, modified date and variant fields both names share.
 fn metadata_fields(size: Option<u64>, modified: f64, variant: Option<&str>) -> String {
-    let size = size.map(|s| s as i64).unwrap_or(-1);
+    let size = size.and_then(|s| i64::try_from(s).ok()).unwrap_or(-1);
     format!("{size}|{}|{}", swift_double_description(modified), variant.unwrap_or(""))
 }
 
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(look(edited.at("variants.0.edits"), 1), "985b4de09687919077268fdaea434fc5");
         let unknown = Json::parse(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/sidecar-fixtures/unknown-keys.negs")).unwrap()).unwrap();
         assert_eq!(look(unknown.at("variants.0.edits"), 1), "22852722f050561828671317f713a2dd");
-        assert_eq!(key("/Users/x/IMG_0412.CR3", Some(24117248), 1731859200.123456, Some("a1"), "0123abcd", "stamp"), "05cf6e41a8da7e01edd4224ba2e67fba");
-        assert_eq!(key("/Users/x/IMG_0412.CR3", Some(24117248), 1731859200.0, None, "0123abcd", "stamp"), "6ef3fce8782ef750c9b799f8fe36ae52");
+        assert_eq!(key("/Users/x/IMG_0412.CR3", Some(24_117_248), 1_731_859_200.123_456, Some("a1"), "0123abcd", "stamp"), "05cf6e41a8da7e01edd4224ba2e67fba");
+        assert_eq!(key("/Users/x/IMG_0412.CR3", Some(24_117_248), 1_731_859_200.0, None, "0123abcd", "stamp"), "6ef3fce8782ef750c9b799f8fe36ae52");
     }
 }

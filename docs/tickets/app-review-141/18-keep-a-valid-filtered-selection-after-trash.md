@@ -12,7 +12,7 @@ Choose the surviving neighbour from the removed grid item's position. Carry the 
 
 - [ ] With A open, select rejected B in the grid and trash it while rejected C remains. Select C from B's position, or the preceding visible item at the end. Leave no selection when empty. Undo restores the files and selection. A failed move preserves the surviving selection.
 - [ ] Cover a middle frame, the last visible frame and the only match. A removed item cannot remain the target of the next command.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

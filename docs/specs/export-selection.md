@@ -85,8 +85,8 @@ They already carry a list of photographs; the list was one item long.
   tile alone.
 - `./bin/tpl build` proves the app compiles. `./bin/tpl check` proves the
   repository structure. Neither proves the screen.
-- The owner selects three Library photographs, exports from the context menu and
-  counts the files. The agent does not drive or screenshot the app.
+- The agent selects three Library photographs in isolated headless Sway, exports from the
+  context menu and counts the files.
 
 ## Out of Scope
 

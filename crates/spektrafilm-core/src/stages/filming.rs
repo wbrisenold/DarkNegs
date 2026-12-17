@@ -17,6 +17,10 @@ fn stage_timings_enabled() -> bool {
     std::env::var_os("SPEKTRAFILM_STAGE_TIMINGS").is_some()
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "stage timing diagnostics are opt-in via SPEKTRAFILM_STAGE_TIMINGS"
+)]
 fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
     if enabled {
         eprintln!("stage {stage}: {} ms", start.elapsed().as_millis());
@@ -31,7 +35,7 @@ fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
 /// moves by one ulp for about 0.6% of exposures. The auto-exposure scale is
 /// rounded from f64 the same way.
 fn exp2_f32(x: f32) -> f32 {
-    (x as f64).exp2() as f32
+    f64::from(x).exp2() as f32
 }
 
 /// Compute pixel size in micrometers from film format and image dimensions.
@@ -42,7 +46,7 @@ pub fn pixel_size_um(film_format_mm: f32, width: u32, height: u32) -> f32 {
 /// The pixel size the grain model sees, in f64 as upstream computes it: the
 /// particle counts scale with its square.
 pub fn grain_pixel_size_um(params: &RuntimeParams, width: u32, height: u32) -> f64 {
-    params.camera.film_format_mm as f64 * 1000.0 / width.max(height) as f64
+    f64::from(params.camera.film_format_mm) * 1000.0 / f64::from(width.max(height))
 }
 
 /// A small full-frame exposure meter. Area averaging is antialiased, preserves
@@ -55,8 +59,8 @@ pub fn metering_preview(image: &ImageBuf) -> ImageBuf {
     if max_dim <= MAX_SIZE {
         return image.clone();
     }
-    let scale = MAX_SIZE as f64 / max_dim as f64;
-    let dim = |value: u32| ((value as f64 * scale).round() as u32).max(1);
+    let scale = f64::from(MAX_SIZE) / f64::from(max_dim);
+    let dim = |value: u32| ((f64::from(value) * scale).round() as u32).max(1);
     crate::preview::downsample_area(image, (dim(image.width), dim(image.height)))
 }
 
@@ -75,8 +79,8 @@ pub fn metering_preview_streaming<E>(
     if max_dim <= MAX_SIZE {
         return extract_rows(0, h);
     }
-    let scale = MAX_SIZE as f64 / max_dim as f64;
-    let dim = |value: u32| ((value as f64 * scale).round() as u32).max(1);
+    let scale = f64::from(MAX_SIZE) / f64::from(max_dim);
+    let dim = |value: u32| ((f64::from(value) * scale).round() as u32).max(1);
     let (dw, dh) = (dim(w) as usize, dim(h) as usize);
 
     let spans = |src: usize, dst: usize| -> Vec<(usize, Vec<f32>)> {
@@ -196,12 +200,12 @@ fn meter_field(lum: &[f64], sw: usize, sh: usize, method: &str) -> Option<f64> {
 
         "median" => {
             let mut sorted = lum.to_vec();
-            sorted.sort_by(|a, b| a.total_cmp(b));
+            sorted.sort_by(f64::total_cmp);
             let n = sorted.len();
             if n % 2 == 1 {
                 sorted[n / 2]
             } else {
-                0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
+                f64::midpoint(sorted[n / 2 - 1], sorted[n / 2])
             }
         }
 
@@ -267,7 +271,7 @@ fn meter_field(lum: &[f64], sw: usize, sh: usize, method: &str) -> Option<f64> {
                     let dy = (r as f64 - (n_rows - 1) as f64 / 2.0) / ((n_rows - 1) as f64 / 2.0);
                     let dx = (c as f64 - (n_cols - 1) as f64 / 2.0) / ((n_cols - 1) as f64 / 2.0);
                     let dist = (dx * dx + dy * dy).sqrt() / 2.0f64.sqrt();
-                    weights.push(0.5 * (1.0 + (std::f64::consts::PI * dist).cos()));
+                    weights.push(f64::midpoint(1.0, (std::f64::consts::PI * dist).cos()));
                 }
             }
             let wsum: f64 = weights.iter().sum();
@@ -438,7 +442,7 @@ pub(crate) fn prepare_input_from(
 /// see [`measure_raw_autoexposure_ev`]). Upstream scales the film raw; the
 /// upsampler is homogeneous in the input RGB, so scaling the RGB first is
 /// the same.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 pub fn expose(
     image: ImageBuf,
     film: &Profile,
@@ -463,7 +467,7 @@ pub fn expose(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 pub(crate) fn expose_tiled(
     image: ImageBuf,
     _film: &Profile,
@@ -502,9 +506,9 @@ pub(crate) fn expose_tiled(
     if hal_boost.boost_ev != 0.0 {
         raw = spektrafilm_model::diffusion::boost_highlights(
             &raw,
-            hal_boost.boost_ev as f64,
-            hal_boost.boost_range as f64,
-            hal_boost.protect_ev as f64,
+            f64::from(hal_boost.boost_ev),
+            f64::from(hal_boost.boost_range),
+            f64::from(hal_boost.protect_ev),
         );
     }
 
@@ -518,11 +522,11 @@ pub(crate) fn expose_tiled(
             spektrafilm_model::diffusion::apply_diffusion_filter_blur(
                 &raw,
                 &dm,
-                pix_um as f64,
+                f64::from(pix_um),
                 backend,
             )
         } else {
-            spektrafilm_model::diffusion::apply_diffusion_filter_um(&raw, &dm, pix_um as f64)
+            spektrafilm_model::diffusion::apply_diffusion_filter_um(&raw, &dm, f64::from(pix_um))
         };
     }
 
@@ -607,7 +611,7 @@ pub fn dir_couplers_model(
     )
 }
 
-/// Develop: log_raw → density_cmy via density curves + DIR couplers + grain.
+/// Develop: `log_raw` → `density_cmy` via density curves + DIR couplers + grain.
 pub fn develop(
     log_raw: ImageBuf,
     film: &Profile,
@@ -808,9 +812,9 @@ mod tests {
             let mut data = Vec::with_capacity((w * h * 3) as usize);
             for y in 0..h {
                 for x in 0..w {
-                    let r = ((x as f64 * 0.37 + y as f64 * 0.19).sin() * 0.5 + 0.5) * 1.3;
-                    let g = ((x as f64 * 0.13 - y as f64 * 0.41).cos() * 0.5 + 0.5) * 0.9;
-                    let b = ((x ^ y) as f64 % 97.0) / 97.0;
+                    let r = ((f64::from(x) * 0.37 + f64::from(y) * 0.19).sin() * 0.5 + 0.5) * 1.3;
+                    let g = ((f64::from(x) * 0.13 - f64::from(y) * 0.41).cos() * 0.5 + 0.5) * 0.9;
+                    let b = (f64::from(x ^ y) % 97.0) / 97.0;
                     data.extend_from_slice(&[from_f64(r), from_f64(g), from_f64(b)]);
                 }
             }

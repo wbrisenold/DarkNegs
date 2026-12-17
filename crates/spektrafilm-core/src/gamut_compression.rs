@@ -1,12 +1,12 @@
 //! Output gamut compression — port of upstream spektrafilm's
-//! `utils/gamut_compression.compress_rgb` (oklch / oklrab / cam16ucs / aces_rgc).
+//! `utils/gamut_compression.compress_rgb` (oklch / oklrab / cam16ucs / `aces_rgc`).
 //!
 //! The scan produces linear RGB in the output color space (sRGB). Colors
 //! outside the output cube would otherwise be hard-clipped to `[0, 1]` at
 //! encode. The `oklch` compressor instead reduces *perceptual chroma*
-//! smoothly: linear RGB → XYZ → OkLab → OkLch `(L, C, h)`, look up the
+//! smoothly: linear RGB → XYZ → `OkLab` → `OkLch` `(L, C, h)`, look up the
 //! max in-gamut chroma `C_max(L, h)` for the output cube, apply a Reinhard
-//! knee to `C / C_max`, and reconstruct — preserving OkLab hue and
+//! knee to `C / C_max`, and reconstruct — preserving `OkLab` hue and
 //! lightness. A one-sided lightness compression first rolls super-bright
 //! highlights (`L > white`) back into range.
 //!
@@ -93,7 +93,7 @@ const OKLRAB_K3: f64 = (1.0 + OKLRAB_K1) / (1.0 + OKLRAB_K2);
 #[inline]
 fn oklab_l_to_lr(l: f64) -> f64 {
     let t = OKLRAB_K3 * l - OKLRAB_K1;
-    0.5 * (t + (t * t + 4.0 * OKLRAB_K2 * OKLRAB_K3 * l).sqrt())
+    f64::midpoint(t, (t * t + 4.0 * OKLRAB_K2 * OKLRAB_K3 * l).sqrt())
 }
 
 #[inline]
@@ -125,7 +125,7 @@ fn h_grid(j: usize) -> f64 {
 #[derive(Clone, Copy, PartialEq)]
 enum Space {
     Oklch,
-    /// OkLab with the Ottosson Lr-rebased lightness on the L axis.
+    /// `OkLab` with the Ottosson Lr-rebased lightness on the L axis.
     Oklrab,
     Cam16ucs,
 }
@@ -171,7 +171,7 @@ impl Space {
             _ => lookup,
         }
     }
-    /// `(l_min, l_max, chroma_upper)` — the C_max table's lightness-axis
+    /// `(l_min, l_max, chroma_upper)` — the `C_max` table's lightness-axis
     /// bounds and the bisection's chroma ceiling, fixed per space as
     /// upstream's `_get_output_c_max_table` fixes them for every output.
     fn table_geometry(self) -> (f64, f64, f64) {
@@ -200,12 +200,12 @@ pub struct OutputGamutCompress {
     output: &'static RgbColourspace,
     knee: (f64, f64, f64),
     lightness: Option<(f64, f64, f64)>,
-    /// Perceptual lightness of the output white (1.0 for OkLab, ~100 for CAM16-UCS).
+    /// Perceptual lightness of the output white (1.0 for `OkLab`, ~100 for CAM16-UCS).
     l_white: f64,
     /// Lightness-axis bounds of the `C_max` table grid.
     l_min: f64,
     l_max: f64,
-    /// `C_max(L, h)` table, row-major `[N_L][N_H]`. Empty for off/aces_rgc.
+    /// `C_max(L, h)` table, row-major `[N_L][N_H]`. Empty for `off/aces_rgc`.
     /// Shared via the process-wide cache — the table depends only on the
     /// perceptual space and the output colourspace (the knee/lightness
     /// params don't enter the bake),
@@ -242,13 +242,13 @@ impl OutputGamutCompress {
     pub fn build(params: &OutputGamutCompressParams, output_color_space: &str) -> Self {
         let output = RgbColourspace::output(output_color_space);
         let knee = (
-            params.knee[0] as f64,
-            params.knee[1] as f64,
-            params.knee[2] as f64,
+            f64::from(params.knee[0]),
+            f64::from(params.knee[1]),
+            f64::from(params.knee[2]),
         );
         let lightness = params
             .lightness_compression
-            .map(|l| (l[0] as f64, l[1] as f64, l[2] as f64));
+            .map(|l| (f64::from(l[0]), f64::from(l[1]), f64::from(l[2])));
         // aces_rgc is per-channel in RGB (no perceptual space / table / lightness).
         if params.algorithm == "aces_rgc" {
             return Self {
@@ -481,10 +481,10 @@ fn xyz_to_cam16ucs(cs: &RgbColourspace, xyz: [f64; 3]) -> [f64; 3] {
     let a_resp = (2.0 * ra + ga + ba / 20.0 - 0.305) * CAM16_N_BB;
     let jj = 100.0 * spow(a_resp / a_w, CAM16_C * CAM16_Z);
     let denom = ra + ga + 21.0 * ba / 20.0;
-    let t = if denom != 0.0 {
-        (50000.0 / 13.0) * CAM16_N_C * CAM16_N_CB * (e_t * (a * a + b * b).sqrt()) / denom
-    } else {
+    let t = if denom == 0.0 {
         0.0
+    } else {
+        (50000.0 / 13.0) * CAM16_N_C * CAM16_N_CB * (e_t * (a * a + b * b).sqrt()) / denom
     };
     let cc = spow(t, 0.9) * spow(jj / 100.0, 0.5) * spow(1.64 - 0.29f64.powf(CAM16_N), 0.73);
     let m = cc * CAM16_F_L.powf(0.25);
@@ -590,12 +590,12 @@ fn cmax_table_cached(space: Space, cs: &'static RgbColourspace) -> Arc<Vec<f64>>
     };
     let key = (key, cs.name);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let cached = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    let cached = cache.lock().expect("lock poisoned").get(&key).cloned();
     if let Some(table) = cached {
         return table;
     }
     let table = Arc::new(build_cmax_table(space, cs));
-    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, table.clone());
+    cache.lock().expect("lock poisoned").insert(key, table.clone());
     table
 }
 
@@ -621,7 +621,7 @@ fn build_cmax_table(space: Space, cs: &RgbColourspace) -> Vec<f64> {
                 let mut lo = 0.0f64;
                 let mut hi = chroma_upper;
                 for _ in 0..N_BISECT {
-                    let mid = (lo + hi) * 0.5;
+                    let mid = f64::midpoint(lo, hi);
                     let rgb = space.to_rgb(cs, [l, mid * cos_h, mid * sin_h]);
                     let in_gamut = rgb.iter().all(|&v| (-1e-6..=1.0 + 1e-6).contains(&v));
                     if in_gamut {
@@ -778,7 +778,7 @@ mod tests {
         );
     }
 
-    /// Regression guard: aces_rgc reference rows from `compress_rgb_aces_rgc`
+    /// Regression guard: `aces_rgc` reference rows from `compress_rgb_aces_rgc`
     /// (per-channel knee, no lightness/table).
     #[test]
     fn aces_rgc_matches_python_reference() {

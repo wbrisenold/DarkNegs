@@ -2,7 +2,7 @@
 //! film → print → scan, with the film's and the paper's exposure per grey,
 //! and the photograph's film exposure as a histogram.
 //!
-//! Adapted from SpektraMac's `ToneGraph` / `toneGraph(controls:)` (GPL-3.0).
+//! Adapted from `SpektraMac`'s `ToneGraph` / `toneGraph(controls:)` (GPL-3.0).
 use serde::Serialize;
 use spektrafilm_math::{image::ImageBuf, precision::from_f64};
 
@@ -52,7 +52,7 @@ pub struct ToneCurve {
 fn triples(image: &ImageBuf, scale: f64) -> Vec<[f64; 3]> {
     image
         .pixels()
-        .map(|p| [0, 1, 2].map(|c| p[c] as f64 * scale))
+        .map(|p| [0, 1, 2].map(|c| f64::from(p[c]) * scale))
         .collect()
 }
 
@@ -63,7 +63,7 @@ pub fn tone_curve(pipeline: &Pipeline, count: usize) -> ToneCurve {
     // Camera exposure compensation scales the film's exposure; the ramp
     // undoes it, so it spans the same film exposures at any compensation.
     // (It stays in the params: the enlarger's exposure compensation reads it.)
-    let ev = pipeline.params.camera.exposure_compensation_ev as f64;
+    let ev = f64::from(pipeline.params.camera.exposure_compensation_ev);
     let mut ramp = ImageBuf::new(count as u32, 1);
     for (i, pixel) in ramp.pixels_mut().enumerate() {
         let stops = STOPS.0 + (STOPS.1 - STOPS.0) * i as f64 / (count - 1) as f64;
@@ -82,7 +82,7 @@ pub fn tone_curve(pipeline: &Pipeline, count: usize) -> ToneCurve {
 /// as stops, before the exposure scale.
 pub fn raw_stops(raw: &ImageBuf) -> Vec<[f32; 3]> {
     raw.pixels()
-        .map(|p| [0, 1, 2].map(|c| ((p[c] as f64).max(1e-10).log2()) as f32))
+        .map(|p| [0, 1, 2].map(|c| (f64::from(p[c]).max(1e-10).log2()) as f32))
         .collect()
 }
 
@@ -93,7 +93,7 @@ pub fn film_histogram(stops: &[[f32; 3]], ev: f64, bins: usize) -> [Vec<u32>; 3]
     let scale = bins as f64 / (STOPS.1 - STOPS.0);
     for pixel in stops {
         for c in 0..3 {
-            let bin = ((pixel[c] as f64 + ev - STOPS.0) * scale).floor();
+            let bin = ((f64::from(pixel[c]) + ev - STOPS.0) * scale).floor();
             counts[c][bin.clamp(0.0, bins as f64 - 1.0) as usize] += 1;
         }
     }

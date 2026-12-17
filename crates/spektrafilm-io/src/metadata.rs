@@ -85,6 +85,7 @@ impl ImageMetadata {
     /// The same records with the GPS block dropped. The GPS IFD is the only
     /// place a position is written, so removing it leaves camera, lens and
     /// exposure intact.
+    #[must_use]
     pub fn without_location(&self) -> Self {
         let mut copy = self.clone();
         copy.exif.gps = None;

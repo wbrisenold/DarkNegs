@@ -60,7 +60,7 @@ mod tests {
 
         let (tc, b) = spectral::rgb_to_tc_b(gray, "sRGB", ref_illuminant, false, true);
         eprintln!("Rust tc: [{:.12}, {:.12}]", tc.0, tc.1);
-        eprintln!("Rust b: {:.12}", b);
+        eprintln!("Rust b: {b:.12}");
         eprintln!("Python tc: [0.445625560000, 0.520476270000]");
         eprintln!("Python b: 0.529581030000");
 
@@ -100,7 +100,7 @@ mod tests {
 
         // Step 3: Midgray normalization
         let norm = spectral_service::compute_midgray_normalization(&sensitivity, ref_illuminant);
-        eprintln!("\nMidgray norm factor: {:.10}", norm);
+        eprintln!("\nMidgray norm factor: {norm:.10}");
         eprintln!("Python: raw at gray ≈ [1.0, 1.0, 1.0] (pre-normalized in LUT)");
 
         // Step 4: LUT lookup at gray tc
@@ -176,9 +176,9 @@ mod tests {
             );
             let rpx = raw_im.get(0, 0);
             let log_raw_dbg: [f64; 3] = [
-                (rpx[0] as f64 + 1e-10).log10(),
-                (rpx[1] as f64 + 1e-10).log10(),
-                (rpx[2] as f64 + 1e-10).log10(),
+                (f64::from(rpx[0]) + 1e-10).log10(),
+                (f64::from(rpx[1]) + 1e-10).log10(),
+                (f64::from(rpx[2]) + 1e-10).log10(),
             ];
             eprintln!(
                 "log_raw debug: [{:.16e}, {:.16e}, {:.16e}]",
@@ -202,14 +202,14 @@ mod tests {
             })
             .collect();
         let print_illu: Vec<f64> = crate::enlarger::ILLUMINANT_TH_KG3_DEFAULT_FILTERS_F64.to_vec();
-        let midgray_sd_f64: Vec<f64> = midgray_sd.to_vec();
+        let midgray_sd_f64: Vec<f64> = midgray_sd;
         let exp_factor =
             crate::enlarger::compute_exposure_factor(&midgray_sd_f64, &print_illu, &print_sens);
-        eprintln!("exposure_factor: {:.17}", exp_factor);
+        eprintln!("exposure_factor: {exp_factor:.17}");
         eprintln!("Python factor:   0.96508444181716679");
     }
 
-    /// Verify GPU hanatos2025_rgb_to_raw matches CPU implementation pixel-for-pixel.
+    /// Verify GPU `hanatos2025_rgb_to_raw` matches CPU implementation pixel-for-pixel.
     #[test]
     fn hanatos_gpu_vs_cpu() {
         use crate::params::RuntimeParams;
@@ -248,9 +248,9 @@ mod tests {
         );
         eprintln!(
             "CPU raw: [{:.16}, {:.16}, {:.16}]",
-            cpu_out.get(0, 0)[0] as f64,
-            cpu_out.get(0, 0)[1] as f64,
-            cpu_out.get(0, 0)[2] as f64
+            f64::from(cpu_out.get(0, 0)[0]),
+            f64::from(cpu_out.get(0, 0)[1]),
+            f64::from(cpu_out.get(0, 0)[2])
         );
 
         if let Some(gpu) = spektrafilm_gpu::wgpu_backend::WgpuBackend::new() {
@@ -259,16 +259,16 @@ mod tests {
                 gpu.hanatos2025_rgb_to_raw(&img, &tc_lut, "sRGB", &ILLUMINANT_D55, false, true);
             eprintln!(
                 "GPU raw: [{:.16}, {:.16}, {:.16}]",
-                gpu_out.get(0, 0)[0] as f64,
-                gpu_out.get(0, 0)[1] as f64,
-                gpu_out.get(0, 0)[2] as f64
+                f64::from(gpu_out.get(0, 0)[0]),
+                f64::from(gpu_out.get(0, 0)[1]),
+                f64::from(gpu_out.get(0, 0)[2])
             );
         } else {
             eprintln!("GPU not available — skipping");
         }
     }
 
-    /// Verify erf4 bandpass window matches Python for kodak_portra_400 params.
+    /// Verify erf4 bandpass window matches Python for `kodak_portra_400` params.
     #[test]
     fn erf4_window_parity() {
         let params = [433.49234895_f64, 31.55901378, 593.13407317, 68.76320496];
@@ -277,7 +277,7 @@ mod tests {
         let (c_uv, sigma_uv, c_ir, sigma_ir) = (params[0], params[1], params[2], params[3]);
         for (i, py_expected) in &[(0usize, 0.0449946_f64), (40, 0.57573793), (80, 0.00328858)] {
             let wl = 380.0 + (*i as f64) * 5.0;
-            let edge_uv = 0.5 * (1.0 + erf_local((wl - c_uv) / (sigma_uv * sqrt2)));
+            let edge_uv = f64::midpoint(1.0, erf_local((wl - c_uv) / (sigma_uv * sqrt2)));
             let edge_ir = 0.5 * (1.0 - erf_local((wl - c_ir) / (sigma_ir * sqrt2)));
             let w = edge_uv * edge_ir;
             eprintln!(
@@ -339,7 +339,7 @@ mod tests {
 
         let check = |stage: &str, got: [spektrafilm_math::precision::Scalar; 3], want: [f64; 3]| {
             for c in 0..3 {
-                let g = got[c] as f64;
+                let g = f64::from(got[c]);
                 assert!(
                     (g - want[c]).abs() < TOL,
                     "{stage} ch {c}: {g} vs {} (diff {:.3e})",

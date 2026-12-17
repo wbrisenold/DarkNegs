@@ -1,11 +1,11 @@
-//! FlashRaw: the RAW developer every native build decodes with.
+//! `FlashRaw`: the RAW developer every native build decodes with.
 //!
 //! It develops with its own validated demosaic (AHD on Bayer, edge-aware on
 //! X-Trans), reconstructs clipped highlights, and applies no noise reduction,
 //! so the film model still sees sensor noise. Its lens handling is opcode-based
 //! (shading), never geometric, so lens corrections are reported unsupported.
 //!
-//! FlashRaw has no reduced read: the whole frame is read, then turned and
+//! `FlashRaw` has no reduced read: the whole frame is read, then turned and
 //! shrunk to the requested long side here. A reduced read asks for its 2x2
 //! binning, which decodes no slower than the full frame and yields the half
 //! resolution an editor preview shows.
@@ -46,7 +46,7 @@ pub fn decode_bytes(bytes: &[u8], options: RawDecodeOptions) -> Result<(RawImage
 
 /// Develop `raw`; also the EXIF orientation and the whole upright size.
 fn develop(
-    raw: FlashRaw,
+    raw: FlashRaw<'_>,
     options: RawDecodeOptions,
     what: &str,
 ) -> Result<(RawImage, u16, (u32, u32))> {
@@ -146,8 +146,8 @@ fn develop(
     let size = if target < long {
         let ratio = f64::from(target) / f64::from(long);
         (
-            ((full.0 as f64 * ratio).round() as u32).max(1),
-            ((full.1 as f64 * ratio).round() as u32).max(1),
+            ((f64::from(full.0) * ratio).round() as u32).max(1),
+            ((f64::from(full.1) * ratio).round() as u32).max(1),
         )
     } else {
         (image.width, image.height)
@@ -191,7 +191,7 @@ fn ensure_size(len: usize, count: usize) -> Result<()> {
     Ok(())
 }
 
-/// One embedded preview found by FlashRaw from the file's header.
+/// One embedded preview found by `FlashRaw` from the file's header.
 pub struct PreviewJpeg {
     pub bytes: Vec<u8>,
     /// As stored, before orientation.
@@ -203,7 +203,7 @@ pub struct PreviewJpeg {
 
 /// The smallest embedded JPEG at least `max_long_side` on its long side and of
 /// the largest preview's shape, else the largest. `None` when the file has no
-/// JPEG preview FlashRaw can find.
+/// JPEG preview `FlashRaw` can find.
 pub fn preview_jpeg(path: &Path, max_long_side: u32) -> Option<PreviewJpeg> {
     let raw = FlashRaw::open_path(path).ok()?;
     let previews = raw.previews();
@@ -262,11 +262,11 @@ pub fn preview_shape(path: &Path) -> Option<(u16, f64)> {
     else {
         return preview_shape_uncached(path);
     };
-    if let Some(shape) = shape_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied() {
+    if let Some(shape) = shape_cache().lock().expect("lock poisoned").get(&key).copied() {
         return shape;
     }
     let shape = preview_shape_uncached(path);
-    let mut cache = shape_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = shape_cache().lock().expect("lock poisoned");
     if cache.len() >= SHAPE_CACHE_LIMIT {
         cache.clear();
     }
@@ -274,7 +274,7 @@ pub fn preview_shape(path: &Path) -> Option<(u16, f64)> {
     shape
 }
 
-/// `preview_shape` without the cache: one FlashRaw open for the header.
+/// `preview_shape` without the cache: one `FlashRaw` open for the header.
 fn preview_shape_uncached(path: &Path) -> Option<(u16, f64)> {
     let raw = FlashRaw::open_path(path).ok()?;
     let largest = raw
@@ -291,7 +291,7 @@ fn preview_shape_uncached(path: &Path) -> Option<(u16, f64)> {
     Some((orientation, ratio))
 }
 
-/// A full FlashRaw develop, display-ready sRGB RGBA8, oriented and no larger
+/// A full `FlashRaw` develop, display-ready sRGB RGBA8, oriented and no larger
 /// than `max_long_side`: the fallback when a RAW has no embedded JPEG.
 pub fn thumbnail_rgba(path: &Path, max_long_side: u32) -> Result<(Vec<u8>, u32, u32)> {
     let raw = FlashRaw::open_path(path)
@@ -358,8 +358,8 @@ fn shrink_rgba(
         .ok_or_else(|| anyhow::anyhow!("FlashRaw preview buffer is short"))?;
     let ratio = f64::from(max_long_side) / f64::from(width.max(height));
     let size = (
-        ((width as f64 * ratio).round() as u32).max(1),
-        ((height as f64 * ratio).round() as u32).max(1),
+        ((f64::from(width) * ratio).round() as u32).max(1),
+        ((f64::from(height) * ratio).round() as u32).max(1),
     );
     let shrunk = image::imageops::resize(
         &image,

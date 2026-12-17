@@ -19,8 +19,7 @@ Work the frontier: 01 first, then 02 and 03, then 04. Ticket 05 follows 01.
   not stop the open, and `blocked` blocks a retry.
 - 02: `ready-for-agent`, not built beyond the view cache already in the tree.
 - 03: `ready-for-agent`, not built.
-- 04: `ready-for-agent`, not built. The owner screen check stays unrun until
-  the owner reports it.
+- 04: `ready-for-agent`, not built. The isolated Sway screen check is pending.
 - 05: `ready-for-agent`, partly served by the Wedding Pass bar (mark and move,
   next unculled); the mark filter and counts per choice are not built.
 

@@ -239,7 +239,7 @@ mod tests {
     use spektrafilm_math::precision::{srgb_encode, to_f64};
 
     /// A flat colour stays put when resampled in another space's linear
-    /// light: ProPhoto RGB's curve decodes and encodes it exactly.
+    /// light: `ProPhoto` RGB's curve decodes and encodes it exactly.
     #[test]
     fn fit_resamples_in_the_output_spaces_linear_light() {
         let encoding = crate::encoding::Encoding::new("ProPhoto RGB", true);
@@ -395,7 +395,7 @@ mod tests {
         // Alternating black and white columns average to half the light,
         // which sRGB encodes brighter than 0.5.
         let data = (0..4 * 64 * 3)
-            .map(|i| from_f64(((i / 3) % 2) as f64))
+            .map(|i| from_f64(f64::from((i / 3) % 2)))
             .collect();
         let image = ImageBuf::from_data(64, 4, data);
         let half = fit(&image, Fit::LongEdge(32), true).unwrap();

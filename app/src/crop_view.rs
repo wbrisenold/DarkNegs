@@ -562,12 +562,37 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
     }
     let (size_text, note, warn) = size_words(&app.model, &session);
     let portrait = session.orientation_portrait();
-    let turns = session.aspect.turns();
+    let turns = session.aspect.turns() && session.locked.is_none();
     let (format_font, format_size) = theme.serif_spec(13.5, 400.0, true);
     let (word_font, word_size) = theme.serif_spec(14.5, 400.0, false);
 
     let mut rows = div().flex().flex_col().w_full();
     rows = rows.child(section("Aspect Ratio", true, &theme, window));
+    if let Some(lock) = session.locked {
+        rows = rows.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .px(px(GUTTER))
+                .pb(px(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(ROW_HEIGHT - 3.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font(theme.ui_font(gpui::FontWeight::NORMAL))
+                                .text_size(px(12.0))
+                                .text_color(theme.paper)
+                                .child(format!("Slide · {} × {}", ratio_text(lock.width, decimal), ratio_text(lock.height, decimal))),
+                        ),
+                )
+                .child(hint("Shape is locked to the slide format. Move or resize the crop inside it.", false, &theme)),
+        );
+    } else {
     for (i, aspect) in CropAspect::ALL.into_iter().enumerate() {
         let chosen = aspect == session.aspect;
         let group: gpui::SharedString = format!("crop-aspect-{i}").into();
@@ -619,6 +644,7 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                 .child(div().font(word_font.clone()).text_size(px(word_size)).text_color(theme.dim).child("×"))
                 .child(render_text_input("crop-ratio-h", &app.crop_panel.height, style, &theme, window, cx, |this, e: &KeyDownEvent, _w, cx| ratio_key(this, e, false, cx), |this, w, cx| this.crop_panel.height.focus_handle.focus(w, cx))),
         );
+    }
     }
     // Orientation: two words, the chosen one in paper with the pencil under it.
     let orientation_word = |id: &'static str, title: &'static str, is_portrait: bool, cx: &mut Context<NegsApp>| {
@@ -940,9 +966,9 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                         .text_size(px(cancel_size))
                         .text_color(theme.paper)
                         .on_click(cx.listener(|this, _, _w, cx| {
-                            this.recrop_return = false;
                             this.model.end_crop(false);
                             this.after_model_update(cx);
+                            crate::export_card::resume_after_crop(this, cx);
                             cx.notify();
                         }))
                         .child("Cancel"),
@@ -966,12 +992,9 @@ pub fn render_panel(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                         .text_size(px(done_size))
                         .text_color(theme.on_fill)
                         .on_click(cx.listener(|this, _, _w, cx| {
-                            let recrop_return = std::mem::take(&mut this.recrop_return);
                             this.model.end_crop(true);
                             this.after_model_update(cx);
-                            if recrop_return {
-                                crate::export_card::open_photo(this, cx);
-                            }
+                            crate::export_card::resume_after_crop(this, cx);
                             cx.notify();
                         }))
                         .child("Done"),

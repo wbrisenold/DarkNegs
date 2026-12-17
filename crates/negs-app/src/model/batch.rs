@@ -6,6 +6,7 @@
 //! it (the match cache too), and the match is stored with its edits. The
 //! journal keeps an unfinished batch for the next launch.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,6 +28,15 @@ pub struct Control {
     cancelled: AtomicBool,
     closing: AtomicBool,
     export: Mutex<Option<ExportHandle>>,
+    queue: Mutex<Queue>,
+}
+
+#[derive(Default)]
+struct Queue {
+    pending: VecDeque<(usize, Item)>,
+    /// Source paths of every queued item, for overwrite collision checks.
+    sources: Vec<PathBuf>,
+    closed: bool,
 }
 
 impl Control {
@@ -39,9 +49,15 @@ impl Control {
         } else {
             self.cancelled.store(true, Ordering::SeqCst);
         }
-        if let Some(handle) = &*self.export.lock().unwrap_or_else(|error| error.into_inner()) {
+        if let Some(handle) = &*self.export.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
             handle.cancel();
         }
+    }
+    fn close_queue(&self) {
+        self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).closed = true;
+    }
+    fn sources(&self) -> Vec<PathBuf> {
+        self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).sources.clone()
     }
 }
 
@@ -119,15 +135,24 @@ impl Model {
         self.batch.as_ref().is_some_and(|b| b.running)
     }
 
+    /// Library items in running batch; empty otherwise.
+    pub fn active_batch_items(&self) -> Vec<negs_library::Item> {
+        self.batch
+            .as_ref()
+            .filter(|run| run.running)
+            .map(|run| run.journal.items.iter().map(Item::library_item).collect())
+            .unwrap_or_default()
+    }
+
     /// One exporter at a time: not during a single export either.
     pub fn can_start_batch(&self) -> bool {
         self.batch_refusal().is_none()
     }
 
-    /// Whether File › Export can start now, single or batch.
+    /// Whether File › Export can start or add to the running batch.
     pub fn can_export_any(&self) -> bool {
         if self.batch_running() {
-            return false;
+            return self.append_refusal().is_none() && (!self.export_targets().is_empty() || self.library_item().is_some());
         }
         if self.exports_single() { self.can_export() } else { self.can_start_batch() && !self.export_targets().is_empty() }
     }
@@ -160,6 +185,7 @@ impl Model {
                     file_name: String::new(),
                     size: None,
                     look: None,
+                    options: Some(options.clone()),
                     status: Status::Waiting,
                     reason: None,
                     written: None,
@@ -231,11 +257,107 @@ impl Model {
     /// now, once the open photograph's match has settled if it is one of
     /// them. `named` names a batch of one.
     pub fn export_batch(&mut self, targets: Vec<negs_library::Item>, folder: PathBuf, options: Options, named: Option<String>) {
+        if self.batch_running() {
+            if let Err(reason) = self.append_batch(targets, folder, options, named) {
+                self.refuse(&reason);
+            }
+            return;
+        }
         let open_is_target = self.library_item().is_some_and(|open| targets.contains(&open));
         let start = move |model: &mut Model| {
             model.start_export_batch(&targets, folder, options, named);
         };
         if open_is_target { self.after_brightness(Output::Export, start) } else { start(self) }
+    }
+
+    /// Why adding to active batch cannot happen now, or None.
+    pub fn append_refusal(&self) -> Option<&'static str> {
+        if self.closing {
+            Some("Negs is closing.")
+        } else if !self.batch_running() {
+            Some("No export is running.")
+        } else if self.batch_control.is_none() {
+            Some("The export is finishing.")
+        } else {
+            None
+        }
+    }
+
+    /// Adds `targets` to running batch with `options`; returns count added.
+    pub fn append_batch(&mut self, targets: Vec<negs_library::Item>, folder: PathBuf, options: Options, named: Option<String>) -> Result<usize, String> {
+        if let Some(reason) = self.append_refusal() {
+            return Err(reason.into());
+        }
+        if targets.is_empty() {
+            return Err("Select photographs to add.".into());
+        }
+        let active = self.active_batch_items();
+        let mut seen = Vec::new();
+        let targets: Vec<negs_library::Item> = targets
+            .into_iter()
+            .filter(|target| {
+                if active.contains(target) || seen.contains(target) {
+                    return false;
+                }
+                seen.push(target.clone());
+                true
+            })
+            .collect();
+        if targets.is_empty() {
+            return Err("Those photographs are already in the active export.".into());
+        }
+        let (destination, existing_items) = {
+            let Some(run) = self.batch.as_ref().filter(|run| run.running) else {
+                return Err("No export is running.".into());
+            };
+            (run.journal.destination.clone(), run.journal.items.clone())
+        };
+        if folder != destination {
+            return Err(format!("The active export writes to {}. Use that folder or wait for it to finish.", destination.display()));
+        }
+        let mut items = self.batch_items(&targets, &options);
+        if items.is_empty() {
+            return Err("Select photographs to add.".into());
+        }
+        if let (Some(named), [item]) = (named, items.as_mut_slice()) {
+            item.file_name = named;
+        }
+        let mut taken: std::collections::HashSet<String> = existing_items.iter().map(|item| item.file_name.to_lowercase()).collect();
+        for item in &mut items {
+            let name = batch::numbered(&item.file_name, |name| taken.contains(&name.to_lowercase()));
+            item.file_name = name.clone();
+            taken.insert(name.to_lowercase());
+        }
+        let default_options = self.batch.as_ref().map(|run| run.journal.options.clone()).unwrap_or_default();
+        let mut journal = Journal::new(destination, default_options, existing_items);
+        journal.items.extend(items.iter().cloned());
+        if let Some(reason) = batch_collision(&journal) {
+            return Err(reason);
+        }
+        let Some(control) = self.batch_control.as_ref() else {
+            return Err("The export is finishing.".into());
+        };
+        {
+            let mut queue = control.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if queue.closed || control.stopped() {
+                return Err("The export is finishing.".into());
+            }
+            let base = queue.sources.len();
+            if base != journal.items.len() - items.len() {
+                return Err("The export is finishing.".into());
+            }
+            for (offset, item) in items.iter().enumerate() {
+                let index = base + offset;
+                queue.sources.push(item.photo.clone());
+                queue.pending.push_back((index, item.clone()));
+            }
+        }
+        let Some(run) = self.batch.as_mut() else { return Err("The export is finishing.".into()); };
+        run.journal.items.extend(items.iter().cloned());
+        let _ = run.journal.write(&self.batch_journal);
+        self.mark(dirty::STATUS | dirty::STRIP);
+        host::batch_refresh();
+        Ok(items.len())
     }
 
     fn start_export_batch(&mut self, targets: &[negs_library::Item], folder: PathBuf, options: Options, named: Option<String>) -> bool {
@@ -284,6 +406,11 @@ impl Model {
         let journal = run.journal.clone();
         let _ = journal.write(&self.batch_journal);
         let control = Arc::new(Control::default());
+        {
+            let mut queue = control.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            queue.sources = journal.items.iter().map(|item| item.photo.clone()).collect();
+            queue.pending = journal.items.iter().cloned().enumerate().filter(|(_, item)| item.status == Status::Waiting).collect();
+        }
         self.batch_control = Some(control.clone());
         let setup = Setup {
             paths,
@@ -295,12 +422,14 @@ impl Model {
         };
         self.status = String::new();
         self.mark(dirty::STATUS | dirty::CHROME | dirty::STRIP);
+        let destination = journal.destination.clone();
+        let default_options = journal.options.clone();
         #[cfg(test)]
         let background = host::testing::background();
         std::thread::spawn(move || {
             #[cfg(test)]
             let _background = background;
-            run_batch(journal, setup, control);
+            run_batch(destination, default_options, setup, control);
         });
     }
 
@@ -449,14 +578,29 @@ fn set_grain_params(params: &mut Value, options: &Options) {
     js::set(params, "settings.use_fast_stats", Value::Bool(options.use_fast_grain()));
 }
 
+/// Request parameters shared by batch and worker Fast paths; never caps size.
+fn export_params(state: &EditState, options: &Options) -> Value {
+    let mut params = state.params.clone();
+    set_grain_params(&mut params, options);
+    params
+}
+
 /// Develop one batch item to `destination` with its edits, no border.
 /// Used by the Carousel renderer, which composes the cropped photo itself.
 pub fn export_item_to(item: &Item, destination: PathBuf, options: &Options) -> Result<()> {
+    export_item_to_with_handle(item, destination, options, &ExportHandle::default())
+}
+
+/// [`export_item_to`] with a shared handle, so a carousel preview can cancel
+/// the helper when the selected slide changes.
+pub fn export_item_to_with_handle(item: &Item, destination: PathBuf, options: &Options, handle: &ExportHandle) -> Result<()> {
+    if handle.cancelled() {
+        return Err(anyhow::Error::new(engine::Cancelled));
+    }
     let paths = EnginePaths::locate()?;
     let scratch = ScratchSpace::new()?;
     let state = item.state.clone();
-    let mut params = state.params.clone();
-    set_grain_params(&mut params, options);
+    let params = export_params(&state, options);
     let executable = options.export_engine().executable(&paths)?;
     // The source's own header, or large for a RAW whose header has no size.
     let source = item
@@ -465,11 +609,6 @@ pub fn export_item_to(item: &Item, destination: PathBuf, options: &Options) -> R
     let source_pixels = source.map_or(u64::MAX, |(w, h)| (w.max(0.0) * h.max(0.0)) as u64);
     let tiled = options.export_engine().tiles(source_pixels);
     let crop = state.crop.cropped().then_some(state.crop);
-    if tiled {
-        let source = source.map_or((0, 0), |(w, h)| (w.max(0.0) as u32, h.max(0.0) as u32));
-        let crop_fraction = crop.as_ref().map(|crop| (crop.rect.width, crop.rect.height));
-        crate::model::cap_fast_tiled_working_size(&mut params, options.size(), source, crop_fraction);
-    }
     // Retouch reruns its look on the developed base, then saves the chosen format.
     let retouch = state.retouch_look().cloned();
     if retouch.is_some() && crate::retouch_engine::engine_binary().is_none() {
@@ -504,12 +643,11 @@ pub fn export_item_to(item: &Item, destination: PathBuf, options: &Options) -> R
         tiled,
     };
     let mut erase_engine = None;
-    let handle = ExportHandle::default();
-    if let Some(sharpened) = crate::erase_export::rerun(&request, save.space_name(), &handle, &mut erase_engine)? {
+    if let Some(sharpened) = crate::erase_export::rerun(&request, save.space_name(), handle, &mut erase_engine)? {
         request.params = sharpened;
     }
     drop(erase_engine);
-    let result = engine::run_export(&request, &handle).and_then(|_| {
+    let result = engine::run_export(&request, handle).and_then(|_| {
         let (Some(look), Some(retouched)) = (retouch.as_ref(), retouched_temp.as_ref()) else { return Ok(()) };
         let binary = crate::retouch_engine::engine_binary().ok_or_else(|| anyhow!(
             "Retouch is not installed. Set it up in the Retouch tab, then export again."
@@ -535,29 +673,40 @@ fn store_match(model: &mut Model, item: &Item) {
 }
 
 /// The worker: what's waiting, one photograph at a time.
-fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
+fn run_batch(destination: PathBuf, default_options: Options, setup: Setup, control: Arc<Control>) {
     let mut helper: Option<EngineClient> = None;
     // One retouch engine for the batch: its models load once, at the first
     // retouched photograph.
     let mut retouch: Option<RetouchEngine> = None;
     let generation = AtomicU64::new(0);
-    for (index, item) in journal.items.iter().enumerate() {
+    loop {
         if control.stopped() {
+            control.close_queue();
             break;
         }
-        if item.status != Status::Waiting {
-            continue;
-        }
+        let next = {
+            let mut queue = control.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(next) = queue.pending.pop_front() {
+                Some(next)
+            } else {
+                queue.closed = true;
+                None
+            }
+        };
+        let Some((index, item)) = next else { break; };
         host::post(move |model: &mut Model| model.batch_progress(index, None));
         let started = std::time::Instant::now();
-        let mut done = export_item(item.clone(), &journal, &setup, &control, &mut helper, &mut retouch, &generation);
+        let options = item.options.clone().unwrap_or_else(|| default_options.clone());
+        let mut done = export_item(item.clone(), &destination, &options, &setup, &control, &mut helper, &mut retouch, &generation);
         done.seconds = Some(started.elapsed().as_secs_f64());
         // Cancelled, or quitting: it stays waiting.
         if done.status == Status::Waiting {
+            control.close_queue();
             break;
         }
         host::post(move |model: &mut Model| model.batch_progress(index, Some(done)));
     }
+    control.close_queue();
     if let Some(helper) = helper {
         helper.stop();
     }
@@ -569,7 +718,8 @@ fn run_batch(journal: Journal, setup: Setup, control: Arc<Control>) {
 /// Still waiting if it was cancelled.
 fn export_item(
     mut item: Item,
-    journal: &Journal,
+    folder: &Path,
+    options: &Options,
     setup: &Setup,
     control: &Control,
     helper: &mut Option<EngineClient>,
@@ -581,8 +731,6 @@ fn export_item(
         item.reason = Some(reason);
         item
     };
-    let folder = &journal.destination;
-    let options = &journal.options;
     if !folder.is_dir() {
         let name = folder.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         return failed(item, format!("The folder “{name}” is missing."));
@@ -604,7 +752,7 @@ fn export_item(
         }
     }
     let destination = folder.join(&name);
-    if destination_collides(&destination, &journal.items) {
+    if destination_collides(&destination, &control.sources()) {
         return failed(item, "It would replace a photograph in this export.".into());
     }
     let mut state = item.state.clone();
@@ -650,14 +798,8 @@ fn export_item(
         |(w, h)| (w.max(0.0) * h.max(0.0)) as u64,
     );
     let tiled = options.export_engine().tiles(source_pixels);
-    let mut params = state.params.clone();
-    set_grain_params(&mut params, options);
+    let params = export_params(&state, options);
     let crop = state.crop.cropped().then_some(state.crop);
-    if tiled {
-        let source = size.map_or((0, 0), |(w, h)| (w.max(0.0) as u32, h.max(0.0) as u32));
-        let crop_fraction = crop.as_ref().map(|crop| (crop.rect.width, crop.rect.height));
-        crate::model::cap_fast_tiled_working_size(&mut params, options.size(), source, crop_fraction);
-    }
     // Retouch reruns its look on a lossless full-size base before the final
     // encode: the preview's 2048 px JPEG is never the exported photograph.
     let retouch = state.retouch_look().cloned();
@@ -733,7 +875,7 @@ fn export_item(
     // A small erased object reruns its fill at export size, not through an
     // upscaled preview patch. Retouch later reuses the same engine session.
     let handle = ExportHandle::default();
-    *control.export.lock().unwrap_or_else(|error| error.into_inner()) = Some(handle.clone());
+    *control.export.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle.clone());
     if control.stopped() {
         handle.cancel();
     }
@@ -741,13 +883,13 @@ fn export_item(
         Ok(Some(sharpened)) => request.params = sharpened,
         Ok(None) => {}
         Err(error) if error.is::<engine::Cancelled>() => {
-            *control.export.lock().unwrap_or_else(|error| error.into_inner()) = None;
+            *control.export.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
             return item;
         }
         Err(error) => {
             // A failed engine must not serve every later item.
             *retouch_engine = None;
-            *control.export.lock().unwrap_or_else(|error| error.into_inner()) = None;
+            *control.export.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
             return failed(item, format!("{error:#}"));
         }
     }
@@ -797,7 +939,7 @@ fn export_item(
         Some(rating) => negs_library::xmp::embed_in_file(final_temp.path(), rating).map(|_| done).map_err(anyhow::Error::from),
         None => Ok(done),
     });
-    *control.export.lock().unwrap_or_else(|error| error.into_inner()) = None;
+    *control.export.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     if let Some(sidecar) = &retouched_sidecar {
         let _ = std::fs::remove_file(sidecar);
     }
@@ -805,7 +947,7 @@ fn export_item(
         if control.stopped() {
             return Err(anyhow::Error::new(engine::Cancelled));
         }
-        if destination_collides(&destination, &journal.items) {
+        if destination_collides(&destination, &control.sources()) {
             return Err(anyhow!("The export would replace another photograph in this set. Choose a different folder or file name."));
         }
         final_temp.publish(&destination).map(|()| done)
@@ -886,8 +1028,8 @@ fn retouch_sidecar(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}.retouch.json"))
 }
 
-fn destination_collides(destination: &Path, items: &[Item]) -> bool {
-    items.iter().any(|item| crate::platform::same_file(destination, &item.photo))
+fn destination_collides(destination: &Path, sources: &[PathBuf]) -> bool {
+    sources.iter().any(|source| crate::platform::same_file(destination, source))
 }
 
 fn planned_name(folder: &Path, options: &Options, item: &Item) -> Option<String> {
@@ -904,10 +1046,12 @@ fn planned_name(folder: &Path, options: &Options, item: &Item) -> Option<String>
 }
 
 fn batch_collision(journal: &Journal) -> Option<String> {
+    let sources: Vec<PathBuf> = journal.items.iter().map(|item| item.photo.clone()).collect();
     for item in journal.items.iter().filter(|item| item.status == Status::Waiting) {
-        let Some(name) = planned_name(&journal.destination, &journal.options, item) else { continue };
+        let options = item.effective_options(&journal.options);
+        let Some(name) = planned_name(&journal.destination, options, item) else { continue };
         let destination = journal.destination.join(name);
-        if destination_collides(&destination, &journal.items) {
+        if destination_collides(&destination, &sources) {
             return Some(format!(
                 "The export would replace {}. Choose a different folder or file name to preserve the original photographs.",
                 destination.display()
@@ -1041,6 +1185,41 @@ pub(super) fn solve_match(
 }
 
 #[cfg(test)]
+mod resolution_tests {
+    use super::{Options, export_params};
+    use crate::json;
+    use crate::social::SlideFormat;
+    use crate::state::EditState;
+    use serde_json::json;
+
+    #[test]
+    fn batch_and_worker_params_keep_full_resolution_for_bounded_exports() {
+        for (format, edge, pixels) in [
+            (None, "long", 2048),
+            (None, "short", 1440),
+            (Some(SlideFormat::Post), "long", 1350),
+        ] {
+            let mut state = EditState::default();
+            let options = Options { engine: "fast".into(), edge: edge.into(), pixels, format: "jpeg".into(), social: format, ..Options::default() };
+            let params = export_params(&state, &options);
+            assert!(json::get(&params, "io.photo_long_side_px").is_null(), "fit must not cap working size");
+            assert!(json::get(&params, "io.upscale_factor").is_null(), "empty state stays untouched");
+            let expected = vec![
+                if edge == "long" { "--long-edge".to_string() } else { "--short-edge".to_string() },
+                pixels.to_string(),
+            ];
+            assert_eq!(options.size().arguments(), expected, "fit arguments stay on the request");
+
+            json::set(&mut state.params, "io.photo_long_side_px", json!(6000));
+            json::set(&mut state.params, "io.upscale_factor", json!(1.0));
+            let params = export_params(&state, &options);
+            assert_eq!(json::get(&params, "io.photo_long_side_px").as_u64(), Some(6000), "explicit Image Size stays");
+            assert_eq!(json::get(&params, "io.upscale_factor").as_f64(), Some(1.0), "upscale factor stays 1");
+        }
+    }
+}
+
+#[cfg(test)]
 mod grain_tests {
     use super::{Options, set_grain_params};
     use crate::json;
@@ -1090,65 +1269,6 @@ mod retouch_save_tests {
 }
 
 #[cfg(test)]
-mod cap_tests {
-    use crate::json;
-    use crate::model::{Edge, ExportSize, cap_fast_tiled_working_size};
-    use serde_json::json;
-
-    fn capped(params: &serde_json::Value) -> u64 {
-        json::get(params, "io.photo_long_side_px").as_u64().unwrap()
-    }
-
-    #[test]
-    fn fast_tiled_working_size_caps_at_twice_the_fit() {
-        let long = ExportSize { edge: Edge::Long, pixels: 1440 };
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), None);
-        assert_eq!(capped(&params), 2880);
-        assert_eq!(json::get(&params, "io.upscale_factor"), &json!(1.0));
-
-        let mut params = json!({"io": {"photo_long_side_px": 2000}});
-        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), None);
-        assert_eq!(capped(&params), 2000, "smaller Image Size stays");
-
-        let mut params = json!({"io": {"photo_long_side_px": 6000}});
-        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), None);
-        assert_eq!(capped(&params), 2880, "larger Image Size is capped");
-
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, ExportSize { edge: Edge::Full, pixels: 1440 }, (8192, 5464), None);
-        assert!(json::get(&params, "io.photo_long_side_px").is_null(), "full size stays full");
-
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, ExportSize { edge: Edge::Short, pixels: 1440 }, (8192, 5464), None);
-        assert!((2880..=8192).contains(&capped(&params)), "short-edge fit keeps the wider aspect");
-
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, long, (1000, 800), None);
-        assert_eq!(capped(&params), 1000, "never enlarges small source");
-    }
-
-    #[test]
-    fn a_heavy_crop_never_enlarges_the_frame() {
-        let long = ExportSize { edge: Edge::Long, pixels: 1440 };
-        // 25% crop: 2048 px cropped long edge. 2880 target would
-        // scale whole 8192 px frame; keep crop's own size.
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), Some((0.25, 0.25)));
-        assert_eq!(capped(&params), 2048);
-
-        // 75% wide crop: 2880 below crop's 6144 px long edge.
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, long, (8192, 5464), Some((0.75, 1.0)));
-        assert_eq!(capped(&params), 2880);
-
-        let mut params = json!({});
-        cap_fast_tiled_working_size(&mut params, long, (0, 0), None);
-        assert!(json::get(&params, "io.photo_long_side_px").is_null(), "unknown source is not guessed");
-    }
-}
-
-#[cfg(test)]
 mod safety_tests {
     use super::{Item, Journal, Options, OwnedTemp, Status, batch_collision, destination_collides};
     use crate::state::EditState;
@@ -1166,6 +1286,7 @@ mod safety_tests {
             file_name: name.into(),
             size: None,
             look: None,
+            options: None,
             status: Status::Waiting,
             reason: None,
             written: None,
@@ -1182,9 +1303,9 @@ mod safety_tests {
         let b = dir.join("B.jpg");
         std::fs::write(&a, b"a").unwrap();
         std::fs::write(&b, b"b").unwrap();
-        let items = vec![item(&a, "A.jpg"), item(&b, "B.jpg")];
-        assert!(destination_collides(&b, &items));
-        assert!(!destination_collides(&dir.join("C.jpg"), &items));
+        let sources = vec![a.clone(), b.clone()];
+        assert!(destination_collides(&b, &sources));
+        assert!(!destination_collides(&dir.join("C.jpg"), &sources));
         let mut options = Options::default();
         options.existing = super::Existing::Replace;
         let journal = Journal::new(dir.clone(), options, vec![item(&a, "B.jpg"), item(&b, "B.jpg")]);

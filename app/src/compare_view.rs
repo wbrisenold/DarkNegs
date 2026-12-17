@@ -179,7 +179,7 @@ impl CompareView {
                 } else {
                     resample_and_color_manage_bgra(&shown.rgba, shown.width, shown.height, shown.wide, Orientation::default(), &CropSettings::default(), size.0, size.1, cm.as_deref())
                 };
-                made.lock().unwrap_or_else(|e| e.into_inner()).push(Made { side: i, id: shown.id, size, whole, bgra });
+                made.lock().expect("lock poisoned").push(Made { side: i, id: shown.id, size, whole, bgra });
                 negs_app::host::post(|m| m.dirty |= dirty::COMPARE);
             })
             .ok();
@@ -187,7 +187,7 @@ impl CompareView {
 
     /// Pictures made since the last frame, into textures if still wanted.
     fn take_made(&mut self) {
-        let made: Vec<Made> = std::mem::take(&mut *self.made.lock().unwrap_or_else(|e| e.into_inner()));
+        let made: Vec<Made> = std::mem::take(&mut *self.made.lock().expect("lock poisoned"));
         for m in made {
             self.making[m.side].retain(|k| *k != (m.id, m.size, m.whole));
             if self.shown[m.side].as_ref().map(|s| s.id) != Some(m.id) {

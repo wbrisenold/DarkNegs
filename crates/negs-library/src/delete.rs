@@ -15,16 +15,28 @@ use std::path::{Path, PathBuf};
 pub trait Bin {
     /// What the platform calls it, for the alert and the Undo menu
     /// ("Trash", "Recycle Bin").
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "Trash"
     }
     /// Whether `folder`'s volume has a bin. Without one, a delete is permanent.
     fn available(&self, folder: &Path) -> bool;
     /// Moves `file` to the bin and returns where it went, for Undo.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bin cannot be created or the file moved.
     fn trash(&mut self, file: &Path) -> io::Result<PathBuf>;
     /// Puts a file back from where `trash` put it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be moved back.
     fn put_back(&mut self, trashed: &Path, original: &Path) -> io::Result<()>;
     /// Deletes `file` at once: on a volume without a bin.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be removed.
     fn remove(&mut self, file: &Path) -> io::Result<()> {
         std::fs::remove_file(file)
     }
@@ -33,11 +45,13 @@ pub trait Bin {
 /// A bin that is a folder: files move into it under a unique name.
 #[derive(Clone, Debug)]
 pub struct FolderBin {
+    /// Folder deleted files move into.
     pub folder: PathBuf,
     count: u64,
 }
 
 impl FolderBin {
+    /// A bin that moves files into `folder`.
     pub fn new(folder: impl Into<PathBuf>) -> FolderBin {
         FolderBin { folder: folder.into(), count: 0 }
     }
@@ -64,7 +78,7 @@ impl Bin for FolderBin {
                         return Err(e);
                     }
                 },
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
             }
         }
@@ -75,6 +89,7 @@ impl Bin for FolderBin {
     }
 }
 
+/// What a delete removes, and what leaves sidecars.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeletePlan {
     /// Everything chosen, in order: what Undo selects again.
@@ -95,8 +110,11 @@ pub struct DeletePlan {
 /// The alert before a delete.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
+    /// Alert title.
     pub message: String,
+    /// Alert detail text.
     pub information: String,
+    /// Confirm button label.
     pub button: String,
 }
 
@@ -131,7 +149,7 @@ impl DeletePlan {
     /// What `item` is called once the plan is done: a duplicate that takes
     /// its photograph's place becomes the photograph.
     pub fn after(&self, item: &Item) -> Item {
-        self.renamed.iter().find(|(from, _)| from == item).map(|(_, to)| to.clone()).unwrap_or_else(|| item.clone())
+        self.renamed.iter().find(|(from, _)| from == item).map_or_else(|| item.clone(), |(_, to)| to.clone())
     }
 
     /// The photographs among `duplicates`, kept for their duplicates.
@@ -139,12 +157,14 @@ impl DeletePlan {
         self.duplicates.iter().filter(|i| i.variant.is_none()).count()
     }
 
+    /// Whether the plan has no items.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// The same plan without its files: after a permanent delete, only the
     /// duplicates can come back and go again.
+    #[must_use]
     pub fn without_files(&self) -> DeletePlan {
         DeletePlan {
             items: self.duplicates.clone(),
@@ -191,6 +211,7 @@ impl DeletePlan {
     /// The alert before it, as macOS words it. A single photograph is named
     /// rather than counted. `name` gives an item's name in the strip.
     /// `bin` is what the platform calls it ("Trash", "Recycle Bin").
+    #[expect(clippy::fn_params_excessive_bools, reason = "single permanent-delete flag mirrors app preference")]
     pub fn question(&self, name: impl Fn(&Item) -> String, permanent: bool, bin: &str) -> Question {
         let photos = self.files.len();
         let copies = self.duplicates.len();
@@ -256,7 +277,7 @@ impl DeletePlan {
         };
         let mut first = files_go.to_string();
         if let Some(c) = first.get(..1) {
-            first = c.to_uppercase() + &first[1..];
+            first = format!("{}{}", c.to_uppercase(), &first[1..]);
         }
         let also = if copies == 0 { String::new() } else { format!("{copies_go} ") };
         Question {
@@ -284,7 +305,7 @@ mod tests {
         assert_eq!(plan.files, [PathBuf::from("/p/a.CR3")], "with all its duplicates, the file goes");
         assert_eq!(plan.duplicates, std::slice::from_ref(&b2));
         assert_eq!(plan.following, 2);
-        assert!(plan.renamed.is_empty());
+        assert_eq!(plan.renamed, []);
         assert_eq!(plan.action_name("Recycle Bin"), "Move to Recycle Bin");
         let name = |i: &Item| match &i.variant {
             None => i.file_name(),
@@ -314,8 +335,8 @@ mod tests {
         );
         assert_eq!(q.button, "Remove");
         assert!(!DeletePlan::new(std::slice::from_ref(&a), ids, jpeg).question(name, true, "Trash").message.contains("permanently"));
-        let some = DeletePlan::new(&[a.clone(), a2.clone()], ids, jpeg);
-        assert_eq!(some.renamed, [(a3.clone(), a.clone())]);
+        let some = DeletePlan::new(&[a.clone(), a2], ids, jpeg);
+        assert_eq!(some.renamed, [(a3, a)]);
         assert_eq!(some.question(name, false, "Trash").message, "Remove 1 photograph and 1 duplicate?");
         assert_eq!(some.action_name("Trash"), "Remove Photographs");
         let one = DeletePlan::new(&[Item::photo("/p/c.jpg")], |_| vec![], |_| None);

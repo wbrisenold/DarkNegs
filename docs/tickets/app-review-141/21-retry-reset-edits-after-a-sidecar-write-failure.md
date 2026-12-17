@@ -12,7 +12,7 @@ Keep a reset pending until its write succeeds. A save retry must carry out the o
 
 - [ ] Fail the sidecar write during Reset Edits and during a paste that clears edits. The previous on-disk look remains intact and the app reports unsaved work. Retry writes the reset. Reopening confirms the reset and the saved indicator agrees.
 - [ ] Try a second failed retry before restoring access. The save state stays unsaved until the cleared edits actually reach disk.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

@@ -1,6 +1,6 @@
 # Edit history
 
-Status: implemented in the working tree. The owner screen check is the
+Status: implemented in the working tree. The isolated Sway screen check is the
 remaining acceptance. Audit finding: F1 in
 [the competitive audit](../audits/2026-12-12-competitive-audit.md). Tickets:
 [`docs/tickets/edit-history/`](../tickets/edit-history/README.md).

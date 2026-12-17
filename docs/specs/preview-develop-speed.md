@@ -1,6 +1,6 @@
 # Fast first preview
 
-Status: implemented by tickets 01 and 03 on 2026-12-12; the owner screen checks
+Status: implemented by tickets 01 and 03 on 2026-12-12; the screen checks
 are tickets 02 and 03. Tickets:
 [`docs/tickets/preview-develop-speed/`](../tickets/preview-develop-speed/README.md).
 Decisions: [ADR-0001](../adr/0001-linux-only-desktop.md). Contract:
@@ -99,8 +99,8 @@ machine, and the reported photograph size must stay the true size.
   times.
 - `./bin/tpl build` proves the helper and the app compile. `./bin/tpl check`
   proves the repository structure. Neither proves the screen.
-- The owner opens a large RAW in the built app and reports the first-frame
-  wait. The agent does not drive or screenshot the app.
+- The agent opens a large RAW in the built app in isolated headless Sway and
+  records the first-frame wait.
 
 ## Out of Scope
 

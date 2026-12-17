@@ -21,4 +21,4 @@ bitmap. The editor state owns history and the layer clipboard.
 - [ ] Story and TikTok show the safe-area overlay. It is not in the rendered
       bitmap or any exported file.
 - [ ] Tests cover history bounds, clipboard IDs, zoom geometry and safe-area
-      exclusion. The owner checks the screen and the shortcut help.
+      exclusion. Isolated headless Sway checks the screen and the shortcut help.

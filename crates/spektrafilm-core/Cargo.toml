@@ -31,3 +31,6 @@ base64 = "0.22"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 cblas = "0.4"
 blas-src = { version = "0.10", features = ["openblas"] }
+
+[lints]
+workspace = true

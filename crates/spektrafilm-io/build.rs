@@ -1,3 +1,5 @@
+//! Build script for the optional macOS Apple RAW decoder.
+
 fn main() {
     println!("cargo:rerun-if-changed=src/raw/apple_raw.m");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")

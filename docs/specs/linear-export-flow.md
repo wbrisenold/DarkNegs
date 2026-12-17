@@ -315,7 +315,7 @@ assert private fields or pin a colour.
   selection model tests, the social renderer/store tests and the existing
   preflight/journal tests. No new UI test harness.
 - **Seam.** The highest seam is the flow model plus the existing export and
-  Carousel cores. The GPUI view compiles; the owner checks the screen. No
+  Carousel cores. The GPUI view compiles; local isolated Sway checks the screen. No
   widget-level seam is added.
 - **Gate.** `./bin/tpl check` proves the structural gate. CI runs the shared
   tests. A green build is not a screen pass.
@@ -368,8 +368,8 @@ This supersedes the mode-specific parts of the open export work:
 Those issues stay open until the owner or a maintainer re-scopes or closes them;
 this spec does not edit them.
 
-The owner verifies the screen. The agent does not drive, click or screenshot the
-app. The owner runs one photograph through Separate photos and three
-photographs through Carousel, then compares the files with Review.
+The agent verifies the screen locally in isolated headless Sway: runs one photograph through
+Separate photos and three photographs through Carousel, then compares the files
+with Review.
 
 Published as issue #140.

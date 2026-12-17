@@ -5,17 +5,25 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fmt::Write as _;
 
 /// A JSON value. Objects keep their keys sorted, which is the order every
 /// file is written in.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[expect(clippy::exhaustive_enums, reason = "closed JSON value set matched exhaustively in app")]
 pub enum Json {
+    /// `null`.
     #[default]
     Null,
+    /// Boolean value.
     Bool(bool),
+    /// Double-precision number.
     Number(f64),
+    /// String value.
     String(String),
+    /// Array of values.
     Array(Vec<Json>),
+    /// Object with sorted keys.
     Object(BTreeMap<String, Json>),
 }
 
@@ -24,7 +32,9 @@ static NULL: Json = Json::Null;
 /// Why bytes aren't JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
+    /// Byte offset where parsing failed.
     pub offset: usize,
+    /// What went wrong.
     pub reason: &'static str,
 }
 
@@ -42,46 +52,56 @@ impl Json {
         Json::Object(BTreeMap::new())
     }
 
+    /// An object from key-value pairs.
     pub fn from_pairs<K: Into<String>>(pairs: impl IntoIterator<Item = (K, Json)>) -> Json {
         Json::Object(pairs.into_iter().map(|(k, v)| (k.into(), v)).collect())
     }
 
+    /// A string value.
     pub fn string(text: impl Into<String>) -> Json {
         Json::String(text.into())
     }
 
+    /// The object map, when this is an object.
     pub fn as_object(&self) -> Option<&BTreeMap<String, Json>> {
         if let Json::Object(o) = self { Some(o) } else { None }
     }
 
+    /// The mutable object map, when this is an object.
     pub fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, Json>> {
         if let Json::Object(o) = self { Some(o) } else { None }
     }
 
+    /// The array items, when this is an array.
     pub fn as_array(&self) -> Option<&Vec<Json>> {
         if let Json::Array(a) = self { Some(a) } else { None }
     }
 
+    /// The text, when this is a string.
     pub fn as_str(&self) -> Option<&str> {
         if let Json::String(s) = self { Some(s) } else { None }
     }
 
+    /// The number, when this is a number.
     pub fn as_f64(&self) -> Option<f64> {
         if let Json::Number(n) = self { Some(*n) } else { None }
     }
 
+    /// The boolean, when this is a boolean.
     pub fn as_bool(&self) -> Option<bool> {
         if let Json::Bool(b) = self { Some(*b) } else { None }
     }
 
     /// A whole number below 10^15, as `JSONValue.integer`.
+    #[expect(clippy::cast_possible_truncation, clippy::as_conversions, reason = "guard checks whole number below 10^15")]
     pub fn as_integer(&self) -> Option<i64> {
         match self {
-            Json::Number(v) if v.round() == *v && v.abs() < 1e15 => Some(*v as i64),
+            Json::Number(v) if v.round().to_bits() == v.to_bits() && v.abs() < 1e15 => Some(*v as i64),
             _ => None,
         }
     }
 
+    /// Whether this is `null`.
     pub fn is_null(&self) -> bool {
         matches!(self, Json::Null)
     }
@@ -136,6 +156,7 @@ impl Json {
 
     /// `self` with `changes` laid over it: objects merge key by key,
     /// anything else is replaced whole (`JSONValue.overlaid`).
+    #[must_use]
     pub fn overlaid(&self, changes: &Json) -> Json {
         match (self, changes) {
             (Json::Object(base), Json::Object(values)) => {
@@ -197,6 +218,7 @@ impl Json {
     /// values it knows, dropping the ones it doesn't (`JSONValue.restoring`).
     /// A saved `null` stays where `nullable` (the catalog's
     /// `nullable_paths`, `[*]` for array elements) says it's a value.
+    #[must_use]
     pub fn restoring(&self, saved: &Json, nullable: &[String]) -> Json {
         self.restoring_at(saved, nullable, "")
     }
@@ -231,6 +253,11 @@ impl Json {
     /// Parses bytes as `JSONDecoder` does: strict JSON, plus a leading byte
     /// order mark and trailing commas, which it accepts. The first of two
     /// equal keys wins; a number out of a double's range is refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ParseError` for invalid UTF-8, syntax errors or an out-of-range
+    /// number.
     pub fn parse(bytes: &[u8]) -> Result<Json, ParseError> {
         let text = std::str::from_utf8(bytes).map_err(|e| ParseError { offset: e.valid_up_to(), reason: "invalid UTF-8" })?;
         let mut parser = Parser { s: text.as_bytes(), i: 0 };
@@ -335,6 +362,7 @@ impl Json {
         }
     }
 
+    #[expect(clippy::fn_params_excessive_bools, reason = "private writer flag mirrors encoder option")]
     fn write_scalar(&self, out: &mut String, escape_slashes: bool) {
         match self {
             Json::Null => out.push_str("null"),
@@ -353,6 +381,7 @@ impl From<f64> for Json {
     }
 }
 impl From<i64> for Json {
+    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "JSON numbers are doubles, as JSONValue")]
     fn from(v: i64) -> Json {
         Json::Number(v as f64)
     }
@@ -388,6 +417,7 @@ fn indent(out: &mut String, depth: usize) {
     }
 }
 
+#[expect(clippy::fn_params_excessive_bools, reason = "private writer flag mirrors encoder option")]
 fn write_string(out: &mut String, s: &str, escape_slashes: bool) {
     out.push('"');
     for c in s.chars() {
@@ -400,7 +430,9 @@ fn write_string(out: &mut String, s: &str, escape_slashes: bool) {
             '\r' => out.push_str("\\r"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
             c => out.push(c),
         }
     }
@@ -429,7 +461,7 @@ fn shortest_digits(v: f64) -> (String, i32) {
             && exact[..n] == below
             && exact.as_bytes()[n] == b'5'
             && exact[n + 1..].bytes().all(|b| b == b'0');
-        if tie && format!("{below}e{}", exponent - n as i32 + 1).parse::<f64>() == Ok(v.abs()) {
+        if tie && format!("{below}e{}", exponent - i32::try_from(n).unwrap_or(i32::MAX) + 1).parse::<f64>() == Ok(v.abs()) {
             return (below, exponent);
         }
     }
@@ -451,17 +483,17 @@ pub fn swift_double_description(v: f64) -> String {
         return format!("{sign}0.0");
     }
     let (digits, exponent) = shortest_digits(v);
-    if exponent < -4 || v.abs() > 9007199254740992.0 {
+    if exponent < -4 || v.abs() > 9_007_199_254_740_992.0 {
         let (first, rest) = digits.split_at(1);
         let fraction = if rest.is_empty() { String::new() } else { format!(".{rest}") };
         let esign = if exponent < 0 { '-' } else { '+' };
         return format!("{sign}{first}{fraction}e{esign}{:02}", exponent.abs());
     }
     if exponent < 0 {
-        let zeros = "0".repeat((-exponent - 1) as usize);
+        let zeros = "0".repeat(usize::try_from(-exponent - 1).unwrap_or(0));
         return format!("{sign}0.{zeros}{digits}");
     }
-    let point = exponent as usize + 1;
+    let point = usize::try_from(exponent).unwrap_or(0) + 1;
     if digits.len() <= point {
         format!("{sign}{digits}{}.0", "0".repeat(point - digits.len()))
     } else {
@@ -720,30 +752,30 @@ mod tests {
             (0.1, "0.1"),
             (-0.0, "-0"),
             (1e20, "1e+20"),
-            (123456789012345678.0, "1.2345678901234568e+17"),
+            (123_456_789_012_345_678.0, "1.2345678901234568e+17"),
             (1e-7, "1e-07"),
             (1e-6, "1e-06"),
             (5e-324, "5e-324"),
             (f64::MAX, "1.7976931348623157e+308"),
             (1e15, "1000000000000000"),
             (1e16, "1e+16"),
-            (9007199254740992.0, "9007199254740992"),
-            (9007199254740994.0, "9.007199254740994e+15"),
-            (1000000000000000.5, "1000000000000000.5"),
+            (9_007_199_254_740_992.0, "9007199254740992"),
+            (9_007_199_254_740_994.0, "9.007199254740994e+15"),
+            (1_000_000_000_000_000.5, "1000000000000000.5"),
             (0.0001, "0.0001"),
             (9.9999e-5, "9.9999e-05"),
             (2.5e-5, "2.5e-05"),
             (-40.0, "-40"),
-            (0.30000000000000004, "0.30000000000000004"),
-            (12345678.9, "12345678.9"),
+            (0.300_000_000_000_000_04, "0.30000000000000004"),
+            (12_345_678.9, "12345678.9"),
             // Halfway between two shortest forms: Swift takes the even one.
             (1_072_269_968_822_823.3, "1072269968822823.2"),
         ];
         for (value, text) in cases {
             assert_eq!(json_number(value), text, "{value:e}");
         }
-        assert_eq!(swift_double_description(1731859200.0), "1731859200.0");
-        assert_eq!(swift_double_description(1731859200.25), "1731859200.25");
+        assert_eq!(swift_double_description(1_731_859_200.0), "1731859200.0");
+        assert_eq!(swift_double_description(1_731_859_200.25), "1731859200.25");
     }
 
     #[test]

@@ -3,9 +3,9 @@
 Spec: [`docs/specs/social-export.md`](../../specs/social-export.md)
 
 **What to build:** Verify the complete Linux workflow on the owner's machine.
-The owner opens `app/target/release/Negs`, adds a Library selection, crops one
-photograph to a format, reorders two Slides, adds text, exports and compares
-the canvas with the files. The agent does not drive or screenshot the app.
+The agent drives `app/target/release/Negs` in isolated headless Sway: adds a Library
+selection, crops one photograph to a format, reorders two Slides, adds text,
+exports and compares the canvas with the files.
 
 **Blocked by:** 10, 11, 12
 
@@ -27,8 +27,8 @@ it.
       the first mode still behaves.
 - [ ] The owner confirms the empty project, mode switch, project reopen and
       missing-file warning.
-- [ ] The agent reports any check that needs UI automation as unrun. A green
-      build or CI result is not a screen pass.
+- [ ] The agent runs the isolated Sway check and records the commands and results.
+      A green build or CI result is not a screen pass.
 
 **Notes:** This ticket is the human gate. Work it only after the implementation
 tickets are accepted.

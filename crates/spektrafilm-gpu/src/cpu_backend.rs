@@ -9,7 +9,6 @@ use crate::{ComputeBackend, Lut3D};
 // provider crate (Accelerate on macOS, OpenBLAS elsewhere) is selected
 // in this crate's Cargo.toml.
 #[cfg(not(any(target_os = "windows", target_os = "android", target_arch = "wasm32")))]
-#[allow(unused_imports)]
 use blas_src as _;
 
 use spektrafilm_math::vforce::exp10_inplace;
@@ -26,7 +25,7 @@ enum Transpose {
 /// splitting M across rayon and dispatching one dgemm per chunk: macOS
 /// Accelerate's BLAS is not safe to enter concurrently from multiple
 /// threads — concurrent calls corrupt memory and segfault
-/// intermittently (reproduced on the scan_film path; latent for every
+/// intermittently (reproduced on the `scan_film` path; latent for every
 /// concurrent caller). A single call lets Accelerate parallelise
 /// internally and keeps numpy bit-parity, since each output row's
 /// K-element dot product was always computed inside one dgemm anyway.
@@ -34,7 +33,7 @@ enum Transpose {
 /// `trans_b` controls whether B is transposed on the fly; `b` is
 /// passed verbatim to BLAS in row-major layout with leading dimension
 /// `ldb`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel signature mirrors the BLAS call")]
 fn dgemm_blas(
     a: &[f64],
     b: &[f64],
@@ -48,6 +47,8 @@ fn dgemm_blas(
     assert_eq!(a.len(), m * k, "dgemm_blas: a.len() != m*k");
     assert_eq!(c.len(), m * n, "dgemm_blas: c.len() != m*n");
     #[cfg(not(any(target_os = "windows", target_os = "android", target_arch = "wasm32")))]
+    // SAFETY: the length assertions above bound every slice passed to BLAS,
+    // and the leading dimensions use the same row-major layout as the inputs.
     unsafe {
         cblas::dgemm(
             cblas::Layout::RowMajor,
@@ -183,7 +184,7 @@ impl ComputeBackend for CpuBackend {
         out
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "CPU (rayon)"
     }
 }
@@ -191,7 +192,7 @@ impl ComputeBackend for CpuBackend {
 /// Tiled spectral integration shared by the print and scan CPU paths.
 ///
 /// For each pixel: `proj · (10^(-(density·channel_densityᵀ + base)) · illuminant)`,
-/// i.e. GEMM(density, channel_densityᵀ) → `10^(-…)·illuminant` (NaN→0) →
+/// i.e. GEMM(density, `channel_densityᵀ`) → `10^(-…)·illuminant` (NaN→0) →
 /// GEMM(·, proj). Returns the projected `n_pix × 3` buffer (XYZ via the CMFs,
 /// or raw via the print sensitivity).
 ///
@@ -200,7 +201,7 @@ impl ComputeBackend for CpuBackend {
 /// internally threaded so tiles run sequentially with no throughput loss, and
 /// the vForce passes still parallelise within each tile. Bit-identical to the
 /// untiled version (each output pixel is computed independently).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel signature mirrors the BLAS call")]
 fn spectral_to_proj_tiled(
     density_f64: &[f64],
     cd_flat: &[f64],
@@ -290,7 +291,7 @@ pub fn scan_log_xyz_cpu(
     let has_base = !base_density.is_empty() && base_density.len() >= n_wl;
     let n_pix = (density_cmy.width as usize) * (density_cmy.height as usize);
 
-    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| v as f64).collect();
+    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| f64::from(v)).collect();
     let cd_flat: Vec<f64> = channel_density[..n_wl]
         .iter()
         .flat_map(|r| [r[0], r[1], r[2]])
@@ -331,10 +332,10 @@ pub fn scan_log_xyz_cpu(
 /// BLAS that numpy uses on macOS).
 ///
 /// Algorithm:
-///   1. density_spectral = density_cmy @ channel_density.T + base_density
+///   1. `density_spectral` = `density_cmy` @ `channel_density.T` + `base_density`
 ///   2. light             = 10^(-density_spectral) * illuminant   (NaN → 0)
-///   3. xyz               = light @ CMF                            (CMF = [n_wl × 3] of X,Y,Z)
-///   4. rgb               = (xyz / normalization) @ xyz_to_rgb.T
+///   3. xyz               = light @ CMF                            (CMF = [`n_wl` × 3] of X,Y,Z)
+///   4. rgb               = (xyz / normalization) @ `xyz_to_rgb.T`
 pub fn scan_spectral_cpu(
     density_cmy: &ImageBuf,
     channel_density: &[[f64; 3]],
@@ -361,7 +362,7 @@ pub fn scan_spectral_cpu(
     // accumulate ~5e-6 of drift after the 81-wavelength reduction. The
     // spectral integration is tiled (see `spectral_to_proj_tiled`) so the
     // intermediate stays bounded at high resolution.
-    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| v as f64).collect();
+    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| f64::from(v)).collect();
     let cd_flat: Vec<f64> = channel_density[..n_wl]
         .iter()
         .flat_map(|r| [r[0], r[1], r[2]])
@@ -440,7 +441,7 @@ pub fn scan_spectral_cpu(
 /// Algorithm (mirrors `spektrafilm/model/emulsion.py:compute_density_spectral`
 /// + `spektrafilm/utils/conversions.py:density_to_light` + the
 ///   `einsum("ijk,kl->ijl", light, sensitivity)` in `printing.py`):
-///   1. density_spectral = density_cmy @ channel_density.T + base_density
+///   1. `density_spectral` = `density_cmy` @ `channel_density.T` + `base_density`
 ///   2. light             = 10^(-density_spectral) * illuminant   (NaN → 0)
 ///   3. raw               = light @ sensitivity
 ///   4. output            = log10(max(raw * normalization, 0) + 1e-10)
@@ -463,7 +464,7 @@ pub fn print_spectral_cpu(
     // density_cmy stored as Scalar (interleaved RGB). Promote to f64
     // directly — `to_f32(v) as f64` quietly round-trips through f32
     // even with Scalar=f64 and was the seed of ~1e-9 print drift.
-    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| v as f64).collect();
+    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| f64::from(v)).collect();
 
     // channel_density: Vec<[f64; 3]> is already row-major [n_wl × 3].
     // For the GEMM density_cmy @ channel_density.T we pass TransB so BLAS

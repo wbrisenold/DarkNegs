@@ -21,7 +21,7 @@ photographer never judges a rendering the app will not export.
 - [x] Grid, strip and cull thumbnails keep using the embedded preview; they are
       not the editor frame.
 - [x] `./bin/tpl build` and `./bin/tpl check` pass. Closing the ticket needs the
-      owner's screen check; the agent does not drive or screenshot the app.
+      isolated Sway screen check.
 
 **Notes:** The loading placeholder comes from `thumbnail::placeholder`, which
 reads the embedded JPEG. The badge says "Camera preview" while it is up. The

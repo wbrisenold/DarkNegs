@@ -1,5 +1,5 @@
 //! Camera colour filters against frozen upstream experimental 28bf883
-//! transmittances (scripts/parity/freeze_color_filters.py), and their effect
+//! transmittances (`scripts/parity/freeze_color_filters.py`), and their effect
 //! on the film exposure.
 
 use serde::Deserialize;
@@ -87,7 +87,7 @@ fn film_density(film: &str, color_filter: &str) -> Vec<f64> {
         .process(image, &CpuBackend)
         .data
         .iter()
-        .map(|&v| v as f64)
+        .map(|&v| f64::from(v))
         .collect()
 }
 

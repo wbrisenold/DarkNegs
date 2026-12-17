@@ -1,7 +1,7 @@
 //! Input gamut compression — faithful port of upstream
 //! `spektrafilm/utils/gamut_compression.py` (input side).
 //!
-//! The compression is baked into the tc_lut once at build time via
+//! The compression is baked into the `tc_lut` once at build time via
 //! remap-resample: `new_lut[xy] = old_lut[compress(xy)]`. The per-pixel
 //! runtime path (RGB → CIE xy → tc → bilinear LUT sample) therefore stays
 //! compression-agnostic. Only the production `"xy"` algorithm (ACES-RGC-style
@@ -184,7 +184,7 @@ impl InputGamutCompress {
             active,
             hull_detail,
             center_d65,
-            knee: (knee[0] as f64, knee[1] as f64, knee[2] as f64),
+            knee: (f64::from(knee[0]), f64::from(knee[1]), f64::from(knee[2])),
             locus: if active {
                 spectral_locus_xy()
             } else {
@@ -254,7 +254,7 @@ impl InputGamutCompress {
         );
         let cached = CACHE
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .find(|(k, _)| *k == key)
             .map(|(_, coords)| coords.clone());
@@ -444,7 +444,7 @@ mod tests {
         }
     }
 
-    /// The baked tc_lut remap matches the upstream remap-resample
+    /// The baked `tc_lut` remap matches the upstream remap-resample
     /// (`remap_tc_lut_for_compression` with the `"xy"` algorithm) against the
     /// CIE 1931 2° locus, sampled with scipy `map_coordinates(order=1,
     /// mode="nearest")`.
@@ -544,7 +544,7 @@ mod tests {
     /// The same with more films: `cargo test --release -p spektrafilm-core
     /// --lib cached_remap -- --ignored` (~10–40 s).
     #[test]
-    #[ignore]
+    #[ignore = "slow multi-film cache parity check; run explicitly"]
     fn cached_remap_is_bit_identical_to_uncached_more_films() {
         check_cached_remap(&[
             "kodak_portra_400",

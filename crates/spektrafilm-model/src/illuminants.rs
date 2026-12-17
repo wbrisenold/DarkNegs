@@ -10,8 +10,8 @@ pub fn blackbody_radiance(wavelength_nm: f32, temperature_k: f32) -> f32 {
     const C: f64 = 2.99792458e8; // Speed of light (m/s)
     const K: f64 = 1.380649e-23; // Boltzmann constant (J/K)
 
-    let lambda_m = wavelength_nm as f64 * 1e-9;
-    let t = temperature_k as f64;
+    let lambda_m = f64::from(wavelength_nm) * 1e-9;
+    let t = f64::from(temperature_k);
 
     let numerator = 2.0 * H * C * C / (lambda_m.powi(5));
     let exponent = H * C / (lambda_m * K * t);
@@ -29,7 +29,7 @@ pub fn blackbody_spd(temperature_k: f32) -> [f32; N_WAVELENGTHS] {
     }
 
     // Normalize to peak = 1.0
-    let max = spd.iter().cloned().fold(0.0f32, f32::max);
+    let max = spd.iter().copied().fold(0.0f32, f32::max);
     if max > 0.0 {
         for v in &mut spd {
             *v /= max;
@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn test_blackbody_normalized() {
         let spd = blackbody_spd(5500.0);
-        let max = spd.iter().cloned().fold(0.0f32, f32::max);
+        let max = spd.iter().copied().fold(0.0f32, f32::max);
         assert!((max - 1.0).abs() < 1e-6);
     }
 }

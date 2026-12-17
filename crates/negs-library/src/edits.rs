@@ -27,9 +27,13 @@ pub struct BrightnessMatch {
 /// A scanned negative printed as a frame of a darkroom roll.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Roll {
+    /// Roll identifier.
     pub id: String,
+    /// Magenta balance.
     pub magenta: f64,
+    /// Yellow balance.
     pub yellow: f64,
+    /// Paper override for the roll.
     pub paper: Option<String>,
 }
 
@@ -38,12 +42,19 @@ pub struct Roll {
 /// shapes, whole; `params` is the engine's parameters, whole.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditState {
+    /// Film recipe name.
     pub film: String,
+    /// Paper recipe name.
     pub paper: String,
+    /// Engine parameters.
     pub params: Json,
+    /// Crop settings.
     pub crop: Json,
+    /// Border settings.
     pub border: Json,
+    /// Brightness match state, when on.
     pub brightness_match: Option<BrightnessMatch>,
+    /// Roll this frame belongs to, when any.
     pub roll: Option<Roll>,
     /// Retouch slider values, keyed by `RetouchSlider::key`. Unknown keys
     /// from a newer version stay in the object.
@@ -82,14 +93,19 @@ impl EditState {
 
     /// The user's own edits: without the brightness match's solved
     /// exposure, which isn't one (`EditorModel.userEdits`).
+    #[must_use]
     pub fn user_edits(&self) -> EditState {
-        let mut edits = self.clone();
-        if let Some(found) = &edits.brightness_match {
-            let offset = edits.params.at("prep.exposure_ev").as_f64().unwrap_or(0.0) - found.ev.unwrap_or(0.0);
-            edits.params.set_at("prep.exposure_ev", Json::Number((offset * 1e9).round() / 1e9));
-            edits.brightness_match = Some(BrightnessMatch::default());
+        self.clone().into_user_edits()
+    }
+
+    /// As `user_edits`, consuming owned state.
+    pub(crate) fn into_user_edits(mut self) -> EditState {
+        if let Some(found) = &self.brightness_match {
+            let offset = self.params.at("prep.exposure_ev").as_f64().unwrap_or(0.0) - found.ev.unwrap_or(0.0);
+            self.params.set_at("prep.exposure_ev", Json::Number((offset * 1e9).round() / 1e9));
+            self.brightness_match = Some(BrightnessMatch::default());
         }
-        edits
+        self
     }
 }
 
@@ -191,19 +207,20 @@ pub fn validate(state: &EditState) -> bool {
         && y >= 0.0
         && w > 0.0
         && h > 0.0
-        && x + w <= 1.000001
-        && y + h <= 1.000001
+        && x + w <= 1.000_001
+        && y + h <= 1.000_001
         && angle.abs() <= MAX_CROP_ANGLE
         && cw > 0.0
         && ch > 0.0
         && state.params.as_object().is_some()
         && (0.0..=3.0).contains(&rotate)
-        && rotate.round() == rotate
+        && rotate.round().to_bits() == rotate.to_bits()
         && (flip.is_null() || flip.as_bool().is_some())
 }
 
 /// The stored form of `state`: the film and paper always, and only what
 /// differs from `table` otherwise (`PhotoSidecar.encodeEdits`).
+#[expect(clippy::fn_params_excessive_bools, reason = "single match-solved flag mirrors stored sidecar field")]
 pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable) -> Json {
     let mut edits = BTreeMap::from([("film".to_string(), Json::string(&state.film)), ("paper".to_string(), Json::string(&state.paper))]);
     if let Some(params) = state.params.changes_from(&table.params) {
@@ -243,6 +260,10 @@ pub fn encode_edits(state: &EditState, match_solved: bool, table: &DefaultsTable
 }
 
 /// Stored edits laid over `table` and checked (`PhotoSidecar.decodeEdits`).
+///
+/// # Errors
+///
+/// Returns `Problem::Unreadable` when the edits are malformed or out of range.
 pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, Problem> {
     let unreadable = |reason: &str| Problem::Unreadable(reason.to_string());
     let Some(fields) = edits.as_object() else { return Err(unreadable("edits that aren’t an object")) };
@@ -300,18 +321,28 @@ pub fn decode_edits(edits: &Json, table: &DefaultsTable) -> Result<SavedEdits, P
 /// The parts of a photograph's edits Copy Edits… offers, and how a
 /// parameter path falls into them (`EditGroup`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[expect(clippy::exhaustive_enums, reason = "closed edit groups matched exhaustively in app")]
 pub enum EditGroup {
+    /// Film, paper and roll.
     FilmAndPaper,
+    /// White balance, exposure and brightness match.
     Prep,
+    /// Lab adjustments.
     Lab,
+    /// Border settings.
     Border,
+    /// Image size and output.
     Output,
+    /// Crop, rotation and flip.
     CropAndRotation,
+    /// Lens correction and input interpretation.
     File,
+    /// Retouch sliders.
     Retouch,
 }
 
 impl EditGroup {
+    /// Every group, in menu order.
     pub const ALL: [EditGroup; 8] =
         [EditGroup::FilmAndPaper, EditGroup::Prep, EditGroup::Lab, EditGroup::Border, EditGroup::Output, EditGroup::CropAndRotation, EditGroup::File, EditGroup::Retouch];
 
@@ -349,6 +380,7 @@ impl EditGroup {
         }
     }
 
+    /// The group with the stored key `key`.
     pub fn from_key(key: &str) -> Option<EditGroup> {
         EditGroup::ALL.into_iter().find(|g| g.key() == key)
     }
@@ -377,18 +409,18 @@ impl EditGroup {
     pub fn merge(groups: &BTreeSet<EditGroup>, source: &EditState, target: &EditState) -> EditState {
         let mut merged = target.clone();
         if groups.contains(&EditGroup::FilmAndPaper) {
-            merged.film = source.film.clone();
-            merged.paper = source.paper.clone();
-            merged.roll = source.roll.clone();
+            merged.film.clone_from(&source.film);
+            merged.paper.clone_from(&source.paper);
+            merged.roll.clone_from(&source.roll);
         }
         if groups.contains(&EditGroup::Border) {
-            merged.border = source.border.clone();
+            merged.border.clone_from(&source.border);
         }
         if groups.contains(&EditGroup::CropAndRotation) {
-            merged.crop = source.crop.clone();
+            merged.crop.clone_from(&source.crop);
         }
         if groups.contains(&EditGroup::Retouch) {
-            merged.retouch = source.retouch.clone();
+            merged.retouch.clone_from(&source.retouch);
         }
         // Match camera brightness on or off goes with Prep; the match itself
         // is solved again for the photograph it lands on.
@@ -416,8 +448,11 @@ impl EditGroup {
     }
 }
 
+/// Parameter path for Image Size.
 pub const IMAGE_SIZE_PATH: &str = "io.photo_long_side_px";
+/// Parameter path for the old working-resolution factor.
 pub const IMAGE_SIZE_FACTOR_PATH: &str = "io.upscale_factor";
+/// Parameter path enabling lens correction.
 pub const LENS_CORRECTION_PATH: &str = "io.lens_correction.enabled";
 
 /// What working out a photograph's edits needs from the engine's catalog
@@ -432,6 +467,7 @@ pub struct EditDefaults {
     pub nullable: Vec<String>,
     /// A new photograph's crop and border: the newest table's.
     pub crop: Json,
+    /// New photograph border settings.
     pub border: Json,
     /// The catalog's films, and whether each is a positive (slide film,
     /// scanned directly). Empty while the catalog isn't known.
@@ -440,9 +476,11 @@ pub struct EditDefaults {
     pub papers: BTreeSet<String>,
     /// The table a film or paper this version lacks falls back to.
     pub table_film: String,
+    /// Fallback paper for an unknown paper name.
     pub table_paper: String,
     /// Settings › New photographs.
     pub new_photo_film: String,
+    /// Default paper for a new photograph.
     pub new_photo_paper: String,
     /// Settings › Match camera brightness for new photographs.
     pub match_new_photos: bool,
@@ -478,9 +516,9 @@ impl EditDefaults {
             .into_iter()
             .map(|path| (path, previous.params.at(path).clone()))
             .collect();
-        next.film = self.new_photo_film.clone();
-        next.paper = self.new_photo_paper.clone();
-        next.params = self.params.clone();
+        next.film.clone_from(&self.new_photo_film);
+        next.paper.clone_from(&self.new_photo_paper);
+        next.params.clone_from(&self.params);
         for (path, value) in retained {
             if !value.is_null() {
                 next.params.set_at(path, value);
@@ -571,9 +609,9 @@ mod tests {
         let back = decode_edits(&stored, &table).unwrap();
         assert_eq!(back.state, state);
         assert!(back.match_solved);
-        let stale = encode_edits(&state, false, &table);
-        assert_eq!(stale.at("brightnessMatch.solved"), &Json::Bool(false));
-        assert!(!decode_edits(&stale, &table).unwrap().match_solved);
+        let outdated = encode_edits(&state, false, &table);
+        assert_eq!(outdated.at("brightnessMatch.solved"), &Json::Bool(false));
+        assert!(!decode_edits(&outdated, &table).unwrap().match_solved);
         // A new photograph's edits store only the film and paper.
         let plain = EditState::from_table(&table);
         assert_eq!(encode_edits(&plain, false, &table), Json::parse(br#"{"film": "kodak_gold_200", "paper": "kodak_portra_endura"}"#).unwrap());

@@ -6,6 +6,7 @@
 //! a correction does not read as a cut-out.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::{GrayImage, RgbImage};
 
@@ -17,9 +18,22 @@ const WORK_SIDE: u32 = 640;
 /// frame has no sky-like region that reaches the top: a dark room, a wall,
 /// an all-ground frame.
 pub fn detect(preview: &RgbImage) -> GrayImage {
+    detect_inner(preview, None)
+}
+
+/// Same as `detect`, but stops early and returns an empty mask when cancelled.
+pub fn detect_with_cancel(preview: &RgbImage, cancel: &AtomicBool) -> GrayImage {
+    detect_inner(preview, Some(cancel))
+}
+
+fn detect_inner(preview: &RgbImage, cancel: Option<&AtomicBool>) -> GrayImage {
     let (pw, ph) = (preview.width(), preview.height());
     if pw == 0 || ph == 0 {
         return GrayImage::new(pw.max(1), ph.max(1));
+    }
+    let stopped = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    if stopped() {
+        return GrayImage::new(pw, ph);
     }
     let scale = WORK_SIDE as f32 / pw.max(ph) as f32;
     let small = if scale >= 1.0 {
@@ -34,6 +48,9 @@ pub fn detect(preview: &RgbImage) -> GrayImage {
     let mut score = vec![0.0f32; w * h];
 
     for (index, pixel) in small.pixels().enumerate() {
+        if index % 4096 == 0 && stopped() {
+            return GrayImage::new(pw, ph);
+        }
         let [r, g, b] = pixel.0.map(|value| value as f32 / 255.0);
         let brightest = r.max(g).max(b);
         let dimmest = r.min(g).min(b);
@@ -51,9 +68,16 @@ pub fn detect(preview: &RgbImage) -> GrayImage {
         score[index] = blue.max(pale) * top;
     }
 
+    if stopped() {
+        return GrayImage::new(pw, ph);
+    }
+
     // Texture is not sky. A branch, a wire or a roof edge lowers the score;
     // a smooth cloud does not.
     for y in 1..h.saturating_sub(1) {
+        if y % 16 == 0 && stopped() {
+            return GrayImage::new(pw, ph);
+        }
         for x in 1..w.saturating_sub(1) {
             let index = y * w + x;
             let dx = (light[index + 1] - light[index - 1]) * 0.5;
@@ -94,6 +118,9 @@ pub fn detect(preview: &RgbImage) -> GrayImage {
     // Grow through 4-neighbours. A lower cut than the seed keeps a hazy
     // horizon and a cloud edge inside the region.
     while let Some(index) = queue.pop_front() {
+        if stopped() {
+            return GrayImage::new(pw, ph);
+        }
         let (x, y) = (index % w, index / w);
         for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
             if nx >= w || ny >= h {
@@ -110,10 +137,16 @@ pub fn detect(preview: &RgbImage) -> GrayImage {
     // Close the sky back over a thin wire or twig: a short gap with filled
     // sky on both sides is sky behind the object, not another scene. A wide
     // branch stays out; it is not sky, and photographers expect it to.
+    if stopped() {
+        return GrayImage::new(pw, ph);
+    }
     let mut recovered = vec![false; w * h];
     for _ in 0..2 {
         let before = filled.clone();
         for y in 1..h.saturating_sub(1) {
+            if y % 16 == 0 && stopped() {
+                return GrayImage::new(pw, ph);
+            }
             for x in 1..w.saturating_sub(1) {
                 let index = y * w + x;
                 if before[index] {
@@ -155,8 +188,15 @@ pub fn detect(preview: &RgbImage) -> GrayImage {
         }
     }
 
+    if stopped() {
+        return GrayImage::new(pw, ph);
+    }
+
     // Drop specks: a single pixel is not a sky.
     for y in 1..h.saturating_sub(1) {
+        if y % 16 == 0 && stopped() {
+            return GrayImage::new(pw, ph);
+        }
         for x in 1..w.saturating_sub(1) {
             let index = y * w + x;
             if !filled[index] {
@@ -184,6 +224,9 @@ pub fn detect(preview: &RgbImage) -> GrayImage {
             let value = if recovered[index] { 220.0 } else { 60.0 + 195.0 * smoothstep(score[index], 0.28, 0.60) };
             alpha.put_pixel(x as u32, y as u32, image::Luma([value.round().clamp(0.0, 255.0) as u8]));
         }
+    }
+    if stopped() {
+        return GrayImage::new(pw, ph);
     }
     let alpha = box_blur(&box_blur(&alpha));
     if (w as u32, h as u32) == (pw, ph) {
@@ -271,6 +314,14 @@ mod tests {
         let picture = frame(120, 80, |x, y| [20 + x as u8, 25, 30 + y as u8]);
         let mask = detect(&picture);
         assert!(mean(&mask, 0, 0, 120, 80) < 0.02);
+    }
+
+    #[test]
+    fn a_cancelled_sky_scan_returns_an_empty_mask() {
+        let picture = frame(200, 100, |_, y| if y < 50 { [90, 140, 220] } else { [60, 100, 40] });
+        let cancel = AtomicBool::new(true);
+        let mask = detect_with_cancel(&picture, &cancel);
+        assert_eq!(mask.as_raw(), GrayImage::new(200, 100).as_raw());
     }
 
     #[test]

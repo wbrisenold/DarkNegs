@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 /// The schema this version reads and writes.
 pub const SCHEMA: i64 = 1;
+/// Sidecar file extension without the dot.
 pub const EXTENSION: &str = "negs";
 /// A larger file isn't Negs's and is left alone. Background masks are
 /// base64 PNGs inside the edits, so this must stay well above ordinary
@@ -24,13 +25,18 @@ pub const EDIT_KEYS: [&str; 8] = ["film", "paper", "params", "crop", "border", "
 /// variant holds nothing.
 const PLAIN_TOP_KEYS: [&str; 4] = ["negs", "app", "defaultsVersion", "variants"];
 
+/// Photograph pick or reject mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[expect(clippy::exhaustive_enums, reason = "closed pick/reject set matched exhaustively in app")]
 pub enum Flag {
+    /// Picked.
     Pick,
+    /// Rejected.
     Reject,
 }
 
 impl Flag {
+    /// Stored value of the flag.
     pub fn as_str(self) -> &'static str {
         match self {
             Flag::Pick => "pick",
@@ -38,6 +44,7 @@ impl Flag {
         }
     }
 
+    /// Parses a stored flag value.
     pub fn parse(text: &str) -> Option<Flag> {
         match text {
             "pick" => Some(Flag::Pick),
@@ -49,9 +56,13 @@ impl Flag {
 
 /// Why a sidecar isn't used. It is then never written over either.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed sidecar error set")]
 pub enum Problem {
+    /// Malformed or out-of-range contents, with the reason.
     Unreadable(String),
+    /// From a newer Negs version.
     Newer,
+    /// Above the size limit.
     TooLarge,
 }
 
@@ -88,9 +99,11 @@ impl std::error::Error for Problem {}
 /// others its duplicates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
+    /// Variant identifier.
     pub id: String,
     /// 0 (unrated) to 5 stars.
     pub rating: u8,
+    /// Pick, reject or none.
     pub flag: Option<Flag>,
     /// The stored edits, as in the file; `None` when there are none.
     pub edits: Option<Json>,
@@ -100,13 +113,21 @@ pub struct Variant {
 /// this version doesn't know are written back unchanged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sidecar {
+    /// Whole JSON file, kept for unknown keys.
     pub raw: Json,
+    /// Defaults table version the edits use.
     pub defaults_version: i64,
+    /// Variants in file order.
     pub variants: Vec<Variant>,
 }
 
 impl Sidecar {
     /// Checks a file's JSON as `PhotoSidecar(raw:)` does.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Problem::Newer` for a newer schema or defaults version, and
+    /// `Problem::Unreadable` for malformed contents.
     pub fn from_raw(raw: Json) -> Result<Sidecar, Problem> {
         let unreadable = |reason: String| Problem::Unreadable(reason);
         let Json::Object(top) = &raw else { return Err(unreadable("not a JSON object".into())) };
@@ -144,12 +165,17 @@ impl Sidecar {
             if edits.as_ref().is_some_and(|e| e.as_object().is_none()) {
                 return Err(unreadable("edits that aren’t an object".into()));
             }
-            variants.push(Variant { id, rating: rating as u8, flag, edits });
+            variants.push(Variant { id, rating: u8::try_from(rating).unwrap_or(0), flag, edits });
         }
         Ok(Sidecar { raw, defaults_version: version, variants })
     }
 
     /// A file's bytes, checked.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Problem::TooLarge`, `Problem::Newer` or `Problem::Unreadable`
+    /// when the bytes cannot be used as a sidecar.
     pub fn from_bytes(bytes: &[u8]) -> Result<Sidecar, Problem> {
         if bytes.len() > MAXIMUM_SIZE {
             return Err(Problem::TooLarge);
@@ -189,6 +215,10 @@ pub fn temporary_path(photo: &Path) -> PathBuf {
 }
 
 /// The sidecar's bytes, or `None` if there's none.
+///
+/// # Errors
+///
+/// Returns `Problem::Unreadable` when the sidecar cannot be read.
 pub fn read_bytes(photo: &Path) -> Result<Option<Vec<u8>>, Problem> {
     let file = match std::fs::File::open(sidecar_path(photo)) {
         Ok(file) => file,
@@ -196,11 +226,16 @@ pub fn read_bytes(photo: &Path) -> Result<Option<Vec<u8>>, Problem> {
         Err(e) => return Err(Problem::Unreadable(e.to_string())),
     };
     let mut bytes = Vec::new();
-    file.take(MAXIMUM_SIZE as u64 + 1).read_to_end(&mut bytes).map_err(|e| Problem::Unreadable(e.to_string()))?;
+    let limit = u64::try_from(MAXIMUM_SIZE).unwrap_or(u64::MAX);
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| Problem::Unreadable(e.to_string()))?;
     Ok(Some(bytes))
 }
 
 /// The sidecar's JSON, checked, or `None` if there's none.
+///
+/// # Errors
+///
+/// Returns `Problem` when the sidecar cannot be read or decoded.
 pub fn read_raw(photo: &Path) -> Result<Option<Json>, Problem> {
     match read_bytes(photo)? {
         None => Ok(None),
@@ -209,6 +244,10 @@ pub fn read_raw(photo: &Path) -> Result<Option<Json>, Problem> {
 }
 
 /// The sidecar, or `None` if there's none.
+///
+/// # Errors
+///
+/// Returns `Problem` when the sidecar cannot be read or decoded.
 pub fn read(photo: &Path) -> Result<Option<Sidecar>, Problem> {
     match read_bytes(photo)? {
         None => Ok(None),
@@ -218,6 +257,10 @@ pub fn read(photo: &Path) -> Result<Option<Sidecar>, Problem> {
 
 /// Writes `bytes` as the sidecar through a hidden temporary file and a
 /// rename, or removes the sidecar (`None`). The bytes are written exactly.
+///
+/// # Errors
+///
+/// Returns an I/O error when the sidecar cannot be written or removed.
 pub fn write_bytes(photo: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
     let file = sidecar_path(photo);
     let Some(bytes) = bytes else {
@@ -238,7 +281,7 @@ pub fn write_bytes(photo: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
         let _ = std::fs::copy(&file, backup_path(photo));
     }
     let temporary = temporary_path(photo);
-    let result = std::fs::write(&temporary, bytes).and_then(|_| std::fs::rename(&temporary, &file));
+    let result = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, &file));
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
@@ -253,6 +296,10 @@ pub fn backup_path(photo: &Path) -> PathBuf {
 }
 
 /// Writes the file's JSON (`None` removes it), as `SidecarStore` does.
+///
+/// # Errors
+///
+/// Returns an I/O error when the sidecar cannot be written or removed.
 pub fn write_raw(photo: &Path, raw: Option<&Json>) -> io::Result<()> {
     write_bytes(photo, raw.map(Json::to_sidecar_bytes).as_deref())
 }
@@ -262,6 +309,7 @@ pub fn write_raw(photo: &Path, raw: Option<&Json>) -> io::Result<()> {
 /// the fields it sets change (`SidecarPatch`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Patch {
+    /// Variant id to change.
     pub variant: String,
     /// The file's first variant, whatever its id, and a new one with
     /// `variant`'s id only if it has none: for a photograph that had no
@@ -282,10 +330,12 @@ pub struct Patch {
     pub only_if_edits: Option<Option<Json>>,
     /// The table `edits` is stored against; a new file gets it.
     pub defaults_version: i64,
+    /// App name stored in the corrected file.
     pub app: String,
 }
 
 impl Patch {
+    /// Empty patch for `variant` against `defaults_version`, written by `app`.
     pub fn new(variant: impl Into<String>, defaults_version: i64, app: impl Into<String>) -> Patch {
         Patch {
             variant: variant.into(),
@@ -310,6 +360,11 @@ impl Patch {
     /// with nothing in it and nothing else in the file means the photograph
     /// has no rating, flag or edits left. A newer or unreadable file is
     /// never changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Problem` when the existing file cannot be decoded or its
+    /// defaults version changed.
     pub fn applied(&self, raw: Option<&Json>) -> Result<Option<Json>, Problem> {
         if let Some(replacement) = &self.replacement {
             return Ok(replacement.clone());
@@ -400,6 +455,10 @@ impl Patch {
 
 /// `raw` without the variant `id`; `None` when nothing is left in it
 /// (`PhotoSidecar.removing`). A newer file is never changed.
+///
+/// # Errors
+///
+/// Returns `Problem` when `raw` cannot be decoded as a sidecar.
 pub fn removing_variant(id: &str, raw: &Json) -> Result<Option<Json>, Problem> {
     Sidecar::from_raw(raw.clone())?;
     let (Some(top), Some(variants)) = (raw.as_object(), raw.get("variants").as_array()) else { return Ok(Some(raw.clone())) };
@@ -416,15 +475,26 @@ pub fn removing_variant(id: &str, raw: &Json) -> Result<Option<Json>, Problem> {
 /// sidecar's edits are stored against.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DefaultsTable {
+    /// Defaults table version.
     pub version: i64,
+    /// Default film.
     pub film: String,
+    /// Default paper.
     pub paper: String,
+    /// Default engine parameters.
     pub params: Json,
+    /// Default border settings.
     pub border: Json,
+    /// Default crop settings.
     pub crop: Json,
 }
 
 impl DefaultsTable {
+    /// Reads a defaults table from JSON, checking its version and fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing message when the table is damaged.
     pub fn from_json(json: &Json, version: i64) -> Result<DefaultsTable, String> {
         let damaged = || format!("The defaults table v{version} is damaged. Reinstall Negs.");
         if json.get("defaultsVersion").as_integer() != Some(version) {
@@ -446,10 +516,16 @@ impl DefaultsTable {
         })
     }
 
+    /// Path of the table file for `version` under `data`.
     pub fn path(data: &Path, version: i64) -> PathBuf {
         data.join("sidecar-defaults").join(format!("v{version}.json"))
     }
 
+    /// Loads the table file for `version` under `data`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing message when the file cannot be read or decoded.
     pub fn load(data: &Path, version: i64) -> Result<DefaultsTable, String> {
         let bytes = std::fs::read(Self::path(data, version)).map_err(|e| format!("The defaults table v{version} can’t be read: {e}"))?;
         let json = Json::parse(&bytes).map_err(|_| format!("The defaults table v{version} is damaged. Reinstall Negs."))?;
@@ -485,16 +561,28 @@ impl Tables {
         Tables { data: data.into(), loaded: Mutex::new(HashMap::new()) }
     }
 
+    /// The table for `version`, loaded once.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing message when the table cannot be loaded.
+    ///
     pub fn get(&self, version: i64) -> Result<Arc<DefaultsTable>, String> {
-        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(table) = loaded.get(&version) {
-            return Ok(table.clone());
+            return Ok(Arc::clone(table));
         }
         let table = Arc::new(DefaultsTable::load(&self.data, version)?);
-        loaded.insert(version, table.clone());
+        loaded.insert(version, Arc::clone(&table));
         Ok(table)
     }
 
+    /// The newest defaults table.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing message when the table cannot be loaded.
+    ///
     pub fn latest(&self) -> Result<Arc<DefaultsTable>, String> {
         self.get(LATEST_DEFAULTS)
     }
@@ -508,8 +596,10 @@ mod tests {
         Json::parse(text.as_bytes()).unwrap()
     }
 
+    #[expect(clippy::fn_params_excessive_bools, reason = "test helper mirrors patch flag")]
+    #[expect(clippy::option_option, reason = "test helper mirrors three-state field")]
     fn patch(rating: Option<i64>, flag: Option<Option<Flag>>, variant: &str, primary: bool) -> Patch {
-        Patch { rating, flag, primary, ..Patch::new(variant, 1, "test") }
+        Patch { primary, rating, flag, ..Patch::new(variant, 1, "test") }
     }
 
     #[test]
@@ -607,7 +697,7 @@ mod tests {
             br#"{"negs": 0, "defaultsVersion": 1}"#,
             br#"{"defaultsVersion": 1}"#,
             br#"{"negs": 1}"#,
-            br#"[1]"#,
+            br"[1]",
         ] {
             assert!(matches!(Sidecar::from_bytes(bad), Err(Problem::Unreadable(_))), "{}", String::from_utf8_lossy(bad));
         }
@@ -653,7 +743,7 @@ mod tests {
         let photo = Path::new("/photos/IMG_0412.CR3");
         assert_eq!(sidecar_path(photo), Path::new("/photos/IMG_0412.CR3.negs"));
         let temporary = temporary_path(photo);
-        assert!(temporary.parent() == Some(Path::new("/photos")));
+        assert_eq!(temporary.parent(), Some(Path::new("/photos")));
         let name = temporary.file_name().unwrap().to_string_lossy();
         assert!(name.starts_with(".IMG_0412.CR3.negs.") && name.ends_with(".tmp"), "{name}");
         assert_ne!(temporary, temporary_path(photo), "each write stages into its own file");

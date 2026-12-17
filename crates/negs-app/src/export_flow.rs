@@ -1,29 +1,25 @@
-//! One linear export flow: Photos, Output, Format, Review, Export.
+//! One linear export flow: Photos, Format, Export.
 //!
-//! Owns the step, the output choice and the guards between steps. The
-//! exporters, choices and plan stay where they are; this is the shell's
-//! state, not a second exporter.
+//! Owns the step and the guards between steps. The exporters, choices and
+//! plan stay where they are; this is the shell's state, not a second exporter.
 
-/// The five steps, in order.
+/// The three steps, in order. Destination, review and export share one final
+/// step; batch selection sits in Photos.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
     #[default]
     Photos,
-    Output,
     Format,
-    Review,
     Export,
 }
 
 impl Step {
-    pub const ALL: [Step; 5] = [Step::Photos, Step::Output, Step::Format, Step::Review, Step::Export];
+    pub const ALL: [Step; 3] = [Step::Photos, Step::Format, Step::Export];
 
     pub fn title(self) -> &'static str {
         match self {
             Step::Photos => "Photos",
-            Step::Output => "Output",
             Step::Format => "Format",
-            Step::Review => "Review",
             Step::Export => "Export",
         }
     }
@@ -31,11 +27,9 @@ impl Step {
     /// One line under the heading: what this step is for.
     pub fn hint(self) -> &'static str {
         match self {
-            Step::Photos => "Check the set. Add, remove or reorder photographs.",
-            Step::Output => "One file per photograph, or one ordered post.",
-            Step::Format => "Choose size, file type and quality.",
-            Step::Review => "Check the files, folder and names before export.",
-            Step::Export => "One action writes the files.",
+            Step::Photos => "Choose photos and set their export order.",
+            Step::Format => "Choose format, size and crop.",
+            Step::Export => "Check the folder and file names, then export.",
         }
     }
 
@@ -52,32 +46,6 @@ impl Step {
     }
 }
 
-/// What the run writes: one file per photograph, or one ordered post.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Output {
-    #[default]
-    Separate,
-    Carousel,
-}
-
-impl Output {
-    pub const ALL: [Output; 2] = [Output::Separate, Output::Carousel];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Output::Separate => "Separate photos",
-            Output::Carousel => "Carousel",
-        }
-    }
-
-    pub fn detail(self) -> &'static str {
-        match self {
-            Output::Separate => "Each photograph writes its own file, with its own edits and crop.",
-            Output::Carousel => "The set writes as one ordered post, one slide per photograph.",
-        }
-    }
-}
-
 /// Whether a step can be left, and why not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Advance {
@@ -85,35 +53,19 @@ pub enum Advance {
     Needs(String),
 }
 
-/// The flow's state: where it is and what it writes.
-#[derive(Clone, Debug, PartialEq)]
+/// The flow's state: where it is.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Flow {
     step: Step,
-    output: Output,
-}
-
-impl Default for Flow {
-    fn default() -> Self {
-        Flow { step: Step::Photos, output: Output::Separate }
-    }
 }
 
 impl Flow {
-    pub fn new(output: Output) -> Flow {
-        Flow { step: Step::Photos, output }
+    pub fn new() -> Flow {
+        Flow::default()
     }
 
     pub fn step(&self) -> Step {
         self.step
-    }
-
-    pub fn output(&self) -> Output {
-        self.output
-    }
-
-    /// Changing the output keeps the step, the set and its order.
-    pub fn set_output(&mut self, output: Output) {
-        self.output = output;
     }
 
     /// An earlier step opens again; a later one waits for Continue.
@@ -159,11 +111,11 @@ mod tests {
 
     #[test]
     fn the_steps_run_in_one_order() {
-        assert_eq!(Step::ALL.map(Step::title), ["Photos", "Output", "Format", "Review", "Export"]);
-        assert_eq!(Step::Photos.next(), Some(Step::Output));
+        assert_eq!(Step::ALL.map(Step::title), ["Photos", "Format", "Export"]);
+        assert_eq!(Step::Photos.next(), Some(Step::Format));
         assert_eq!(Step::Export.next(), None);
         assert_eq!(Step::Photos.previous(), None);
-        assert_eq!(Step::Review.previous(), Some(Step::Format));
+        assert_eq!(Step::Export.previous(), Some(Step::Format));
     }
 
     #[test]
@@ -172,39 +124,28 @@ mod tests {
         assert_eq!(flow.advance(0), Advance::Needs("Add at least one photograph.".into()));
         assert_eq!(flow.step(), Step::Photos);
         assert_eq!(flow.advance(1), Advance::Ready);
-        assert_eq!(flow.step(), Step::Output);
+        assert_eq!(flow.step(), Step::Format);
     }
 
     #[test]
-    fn back_and_go_to_keep_the_output() {
-        let mut flow = Flow::new(Output::Carousel);
-        flow.advance(3);
+    fn back_and_go_to_keep_the_step() {
+        let mut flow = Flow::new();
         flow.advance(3);
         assert_eq!(flow.step(), Step::Format);
         assert!(flow.back());
-        assert_eq!(flow.step(), Step::Output);
-        assert_eq!(flow.output(), Output::Carousel);
+        assert_eq!(flow.step(), Step::Photos);
+        flow.advance(3);
         flow.go_to(Step::Photos);
         assert_eq!(flow.step(), Step::Photos);
         // A later step waits for Continue.
-        flow.go_to(Step::Review);
+        flow.go_to(Step::Export);
         assert_eq!(flow.step(), Step::Photos);
-    }
-
-    #[test]
-    fn changing_the_output_keeps_the_step() {
-        let mut flow = Flow::default();
-        flow.advance(2);
-        flow.advance(2);
-        flow.set_output(Output::Carousel);
-        assert_eq!(flow.step(), Step::Format);
-        assert_eq!(flow.output(), Output::Carousel);
     }
 
     #[test]
     fn the_last_step_has_no_next() {
         let mut flow = Flow::default();
-        for _ in 0..4 {
+        for _ in 0..2 {
             flow.advance(1);
         }
         assert_eq!(flow.step(), Step::Export);

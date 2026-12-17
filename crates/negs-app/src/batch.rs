@@ -206,6 +206,9 @@ pub struct Item {
     pub size: Option<(f64, f64)>,
     /// Its stored edits' look, which a match solved for them is stored with.
     pub look: Option<String>,
+    /// Per-item export choices; None uses journal options.
+    #[serde(default)]
+    pub options: Option<Options>,
     #[serde(default)]
     pub status: Status,
     #[serde(default)]
@@ -224,6 +227,11 @@ impl Item {
             Some(id) => negs_library::Item::duplicate(&self.photo, id.clone()),
             None => negs_library::Item::photo(&self.photo),
         }
+    }
+
+    /// Per-item choices, else journal choices.
+    pub fn effective_options<'a>(&'a self, fallback: &'a Options) -> &'a Options {
+        self.options.as_ref().unwrap_or(fallback)
     }
 }
 
@@ -248,7 +256,9 @@ pub struct Journal {
 }
 
 impl Journal {
-    pub const SCHEMA: u32 = 1;
+    /// Schema 2 adds per-item options.
+    pub const SCHEMA: u32 = 2;
+    const OLDEST_SCHEMA: u32 = 1;
 
     pub fn new(destination: PathBuf, options: Options, items: Vec<Item>) -> Journal {
         Journal { schema: Self::SCHEMA, destination, options, items }
@@ -275,7 +285,7 @@ impl Journal {
 
     pub fn read(path: &Path) -> Option<Journal> {
         let journal: Journal = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-        (journal.schema == Self::SCHEMA).then_some(journal)
+        (Self::OLDEST_SCHEMA..=Self::SCHEMA).contains(&journal.schema).then_some(journal)
     }
 
     pub fn remove(path: &Path) {
@@ -464,7 +474,7 @@ pub fn message(count: usize, engine: ExportEngine, size: ExportSize, save: SaveS
     };
     let size = if let Some(format) = social {
         let (width, height) = format.pixels();
-        format!(" Fitted whole into a {width} × {height} {} frame on white, in 8-bit sRGB.", format.title())
+        format!(" Cropped to fill a {width} × {height} {} frame, in 8-bit sRGB.", format.title())
     } else {
         size.summary().map(|s| format!(" {s}.")).unwrap_or_default()
     };
@@ -532,6 +542,7 @@ mod tests {
             file_name: name.into(),
             size: None,
             look: None,
+            options: None,
             status,
             reason: None,
             written: None,
@@ -587,12 +598,35 @@ mod tests {
         it.rating = Some(-1);
         it.size = Some((6000.0, 4000.0));
         it.look = Some("abc".into());
+        it.options = Some(Options { format: "png".into(), ..Options::default() });
         let journal = Journal::new(dir.clone(), Options::default(), vec![it]);
         journal.write(&path).unwrap();
         assert_eq!(Journal::read(&path), Some(journal.clone()));
         assert_eq!(journal.remaining(), 1);
         Journal::remove(&path);
         assert_eq!(Journal::read(&path), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Schema 1 has no item options; journal options still win.
+    #[test]
+    fn old_journal_without_item_options_reads() {
+        let dir = std::env::temp_dir().join(format!("negs-batch-journal-old-{}", std::process::id()));
+        let path = dir.join("j").join("active-export.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = Options { format: "png".into(), ..Options::default() };
+        let journal = Journal::new(dir.clone(), options, vec![item("IMG.CR3", Status::Waiting)]);
+        let mut value = serde_json::to_value(&journal).unwrap();
+        value["schema"] = serde_json::json!(1);
+        value["items"][0].as_object_mut().unwrap().remove("options");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let read = Journal::read(&path).expect("schema 1 reads");
+        assert_eq!(read.schema, 1);
+        assert!(read.items[0].options.is_none());
+        assert_eq!(read.items[0].effective_options(&read.options).format, "png");
+        value["schema"] = serde_json::json!(99);
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(Journal::read(&path), None, "unsupported schema rejected");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

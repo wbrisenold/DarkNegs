@@ -6,6 +6,7 @@
 use crate::item::Item;
 use std::collections::HashSet;
 
+/// The selected items and the current one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     current: Option<Item>,
@@ -19,22 +20,27 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// The current item.
     pub fn current(&self) -> Option<&Item> {
         self.current.as_ref()
     }
 
+    /// Every selected item.
     pub fn selected(&self) -> &HashSet<Item> {
         &self.selected
     }
 
+    /// Where a range starts.
     pub fn anchor(&self) -> Option<&Item> {
         self.anchor.as_ref()
     }
 
+    /// Where a range ends now.
     pub fn lead(&self) -> Option<&Item> {
         self.lead.as_ref()
     }
 
+    /// Whether `item` is selected.
     pub fn contains(&self, item: &Item) -> bool {
         self.selected.contains(item)
     }
@@ -99,7 +105,7 @@ impl Selection {
     pub fn extend_by(&mut self, offset: isize, order: &[Item]) {
         let from = self.lead.as_ref().or(self.current.as_ref()).and_then(|f| order.iter().position(|i| i == f));
         let Some(from) = from else { return };
-        let to = (from as isize + offset).clamp(0, order.len() as isize - 1) as usize;
+        let to = from.saturating_add_signed(offset).min(order.len().saturating_sub(1));
         let target = order[to].clone();
         self.extend_to(&target, order);
     }
@@ -150,7 +156,7 @@ impl Selection {
             self.selected = pruned;
         }
         if self.anchor.as_ref().is_some_and(|a| !self.selected.contains(a)) {
-            self.anchor = current.clone();
+            self.anchor.clone_from(&current);
         }
         if self.lead.as_ref().is_some_and(|l| !self.selected.contains(l)) {
             self.lead = current;
@@ -184,7 +190,7 @@ impl Selection {
 /// The first item after `item` in `order` that isn't `gone`, or else the
 /// last one before it (`EditorModel.next`): what becomes current when
 /// `item` leaves the strip.
-pub fn next_after(item: &Item, order: &[Item], gone: &HashSet<Item>) -> Option<Item> {
+pub fn next_after<S: std::hash::BuildHasher>(item: &Item, order: &[Item], gone: &HashSet<Item, S>) -> Option<Item> {
     let Some(index) = order.iter().position(|i| i == item) else { return order.iter().find(|i| !gone.contains(*i)).cloned() };
     order[index..].iter().find(|i| !gone.contains(*i)).or_else(|| order[..index].iter().rev().find(|i| !gone.contains(*i))).cloned()
 }

@@ -12,7 +12,7 @@ Validate active masks and repairs before a render can be reused or saved. Identi
 
 - [ ] Test a corrupt active mask and a corrupt active repair PNG on a fresh render and a reused render. Name the layer before rendering or saving. A dormant layer without an adjustment may remain inactive. Preflight, Preview and final output agree.
 - [ ] Cover both new and cached renders. A missing or corrupt active repair cannot produce a success message or an incomplete output.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

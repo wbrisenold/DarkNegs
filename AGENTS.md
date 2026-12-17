@@ -13,10 +13,17 @@
 
 - `./bin/tpl build` and `./bin/tpl check` are the local gates named by project
   tasks. CI targets Linux. Do not push unless the user asks.
-- The user verifies app behavior by opening the built Linux app. Do not drive or
-  screenshot the app; report UI checks as unrun until the user verifies them.
-- Say what each CI result proves. Behaviour stays unverified until the user tests it. A build, a passing test or a screenshot you took is not a UI pass.
-- Never drive the app: no CUA Driver, no accessibility-tree reads or screenshots of the running app, no `osascript` or System Events, no synthetic clicks, drags or keystrokes. A check only UI automation could run stays unrun, reported as such.
+- UI testing is local only. GitHub CI builds, tests and packages the app; it
+  does not run UI checks. Do not add UI checks to GitHub workflows.
+- Always test app changes in an isolated headless Sway session with
+  [`tidynest/headless-wayland-harness`](https://github.com/tidynest/headless-wayland-harness)
+  and its virtual pointer and keyboard input. Launch the built Linux app inside
+  the harness and test the changed screen: drive clicks, keys and drags, take
+  screenshots, and check the expected result. Never use the host desktop for UI
+  tests. Record the commands and results in the ticket or audit.
+- Say what each CI result proves. A build or a passing test is not a UI pass;
+  the isolated Sway screen check is. If the harness cannot run, say why and
+  report the UI check as unverified.
 
 ## Repository boundaries
 
@@ -80,8 +87,9 @@
 - Local artifact trees are disposable. Reclaim them with
   `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping
   downloads; review the dry-run output first.
-- Build the Linux app with `./bin/tpl build`, then open
-  `app/target/release/Negs` when the user requests a UI check.
+- Build the Linux app with `./bin/tpl build`, then test
+  `app/target/release/Negs` in the isolated headless Sway harness for every app
+  change.
 - `.githooks/pre-push` is a no-op locally. Build locally first; if CI fails after that, fix on `main` and push again.
 
 ## Local warm build gate
@@ -92,9 +100,9 @@
 
 ## Checks before a push
 
-- Build the Linux GPUI app first: `./bin/tpl build`, then `./bin/tpl check`. Push `main` to `origin` after both pass; CI then runs the README screenshot check, Python lint and format, Rust clippy, regression tests and the Intel package gate.
-- A green local build or CI app build proves compilation and packaging, not behaviour. The user covers the screen.
-- Read [`docs/development.md`](docs/development.md) for the Linux build path. The user performs UI acceptance; a build is not a screen pass.
+- Build the Linux GPUI app first: `./bin/tpl build`, then `./bin/tpl check`. Push `main` to `origin` after both pass; CI then runs Python lint and format, Rust clippy, regression tests and the Intel package gate. CI does not run UI checks.
+- A green local build or CI app build proves compilation and packaging, not behaviour. The isolated Sway screen check covers the screen.
+- Read [`docs/development.md`](docs/development.md) for the Linux build path and local UI test setup. UI testing is local only and mandatory; a build is not a screen pass.
 - Run only focused checks required by the task or repository instructions.
 
 ## Build and package

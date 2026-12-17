@@ -7,6 +7,7 @@
 
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::{GrayImage, RgbImage};
 use negs_app::masks::{MaskSource, Provider};
@@ -14,6 +15,12 @@ use negs_app::masks::{MaskSource, Provider};
 /// Built once: ONNX Runtime is process-wide, so only the session changes per
 /// inference. A failed build is remembered, not retried.
 static ENVIRONMENT: OnceLock<Result<ort::Environment, String>> = OnceLock::new();
+
+const CANCELLED: &str = "Mask inference cancelled.";
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) { Err(CANCELLED.into()) } else { Ok(()) }
+}
 
 fn environment() -> Result<&'static ort::Environment, String> {
     ENVIRONMENT
@@ -53,17 +60,20 @@ pub fn profile_for(model: &Path) -> Profile {
 }
 
 /// Runs `model` over the preview and returns the mask at the preview's size.
-pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSource) -> Result<GrayImage, String> {
+pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSource, cancel: &AtomicBool) -> Result<GrayImage, String> {
+    check_cancel(cancel)?;
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
     }
     let environment = environment()?;
+    check_cancel(cancel)?;
     let mut session = ort::session::Session::builder(environment)
         .map_err(|error| format!("ONNX Runtime: {error}"))?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
         .map_err(|error| format!("ONNX Runtime: {error}"))?
         .commit_from_file(model)
         .map_err(|error| format!("{}: {error}", model.display()))?;
+    check_cancel(cancel)?;
     let profile = profile_for(model);
     let fallback = if session.inputs().first().is_some() { profile.side } else { side_for(source) };
     let (side_w, side_h) = input_side(&session, fallback);
@@ -84,9 +94,12 @@ pub fn infer(model: &Path, rgba: &[u8], width: u32, height: u32, source: MaskSou
             tensor[channel * plane + index] = (f32::from(pixel.0[channel]) / 255.0 - mean[channel]) / std[channel];
         }
     }
+    check_cancel(cancel)?;
     let value = ort::value::Tensor::from_array(([1usize, 3, side_h as usize, side_w as usize], tensor))
         .map_err(|error| format!("ONNX input: {error}"))?;
+    check_cancel(cancel)?;
     let outputs = session.run(ort::inputs![value]).map_err(|error| format!("ONNX inference failed: {error}"))?;
+    check_cancel(cancel)?;
     let Some(output) = outputs.values().next() else {
         return Err("ONNX model returned no output.".into());
     };
@@ -149,8 +162,10 @@ pub fn infer_prompted(
     width: u32,
     height: u32,
     prompt: &negs_app::masks::PromptState,
+    cancel: &AtomicBool,
 ) -> Result<GrayImage, String> {
     const SIDE: usize = 1024;
+    check_cancel(cancel)?;
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
     }
@@ -158,6 +173,7 @@ pub fn infer_prompted(
         return Err("Click the photograph to set a point, path or box.".into());
     }
     let environment = environment()?;
+    check_cancel(cancel)?;
     let (rw, rh) = sam_content_size(width, height);
     let rgb = RgbImage::from_raw(width, height, rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
         .ok_or("The preview pixels are incomplete.")?;
@@ -173,8 +189,10 @@ pub fn infer_prompted(
             }
         }
     }
+    check_cancel(cancel)?;
     let image_value = ort::value::Tensor::from_array(([1usize, 3, SIDE, SIDE], tensor))
         .map_err(|error| format!("ONNX input: {error}"))?;
+    check_cancel(cancel)?;
     let mut encoder_session = ort::session::Session::builder(environment)
         .map_err(|error| format!("ONNX Runtime: {error}"))?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
@@ -184,6 +202,7 @@ pub fn infer_prompted(
     let outputs = encoder_session
         .run(ort::inputs!["image" => image_value])
         .map_err(|error| format!("SAM encoder failed: {error}"))?;
+    check_cancel(cancel)?;
     let extract = |outputs: &ort::session::SessionOutputs, name: &str| -> Result<(Vec<usize>, Vec<f32>), String> {
         let output = outputs.get(name).ok_or_else(|| format!("SAM output {name} is missing."))?;
         let (shape, data) = output
@@ -233,6 +252,7 @@ pub fn infer_prompted(
         .map_err(|error| format!("ONNX Runtime: {error}"))?
         .commit_from_file(decoder)
         .map_err(|error| format!("{}: {error}", decoder.display()))?;
+    check_cancel(cancel)?;
     let outputs = decoder_session
         .run(ort::inputs![
             "image_embed" => embed_value,
@@ -242,6 +262,7 @@ pub fn infer_prompted(
             "point_labels" => labels_value
         ])
         .map_err(|error| format!("SAM decoder failed: {error}"))?;
+    check_cancel(cancel)?;
     let (mask_dims, logits) = extract(&outputs, "mask_logits")?;
     let (_, iou) = extract(&outputs, "iou")?;
     if mask_dims.len() != 4 || mask_dims[2] == 0 || mask_dims[3] == 0 {
@@ -309,5 +330,25 @@ fn threshold_inverted(mask: &mut GrayImage, at: u8) {
 fn band(mask: &mut GrayImage, low: u8, high: u8) {
     for pixel in mask.pixels_mut() {
         pixel.0[0] = if (low..=high).contains(&pixel.0[0]) { 255 } else { 0 };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use negs_app::masks::PromptState;
+
+    #[test]
+    fn cancelled_inference_stops_before_opening_model() {
+        let cancel = AtomicBool::new(true);
+        let error = infer(Path::new("/missing/model.onnx"), &[], 0, 0, MaskSource::Subject, &cancel).unwrap_err();
+        assert_eq!(error, CANCELLED);
+    }
+
+    #[test]
+    fn cancelled_sam_stops_before_opening_models() {
+        let cancel = AtomicBool::new(true);
+        let error = infer_prompted(Path::new("/missing/encoder.onnx"), Path::new("/missing/decoder.onnx"), &[], 0, 0, &PromptState::default(), &cancel).unwrap_err();
+        assert_eq!(error, CANCELLED);
     }
 }

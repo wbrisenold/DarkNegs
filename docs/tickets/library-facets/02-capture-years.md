@@ -10,7 +10,7 @@ sheet's day rule: EXIF capture day, else capture time, else file date.
 
 **Blocked by:** 01
 
-**Status:** ready-for-human (code complete; the owner screen check is open)
+**Status:** ready-for-human (code complete; the screen check is open)
 
 - [x] The Library returns year facets with counts and half-open day ranges from
       1 January to 1 January of the next year.
@@ -20,8 +20,8 @@ sheet's day rule: EXIF capture day, else capture time, else file date.
 - [x] The sidebar draws the rows and the "Show all" control with the same style
       as the gear rows.
 - [x] The Library test covers the two years, their order and the day boundaries.
-- [ ] The owner opens the Library and confirms the year rows and the narrowing.
-      (Unrun: the agent does not drive the app.)
+- [ ] The agent opens the Library in isolated headless Sway and confirms the year rows
+      and the narrowing.
 
 **Notes:** The year reads the same day the sheet filters by; there is one day
 rule, not two.

@@ -12,6 +12,7 @@ pub mod brightness;
 pub mod compare;
 pub mod crop;
 pub mod cull;
+pub mod defaults;
 /// Timing harness for the cull analyser: tests only, absent from the app.
 #[cfg(test)]
 pub mod cull_timing;

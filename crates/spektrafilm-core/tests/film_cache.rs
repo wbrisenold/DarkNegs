@@ -12,8 +12,8 @@ fn image(width: u32, height: u32) -> ImageBuf {
         height,
         (0..width * height)
             .flat_map(|i| {
-                let x = (i % width) as f64 / (width - 1) as f64;
-                let y = (i / width) as f64 / (height - 1) as f64;
+                let x = f64::from(i % width) / f64::from(width - 1);
+                let y = f64::from(i / width) / f64::from(height - 1);
                 [0.02 + x * 0.9, 0.01 + x * y * 1.4, 0.05 + y * 0.5]
             })
             .map(from_f64)
@@ -76,46 +76,46 @@ fn a_kept_film_side_renders_what_the_whole_chain_renders() {
         step("yellow filter", true, |p| p.enlarger.y_filter_shift = -0.04),
         step("print glare", true, |p| p.print_render.glare.percent = 0.05),
         step("scanner unsharp mask", true, |p| {
-            p.scanner.unsharp_mask = [0.6, 0.5]
+            p.scanner.unsharp_mask = [0.6, 0.5];
         }),
         step("scanner lens blur", true, |p| p.scanner.lens_blur = 0.7),
         step("linear output", true, |p| p.io.output_cctf_encoding = false),
         step("scan the film", true, |p| p.io.scan_film = true),
         step("print exposure, scanning the film", true, |p| {
-            p.enlarger.print_exposure = 0.8
+            p.enlarger.print_exposure = 0.8;
         }),
         step("print again", true, |p| p.io.scan_film = false),
         step("exposure compensation", false, |p| {
-            p.camera.exposure_compensation_ev = 0.3
+            p.camera.exposure_compensation_ev = 0.3;
         }),
         step("print exposure after a miss", true, |p| {
-            p.enlarger.print_exposure = 1.1
+            p.enlarger.print_exposure = 1.1;
         }),
         step("halation", false, |p| {
-            p.film_render.halation.halation_amount = 0.5
+            p.film_render.halation.halation_amount = 0.5;
         }),
         step("scatter", false, |p| {
-            p.film_render.halation.scatter_amount = 0.7
+            p.film_render.halation.scatter_amount = 0.7;
         }),
         step("DIR couplers", false, |p| {
-            p.film_render.dir_couplers.amount = 0.7
+            p.film_render.dir_couplers.amount = 0.7;
         }),
         step("grain blur", false, |p| p.film_render.grain.blur = 0.8),
         step("print exposure, grain kept", true, |p| {
-            p.enlarger.print_exposure = 1.2
+            p.enlarger.print_exposure = 1.2;
         }),
         step("grain off", false, |p| p.film_render.grain.active = false),
         step("camera lens blur", false, |p| p.camera.lens_blur_um = 2.0),
         step("highlight boost", false, |p| {
-            p.film_render.halation.boost_ev = 0.5
+            p.film_render.halation.boost_ev = 0.5;
         }),
         step("auto exposure off", false, |p| {
-            p.camera.auto_exposure = false
+            p.camera.auto_exposure = false;
         }),
         step("input decoding", false, |p| p.io.input_cctf_decoding = true),
         step("Prep", false, |p| p.prep.shadows = -40.),
         step("print exposure with Prep", true, |p| {
-            p.enlarger.print_exposure = 0.9
+            p.enlarger.print_exposure = 0.9;
         }),
         step("Prep exposure only", false, |p| {
             p.prep = spektrafilm_core::prep::PrepParams {
@@ -124,7 +124,7 @@ fn a_kept_film_side_renders_what_the_whole_chain_renders() {
             }
         }),
         step("print exposure with Prep exposure", true, |p| {
-            p.enlarger.print_exposure = 1.0
+            p.enlarger.print_exposure = 1.0;
         }),
     ];
     steps.push(Step {
@@ -134,7 +134,7 @@ fn a_kept_film_side_renders_what_the_whole_chain_renders() {
     steps.push(Step {
         film: "kodak_gold_200",
         ..step("its print exposure", true, |p| {
-            p.enlarger.print_exposure = 1.4
+            p.enlarger.print_exposure = 1.4;
         })
     });
     steps.push(Step {
@@ -233,6 +233,6 @@ fn a_kept_film_side_renders_what_the_whole_chain_renders() {
         "the render after a release renders differently"
     );
     assert_eq!(gpu.film_cache_bytes(), 80 * 64 * 12, "kept again");
-    assert!(bits(&render()) == bits(&whole));
+    assert_eq!(bits(&render()), bits(&whole));
     assert_eq!(gpu.film_cache_hits(), hits + 1, "and reused");
 }

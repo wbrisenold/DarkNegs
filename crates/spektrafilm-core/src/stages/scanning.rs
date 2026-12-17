@@ -12,7 +12,7 @@ use spektrafilm_math::tetra3d::tetrahedral_interp;
 use crate::params::{OutputAdaptation, RuntimeParams};
 use crate::profile::Profile;
 
-/// Build a `steps × steps² × 3` ImageBuf holding the LUT-input cmy grid.
+/// Build a `steps × steps² × 3` `ImageBuf` holding the LUT-input cmy grid.
 /// Same layout as the enlarger LUT helper in `printing.rs`.
 fn build_lut_grid(steps: usize, data_min: [f64; 3], data_max: [f64; 3]) -> ImageBuf {
     let mut grid = ImageBuf::new(steps as u32, (steps * steps) as u32);
@@ -34,7 +34,7 @@ fn build_lut_grid(steps: usize, data_min: [f64; 3], data_max: [f64; 3]) -> Image
     grid
 }
 
-/// Scanner LUT bounds. When scan_film=true: `-grain.density_min` to
+/// Scanner LUT bounds. When `scan_film=true`: `-grain.density_min` to
 /// `nanmax(film.density_curves)`. Else: `nanmin..nanmax` of
 /// `print.density_curves`. Mirrors Python `ScanningStage._density_to_rgb`.
 fn scanner_lut_bounds(profile: &Profile, params: &RuntimeParams) -> ([f64; 3], [f64; 3]) {
@@ -89,7 +89,7 @@ fn scanner_lut_bounds(profile: &Profile, params: &RuntimeParams) -> ([f64; 3], [
 /// (`cmy_to_log_xyz`), not the post-`10^x`/post-matrix RGB output —
 /// interpolating the smoother log10-domain surface, for bit-identical
 /// parity with Python's LUT path.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 fn scan_spectral_log_xyz(
     density_cmy: ImageBuf,
     channel_density: &[[f64; 3]],
@@ -149,9 +149,9 @@ fn scan_spectral_log_xyz(
                     data_min,
                     inv,
                 } => {
-                    let r = (dst[0] as f64 - data_min[0]) * inv[0];
-                    let g = (dst[1] as f64 - data_min[1]) * inv[1];
-                    let b = (dst[2] as f64 - data_min[2]) * inv[2];
+                    let r = (f64::from(dst[0]) - data_min[0]) * inv[0];
+                    let g = (f64::from(dst[1]) - data_min[1]) * inv[1];
+                    let b = (f64::from(dst[2]) - data_min[2]) * inv[2];
                     tetrahedral_interp(table, *steps, r, g, b)
                 }
             };
@@ -192,7 +192,7 @@ fn scan_spectral_log_xyz(
 /// The white is computed at runtime (matches Python's
 /// `XYZ_to_xy(integrate(illu, CMFs)/norm) → xy_to_xyZ`). The pre-computed
 /// `illuminant_xyz_f64` constant is 3 ULPs off the runtime value because
-/// Python's `contract(...)/norm` rounds Y slightly off 1.0, which xy_to_xyY
+/// Python's `contract(...)/norm` rounds Y slightly off 1.0, which `xy_to_xyY`
 /// then corrects — replaying that chain is bit-exact.
 pub(crate) fn scan_normalization_and_white(illuminant: &[f64], n_wl: usize) -> (f64, [f64; 3]) {
     // Python parity (81-element sum), with the f64 CMF_Y for the same
@@ -417,7 +417,7 @@ pub(crate) fn scan_tiled(
     // XYZ→RGB and glare, before blur/unsharp. No-op when inactive.
     if gamut.is_active() {
         rgb.data.par_chunks_exact_mut(3).for_each(|px| {
-            let out = gamut.compress([px[0] as f64, px[1] as f64, px[2] as f64]);
+            let out = gamut.compress([f64::from(px[0]), f64::from(px[1]), f64::from(px[2])]);
             px[0] = from_f64(out[0]);
             px[1] = from_f64(out[1]);
             px[2] = from_f64(out[2]);
@@ -457,7 +457,7 @@ pub(crate) fn scan_tiled(
 /// The scan's CCTF encoding, without a clip: like Python, the scan returns
 /// what the physics produces, highlights above 1 and the unsharp mask's
 /// undershoot below 0 included. Each output space's curve treats values
-/// outside [0, 1] as colour's does: sRGB, BT.2020, ROMM, V-Log and DaVinci
+/// outside [0, 1] as colour's does: sRGB, BT.2020, ROMM, V-Log and `DaVinci`
 /// Intermediate extend linearly below 0, and the pure gammas (Adobe RGB,
 /// DCI-P3) give NaN there, which the writers' clip turns into 0, the code
 /// clipping first would have given.
@@ -468,17 +468,17 @@ pub(crate) fn scan_tiled(
 /// `colour.RGB_to_RGB(rgb, output_cs, output_cs, apply_cctf_encoding=True)`,
 /// which, even with src == dst, multiplies by `matrix_RGB_to_RGB(cs, cs)`.
 /// That isn't the identity where colour stores published, rounded matrices:
-/// off-diagonals around 1e-5 for sRGB and 1e-4 for ProPhoto. We apply it
+/// off-diagonals around 1e-5 for sRGB and 1e-4 for `ProPhoto`. We apply it
 /// too (the GPU chains as well), then encode with the space's own curve.
 pub fn encode_output(rgb: &mut ImageBuf, output_color_space: &str) {
     let output = RgbColourspace::output(output_color_space);
     let m = output.rgb_to_rgb_self;
     let cctf = output.cctf;
-    let encode = |v: f64| from_f64(cctf.encode(from_f64(v) as f64));
+    let encode = |v: f64| from_f64(cctf.encode(f64::from(from_f64(v))));
     rgb.data.par_chunks_exact_mut(3).for_each(|px| {
-        let r = px[0] as f64;
-        let g = px[1] as f64;
-        let b = px[2] as f64;
+        let r = f64::from(px[0]);
+        let g = f64::from(px[1]);
+        let b = f64::from(px[2]);
         px[0] = encode(m[0][0] * r + m[0][1] * g + m[0][2] * b);
         px[1] = encode(m[1][0] * r + m[1][1] * g + m[1][2] * b);
         px[2] = encode(m[2][0] * r + m[2][1] * g + m[2][2] * b);
@@ -520,7 +520,7 @@ pub fn convert_output(rgb: &mut ImageBuf, from: &str, to: &str, encoded: bool) {
     let (decode, encode) = (from.cctf, to.cctf);
     rgb.data.par_chunks_exact_mut(3).for_each(|px| {
         let lin = [0, 1, 2].map(|i| {
-            let v = px[i] as f64;
+            let v = f64::from(px[i]);
             if encoded {
                 decode.decode(v.clamp(0.0, 1.0))
             } else {
@@ -552,7 +552,7 @@ mod tests {
     fn converted(rgb: [f64; 3], to: &str) -> [f64; 3] {
         let mut img = ImageBuf::from_data(1, 1, rgb.map(from_f64).to_vec());
         convert_output(&mut img, "sRGB", to, true);
-        [0, 1, 2].map(|i| img.data[i] as f64)
+        [0, 1, 2].map(|i| f64::from(img.data[i]))
     }
 
     #[test]
@@ -569,7 +569,7 @@ mod tests {
         }
         assert_eq!(
             converted([0.25, 0.5, 0.75], "sRGB"),
-            [0.25, 0.5, 0.75].map(|v| from_f64(v) as f64)
+            [0.25, 0.5, 0.75].map(|v| f64::from(from_f64(v)))
         );
     }
 }

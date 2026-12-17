@@ -6,10 +6,15 @@ use crate::cull::Analysis;
 
 /// The four histograms' fixed ladders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed metric set matched exhaustively in app")]
 pub enum Metric {
+    /// Focal length in millimetres.
     Focal,
+    /// Aperture f-number.
     Aperture,
+    /// Shutter speed.
     Shutter,
+    /// ISO sensitivity.
     Iso,
 }
 
@@ -31,17 +36,22 @@ impl Metric {
 /// text only; matching reads `metric` and `index`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatFilter {
+    /// Histogram whose ladder holds `index`.
     pub metric: Metric,
+    /// Bar index in that histogram's ladder.
     pub index: usize,
+    /// Chip text; matching ignores it.
     pub title: String,
 }
 
 impl StatFilter {
+    /// Whether `analysis` lands in this bar.
     pub fn matches(&self, analysis: &Analysis) -> bool {
         self.metric.index(Some(analysis)) == Some(self.index)
     }
 }
 
+/// Focal length's bar index, or `None` for a non-positive value.
 pub fn focal_index(value: f64) -> Option<usize> {
     if value <= 0.0 || value.is_nan() {
         return None;
@@ -63,6 +73,7 @@ pub fn focal_index(value: f64) -> Option<usize> {
     })
 }
 
+/// Aperture's bar index, or `None` for a non-positive value.
 pub fn aperture_index(value: f64) -> Option<usize> {
     if value <= 0.0 || value.is_nan() {
         return None;
@@ -88,18 +99,16 @@ pub fn shutter_seconds(text: &str) -> Option<f64> {
     if text.is_empty() {
         return None;
     }
-    match text.split_once('/') {
-        Some((top, bottom)) => {
-            let (top, bottom): (f64, f64) = (top.parse().ok()?, bottom.parse().ok()?);
-            (bottom > 0.0).then(|| top / bottom)
-        }
-        None => {
-            let seconds: f64 = text.parse().ok()?;
-            (seconds > 0.0).then_some(seconds)
-        }
+    if let Some((top, bottom)) = text.split_once('/') {
+        let (top, bottom): (f64, f64) = (top.parse().ok()?, bottom.parse().ok()?);
+        (bottom > 0.0).then(|| top / bottom)
+    } else {
+        let seconds: f64 = text.parse().ok()?;
+        (seconds > 0.0).then_some(seconds)
     }
 }
 
+/// Shutter speed's bar index, or `None` for a non-positive value.
 pub fn shutter_index(seconds: f64) -> Option<usize> {
     if seconds <= 0.0 || seconds.is_nan() {
         return None;
@@ -108,6 +117,7 @@ pub fn shutter_index(seconds: f64) -> Option<usize> {
     Some(ladder.iter().position(|limit| seconds <= *limit).unwrap_or(7))
 }
 
+/// ISO's bar index, or `None` for a non-positive value.
 pub fn iso_index(value: i64) -> Option<usize> {
     if value <= 0 {
         return None;
@@ -156,7 +166,7 @@ pub fn month_length(year: i64, month: u32) -> i64 {
 
 /// Day of the week, 0 is Sunday: the calendar's first column.
 pub fn weekday(day: i64) -> u32 {
-    (day + 4).rem_euclid(7) as u32
+    u32::try_from((day + 4).rem_euclid(7)).unwrap_or(0)
 }
 
 /// Howard Hinnant's days-from-civil: 1970-01-01 is day 0.
@@ -182,7 +192,7 @@ pub fn civil_from_days(days: i64) -> (i64, u32, i64) {
     let month_prime = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
     let month = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 };
-    (if month <= 2 { year + 1 } else { year }, month as u32, day)
+    (if month <= 2 { year + 1 } else { year }, u32::try_from(month).unwrap_or(1), day)
 }
 
 #[cfg(test)]

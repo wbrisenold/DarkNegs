@@ -21,7 +21,8 @@ every session; nothing here overrides it. This file only says what lives where.
 - No push to `upstream` (`noahhaasis/negs`). Every fork change goes to
   `origin` `main` with a push.
 - No release publishing without a human present.
-- No driving or screenshotting the macOS app; the human verifies visuals.
+- UI changes are tested locally in isolated headless Sway with
+  `tidynest/headless-wayland-harness`; GitHub CI does not run UI checks. See `AGENTS.md`.
 - One local build at a time; only `scripts/warm_app_build.sh` may compile, and
   only on Linux checkouts. CI builds and packages the app.
 - The only local Cargo command is `scripts/warm_app_build.sh`; `scripts/warm_build_gate.py` blocks the rest. Details in `AGENTS.md`.

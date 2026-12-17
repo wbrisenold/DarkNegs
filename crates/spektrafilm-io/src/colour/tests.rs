@@ -1,5 +1,5 @@
 //! Input interpretation: decisions, precedence and conversions, against
-//! LittleCMS 2.19 and colour-science 0.4.7 references (see
+//! `LittleCMS` 2.19 and colour-science 0.4.7 references (see
 //! `scripts/gen_colour_input_fixtures.py`).
 
 use super::*;
@@ -74,7 +74,7 @@ fn assert_xyz_close(got: &[[f64; 3]], want: &[[f64; 3]], tol: f64, what: &str) {
     assert_close(&xyz(got), &xyz(want), tol, what);
 }
 
-/// Linear sRGB → PCS XYZ (D50), relative colorimetric: what LittleCMS reports.
+/// Linear sRGB → PCS XYZ (D50), relative colorimetric: what `LittleCMS` reports.
 fn to_pcs(rgb: [f64; 3]) -> [f64; 3] {
     colorspace::mat3_vec_f64(&colorspace::mat3_inverse(&pcs_to_srgb()), rgb)
 }
@@ -237,7 +237,7 @@ fn the_same_colours_in_any_tagged_space_load_alike() {
                 codes
                     .iter()
                     .flatten()
-                    .map(|&v| from_f64(v as f64 / 65535.0))
+                    .map(|&v| from_f64(f64::from(v) / 65535.0))
                     .collect(),
             );
             for ext in ["png", "tiff"] {
@@ -361,7 +361,7 @@ fn precedence_follows_the_documented_order() {
         (
             "cICP beats the profile",
             FileColour {
-                icc: Some(srgb_icc.clone()),
+                icc: Some(srgb_icc),
                 png: png(|c| c.cicp = Some([12, 13, 0, 1])),
                 ..Default::default()
             },
@@ -371,7 +371,7 @@ fn precedence_follows_the_documented_order() {
         (
             "profile beats sRGB chunk and EXIF",
             FileColour {
-                icc: Some(p3_icc.clone()),
+                icc: Some(p3_icc),
                 png: png(|c| c.srgb = true),
                 exif: Some(srgb_exif.clone()),
                 ..Default::default()
@@ -384,7 +384,7 @@ fn precedence_follows_the_documented_order() {
             FileColour {
                 png: png(|c| {
                     c.srgb = true;
-                    c.gamma = Some(1.0)
+                    c.gamma = Some(1.0);
                 }),
                 ..Default::default()
             },
@@ -403,7 +403,7 @@ fn precedence_follows_the_documented_order() {
         (
             "EXIF Adobe RGB (R03)",
             FileColour {
-                exif: Some(adobe_exif.clone()),
+                exif: Some(adobe_exif),
                 ..Default::default()
             },
             InputSource::Exif,
@@ -412,7 +412,7 @@ fn precedence_follows_the_documented_order() {
         (
             "EXIF sRGB",
             FileColour {
-                exif: Some(srgb_exif.clone()),
+                exif: Some(srgb_exif),
                 ..Default::default()
             },
             InputSource::Exif,
@@ -438,7 +438,7 @@ fn precedence_follows_the_documented_order() {
             FileColour {
                 png: png(|c| {
                     c.cicp = Some([5, 13, 0, 1]);
-                    c.srgb = true
+                    c.srgb = true;
                 }),
                 ..Default::default()
             },

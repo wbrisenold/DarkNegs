@@ -1,11 +1,11 @@
-//! Referent's colours on Blender AgX's tone map.
+//! Referent's colours on Blender `AgX`'s tone map.
 //!
 //! Referent (Cullen Kelly Color) is a viewing LUT: its output is a finished
-//! Rec.709 / BT.1886 image, with its own tone curve baked into the colour. AgX
+//! Rec.709 / BT.1886 image, with its own tone curve baked into the colour. `AgX`
 //! and Referent therefore cannot be stacked — that renders the image twice.
 //! This mode splits Referent instead: evaluate the LUT in its intended
-//! LogC3 / AWG3 encoding, decode the Rec.709 result to BT.1886-linear light,
-//! and transplant its hue onto AgX's pixel. AgX owns contrast, roll-off and
+//! `LogC3` / AWG3 encoding, decode the Rec.709 result to BT.1886-linear light,
+//! and transplant its hue onto `AgX`'s pixel. `AgX` owns contrast, roll-off and
 //! the saturation level; Referent owns hue.
 //!
 //! The free LUT ships with Negs: the original 33³ cube is embedded from
@@ -28,7 +28,7 @@ use spektrafilm_math::{
 
 use crate::lut::Lut3d;
 
-/// Linear sRGB to linear ARRI Wide Gamut 3: the primaries the LogC3 Referent
+/// Linear sRGB to linear ARRI Wide Gamut 3: the primaries the `LogC3` Referent
 /// LUTs are authored in.
 const SRGB_TO_AWG3: [[f64; 3]; 3] = [
     [0.631_362_1, 0.270_812_36, 0.097_915_89],
@@ -36,7 +36,7 @@ const SRGB_TO_AWG3: [[f64; 3]; 3] = [
     [0.017_339_19, 0.148_795_57, 0.833_812_4],
 ];
 
-/// The original Referent LogC3 / AWG3 viewing LUT (ARRI LogC3 to Rec.709
+/// The original Referent `LogC3` / AWG3 viewing LUT (ARRI `LogC3` to Rec.709
 /// BT.1886, 33³). The V2 derivatives are not used: they are not the original
 /// Referent transform.
 const LUT_FILE_NAMES: [&str; 1] = ["Referent_LogC3_to_Rec709.cube"];
@@ -51,7 +51,7 @@ const RESOLVE_REFERENT_DIR: &str = "/Library/Application Support/Blackmagic Desi
 type CubeCacheEntry = (u64, u128, Arc<Lut3d>);
 static CUBE_CACHE: OnceLock<Mutex<HashMap<PathBuf, CubeCacheEntry>>> = OnceLock::new();
 
-/// Replace a linear scan's output rendering with Referent's colour and AgX's
+/// Replace a linear scan's output rendering with Referent's colour and `AgX`'s
 /// tone, leaving linear values the caller encodes once.
 ///
 /// `output_color_space` names the primaries `image` is in, as
@@ -90,7 +90,7 @@ fn apply_with_lut(image: &mut ImageBuf, output_color_space: &str, lut: &Lut3d) {
     });
 }
 
-/// Locate the installed LogC3 Referent LUT: `NEGS_REFERENT_LUT`, then a LUT
+/// Locate the installed `LogC3` Referent LUT: `NEGS_REFERENT_LUT`, then a LUT
 /// bundled beside the app's `Resources/LUTs`, then Resolve's LUT folder.
 pub fn resolve_lut_path() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("NEGS_REFERENT_LUT") {
@@ -130,7 +130,7 @@ pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |time| time.as_nanos());
     let cache = CUBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((len, stamp, lut)) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(path)
+    if let Some((len, stamp, lut)) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(path)
         && *len == metadata.len()
         && *stamp == modified
     {
@@ -139,13 +139,13 @@ pub(crate) fn load_cube(path: &Path) -> Result<Arc<Lut3d>, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("Cannot read Referent LUT {}: {e}", path.display()))?;
     let lut = parse_cube(&text)?;
-    let mut entries = cache.lock().unwrap_or_else(|p| p.into_inner());
+    let mut entries = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     entries.insert(path.to_path_buf(), (metadata.len(), modified, lut.clone()));
     Ok(lut)
 }
 
 /// Parse `.cube` text into the interpolator's table. Only the standard
-/// `[0, 1]` domain is accepted: the Referent LogC3 LUTs are authored with it.
+/// `[0, 1]` domain is accepted: the Referent `LogC3` LUTs are authored with it.
 fn parse_cube(text: &str) -> Result<Arc<Lut3d>, String> {
     let mut size = None;
     let mut domain_min = [0.0f64; 3];
@@ -231,21 +231,21 @@ fn referent_linear(lut: &Lut3d, linear_rec709: [f64; 3]) -> [f64; 3] {
     rendered.map(|value| value.max(0.0).powf(2.4))
 }
 
-/// Give Referent's hue AgX's tone and saturation.
+/// Give Referent's hue `AgX`'s tone and saturation.
 ///
-/// `referent` is Referent's display-linear colour and `agx` AgX's for the same
-/// pixel. AgX supplies two numbers — its luminance, which is the mode's tone,
+/// `referent` is Referent's display-linear colour and `agx` `AgX`'s for the same
+/// pixel. `AgX` supplies two numbers — its luminance, which is the mode's tone,
 /// and its chroma magnitude, which is the saturation level. Hue comes from
 /// Referent, so its colour mapping survives without the higher chroma and the
 /// separate tone that made it unstackable.
 ///
-/// The split happens in OKLab, where hue and chroma are independent: keep
-/// Referent's hue angle, set the chroma distance to AgX's, and take AgX's
-/// lightness. The linear result is then scaled to AgX's luminance exactly, so
-/// neutrals and coloured pixels both sit on AgX's tone curve, and anything a
+/// The split happens in `OKLab`, where hue and chroma are independent: keep
+/// Referent's hue angle, set the chroma distance to `AgX`'s, and take `AgX`'s
+/// lightness. The linear result is then scaled to `AgX`'s luminance exactly, so
+/// neutrals and coloured pixels both sit on `AgX`'s tone curve, and anything a
 /// borrowed hue pushes outside the display range is desaturated toward its
 /// neutral rather than clipped. Black, neutral and non-finite input falls back
-/// to AgX, which at that level is the black point rather than a colour.
+/// to `AgX`, which at that level is the black point rather than a colour.
 fn transplant(referent: [f64; 3], agx: [f64; 3]) -> [f64; 3] {
     let referent_y = luminance(referent);
     let agx_y = luminance(agx);
@@ -284,12 +284,12 @@ fn transplant(referent: [f64; 3], agx: [f64; 3]) -> [f64; 3] {
     fit_display_gamut(out, agx_y).unwrap_or(agx)
 }
 
-/// Set the colour's luminance to `target_y` and desaturate it in OKLab until
+/// Set the colour's luminance to `target_y` and desaturate it in `OKLab` until
 /// it fits `[0, 1]`. The scale is applied *before* the test, so the returned
 /// colour has exactly `target_y` and no channel outside the display range.
 /// Reducing chroma at a fixed hue angle keeps the hue, where clipping the
 /// channels would flatten them and rotate it; a hue borrowed from Referent can
-/// sit a few percent outside the range even at AgX's chroma, so this is the
+/// sit a few percent outside the range even at `AgX`'s chroma, so this is the
 /// usual case rather than an edge case.
 fn fit_display_gamut(rgb: [f64; 3], target_y: f64) -> Option<[f64; 3]> {
     let scaled = |colour: [f64; 3]| -> Option<[f64; 3]> {
@@ -308,7 +308,7 @@ fn fit_display_gamut(rgb: [f64; 3], target_y: f64) -> Option<[f64; 3]> {
     let [lightness, a, b] = oklab(rgb);
     let (mut inside, mut outside) = (0.0f64, 1.0f64);
     for _ in 0..32 {
-        let mid = 0.5 * (inside + outside);
+        let mid = f64::midpoint(inside, outside);
         if scaled(from_oklab([lightness, a * mid, b * mid])).is_some() {
             inside = mid;
         } else {
@@ -321,7 +321,7 @@ fn fit_display_gamut(rgb: [f64; 3], target_y: f64) -> Option<[f64; 3]> {
     scaled(from_oklab([lightness, a * inside, b * inside]))
 }
 
-/// Linear Rec.709 to OKLab, whose a/b axes separate hue from chroma.
+/// Linear Rec.709 to `OKLab`, whose a/b axes separate hue from chroma.
 #[inline]
 fn oklab(rgb: [f64; 3]) -> [f64; 3] {
     let l = 0.412_221_470_8 * rgb[0] + 0.536_332_536_3 * rgb[1] + 0.051_445_992_9 * rgb[2];
@@ -335,7 +335,7 @@ fn oklab(rgb: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// OKLab back to linear Rec.709.
+/// `OKLab` back to linear Rec.709.
 #[inline]
 fn from_oklab(lab: [f64; 3]) -> [f64; 3] {
     let l = lab[0] + 0.396_337_777_4 * lab[1] + 0.215_803_757_3 * lab[2];
@@ -376,6 +376,8 @@ fn logc3_encode_ei800(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     /// Write a `.cube` whose output equals its input, so the test isolates the
@@ -390,12 +392,14 @@ mod tests {
         for b in 0..size {
             for g in 0..size {
                 for r in 0..size {
-                    text.push_str(&format!(
-                        "{} {} {}\n",
+                    writeln!(
+                        text,
+                        "{} {} {}",
                         r as f32 / last,
                         g as f32 / last,
                         b as f32 / last
-                    ));
+                    )
+                    .expect("write to String");
                 }
             }
         }
@@ -410,7 +414,7 @@ mod tests {
         assert!((lut.sample([0.391_006_8; 3])[0] - 0.3827).abs() < 2.0e-3);
         let mut previous = -1.0;
         for step in 0..=32 {
-            let code = step as f64 / 32.0;
+            let code = f64::from(step) / 32.0;
             let out = lut.sample([code; 3])[0];
             assert!(out.is_finite() && out >= previous - 1.0e-6, "neutral falls at {code}");
             previous = out;
@@ -447,7 +451,7 @@ mod tests {
     }
 
     /// A LUT that tints every sample warm, so Referent's colour is
-    /// unmistakably different from AgX's at the same luminance.
+    /// unmistakably different from `AgX`'s at the same luminance.
     fn tinted_cube(name: &str, size: usize) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "negs-referent-{name}-{}-{size}.cube",
@@ -458,12 +462,14 @@ mod tests {
         for b in 0..size {
             for g in 0..size {
                 for r in 0..size {
-                    text.push_str(&format!(
-                        "{} {} {}\n",
+                    writeln!(
+                        text,
+                        "{} {} {}",
                         r as f32 / last,
                         g as f32 / last * 0.5,
                         b as f32 / last * 0.25
-                    ));
+                    )
+                    .expect("write to String");
                 }
             }
         }
@@ -578,9 +584,8 @@ mod tests {
             "LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
         )
         .unwrap();
-        let error = match load_cube(&bad) {
-            Ok(_) => panic!("a non-standard domain must be rejected"),
-            Err(error) => error,
+        let Err(error) = load_cube(&bad) else {
+            panic!("a non-standard domain must be rejected");
         };
         assert!(error.contains("domain"), "{error}");
         fs::remove_file(bad).ok();

@@ -30,6 +30,14 @@ pub const INPUT_SIDE: u32 = 320;
 #[cfg(not(feature = "onnx"))]
 const SCRIPT: &str = include_str!("../tools/masks_infer.py");
 
+/// What to run again after a failed mask inference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskRun {
+    Sky,
+    Source(MaskSource),
+    Sam,
+}
+
 #[derive(Default)]
 pub struct AiState {
     pub running: bool,
@@ -38,6 +46,10 @@ pub struct AiState {
     pub pending_sam: bool,
     /// Set while running to stop the helper worker.
     pub cancel: Arc<AtomicBool>,
+    /// Failed run that Retry repeats.
+    pub retry: Option<MaskRun>,
+    /// Missing model: show the AI Models link.
+    pub needs_models: bool,
 }
 
 const CANCELLED: &str = "Mask inference cancelled.";
@@ -55,9 +67,29 @@ pub fn cancel_running(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
     cx.notify();
 }
 
+/// Runs the failed mask inference again.
+pub fn retry_last(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    if app.masks_ai.running {
+        return;
+    }
+    match app.masks_ai.retry.take() {
+        Some(MaskRun::Sky) => begin_sky(app, cx),
+        Some(MaskRun::Source(source)) => begin(app, source, cx),
+        Some(MaskRun::Sam) => begin_sam(app, cx),
+        None => {}
+    }
+}
+
+/// Opens Settings on the AI Models page.
+pub fn open_models(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    app.model.prefs.settings_tab = crate::settings_window::Tab::AiModels.title().into();
+    app.model.prefs.save();
+    crate::settings_window::open(app, cx);
+}
+
 pub fn status_line(app: &NegsApp) -> String {
     if app.masks_ai.running {
-        return "ONNX: running…".into();
+        return app.masks_ai.status.clone().unwrap_or_else(|| "ONNX: running…".into());
     }
     if let Some(status) = &app.masks_ai.status {
         return status.clone();
@@ -90,18 +122,27 @@ pub fn begin_sky(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
         );
         return;
     };
+    app.masks_ai.cancel = Arc::new(AtomicBool::new(false));
+    let cancel = app.masks_ai.cancel.clone();
     app.masks_ai.running = true;
+    app.masks_ai.retry = None;
+    app.masks_ai.needs_models = false;
     app.masks_ai.status = Some("Finding the sky…".into());
     cx.notify();
 
     let picture_id = picture.id;
     let task = cx.background_executor().spawn(async move {
-        negs_app::sky::detect(&rgb)
+        negs_app::sky::detect_with_cancel(&rgb, &cancel)
     });
     cx.spawn(async move |this, cx| {
         let mask = task.await;
         let _ = this.update(cx, |app, cx| {
             app.masks_ai.running = false;
+            if app.masks_ai.cancel.load(Ordering::Relaxed) {
+                app.masks_ai.status = Some(CANCELLED.into());
+                cx.notify();
+                return;
+            }
             if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
                 app.masks_ai.status = Some("The photograph changed before the sky was ready.".into());
                 cx.notify();
@@ -134,8 +175,10 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
     let Some(model) = model_path(provider) else {
         let name = model_name(provider);
         app.masks_ai.status = Some(format!("{name} not found in the models folder."));
+        app.masks_ai.retry = None;
+        app.masks_ai.needs_models = true;
         let detail = format!(
-            "Put {name} in ~/.local/share/negs/models, or set NEGS_ONNX_MODELS to its folder."
+            "Put {name} in ~/.local/share/negs/models, or set NEGS_ONNX_MODELS to its folder. Settings › AI Models can download it."
         );
         let _ = app.ask(
             crate::alert::Alert::note("ONNX model not found", Some(&detail)),
@@ -156,6 +199,8 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
     app.masks_ai.cancel = Arc::new(AtomicBool::new(false));
     let cancel = app.masks_ai.cancel.clone();
     app.masks_ai.running = true;
+    app.masks_ai.retry = None;
+    app.masks_ai.needs_models = false;
     app.masks_ai.status = Some(format!("ONNX: {}…", source.title()));
     cx.notify();
 
@@ -176,14 +221,17 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
             match result {
                 Ok(mask) => {
                     app.masks_ai.status = Some(format!("{} added.", source.title()));
+                    app.masks_ai.retry = None;
                     let _ = app.model.add_mask(source, &mask);
                     app.after_model_update(cx);
                 }
                 Err(error) if error == CANCELLED => {
                     app.masks_ai.status = Some(CANCELLED.into());
+                    app.masks_ai.retry = None;
                 }
                 Err(error) => {
                     app.masks_ai.status = Some(error.clone());
+                    app.masks_ai.retry = Some(MaskRun::Source(source));
                     let _ = app.ask(crate::alert::Alert::error(&error), cx);
                 }
             }
@@ -266,7 +314,9 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
     app.masks_ai.pending_sam = false;
     let Some((encoder, decoder)) = sam_paths() else {
         app.masks_ai.status = Some("SAM 2.1 not found in the models folder.".into());
-        let detail = "Put encoder.onnx and decoder.onnx in ~/.local/share/negs/models/sam2.1-hiera-tiny, or set NEGS_ONNX_MODELS to its folder.";
+        app.masks_ai.retry = None;
+        app.masks_ai.needs_models = true;
+        let detail = "Put encoder.onnx and decoder.onnx in ~/.local/share/negs/models/sam2.1-hiera-tiny, or set NEGS_ONNX_MODELS to its folder. Settings › AI Models can download them.";
         let _ = app.ask(crate::alert::Alert::note("SAM 2.1 model not found", Some(detail)), cx);
         return;
     };
@@ -281,6 +331,8 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
     app.masks_ai.cancel = Arc::new(AtomicBool::new(false));
     let cancel = app.masks_ai.cancel.clone();
     app.masks_ai.running = true;
+    app.masks_ai.retry = None;
+    app.masks_ai.needs_models = false;
     app.masks_ai.status = Some("SAM 2.1: finding the object…".into());
     cx.notify();
 
@@ -306,13 +358,16 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
                     app.mask_candidate_source = app.model.source.clone();
                     app.mask_candidate_revision = app.mask_candidate_revision.wrapping_add(1);
                     app.masks_ai.status = Some("Object ready. Press Confirm to add it.".into());
+                    app.masks_ai.retry = None;
                 }
                 Ok(_) => {}
                 Err(error) if !stale && error == CANCELLED => {
                     app.masks_ai.status = Some(CANCELLED.into());
+                    app.masks_ai.retry = None;
                 }
                 Err(error) if !stale => {
                     app.masks_ai.status = Some(error.clone());
+                    app.masks_ai.retry = Some(MaskRun::Sam);
                     let _ = app.ask(crate::alert::Alert::error(&error), cx);
                 }
                 Err(_) => {}
@@ -346,9 +401,9 @@ fn infer_sam(
     width: u32,
     height: u32,
     prompt: &negs_app::masks::PromptState,
-    _cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
-    crate::masks_onnx::infer_prompted(encoder, decoder, rgba, width, height, prompt)
+    crate::masks_onnx::infer_prompted(encoder, decoder, rgba, width, height, prompt, &cancel)
 }
 
 #[cfg(not(feature = "onnx"))]
@@ -504,9 +559,9 @@ fn infer(
     width: u32,
     height: u32,
     source: MaskSource,
-    _cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 ) -> Result<GrayImage, String> {
-    crate::masks_onnx::infer(model, rgba, width, height, source)
+    crate::masks_onnx::infer(model, rgba, width, height, source, &cancel)
 }
 
 /// Built without `onnx`: `python3` and its `onnxruntime` package do the pass.
@@ -723,6 +778,8 @@ fn run_helper_once(
         }
         if detail.is_empty() && !broken_pipe {
             message.push_str(". Check that python3 has onnxruntime installed.");
+        } else if detail.contains("ModuleNotFoundError") {
+            message.push_str(". Install python3 onnxruntime (python3 -m pip install onnxruntime) or build with the onnx feature.");
         }
         return Err(HelperFailure { message, retryable: broken_pipe });
     }
@@ -789,11 +846,47 @@ mod tests {
     fn a_cancelled_worker_stops_and_says_so() {
         let command = || {
             let mut cmd = Command::new("sh");
-            cmd.arg("-c").arg("sleep 5");
+            cmd.arg("-c").arg("exec sleep 5");
             cmd
         };
         let cancel = AtomicBool::new(true);
         let error = run_helper_with_retry(command, b"", Duration::from_secs(5), &cancel).unwrap_err();
         assert_eq!(error, CANCELLED);
+    }
+
+    #[test]
+    fn a_timed_out_worker_is_killed_and_reports_timeout() {
+        let command = || {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg("exec sleep 5");
+            cmd
+        };
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let error = run_helper_with_retry(command, b"", Duration::from_secs(1), &cancel).unwrap_err();
+        assert!(error.contains("timed out after 1 seconds"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(3), "timeout did not stop worker");
+    }
+
+    #[test]
+    fn a_broken_pipe_worker_is_retried_once_and_then_runs() {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let command = move || {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            let mut cmd = Command::new("sh");
+            if attempt == 0 {
+                // Close stdin before reading so the writer sees a broken pipe.
+                cmd.arg("-c").arg("exec 0<&-; exit 1");
+            } else {
+                cmd.arg("-c").arg("cat >/dev/null; exit 0");
+            }
+            cmd
+        };
+        let cancel = AtomicBool::new(false);
+        let input = vec![0u8; 4 * 1024 * 1024];
+        let output = run_helper_with_retry(command, &input, Duration::from_secs(5), &cancel).unwrap();
+        assert!(output.status.success());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 }

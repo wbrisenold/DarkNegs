@@ -12,7 +12,7 @@ Treat catalog defaults as initialization. Reconcile only changes made by the pho
 
 - [ ] Open an edited photograph directly and through a folder with the catalog cache empty or stale. Delay the catalog. With no input, preserve the sidecar byte-for-byte. With an early edit, retain that change and the saved film, paper, crop, masks and other adjustments. Reopen in a fresh profile and verify the result.
 - [ ] Exercise direct launch and folder launch with the native helper delayed. Verify a second launch reads the intended adjustments.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

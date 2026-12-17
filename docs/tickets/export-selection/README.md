@@ -14,4 +14,4 @@ not publish them to GitHub until the owner asks.
 
 - 01: done; the model test passes and the old code failed it.
 - 02: `ready-for-human`; the owner exports three Library photographs in the
-  built app. The agent does not drive or screenshot it.
+  built app after the isolated Sway check.

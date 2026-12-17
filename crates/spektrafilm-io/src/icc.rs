@@ -7,7 +7,7 @@
 //! ICC requires, and the media white point is the colour space's own. The
 //! tone curve is a single gamma where the space's decoding is a pure power
 //! with an exact `u8Fixed8` exponent (Adobe RGB), otherwise a 1024-entry
-//! table of its decoding (sRGB, Display P3, ProPhoto's ROMM curve).
+//! table of its decoding (sRGB, Display P3, `ProPhoto`'s ROMM curve).
 
 use spektrafilm_math::colorspace::{Cctf, RgbColourspace, mat3_mul3_f64};
 
@@ -48,19 +48,16 @@ pub fn profile(space: &RgbColourspace, linear: bool) -> Vec<u8> {
     let mut curve_entry = None;
     for (signature, body) in &tags {
         let shared = signature.ends_with(b"TRC");
-        let entry = match (shared, curve_entry) {
-            (true, Some(entry)) => entry,
-            _ => {
-                let entry = ((table_end + data.len()) as u32, body.len() as u32);
-                data.extend_from_slice(body);
-                while data.len() % 4 != 0 {
-                    data.push(0);
-                }
-                if shared {
-                    curve_entry = Some(entry);
-                }
-                entry
+        let entry = if let (true, Some(entry)) = (shared, curve_entry) { entry } else {
+            let entry = ((table_end + data.len()) as u32, body.len() as u32);
+            data.extend_from_slice(body);
+            while data.len() % 4 != 0 {
+                data.push(0);
             }
+            if shared {
+                curve_entry = Some(entry);
+            }
+            entry
         };
         entries.push((**signature, entry));
     }
@@ -150,7 +147,7 @@ fn curve_tag(cctf: Cctf) -> Vec<u8> {
     tag
 }
 
-/// `textDescriptionType`: ASCII only, empty Unicode and ScriptCode parts.
+/// `textDescriptionType`: ASCII only, empty Unicode and `ScriptCode` parts.
 fn desc_tag(text: &str) -> Vec<u8> {
     let mut tag = b"desc\0\0\0\0".to_vec();
     tag.extend((text.len() as u32 + 1).to_be_bytes());
@@ -185,7 +182,7 @@ mod tests {
 
     fn xyz(tag: &[u8]) -> [f64; 3] {
         std::array::from_fn(|i| {
-            i32::from_be_bytes(tag[8 + 4 * i..12 + 4 * i].try_into().unwrap()) as f64 / 65536.0
+            f64::from(i32::from_be_bytes(tag[8 + 4 * i..12 + 4 * i].try_into().unwrap())) / 65536.0
         })
     }
 

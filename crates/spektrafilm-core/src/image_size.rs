@@ -78,9 +78,9 @@ mod tests {
             (1.0, None)
         );
         // Highlights survive the enlargement.
-        assert!(working.data.iter().all(|&v| (v as f64 - 1.75).abs() < 1e-5));
+        assert!(working.data.iter().all(|&v| (f64::from(v) - 1.75).abs() < 1e-5));
         // Prepared params ask for nothing more.
-        let (again, _) = prepare(working.clone(), &mut params, Some(&crop)).unwrap();
+        let (again, _) = prepare(working, &mut params, Some(&crop)).unwrap();
         assert_eq!((again.width, again.height), (120, 80));
     }
 

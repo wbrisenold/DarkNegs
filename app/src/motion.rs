@@ -12,7 +12,7 @@ pub fn reduced() -> bool {
     if let Ok(v) = std::env::var("NEGS_REDUCE_MOTION") {
         return v == "1";
     }
-    let mut at = READ_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut at = READ_AT.lock().expect("lock poisoned");
     if at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) || CACHED.load(Ordering::Relaxed) == 0 {
         CACHED.store(if system_reduced() { 2 } else { 1 }, Ordering::Relaxed);
         *at = Some(Instant::now());

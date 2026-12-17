@@ -12,7 +12,7 @@ Apply a kept look to its chosen photographs as one Library action. Show any fail
 
 - [ ] Make a rating, apply a Wedding Pass look to a selection and undo once. Only the look reverts. Undo the rating separately and redo both in order. A failed paste reports the affected photo and cannot advance the pass as a success.
 - [ ] Check the undo label and affected selection. A failed or empty operation cannot add a misleading successful look step.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

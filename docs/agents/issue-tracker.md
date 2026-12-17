@@ -17,8 +17,8 @@ audit template (`.github/ISSUE_TEMPLATE/audit-ticket.md`), one finding per ticke
   one that matches an open or closed issue becomes a comment on that issue.
 - **Labels.** `agent-proposed` when filed; `ready-for-agent` once the evidence is confirmed
   and the acceptance check can run; `needs-decision` when a person must decide scope, vendor,
-  public API or release; `ready-for-human` when the acceptance is a screen, because the agent
-  never drives or screenshots the app; `in-progress` while a cycle works it; `blocked` with the
+  public API or release; `ready-for-human` when the acceptance needs a person's judgement;
+  `in-progress` while a cycle works it; `blocked` with the
   decision it needs, and the drain then takes the next ticket.
 - **Closing.** A ticket closes only with its acceptance result in the closing comment, plus
   the branch and commit that carry the change. A check that no longer holds closes the ticket

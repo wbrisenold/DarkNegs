@@ -68,11 +68,11 @@ impl Store {
     }
 
     pub fn engine(&self) -> Option<String> {
-        self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.engine.lock().expect("lock poisoned").clone()
     }
 
     pub fn set_engine(&self, stamp: Option<String>) {
-        *self.engine.lock().unwrap_or_else(|e| e.into_inner()) = stamp;
+        *self.engine.lock().expect("lock poisoned") = stamp;
     }
 
     /// The name of `item`'s file with stored edits `look` (`key(for:look:)`).

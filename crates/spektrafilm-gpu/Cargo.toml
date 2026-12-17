@@ -35,3 +35,6 @@ ignored = ["openblas-src"]
 
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

@@ -130,7 +130,7 @@ rtk scripts/open_ci_app.sh
 
 Do not run these checks locally.
 
-The user verifies the UI: choose a root, analyze, cull chips and counts,
+Isolated headless Sway verifies the UI locally: choose a root, analyze, cull chips and counts,
 mosaic and grid, rating/flag keys, inspector, Cull Settings, Pick Best, Delete
 to Trash and Undo.
 

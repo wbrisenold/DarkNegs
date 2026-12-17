@@ -415,7 +415,7 @@ fn save_tiff(
     })
 }
 
-/// A TIFF sample, in native byte order: TiffWriter writes the header in it.
+/// A TIFF sample, in native byte order: `TiffWriter` writes the header in it.
 trait Sample: Copy {
     const BYTES: usize;
     fn push(self, out: &mut Vec<u8>);
@@ -678,6 +678,28 @@ mod tests {
         roundtrip("jpg");
     }
 
+    /// JPEG encode keeps the given dimensions and rejects out-of-range quality.
+    #[test]
+    fn jpeg_encoder_keeps_dimensions_and_checks_quality() {
+        let (w, h) = (7u32, 5u32);
+        let rgb = vec![128u8; (w * h * 3) as usize];
+        let options = |quality: u8| SaveOptions {
+            jpeg_quality: quality,
+            bit_depth: Some(8),
+            color_space: "sRGB".into(),
+            ..Default::default()
+        };
+        let bytes = encode_jpeg_rgb8(&rgb, w, h, None, &options(80)).unwrap();
+        let decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes)).unwrap();
+        let back = image::DynamicImage::from_decoder(decoder).unwrap();
+        assert_eq!((back.width(), back.height()), (w, h));
+        for quality in [0u8, 101] {
+            let error = encode_jpeg_rgb8(&rgb, w, h, None, &options(quality)).unwrap_err().to_string();
+            assert!(error.contains("between 1 and 100"), "{error}");
+        }
+        assert!(encode_jpeg_rgb8(&rgb, w + 1, h, None, &options(80)).is_err());
+    }
+
     #[test]
     fn tiff_roundtrip_keeps_metadata() {
         roundtrip("tif");
@@ -712,7 +734,7 @@ mod tests {
         // stay below 5e-5.
         let want: Vec<Scalar> = quantize_u16(&img)
             .into_iter()
-            .map(|v| spektrafilm_math::precision::srgb_decode(from_f32(v as f32 / 65535.0)))
+            .map(|v| spektrafilm_math::precision::srgb_decode(from_f32(f32::from(v) / 65535.0)))
             .collect();
         for (got, want) in back.data.iter().zip(&want) {
             assert!(
@@ -818,6 +840,10 @@ mod tests {
         assert!(!invalid.exists());
     }
     #[test]
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "test fixtures use the exporter's lowercase format suffixes"
+    )]
     fn bit_depths_and_colour_profiles() {
         let dir = Scratch::new("depth-icc");
         let img = test_image();
@@ -846,7 +872,7 @@ mod tests {
                 8,
                 "sRGB",
             ),
-            ("photo.jpg", p3.clone(), 8, "Display P3"),
+            ("photo.jpg", p3, 8, "Display P3"),
         ];
         for (name, options, depth, space) in cases {
             let out = dir.path(name);

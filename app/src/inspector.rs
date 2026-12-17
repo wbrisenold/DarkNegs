@@ -2821,7 +2821,7 @@ fn render_masks_panel(
     let prompt_hint = if app.mask_candidate.is_some() {
         "Object ready. Press Confirm to add it.".to_string()
     } else if app.masks_ai.running {
-        "SAM 2.1 is running…".to_string()
+        "Mask inference is running…".to_string()
     } else if selecting {
         format!(
             "{} · {} · {} · {prompt_count} prompt{} — SAM runs on each click or drag.",
@@ -2837,19 +2837,57 @@ fn render_masks_panel(
         div().w_full().px(px(GUTTER)).pb(px(8.0)).text_size(px(11.0)).text_color(theme.dim).child(prompt_hint).into_any_element(),
     );
     if app.masks_ai.running {
+        let running = div()
+            .mx(px(GUTTER))
+            .mb(px(6.0))
+            .p(px(6.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(theme.accent)
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .child(
+                div()
+                    .w_full()
+                    .font(theme.ui_font(FontWeight::NORMAL))
+                    .text_size(px(11.0))
+                    .text_color(theme.accent)
+                    .child(crate::masks_ai::status_line(app)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(2.0))
+                    .rounded(px(1.0))
+                    .bg(theme.line)
+                    .overflow_hidden()
+                    .child(div().w(px(120.0)).h_full().bg(theme.accent)),
+            )
+            .child(render_outlined_button(
+                "mask-cancel",
+                "Cancel",
+                true,
+                Some("Stops the running mask inference.".into()),
+                theme,
+                cx,
+                |this, _window, cx| crate::masks_ai::cancel_running(this, cx),
+            ));
+        out.push(running.into_any_element());
+    } else if app.masks_ai.retry.is_some() {
         out.push(
             div()
                 .w_full()
                 .px(px(GUTTER))
                 .pb(px(6.0))
                 .child(render_outlined_button(
-                    "mask-cancel",
-                    "Cancel",
+                    "mask-retry",
+                    "Retry",
                     true,
-                    Some("Stops the running mask inference.".into()),
+                    Some("Runs the failed mask inference again.".into()),
                     theme,
                     cx,
-                    |this, _window, cx| crate::masks_ai::cancel_running(this, cx),
+                    |this, _window, cx| crate::masks_ai::retry_last(this, cx),
                 ))
                 .into_any_element(),
         );
@@ -3163,6 +3201,22 @@ fn render_masks_panel(
             .text_size(px(11.0))
             .text_color(theme.dim)
             .child(crate::masks_ai::status_line(app))
+            .into_any_element(),
+    );
+    out.push(
+        div()
+            .px(px(GUTTER))
+            .pt(px(8.0))
+            .pb(px(10.0))
+            .child(render_outlined_button(
+                "mask-open-models",
+                "Open AI Models",
+                true,
+                Some("Opens Settings › AI Models to download mask models.".into()),
+                theme,
+                cx,
+                |this, _window, cx| crate::masks_ai::open_models(this, cx),
+            ))
             .into_any_element(),
     );
     out

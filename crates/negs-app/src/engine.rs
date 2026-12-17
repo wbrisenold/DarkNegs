@@ -89,9 +89,9 @@ fn unique_id() -> String {
     format!("{:x}-{:x}-{:x}", std::process::id(), nanos, COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
-/// A poisoned lock still holds usable state; recover it instead of panicking.
+/// Poisoned lock still holds usable state; recover instead of panic.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|error| error.into_inner())
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Temporary files live in per-launch folders under `%TEMP%\Negs`, each beside

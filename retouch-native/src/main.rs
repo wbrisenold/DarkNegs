@@ -1,6 +1,16 @@
-//! Native Retouch sidecar. Speaks RapidRetouch JSON-lines protocol.
+//! Native Retouch sidecar. Speaks `RapidRetouch` JSON-lines protocol.
 //! JPEG/TIFF `open` and default `render` work; retouch tools still missing.
 //! Negs stays on Python until previews match.
+
+#![expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "the sidecar CLI writes its protocol, usage and errors to stdio"
+)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "JSON values cross the protocol boundary by value"
+)]
 
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -93,11 +103,11 @@ fn handle(engine: &mut Engine, request: &Value) -> Value {
             params.get("name").and_then(Value::as_str),
             params.get("settings"),
         ) {
-            (Some(name), Some(settings)) => save_preset(name, settings).map(|_| presets()),
+            (Some(name), Some(settings)) => save_preset(name, settings).map(|()| presets()),
             _ => Err("save_preset() missing required arguments: 'name', 'settings'".into()),
         },
         "delete_preset" => match params.get("name").and_then(Value::as_str) {
-            Some(name) => delete_preset(name).map(|_| presets()),
+            Some(name) => delete_preset(name).map(|()| presets()),
             None => Err("delete_preset() missing 1 required positional argument: 'name'".into()),
         },
         other => Err(format!(
@@ -135,15 +145,6 @@ fn open(engine: &mut Engine, params: &Value) -> Result<Value, String> {
 }
 
 fn render(engine: &Engine, params: &Value) -> Result<Value, String> {
-    if engine.image.is_none() {
-        return Err("no image open".into());
-    }
-    let Some(preview_jpeg) = &engine.preview else {
-        return Err("no image open".into());
-    };
-    let look = params
-        .as_object()
-        .ok_or("render() params must be an object")?;
     const LOOK_KEYS: [&str; 10] = [
         "backdrop",
         "eyes",
@@ -156,6 +157,15 @@ fn render(engine: &Engine, params: &Value) -> Result<Value, String> {
         "opacity",
         "relight",
     ];
+    if engine.image.is_none() {
+        return Err("no image open".into());
+    }
+    let Some(preview_jpeg) = &engine.preview else {
+        return Err("no image open".into());
+    };
+    let look = params
+        .as_object()
+        .ok_or("render() params must be an object")?;
     let mut unknown: Vec<&str> = look
         .keys()
         .map(String::as_str)
@@ -276,15 +286,11 @@ fn data_dir() -> PathBuf {
 }
 
 fn env_dir(variable: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(variable)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home_dir().join(fallback))
+    std::env::var_os(variable).map_or_else(|| home_dir().join(fallback), PathBuf::from)
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from)
 }
 
 fn models() -> Value {

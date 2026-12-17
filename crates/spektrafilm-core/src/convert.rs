@@ -139,12 +139,9 @@ impl ScanModel {
             .index
             .iter()
             .enumerate()
-            .map(|(i, &w)| match base.get(w).copied().filter(|v| v.is_finite()) {
-                Some(v) => v,
-                None => {
-                    illum[i] = 0.0;
-                    0.0
-                }
+            .map(|(i, &w)| if let Some(v) = base.get(w).copied().filter(|v| v.is_finite()) { v } else {
+                illum[i] = 0.0;
+                0.0
             })
             .collect();
         (illum, offset)
@@ -473,25 +470,22 @@ pub struct BaseVerdict {
 /// brightest-`percentile` sample when there is none.
 pub fn base_verdict(image: &ImageBuf, percentile: f64) -> BaseVerdict {
     let found = crate::film_edge::find(image);
-    match found.clear_film {
-        Some(clear) => BaseVerdict {
-            rgb: clear.rgb,
-            found: true,
-            edge: (clear.edges.len() == 1).then(|| clear.edges[0]),
-            edges: clear.edges,
-            picture: found.picture,
-        },
-        None => {
-            let pixels: Vec<[f64; 3]> = image.data.as_chunks::<3>().0.iter().map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect();
-            BaseVerdict { rgb: sample_base_rgb(&pixels, percentile), found: false, edge: None, edges: Vec::new(), picture: None }
-        }
+    if let Some(clear) = found.clear_film { BaseVerdict {
+        rgb: clear.rgb,
+        found: true,
+        edge: (clear.edges.len() == 1).then(|| clear.edges[0]),
+        edges: clear.edges,
+        picture: found.picture,
+    } } else {
+        let pixels: Vec<[f64; 3]> = image.data.as_chunks::<3>().0.iter().map(|p| [to_f64(p[0]), to_f64(p[1]), to_f64(p[2])]).collect();
+        BaseVerdict { rgb: sample_base_rgb(&pixels, percentile), found: false, edge: None, edges: Vec::new(), picture: None }
     }
 }
 
 /// The mean RGB in a square around `(x, y)` (fractions of the frame), its
 /// side `size` of the frame's long edge: a click on the rebate.
 pub fn sample_point_rgb(image: &ImageBuf, x: f64, y: f64, size: f64) -> [f64; 3] {
-    let (w, h) = (image.width as f64, image.height as f64);
+    let (w, h) = (f64::from(image.width), f64::from(image.height));
     let half = (size * w.max(h) / 2.0).max(1.0);
     let (cx, cy) = (x.clamp(0.0, 1.0) * w, y.clamp(0.0, 1.0) * h);
     let x0 = ((cx - half).floor().max(0.0) as u32).min(image.width - 1);
@@ -697,9 +691,8 @@ mod tests {
         let film = portra();
         let mut params = RuntimeParams::default();
         params.film_render.convert.calibration = "a b c".into();
-        let err = match FilmConverter::new(&film, &params) {
-            Ok(_) => panic!("a broken calibration was accepted"),
-            Err(err) => err,
+        let Err(err) = FilmConverter::new(&film, &params) else {
+            panic!("a broken calibration was accepted");
         };
         assert!(err.contains("calibration"), "{err}");
     }
@@ -743,7 +736,7 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let i = ((y * w + x) * 3) as usize;
-                let rgb = if x < 6 { [0.8, 0.45, 0.25] } else { [0.3 + 0.002 * x as f64, 0.15, 0.05 + 0.001 * y as f64] };
+                let rgb = if x < 6 { [0.8, 0.45, 0.25] } else { [0.3 + 0.002 * f64::from(x), 0.15, 0.05 + 0.001 * f64::from(y)] };
                 for (dst, &src) in image.data[i..i + 3].iter_mut().zip(&rgb) {
                     *dst = from_f64(src);
                 }
@@ -759,8 +752,8 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let i = ((y * w + x) * 3) as usize;
-                let t = ((x as f64 - 50.0).powi(2) + (y as f64 - 30.0).powi(2)).sqrt() / 60.0;
-                let rgb = [0.6 - 0.3 * t, 0.3 - 0.1 * t * (x as f64 / 100.0), 0.1 + 0.05 * (y as f64 / 60.0)];
+                let t = ((f64::from(x) - 50.0).powi(2) + (f64::from(y) - 30.0).powi(2)).sqrt() / 60.0;
+                let rgb = [0.6 - 0.3 * t, 0.3 - 0.1 * t * (f64::from(x) / 100.0), 0.1 + 0.05 * (f64::from(y) / 60.0)];
                 for (dst, &src) in picture.data[i..i + 3].iter_mut().zip(&rgb) {
                     *dst = from_f64(src);
                 }

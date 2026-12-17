@@ -1,8 +1,8 @@
-//! OpenPhotoCull's stored analysis and verdicts (`CullTypes.swift`): what one
+//! `OpenPhotoCull`'s stored analysis and verdicts (`CullTypes.swift`): what one
 //! frame measured, the four thresholds, the review chips, the verdict rules
 //! and the `MediaCull.json` cache.
 //!
-//! Records stay in the Mac's camelCase JSON shapes, so a cache written here
+//! Records stay in the Mac's `camelCase` JSON shapes, so a cache written here
 //! reads there. Measuring is the front end's (`negs_app::cull`); this module
 //! decides what a measurement means.
 //!
@@ -22,13 +22,21 @@ pub const CACHE_FILE: &str = "MediaCull.json";
 /// Whole-frame and tile sharpness, as `negs-cull` measures it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Blur {
+    /// Whole-frame Laplacian variance.
     pub laplacian_variance: f64,
+    /// Mean tile variance.
     pub mean_tile_variance: f64,
+    /// Maximum tile variance.
     pub max_tile_variance: f64,
+    /// 95th percentile tile variance.
     pub p95_tile_variance: f64,
+    /// Fraction of sharp tiles.
     pub sharp_tile_fraction: f64,
+    /// Largest sharp tile cluster.
     pub largest_sharp_cluster: f64,
+    /// Whether bokeh is likely.
     pub bokeh_likely: bool,
+    /// Whether shake blur is likely.
     pub shake_risk: bool,
     /// The tile default; the app re-derives it with the user's threshold.
     pub is_blurry: bool,
@@ -37,10 +45,13 @@ pub struct Blur {
 /// Luma tails (`ExposureResult`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Exposure {
+    /// Mean luma.
     pub mean_luminance: f64,
+    /// Share of underexposed pixels.
     pub pct_underexposed: f64,
+    /// Share of overexposed pixels.
     pub pct_overexposed: f64,
-    /// Normal | Underexposed | Overexposed | HighContrast.
+    /// `Normal` | `Underexposed` | `Overexposed` | `HighContrast`.
     pub verdict: String,
 }
 
@@ -53,26 +64,37 @@ impl Default for Exposure {
 /// One face's eye openness, with Vision's bottom-left normalized box.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FaceEyes {
+    /// Left eye openness.
     pub left_eye_open: f64,
+    /// Right eye openness.
     pub right_eye_open: f64,
+    /// Whether the eyes are closed.
     pub eyes_closed: bool,
+    /// Normalized bounding box.
     pub bounding_box: Option<[f64; 4]>,
 }
 
+/// Closed-eye measurements for one frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClosedEyes {
+    /// Number of faces.
     pub face_count: u32,
+    /// Per-face measurements.
     pub faces: Vec<FaceEyes>,
+    /// Whether any eyes are closed.
     pub has_closed_eyes: bool,
 }
 
 /// Subject against background sharpness (`SubjectFocusResult`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SubjectFocus {
+    /// Subject sharpness variance.
     pub subject_blur_variance: f64,
+    /// Background sharpness variance.
     pub background_blur_variance: f64,
+    /// Subject to background focus ratio.
     pub focus_ratio: f64,
-    /// SubjectSharp | SubjectBlurry | BackFocus | AllBlurry.
+    /// `SubjectSharp` | `SubjectBlurry` | `BackFocus` | `AllBlurry`.
     pub verdict: String,
     /// `face` or `saliency`.
     pub subject_source: String,
@@ -81,35 +103,54 @@ pub struct SubjectFocus {
 /// A detected face, with its person assigned after clustering.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Face {
+    /// Face index in the frame.
     pub face_index: u32,
+    /// Normalized bounding box.
     pub bounding_box: [f64; 4],
+    /// Assigned person identifier.
     pub person_id: Option<String>,
+    /// Path to the face thumbnail.
     pub face_thumbnail_path: Option<String>,
 }
 
 /// Everything measured for one frame (`CullAnalysis`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Analysis {
+    /// Sharpness measurements.
     pub blur: Option<Blur>,
+    /// Exposure measurements.
     pub exposure: Option<Exposure>,
+    /// Duplicate group identifier.
     pub duplicate_group_id: Option<String>,
+    /// Scene group identifier.
     pub scene_group_id: Option<String>,
+    /// Closed-eye measurements.
     pub closed_eyes: Option<ClosedEyes>,
+    /// Subject focus measurements.
     pub subject_focus: Option<SubjectFocus>,
+    /// Detected faces.
     pub faces: Option<Vec<Face>>,
     /// dHash hex; the only input duplicate grouping needs.
     pub phash: Option<String>,
-    /// EXIF DateTimeOriginal, else the file's modification time.
+    /// EXIF `DateTimeOriginal`, else the file's modification time.
     pub capture_timestamp: Option<i64>,
     /// EXIF local calendar day (`yyyy-MM-dd`).
     pub capture_day: Option<String>,
+    /// Pixel width.
     pub pixel_width: Option<u32>,
+    /// Pixel height.
     pub pixel_height: Option<u32>,
+    /// Camera name.
     pub camera: Option<String>,
+    /// Lens name.
     pub lens: Option<String>,
+    /// ISO sensitivity.
     pub iso: Option<u32>,
+    /// Aperture f-number.
     pub aperture: Option<f64>,
+    /// Shutter speed text.
     pub shutter_speed: Option<String>,
+    /// Focal length in millimetres.
     pub focal_length_mm: Option<f64>,
 }
 
@@ -135,15 +176,18 @@ impl Analysis {
         }
     }
 
+    /// Lens name trimmed, when present and non-empty.
     pub fn lens_name(&self) -> Option<&str> {
         self.lens.as_deref().map(str::trim).filter(|lens| !lens.is_empty())
     }
 
     /// Nothing measured: not stored, so the frame is retried next time.
+    /// Whether nothing was measured.
     pub fn is_empty(&self) -> bool {
         self.blur.is_none() && self.exposure.is_none() && self.closed_eyes.is_none() && self.subject_focus.is_none()
     }
 
+    /// The analysis as JSON.
     pub fn to_json(&self) -> Json {
         let mut pairs: Vec<(&str, Json)> = Vec::new();
         if let Some(blur) = &self.blur {
@@ -183,7 +227,7 @@ impl Analysis {
         }
         for (key, value) in [("pixelWidth", self.pixel_width), ("pixelHeight", self.pixel_height), ("iso", self.iso)] {
             if let Some(number) = value {
-                pairs.push((key, Json::from(number as i64)));
+                pairs.push((key, Json::from(i64::from(number))));
             }
         }
         if let Some(aperture) = self.aperture {
@@ -248,12 +292,13 @@ fn unsigned_or(json: &Json, key: &str, default: u32) -> u32 {
     unsigned(json, key).unwrap_or(default)
 }
 
+#[expect(clippy::fn_params_excessive_bools, reason = "private JSON helper takes the field default")]
 fn bool_or(json: &Json, key: &str, default: bool) -> bool {
     json.get(key).as_bool().unwrap_or(default)
 }
 
 fn array_or<T>(json: &Json, key: &str, read: fn(&Json) -> T) -> Vec<T> {
-    json.get(key).as_array().map(|items| items.iter().map(read).collect()).unwrap_or_default()
+    json.get(key).as_array().map_or_else(Vec::new, |items| items.iter().map(read).collect())
 }
 
 impl Blur {
@@ -338,7 +383,7 @@ fn box_of(json: &Json) -> Option<[f64; 4]> {
 impl ClosedEyes {
     fn to_json(&self) -> Json {
         Json::from_pairs([
-            ("faceCount", Json::from(self.face_count as i64)),
+            ("faceCount", Json::from(i64::from(self.face_count))),
             ("faces", Json::Array(self.faces.iter().map(FaceEyes::to_json).collect())),
             ("hasClosedEyes", Json::Bool(self.has_closed_eyes)),
         ])
@@ -378,7 +423,7 @@ impl SubjectFocus {
 impl Face {
     fn to_json(&self) -> Json {
         let mut pairs = vec![
-            ("faceIndex", Json::from(self.face_index as i64)),
+            ("faceIndex", Json::from(i64::from(self.face_index))),
             ("boundingBox", Json::Array(self.bounding_box.iter().map(|v| Json::from(*v)).collect())),
         ];
         if let Some(person) = &self.person_id {
@@ -400,12 +445,16 @@ impl Face {
     }
 }
 
-/// OpenPhotoCull's four thresholds; defaults are upstream's (`CullSettings`).
+/// `OpenPhotoCull`'s four thresholds; defaults are upstream's (`CullSettings`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    /// Sharpness threshold.
     pub blur_threshold: f64,
+    /// Exposure tail threshold.
     pub exposure_threshold: f64,
+    /// Duplicate hamming distance threshold.
     pub duplicate_threshold: i64,
+    /// Scene grouping window in seconds.
     pub scene_window_secs: i64,
 }
 
@@ -416,6 +465,7 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The settings as JSON.
     pub fn to_json(&self) -> Json {
         Json::from_pairs([
             ("blurThreshold", Json::from(self.blur_threshold)),
@@ -437,19 +487,27 @@ impl Settings {
     }
 }
 
-/// OpenPhotoCull's review chips, independent of the sidebar's rating/flag set.
+/// `OpenPhotoCull`'s review chips, independent of the sidebar's rating/flag set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "closed cull chip set matched exhaustively in app")]
 pub enum Filter {
+    /// Blurry frames.
     Blurry,
+    /// Exposure issues.
     Exposure,
+    /// Closed eyes.
     ClosedEyes,
+    /// Back focus.
     BackFocus,
+    /// Duplicate groups.
     Duplicates,
 }
 
 impl Filter {
+    /// Every chip, in menu order.
     pub const ALL: [Filter; 5] = [Filter::Blurry, Filter::Exposure, Filter::ClosedEyes, Filter::BackFocus, Filter::Duplicates];
 
+    /// Chip label.
     pub fn title(self) -> &'static str {
         match self {
             Filter::Blurry => "Blurry",
@@ -460,6 +518,7 @@ impl Filter {
         }
     }
 
+    /// Stored preference key.
     pub fn key(self) -> &'static str {
         match self {
             Filter::Blurry => "blurry",
@@ -470,6 +529,7 @@ impl Filter {
         }
     }
 
+    /// The chip with stored key `key`.
     pub fn from_key(key: &str) -> Option<Filter> {
         Filter::ALL.into_iter().find(|filter| filter.key() == key)
     }
@@ -512,22 +572,29 @@ pub fn is_blurry(analysis: &Analysis, settings: &Settings) -> bool {
     if has_strong_sharp_region(blur) {
         return false;
     }
-    let global = if blur.mean_tile_variance != 0.0 { blur.mean_tile_variance } else { blur.laplacian_variance };
+    let global = if blur.mean_tile_variance == 0.0 { blur.laplacian_variance } else { blur.mean_tile_variance };
     global < settings.blur_threshold
 }
 
 /// What kind of blur, for the inspector's word (`CullBlurIntent`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed blur intent set matched exhaustively in app")]
 pub enum BlurIntent {
+    /// Sharp frame.
     Sharp,
+    /// Intentional bokeh.
     IntentionalBokeh,
+    /// Shake blur.
     ShakeBlur,
+    /// Out-of-focus blur.
     OutOfFocus,
+    /// Unknown or unanalyzed.
     #[default]
     Unknown,
 }
 
 impl BlurIntent {
+    /// Inspector label.
     pub fn title(self) -> &'static str {
         match self {
             BlurIntent::Sharp => "Sharp",
@@ -539,6 +606,7 @@ impl BlurIntent {
     }
 }
 
+/// What kind of blur `analysis` shows.
 pub fn blur_intent(analysis: &Analysis) -> BlurIntent {
     let Some(blur) = &analysis.blur else { return BlurIntent::Unknown };
     if let Some(focus) = &analysis.subject_focus {
@@ -562,11 +630,13 @@ pub fn blur_intent(analysis: &Analysis) -> BlurIntent {
     if blur.shake_risk { BlurIntent::ShakeBlur } else { BlurIntent::OutOfFocus }
 }
 
+/// Whether either luma tail crosses `settings.exposure_threshold`.
 pub fn has_exposure_issue(analysis: &Analysis, settings: &Settings) -> bool {
     let Some(exposure) = &analysis.exposure else { return false };
     exposure.pct_underexposed > settings.exposure_threshold || exposure.pct_overexposed > settings.exposure_threshold
 }
 
+/// Exposure verdict word for `analysis`.
 pub fn exposure_verdict(analysis: &Analysis, settings: &Settings) -> &'static str {
     let Some(exposure) = &analysis.exposure else { return "Normal" };
     let under = exposure.pct_underexposed > settings.exposure_threshold;
@@ -580,8 +650,9 @@ pub fn exposure_verdict(analysis: &Analysis, settings: &Settings) -> &'static st
 }
 
 /// Upstream's twelve duplicate colours (`CullDuplicatePalette`).
-pub const DUPLICATE_COLORS: [u32; 12] =
-    [0x818CF8, 0xF472B6, 0x34D399, 0xFBBF24, 0x60A5FA, 0xA78BFA, 0xFB923C, 0x2DD4BF, 0xF87171, 0x4ADE80, 0xE879F9, 0x38BDF8];
+pub const DUPLICATE_COLORS: [u32; 12] = [
+    0x81_8C_F8, 0xF4_72_B6, 0x34_D3_99, 0xFB_BF_24, 0x60_A5_FA, 0xA7_8B_FA, 0xFB_92_3C, 0x2D_D4_BF, 0xF8_71_71, 0x4A_DE_80, 0xE8_79_F9, 0x38_BD_F8,
+];
 
 /// The digits in `dup-3`: the tile badge and the inspector's word.
 pub fn duplicate_label(group: &str) -> String {
@@ -589,13 +660,15 @@ pub fn duplicate_label(group: &str) -> String {
     if number.is_empty() { group.chars().take(4).collect() } else { number }
 }
 
+/// Palette index for a duplicate group label.
 pub fn duplicate_color_index(group: &str) -> usize {
     let number: i64 = group.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
-    (((number - 1) % DUPLICATE_COLORS.len() as i64 + DUPLICATE_COLORS.len() as i64) % DUPLICATE_COLORS.len() as i64) as usize
+    let colors = i64::try_from(DUPLICATE_COLORS.len()).unwrap_or(1);
+    usize::try_from(((number - 1) % colors + colors) % colors).unwrap_or(0)
 }
 
 /// Duplicate members sit where their group's first sorted member is, as
-/// OpenPhotoCull's `filteredImages` re-anchors them. Returns the new order.
+/// `OpenPhotoCull`'s `filteredImages` re-anchors them. Returns the new order.
 pub fn duplicate_order(groups: &[Option<String>]) -> Vec<usize> {
     let mut first: BTreeMap<&str, usize> = BTreeMap::new();
     for (index, group) in groups.iter().enumerate() {
@@ -622,10 +695,12 @@ pub fn duplicate_order(groups: &[Option<String>]) -> Vec<usize> {
 /// modification date so a replaced file is analyzed again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cache {
+    /// Stored analyses by cache key.
     pub entries: BTreeMap<String, Analysis>,
 }
 
 impl Cache {
+    /// Cache file path under `data`.
     pub fn path(data: &Path) -> PathBuf {
         data.join(CACHE_FILE)
     }
@@ -644,6 +719,10 @@ impl Cache {
     }
 
     /// Written beside the file and renamed, so a crash leaves the last cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the cache cannot be written or renamed.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -657,7 +736,7 @@ impl Cache {
 
     /// The Mac's key: `path|size|modified`, seconds since the epoch.
     pub fn key(path: &Path, size: Option<u64>, modified: Option<SystemTime>) -> String {
-        let seconds = modified.map(seconds_of).unwrap_or(0);
+        let seconds = modified.map_or(0, seconds_of);
         format!("{}|{}|{}", path.display(), size.unwrap_or(0), seconds)
     }
 }
@@ -667,8 +746,8 @@ impl Cache {
 /// Seconds since the epoch, negative before it.
 pub fn seconds_of(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => after.as_secs() as i64,
-        Err(before) => -(before.duration().as_secs() as i64),
+        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => -(i64::try_from(before.duration().as_secs()).unwrap_or(i64::MAX)),
     }
 }
 
@@ -787,7 +866,7 @@ mod tests {
 
     #[test]
     fn an_analysis_round_trips_through_the_macs_json() {
-        let mut analysis = analysis(5775.0891912320485, 0.03125, 0.03125);
+        let mut analysis = analysis(5_775.089_191_232_048_5, 0.03125, 0.03125);
         analysis.closed_eyes = Some(ClosedEyes {
             face_count: 1,
             faces: vec![FaceEyes { left_eye_open: 0.2, right_eye_open: 0.9, eyes_closed: true, bounding_box: Some([0.1, 0.2, 0.3, 0.4]) }],
@@ -838,7 +917,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let file = Cache::path(&dir);
         let mut cache = Cache::default();
-        cache.entries.insert(key.clone(), analysis(5775.0, 0.0, 0.0));
+        cache.entries.insert(key, analysis(5775.0, 0.0, 0.0));
         cache.save(&file).unwrap();
         let read = Cache::load(&file);
         assert_eq!(read, cache);

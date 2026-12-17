@@ -391,9 +391,9 @@ pub fn enlarger_filtered_illuminant(
 ) -> Vec<f32> {
     enlarger_filtered_illuminant_f64(
         illuminant_name,
-        c_filter as f64,
-        m_filter as f64,
-        y_filter as f64,
+        f64::from(c_filter),
+        f64::from(m_filter),
+        f64::from(y_filter),
     )
     .into_iter()
     .map(|v| v as f32)
@@ -480,8 +480,8 @@ pub fn compute_preflash_raw(
     let preflash_illuminant = enlarger_filtered_illuminant_f64(
         &enlarger.illuminant,
         c_neutral,
-        m_neutral + enlarger.preflash_m_filter_shift as f64,
-        y_neutral + enlarger.preflash_y_filter_shift as f64,
+        m_neutral + f64::from(enlarger.preflash_m_filter_shift),
+        y_neutral + f64::from(enlarger.preflash_y_filter_shift),
     );
     let n_wl = preflash_illuminant
         .len()
@@ -497,7 +497,7 @@ pub fn compute_preflash_raw(
             raw[c] += light * print_sensitivity[wl][c];
         }
     }
-    let e = enlarger.preflash_exposure as f64;
+    let e = f64::from(enlarger.preflash_exposure);
     [raw[0] * e, raw[1] * e, raw[2] * e]
 }
 
@@ -508,7 +508,7 @@ fn dichroic_filters_f64() -> [[f64; 3]; N_WAVELENGTHS] {
 
     let mut filters = [[0.0f64; 3]; N_WAVELENGTHS];
     for (i, filter) in filters.iter_mut().enumerate() {
-        let wl = spectral::WAVELENGTH_MIN as f64 + (i as f64) * spectral::WAVELENGTH_STEP as f64;
+        let wl = f64::from(spectral::WAVELENGTH_MIN) + (i as f64) * f64::from(spectral::WAVELENGTH_STEP);
         filter[2] = erf((wl - edges[0]) / transitions[0]) / 2.0 + 0.5;
         if wl <= 550.0 {
             filter[1] = -erf((wl - edges[1]) / transitions[1]) / 2.0 + 0.5;
@@ -541,14 +541,14 @@ pub fn midgray_raw_hanatos(
         true,
     );
     let p = raw.get(0, 0);
-    [p[0] as f64, p[1] as f64, p[2] as f64]
+    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
 }
 
 /// Midgray spectral density through the film, from the midgray sensor raw.
 ///
 /// Shared tail of Python's `_simple_rgb_to_density_spectral`:
-///   raw → log10(raw + 1e-10) → develop_simple (RAW curves, no normalization)
-///   → compute_density_spectral (einsum + base_density).
+///   raw → log10(raw + 1e-10) → `develop_simple` (RAW curves, no normalization)
+///   → `compute_density_spectral` (einsum + `base_density`).
 ///
 /// The raw is computed from the upsampler's TC LUT (`midgray_raw_hanatos`).
 /// Python's `_rgb_to_film_raw(rgb)` defaults to
@@ -627,7 +627,7 @@ fn interp_density_curve_at_log_raw(
             let idx = xa.partition_point(|&v| v <= xq);
             let low = idx - 1;
             let dx = xa[low + 1] - xa[low];
-            let frac = if dx != 0.0 { (xq - xa[low]) / dx } else { 0.0 };
+            let frac = if dx == 0.0 { 0.0 } else { (xq - xa[low]) / dx };
             out[c] = density_curves[low][c]
                 + frac * (density_curves[low + 1][c] - density_curves[low][c]);
         }
@@ -638,7 +638,7 @@ fn interp_density_curve_at_log_raw(
 /// Compute the print exposure normalization factor from midgray spectral density.
 ///
 /// Port of Python `_exposure_factor` (printing.py:120):
-///   light = density_to_light(density_spectral_midgray, print_illuminant)
+///   light = `density_to_light(density_spectral_midgray`, `print_illuminant`)
 ///       = 10^(-density) * light;  light[isnan] = 0
 ///   raw = einsum("ijk, kl->ijl", light, sensitivity)
 ///   raw = np.fmax(raw, 1e-10)
@@ -711,8 +711,8 @@ mod parity_tests {
     /// the film base density lit by the preflash-filtered illuminant, integrated
     /// against the print sensitivity and scaled by `preflash_exposure` — Python
     /// `PrintingStage._compute_raw_preflash`. Reference values come from
-    /// experimental 28bf883's `_compute_raw_preflash` on the kodak_portra_400
-    /// base density and kodak_portra_endura sensitivity, with the
+    /// experimental 28bf883's `_compute_raw_preflash` on the `kodak_portra_400`
+    /// base density and `kodak_portra_endura` sensitivity, with the
     /// baked TH-KG3 (C0 M65 Y55) default-filter illuminant and exposure 0.0625
     /// (an f32-exact value, so the f32→f64 widening of `preflash_exposure` is
     /// not part of the comparison).

@@ -157,7 +157,7 @@ no MCP. Carouselbot is ported with attribution where its behaviour applies.
 74. As a photographer, I want video slides with preview, scrub and MP4 with audio in phase 2, so that the carousel can match Carouselbot.
 75. As a photographer, I want a missing video backend to say "Video support is not installed", so that the failure is clear.
 76. As the owner, I want to open the Linux build, add a Library selection, crop one photograph, reorder two slides, add text and export, so that I can verify the real workflow.
-77. As a maintainer, I want the agent to report UI checks as unrun, so that a build is never called a screen pass.
+77. As a maintainer, I want local isolated headless Sway UI testing on every app change, so that a build is never called a screen pass and GitHub CI stays free of UI checks.
 
 ## Implementation Decisions
 
@@ -355,9 +355,10 @@ snapshot a widget tree, or pin a colour constant.
 - **Prior art.** Use the existing `negs-app` lifecycle/session tests, export
   model tests, `spektrafilm-io` geometry and save tests, and the
   `linux-feature-parity` test style. No new test harness.
-- **Limits.** CI can prove compilation and these model contracts. The owner
-  opens the app and checks the screen; the agent does not drive or screenshot
-  it. A build is not a UI pass.
+- **Limits.** CI can prove compilation and these model contracts. UI checks are
+  local only and use isolated headless Sway with
+  `tidynest/headless-wayland-harness` virtual pointer and keyboard input. A
+  build is not a UI pass.
 
 ## Out of Scope
 

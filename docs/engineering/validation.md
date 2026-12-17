@@ -51,7 +51,9 @@ Last local run: 2026-12-10, Linux (Omarchy, x86_64): 27 of 27.
   closed by this session.
 - No model ran for the eval or SDK contract. CI tests the runner with a stub.
   The SDK adapter is documentation, not an installed runtime.
-- No UI behaviour was checked. The user verifies the screen.
+- UI behaviour is tested locally in isolated headless Sway with
+  `tidynest/headless-wayland-harness` virtual pointer and keyboard input; GitHub
+  CI does not run UI checks. A build or test result does not prove the screen.
 - The code map is a bounded structural outline, not a call graph or impact
   analysis. Use the code graph for callers.
 

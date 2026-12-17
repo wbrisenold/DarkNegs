@@ -19,7 +19,7 @@ screen pass; the owner checks the app. Known gaps and their documents are in the
 | Retouch through the optional RapidRetouch sidecar | Present when installed |
 | Export, Photos mode: one photograph or a batch | Present |
 | Export, Carousel mode: projects, formats, slides, captions, canvas, all-slide and single-slide export | In progress |
-| Border-aware crop ratios, finished-frame export preview, mask refine, depth range | Absent |
+| Border-aware crop ratios, mask refine, depth range | Absent |
 
 The Carousel work queue is the
 [social export tickets](docs/tickets/social-export/README.md).

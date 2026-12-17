@@ -438,20 +438,18 @@ impl Model {
     /// What the library measures edits from: catalog defaults, films, papers,
     /// and Settings › New photographs, including output tone.
     fn library_defaults(&self, library: &Library) -> negs_library::EditDefaults {
-        let library_prefs = &self.prefs.library;
         let base = negs_library::EditDefaults {
             table_film: library.defaults().table_film.clone(),
             table_paper: library.defaults().table_paper.clone(),
             ..library.defaults().clone()
         };
-        let mut params = self.defaults.clone();
-        crate::json::set(&mut params, "io.render_look", serde_json::Value::String(self.prefs.new_photo_render_look.clone()));
+        let gd = self.global_defaults();
         map::edit_defaults(
             &base,
-            &params,
+            &gd.params,
             &self.nullable_paths,
             &self.stocks,
-            (library_prefs.new_photo_film.as_deref(), library_prefs.new_photo_paper.as_deref()),
+            (Some(&gd.film), Some(&gd.paper)),
             self.prefs.match_new_photos,
         )
     }
@@ -473,9 +471,6 @@ impl Model {
         }
         let Some(library) = &self.shelf.library else { return };
         let defaults = self.library_defaults(library);
-        // A crop being drawn and the editor's state reach the library before
-        // it opens the photograph again.
-        self.library_sync();
         let Some(library) = self.shelf.library.as_mut() else { return };
         library.set_defaults(defaults);
         let item = match (library.open_item().cloned(), &self.source) {
@@ -1216,12 +1211,8 @@ impl Model {
 
     // MARK: Settings › New photographs
 
-    /// The film and paper a photograph without edits opens with.
-    pub fn new_photo_stocks(&self) -> (String, String) {
-        if let Some(library) = &self.shelf.library {
-            let d = library.defaults();
-            return (d.new_photo_film.clone(), d.new_photo_paper.clone());
-        }
+    /// Settings' film and paper choices before the global reset baseline.
+    fn new_photo_settings_stocks(&self) -> (String, String) {
         // The newest defaults table's, read once.
         if self.shelf.table_stocks.get().is_none() {
             let table = self.paths.as_ref().and_then(|p| negs_library::DefaultsTable::load(&p.data, negs_library::sidecar::LATEST_DEFAULTS).ok());
@@ -1233,6 +1224,58 @@ impl Model {
         let tabled = self.shelf.table_stocks.get().map_or(("", ""), |(f, p)| (f.as_str(), p.as_str()));
         let chosen = &self.prefs.library;
         map::new_photo_stocks((chosen.new_photo_film.as_deref(), chosen.new_photo_paper.as_deref()), tabled, &self.stocks)
+    }
+
+    /// One canonical global defaults set: engine, Settings new-photo, then
+    /// saved global reset baseline (`crate::defaults`).
+    pub fn global_defaults(&self) -> crate::defaults::GlobalDefaults {
+        let (film, paper) = self.new_photo_settings_stocks();
+        let settings = crate::defaults::NewPhotoDefaults {
+            film,
+            paper,
+            film_format_mm: self.prefs.new_photo_film_format,
+            spectral: self.prefs.new_photo_spectral.clone(),
+            render_look: self.prefs.new_photo_render_look.clone(),
+        };
+        crate::defaults::GlobalDefaults::resolve(
+            &self.defaults,
+            &self.state.film,
+            &self.state.paper,
+            &settings,
+            self.prefs.global_reset.as_ref(),
+        )
+    }
+
+    /// Settings values the saved global reset baseline overrides.
+    pub fn global_default_conflicts(&self) -> Vec<crate::defaults::DefaultConflict> {
+        self.global_defaults().conflicts
+    }
+
+    /// Resolution order for inspection, low to high.
+    pub fn global_default_precedence(&self) -> [&'static str; 3] {
+        crate::defaults::PRECEDENCE
+    }
+
+    /// The film and paper a photograph without edits opens with.
+    pub fn new_photo_stocks(&self) -> (String, String) {
+        let gd = self.global_defaults();
+        (gd.film, gd.paper)
+    }
+
+    /// Refresh the library and inspector after a Settings new-photo default
+    /// changes; an unedited open photo follows, edited photos keep their own.
+    pub(super) fn refresh_new_photo_defaults(&mut self) {
+        if self.shelf.library.is_some() {
+            self.library_sync();
+            let Some(library) = self.shelf.library.as_ref() else { return };
+            let defaults = self.library_defaults(library);
+            let Some(library) = self.shelf.library.as_mut() else { return };
+            let outcome = library.set_defaults(defaults);
+            if outcome.open_changed {
+                self.show_library_state();
+            }
+        }
+        self.mark(dirty::INSPECTOR | dirty::STRIP);
     }
 
     /// Settings' Film list: the films listed (Settings › Fotufilm films), in
@@ -1280,14 +1323,7 @@ impl Model {
         }
         self.prefs.new_photo_render_look = look.to_string();
         self.prefs.save();
-        if self.shelf.library.is_some() {
-            self.library_sync();
-            let Some(library) = self.shelf.library.as_ref() else { return };
-            let defaults = self.library_defaults(library);
-            let Some(library) = self.shelf.library.as_mut() else { return };
-            let _ = library.set_defaults(defaults);
-        }
-        self.mark(dirty::INSPECTOR);
+        self.refresh_new_photo_defaults();
     }
 
     /// Keeps the choice under the Mac's keys. The library measures from it,
@@ -1300,18 +1336,7 @@ impl Model {
         self.prefs.library.new_photo_film = Some(film);
         self.prefs.library.new_photo_paper = Some(paper);
         self.prefs.save();
-        if self.shelf.library.is_none() {
-            return;
-        }
-        self.library_sync();
-        let Some(library) = self.shelf.library.as_ref() else { return };
-        let defaults = self.library_defaults(library);
-        let Some(library) = self.shelf.library.as_mut() else { return };
-        let outcome = library.set_defaults(defaults);
-        if outcome.open_changed {
-            self.show_library_state();
-        }
-        self.mark(dirty::STRIP | dirty::INSPECTOR);
+        self.refresh_new_photo_defaults();
     }
 
     /// The rating an export carries (`xmp:Rating`), from the open photograph.

@@ -1,5 +1,5 @@
 //! Film-curve morph against frozen upstream experimental 28bf883 references
-//! (scripts/parity/freeze_film_morph_reference.py): model-derived film and
+//! (`scripts/parity/freeze_film_morph_reference.py)`: model-derived film and
 //! print curves, sub-layer curves, and the pipeline's re-baking of the morph.
 
 use serde::Deserialize;

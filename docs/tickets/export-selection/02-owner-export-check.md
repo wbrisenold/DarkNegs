@@ -17,5 +17,5 @@ Spec: [`docs/specs/export-selection.md`](../../specs/export-selection.md)
 - [ ] In Develop, a film-strip selection still exports from the strip.
 - [ ] Report the count in the card and the number of files written.
 
-**Notes:** The agent does not drive or screenshot the app. Ticket 01 is built and
-the focused model test passes; the screen is unverified.
+**Notes:** Ticket 01 is built and the focused model test passes; the isolated headless Sway
+screen check is pending.

@@ -185,8 +185,8 @@ pub fn bicubic_2d(
     let max_x = (width - 1) as f64;
     let max_y = (height - 1) as f64;
 
-    let xf = (x as f64).clamp(0.0, max_x);
-    let yf = (y as f64).clamp(0.0, max_y);
+    let xf = f64::from(x).clamp(0.0, max_x);
+    let yf = f64::from(y).clamp(0.0, max_y);
 
     // Base cell (clamped to allow cubic stencil)
     let xi = if xf >= max_x { width - 2 } else { xf as usize };
@@ -220,13 +220,13 @@ pub fn bicubic_2d(
                 let sx = reflect_index(xi as isize + dx as isize - 1, width);
                 let w = wx_dx * wy_dy;
                 weight_sum += w;
-                sum += w * data[(sy * width + sx) * channels + c] as f64;
+                sum += w * f64::from(data[(sy * width + sx) * channels + c]);
             }
         }
-        *output = if weight_sum != 0.0 {
-            (sum / weight_sum) as f32
-        } else {
+        *output = if weight_sum == 0.0 {
             0.0
+        } else {
+            (sum / weight_sum) as f32
         };
     }
 
@@ -291,6 +291,10 @@ mod tests {
 
     #[test]
     #[should_panic]
+    #[expect(
+        clippy::should_panic_without_expect,
+        reason = "test only checks that malformed table length panics"
+    )]
     fn sampler_rejects_a_table_of_the_wrong_length() {
         let data = vec![0.0f64; 4 * 4 * 3 - 1];
         bicubic_2d_f64_rgb(&data, 4, 4, 1.0, 1.0);

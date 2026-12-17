@@ -26,6 +26,10 @@ fn stage_timings_enabled() -> bool {
     std::env::var_os("SPEKTRAFILM_STAGE_TIMINGS").is_some()
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "stage timing diagnostics are opt-in via SPEKTRAFILM_STAGE_TIMINGS"
+)]
 fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
     if enabled {
         eprintln!("stage {stage}: {} ms", start.elapsed().as_millis());
@@ -36,7 +40,7 @@ fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
 /// `kodak_trix400_d76_8min` has four.
 pub const MAX_SUB_LAYERS: usize = 4;
 
-/// "RMS granularity" is σ_D × 1000 through a 48 µm circular aperture at net
+/// "RMS granularity" is `σ_D` × 1000 through a 48 µm circular aperture at net
 /// density 1.0 (ISO 6328), upstream `_RMS_APERTURE_*`.
 pub const RMS_APERTURE_DIAMETER_UM: f64 = 48.0;
 pub const RMS_APERTURE_AREA_UM2: f64 =
@@ -47,7 +51,7 @@ pub const RMS_APERTURE_AREA_UM2: f64 =
 /// `digest_params`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrainSettings {
-    /// Per channel, σ_D × 1000 at the 48 µm aperture, net density 1.0.
+    /// Per channel, `σ_D` × 1000 at the 48 µm aperture, net density 1.0.
     pub rms_granularity: [f64; 3],
     pub density_min: [f64; 3],
     pub uniformity: [f64; 3],
@@ -290,7 +294,7 @@ impl LayerInterp {
             .windows(2)
             .map(|w| {
                 let dx = w[1] - w[0];
-                if dx != 0.0 { 1.0 / dx } else { 0.0 }
+                if dx == 0.0 { 0.0 } else { 1.0 / dx }
             })
             .collect();
         Self { xs, inv_dx, sign }
@@ -339,11 +343,11 @@ fn blur_plane(plane: &mut Vec<Scalar>, width: u32, height: u32, sigma: f64) {
 /// One sub-layer's grain from its absolute (floor-inclusive) density, in
 /// place: upstream `layer_particle_model`, then the dye-cloud blur.
 ///
-/// Compound Poisson-binomial draw: N_s ~ Poisson(N / sat) sensitised grains,
+/// Compound Poisson-binomial draw: `N_s` ~ Poisson(N / sat) sensitised grains,
 /// each developed with probability D / Dmax, scaled back by grain optical
 /// density and saturation factor. Like numpy, every Poisson count of the plane
 /// is drawn before any binomial count.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 pub fn layer_particle_model(
     mut density: Vec<Scalar>,
     width: u32,
@@ -374,12 +378,12 @@ pub fn layer_particle_model(
         .iter()
         .map(|&d| {
             let (_, sat) = probability_and_saturation(d);
-            rk_poisson(&mut rng, npp / sat).min(u32::MAX as u64) as u32
+            rk_poisson(&mut rng, npp / sat).min(u64::from(u32::MAX)) as u32
         })
         .collect();
     for (d, &n) in density.iter_mut().zip(&seeds) {
         let (p, sat) = probability_and_saturation(*d);
-        let developed = rk_binomial(&mut rng, n as u64, p);
+        let developed = rk_binomial(&mut rng, u64::from(n), p);
         *d = from_f64((developed as f64) * od_particle * sat);
     }
     drop(seeds);
@@ -387,7 +391,7 @@ pub fn layer_particle_model(
     density
 }
 
-/// SplitMix64 finalizer. Counter-based: no carried state.
+/// `SplitMix64` finalizer. Counter-based: no carried state.
 #[inline]
 fn splitmix64(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -400,7 +404,7 @@ fn splitmix64(mut z: u64) -> u64 {
 /// counters per normal, unrolled as lanes.
 #[inline]
 fn counter_uniform(gidx: u32, stream: u32, counter: u64) -> f32 {
-    let key = ((gidx as u64) << 32) ^ stream as u64;
+    let key = (u64::from(gidx) << 32) ^ u64::from(stream);
     let z = splitmix64(key ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15));
     ((z >> 40) as f32 + 0.5) * (1.0 / 16_777_216.0)
 }
@@ -442,7 +446,7 @@ fn poisson_counter(lambda: f32, gidx: u32, stream: u32) -> f32 {
 /// Fast counterpart of `layer_particle_model`: counter-based uniforms,
 /// normal-approximated counts. Same mean and variance, different pattern.
 /// MT19937 stays in `layer_particle_model` for Reference.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 fn layer_particle_model_fast(
     density: Vec<Scalar>,
     width: u32,
@@ -468,7 +472,7 @@ fn layer_particle_model_fast(
 
 /// Fast layer with global pixel index. Tiled CPU passes full-frame index,
 /// so counters stay seamless at tile edges.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 fn layer_particle_model_fast_at<F>(
     mut density: Vec<Scalar>,
     width: u32,
@@ -489,7 +493,7 @@ where
     if !(n_particles_per_pixel.is_finite() && n_particles_per_pixel > 0.0) {
         for d in &mut density {
             let p = (to_f64(*d) as f32 / dmax).clamp(1e-6, 1.0 - 1e-6);
-            *d = from_f64(p as f64 * density_max);
+            *d = from_f64(f64::from(p) * density_max);
         }
         return density;
     }
@@ -498,7 +502,7 @@ where
         let p = (to_f64(*d) as f32 / dmax).clamp(1e-6, 1.0 - 1e-6);
         let saturation = 1.0 - p * gu * (1.0 - 1e-6);
         let developed = poisson_counter(npp * p / saturation, pixel_index(idx), seed);
-        *d = from_f64((developed * od_particle * saturation) as f64);
+        *d = from_f64(f64::from(developed * od_particle * saturation));
     });
     blur_plane(&mut density, width, height, dye_cloud_sigma_px);
     density
@@ -529,7 +533,7 @@ fn add_micro_structure_counter(
             let ly = (idx as u32) / width;
             let gidx = (ly + oy).wrapping_mul(full_w).wrapping_add(lx + ox);
             let hash_u = |k: u32| -> f64 {
-                (((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0)) as f64
+                f64::from(((splitmix32(gidx ^ splitmix32(k)) >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0))
             };
             let u1 = hash_u(key);
             let u2 = hash_u(key + 1);
@@ -630,7 +634,6 @@ pub fn multiplicative_unsharp_mask(
 /// of every channel draws from its own MT19937 stream, so all run at once;
 /// `serial_channels` grains one sub-layer at a time, holding only a channel's
 /// running sum and the current sub-layer, to lower peak memory. Same result.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_grain(
     density_cmy: ImageBuf,
     pixel_size_um: f64,
@@ -654,7 +657,6 @@ pub fn apply_grain(
 
 /// Fast CPU grain: counter-based uniforms and normal-approximated counts.
 /// Not for Reference; `apply_grain` keeps the exact MT19937 path.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_grain_fast(
     density_cmy: ImageBuf,
     pixel_size_um: f64,
@@ -676,7 +678,7 @@ pub fn apply_grain_fast(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 fn apply_grain_impl(
     density_cmy: ImageBuf,
     pixel_size_um: f64,
@@ -842,7 +844,7 @@ fn apply_grain_impl(
     out
 }
 
-/// SplitMix32 finalizer matching `grain.wgsl` / `grain_micro.wgsl`.
+/// `SplitMix32` finalizer matching `grain.wgsl` / `grain_micro.wgsl`.
 #[inline]
 fn splitmix32(mut z: u32) -> u32 {
     z = (z ^ (z >> 16)).wrapping_mul(0x85eb_ca6b);
@@ -875,7 +877,7 @@ impl PixelPcg32 {
 
     #[inline]
     fn uniform01(&mut self) -> f64 {
-        (((self.next_u32() >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0)) as f64
+        f64::from(((self.next_u32() >> 8) as f32 + 0.5) * (1.0 / 16_777_216.0))
     }
 }
 
@@ -1043,7 +1045,7 @@ fn pcg_binomial(n: f64, p: f64, rng: &mut PixelPcg32) -> f64 {
 
 /// One Fast sub-layer of a tile. Counters index full frame, so tile fields
 /// join without seams.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 fn fast_layer_tiled(
     density_cmy: &ImageBuf,
     interp: &LayerInterp,
@@ -1085,7 +1087,7 @@ fn fast_layer_tiled(
 /// Tiled CPU grain. Exact mode uses per-pixel PCG32 streams; Fast mode uses
 /// global counters. Both index full-frame coordinates, so tiles are seamless.
 /// `mult_usm_sums_override` supplies global USM ratio for pass 2.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 pub fn apply_grain_tiled(
     density_cmy: ImageBuf,
     pixel_size_um: f64,
@@ -1162,7 +1164,7 @@ pub fn apply_grain_tiled(
 
         if settings.mult_usm_amount > 0.0 && settings.mult_usm_sigma > 0.0 {
             const EPS: f64 = 1e-6;
-            for v in grain.iter_mut() {
+            for v in &mut grain {
                 *v = v.max(ZERO);
             }
             let mut blur = grain.clone();
@@ -1172,7 +1174,7 @@ pub fn apply_grain_tiled(
                 *g = if d <= ZERO { ZERO } else { d.max(eps).powf(a1) / g.max(eps).powf(a) };
             });
             let ratio = match mult_usm_sums_override {
-                Some(sums) if sums[3 + ch] > 0.0 => (sums[ch] / sums[3 + ch]) as f64,
+                Some(sums) if sums[3 + ch] > 0.0 => f64::from(sums[ch] / sums[3 + ch]),
                 Some(_) => 1.0,
                 None => {
                     let mass = deterministic_sum(&grain);
@@ -1209,7 +1211,7 @@ pub fn apply_grain_tiled(
 /// through USM combine, returning exact 64-bit fixed-point (scale 2^16)
 /// `[Σbefore_rgb, Σafter_rgb]` over `crop = (crop_x, crop_y, crop_w, crop_h)`.
 /// `fast` uses same global counters and fields as pass 2.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "ported kernel takes its full reference parameter set")]
 pub fn grain_usm_sums_tiled(
     density_cmy: &ImageBuf,
     pixel_size_um: f64,
@@ -1237,7 +1239,7 @@ pub fn grain_usm_sums_tiled(
         let mut grain = vec![ZERO; (w as usize) * (h as usize)];
         for l in 0..n_layers {
             let layer = if fast {
-                fast_layer_tiled(&density_cmy, interp, curves, &lp, settings, l, ch, tile_origin)
+                fast_layer_tiled(density_cmy, interp, curves, &lp, settings, l, ch, tile_origin)
             } else {
                 let dmin_l = lp.density_min_layers[l][ch];
                 let dmax = lp.density_max_layers[l][ch];
@@ -1284,7 +1286,7 @@ pub fn grain_usm_sums_tiled(
             tile_origin,
         );
         blur_plane(&mut grain, w, h, settings.blur);
-        for v in grain.iter_mut() {
+        for v in &mut grain {
             *v = v.max(ZERO);
         }
         let mut blur = grain.clone();
@@ -1344,7 +1346,7 @@ pub fn gpu_params(
         .map(|w| {
             std::array::from_fn(|ch| {
                 let dx = w[1][ch] - w[0][ch];
-                if dx != 0.0 { (1.0 / dx) as f32 } else { 0.0 }
+                if dx == 0.0 { 0.0 } else { (1.0 / dx) as f32 }
             })
         })
         .collect();
@@ -1404,14 +1406,14 @@ mod tests {
 
     fn curves() -> GrainCurves {
         // Three sigmoid sub-layers per channel on a 0.05-step grid.
-        let xs: Vec<f64> = (0..121).map(|i| -3.0 + 0.05 * i as f64).collect();
+        let xs: Vec<f64> = (0..121).map(|i| -3.0 + 0.05 * f64::from(i)).collect();
         let cdf = |z: f64| 1.0 / (1.0 + (-1.7 * z).exp());
         let layers: Vec<Vec<[f64; 3]>> = xs
             .iter()
             .map(|&x| {
                 (0..3)
                     .map(|l| {
-                        let (c, a) = (-1.0 + 0.8 * l as f64, 0.8 - 0.15 * l as f64);
+                        let (c, a) = (-1.0 + 0.8 * f64::from(l), 0.8 - 0.15 * f64::from(l));
                         [
                             a * cdf((x - c) / 0.4),
                             a * cdf((x - c - 0.1) / 0.45),
@@ -1507,7 +1509,7 @@ mod tests {
                 c.total.reverse();
                 let n = c.n_layers;
                 let rows: Vec<Vec<[f64; 3]>> =
-                    c.layers.chunks(n).rev().map(|r| r.to_vec()).collect();
+                    c.layers.chunks(n).rev().map(<[[f64; 3]]>::to_vec).collect();
                 c = GrainCurves::new(c.total.clone(), &rows);
             }
             let interp = LayerInterp::new(&c, 1, positive);
@@ -1533,7 +1535,7 @@ mod tests {
     fn multiplicative_unsharp_mask_keeps_the_mass() {
         let (w, h) = (9u32, 7u32);
         let mut plane: Vec<Scalar> = (0..w * h)
-            .map(|i| from_f64(0.2 + ((i * 7) % 11) as f64 * 0.1))
+            .map(|i| from_f64(0.2 + f64::from((i * 7) % 11) * 0.1))
             .collect();
         let before: f64 = plane.iter().map(|&v| to_f64(v)).sum();
         multiplicative_unsharp_mask(&mut plane, w, h, 0.7, 1.5);

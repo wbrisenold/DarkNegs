@@ -411,9 +411,9 @@ static SCRATCH: Mutex<Vec<Scratch>> = Mutex::new(Vec::new());
 /// a layer may ink, not the whole frame: a cross or a box inks a few percent of
 /// its box, so the rest stays untouched.
 fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) -> Option<Sprite> {
-    let mut scratch = SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
+    let mut scratch = SCRATCH.lock().expect("lock poisoned").pop().unwrap_or_default();
     let sprite = render_in(layers, origin, extent, scale, &mut scratch);
-    let mut pool = SCRATCH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pool = SCRATCH.lock().expect("lock poisoned");
     let held: usize = pool.iter().map(Scratch::bytes).sum();
     if pool.len() < SCRATCH_KEPT && held + scratch.bytes() <= SCRATCH_HELD {
         pool.push(scratch);
@@ -882,7 +882,7 @@ mod tests {
     static SUITE: Mutex<()> = Mutex::new(());
 
     fn suite() -> std::sync::MutexGuard<'static, ()> {
-        SUITE.lock().unwrap_or_else(|e| e.into_inner())
+        SUITE.lock().expect("lock poisoned")
     }
 
     #[test]

@@ -12,7 +12,7 @@ Exercise the real grid and saved preferences through an entire cull pass. Restor
 
 - [ ] Mark 40 of 60 frames before filtering. Verify exactly those 40 in grid order. Unmark 10 and verify the remaining 30 without a rescan. Refresh, reopen the saved preferences in a fresh model and verify the filter, order and arrow traversal. Owner checks the visible highlight, menu counts and return from Develop.
 - [ ] Use an isolated profile and real persistence. Record the owner's 100-frame keyboard cull separately from the headless result.
-- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding owner screen checks separately.
+- [ ] Run a focused regression check using isolated fixtures. Record the result and any outstanding isolated Sway screen checks separately.
 
 ## Blocked by
 

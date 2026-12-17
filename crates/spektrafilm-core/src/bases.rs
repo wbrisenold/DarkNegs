@@ -60,7 +60,7 @@ pub fn tuned_print_base(base: &[f64], p: &PrintBaseParams) -> Vec<f64> {
 /// The working wavelengths, upstream's `SPECTRAL_SHAPE.wavelengths`.
 fn wavelengths(n: usize) -> Vec<f64> {
     (0..n)
-        .map(|i| WAVELENGTH_MIN as f64 + i as f64 * WAVELENGTH_STEP as f64)
+        .map(|i| f64::from(WAVELENGTH_MIN) + i as f64 * f64::from(WAVELENGTH_STEP))
         .collect()
 }
 
@@ -69,7 +69,7 @@ fn wavelengths(n: usize) -> Vec<f64> {
 /// smoothed with a 35 nm Gaussian, times `scale`.
 fn film_base_tuning(base: &[f64], p: &FilmBaseParams) -> Vec<f64> {
     let wl = wavelengths(base.len());
-    let sigma = 35.0 / WAVELENGTH_STEP as f64;
+    let sigma = 35.0 / f64::from(WAVELENGTH_STEP);
     let peaks = [460.0, 555.0, 650.0];
     let shift = np_interp(&wl, &peaks, &[p.yellow, p.magenta, p.cyan]);
     let density_scale = gaussian_filter1d(&shift, sigma);
@@ -97,7 +97,7 @@ fn print_base_tuning(base: &[f64], p: &PrintBaseParams) -> Vec<f64> {
         at_peaks[2] * p.cyan,
     ];
     let spectral_min = np_interp(&wl, &peaks, &channels);
-    gaussian_filter1d(&spectral_min, 20.0 / WAVELENGTH_STEP as f64)
+    gaussian_filter1d(&spectral_min, 20.0 / f64::from(WAVELENGTH_STEP))
 }
 
 /// `scipy.ndimage.gaussian_filter1d(x, sigma)` with its defaults: truncate 4,
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn neutral_settings_are_the_identity() {
-        let base: Vec<f64> = (0..81).map(|i| 0.1 + 0.002 * i as f64).collect();
+        let base: Vec<f64> = (0..81).map(|i| 0.1 + 0.002 * f64::from(i)).collect();
         assert_eq!(tuned_film_base(&base, &FilmBaseParams::default()), base);
         assert_eq!(tuned_print_base(&base, &PrintBaseParams::default()), base);
         let off = FilmBaseParams {

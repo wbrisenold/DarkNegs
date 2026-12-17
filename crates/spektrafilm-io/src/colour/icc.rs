@@ -8,12 +8,12 @@
 //! - lookup-table profiles (`lut8`, `lut16` or `lutAtoB` in `A2B1`, else
 //!   `A2B0`, else `A2B2`, as ICC selects tags for that intent): every stage
 //!   of the table as stored, with tetrahedral interpolation of the CLUT, as
-//!   LittleCMS does in floating point. ICC gives the table precedence over
+//!   `LittleCMS` does in floating point. ICC gives the table precedence over
 //!   any colorant tags, which are never used as an approximation of it.
 //!
 //! The table is not resampled onto a coarser grid first, which is why this
 //! does not use `moxcms` (it resamples to 33³ and was measured up to 11%
-//! off LittleCMS in deep shadows).
+//! off `LittleCMS` in deep shadows).
 
 use spektrafilm_math::colorspace::{
     COLOURSPACES, PCS_D50, RgbColourspace, bradford_matrix, mat3_mul3_f64,
@@ -255,7 +255,7 @@ fn be32(d: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(d.get(at..at + 4)?.try_into().ok()?))
 }
 fn s15(d: &[u8], at: usize) -> Option<f64> {
-    Some(be32(d, at)? as i32 as f64 / 65536.0)
+    Some(f64::from(be32(d, at)? as i32) / 65536.0)
 }
 fn sig(d: &[u8], at: usize) -> Option<[u8; 4]> {
     d.get(at..at + 4)?.try_into().ok()
@@ -424,10 +424,10 @@ fn parse_curve(t: &[u8]) -> Option<(Curve, usize)> {
             let n = be32(t, 8)? as usize;
             let curve = match n {
                 0 => Curve::Identity,
-                1 => Curve::Gamma(be16(t, 12)? as f64 / 256.0),
+                1 => Curve::Gamma(f64::from(be16(t, 12)?) / 256.0),
                 n => Curve::Table(
                     (0..n)
-                        .map(|i| be16(t, 12 + 2 * i).map(|v| v as f64 / 65535.0))
+                        .map(|i| be16(t, 12 + 2 * i).map(|v| f64::from(v) / 65535.0))
                         .collect::<Option<_>>()?,
                 ),
             };
@@ -470,8 +470,8 @@ fn clut(t: &[u8], at: usize, grid: Vec<usize>, outputs: usize, bytes: usize) -> 
     (count <= 1 << 24).then_some(())?;
     let table = (0..count)
         .map(|i| match bytes {
-            1 => t.get(at + i).map(|&v| v as f64 / 255.0),
-            _ => be16(t, at + 2 * i).map(|v| v as f64 / 65535.0),
+            1 => t.get(at + i).map(|&v| f64::from(v) / 255.0),
+            _ => be16(t, at + 2 * i).map(|v| f64::from(v) / 65535.0),
         })
         .collect::<Option<_>>()?;
     Some(Stage::Clut {
@@ -503,9 +503,9 @@ fn parse_lut(t: &[u8], inputs: usize, lab: bool) -> Option<Lut> {
                 let v = (0..len)
                     .map(|k| {
                         if wide {
-                            be16(t, at + 2 * k).map(|v| v as f64 / 65535.0)
+                            be16(t, at + 2 * k).map(|v| f64::from(v) / 65535.0)
                         } else {
-                            t.get(at + k).map(|&v| v as f64 / 255.0)
+                            t.get(at + k).map(|&v| f64::from(v) / 255.0)
                         }
                     })
                     .collect::<Option<_>>()?;
@@ -605,7 +605,7 @@ pub fn recognise(kind: &Kind) -> Option<(&'static RgbColourspace, bool)> {
             let matches = |decode: &dyn Fn(f64) -> f64| {
                 curves.iter().all(|c| {
                     (0..=256).all(|i| {
-                        let x = i as f64 / 256.0;
+                        let x = f64::from(i) / 256.0;
                         (c.decode(x) - decode(x)).abs() < 1e-3
                     })
                 })
@@ -808,7 +808,7 @@ pub(crate) mod tests {
         for r in 0..3 {
             for g in 0..3 {
                 for b in 0..3 {
-                    table.extend(f([r as f64 / 2.0, g as f64 / 2.0, b as f64 / 2.0]));
+                    table.extend(f([f64::from(r) / 2.0, f64::from(g) / 2.0, f64::from(b) / 2.0]));
                 }
             }
         }

@@ -55,3 +55,6 @@ tracing-subscriber.workspace = true
 tiff = "0.10"
 # golden_probes drives the numpy-compatible samplers with their own MT19937.
 rand_mt = "5"
+
+[lints]
+workspace = true

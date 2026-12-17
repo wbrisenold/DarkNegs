@@ -57,8 +57,8 @@ pub fn solve_neutral_filter_shifts(
     p.io.upscale_factor = 1.0;
     p.post = Default::default();
     let x0 = [
-        p.enlarger.m_filter_shift as f64,
-        p.enlarger.y_filter_shift as f64,
+        f64::from(p.enlarger.m_filter_shift),
+        f64::from(p.enlarger.y_filter_shift),
     ];
     let mut pipeline = Pipeline::new_with_spectral(film, print, p, data_dir)?;
     let gray = ImageBuf::from_data(2, 2, vec![from_f64(midgray); 12]);
@@ -70,7 +70,7 @@ pub fn solve_neutral_filter_shifts(
         let mut mean = [0.0f64; 3];
         for px in rgb.data.as_chunks::<3>().0 {
             for c in 0..3 {
-                mean[c] += px[c] as f64;
+                mean[c] += f64::from(px[c]);
             }
         }
         let n = (rgb.data.len() / 3) as f64;

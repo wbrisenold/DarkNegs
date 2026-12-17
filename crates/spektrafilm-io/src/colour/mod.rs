@@ -204,7 +204,7 @@ enum Decode {
     Gray(Box<Trc>),
     /// A lookup-table profile to PCS XYZ, then to linear sRGB.
     Lut(icc::Lut),
-    /// ARRI LogC3 EI 800 in AWG3, decoded to scene-linear sRGB.
+    /// ARRI `LogC3` EI 800 in AWG3, decoded to scene-linear sRGB.
     LogC3,
 }
 
@@ -598,18 +598,15 @@ fn curve_fn(trc: &Trc, max: Option<u32>) -> Box<dyn Fn(f32) -> f64 + Send + Sync
     if trc.is_identity() {
         return Box::new(f64::from);
     }
-    match max {
-        Some(max) => {
-            let table: Vec<f64> = (0..=max)
-                .map(|i| trc.decode(i as f64 / max as f64))
-                .collect();
-            let scale = max as f32;
-            Box::new(move |v| table[((v * scale).round() as usize).min(table.len() - 1)])
-        }
-        None => {
-            let trc = trc.clone();
-            Box::new(move |v| trc.decode(f64::from(v)))
-        }
+    if let Some(max) = max {
+        let table: Vec<f64> = (0..=max)
+            .map(|i| trc.decode(f64::from(i) / f64::from(max)))
+            .collect();
+        let scale = max as f32;
+        Box::new(move |v| table[((v * scale).round() as usize).min(table.len() - 1)])
+    } else {
+        let trc = trc.clone();
+        Box::new(move |v| trc.decode(f64::from(v)))
     }
 }
 

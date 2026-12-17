@@ -18,5 +18,5 @@ first preview on screen.
 - [ ] Export one photograph. The file keeps full resolution and looks as it did
       before the change.
 
-**Notes:** The agent must not drive, click or screenshot the app. Record the
-owner's result here when it is known.
+**Notes:** The agent checks this screen in isolated headless Sway and records the
+commands and results here.

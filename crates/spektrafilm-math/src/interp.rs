@@ -37,9 +37,13 @@ pub fn interp_1d(x: &[f32], y: &[f32], xq: f32) -> f32 {
 /// the precomputed slopes, the exact-hit and NaN fallbacks. Matching the
 /// search also matches numpy on an `xp` that isn't monotonic, which a pushed
 /// DIR `amount` can produce.
+#[expect(
+    clippy::float_cmp,
+    reason = "numpy arr_interp uses exact-hit and equal-value float checks"
+)]
 pub fn np_interp(x: &[f64], xp: &[f64], fp: &[f64]) -> Vec<f64> {
     assert_eq!(xp.len(), fp.len());
-    assert!(!xp.is_empty());
+    assert_ne!(xp, []);
     let n = xp.len();
     if n == 1 {
         return x
@@ -186,7 +190,7 @@ pub fn interp_uniform_3ch(x_min: f32, x_max: f32, table: &[[f32; 3]], xq: f32) -
     ]
 }
 
-/// Fast image interpolation: for each pixel (HxWx3), look up each channel
+/// Fast image interpolation: for each pixel (`HxWx3`), look up each channel
 /// independently in a common x-axis → y-values table.
 ///
 /// This is the direct Rust port of the Python `fast_interp` Numba kernel.
@@ -205,7 +209,7 @@ pub fn fast_interp_image(img: &ImageBuf, x_axis: &[f32], y_vals: &[[f32; 3]]) ->
     let inv_dx: Vec<Scalar> = (0..k - 1)
         .map(|i| {
             let dx = xa[i + 1] - xa[i];
-            if dx != 0.0 { 1.0 / dx } else { 0.0 }
+            if dx == 0.0 { 0.0 } else { 1.0 / dx }
         })
         .collect();
 
@@ -228,7 +232,7 @@ pub fn fast_interp_image(img: &ImageBuf, x_axis: &[f32], y_vals: &[[f32; 3]]) ->
     out
 }
 
-/// f64 variant of fast_interp_image — accepts f64 axes/curves directly
+/// f64 variant of `fast_interp_image` — accepts f64 axes/curves directly
 /// to preserve precision (no f32 truncation at the JSON boundary).
 pub fn fast_interp_image_f64(img: &ImageBuf, x_axis: &[f64], y_vals: &[[f64; 3]]) -> ImageBuf {
     let k = x_axis.len();
@@ -243,7 +247,7 @@ pub fn fast_interp_image_f64(img: &ImageBuf, x_axis: &[f64], y_vals: &[[f64; 3]]
     let inv_dx: Vec<Scalar> = (0..k - 1)
         .map(|i| {
             let dx = xa[i + 1] - xa[i];
-            if dx != 0.0 { 1.0 / dx } else { 0.0 }
+            if dx == 0.0 { 0.0 } else { 1.0 / dx }
         })
         .collect();
 
@@ -294,7 +298,7 @@ pub fn fast_interp_image_perchannel_f64(
             let mut id = [Scalar::default(); 3];
             for c in 0..3 {
                 let dx = xax[i + 1][c] - xax[i][c];
-                id[c] = if dx != 0.0 { 1.0 / dx } else { 0.0 };
+                id[c] = if dx == 0.0 { 0.0 } else { 1.0 / dx };
             }
             id
         })
@@ -324,7 +328,7 @@ pub fn fast_interp_image_perchannel_f64(
 
 /// Fast image interpolation with per-channel x-axes.
 ///
-/// `x_axes`: [K][3] — different x-axis per channel (e.g. log_exposure / gamma_factor).
+/// `x_axes`: [K][3] — different x-axis per channel (e.g. `log_exposure` / `gamma_factor`).
 /// `y_vals`: [K][3] — y-values per channel.
 pub fn fast_interp_image_perchannel(
     img: &ImageBuf,
@@ -354,7 +358,7 @@ pub fn fast_interp_image_perchannel(
             let mut id = [Scalar::default(); 3];
             for c in 0..3 {
                 let dx = xax[i + 1][c] - xax[i][c];
-                id[c] = if dx != 0.0 { 1.0 / dx } else { 0.0 };
+                id[c] = if dx == 0.0 { 0.0 } else { 1.0 / dx };
             }
             id
         })
@@ -420,7 +424,7 @@ pub fn akima_1d(x: &[f64], y: &[f64], xq: &[f64]) -> Vec<f64> {
                 if f12[i] > 1e-9 * max {
                     m[i + 1] + (f2[i] / f12[i]) * (m[i + 2] - m[i + 1])
                 } else {
-                    0.5 * (m[i + 3] + m[i])
+                    f64::midpoint(m[i + 3], m[i])
                 }
             })
             .collect()

@@ -95,7 +95,7 @@ pub fn clip_to_display(image: &mut ImageBuf, encoded: bool) {
 /// bisect the Python ↔ Rust drift one stage at a time without
 /// modifying call sites. Silent no-op when the env var is unset.
 pub(crate) fn dump_if_env(var: &str, image: &ImageBuf) {
-    dump_values_if_env(var, || image.data.iter().map(|&v| v as f64).collect());
+    dump_values_if_env(var, || image.data.iter().map(|&v| f64::from(v)).collect());
 }
 
 /// Like [`dump_if_env`] for any values; `values` only runs when `$var` is set.
@@ -120,6 +120,10 @@ fn stage_timings_enabled() -> bool {
     std::env::var_os("SPEKTRAFILM_STAGE_TIMINGS").is_some()
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "stage timing diagnostics are opt-in via SPEKTRAFILM_STAGE_TIMINGS"
+)]
 fn print_stage_timing(enabled: bool, stage: &str, start: Instant) {
     if enabled {
         eprintln!("stage {stage}: {} ms", start.elapsed().as_millis());
@@ -173,7 +177,7 @@ pub(crate) fn active_film_effects(
     let diffusion = if !converting && params.camera.diffusion_filter.active {
         spektrafilm_model::diffusion::diffusion_gpu_plan(
             &params.camera.diffusion_filter.to_model(),
-            pix_um as f64,
+            f64::from(pix_um),
             frame_width,
             frame_height,
         )
@@ -183,7 +187,7 @@ pub(crate) fn active_film_effects(
     let enlarger_diffusion = if !scan_film && params.enlarger.diffusion_filter.active {
         spektrafilm_model::diffusion::diffusion_gpu_plan(
             &params.enlarger.diffusion_filter.to_model(),
-            pix_um as f64,
+            f64::from(pix_um),
             frame_width,
             frame_height,
         )
@@ -384,8 +388,8 @@ impl Pipeline {
         self.print_illuminant = enlarger::enlarger_filtered_illuminant_f64(
             &enlarger.illuminant,
             c,
-            m + enlarger.m_filter_shift as f64,
-            y + enlarger.y_filter_shift as f64,
+            m + f64::from(enlarger.m_filter_shift),
+            y + f64::from(enlarger.y_filter_shift),
         );
         // Constant enlarger preflash exposure (Python `_compute_raw_preflash`):
         // film base density lit by the preflash-filtered illuminant, integrated
@@ -605,9 +609,9 @@ impl Pipeline {
         let print = crate::profile::resolve_for_render(print, params.print_render.development_time);
         let print_illuminant = enlarger::enlarger_filtered_illuminant_f64(
             &params.enlarger.illuminant,
-            params.enlarger.c_filter_neutral as f64,
-            (params.enlarger.m_filter_neutral + params.enlarger.m_filter_shift) as f64,
-            (params.enlarger.y_filter_neutral + params.enlarger.y_filter_shift) as f64,
+            f64::from(params.enlarger.c_filter_neutral),
+            f64::from(params.enlarger.m_filter_neutral + params.enlarger.m_filter_shift),
+            f64::from(params.enlarger.y_filter_neutral + params.enlarger.y_filter_shift),
         );
         let output_gamut = crate::gamut_compression::OutputGamutCompress::build(
             &params.io.output_gamut_compress,
@@ -615,9 +619,9 @@ impl Pipeline {
         );
         let front_illuminant = film.info.reference_illuminant.clone();
         let neutral_cmy = [
-            params.enlarger.c_filter_neutral as f64,
-            params.enlarger.m_filter_neutral as f64,
-            params.enlarger.y_filter_neutral as f64,
+            f64::from(params.enlarger.c_filter_neutral),
+            f64::from(params.enlarger.m_filter_neutral),
+            f64::from(params.enlarger.y_filter_neutral),
         ];
         let mut pipeline = Self {
             film,
@@ -689,9 +693,9 @@ impl Pipeline {
             neutral_cmy_f64 = Some([c, m, y]);
         }
         let cmy_f64 = neutral_cmy_f64.unwrap_or([
-            params.enlarger.c_filter_neutral as f64,
-            params.enlarger.m_filter_neutral as f64,
-            params.enlarger.y_filter_neutral as f64,
+            f64::from(params.enlarger.c_filter_neutral),
+            f64::from(params.enlarger.m_filter_neutral),
+            f64::from(params.enlarger.y_filter_neutral),
         ]);
 
         // Film sensitivity: Python `sensitivity = np.nan_to_num(10 ** log_sensitivity)` — f64.
@@ -856,8 +860,8 @@ impl Pipeline {
     /// `_compute_exposure_factor_midgray` in
     /// `spektrafilm/runtime/stages/printing.py`. There are two
     /// candidate factors:
-    ///   * `factor_midgray`     = 1 / geomean(raw_midgray)
-    ///   * `factor_midgray_comp`= 1 / geomean(raw_midgray_with_neg_EV)
+    ///   * `factor_midgray`     = 1 / `geomean(raw_midgray)`
+    ///   * `factor_midgray_comp`= 1 / `geomean(raw_midgray_with_neg_EV)`
     ///
     /// It handles four flag combinations of
     /// `enlarger.normalize_print_exposure` × `enlarger.print_exposure_compensation`.
@@ -930,7 +934,7 @@ impl Pipeline {
             factor_midgray
         } else {
             // Python: `rgb_midgray_comp = rgb_midgray * 2 ** exposure_compensation_ev`.
-            let scale = 2.0f64.powf(params.camera.exposure_compensation_ev as f64);
+            let scale = 2.0f64.powf(f64::from(params.camera.exposure_compensation_ev));
             let density_spectral_midgray_comp = enlarger::midgray_density_spectral_from_raw(
                 scaled(midgray_raw(scale)),
                 &self.film,
@@ -1008,7 +1012,7 @@ impl Pipeline {
     /// Apply it after Negs' scan/output transform:
     /// partial desaturation, then a luminance-dependent multiply/screen blend.
     fn apply_silver_retention(&self, image: &mut ImageBuf) {
-        let strength = self.params.film_render.silver_retention.clamp(0.0, 1.0) as f64;
+        let strength = f64::from(self.params.film_render.silver_retention.clamp(0.0, 1.0));
         if strength <= 0.0 || !self.film.is_film() || self.film.is_positive() || self.film.is_bw() {
             return;
         }
@@ -1028,7 +1032,7 @@ impl Pipeline {
             // scanned sRGB signal through linear light to that exact working
             // transfer before applying the recovered formula.
             let linear = [0, 1, 2].map(|i| {
-                let v = px[i] as f64;
+                let v = f64::from(px[i]);
                 if encoded { srgb.decode(v) } else { v }
             });
             let display = linear.map(|v| v.max(0.0).powf(1.0 / 2.4));
@@ -1887,7 +1891,7 @@ impl Pipeline {
         // frame, then what made `image` of it (as `PreparedKey`, and more).
         let film_cache = self.film_cache.filter(|_| film_cache).map(|(slot, frame)| {
             let mut name = frame.to_le_bytes().to_vec();
-            name.push(self.params.io.input_cctf_decoding as u8);
+            name.push(u8::from(self.params.io.input_cctf_decoding));
             name.extend(self.params.io.input_color_space.as_bytes());
             name.push(0);
             if prep_active {
@@ -1917,10 +1921,10 @@ impl Pipeline {
             }
             if self.params.camera.exposure_compensation_ev != 0.0 {
                 exposure_scale_f64 *=
-                    2.0f64.powf(self.params.camera.exposure_compensation_ev as f64);
+                    2.0f64.powf(f64::from(self.params.camera.exposure_compensation_ev));
             }
             if fold_prep_exposure {
-                exposure_scale_f64 *= (self.params.prep.exposure_ev as f64).exp2();
+                exposure_scale_f64 *= f64::from(self.params.prep.exposure_ev).exp2();
             }
         }
         // B&W/slide filming exposure correction is a linear scale on the raw
@@ -2086,18 +2090,18 @@ impl Pipeline {
         // multiply; print_spectral applies the whole product as one
         // normalization). 1.0 except on a corrected print scan.
         let print_exposure_scale =
-            self.params.enlarger.print_exposure as f64 * color_ref.printing_exposure_correction;
+            f64::from(self.params.enlarger.print_exposure) * color_ref.printing_exposure_correction;
         let print_norm_factor = self.print_exposure_factor * print_exposure_scale;
 
         // Halation in the resident chain — only built when the halation
         // stage is active. Mirrors `apply_halation_um` channel for channel:
         // the µm sizes are converted to pixels in f64 and clamped like the CPU.
         let halation = if film_effects && self.params.film_render.halation.active {
-            let pix_um = stages::filming::pixel_size_um(
+            let pix_um = f64::from(stages::filming::pixel_size_um(
                 self.params.camera.film_format_mm,
                 phys_w,
                 phys_h,
-            ) as f64;
+            ));
             let h = &self.params.film_render.halation;
             let px = |um: [f64; 3], scale: f64| um.map(|v| (v * scale / pix_um).max(1e-6) as f32);
             Some(spektrafilm_gpu::HalationGpuParams {
@@ -2155,8 +2159,8 @@ impl Pipeline {
                 is_positive: model.positive,
                 donor: model.donor.as_ref().map(langmuir),
                 receiver: model.receiver.as_ref().map(langmuir),
-                diffusion_size_px: (dir.diffusion_size_um / *pix_um as f64) as f32,
-                diffusion_tail_px: (dir.diffusion_tail_um / *pix_um as f64) as f32,
+                diffusion_size_px: (dir.diffusion_size_um / f64::from(*pix_um)) as f32,
+                diffusion_tail_px: (dir.diffusion_tail_um / f64::from(*pix_um)) as f32,
                 diffusion_tail_weight: dir.diffusion_tail_weight as f32,
                 density_curves_0: &model.density_curves_0,
                 log_exposure: &film_log_exp,
@@ -2190,8 +2194,8 @@ impl Pipeline {
         let glare = if glare_params.active && glare_params.percent > 0.0 {
             let g = glare_params;
             // LogNormal parameters (same derivation as `compute_random_glare_amount`).
-            let m = g.percent as f64;
-            let s = (g.roughness * g.percent) as f64;
+            let m = f64::from(g.percent);
+            let s = f64::from(g.roughness * g.percent);
             let sigma2 = (1.0 + (s * s) / (m * m)).ln();
             let sigma = sigma2.sqrt();
             let mu = m.ln() - sigma2 / 2.0;

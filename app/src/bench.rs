@@ -803,9 +803,7 @@ impl Bench {
                         crate::settings_window::open(app, cx);
                     }
                     None => {
-                        if let Some(handle) = app.settings_window.take() {
-                            let _ = handle.update(cx, |_, window, _| window.remove_window());
-                        }
+                        crate::settings_window::close(app, cx);
                     }
                 }
                 cx.notify();

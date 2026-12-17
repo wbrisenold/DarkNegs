@@ -108,13 +108,13 @@ fn drops() -> &'static Mutex<Vec<Arc<RenderImage>>> {
 /// Queues an image whose last owner went for `window.drop_image` (the mark
 /// sprites share the queue).
 pub fn release(image: Arc<RenderImage>) {
-    drops().lock().unwrap_or_else(|e| e.into_inner()).push(image);
+    drops().lock().expect("lock poisoned").push(image);
 }
 
 /// Releases every dropped thumbnail from GPUI's sprite atlas. Called at the
 /// start of each paint of the strip or the grid.
 pub fn flush_drops(window: &mut Window) -> usize {
-    let images = std::mem::take(&mut *drops().lock().unwrap_or_else(|e| e.into_inner()));
+    let images = std::mem::take(&mut *drops().lock().expect("lock poisoned"));
     let count = images.len();
     for image in images {
         let _ = window.drop_image(image);
@@ -125,7 +125,7 @@ pub fn flush_drops(window: &mut Window) -> usize {
 /// How many dropped images are waiting.
 #[cfg(test)]
 pub fn pending_drops() -> usize {
-    drops().lock().unwrap_or_else(|e| e.into_inner()).len()
+    drops().lock().expect("lock poisoned").len()
 }
 
 // MARK: The display
@@ -142,12 +142,12 @@ fn display_lock() -> &'static RwLock<Display> {
 
 /// The display the workers convert to, and its epoch.
 fn display() -> (u64, Option<Arc<icc::Transform>>) {
-    let d = display_lock().read().unwrap_or_else(|e| e.into_inner());
+    let d = display_lock().read().expect("lock poisoned");
     (d.epoch, d.transform.clone())
 }
 
 fn display_epoch() -> u64 {
-    display_lock().read().unwrap_or_else(|e| e.into_inner()).epoch
+    display_lock().read().expect("lock poisoned").epoch
 }
 
 /// sRGB → display conversion tables: 8-bit decode, and linear → sRGB
@@ -239,7 +239,7 @@ const DELIVERY_WAIT: Duration = Duration::from_millis(50);
 /// first result in alone, and `Host::after` only works on the UI thread.
 /// Anything else that updates the model takes waiting results in sooner.
 fn deliver(arrived: Arrived) {
-    let mut waiting = arrivals().lock().unwrap_or_else(|e| e.into_inner());
+    let mut waiting = arrivals().lock().expect("lock poisoned");
     waiting.push(arrived);
     if waiting.len() == 1 {
         drop(waiting);
@@ -265,7 +265,7 @@ fn wake_later() {
     });
     match waker {
         Some(tx) => {
-            let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(());
+            let _ = tx.lock().expect("lock poisoned").send(());
         }
         None => host::post(|model| model.dirty |= dirty::STRIP),
     }
@@ -478,7 +478,7 @@ impl Thumbs {
         self.reading.clear();
         self.looked_up.clear();
         if let Some(queue) = &self.queue {
-            queue.jobs.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            queue.jobs.lock().expect("lock poisoned").clear();
         }
         self.revision += 1;
     }
@@ -499,7 +499,7 @@ impl Thumbs {
     /// is read again for the new one. Results still under way are dropped.
     pub fn set_display(&mut self, transform: Option<Arc<icc::Transform>>) {
         {
-            let mut d = display_lock().write().unwrap_or_else(|e| e.into_inner());
+            let mut d = display_lock().write().expect("lock poisoned");
             d.epoch += 1;
             d.transform = transform;
         }
@@ -520,7 +520,7 @@ impl Thumbs {
 
     /// Takes what the workers finished. True if anything arrived.
     pub fn drain(&mut self) -> bool {
-        let arrived = std::mem::take(&mut *arrivals().lock().unwrap_or_else(|e| e.into_inner()));
+        let arrived = std::mem::take(&mut *arrivals().lock().expect("lock poisoned"));
         let any = !arrived.is_empty();
         for a in arrived {
             self.arrived(a);
@@ -626,7 +626,7 @@ impl Thumbs {
     /// asked before at this size but what's already being read).
     pub fn read(&mut self, wants: &[&Want], size: ThumbSize) {
         let queue = self.queue.get_or_insert_with(start_readers).clone();
-        let mut queued = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queued = queue.jobs.lock().expect("lock poisoned");
         let mut kept = VecDeque::with_capacity(queued.len());
         for job in queued.drain(..) {
             if job.size == size {
@@ -866,9 +866,9 @@ fn start_readers() -> Arc<Queue> {
             negs_app::thumbnail::com_thread();
             loop {
                 let job = {
-                    let mut jobs = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut jobs = queue.jobs.lock().expect("lock poisoned");
                     while jobs.is_empty() {
-                        jobs = queue.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
+                        jobs = queue.ready.wait(jobs).expect("lock poisoned");
                     }
                     jobs.pop_front().expect("not empty")
                 };
@@ -930,7 +930,7 @@ mod tests {
     /// Tests that read or bump the global display epoch run one at a time.
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
-        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        LOCK.lock().expect("lock poisoned")
     }
 
     fn display_p3_transform() -> icc::Transform {
