@@ -34,7 +34,17 @@ struct BorderKey {
 }
 
 fn border_key(border: &BorderSettings) -> BorderKey {
-    let BorderSettings { enabled, style, export, instagram, width, film_width, line, color, line_color } = *border;
+    let BorderSettings {
+        enabled,
+        style,
+        export,
+        instagram,
+        width,
+        film_width,
+        line,
+        color,
+        line_color,
+    } = *border;
     let style = match style {
         BorderStyle::Solid => 0,
         BorderStyle::Film => 1,
@@ -94,7 +104,9 @@ fn social_key(format: SlideFormat) -> (u8, u32) {
 }
 
 fn preview_display_size(width: u32, height: u32, max_height: f32) -> (u32, u32) {
-    let scale = (max_height / height.max(1) as f32).min(410.0 / width.max(1) as f32).max(0.01);
+    let scale = (max_height / height.max(1) as f32)
+        .min(410.0 / width.max(1) as f32)
+        .max(0.01);
     (
         ((width as f32 * scale).max(1.0).round() as u32).max(1),
         ((height as f32 * scale).max(1.0).round() as u32).max(1),
@@ -103,7 +115,9 @@ fn preview_display_size(width: u32, height: u32, max_height: f32) -> (u32, u32) 
 
 fn social_target_size(format: SlideFormat, max_height: f32) -> (u32, u32) {
     let (format_w, format_h) = format.pixels();
-    let scale = (max_height / format_h as f32).min(540.0 / format_w as f32).max(0.01);
+    let scale = (max_height / format_h as f32)
+        .min(540.0 / format_w as f32)
+        .max(0.01);
     (
         ((format_w as f32 * scale).round() as u32).max(1),
         ((format_h as f32 * scale).round() as u32).max(1),
@@ -111,8 +125,15 @@ fn social_target_size(format: SlideFormat, max_height: f32) -> (u32, u32) {
 }
 
 impl PreviewKey {
-    fn new(picture: &Picture, generation: u64, state: &EditState, max_height: f32, social: Option<SlideFormat>) -> Option<Self> {
-        let (shown_width, shown_height) = picture.shown_dimensions(&state.crop, state.orientation(), PREVIEW_MAX_PIXELS)?;
+    fn new(
+        picture: &Picture,
+        generation: u64,
+        state: &EditState,
+        max_height: f32,
+        social: Option<SlideFormat>,
+    ) -> Option<Self> {
+        let (shown_width, shown_height) =
+            picture.shown_dimensions(&state.crop, state.orientation(), PREVIEW_MAX_PIXELS)?;
         let orientation = state.orientation();
         let (social_tag, social_height) = social.map_or((u8::MAX, 0), social_key);
         let (target_width, target_height) = match social {
@@ -148,8 +169,14 @@ fn rgba_to_bgra(rgba: &[u8]) -> Vec<u8> {
     bgra
 }
 
-fn render_preview(picture: &Picture, state: &EditState, max_height: f32, social: Option<SlideFormat>) -> Option<CachedPreview> {
-    let (rgba, width, height) = picture.shown_pixels(&state.crop, state.orientation(), PREVIEW_MAX_PIXELS)?;
+fn render_preview(
+    picture: &Picture,
+    state: &EditState,
+    max_height: f32,
+    social: Option<SlideFormat>,
+) -> Option<CachedPreview> {
+    let (rgba, width, height) =
+        picture.shown_pixels(&state.crop, state.orientation(), PREVIEW_MAX_PIXELS)?;
     let (bgra, width, height) = if let Some(format) = social {
         let source = image::RgbaImage::from_raw(width as u32, height as u32, rgba)?;
         let (target_w, target_h) = social_target_size(format, max_height);
@@ -159,7 +186,11 @@ fn render_preview(picture: &Picture, state: &EditState, max_height: f32, social:
         (rgba_to_bgra(&rgba), width as u32, height as u32)
     };
     let image = crate::color_display::bgra_to_render_image(bgra, width, height);
-    Some(CachedPreview { image, width, height })
+    Some(CachedPreview {
+        image,
+        width,
+        height,
+    })
 }
 
 struct CacheEntry {
@@ -248,12 +279,21 @@ mod tests {
         Picture::new(rgba, width, height)
     }
 
-    fn exact_preview(picture: &Picture, state: &EditState, max_height: f32, social: Option<SlideFormat>) -> (Vec<u8>, u32, u32) {
-        let (rgba, width, height) = picture.shown_pixels(&state.crop, state.orientation(), PREVIEW_MAX_PIXELS).unwrap();
+    fn exact_preview(
+        picture: &Picture,
+        state: &EditState,
+        max_height: f32,
+        social: Option<SlideFormat>,
+    ) -> (Vec<u8>, u32, u32) {
+        let (rgba, width, height) = picture
+            .shown_pixels(&state.crop, state.orientation(), PREVIEW_MAX_PIXELS)
+            .unwrap();
         if let Some(format) = social {
             let source = image::RgbaImage::from_raw(width as u32, height as u32, rgba).unwrap();
             let (format_w, format_h) = format.pixels();
-            let scale = (max_height / format_h as f32).min(540.0 / format_w as f32).max(0.01);
+            let scale = (max_height / format_h as f32)
+                .min(540.0 / format_w as f32)
+                .max(0.01);
             let target_w = ((format_w as f32 * scale).round() as u32).max(1);
             let target_h = ((format_h as f32 * scale).round() as u32).max(1);
             let composed = social::compose_photo_sized(&source, format, target_w, target_h);
@@ -279,7 +319,10 @@ mod tests {
         for social in [None, Some(SlideFormat::Post)] {
             let first = cache.preview(&picture, 4, &state, 520.0, social).unwrap();
             let second = cache.preview(&picture, 4, &state, 520.0, social).unwrap();
-            assert!(Arc::ptr_eq(&first.image, &second.image), "same handle without recomposition");
+            assert!(
+                Arc::ptr_eq(&first.image, &second.image),
+                "same handle without recomposition"
+            );
             assert_eq!((first.width, first.height), (second.width, second.height));
             let (exact, width, height) = exact_preview(&picture, &state, 520.0, social);
             assert_eq!(first.image.as_bytes(0).unwrap(), exact.as_slice());
@@ -294,11 +337,20 @@ mod tests {
         let state = EditState::default();
         let stage = cache.preview(&picture, 1, &state, 520.0, None).unwrap();
         let card = cache.preview(&picture, 1, &state, 240.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&stage.image, &card.image), "different target sizes");
+        assert!(
+            !Arc::ptr_eq(&stage.image, &card.image),
+            "different target sizes"
+        );
         let stage_again = cache.preview(&picture, 1, &state, 520.0, None).unwrap();
         let card_again = cache.preview(&picture, 1, &state, 240.0, None).unwrap();
-        assert!(Arc::ptr_eq(&stage.image, &stage_again.image), "stage survives card");
-        assert!(Arc::ptr_eq(&card.image, &card_again.image), "card survives stage");
+        assert!(
+            Arc::ptr_eq(&stage.image, &stage_again.image),
+            "stage survives card"
+        );
+        assert!(
+            Arc::ptr_eq(&card.image, &card_again.image),
+            "card survives stage"
+        );
     }
 
     #[test]
@@ -308,22 +360,39 @@ mod tests {
         let state = EditState::default();
         let base = cache.preview(&picture, 7, &state, 520.0, None).unwrap();
         let card_height = cache.preview(&picture, 7, &state, 240.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&base.image, &card_height.image), "target height");
+        assert!(
+            !Arc::ptr_eq(&base.image, &card_height.image),
+            "target height"
+        );
 
         let fresh_generation = cache.preview(&picture, 8, &state, 520.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&base.image, &fresh_generation.image), "generation");
+        assert!(
+            !Arc::ptr_eq(&base.image, &fresh_generation.image),
+            "generation"
+        );
 
         let other_picture = picture(3);
-        let fresh_picture = cache.preview(&other_picture, 7, &state, 520.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&base.image, &fresh_picture.image), "picture identity");
+        let fresh_picture = cache
+            .preview(&other_picture, 7, &state, 520.0, None)
+            .unwrap();
+        assert!(
+            !Arc::ptr_eq(&base.image, &fresh_picture.image),
+            "picture identity"
+        );
 
         let mut changed = state.clone();
         changed.crop.rect = Rect::new(0.1, 0.1, 0.7, 0.7);
         let crop_rect = cache.preview(&picture, 7, &changed, 520.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&base.image, &crop_rect.image), "crop rectangle");
+        assert!(
+            !Arc::ptr_eq(&base.image, &crop_rect.image),
+            "crop rectangle"
+        );
 
         let mut changed = state.clone();
-        changed.crop = CropSettings { angle: 4.0, ..state.crop };
+        changed.crop = CropSettings {
+            angle: 4.0,
+            ..state.crop
+        };
         let crop_angle = cache.preview(&picture, 7, &changed, 520.0, None).unwrap();
         assert!(!Arc::ptr_eq(&base.image, &crop_angle.image), "crop angle");
 
@@ -339,20 +408,52 @@ mod tests {
         let flip = cache.preview(&picture, 7, &changed, 520.0, None).unwrap();
         assert!(!Arc::ptr_eq(&base.image, &flip.image), "orientation flip");
 
-        let social_base = cache.preview(&picture, 7, &state, 520.0, Some(SlideFormat::Post)).unwrap();
-        let social_format = cache.preview(&picture, 7, &state, 520.0, Some(SlideFormat::Square)).unwrap();
-        assert!(!Arc::ptr_eq(&social_base.image, &social_format.image), "social format");
-        let social_custom = cache.preview(&picture, 7, &state, 520.0, Some(SlideFormat::Custom { height: 900 })).unwrap();
-        let social_custom_changed = cache.preview(&picture, 7, &state, 520.0, Some(SlideFormat::Custom { height: 1400 })).unwrap();
-        assert!(!Arc::ptr_eq(&social_custom.image, &social_custom_changed.image), "social target dimensions");
+        let social_base = cache
+            .preview(&picture, 7, &state, 520.0, Some(SlideFormat::Post))
+            .unwrap();
+        let social_format = cache
+            .preview(&picture, 7, &state, 520.0, Some(SlideFormat::Square))
+            .unwrap();
+        assert!(
+            !Arc::ptr_eq(&social_base.image, &social_format.image),
+            "social format"
+        );
+        let social_custom = cache
+            .preview(
+                &picture,
+                7,
+                &state,
+                520.0,
+                Some(SlideFormat::Custom { height: 900 }),
+            )
+            .unwrap();
+        let social_custom_changed = cache
+            .preview(
+                &picture,
+                7,
+                &state,
+                520.0,
+                Some(SlideFormat::Custom { height: 1400 }),
+            )
+            .unwrap();
+        assert!(
+            !Arc::ptr_eq(&social_custom.image, &social_custom_changed.image),
+            "social target dimensions"
+        );
 
         let mut changed = state.clone();
         changed.border.enabled = true;
         let border_enabled = cache.preview(&picture, 7, &changed, 520.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&base.image, &border_enabled.image), "border state");
+        assert!(
+            !Arc::ptr_eq(&base.image, &border_enabled.image),
+            "border state"
+        );
         changed.border.width = 0.08;
         let border_width = cache.preview(&picture, 7, &changed, 520.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&border_enabled.image, &border_width.image), "border width");
+        assert!(
+            !Arc::ptr_eq(&border_enabled.image, &border_width.image),
+            "border width"
+        );
         let mut previous = border_width;
         let border_mutations: [(&str, fn(&mut BorderSettings)); 7] = [
             ("border style", |b| b.style = BorderStyle::Film),
@@ -361,7 +462,9 @@ mod tests {
             ("border film width", |b| b.film_width = 0.05),
             ("border line", |b| b.line = 0.02),
             ("border color", |b| b.color = BorderColor([1, 2, 3])),
-            ("border line color", |b| b.line_color = BorderColor([4, 5, 6])),
+            ("border line color", |b| {
+                b.line_color = BorderColor([4, 5, 6])
+            }),
         ];
         for (name, mutate) in border_mutations {
             mutate(&mut changed.border);
@@ -389,15 +492,26 @@ mod tests {
         let first = cache.preview(&picture, 1, &state, 520.0, None).unwrap();
         let before = crate::thumbs::pending_drops();
         for generation in 2..=7 {
-            let _ = cache.preview(&picture, generation, &state, 520.0, None).unwrap();
+            let _ = cache
+                .preview(&picture, generation, &state, 520.0, None)
+                .unwrap();
         }
         let after_evictions = crate::thumbs::pending_drops();
-        assert!(after_evictions >= before + 2, "evicted images queued for window.drop_image");
+        assert!(
+            after_evictions >= before + 2,
+            "evicted images queued for window.drop_image"
+        );
         cache.clear();
         let after_clear = crate::thumbs::pending_drops();
-        assert!(after_clear >= after_evictions + MAX_ENTRIES, "cleared entries queued");
+        assert!(
+            after_clear >= after_evictions + MAX_ENTRIES,
+            "cleared entries queued"
+        );
         assert!(cache.entries.borrow().is_empty());
         let rebuilt = cache.preview(&picture, 1, &state, 520.0, None).unwrap();
-        assert!(!Arc::ptr_eq(&first.image, &rebuilt.image), "cleared cache rebuilds");
+        assert!(
+            !Arc::ptr_eq(&first.image, &rebuilt.image),
+            "cleared cache rebuilds"
+        );
     }
 }

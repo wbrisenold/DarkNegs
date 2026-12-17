@@ -17,6 +17,7 @@ use negs_library::Flag;
 use super::{Model, dirty};
 use crate::cull as analyzer;
 use crate::host;
+use negs_cull::ranking::{RankItem, RankMetrics, top_percent_per_group};
 
 /// The app version written into a sidecar a Pick Best makes.
 const APP: &str = env!("CARGO_PKG_VERSION");
@@ -362,6 +363,30 @@ impl Model {
         if changed > 0 {
             self.after_browse_mark(&items);
         }
+    }
+
+    /// Pick top percentage independently in each stored scene, or folder when
+    /// scene grouping is absent. Existing rejects stay untouched.
+    pub fn cull_pick_top_percent(&mut self, percent: f64) {
+        let analyses: Vec<_> = self
+            .browse
+            .photos()
+            .iter()
+            .filter(|photo| !photo.missing)
+            .filter_map(|photo| {
+                let analysis = self.browse.analysis(&photo.file.path)?;
+                let blur = analysis.blur.as_ref()?;
+                let sharpness = (blur.laplacian_variance / (blur.laplacian_variance + 250.0)).clamp(0.0, 1.0);
+                let exposure_quality = analysis.exposure.as_ref().map_or(1.0, |exposure| (1.0 - exposure.pct_underexposed.max(exposure.pct_overexposed)).clamp(0.0, 1.0));
+                let group = analysis.scene_group_id.clone().unwrap_or_else(|| photo.folder.clone());
+                Some(RankItem { key: photo.item(), group, metrics: RankMetrics { sharpness, exposure_quality, subject_focus: None, closed_eyes: analysis.closed_eyes.as_ref().is_some_and(|eyes| eyes.has_closed_eyes) } })
+            })
+            .collect();
+        let picks: Vec<Item> = top_percent_per_group(&analyses, percent).into_iter().map(|item| item.key).collect();
+        if picks.is_empty() { return; }
+        let (changed, failure) = self.browse.set_flag(&picks, Some(Flag::Pick), APP);
+        if let Some(reason) = failure { self.error = Some(reason); self.mark(dirty::ERROR); }
+        if changed > 0 { self.after_browse_mark(&picks); }
     }
 
     /// The Library's counts for the side rail's foot.

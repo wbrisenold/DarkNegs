@@ -11,8 +11,8 @@
 use gpui::Context;
 use serde_json::json;
 
-use crate::retouch::{self, RetouchEngine};
 use crate::NegsApp;
+use crate::retouch::{self, RetouchEngine};
 
 /// The erase job's own state, apart from the ONNX selection jobs.
 #[derive(Default)]
@@ -33,7 +33,10 @@ pub fn begin(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         return;
     };
     let Some(rgba) = picture.with_pixels(|pixels| pixels.to_vec()) else {
-        let _ = app.ask(crate::alert::Alert::error("The preview pixels are not available."), cx);
+        let _ = app.ask(
+            crate::alert::Alert::error("The preview pixels are not available."),
+            cx,
+        );
         return;
     };
     let Some(binary) = retouch::engine_binary() else {
@@ -50,11 +53,15 @@ pub fn begin(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let preview = match crate::temp_file::TempFile::create("erase-open", "jpg") {
         Ok(file) => file,
         Err(error) => {
-            let _ = app.ask(crate::alert::Alert::error(&format!("The preview file could not be made: {error}")), cx);
+            let _ = app.ask(
+                crate::alert::Alert::error(&format!("The preview file could not be made: {error}")),
+                cx,
+            );
             return;
         }
     };
-    if let Err(error) = retouch::write_preview(preview.path(), &rgba, picture.width, picture.height) {
+    if let Err(error) = retouch::write_preview(preview.path(), &rgba, picture.width, picture.height)
+    {
         let _ = app.ask(crate::alert::Alert::error(&error), cx);
         return;
     }

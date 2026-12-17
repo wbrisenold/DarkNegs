@@ -63,7 +63,9 @@ pub struct Thumb {
 
 impl Thumb {
     pub fn image(&self) -> &Arc<RenderImage> {
-        self.image.as_ref().expect("a thumb keeps its image until dropped")
+        self.image
+            .as_ref()
+            .expect("a thumb keeps its image until dropped")
     }
 
     pub fn ratio(&self) -> f64 {
@@ -79,7 +81,13 @@ impl Thumb {
     /// An image made elsewhere (the canvas's), to fly as a thumbnail. Its
     /// owner releases it: this one doesn't queue it on drop.
     pub fn wrap(image: Arc<RenderImage>, width: u32, height: u32) -> Thumb {
-        Thumb { image: Some(image), width, height, stale: false, borrowed: true }
+        Thumb {
+            image: Some(image),
+            width,
+            height,
+            stale: false,
+            borrowed: true,
+        }
     }
 }
 
@@ -87,7 +95,17 @@ impl Thumb {
 impl Thumb {
     /// A black thumbnail of `w` × `h`.
     pub fn blank_for_tests(w: u32, h: u32) -> Thumb {
-        Thumb { image: Some(crate::color_display::bgra_to_render_image(vec![0; (w * h * 4) as usize], w, h)), width: w, height: h, stale: false, borrowed: false }
+        Thumb {
+            image: Some(crate::color_display::bgra_to_render_image(
+                vec![0; (w * h * 4) as usize],
+                w,
+                h,
+            )),
+            width: w,
+            height: h,
+            stale: false,
+            borrowed: false,
+        }
     }
 }
 
@@ -137,7 +155,12 @@ struct Display {
 
 fn display_lock() -> &'static RwLock<Display> {
     static DISPLAY: OnceLock<RwLock<Display>> = OnceLock::new();
-    DISPLAY.get_or_init(|| RwLock::new(Display { epoch: 1, transform: None }))
+    DISPLAY.get_or_init(|| {
+        RwLock::new(Display {
+            epoch: 1,
+            transform: None,
+        })
+    })
 }
 
 /// The display the workers convert to, and its epoch.
@@ -163,7 +186,9 @@ fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| Tables {
         decode: std::array::from_fn(|i| crate::color_display::srgb_decode(i as f32 / 255.0)),
-        encode: (0..=ENCODE_STEPS).map(|i| crate::color_display::srgb_encode(i as f32 / ENCODE_STEPS as f32)).collect(),
+        encode: (0..=ENCODE_STEPS)
+            .map(|i| crate::color_display::srgb_encode(i as f32 / ENCODE_STEPS as f32))
+            .collect(),
     })
 }
 
@@ -184,7 +209,11 @@ pub fn manage(bgra: &mut [u8], cm: Option<&icc::Transform>) {
     let last = cm.lut.len() - 1;
     let lastf = last as f32;
     for p in bgra.chunks_exact_mut(4) {
-        let lin = [t.decode[p[2] as usize], t.decode[p[1] as usize], t.decode[p[0] as usize]];
+        let lin = [
+            t.decode[p[2] as usize],
+            t.decode[p[1] as usize],
+            t.decode[p[0] as usize],
+        ];
         let mut out = [0u8; 3];
         for (c, o) in out.iter_mut().enumerate() {
             let m = cm.matrix[c][0] * lin[0] + cm.matrix[c][1] * lin[1] + cm.matrix[c][2] * lin[2];
@@ -202,25 +231,57 @@ pub fn manage(bgra: &mut [u8], cm: Option<&icc::Transform>) {
 }
 
 /// sRGB BGRA8 → a display-managed `Thumb` for the display of `epoch`.
-fn make_thumb(mut bgra: Vec<u8>, width: u32, height: u32, stale: bool, cm: Option<&icc::Transform>) -> Option<Arc<Thumb>> {
+fn make_thumb(
+    mut bgra: Vec<u8>,
+    width: u32,
+    height: u32,
+    stale: bool,
+    cm: Option<&icc::Transform>,
+) -> Option<Arc<Thumb>> {
     if width == 0 || height == 0 || bgra.len() != width as usize * height as usize * 4 {
         return None;
     }
     manage(&mut bgra, cm);
     let image = bgra_to_render_image(bgra, width, height);
-    Some(Arc::new(Thumb { image: Some(image), width, height, stale, borrowed: false }))
+    Some(Arc::new(Thumb {
+        image: Some(image),
+        width,
+        height,
+        stale,
+        borrowed: false,
+    }))
 }
 
 // MARK: Arrivals
 
 enum Arrived {
-    Edited { key: String, thumb: Arc<Thumb>, read: Option<(PathBuf, ThumbSize)>, epoch: u64 },
-    Embedded { path: PathBuf, size: ThumbSize, thumb: Option<Arc<Thumb>>, epoch: u64 },
-    Headers { ratios: Vec<(PathBuf, f64)> },
-    Developed { key: String, thumb: Option<Arc<Thumb>>, found: bool, epoch: u64 },
+    Edited {
+        key: String,
+        thumb: Arc<Thumb>,
+        read: Option<(PathBuf, ThumbSize)>,
+        epoch: u64,
+    },
+    Embedded {
+        path: PathBuf,
+        size: ThumbSize,
+        thumb: Option<Arc<Thumb>>,
+        epoch: u64,
+    },
+    Headers {
+        ratios: Vec<(PathBuf, f64)>,
+    },
+    Developed {
+        key: String,
+        thumb: Option<Arc<Thumb>>,
+        found: bool,
+        epoch: u64,
+    },
     /// A developed thumbnail looked for on disk (its embedded preview
     /// already shown) and not there: the pump develops it.
-    Missed { path: PathBuf, size: ThumbSize },
+    Missed {
+        path: PathBuf,
+        size: ThumbSize,
+    },
 }
 
 fn arrivals() -> &'static Mutex<Vec<Arrived>> {
@@ -253,14 +314,16 @@ fn wake_later() {
     static WAKER: OnceLock<Option<Mutex<std::sync::mpsc::Sender<()>>>> = OnceLock::new();
     let waker = WAKER.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let spawned = std::thread::Builder::new().name("negs-thumb-wake".into()).spawn(move || {
-            while rx.recv().is_ok() {
-                std::thread::sleep(DELIVERY_WAIT);
-                while rx.try_recv().is_ok() {}
-                WAKES.fetch_add(1, Ordering::Relaxed);
-                host::post(|_| {});
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("negs-thumb-wake".into())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    std::thread::sleep(DELIVERY_WAIT);
+                    while rx.try_recv().is_ok() {}
+                    WAKES.fetch_add(1, Ordering::Relaxed);
+                    host::post(|_| {});
+                }
+            });
         spawned.ok().map(|_| Mutex::new(tx))
     });
     match waker {
@@ -279,7 +342,12 @@ static WAKES: AtomicU64 = AtomicU64::new(0);
 pub fn filed_from_host(key: String, bgra: Vec<u8>, width: u32, height: u32) {
     let (epoch, cm) = display();
     if let Some(thumb) = make_thumb(bgra, width, height, false, cm.as_deref()) {
-        deliver(Arrived::Edited { key, thumb, read: None, epoch });
+        deliver(Arrived::Edited {
+            key,
+            thumb,
+            read: None,
+            epoch,
+        });
     }
 }
 
@@ -297,23 +365,53 @@ pub struct Want {
 /// The key and loose key of `item`'s developed thumbnail with its stored
 /// edits, else its unedited look (`unedited`).
 pub fn want(model: &Model, item: &Item, unedited: Option<&str>) -> Want {
-    let none = Want { item: item.clone(), key: None, loose: None };
-    let Some(library) = &model.shelf.library else { return none };
-    let Some(file) = library.file(item) else { return none };
-    let Some(look) = library.look(item).or(unedited) else { return none };
+    let none = Want {
+        item: item.clone(),
+        key: None,
+        loose: None,
+    };
+    let Some(library) = &model.shelf.library else {
+        return none;
+    };
+    let Some(file) = library.file(item) else {
+        return none;
+    };
+    let Some(look) = library.look(item).or(unedited) else {
+        return none;
+    };
     let engine = edited_store::thumbnails().engine();
     KEYS.with(|keys| {
         let mut keys = keys.borrow_mut();
-        let known = keys.get(item).filter(|k| k.size == file.size && k.modified == file.modified && k.look == look && k.engine == engine);
+        let known = keys.get(item).filter(|k| {
+            k.size == file.size
+                && k.modified == file.modified
+                && k.look == look
+                && k.engine == engine
+        });
         if let Some(known) = known {
-            return Want { item: item.clone(), key: known.key.clone(), loose: known.loose.clone() };
+            return Want {
+                item: item.clone(),
+                key: known.key.clone(),
+                loose: known.loose.clone(),
+            };
         }
         KEYS_MADE.with(|made| made.set(made.get() + 1));
-        let want = Want { item: item.clone(), key: edited_store::thumbnails().key(file, item, look), loose: Store::loose_key(file, item, look) };
+        let want = Want {
+            item: item.clone(),
+            key: edited_store::thumbnails().key(file, item, look),
+            loose: Store::loose_key(file, item, look),
+        };
         if keys.len() >= KEYS_KEPT {
             keys.clear();
         }
-        let known = KnownKeys { size: file.size, modified: file.modified, look: look.to_owned(), engine, key: want.key.clone(), loose: want.loose.clone() };
+        let known = KnownKeys {
+            size: file.size,
+            modified: file.modified,
+            look: look.to_owned(),
+            engine,
+            key: want.key.clone(),
+            loose: want.loose.clone(),
+        };
         keys.insert(item.clone(), known);
         want
     })
@@ -342,7 +440,11 @@ thread_local! {
 
 /// The unedited look, once a library is open.
 pub fn unedited_look(model: &Model) -> Option<String> {
-    model.shelf.library.as_ref().map(|l| thumbnail::unedited_look(&l.unedited_state()))
+    model
+        .shelf
+        .library
+        .as_ref()
+        .map(|l| thumbnail::unedited_look(&l.unedited_state()))
 }
 
 // MARK: The cache
@@ -416,7 +518,11 @@ impl Default for Thumbs {
             Lru::new(bytes, count)
         };
         Self {
-            embedded: [lru(ThumbSize::Strip), lru(ThumbSize::Medium), lru(ThumbSize::Large)],
+            embedded: [
+                lru(ThumbSize::Strip),
+                lru(ThumbSize::Medium),
+                lru(ThumbSize::Large),
+            ],
             edited: Lru::new(160 << 20, 600),
             ratios: HashMap::new(),
             header_ratios: HashMap::new(),
@@ -452,7 +558,10 @@ impl Thumbs {
             return Some(t.clone());
         }
         let path = &want.item.photo;
-        std::iter::once(size).chain(ThumbSize::ALL).find_map(|s| self.embedded[slot(s)].peek(path)).cloned()
+        std::iter::once(size)
+            .chain(ThumbSize::ALL)
+            .find_map(|s| self.embedded[slot(s)].peek(path))
+            .cloned()
     }
 
     /// The photograph's shape as shown: its developed thumbnail's (cropped
@@ -461,7 +570,11 @@ impl Thumbs {
     /// shape known keeps it (`kept_ratio`): rows don't move as they arrive.
     pub fn ratio(&self, want: &Want) -> Option<f64> {
         let path = &want.item.photo;
-        let known = self.ratios.get(path).or_else(|| self.header_ratios.get(path)).copied();
+        let known = self
+            .ratios
+            .get(path)
+            .or_else(|| self.header_ratios.get(path))
+            .copied();
         match want.key.as_ref().and_then(|k| self.edited.peek(k)) {
             Some(t) => Some(rules::kept_ratio(known, t.ratio())),
             None => known,
@@ -533,7 +646,12 @@ impl Thumbs {
         self.revision += 1;
         match arrived {
             Arrived::Headers { ratios } => self.header_ratios.extend(ratios),
-            Arrived::Edited { key, thumb, read, epoch } => {
+            Arrived::Edited {
+                key,
+                thumb,
+                read,
+                epoch,
+            } => {
                 let filed = read.is_none();
                 if let Some(read) = read {
                     self.reading.remove(&read);
@@ -554,14 +672,22 @@ impl Thumbs {
             Arrived::Missed { path, size } => {
                 self.reading.remove(&(path, size));
             }
-            Arrived::Embedded { path, size, thumb, epoch } => {
+            Arrived::Embedded {
+                path,
+                size,
+                thumb,
+                epoch,
+            } => {
                 self.reading.remove(&(path.clone(), size));
                 match thumb {
                     Some(_) if epoch != now => self.stats.dropped_stale += 1,
                     Some(thumb) => {
                         // The header's shape, unless the thumbnail's differs by
                         // more than its rounding: frames don't move as they arrive.
-                        let ratio = rules::kept_ratio(self.header_ratios.get(&path).copied(), thumb.ratio());
+                        let ratio = rules::kept_ratio(
+                            self.header_ratios.get(&path).copied(),
+                            thumb.ratio(),
+                        );
                         self.ratios.insert(path.clone(), ratio);
                         self.stats.read += 1;
                         let bytes = thumb.bytes();
@@ -572,7 +698,12 @@ impl Thumbs {
                     }
                 }
             }
-            Arrived::Developed { key, thumb, found, epoch } => {
+            Arrived::Developed {
+                key,
+                thumb,
+                found,
+                epoch,
+            } => {
                 self.busy = self.busy.saturating_sub(1);
                 self.developing.remove(&key);
                 self.redo.remove(&key);
@@ -604,7 +735,10 @@ impl Thumbs {
         let missing: Vec<(usize, PathBuf)> = wants
             .iter()
             .enumerate()
-            .filter(|(_, w)| !self.ratios.contains_key(&w.item.photo) && !self.headers_asked.contains(&w.item.photo))
+            .filter(|(_, w)| {
+                !self.ratios.contains_key(&w.item.photo)
+                    && !self.headers_asked.contains(&w.item.photo)
+            })
             .map(|(i, w)| (i, w.item.photo.clone()))
             .collect();
         if missing.is_empty() {
@@ -612,14 +746,20 @@ impl Thumbs {
         }
         let order = rules::outward(missing, centre);
         self.headers_asked.extend(order.iter().cloned());
-        let _ = std::thread::Builder::new().name("negs-headers".into()).spawn(move || {
-            negs_app::thumbnail::com_thread();
-            for batch in order.chunks(rules::HEADER_BATCH) {
-                let ratios: Vec<(PathBuf, f64)> =
-                    batch.iter().filter_map(|p| negs_app::thumbnail::header_ratio(p).map(|r| (p.clone(), r))).collect();
-                deliver(Arrived::Headers { ratios });
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("negs-headers".into())
+            .spawn(move || {
+                negs_app::thumbnail::com_thread();
+                for batch in order.chunks(rules::HEADER_BATCH) {
+                    let ratios: Vec<(PathBuf, f64)> = batch
+                        .iter()
+                        .filter_map(|p| {
+                            negs_app::thumbnail::header_ratio(p).map(|r| (p.clone(), r))
+                        })
+                        .collect();
+                    deliver(Arrived::Headers { ratios });
+                }
+            });
     }
 
     /// Asks for `wants` at `size`, most wanted first (replacing what was
@@ -644,7 +784,9 @@ impl Thumbs {
             let path = &want.item.photo;
             let has_edited = want.key.as_ref().is_some_and(|k| self.edited.contains(k));
             // The strip's (432) serves the grid's smaller size (384) as well.
-            let covered = ThumbSize::ALL.iter().any(|s| s.pixels() >= size.pixels() && self.embedded[slot(*s)].contains(path));
+            let covered = ThumbSize::ALL
+                .iter()
+                .any(|s| s.pixels() >= size.pixels() && self.embedded[slot(*s)].contains(path));
             if has_edited || self.unreadable.contains(path) {
                 continue;
             }
@@ -652,7 +794,10 @@ impl Thumbs {
             let edited_only = covered;
             if edited_only {
                 let Some(key) = &want.key else { continue };
-                if self.looked_up.contains(key) || self.developing.contains(key) || self.failed.contains(key) {
+                if self.looked_up.contains(key)
+                    || self.developing.contains(key)
+                    || self.failed.contains(key)
+                {
                     continue;
                 }
             }
@@ -662,7 +807,13 @@ impl Thumbs {
             if let Some(key) = &want.key {
                 self.looked_up.insert(key.clone());
             }
-            queued.push_back(Job { path: path.clone(), size, edited_only, key: want.key.clone(), loose: want.loose.clone() });
+            queued.push_back(Job {
+                path: path.clone(),
+                size,
+                edited_only,
+                key: want.key.clone(),
+                loose: want.loose.clone(),
+            });
         }
         queue.ready.notify_all();
     }
@@ -676,8 +827,16 @@ impl Thumbs {
 
     /// Develops what's missing, as `pump_order` orders it. `on_screen` and
     /// `open` index `wants`.
-    pub fn pump(&mut self, model: &Model, wants: &[Want], on_screen: std::ops::Range<usize>, open: Option<usize>) {
-        let Some(paths) = model.engine_paths() else { return };
+    pub fn pump(
+        &mut self,
+        model: &Model,
+        wants: &[Want],
+        on_screen: std::ops::Range<usize>,
+        open: Option<usize>,
+    ) {
+        let Some(paths) = model.engine_paths() else {
+            return;
+        };
         if model.shelf.library.is_none() {
             return;
         }
@@ -700,7 +859,9 @@ impl Thumbs {
                 on_screen: on_screen.contains(&i),
                 open: open == Some(i),
                 done: w.key.as_ref().is_some_and(|k| {
-                    self.edited.peek(k).is_some_and(|t| !t.stale && !self.redo.contains(k))
+                    self.edited
+                        .peek(k)
+                        .is_some_and(|t| !t.stale && !self.redo.contains(k))
                         || self.on_disk.contains(k)
                         || self.developing.contains(k)
                         || self.failed.contains(k)
@@ -718,7 +879,9 @@ impl Thumbs {
             if negs_app::model::is_raw(&want.item.photo) {
                 continue;
             }
-            let Some(key) = want.key.clone() else { continue };
+            let Some(key) = want.key.clone() else {
+                continue;
+            };
             let Some(job) = develop_job(model, want, key.clone()) else {
                 self.failed.insert(key);
                 continue;
@@ -733,7 +896,9 @@ impl Thumbs {
             self.busy += 1;
             self.developing.insert(key);
             let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1_000_000;
-            let _ = std::thread::Builder::new().name("negs-develop".into()).spawn(move || run_develop(engine, job, generation));
+            let _ = std::thread::Builder::new()
+                .name("negs-develop".into())
+                .spawn(move || run_develop(engine, job, generation));
         }
         // Fewer helpers in Low Power: the spare one goes once it's idle.
         if self.busy == 0 && self.helpers.len() > target {
@@ -765,11 +930,21 @@ struct DevelopJob {
 
 fn develop_job(model: &Model, want: &Want, key: String) -> Option<DevelopJob> {
     let library = model.shelf.library.as_ref()?;
-    let (stored, solved) = library.thumbnail_state(&want.item).unwrap_or_else(|| (library.unedited_state(), false));
+    let (stored, solved) = library
+        .thumbnail_state(&want.item)
+        .unwrap_or_else(|| (library.unedited_state(), false));
     let mut state = negs_app::model::library_map::from_library(&stored, false).ok()?;
-    js::set(&mut state.params, "io.output_color_space", Value::String("sRGB".into()));
+    js::set(
+        &mut state.params,
+        "io.output_color_space",
+        Value::String("sRGB".into()),
+    );
     let solve = (state.brightness_match.is_some() && !solved).then(|| {
-        let ev = state.brightness_match.as_ref().and_then(|m| m.ev).unwrap_or(0.0);
+        let ev = state
+            .brightness_match
+            .as_ref()
+            .and_then(|m| m.ev)
+            .unwrap_or(0.0);
         js::number(state.value(state::PREP_EXPOSURE)) - ev
     });
     let source = want.item.photo.clone();
@@ -781,21 +956,39 @@ fn develop_job(model: &Model, want: &Want, key: String) -> Option<DevelopJob> {
         let r = state.crop.rect;
         command["crop"] = json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height, "angle": state.crop.angle});
     }
-    let finish = negs_app::thumb_compose::Finish::of(&state, model.engine_paths().map(|p| p.data.clone()));
-    Some(DevelopJob { key, loose: want.loose.clone(), source: source.clone(), command, solve, raw: negs_app::model::is_raw(&source), finish })
+    let finish =
+        negs_app::thumb_compose::Finish::of(&state, model.engine_paths().map(|p| p.data.clone()));
+    Some(DevelopJob {
+        key,
+        loose: want.loose.clone(),
+        source: source.clone(),
+        command,
+        solve,
+        raw: negs_app::model::is_raw(&source),
+        finish,
+    })
 }
 
 fn run_develop(engine: Arc<EngineClient>, mut job: DevelopJob, generation: u64) {
     let store = edited_store::thumbnails();
     let key = job.key.clone();
     let (epoch, cm) = display();
-    let finish = move |thumb: Option<Arc<Thumb>>, found: bool| deliver(Arrived::Developed { key, thumb, found, epoch });
+    let finish = move |thumb: Option<Arc<Thumb>>, found: bool| {
+        deliver(Arrived::Developed {
+            key,
+            thumb,
+            found,
+            epoch,
+        })
+    };
     if store.contains(&job.key) {
         return finish(None, true);
     }
     job.command["source_generation"] = json!(generation);
     // Every request names it, the decode and the solve's too.
-    let buffer = engine.directory().join(format!("thumbnail-{generation}.rgba"));
+    let buffer = engine
+        .directory()
+        .join(format!("thumbnail-{generation}.rgba"));
     job.command["preview_path"] = json!(buffer);
     let ask = |command: Value| -> anyhow::Result<Value> {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -812,14 +1005,28 @@ fn run_develop(engine: Arc<EngineClient>, mut job: DevelopJob, generation: u64) 
             let mut decode = job.command.clone();
             decode["decode_only"] = json!(true);
             let (decoded, preview) = std::thread::scope(|scope| {
-                let preview = job.raw.then(|| scope.spawn(|| negs_app::brightness::read_camera_preview(&job.source)));
+                let preview = job.raw.then(|| {
+                    scope.spawn(|| negs_app::brightness::read_camera_preview(&job.source))
+                });
                 let decoded = ask(decode);
-                (decoded, preview.map(|t| t.join().unwrap_or_else(|_| Err(anyhow::anyhow!("The camera preview couldn’t be read.")))))
+                (
+                    decoded,
+                    preview.map(|t| {
+                        t.join().unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!("The camera preview couldn’t be read."))
+                        })
+                    }),
+                )
             });
             let decoded = decoded?;
-            let size = (js::number(&decoded["source_width"]) as u32, js::number(&decoded["source_height"]) as u32);
+            let size = (
+                js::number(&decoded["source_width"]) as u32,
+                js::number(&decoded["source_height"]) as u32,
+            );
             if let Ok(png) = negs_app::brightness::reference(&job.source, job.raw, preview, size) {
-                let reference = engine.directory().join(format!("thumbnail-reference-{generation}.png"));
+                let reference = engine
+                    .directory()
+                    .join(format!("thumbnail-reference-{generation}.png"));
                 std::fs::write(&reference, png)?;
                 let mut place = job.command.clone();
                 place["command"] = json!("place_exposure");
@@ -827,9 +1034,17 @@ fn run_develop(engine: Arc<EngineClient>, mut job: DevelopJob, generation: u64) 
                 js::set(&mut place["params"], state::PREP_EXPOSURE, json!(0.0));
                 let placed = ask(place);
                 let _ = std::fs::remove_file(&reference);
-                if let Some(ev) = placed.ok().and_then(|r| r["exposure_ev"].as_f64()).filter(|ev| ev.is_finite()) {
+                if let Some(ev) = placed
+                    .ok()
+                    .and_then(|r| r["exposure_ev"].as_f64())
+                    .filter(|ev| ev.is_finite())
+                {
                     let (low, high) = state::PREP_EXPOSURE_RANGE;
-                    js::set(&mut job.command["params"], state::PREP_EXPOSURE, json!((ev + offset).clamp(low, high)));
+                    js::set(
+                        &mut job.command["params"],
+                        state::PREP_EXPOSURE,
+                        json!((ev + offset).clamp(low, high)),
+                    );
                 }
             }
         }
@@ -837,11 +1052,16 @@ fn run_develop(engine: Arc<EngineClient>, mut job: DevelopJob, generation: u64) 
         let rgba = std::fs::read(&buffer);
         let _ = std::fs::remove_file(&buffer);
         let result = result?;
-        let (w, h) = (js::number(&result["width"]) as u32, js::number(&result["height"]) as u32);
-        let image = image::RgbaImage::from_raw(w, h, rgba?).ok_or_else(|| anyhow::anyhow!("short buffer"))?;
+        let (w, h) = (
+            js::number(&result["width"]) as u32,
+            js::number(&result["height"]) as u32,
+        );
+        let image = image::RgbaImage::from_raw(w, h, rgba?)
+            .ok_or_else(|| anyhow::anyhow!("short buffer"))?;
         let image = negs_app::thumb_compose::finish(image, &job.finish);
         let (w, h) = image.dimensions();
-        let jpeg = edited_store::jpeg(image.as_raw(), w, h, rules::EDITED_LONG_SIDE).ok_or_else(|| anyhow::anyhow!("encode"))?;
+        let jpeg = edited_store::jpeg(image.as_raw(), w, h, rules::EDITED_LONG_SIDE)
+            .ok_or_else(|| anyhow::anyhow!("encode"))?;
         let _ = store.save(&jpeg, &job.key, job.loose.as_deref());
         let (bgra, w, h) = edited_store::decode(&jpeg).ok_or_else(|| anyhow::anyhow!("decode"))?;
         make_thumb(bgra, w, h, false, cm.as_deref()).ok_or_else(|| anyhow::anyhow!("empty"))
@@ -862,19 +1082,21 @@ fn start_readers() -> Arc<Queue> {
     let queue = Arc::new(Queue::default());
     for n in 0..rules::readers(machine::cores()) {
         let queue = queue.clone();
-        let _ = std::thread::Builder::new().name(format!("negs-thumbs-{n}")).spawn(move || {
-            negs_app::thumbnail::com_thread();
-            loop {
-                let job = {
-                    let mut jobs = queue.jobs.lock().expect("lock poisoned");
-                    while jobs.is_empty() {
-                        jobs = queue.ready.wait(jobs).expect("lock poisoned");
-                    }
-                    jobs.pop_front().expect("not empty")
-                };
-                deliver(read_one(job));
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name(format!("negs-thumbs-{n}"))
+            .spawn(move || {
+                negs_app::thumbnail::com_thread();
+                loop {
+                    let job = {
+                        let mut jobs = queue.jobs.lock().expect("lock poisoned");
+                        while jobs.is_empty() {
+                            jobs = queue.ready.wait(jobs).expect("lock poisoned");
+                        }
+                        jobs.pop_front().expect("not empty")
+                    };
+                    deliver(read_one(job));
+                }
+            });
     }
     queue
 }
@@ -883,23 +1105,49 @@ fn read_one(job: Job) -> Arrived {
     let (epoch, cm) = display();
     let store = edited_store::thumbnails();
     if let Some(key) = &job.key {
-        let stand_in = || job.loose.as_deref().and_then(|l| store.previous(l)).map(|k| (k, true));
-        if let Some((found, stale)) = store.contains(key).then(|| (key.clone(), false)).or_else(stand_in) {
-            if let Some((bgra, w, h)) = std::fs::read(store.path(&found)).ok().and_then(|f| edited_store::decode(&f)) {
+        let stand_in = || {
+            job.loose
+                .as_deref()
+                .and_then(|l| store.previous(l))
+                .map(|k| (k, true))
+        };
+        if let Some((found, stale)) = store
+            .contains(key)
+            .then(|| (key.clone(), false))
+            .or_else(stand_in)
+        {
+            if let Some((bgra, w, h)) = std::fs::read(store.path(&found))
+                .ok()
+                .and_then(|f| edited_store::decode(&f))
+            {
                 if !stale {
                     store.touch(&found);
                 }
                 if let Some(thumb) = make_thumb(bgra, w, h, stale, cm.as_deref()) {
-                    return Arrived::Edited { key: key.clone(), thumb, read: Some((job.path, job.size)), epoch };
+                    return Arrived::Edited {
+                        key: key.clone(),
+                        thumb,
+                        read: Some((job.path, job.size)),
+                        epoch,
+                    };
                 }
             }
         }
     }
     if job.edited_only {
-        return Arrived::Missed { path: job.path, size: job.size };
+        return Arrived::Missed {
+            path: job.path,
+            size: job.size,
+        };
     }
-    let thumb = negs_app::thumbnail::read(&job.path, job.size.pixels()).and_then(|(bgra, w, h)| make_thumb(bgra, w, h, false, cm.as_deref()));
-    Arrived::Embedded { path: job.path, size: job.size, thumb, epoch }
+    let thumb = negs_app::thumbnail::read(&job.path, job.size.pixels())
+        .and_then(|(bgra, w, h)| make_thumb(bgra, w, h, false, cm.as_deref()));
+    Arrived::Embedded {
+        path: job.path,
+        size: job.size,
+        thumb,
+        epoch,
+    }
 }
 
 // MARK: The machine
@@ -912,7 +1160,11 @@ pub mod machine {
     pub fn memory() -> u64 {
         std::fs::read_to_string("/proc/meminfo")
             .ok()
-            .and_then(|s| s.lines().find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()))
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("MemTotal:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+            })
             .map_or(8 << 30, |kb| kb * 1024)
     }
 
@@ -934,12 +1186,21 @@ mod tests {
     }
 
     fn display_p3_transform() -> icc::Transform {
-        let srgb_curve = icc::Curve::Parametric(3, vec![2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045]);
+        let srgb_curve = icc::Curve::Parametric(
+            3,
+            vec![2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045],
+        );
         let profile = icc::MatrixProfile {
-            colorants: [[0.5151, 0.2920, 0.1571], [0.2412, 0.6922, 0.0666], [-0.0011, 0.0419, 0.7841]],
+            colorants: [
+                [0.5151, 0.2920, 0.1571],
+                [0.2412, 0.6922, 0.0666],
+                [-0.0011, 0.0419, 0.7841],
+            ],
             curves: [srgb_curve.clone(), srgb_curve.clone(), srgb_curve],
         };
-        profile.transform(Path::new("Display P3")).expect("Display P3 transform")
+        profile
+            .transform(Path::new("Display P3"))
+            .expect("Display P3 transform")
     }
 
     /// A folder of `count` small files that list as photographs.
@@ -966,7 +1227,8 @@ mod tests {
                 id_seed: Some(7),
             };
             let mut model = Model::new(negs_app::session::Preferences::default());
-            model.shelf.library = Some(negs_library::Library::new(self.0.join("photos"), config).unwrap());
+            model.shelf.library =
+                Some(negs_library::Library::new(self.0.join("photos"), config).unwrap());
             model
         }
     }
@@ -991,7 +1253,12 @@ mod tests {
         edited_store::thumbnails().set_engine(Some("engine-a".into()));
         let made = || KEYS_MADE.with(|m| m.get());
         // What a sync asks: the strip's cells (the grid shows the same).
-        let sync = || -> Vec<Want> { crate::strip::cells(&model, &[]).into_iter().map(|c| c.want).collect() };
+        let sync = || -> Vec<Want> {
+            crate::strip::cells(&model, &[])
+                .into_iter()
+                .map(|c| c.want)
+                .collect()
+        };
         let before = made();
         let first = sync();
         assert!(first.iter().all(|w| w.key.is_some() && w.loose.is_some()));
@@ -1003,7 +1270,10 @@ mod tests {
         let changed = sync();
         assert_eq!(made() - before, 6000, "made again under a new engine");
         assert_ne!(changed[0].key, first[0].key);
-        assert_eq!(changed[0].loose, first[0].loose, "the loose key ignores the engine");
+        assert_eq!(
+            changed[0].loose, first[0].loose,
+            "the loose key ignores the engine"
+        );
         edited_store::thumbnails().set_engine(engine);
     }
 
@@ -1016,7 +1286,11 @@ mod tests {
         thumbs.drain();
         let wakes = WAKES.load(Ordering::Relaxed);
         let workers: Vec<_> = (0..4)
-            .map(|_| std::thread::spawn(|| (0..50).for_each(|_| deliver(Arrived::Headers { ratios: vec![] }))))
+            .map(|_| {
+                std::thread::spawn(|| {
+                    (0..50).for_each(|_| deliver(Arrived::Headers { ratios: vec![] }))
+                })
+            })
             .collect();
         workers.into_iter().for_each(|w| w.join().unwrap());
         std::thread::sleep(DELIVERY_WAIT * 4);
@@ -1042,7 +1316,11 @@ mod tests {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
-            let rgb = [(seed & 255) as u8, ((seed >> 8) & 255) as u8, ((seed >> 16) & 255) as u8];
+            let rgb = [
+                (seed & 255) as u8,
+                ((seed >> 8) & 255) as u8,
+                ((seed >> 16) & 255) as u8,
+            ];
             let mut px = vec![rgb[2], rgb[1], rgb[0], 255];
             manage(&mut px, Some(&cm));
             let want = crate::color_display::color_manage_srgb_to_bgra(rgb, Some(&cm));
@@ -1050,7 +1328,10 @@ mod tests {
                 worst = worst.max((px[c] as i32 - want[c] as i32).abs());
             }
         }
-        assert!(worst <= 1, "fast thumbnail path differs from the canvas path by {worst}");
+        assert!(
+            worst <= 1,
+            "fast thumbnail path differs from the canvas path by {worst}"
+        );
     }
 
     #[test]
@@ -1060,7 +1341,11 @@ mod tests {
         manage(&mut px, None);
         assert_eq!(px, before);
         manage(&mut px, Some(&display_p3_transform()));
-        assert!(px[2] < 255 && px[1] > 0, "sRGB red sits inside P3: R drops, G rises ({:?})", &px[..4]);
+        assert!(
+            px[2] < 255 && px[1] > 0,
+            "sRGB red sits inside P3: R drops, G rises ({:?})",
+            &px[..4]
+        );
     }
 
     #[test]
@@ -1072,8 +1357,14 @@ mod tests {
         drop(thumb);
         assert_eq!(pending_drops(), before, "a clone still holds it");
         drop(held);
-        assert!(pending_drops() > before, "the image waits for window.drop_image");
-        assert!(make_thumb(vec![0; 7], 4, 4, false, None).is_none(), "a short buffer makes nothing");
+        assert!(
+            pending_drops() > before,
+            "the image waits for window.drop_image"
+        );
+        assert!(
+            make_thumb(vec![0; 7], 4, 4, false, None).is_none(),
+            "a short buffer makes nothing"
+        );
     }
 
     #[test]
@@ -1091,15 +1382,28 @@ mod tests {
                 epoch: display_epoch(),
             });
         }
-        assert!(pending_drops() >= before + 10, "LRU eviction releases images");
-        let want = |i: usize| Want { item: Item::photo(Path::new(&format!("/scratch/{i}.jpg"))), key: None, loose: None };
+        assert!(
+            pending_drops() >= before + 10,
+            "LRU eviction releases images"
+        );
+        let want = |i: usize| Want {
+            item: Item::photo(Path::new(&format!("/scratch/{i}.jpg"))),
+            key: None,
+            loose: None,
+        };
         assert!(thumbs.shown(&want(129), ThumbSize::Strip).is_some());
-        assert!(thumbs.shown(&want(0), ThumbSize::Strip).is_none(), "the oldest went");
+        assert!(
+            thumbs.shown(&want(0), ThumbSize::Strip).is_none(),
+            "the oldest went"
+        );
         // A thumbnail for the strip also serves the grid's medium size.
         assert!(thumbs.shown(&want(129), ThumbSize::Medium).is_some());
         let mid = pending_drops();
         thumbs.set_folder(Some(PathBuf::from("/elsewhere")));
-        assert!(pending_drops() >= mid + 120, "closing the folder releases the rest");
+        assert!(
+            pending_drops() >= mid + 120,
+            "closing the folder releases the rest"
+        );
         assert!(thumbs.shown(&want(129), ThumbSize::Strip).is_none());
     }
 
@@ -1108,15 +1412,38 @@ mod tests {
         let _serial = serial();
         let mut thumbs = Thumbs::default();
         let path = PathBuf::from("/nonexistent/negs-test/DSC_0002.NEF");
-        thumbs.arrived(Arrived::Edited { key: "k2".into(), thumb: make_thumb(vec![5; 16], 2, 2, false, None).unwrap(), read: None, epoch: display_epoch() });
+        thumbs.arrived(Arrived::Edited {
+            key: "k2".into(),
+            thumb: make_thumb(vec![5; 16], 2, 2, false, None).unwrap(),
+            read: None,
+            epoch: display_epoch(),
+        });
         assert!(thumbs.on_disk.contains("k2"));
         thumbs.emptied();
-        let want = Want { item: Item::photo(&path), key: Some("k2".into()), loose: None };
-        assert!(thumbs.shown(&want, ThumbSize::Strip).is_some(), "still shown");
-        assert!(!thumbs.on_disk.contains("k2") && thumbs.redo.contains("k2"), "and due again");
+        let want = Want {
+            item: Item::photo(&path),
+            key: Some("k2".into()),
+            loose: None,
+        };
+        assert!(
+            thumbs.shown(&want, ThumbSize::Strip).is_some(),
+            "still shown"
+        );
+        assert!(
+            !thumbs.on_disk.contains("k2") && thumbs.redo.contains("k2"),
+            "and due again"
+        );
         thumbs.busy = 1;
-        thumbs.arrived(Arrived::Developed { key: "k2".into(), thumb: make_thumb(vec![6; 16], 2, 2, false, None), found: false, epoch: display_epoch() });
-        assert!(!thumbs.redo.contains("k2") && thumbs.on_disk.contains("k2"), "developed again");
+        thumbs.arrived(Arrived::Developed {
+            key: "k2".into(),
+            thumb: make_thumb(vec![6; 16], 2, 2, false, None),
+            found: false,
+            epoch: display_epoch(),
+        });
+        assert!(
+            !thumbs.redo.contains("k2") && thumbs.on_disk.contains("k2"),
+            "developed again"
+        );
     }
 
     #[test]
@@ -1127,10 +1454,25 @@ mod tests {
         thumbs.set_display(None);
         let path = PathBuf::from("/scratch/old-display.jpg");
         thumbs.reading.insert((path.clone(), ThumbSize::Strip));
-        thumbs.arrived(Arrived::Embedded { path: path.clone(), size: ThumbSize::Strip, thumb: make_thumb(vec![1; 16], 2, 2, false, None), epoch: old });
-        let want = Want { item: Item::photo(&path), key: None, loose: None };
-        assert!(thumbs.shown(&want, ThumbSize::Strip).is_none(), "converted for the old display");
-        assert!(!thumbs.reading.contains(&(path, ThumbSize::Strip)), "and no longer being read");
+        thumbs.arrived(Arrived::Embedded {
+            path: path.clone(),
+            size: ThumbSize::Strip,
+            thumb: make_thumb(vec![1; 16], 2, 2, false, None),
+            epoch: old,
+        });
+        let want = Want {
+            item: Item::photo(&path),
+            key: None,
+            loose: None,
+        };
+        assert!(
+            thumbs.shown(&want, ThumbSize::Strip).is_none(),
+            "converted for the old display"
+        );
+        assert!(
+            !thumbs.reading.contains(&(path, ThumbSize::Strip)),
+            "and no longer being read"
+        );
         assert_eq!(thumbs.stats.dropped_stale, 1);
     }
 
@@ -1139,14 +1481,31 @@ mod tests {
         let _guard = serial();
         let mut thumbs = Thumbs::default();
         let path = PathBuf::from("/nonexistent/negs-test/DSC_0001.NEF");
-        thumbs.arrived(Arrived::Embedded { path: path.clone(), size: ThumbSize::Strip, thumb: make_thumb(vec![9; 16], 2, 2, false, None), epoch: display_epoch() });
-        let unkeyed = Want { item: Item::photo(&path), key: None, loose: None };
+        thumbs.arrived(Arrived::Embedded {
+            path: path.clone(),
+            size: ThumbSize::Strip,
+            thumb: make_thumb(vec![9; 16], 2, 2, false, None),
+            epoch: display_epoch(),
+        });
+        let unkeyed = Want {
+            item: Item::photo(&path),
+            key: None,
+            loose: None,
+        };
         thumbs.read(&[&unkeyed], ThumbSize::Strip);
         assert_eq!(thumbs.outstanding(), 0, "covered, nothing more to read");
         // The store learnt the engine: the photograph has a key now.
-        let keyed = Want { item: Item::photo(&path), key: Some("k1".into()), loose: None };
+        let keyed = Want {
+            item: Item::photo(&path),
+            key: Some("k1".into()),
+            loose: None,
+        };
         thumbs.read(&[&keyed], ThumbSize::Strip);
-        assert_eq!(thumbs.outstanding(), 1, "its developed thumbnail is looked for");
+        assert_eq!(
+            thumbs.outstanding(),
+            1,
+            "its developed thumbnail is looked for"
+        );
         thumbs.read(&[&keyed], ThumbSize::Strip);
         assert_eq!(thumbs.outstanding(), 1, "once");
         // The reader finds nothing on disk and says so.
@@ -1157,7 +1516,11 @@ mod tests {
         }
         assert_eq!(thumbs.outstanding(), 0);
         thumbs.read(&[&keyed], ThumbSize::Strip);
-        assert_eq!(thumbs.outstanding(), 0, "not on disk: left to the pump, not asked again");
+        assert_eq!(
+            thumbs.outstanding(),
+            0,
+            "not on disk: left to the pump, not asked again"
+        );
         thumbs.shutdown();
     }
 
@@ -1167,11 +1530,25 @@ mod tests {
         let mut thumbs = Thumbs::default();
         let path = PathBuf::from("/scratch/dev.jpg");
         let epoch = display_epoch();
-        thumbs.arrived(Arrived::Embedded { path: path.clone(), size: ThumbSize::Strip, thumb: make_thumb(vec![1; 300 * 200 * 4], 300, 200, false, None), epoch });
-        let want = Want { item: Item::photo(&path), key: Some("k".into()), loose: None };
+        thumbs.arrived(Arrived::Embedded {
+            path: path.clone(),
+            size: ThumbSize::Strip,
+            thumb: make_thumb(vec![1; 300 * 200 * 4], 300, 200, false, None),
+            epoch,
+        });
+        let want = Want {
+            item: Item::photo(&path),
+            key: Some("k".into()),
+            loose: None,
+        };
         assert!((thumbs.ratio(&want).unwrap() - 1.5).abs() < 1e-9);
         // 512×341 rounds to 1.501…: the strip keeps 1.5, frames don't move.
-        thumbs.arrived(Arrived::Developed { key: "k".into(), thumb: make_thumb(vec![2; 512 * 341 * 4], 512, 341, false, None), found: false, epoch });
+        thumbs.arrived(Arrived::Developed {
+            key: "k".into(),
+            thumb: make_thumb(vec![2; 512 * 341 * 4], 512, 341, false, None),
+            found: false,
+            epoch,
+        });
         assert_eq!(thumbs.shown(&want, ThumbSize::Strip).unwrap().width, 512);
         assert!((thumbs.ratio(&want).unwrap() - 1.5).abs() < 1e-9);
         assert_eq!(thumbs.busy, 0);

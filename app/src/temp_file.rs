@@ -29,7 +29,10 @@ impl TempFile {
                 other => return other,
             }
         }
-        Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free temp name"))
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "no free temp name",
+        ))
     }
 
     pub fn path(&self) -> &Path {
@@ -39,7 +42,10 @@ impl TempFile {
     /// Replaces the content, so the guard can be written more than once.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let Some(file) = self.file.as_mut() else {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "temp file is closed"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "temp file is closed",
+            ));
         };
         file.set_len(0)?;
         file.seek(SeekFrom::Start(0))?;
@@ -57,8 +63,14 @@ impl Drop for TempFile {
 fn create_at(stem: &str, extension: &str, n: u64) -> io::Result<TempFile> {
     let name = format!("negs-{stem}-{}-{n}.{extension}", std::process::id());
     let path = std::env::temp_dir().join(name);
-    let file = OpenOptions::new().write(true).create_new(true).open(&path)?;
-    Ok(TempFile { path, file: Some(file) })
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    Ok(TempFile {
+        path,
+        file: Some(file),
+    })
 }
 
 #[cfg(test)]

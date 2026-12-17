@@ -74,126 +74,130 @@ pub fn render_color_filter<V: 'static>(
                 .items_start()
                 .justify_between()
                 .gap(px(2.0))
-                .children(items.into_iter().enumerate().map(|(i, (key, name, colour, selected))| {
-                    let cb = on_choose.clone();
-                    let (lbl_font, lbl_size) =
-                        theme.serif_spec(11.5, if selected { 600.0 } else { 400.0 }, false);
+                .children(items.into_iter().enumerate().map(
+                    |(i, (key, name, colour, selected))| {
+                        let cb = on_choose.clone();
+                        let (lbl_font, lbl_size) =
+                            theme.serif_spec(11.5, if selected { 600.0 } else { 400.0 }, false);
 
-                    let disc = if let Some(rgb_hex) = colour {
-                        div()
-                            .relative()
-                            .w(px(DISC_SIZE))
-                            .h(px(DISC_SIZE))
-                            .rounded_full()
-                            .bg(hex(rgb_hex))
-                            .border(px(1.5))
-                            .border_color(hex_alpha(0x000000, 0.35))
-                            // Layered glass specular highlight
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(3.0))
-                                    .left(px(4.0))
-                                    .w(px(10.0))
-                                    .h(px(8.0))
-                                    .rounded_full()
-                                    .bg(hex_alpha(0xffffff, 0.24)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(4.0))
-                                    .left(px(5.0))
-                                    .w(px(6.0))
-                                    .h(px(4.5))
-                                    .rounded_full()
-                                    .bg(hex_alpha(0xffffff, 0.36)),
-                            )
-                    } else {
-                        // "None" disc with -45° 1.2 px diagonal slash
-                        div()
-                            .relative()
-                            .w(px(DISC_SIZE))
-                            .h(px(DISC_SIZE))
-                            .rounded_full()
-                            .bg(theme.blank)
-                            .border(px(1.5))
-                            .border_color(hex_alpha(0x000000, 0.35))
-                            .child(
-                                canvas(
-                                    |_b, _w, _cx| {},
-                                    move |bounds: Bounds<Pixels>, (), window, _cx| {
-                                        let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                        let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                        let d = 6.0f32;
-                                        let mut builder = PathBuilder::stroke(px(1.2));
-                                        builder.move_to(point(px(cx_p - d), px(cy_p + d)));
-                                        builder.line_to(point(px(cx_p + d), px(cy_p - d)));
-                                        if let Ok(path) = builder.build() {
-                                            window.paint_path(path, dim_color);
-                                        }
-                                    },
-                                )
-                                .size_full(),
-                            )
-                    };
-
-                    div()
-                        .id(SharedString::from(format!("cf-disc-{i}")))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(7.0))
-                        .min_w(px(34.0))
-                        .when(enabled, |el| {
-                            el.cursor_pointer()
-                                .hover(move |s| s.text_color(label_hover))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cb(this, key.clone(), window, cx);
-                                }))
-                        })
-                        .child(
+                        let disc = if let Some(rgb_hex) = colour {
                             div()
                                 .relative()
-                                .w(px(34.0))
-                                .h(px(32.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(disc)
-                                .when(selected, |el| {
-                                    el.child(
-                                        canvas(
-                                            |_b, _w, _cx| {},
-                                            move |bounds: Bounds<Pixels>, (), window, _cx| {
-                                                let ring_rect = Bounds {
-                                                    origin: bounds.origin,
-                                                    size: size(px(34.0), px(32.0)),
-                                                };
-                                                paint_ring(
-                                                    window,
-                                                    ring_rect,
-                                                    negs_marks::Radii::NUMBER,
-                                                    -8.0,
-                                                    plain,
-                                                    accent,
-                                                );
-                                            },
-                                        )
+                                .w(px(DISC_SIZE))
+                                .h(px(DISC_SIZE))
+                                .rounded_full()
+                                .bg(hex(rgb_hex))
+                                .border(px(1.5))
+                                .border_color(hex_alpha(0x000000, 0.35))
+                                // Layered glass specular highlight
+                                .child(
+                                    div()
                                         .absolute()
-                                        .inset_0(),
-                                    )
-                                }),
-                        )
-                        .child(
+                                        .top(px(3.0))
+                                        .left(px(4.0))
+                                        .w(px(10.0))
+                                        .h(px(8.0))
+                                        .rounded_full()
+                                        .bg(hex_alpha(0xffffff, 0.24)),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(4.0))
+                                        .left(px(5.0))
+                                        .w(px(6.0))
+                                        .h(px(4.5))
+                                        .rounded_full()
+                                        .bg(hex_alpha(0xffffff, 0.36)),
+                                )
+                        } else {
+                            // "None" disc with -45° 1.2 px diagonal slash
                             div()
-                                .font(lbl_font)
-                                .text_size(px(lbl_size))
-                                .text_color(if selected { theme.paper } else { theme.dim })
-                                .whitespace_nowrap()
-                                .child(name),
-                        )
-                })),
+                                .relative()
+                                .w(px(DISC_SIZE))
+                                .h(px(DISC_SIZE))
+                                .rounded_full()
+                                .bg(theme.blank)
+                                .border(px(1.5))
+                                .border_color(hex_alpha(0x000000, 0.35))
+                                .child(
+                                    canvas(
+                                        |_b, _w, _cx| {},
+                                        move |bounds: Bounds<Pixels>, (), window, _cx| {
+                                            let cx_p = f32::from(bounds.origin.x)
+                                                + f32::from(bounds.size.width) * 0.5;
+                                            let cy_p = f32::from(bounds.origin.y)
+                                                + f32::from(bounds.size.height) * 0.5;
+                                            let d = 6.0f32;
+                                            let mut builder = PathBuilder::stroke(px(1.2));
+                                            builder.move_to(point(px(cx_p - d), px(cy_p + d)));
+                                            builder.line_to(point(px(cx_p + d), px(cy_p - d)));
+                                            if let Ok(path) = builder.build() {
+                                                window.paint_path(path, dim_color);
+                                            }
+                                        },
+                                    )
+                                    .size_full(),
+                                )
+                        };
+
+                        div()
+                            .id(SharedString::from(format!("cf-disc-{i}")))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(7.0))
+                            .min_w(px(34.0))
+                            .when(enabled, |el| {
+                                el.cursor_pointer()
+                                    .hover(move |s| s.text_color(label_hover))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cb(this, key.clone(), window, cx);
+                                    }))
+                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(34.0))
+                                    .h(px(32.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(disc)
+                                    .when(selected, |el| {
+                                        el.child(
+                                            canvas(
+                                                |_b, _w, _cx| {},
+                                                move |bounds: Bounds<Pixels>, (), window, _cx| {
+                                                    let ring_rect = Bounds {
+                                                        origin: bounds.origin,
+                                                        size: size(px(34.0), px(32.0)),
+                                                    };
+                                                    paint_ring(
+                                                        window,
+                                                        ring_rect,
+                                                        negs_marks::Radii::NUMBER,
+                                                        -8.0,
+                                                        plain,
+                                                        accent,
+                                                    );
+                                                },
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .font(lbl_font)
+                                    .text_size(px(lbl_size))
+                                    .text_color(if selected { theme.paper } else { theme.dim })
+                                    .whitespace_nowrap()
+                                    .child(name),
+                            )
+                    },
+                )),
         )
         // Chosen filter name + glass code
         .child(

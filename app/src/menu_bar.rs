@@ -13,8 +13,9 @@
 //! steps back.
 
 use gpui::{
-    Action, AnyElement, App, Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, OwnedMenuItem,
-    ParentElement, StatefulInteractiveElement, StyledText, Styled, UnderlineStyle, Window, deferred, div, prelude::FluentBuilder, px,
+    Action, AnyElement, App, Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    KeyDownEvent, OwnedMenuItem, ParentElement, StatefulInteractiveElement, Styled, StyledText,
+    UnderlineStyle, Window, deferred, div, prelude::FluentBuilder, px,
 };
 
 use crate::NegsApp;
@@ -39,7 +40,11 @@ pub struct Open {
 
 impl Open {
     pub fn mouse(menu: usize) -> Self {
-        Open { menu, dropped: true, ..Open::default() }
+        Open {
+            menu,
+            dropped: true,
+            ..Open::default()
+        }
     }
 }
 
@@ -68,7 +73,13 @@ pub struct Row {
 
 impl Row {
     fn rule() -> Self {
-        Row { label: String::new(), hint: None, enabled: false, checked: false, act: Act::Rule }
+        Row {
+            label: String::new(),
+            hint: None,
+            enabled: false,
+            checked: false,
+            act: Act::Rule,
+        }
     }
     fn selectable(&self) -> bool {
         !matches!(self.act, Act::Rule)
@@ -100,7 +111,9 @@ pub fn hint(unparsed: &str) -> String {
         "delete" => "Del".into(),
         k => {
             let mut c = k.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
         }
     };
     parts.push(key);
@@ -129,7 +142,10 @@ pub fn access_key(label: &str) -> Option<char> {
             }
         }
     }
-    label.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_ascii_lowercase())
+    label
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
 }
 
 /// The words without `&`, and the byte range of the access key in them.
@@ -159,11 +175,17 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
     for item in items {
         match item {
             OwnedMenuItem::Separator => out.push(Row::rule()),
-            OwnedMenuItem::Action {  name, action, .. } => {
+            OwnedMenuItem::Action { name, action, .. } => {
                 let state = crate::menu_state::state(app, action.as_ref(), window, cx);
-                let enabled = state.as_ref().map_or_else(|| window.is_action_available(action.as_ref(), cx), |s| s.enabled);
+                let enabled = state.as_ref().map_or_else(
+                    || window.is_action_available(action.as_ref(), cx),
+                    |s| s.enabled,
+                );
                 out.push(Row {
-                    label: state.as_ref().and_then(|s| s.title.clone()).unwrap_or_else(|| name.to_string()),
+                    label: state
+                        .as_ref()
+                        .and_then(|s| s.title.clone())
+                        .unwrap_or_else(|| name.to_string()),
                     hint: key_hint(action.as_ref(), window, cx),
                     enabled,
                     checked: state.is_some_and(|s| s.checked),
@@ -175,14 +197,32 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
                     .into_iter()
                     .map(|e| match e.command().cloned() {
                         None => Row::rule(),
-                        Some(command) => Row { label: e.label.to_string(), hint: e.hint.as_ref().map(|h| h.to_string()), enabled: e.enabled, checked: e.checked, act: Act::Command(command) },
+                        Some(command) => Row {
+                            label: e.label.to_string(),
+                            hint: e.hint.as_ref().map(|h| h.to_string()),
+                            enabled: e.enabled,
+                            checked: e.checked,
+                            act: Act::Command(command),
+                        },
                     })
                     .collect();
-                out.push(Row { label: menu.name.to_string(), hint: None, enabled: app.model.shelf.library.is_some(), checked: false, act: Act::Sub(rows) });
+                out.push(Row {
+                    label: menu.name.to_string(),
+                    hint: None,
+                    enabled: app.model.shelf.library.is_some(),
+                    checked: false,
+                    act: Act::Sub(rows),
+                });
             }
             OwnedMenuItem::Submenu(menu) => {
                 let rows = rows_of(app, &menu.items, window, cx);
-                out.push(Row { label: menu.name.to_string(), hint: None, enabled: true, checked: false, act: Act::Sub(rows) });
+                out.push(Row {
+                    label: menu.name.to_string(),
+                    hint: None,
+                    enabled: true,
+                    checked: false,
+                    act: Act::Sub(rows),
+                });
             }
             OwnedMenuItem::SystemMenu(_) => {}
         }
@@ -192,7 +232,9 @@ fn rows_of(app: &NegsApp, items: &[OwnedMenuItem], window: &Window, cx: &mut App
 
 fn menus(app: &NegsApp, window: &Window, cx: &mut App) -> Vec<(String, Vec<Row>)> {
     let all = cx.get_menus().unwrap_or_default();
-    all.iter().map(|m| (m.name.to_string(), rows_of(app, &m.items, window, cx))).collect()
+    all.iter()
+        .map(|m| (m.name.to_string(), rows_of(app, &m.items, window, cx)))
+        .collect()
 }
 
 pub fn close(app: &mut NegsApp) -> bool {
@@ -227,10 +269,18 @@ fn next_row(rows: &[Row], from: Option<usize>, step: isize) -> Option<usize> {
 }
 
 /// Alt pressed and released on its own: the bar takes focus, or lets go.
-pub fn modifiers_changed(app: &mut NegsApp, modifiers: &gpui::Modifiers, window: &mut Window, cx: &mut Context<NegsApp>) {
+pub fn modifiers_changed(
+    app: &mut NegsApp,
+    modifiers: &gpui::Modifiers,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     let alt_only = modifiers.alt && !modifiers.control && !modifiers.shift && !modifiers.platform;
     if alt_only && !app.alt.down {
-        app.alt = AltState { down: true, armed: true };
+        app.alt = AltState {
+            down: true,
+            armed: true,
+        };
         cx.notify();
     } else if !modifiers.alt && app.alt.down {
         let armed = app.alt.armed;
@@ -246,14 +296,22 @@ pub fn modifiers_changed(app: &mut NegsApp, modifiers: &gpui::Modifiers, window:
 
 fn toggle_focus(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     if app.menu_bar.take().is_none() && app.export_card.is_none() {
-        app.menu_bar = Some(Open { keys: true, ..Open::default() });
+        app.menu_bar = Some(Open {
+            keys: true,
+            ..Open::default()
+        });
         window.focus(&app.focus_handle.clone(), cx);
     }
     cx.notify();
 }
 
 /// The bar's keys; true if the key was the bar's.
-pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
+pub fn key(
+    app: &mut NegsApp,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> bool {
     app.alt.armed = false;
     let key = event.keystroke.key.as_str();
     let m = &event.keystroke.modifiers;
@@ -265,9 +323,17 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
         }
         if m.alt && !m.control && app.export_card.is_none() {
             let all = menus(app, window, cx);
-            if let Some(i) = all.iter().position(|(name, _)| access_key(name).is_some_and(|k| key.len() == 1 && key.starts_with(k))) {
+            if let Some(i) = all.iter().position(|(name, _)| {
+                access_key(name).is_some_and(|k| key.len() == 1 && key.starts_with(k))
+            }) {
                 let hot = next_row(&all[i].1, None, 1);
-                app.menu_bar = Some(Open { menu: i, dropped: true, hot, keys: true, ..Open::default() });
+                app.menu_bar = Some(Open {
+                    menu: i,
+                    dropped: true,
+                    hot,
+                    keys: true,
+                    ..Open::default()
+                });
                 window.focus(&app.focus_handle.clone(), cx);
                 cx.notify();
                 return true;
@@ -291,7 +357,11 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
         open.menu = (open.menu as isize + step).rem_euclid(count as isize) as usize;
         open.sub = None;
         open.sub_hot = None;
-        open.hot = if open.dropped { next_row(&all[open.menu].1, None, 1) } else { None };
+        open.hot = if open.dropped {
+            next_row(&all[open.menu].1, None, 1)
+        } else {
+            None
+        };
     };
     match key {
         "escape" => {
@@ -321,7 +391,11 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
             }
         }
         "right" => {
-            let into = open.dropped && open.sub.is_none() && open.hot.is_some_and(|h| matches!(rows[h].act, Act::Sub(_)) && rows[h].enabled);
+            let into = open.dropped
+                && open.sub.is_none()
+                && open
+                    .hot
+                    .is_some_and(|h| matches!(rows[h].act, Act::Sub(_)) && rows[h].enabled);
             if into {
                 open.sub = open.hot;
                 open.sub_hot = sub_rows_of(rows, open.hot).and_then(|r| next_row(r, None, 1));
@@ -352,7 +426,8 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
                 if let Some(i) = at.filter(|&i| list[i].enabled) {
                     if open.sub.is_none() && matches!(list[i].act, Act::Sub(_)) {
                         open.sub = Some(i);
-                        open.sub_hot = sub_rows_of(rows, Some(i)).and_then(|r| next_row(r, None, 1));
+                        open.sub_hot =
+                            sub_rows_of(rows, Some(i)).and_then(|r| next_row(r, None, 1));
                     } else {
                         let act = take_act(&mut all, open.menu, open.sub, i);
                         run(app, act, window, cx);
@@ -367,19 +442,25 @@ pub fn key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mu
                 None => return false,
             };
             if !open.dropped {
-                if let Some(i) = all.iter().position(|(name, _)| access_key(name) == Some(letter)) {
+                if let Some(i) = all
+                    .iter()
+                    .position(|(name, _)| access_key(name) == Some(letter))
+                {
                     open.menu = i;
                     open.dropped = true;
                     open.hot = next_row(&all[i].1, None, 1);
                 }
             } else {
                 let list = sub_rows.unwrap_or(rows);
-                let hit = list.iter().position(|r| r.selectable() && r.enabled && access_key(&r.label) == Some(letter));
+                let hit = list.iter().position(|r| {
+                    r.selectable() && r.enabled && access_key(&r.label) == Some(letter)
+                });
                 if let Some(i) = hit {
                     if open.sub.is_none() && matches!(list[i].act, Act::Sub(_)) {
                         open.hot = Some(i);
                         open.sub = Some(i);
-                        open.sub_hot = sub_rows_of(rows, Some(i)).and_then(|r| next_row(r, None, 1));
+                        open.sub_hot =
+                            sub_rows_of(rows, Some(i)).and_then(|r| next_row(r, None, 1));
                     } else {
                         let act = take_act(&mut all, open.menu, open.sub, i);
                         run(app, act, window, cx);
@@ -420,13 +501,27 @@ fn words(label: &str, cues: bool) -> StyledText {
     let (text, range) = plain(label);
     let styled = StyledText::new(text);
     match range.filter(|_| cues) {
-        Some(r) => styled.with_highlights([(r, HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.0), color: None, wavy: false }), ..HighlightStyle::default() })]),
+        Some(r) => styled.with_highlights([(
+            r,
+            HighlightStyle {
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: None,
+                    wavy: false,
+                }),
+                ..HighlightStyle::default()
+            },
+        )]),
         None => styled,
     }
 }
 
 /// The menus' words, for the title bar; nothing on the Mac.
-pub fn render_words(app: &NegsApp, window: &Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render_words(
+    app: &NegsApp,
+    window: &Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     // Only the open menu's rows: asking what's enabled needs the last
     // frame's dispatch tree, which the first frame doesn't have.
     let all = cx.get_menus().unwrap_or_default();
@@ -439,7 +534,12 @@ pub fn render_words(app: &NegsApp, window: &Window, cx: &mut Context<NegsApp>) -
     let hover_bg = theme.paper.opacity(0.08);
     let open_bg = theme.paper.opacity(0.14);
     let paper = theme.paper;
-    let mut row = div().flex().flex_none().items_center().h_full().gap(px(2.0));
+    let mut row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .gap(px(2.0));
     for (i, menu) in all.iter().enumerate() {
         let name = menu.name.to_string();
         let open = app.menu_bar.filter(|o| o.menu == i);
@@ -470,22 +570,33 @@ pub fn render_words(app: &NegsApp, window: &Window, cx: &mut Context<NegsApp>) -
                     .cursor_pointer()
                     .child(words(&name, cues)),
             )
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _w, cx| {
-                this.menu_bar = if this.menu_bar.is_some_and(|o| o.menu == i && o.dropped) { None } else { Some(Open::mouse(i)) };
-                cx.stop_propagation();
-                cx.notify();
-            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _w, cx| {
+                    this.menu_bar = if this.menu_bar.is_some_and(|o| o.menu == i && o.dropped) {
+                        None
+                    } else {
+                        Some(Open::mouse(i))
+                    };
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             // With a menu open, the pointer moving onto another word opens it.
             .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                 if *hovered && this.menu_bar.is_some_and(|o| o.menu != i && o.dropped) {
                     let keys = this.menu_bar.is_some_and(|o| o.keys);
-                    this.menu_bar = Some(Open { keys, ..Open::mouse(i) });
+                    this.menu_bar = Some(Open {
+                        keys,
+                        ..Open::mouse(i)
+                    });
                     cx.notify();
                 }
             }));
         if let Some(open) = open.filter(|o| o.dropped) {
             let rows = rows_of(app, &menu.items, window, cx);
-            word = word.child(deferred(render_rows(app, rows, open, None, cues, cx)).with_priority(2));
+            word =
+                word.child(deferred(render_rows(app, rows, open, None, cues, cx)).with_priority(2));
         }
         row = row.child(word);
     }
@@ -493,21 +604,43 @@ pub fn render_words(app: &NegsApp, window: &Window, cx: &mut Context<NegsApp>) -
 }
 
 /// A menu's rows under its word (`parent` None), or a submenu beside its row.
-fn render_rows(app: &NegsApp, rows: Vec<Row>, open: Open, parent: Option<usize>, cues: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+fn render_rows(
+    app: &NegsApp,
+    rows: Vec<Row>,
+    open: Open,
+    parent: Option<usize>,
+    cues: bool,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let theme = &app.theme;
     let top = parent.is_none();
     let hot = if top { open.hot } else { open.sub_hot };
     // The context menus' dress (`widgets::menu`, L44).
     use crate::widgets::menu as dress;
     let mut list = dress::panel(theme)
-        .id(if top { "menu-bar-items" } else { "menu-bar-sub" })
+        .id(if top {
+            "menu-bar-items"
+        } else {
+            "menu-bar-sub"
+        })
         .absolute()
-        .when(top, |d| d.top(px(crate::titlebar::TITLEBAR_HEIGHT)).left(px(0.0)))
-        .when(!top, |d| d.top(px(-dress::PAD - 1.0)).left(px(250.0 - dress::BAND - dress::OVERLAP)))
+        .when(top, |d| {
+            d.top(px(crate::titlebar::TITLEBAR_HEIGHT)).left(px(0.0))
+        })
+        .when(!top, |d| {
+            d.top(px(-dress::PAD - 1.0))
+                .left(px(250.0 - dress::BAND - dress::OVERLAP))
+        })
         .w(px(250.0));
     for (j, row) in rows.into_iter().enumerate() {
         let lit = hot == Some(j);
-        let Row { label, hint, enabled, checked, act } = row;
+        let Row {
+            label,
+            hint,
+            enabled,
+            checked,
+            act,
+        } = row;
         let el: AnyElement = match act {
             Act::Rule => dress::rule(theme).into_any_element(),
             Act::Sub(children) => {
@@ -523,7 +656,11 @@ fn render_rows(app: &NegsApp, rows: Vec<Row>, open: Open, parent: Option<usize>,
                     .rounded(px(6.0))
                     .pl(px(dress::TICKED - dress::BAND))
                     .pr(px(dress::INSET - dress::BAND))
-                    .text_color(if enabled { theme.paper } else { theme.dim.opacity(0.55) })
+                    .text_color(if enabled {
+                        theme.paper
+                    } else {
+                        theme.dim.opacity(0.55)
+                    })
                     .cursor_pointer()
                     .when(shown || lit, |d| d.bg(theme.subtle_hover))
                     .hover(|s| s.bg(theme.subtle_hover))
@@ -539,7 +676,9 @@ fn render_rows(app: &NegsApp, rows: Vec<Row>, open: Open, parent: Option<usize>,
                             }
                         }))
                     })
-                    .when(shown, |d| d.child(render_rows(app, children, open, Some(j), cues, cx)))
+                    .when(shown, |d| {
+                        d.child(render_rows(app, children, open, Some(j), cues, cx))
+                    })
                     .into_any_element()
             }
             act => {
@@ -554,13 +693,28 @@ fn render_rows(app: &NegsApp, rows: Vec<Row>, open: Open, parent: Option<usize>,
                     .rounded(px(6.0))
                     .pl(px(6.0))
                     .pr(px(dress::INSET - dress::BAND))
-                    .text_color(if enabled { theme.paper } else { theme.dim.opacity(0.55) })
+                    .text_color(if enabled {
+                        theme.paper
+                    } else {
+                        theme.dim.opacity(0.55)
+                    })
                     .when(lit, |d| d.bg(theme.subtle_hover))
-                    .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(theme.subtle_hover)))
+                    .when(enabled, |d| {
+                        d.cursor_pointer().hover(|s| s.bg(theme.subtle_hover))
+                    })
                     // The tick, in its own column so the words line up.
-                    .child(div().w(px(dress::TICKED - dress::BAND - 6.0)).flex_none().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).when(checked, |d| d.child("✓")))
+                    .child(
+                        div()
+                            .w(px(dress::TICKED - dress::BAND - 6.0))
+                            .flex_none()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(checked, |d| d.child("✓")),
+                    )
                     .child(div().flex_1().child(words(&label, cues)))
-                    .when_some(hint, |d, k| d.child(div().pl(px(dress::GAP)).text_color(theme.dim).child(k)))
+                    .when_some(hint, |d, k| {
+                        d.child(div().pl(px(dress::GAP)).text_color(theme.dim).child(k))
+                    })
                     .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                         if *hovered && let Some(o) = this.menu_bar.as_mut() {
                             if top {
@@ -599,14 +753,20 @@ pub fn render_scrim(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<AnyEleme
             .top(px(crate::titlebar::TITLEBAR_HEIGHT))
             .left_0()
             .size_full()
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _w, cx| {
-                close(this);
-                cx.notify();
-            }))
-            .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, _, _w, cx| {
-                close(this);
-                cx.notify();
-            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _w, cx| {
+                    close(this);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, _, _w, cx| {
+                    close(this);
+                    cx.notify();
+                }),
+            )
             .into_any_element(),
     )
 }
@@ -633,15 +793,28 @@ mod tests {
         assert_eq!(access_key("Fi&t Photograph"), Some('t'));
         assert_eq!(access_key("Rock && Roll"), Some('r'));
         assert_eq!(access_key("★★★"), None);
-        assert_eq!(plain("Fi&t Photograph"), ("Fit Photograph".to_string(), Some(2..3)));
+        assert_eq!(
+            plain("Fi&t Photograph"),
+            ("Fit Photograph".to_string(), Some(2..3))
+        );
         assert_eq!(plain("Rock && Roll"), ("Rock & Roll".to_string(), None));
         assert_eq!(plain("Show A&ll Controls").0, "Show All Controls");
     }
 
     #[test]
     fn arrows_skip_rules_and_wrap() {
-        let row = |a: Act| Row { label: "x".into(), hint: None, enabled: true, checked: false, act: a };
-        let rows = vec![row(Act::Command(Command::Pick)), Row::rule(), row(Act::Command(Command::Reject))];
+        let row = |a: Act| Row {
+            label: "x".into(),
+            hint: None,
+            enabled: true,
+            checked: false,
+            act: a,
+        };
+        let rows = vec![
+            row(Act::Command(Command::Pick)),
+            Row::rule(),
+            row(Act::Command(Command::Reject)),
+        ];
         assert_eq!(next_row(&rows, None, 1), Some(0));
         assert_eq!(next_row(&rows, Some(0), 1), Some(2));
         assert_eq!(next_row(&rows, Some(2), 1), Some(0));

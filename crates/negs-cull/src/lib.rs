@@ -10,6 +10,7 @@ pub mod cluster;
 pub mod exposure;
 pub mod grouping;
 pub mod hash;
+pub mod ranking;
 pub mod subject;
 pub mod types;
 

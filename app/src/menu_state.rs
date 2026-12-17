@@ -16,11 +16,18 @@ pub struct State {
 }
 
 fn on(enabled: bool) -> Option<State> {
-    Some(State { enabled, ..State::default() })
+    Some(State {
+        enabled,
+        ..State::default()
+    })
 }
 
 fn tick(enabled: bool, checked: bool) -> Option<State> {
-    Some(State { enabled, checked, title: None })
+    Some(State {
+        enabled,
+        checked,
+        title: None,
+    })
 }
 
 /// The state the model gives `action`, or None for "enabled if some view
@@ -34,26 +41,62 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
     let can = model.can_change_library();
     // The Library's marks are the browse selection's, not the open folder's.
     let browsing = model.workspace == Workspace::Library;
-    let browse_current = browsing.then(|| model.browse.current().map(|photo| (photo.rating, photo.flag))).flatten();
-    let marks_can = if browsing { !model.browse.targets().is_empty() } else { can };
-    let summary = library.zip(model.rating_targets().first().cloned()).map(|(l, i)| l.summary(&i));
-    let rating = if browsing { browse_current.map(|(stars, _)| stars as i64) } else { summary.as_ref().map(|s| s.rating as i64) };
-    let flag = if browsing { browse_current.and_then(|(_, flag)| flag) } else { summary.as_ref().and_then(|s| s.flag) };
+    let browse_current = browsing
+        .then(|| {
+            model
+                .browse
+                .current()
+                .map(|photo| (photo.rating, photo.flag))
+        })
+        .flatten();
+    let marks_can = if browsing {
+        !model.browse.targets().is_empty()
+    } else {
+        can
+    };
+    let summary = library
+        .zip(model.rating_targets().first().cloned())
+        .map(|(l, i)| l.summary(&i));
+    let rating = if browsing {
+        browse_current.map(|(stars, _)| stars as i64)
+    } else {
+        summary.as_ref().map(|s| s.rating as i64)
+    };
+    let flag = if browsing {
+        browse_current.and_then(|(_, flag)| flag)
+    } else {
+        summary.as_ref().and_then(|s| s.flag)
+    };
     macro_rules! is {
         ($t:ty) => {
             any.is::<$t>()
         };
     }
     if is!(UndoAction) {
-        let title = model.undo_title().map_or_else(|| "&Undo".to_string(), |t| format!("&Undo {t}"));
-        return Some(State { enabled: model.undo_title().is_some() && !cropping, checked: false, title: Some(title) });
+        let title = model
+            .undo_title()
+            .map_or_else(|| "&Undo".to_string(), |t| format!("&Undo {t}"));
+        return Some(State {
+            enabled: model.undo_title().is_some() && !cropping,
+            checked: false,
+            title: Some(title),
+        });
     }
     if is!(RedoAction) {
-        let title = model.redo_title().map_or_else(|| "&Redo".to_string(), |t| format!("&Redo {t}"));
-        return Some(State { enabled: model.redo_title().is_some() && !cropping, checked: false, title: Some(title) });
+        let title = model
+            .redo_title()
+            .map_or_else(|| "&Redo".to_string(), |t| format!("&Redo {t}"));
+        return Some(State {
+            enabled: model.redo_title().is_some() && !cropping,
+            checked: false,
+            title: Some(title),
+        });
     }
     if is!(EditCut) || is!(EditCopy) || is!(EditPaste) || is!(EditDelete) || is!(EditSelectAll) {
-        let editing_text = window.context_stack().iter().any(|c| c.contains("TextInput"));
+        let editing_text = window
+            .context_stack()
+            .iter()
+            .any(|c| c.contains("TextInput"));
         if is!(EditSelectAll) {
             return on(editing_text || app.grid.covers());
         }
@@ -63,7 +106,11 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return on(model.can_save());
     }
     if is!(ExportPhoto) {
-        return Some(State { enabled: model.can_export_any(), checked: false, title: Some(format!("&{}", model.export_title())) });
+        return Some(State {
+            enabled: model.can_export_any(),
+            checked: false,
+            title: Some(format!("&{}", model.export_title())),
+        });
     }
     if is!(ExportLut) {
         return on(model.can_export_lut());
@@ -81,9 +128,22 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return on(crate::updates::configured());
     }
     if is!(ToggleOriginal) {
-        return tick(model.can_show_original() && !cropping, model.holding_original);
+        return tick(
+            model.can_show_original() && !cropping,
+            model.holding_original,
+        );
     }
-    for (stars, hit) in [is!(Rate0), is!(Rate1), is!(Rate2), is!(Rate3), is!(Rate4), is!(Rate5)].into_iter().enumerate() {
+    for (stars, hit) in [
+        is!(Rate0),
+        is!(Rate1),
+        is!(Rate2),
+        is!(Rate3),
+        is!(Rate4),
+        is!(Rate5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if hit {
             return tick(marks_can, rating == Some(stars as i64));
         }
@@ -98,11 +158,20 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         let known = browse_current.is_some() || summary.is_some();
         return tick(marks_can, known && flag.is_none());
     }
-    if is!(RaiseRating) || is!(LowerRating) || is!(CopyEdits) || is!(CopyEditsChoosing) || is!(DuplicatePhoto) {
+    if is!(RaiseRating)
+        || is!(LowerRating)
+        || is!(CopyEdits)
+        || is!(CopyEditsChoosing)
+        || is!(DuplicatePhoto)
+    {
         return on(can);
     }
     if is!(ResetEdits) {
-        return on(if library.is_some() { can } else { model.has_catalog() && !cropping });
+        return on(if library.is_some() {
+            can
+        } else {
+            model.has_catalog() && !cropping
+        });
     }
     if is!(PasteEdits) {
         return on(model.can_paste_edits());
@@ -111,11 +180,27 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return on(model.can_paste_from_previous());
     }
     if is!(TrashPhoto) {
-        let count = if browsing { model.browse.targets().len() } else { model.delete_targets().len() };
+        let count = if browsing {
+            model.browse.targets().len()
+        } else {
+            model.delete_targets().len()
+        };
         let bin = "Trash";
-        let title = if count > 1 { format!("Move {count} Photographs to {bin}…") } else { format!("&Move to {bin}…") };
-        let enabled = if browsing { count > 0 } else { can && count > 0 };
-        return Some(State { enabled, checked: false, title: Some(title) });
+        let title = if count > 1 {
+            format!("Move {count} Photographs to {bin}…")
+        } else {
+            format!("&Move to {bin}…")
+        };
+        let enabled = if browsing {
+            count > 0
+        } else {
+            can && count > 0
+        };
+        return Some(State {
+            enabled,
+            checked: false,
+            title: Some(title),
+        });
     }
     if is!(TrashRejected) {
         return on(can && !model.rejected().is_empty());
@@ -130,10 +215,16 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return tick(true, model.prefs.filmstrip_visible);
     }
     if is!(ShowAdjustments) {
-        return tick(true, model.inspector_visible && model.pane() == Pane::Adjustments);
+        return tick(
+            true,
+            model.inspector_visible && model.pane() == Pane::Adjustments,
+        );
     }
     if is!(ShowPresets) {
-        return tick(true, model.inspector_visible && model.pane() == Pane::Presets);
+        return tick(
+            true,
+            model.inspector_visible && model.pane() == Pane::Presets,
+        );
     }
     if is!(ToggleInspector) {
         return tick(true, model.inspector_visible);
@@ -151,8 +242,16 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
         return tick(library.is_some() && !cropping, app.grid.shown);
     }
     if is!(ToggleCompare) {
-        let title = negs_app::compare::menu_title(model.comparison().is_some()).split('\t').next().unwrap_or_default().to_string();
-        return Some(State { enabled: model.can_toggle_compare(), checked: false, title: Some(title) });
+        let title = negs_app::compare::menu_title(model.comparison().is_some())
+            .split('\t')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        return Some(State {
+            enabled: model.can_toggle_compare(),
+            checked: false,
+            title: Some(title),
+        });
     }
     if is!(ToggleSplit) {
         return tick(photo && !cropping, app.canvas.split_mode);
@@ -168,7 +267,11 @@ pub fn state(app: &NegsApp, action: &dyn Action, window: &Window, _cx: &App) -> 
     }
     if is!(ToggleCrop) {
         let title = if cropping { "Done &Cropping" } else { "&Crop" };
-        return Some(State { enabled: cropping || model.image.is_some(), checked: false, title: Some(title.into()) });
+        return Some(State {
+            enabled: cropping || model.image.is_some(),
+            checked: false,
+            title: Some(title.into()),
+        });
     }
     let theme = app.theme.name;
     for (name, hit) in [

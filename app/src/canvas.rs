@@ -13,12 +13,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, BoxShadow, Bounds, ContentMask, Context, Corners, CursorStyle, DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
-    Window, canvas, div, ease_out_quint, fill, point, prelude::*, px, size,
+    Animation, AnimationExt, Bounds, BoxShadow, ContentMask, Context, Corners, CursorStyle,
+    DragMoveEvent, ExternalPaths, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PinchEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, Window, canvas,
+    div, ease_out_quint, fill, point, prelude::*, px, size,
 };
 use negs_app::border::{BorderSettings, BorderStyle};
-use negs_app::crop::{CropSession, CropSettings, Orientation, Point as CropPoint, Rect, Size as CropSize};
+use negs_app::crop::{
+    CropSession, CropSettings, Orientation, Point as CropPoint, Rect, Size as CropSize,
+};
 use negs_app::picture::Picture;
 
 use crate::NegsApp;
@@ -339,7 +342,11 @@ impl CanvasState {
 
     /// Releases any replaced `RenderImage`s from GPUI's sprite atlas.
     pub fn flush_drops(&mut self, window: &mut Window) {
-        for img in self.pending_drops.drain(..).chain(self.crop_images.drops.drain(..)) {
+        for img in self
+            .pending_drops
+            .drain(..)
+            .chain(self.crop_images.drops.drain(..))
+        {
             let _ = window.drop_image(img);
         }
     }
@@ -347,18 +354,27 @@ impl CanvasState {
     /// The whole photograph as drawn now (fit, not a zoomed tile), for the
     /// grid's flight from it.
     pub fn whole_image(&self) -> Option<Arc<RenderImage>> {
-        self.cached_primary.as_ref().filter(|(_, p)| p.region.is_none()).map(|(_, p)| p.render_image.clone())
+        self.cached_primary
+            .as_ref()
+            .filter(|(_, p)| p.region.is_none())
+            .map(|(_, p)| p.render_image.clone())
     }
 
     /// The whole photograph, only when it was painted for `revision`: a
     /// preview never shows edits the canvas has not drawn yet.
     pub fn whole_image_at(&self, revision: u64) -> Option<Arc<RenderImage>> {
-        (self.whole_revision == revision).then(|| self.whole_image()).flatten()
+        (self.whole_revision == revision)
+            .then(|| self.whole_image())
+            .flatten()
     }
 
     /// The view now, for another photograph or for after the Export card.
     pub fn view(&self) -> CanvasView {
-        CanvasView { fit: self.fit, zoom: self.zoom, pan: self.pan }
+        CanvasView {
+            fit: self.fit,
+            zoom: self.zoom,
+            pan: self.pan,
+        }
     }
 
     /// Puts back a view `view` took. The next paint prepares its tiles.
@@ -419,7 +435,14 @@ impl CanvasState {
 
     /// Computes fit zoom (`physical_pixels_per_doc_pixel`, capped at 1.0 so small images aren't blurred).
     pub fn compute_fit_zoom(&self, doc_w: f64, doc_h: f64) -> f64 {
-        fit_zoom(rect_of(self.last_canvas_bounds), self.scale_factor, doc_w, doc_h, doc_w, doc_h)
+        fit_zoom(
+            rect_of(self.last_canvas_bounds),
+            self.scale_factor,
+            doc_w,
+            doc_h,
+            doc_w,
+            doc_h,
+        )
     }
 
     /// Computes the live physical screen pixels per photo pixel to report via `Host::canvas_scale()`.
@@ -457,14 +480,22 @@ impl CanvasState {
         if w > 1.0 {
             let frac = (f32::from(x) - f32::from(pb.origin.x)) / w;
             // Mac wipe stops at 2% from each edge; Shift+\'s split at 5%.
-            let (low, high) = if self.mac_wipe { (0.02, 0.98) } else { (0.05, 0.95) };
+            let (low, high) = if self.mac_wipe {
+                (0.02, 0.98)
+            } else {
+                (0.05, 0.95)
+            };
             self.split_fraction = frac.clamp(low, high);
         }
     }
 
     /// Start painting the selected mask at a canvas point. The caller only
     /// does this on the Masks tab; elsewhere the canvas keeps panning.
-    pub fn begin_mask_stroke(&mut self, model: &negs_app::model::Model, pos: Point<Pixels>) -> bool {
+    pub fn begin_mask_stroke(
+        &mut self,
+        model: &negs_app::model::Model,
+        pos: Point<Pixels>,
+    ) -> bool {
         let Some(layer) = model.selected_mask() else {
             return false;
         };
@@ -472,11 +503,21 @@ impl CanvasState {
             let (w, h) = if model.source_size.0 > 0 {
                 model.source_size
             } else {
-                (negs_app::masks::DEFAULT_MASK_SIDE, negs_app::masks::DEFAULT_MASK_SIDE)
+                (
+                    negs_app::masks::DEFAULT_MASK_SIDE,
+                    negs_app::masks::DEFAULT_MASK_SIDE,
+                )
             };
             negs_app::masks::blank_for(w, h)
         });
-        let Some(point) = mask_point(model, self.last_image_rect, self.upside_down, image.width(), image.height(), pos) else {
+        let Some(point) = mask_point(
+            model,
+            self.last_image_rect,
+            self.upside_down,
+            image.width(),
+            image.height(),
+            pos,
+        ) else {
             return false;
         };
         // The preference is a screen size; the mask has its own resolution.
@@ -486,7 +527,13 @@ impl CanvasState {
         let erase = model.prefs.mask_brush_erase;
         negs_app::masks::brush(&mut image, point.0, point.1, radius, erase, 255);
         self.mask_revision = self.mask_revision.wrapping_add(1);
-        self.mask_stroke = Some(MaskStroke { id: layer.id, image, last: point, radius, erase });
+        self.mask_stroke = Some(MaskStroke {
+            id: layer.id,
+            image,
+            last: point,
+            radius,
+            erase,
+        });
         true
     }
 
@@ -497,10 +544,24 @@ impl CanvasState {
         let Some(stroke) = self.mask_stroke.as_mut() else {
             return false;
         };
-        let Some(point) = mask_point(model, image_rect, upside_down, stroke.image.width(), stroke.image.height(), pos) else {
+        let Some(point) = mask_point(
+            model,
+            image_rect,
+            upside_down,
+            stroke.image.width(),
+            stroke.image.height(),
+            pos,
+        ) else {
             return false;
         };
-        negs_app::masks::stroke(&mut stroke.image, stroke.last, point, stroke.radius, stroke.erase, 255);
+        negs_app::masks::stroke(
+            &mut stroke.image,
+            stroke.last,
+            point,
+            stroke.radius,
+            stroke.erase,
+            255,
+        );
         stroke.last = point;
         self.mask_revision = self.mask_revision.wrapping_add(1);
         true
@@ -573,7 +634,11 @@ impl CanvasState {
             upside_down: self.upside_down,
             selected: mask_id,
             show_selection,
-            candidate: if candidate.is_some() { candidate_revision.max(1) } else { 0 },
+            candidate: if candidate.is_some() {
+                candidate_revision.max(1)
+            } else {
+                0
+            },
         };
         if let Some((cached, overlay)) = &self.mask_overlay
             && *cached == key
@@ -583,7 +648,11 @@ impl CanvasState {
         // Decode only when the cached overlay cannot answer: a still pointer
         // over a stroke should not copy the whole mask every frame.
         let candidate_active = candidate.is_some();
-        let layer = if candidate_active { None } else { model.selected_mask() };
+        let layer = if candidate_active {
+            None
+        } else {
+            model.selected_mask()
+        };
         let raw = if let Some(stroke) = &self.mask_stroke {
             stroke.image.clone()
         } else if let Some(candidate) = candidate {
@@ -621,7 +690,11 @@ impl CanvasState {
             for x in 0..tw {
                 let u = (x as f64 + 0.5) / tw as f64;
                 let v = (y as f64 + 0.5) / th as f64;
-                let (u, v) = if self.upside_down { (1.0 - u, 1.0 - v) } else { (u, v) };
+                let (u, v) = if self.upside_down {
+                    (1.0 - u, 1.0 - v)
+                } else {
+                    (u, v)
+                };
                 let Some(p) = mapper.map(u, v) else { continue };
                 let mx = (p[0].clamp(0.0, 0.999_999) as f64 * width) as u32;
                 let my = (p[1].clamp(0.0, 0.999_999) as f64 * height) as u32;
@@ -629,8 +702,10 @@ impl CanvasState {
                 if let (Some(layer), Some(picture)) = (range, &preview)
                     && coverage > 0.0
                 {
-                    let px = ((p[0] as f64 * picture.width() as f64) as u32).min(picture.width() - 1);
-                    let py = ((p[1] as f64 * picture.height() as f64) as u32).min(picture.height() - 1);
+                    let px =
+                        ((p[0] as f64 * picture.width() as f64) as u32).min(picture.width() - 1);
+                    let py =
+                        ((p[1] as f64 * picture.height() as f64) as u32).min(picture.height() - 1);
                     let rgb = picture.get_pixel(px, py).0;
                     coverage *= negs_app::masks::range_coverage(
                         rgb,
@@ -661,7 +736,10 @@ impl CanvasState {
             }
         }
         let render_image = crate::color_display::bgra_to_render_image(bgra, tw, th);
-        let prepared = PreparedImage { render_image, region: None };
+        let prepared = PreparedImage {
+            render_image,
+            region: None,
+        };
         if let Some((_, old)) = self.mask_overlay.replace((key, prepared.clone())) {
             self.pending_drops.push(old.render_image);
         }
@@ -694,8 +772,15 @@ impl CanvasState {
         for pixel in raster.rgba.chunks_exact(4) {
             bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
         }
-        let render_image = crate::color_display::bgra_to_render_image(bgra, raster.width as u32, raster.height as u32);
-        let prepared = PreparedImage { render_image, region: None };
+        let render_image = crate::color_display::bgra_to_render_image(
+            bgra,
+            raster.width as u32,
+            raster.height as u32,
+        );
+        let prepared = PreparedImage {
+            render_image,
+            region: None,
+        };
         if let Some((_, old)) = self.diagnostic_overlay.replace((key, prepared.clone())) {
             self.pending_drops.push(old.render_image);
         }
@@ -723,13 +808,20 @@ fn paint_prompt(window: &mut Window, prompt: &PromptScene, rect: Rect) {
             Rect::new(x1 - thick, y0, thick, y1 - y0),
         ] {
             window.paint_quad(fill(
-                Bounds { origin: point(px(b.x as f32), px(b.y as f32)), size: size(px(b.width as f32), px(b.height as f32)) },
+                Bounds {
+                    origin: point(px(b.x as f32), px(b.y as f32)),
+                    size: size(px(b.width as f32), px(b.height as f32)),
+                },
                 positive,
             ));
         }
     }
     if prompt.path.len() >= 2 {
-        let color = if prompt.path_positive { positive } else { negative };
+        let color = if prompt.path_positive {
+            positive
+        } else {
+            negative
+        };
         for pair in prompt.path.windows(2) {
             let (ax, ay) = (to_x(pair[0].0), to_y(pair[0].1));
             let (bx, by) = (to_x(pair[1].0), to_y(pair[1].1));
@@ -740,7 +832,10 @@ fn paint_prompt(window: &mut Window, prompt: &PromptScene, rect: Rect) {
                 let x = (ax + (bx - ax) * t) as f32;
                 let y = (ay + (by - ay) * t) as f32;
                 window.paint_quad(fill(
-                    Bounds { origin: point(px(x - dot), px(y - dot)), size: size(px(dot * 2.0), px(dot * 2.0)) },
+                    Bounds {
+                        origin: point(px(x - dot), px(y - dot)),
+                        size: size(px(dot * 2.0), px(dot * 2.0)),
+                    },
                     color,
                 ));
             }
@@ -750,7 +845,10 @@ fn paint_prompt(window: &mut Window, prompt: &PromptScene, rect: Rect) {
         let (x, y) = (to_x(*u) as f32, to_y(*v) as f32);
         let radius = 6.0f32;
         window.paint_quad(gpui::quad(
-            Bounds { origin: point(px(x - radius), px(y - radius)), size: size(px(radius * 2.0), px(radius * 2.0)) },
+            Bounds {
+                origin: point(px(x - radius), px(y - radius)),
+                size: size(px(radius * 2.0), px(radius * 2.0)),
+            },
             Corners::all(px(radius)),
             if *is_positive { positive } else { negative },
             gpui::Edges::all(px(1.5)),
@@ -780,7 +878,10 @@ pub fn source_to_shown(
         CropSize::new(source_w as f64, source_h as f64)
     };
     let mapper = MaskMapper::new(orientation, &model.shown_crop(), turned);
-    let g = mapper.orientation.shown(CropPoint { x: source[0] as f64, y: source[1] as f64 });
+    let g = mapper.orientation.shown(CropPoint {
+        x: source[0] as f64,
+        y: source[1] as f64,
+    });
     let width = mapper.turned.width;
     let height = mapper.turned.height;
     if width <= 0.0 || height <= 0.0 || mapper.x1 <= mapper.x0 || mapper.y1 <= mapper.y0 {
@@ -806,7 +907,10 @@ fn mask_point(
     pos: Point<Pixels>,
 ) -> Option<(f32, f32)> {
     let point = source_fraction(model, image_rect, upside_down, pos)?;
-    Some((point[0] as f32 * width as f32, point[1] as f32 * height as f32))
+    Some((
+        point[0] as f32 * width as f32,
+        point[1] as f32 * height as f32,
+    ))
 }
 
 /// Maps a point inside the shown, cropped and turned photograph back to
@@ -822,7 +926,11 @@ pub fn source_fraction(
     if source_w == 0 || source_h == 0 {
         return None;
     }
-    let shown = shown_fraction(image_rect, (f32::from(pos.x) as f64, f32::from(pos.y) as f64), upside_down)?;
+    let shown = shown_fraction(
+        image_rect,
+        (f32::from(pos.x) as f64, f32::from(pos.y) as f64),
+        upside_down,
+    )?;
     if !(0.0..=1.0).contains(&shown[0]) || !(0.0..=1.0).contains(&shown[1]) {
         return None;
     }
@@ -836,7 +944,9 @@ pub fn source_fraction(
         CropSize::new(source_w as f64, source_h as f64)
     };
     let mapper = MaskMapper::new(orientation, &model.shown_crop(), turned);
-    mapper.map(shown[0], shown[1]).map(|point| [point[0] as f64, point[1] as f64])
+    mapper
+        .map(shown[0], shown[1])
+        .map(|point| [point[0] as f64, point[1] as f64])
 }
 
 /// The crop/turn inverse for a whole frame, with its trigonometry worked out
@@ -858,8 +968,15 @@ impl MaskMapper {
     fn new(orientation: Orientation, crop: &CropSettings, turned: CropSize) -> Self {
         let r = crop.rect;
         let a = orientation.shown(CropPoint { x: r.x, y: r.y });
-        let b = orientation.shown(CropPoint { x: r.x + r.width, y: r.y + r.height });
-        let angle = if orientation.flip { -crop.angle } else { crop.angle };
+        let b = orientation.shown(CropPoint {
+            x: r.x + r.width,
+            y: r.y + r.height,
+        });
+        let angle = if orientation.flip {
+            -crop.angle
+        } else {
+            crop.angle
+        };
         let (sin, cos) = angle.to_radians().sin_cos();
         Self {
             orientation,
@@ -876,7 +993,11 @@ impl MaskMapper {
     }
 
     fn map(&self, u: f64, v: f64) -> Option<[f32; 2]> {
-        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) || self.turned.width <= 0.0 || self.turned.height <= 0.0 {
+        if !(0.0..=1.0).contains(&u)
+            || !(0.0..=1.0).contains(&v)
+            || self.turned.width <= 0.0
+            || self.turned.height <= 0.0
+        {
             return None;
         }
         let x = (self.x0 + u * (self.x1 - self.x0)) * self.turned.width - self.cx;
@@ -884,7 +1005,8 @@ impl MaskMapper {
         let gx = (self.cx + x * self.cos + y * self.sin) / self.turned.width;
         let gy = (self.cy - x * self.sin + y * self.cos) / self.turned.height;
         let p = self.orientation.unshown(CropPoint { x: gx, y: gy });
-        ((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)).then_some([p.x as f32, p.y as f32])
+        ((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y))
+            .then_some([p.x as f32, p.y as f32])
     }
 }
 
@@ -1002,8 +1124,16 @@ fn resolve_prepared(
                 return Some(cached.clone());
             }
         }
-        let prepared =
-            prepare_exact_fit(picture, orientation, crop, border, film, target_w, target_h, cm)?;
+        let prepared = prepare_exact_fit(
+            picture,
+            orientation,
+            crop,
+            border,
+            film,
+            target_w,
+            target_h,
+            cm,
+        )?;
         if let Some((_, old)) = slot.replace((key, prepared.clone())) {
             pending_drops.push(old.render_image);
         }
@@ -1024,7 +1154,10 @@ fn physical_to_dip_bounds(
     // Tiny -1e-4 guard prevents `ceil()` from adding +1px due to float rounding at fractional DPI (e.g. 1.25/1.5).
     let eps = 1e-4;
     Bounds {
-        origin: point(px((ox_phys.round() + eps) / sf), px((oy_phys.round() + eps) / sf)),
+        origin: point(
+            px((ox_phys.round() + eps) / sf),
+            px((oy_phys.round() + eps) / sf),
+        ),
         size: size(
             px(((w_phys.round() - eps).max(1.0)) / sf),
             px(((h_phys.round() - eps).max(1.0)) / sf),
@@ -1034,7 +1167,12 @@ fn physical_to_dip_bounds(
 
 /// `b` as a `crop::Rect` (window DIPs).
 pub fn rect_of(b: Bounds<Pixels>) -> Rect {
-    Rect::new(f32::from(b.origin.x) as f64, f32::from(b.origin.y) as f64, f32::from(b.size.width) as f64, f32::from(b.size.height) as f64)
+    Rect::new(
+        f32::from(b.origin.x) as f64,
+        f32::from(b.origin.y) as f64,
+        f32::from(b.size.width) as f64,
+        f32::from(b.size.height) as f64,
+    )
 }
 
 /// One wheel notch or pinch event moves zoom by this factor at most.
@@ -1101,21 +1239,21 @@ fn print_fit(
         let (ow, oh) = oriented_cropped_dimensions(fw, fh, orientation, crop);
         document(ow, oh)
     });
-    let zoom = fit_zoom(canvas, sf, doc_w as f64, doc_h as f64, full_w as f64, full_h as f64);
+    let zoom = fit_zoom(
+        canvas,
+        sf,
+        doc_w as f64,
+        doc_h as f64,
+        full_w as f64,
+        full_h as f64,
+    );
     ((doc_w, doc_h), zoom)
 }
 
 /// Physical pixels per document pixel that fit the print in the band
 /// between the caption and the label, never past `frame`'s 1:1: the
 /// photograph's own pixels, which a reduced preview still fits.
-pub fn fit_zoom(
-    canvas: Rect,
-    sf: f32,
-    doc_w: f64,
-    doc_h: f64,
-    frame_w: f64,
-    frame_h: f64,
-) -> f64 {
+pub fn fit_zoom(canvas: Rect, sf: f32, doc_w: f64, doc_h: f64, frame_w: f64, frame_h: f64) -> f64 {
     if doc_w <= 0.0 || doc_h <= 0.0 || frame_w <= 0.0 || frame_h <= 0.0 {
         return 1.0;
     }
@@ -1140,26 +1278,43 @@ pub fn shown_fraction(photo: Rect, p: (f64, f64), upside_down: bool) -> Option<[
     if photo.width <= 0.0 || photo.height <= 0.0 {
         return None;
     }
-    let f = [(p.0 - photo.x) / photo.width, (p.1 - photo.y) / photo.height];
-    Some(if upside_down { [1.0 - f[0], 1.0 - f[1]] } else { f })
+    let f = [
+        (p.0 - photo.x) / photo.width,
+        (p.1 - photo.y) / photo.height,
+    ];
+    Some(if upside_down {
+        [1.0 - f[0], 1.0 - f[1]]
+    } else {
+        f
+    })
 }
 
 /// The caption's and the label's words for the open photograph.
 pub fn print_words(app: &NegsApp) -> PrintWords {
     let model = &app.model;
-    let Some(source) = model.source.clone() else { return PrintWords::default() };
+    let Some(source) = model.source.clone() else {
+        return PrintWords::default();
+    };
     let decimal = negs_app::host::decimal_separator();
     PrintWords {
-        facts: app.facts.get(&source).map(|f| f.items(decimal)).unwrap_or_default(),
+        facts: app
+            .facts
+            .get(&source)
+            .map(|f| f.items(decimal))
+            .unwrap_or_default(),
         file: negs_app::model::file_name(&source),
         film: model.film_name(),
         paper: model.paper_name(),
         scanning: negs_app::json::boolean(model.value("io.scan_film")),
         // Compare wipe holds the original for painting, but the rail keeps
         // the edit's own words, as the Mac's separate comparison image does.
-        original: model.holding_original && model.original.is_some() && app.preview_compare == crate::develop_capsule::PreviewCompare::Off,
+        original: model.holding_original
+            && model.original.is_some()
+            && app.preview_compare == crate::develop_capsule::PreviewCompare::Off,
         keep_paper: model.prefs.keep_paper,
-        tray: model.tray_shown().filter(|_| !model.tray().is_some_and(|t| t.read_as)),
+        tray: model
+            .tray_shown()
+            .filter(|_| !model.tray().is_some_and(|t| t.read_as)),
         negative: model.is_negative(),
         read_as_open: model.tray_shown() == Some(false) && model.tray().is_some_and(|t| t.read_as),
         prompt: model.negative_pick().map(|p| p.prompt()),
@@ -1213,22 +1368,46 @@ fn begin_loading_fade(app: &mut NegsApp, cx: &mut Context<NegsApp>) -> Option<Fa
     if app.canvas.fade_from.is_some() {
         return app.canvas.fade_from.clone();
     }
-    let Some(id) = app.canvas.placeholder_id.take() else { return None; };
+    let Some(id) = app.canvas.placeholder_id.take() else {
+        return None;
+    };
     let bounds = app.canvas.last_photo_bounds;
-    let Some(clip) = app.canvas.print_rect else { return None; };
+    let Some(clip) = app.canvas.print_rect else {
+        return None;
+    };
     if f32::from(bounds.size.width) <= 0.0 || f32::from(bounds.size.height) <= 0.0 {
         return None;
     }
-    if app.canvas.cached_primary.as_ref().is_none_or(|(key, image)| key.picture_id != id || image.region.is_some()) {
+    if app
+        .canvas
+        .cached_primary
+        .as_ref()
+        .is_none_or(|(key, image)| key.picture_id != id || image.region.is_some())
+    {
         return None;
     }
-    let Some((_, image)) = app.canvas.cached_primary.take() else { return None; };
-    let fade = FadeFrom { image, bounds, clip, id, camera: app.model.placeholder_from_camera };
+    let Some((_, image)) = app.canvas.cached_primary.take() else {
+        return None;
+    };
+    let fade = FadeFrom {
+        image,
+        bounds,
+        clip,
+        id,
+        camera: app.model.placeholder_from_camera,
+    };
     app.canvas.fade_from = Some(fade.clone());
     cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(Duration::from_millis(DEVELOP_FADE_MS + 40)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(DEVELOP_FADE_MS + 40))
+            .await;
         let _ = this.update(cx, |app, cx| {
-            if app.canvas.fade_from.as_ref().is_some_and(|fade| fade.id == id) {
+            if app
+                .canvas
+                .fade_from
+                .as_ref()
+                .is_some_and(|fade| fade.id == id)
+            {
                 if let Some(fade) = app.canvas.fade_from.take() {
                     app.canvas.pending_drops.push(fade.image.render_image);
                 }
@@ -1268,17 +1447,32 @@ pub fn render_canvas(
     let badge_bg = theme.badge_bg;
     let canvas_bg = hex(ink.sheet);
     // A develop that failed says so where the photograph would be.
-    let failure = app.model.render_failed.then(|| app.model.develop_error.clone().unwrap_or_else(|| "The develop stopped.".to_string()));
+    let failure = app.model.render_failed.then(|| {
+        app.model
+            .develop_error
+            .clone()
+            .unwrap_or_else(|| "The develop stopped.".to_string())
+    });
     let dropping = app.canvas.dropping;
     let canvas_origin = rect_of(app.canvas.last_canvas_bounds);
-    let shown_print = app.canvas.print_rect.map(|r| Rect::new(r.x - canvas_origin.x, r.y - canvas_origin.y, r.width, r.height));
+    let shown_print = app.canvas.print_rect.map(|r| {
+        Rect::new(
+            r.x - canvas_origin.x,
+            r.y - canvas_origin.y,
+            r.width,
+            r.height,
+        )
+    });
     let hide_photo = app.canvas.hide_photo;
     let cropping = app.model.crop_session.clone();
     let can_fade = cropping.is_none() && !hide_photo;
     let badge = app
         .model
         .badge()
-        .or(fade.as_ref().filter(|fade| fade.camera).map(|_| negs_app::model::CAMERA_PREVIEW))
+        .or(fade
+            .as_ref()
+            .filter(|fade| fade.camera)
+            .map(|_| negs_app::model::CAMERA_PREVIEW))
         .filter(|_| {
             cropping.is_none()
                 && !dropping
@@ -1296,7 +1490,11 @@ pub fn render_canvas(
     } else if app.canvas.hot.is_some() {
         CursorStyle::PointingHand
     } else if !app.canvas.fit {
-        if app.canvas.dragging_pan.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }
+        if app.canvas.dragging_pan.is_some() {
+            CursorStyle::ClosedHand
+        } else {
+            CursorStyle::OpenHand
+        }
     } else {
         CursorStyle::Arrow
     };
@@ -1315,7 +1513,14 @@ pub fn render_canvas(
             || candidate.is_some())
     {
         let (canvas, model) = (&mut app.canvas, &app.model);
-        canvas.mask_overlay_image(model, mask_rect, mask_opacity, mask_scale, candidate, candidate_revision)
+        canvas.mask_overlay_image(
+            model,
+            mask_rect,
+            mask_opacity,
+            mask_scale,
+            candidate,
+            candidate_revision,
+        )
     } else {
         None
     };
@@ -1369,7 +1574,10 @@ pub fn render_canvas(
         plain: theme.tokens.plain,
         theme_paper: theme.tokens.hex.paper,
         cropping,
-        developed: app.retouch.display_preview().or_else(|| app.model.image.clone()),
+        developed: app
+            .retouch
+            .display_preview()
+            .or_else(|| app.model.image.clone()),
         image_only: app.canvas.image_only,
         upside_down: app.canvas.upside_down,
         croppable: app.model.image.is_some() && !app.model.render_failed,
@@ -1413,10 +1621,29 @@ pub fn render_canvas(
                 // Crop mode takes the canvas over.
                 if let (Some(session), Some(developed)) = (&scene.cropping, &scene.developed) {
                     let profile = entity.read(cx).canvas.display_profile.clone();
-                    let mut images = std::mem::take(&mut entity.update(cx, |this, _| std::mem::take(&mut this.canvas.crop_images)));
+                    let mut images = std::mem::take(
+                        &mut entity
+                            .update(cx, |this, _| std::mem::take(&mut this.canvas.crop_images)),
+                    );
                     let targets = {
-                        let mut p = print::Painter { window, cx, serif: scene.serif.clone(), plain: scene.plain };
-                        crop_view::paint(&mut images, &mut p, canvas_rect, developed, session, &scene.words, &scene.ink, scene.theme_paper, &profile, scene.hot)
+                        let mut p = print::Painter {
+                            window,
+                            cx,
+                            serif: scene.serif.clone(),
+                            plain: scene.plain,
+                        };
+                        crop_view::paint(
+                            &mut images,
+                            &mut p,
+                            canvas_rect,
+                            developed,
+                            session,
+                            &scene.words,
+                            &scene.ink,
+                            scene.theme_paper,
+                            &profile,
+                            scene.hot,
+                        )
                     };
                     entity.update(cx, |this, _| {
                         this.canvas.crop_images = images;
@@ -1508,8 +1735,10 @@ pub fn render_canvas(
                             )
                         })
                         .filter(|(w, h)| *w > 0 && *h > 0);
-                    let version_wipe = this.preview_compare == crate::develop_capsule::PreviewCompare::VersionWipe;
-                    let three_up = this.preview_compare == crate::develop_capsule::PreviewCompare::ThreeUp;
+                    let version_wipe =
+                        this.preview_compare == crate::develop_capsule::PreviewCompare::VersionWipe;
+                    let three_up =
+                        this.preview_compare == crate::develop_capsule::PreviewCompare::ThreeUp;
                     if three_up {
                         this.model.build_three_up();
                     }
@@ -1522,7 +1751,11 @@ pub fn render_canvas(
                     } else {
                         (primary, original)
                     };
-                    let primary = if three_up { this.model.three_up.clone().or(primary) } else { primary };
+                    let primary = if three_up {
+                        this.model.three_up.clone().or(primary)
+                    } else {
+                        primary
+                    };
                     (
                         primary,
                         original,
@@ -1552,7 +1785,11 @@ pub fn render_canvas(
                 };
                 // A version wipe and the three-up sheet draw pictures of
                 // their own, not the photograph's frame.
-                let photo_frame = if version_wipe || three_up { None } else { photo_frame };
+                let photo_frame = if version_wipe || three_up {
+                    None
+                } else {
+                    photo_frame
+                };
 
                 // Stock trial stand-ins are already cropped by the engine (only unturned),
                 // and scale to the photograph's oriented cropped size until full-res finishes.
@@ -1561,7 +1798,11 @@ pub fn render_canvas(
                 } else {
                     crop
                 };
-                let original_crop = if version_wipe { CropSettings::default() } else { crop };
+                let original_crop = if version_wipe {
+                    CropSettings::default()
+                } else {
+                    crop
+                };
                 let (oriented_w, oriented_h) = if is_trial_stand_in {
                     let (tw, th) = oriented_cropped_dimensions(
                         primary_pic.width,
@@ -1584,7 +1825,11 @@ pub fn render_canvas(
                         .filter(|s| matches!(s.style, BorderStyle::Solid | BorderStyle::Keyline))
                 });
                 // The print's edge: its border's colour, or the photograph's own.
-                let light_edge = sheet::light_table::edge(border.and_then(|b| b.shown(oriented_w, oriented_h)).as_ref());
+                let light_edge = sheet::light_table::edge(
+                    border
+                        .and_then(|b| b.shown(oriented_w, oriented_h))
+                        .as_ref(),
+                );
                 // Effective zoom (physical pixels per document pixel): fitted
                 // between the caption's and the label's bands. The print fits
                 // the photograph's own frame even when Preview quality gave
@@ -1641,7 +1886,12 @@ pub fn render_canvas(
                 let image_w = oriented_w as f64 * effective_zoom / sf as f64;
                 let image_h = oriented_h as f64 * effective_zoom / sf as f64;
                 let doc = rect_of(photo_bounds);
-                let image_rect = Rect::new(doc.mid_x() - image_w / 2.0, doc.mid_y() - image_h / 2.0, image_w, image_h);
+                let image_rect = Rect::new(
+                    doc.mid_x() - image_w / 2.0,
+                    doc.mid_y() - image_h / 2.0,
+                    image_w,
+                    image_h,
+                );
 
                 // Compute visible source region for zoomed-in (>= 100%) native tile mode.
                 let use_zoomed_tile =
@@ -1682,9 +1932,9 @@ pub fn render_canvas(
                 // The overlay raster covers the whole shown crop; it fits only
                 // when the whole photograph is on screen, even when the preview
                 // is small enough to draw as a full-frame tile.
-                let whole_photo = visible_region
-                    .as_ref()
-                    .is_none_or(|r| r.x == 0 && r.y == 0 && r.width >= oriented_w && r.height >= oriented_h);
+                let whole_photo = visible_region.as_ref().is_none_or(|r| {
+                    r.x == 0 && r.y == 0 && r.width >= oriented_w && r.height >= oriented_h
+                });
 
                 let (prepared_primary, prepared_original) = entity.update(cx, |this, _cx| {
                     this.canvas.zoom = effective_zoom;
@@ -1714,7 +1964,10 @@ pub fn render_canvas(
                     } else {
                         None
                     };
-                    if prim.as_ref().is_some_and(|prepared| prepared.region.is_none()) {
+                    if prim
+                        .as_ref()
+                        .is_some_and(|prepared| prepared.region.is_none())
+                    {
                         this.canvas.whole_revision = this.model.revision();
                     }
 
@@ -1749,178 +2002,216 @@ pub fn render_canvas(
                 };
                 // A light under the print when its edge sinks into the sheet;
                 // fitted only: zoomed in, the print has no edges on screen.
-                if let Some(print) = print_rect.filter(|_| !zoomed && !scene.failed && !scene.high_contrast && !hide_photo)
+                if let Some(print) = print_rect
+                    .filter(|_| !zoomed && !scene.failed && !scene.high_contrast && !hide_photo)
                     && let Some(light) = sheet::light_table::light(scene.ink.sheet, light_edge)
                 {
                     use sheet::light_table::{BLUR, CORNER_RADIUS, SPREAD};
                     window.paint_drop_shadows(
                         print::bounds(print),
                         Corners::all(px(CORNER_RADIUS as f32)),
-                        &[BoxShadow { inset: false, color: hex(light), offset: point(px(0.0), px(0.0)), blur_radius: px(BLUR as f32), spread_radius: px(SPREAD as f32) }],
+                        &[BoxShadow {
+                            inset: false,
+                            color: hex(light),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(BLUR as f32),
+                            spread_radius: px(SPREAD as f32),
+                        }],
                     );
                 }
 
                 // Clip the photograph to its band.
-                window.with_content_mask(Some(ContentMask { bounds: print::bounds(band) }), |window| {
-                    // When zoomed in with a Solid/Keyline border, paint the color-managed mat quad behind the native photo tile.
-                    if use_zoomed_tile {
-                        if let Some(b) = active_border {
-                            let mat_color =
-                                color_manage_border_hsla(b.color, profile.transform.as_deref());
-                            window.paint_quad(fill(photo_bounds, mat_color));
+                window.with_content_mask(
+                    Some(ContentMask {
+                        bounds: print::bounds(band),
+                    }),
+                    |window| {
+                        // When zoomed in with a Solid/Keyline border, paint the color-managed mat quad behind the native photo tile.
+                        if use_zoomed_tile {
+                            if let Some(b) = active_border {
+                                let mat_color =
+                                    color_manage_border_hsla(b.color, profile.transform.as_deref());
+                                window.paint_quad(fill(photo_bounds, mat_color));
+                            }
                         }
-                    }
 
-                    let paint_prepared = |window: &mut Window, prep: &PreparedImage| {
-                        if hide_photo {
-                            return;
-                        }
-                        let draw_bounds = if let Some(reg) = prep.region {
-                            let photo_w_phys = (oriented_w as f64 * effective_zoom) as f32;
-                            let photo_h_phys = (oriented_h as f64 * effective_zoom) as f32;
-                            let photo_ox_phys = canvas_cx_phys - photo_w_phys * 0.5 + pan_x_phys;
-                            let photo_oy_phys = canvas_cy_phys - photo_h_phys * 0.5 + pan_y_phys;
-                            let tile_ox = photo_ox_phys + (reg.x as f64 * effective_zoom) as f32;
-                            let tile_oy = photo_oy_phys + (reg.y as f64 * effective_zoom) as f32;
-                            let tile_w = (reg.width as f64 * effective_zoom) as f32;
-                            let tile_h = (reg.height as f64 * effective_zoom) as f32;
-                            physical_to_dip_bounds(tile_ox, tile_oy, tile_w, tile_h, sf)
-                        } else {
-                            photo_bounds
-                        };
-                        let _ = window.paint_image(
-                            draw_bounds, draw_bounds,
-                            Corners::default(),
-                            prep.render_image.clone(),
-                            0,
-                            false,
-                        );
-                    };
-
-                    if split_mode {
-                        if let Some(after) = &prepared_primary {
-                            paint_prepared(window, after);
-                        }
-                        let div_x =
-                            photo_bounds.origin.x + photo_bounds.size.width * split_fraction;
-                        if let Some(before) = &prepared_original {
-                            let left_mask = Bounds {
-                                origin: bounds.origin,
-                                size: size(
-                                    (div_x - bounds.origin.x).max(px(0.0)),
-                                    bounds.size.height,
-                                ),
+                        let paint_prepared = |window: &mut Window, prep: &PreparedImage| {
+                            if hide_photo {
+                                return;
+                            }
+                            let draw_bounds = if let Some(reg) = prep.region {
+                                let photo_w_phys = (oriented_w as f64 * effective_zoom) as f32;
+                                let photo_h_phys = (oriented_h as f64 * effective_zoom) as f32;
+                                let photo_ox_phys =
+                                    canvas_cx_phys - photo_w_phys * 0.5 + pan_x_phys;
+                                let photo_oy_phys =
+                                    canvas_cy_phys - photo_h_phys * 0.5 + pan_y_phys;
+                                let tile_ox =
+                                    photo_ox_phys + (reg.x as f64 * effective_zoom) as f32;
+                                let tile_oy =
+                                    photo_oy_phys + (reg.y as f64 * effective_zoom) as f32;
+                                let tile_w = (reg.width as f64 * effective_zoom) as f32;
+                                let tile_h = (reg.height as f64 * effective_zoom) as f32;
+                                physical_to_dip_bounds(tile_ox, tile_oy, tile_w, tile_h, sf)
+                            } else {
+                                photo_bounds
                             };
-                            window.with_content_mask(
-                                Some(ContentMask { bounds: left_mask }),
-                                |window| {
-                                    paint_prepared(window, before);
-                                },
+                            let _ = window.paint_image(
+                                draw_bounds,
+                                draw_bounds,
+                                Corners::default(),
+                                prep.render_image.clone(),
+                                0,
+                                false,
                             );
-                        }
-                        if mac_wipe {
-                            // Mac wipe (`NegsApp.swift:552`): 28 pt black
-                            // capsule through the band, 2 pt white line inside.
-                            let capsule = Bounds {
-                                origin: point(div_x - px(14.0), px(band.y as f32)),
-                                size: size(px(28.0), px(band.height as f32)),
-                            };
-                            window.paint_quad(gpui::quad(
-                                capsule,
-                                Corners::all(px(14.0)),
-                                hex_alpha(0x000000, 0.38),
-                                gpui::Edges::all(px(0.0)),
-                                hex_alpha(0x000000, 0.0),
-                                gpui::BorderStyle::Solid,
-                            ));
-                            let line = Bounds {
-                                origin: point(div_x - px(1.0), px(band.y as f32) + px(6.0)),
-                                size: size(
-                                    px(2.0),
-                                    (px(band.height as f32) - px(12.0)).max(px(1.0)),
-                                ),
-                            };
-                            window.paint_quad(fill(line, hex_alpha(0xffffff, 0.95)));
-                        } else {
-                            // Crisp vertical divider line + center grip handle.
-                            let line_bounds = Bounds {
-                                origin: point(div_x - px(1.0), photo_bounds.origin.y),
-                                size: size(px(2.0), photo_bounds.size.height),
-                            };
-                            window.paint_quad(fill(line_bounds, accent));
+                        };
 
-                            let grip_h = px(34.0);
-                            let grip_w = px(12.0);
-                            let grip_y =
-                                photo_bounds.origin.y + (photo_bounds.size.height - grip_h) * 0.5;
-                            let grip_bounds = Bounds {
-                                origin: point(div_x - grip_w * 0.5, grip_y),
-                                size: size(grip_w, grip_h),
-                            };
-                            window.paint_quad(gpui::quad(
-                                grip_bounds,
-                                Corners::all(px(6.0)),
-                                badge_bg,
-                                gpui::Edges::all(px(1.5)),
-                                accent,
-                                gpui::BorderStyle::Solid,
-                            ));
-                        }
-                    } else if before_after {
-                        if let Some(orig) = &prepared_original {
-                            paint_prepared(window, orig);
+                        if split_mode {
+                            if let Some(after) = &prepared_primary {
+                                paint_prepared(window, after);
+                            }
+                            let div_x =
+                                photo_bounds.origin.x + photo_bounds.size.width * split_fraction;
+                            if let Some(before) = &prepared_original {
+                                let left_mask = Bounds {
+                                    origin: bounds.origin,
+                                    size: size(
+                                        (div_x - bounds.origin.x).max(px(0.0)),
+                                        bounds.size.height,
+                                    ),
+                                };
+                                window.with_content_mask(
+                                    Some(ContentMask { bounds: left_mask }),
+                                    |window| {
+                                        paint_prepared(window, before);
+                                    },
+                                );
+                            }
+                            if mac_wipe {
+                                // Mac wipe (`NegsApp.swift:552`): 28 pt black
+                                // capsule through the band, 2 pt white line inside.
+                                let capsule = Bounds {
+                                    origin: point(div_x - px(14.0), px(band.y as f32)),
+                                    size: size(px(28.0), px(band.height as f32)),
+                                };
+                                window.paint_quad(gpui::quad(
+                                    capsule,
+                                    Corners::all(px(14.0)),
+                                    hex_alpha(0x000000, 0.38),
+                                    gpui::Edges::all(px(0.0)),
+                                    hex_alpha(0x000000, 0.0),
+                                    gpui::BorderStyle::Solid,
+                                ));
+                                let line = Bounds {
+                                    origin: point(div_x - px(1.0), px(band.y as f32) + px(6.0)),
+                                    size: size(
+                                        px(2.0),
+                                        (px(band.height as f32) - px(12.0)).max(px(1.0)),
+                                    ),
+                                };
+                                window.paint_quad(fill(line, hex_alpha(0xffffff, 0.95)));
+                            } else {
+                                // Crisp vertical divider line + center grip handle.
+                                let line_bounds = Bounds {
+                                    origin: point(div_x - px(1.0), photo_bounds.origin.y),
+                                    size: size(px(2.0), photo_bounds.size.height),
+                                };
+                                window.paint_quad(fill(line_bounds, accent));
+
+                                let grip_h = px(34.0);
+                                let grip_w = px(12.0);
+                                let grip_y = photo_bounds.origin.y
+                                    + (photo_bounds.size.height - grip_h) * 0.5;
+                                let grip_bounds = Bounds {
+                                    origin: point(div_x - grip_w * 0.5, grip_y),
+                                    size: size(grip_w, grip_h),
+                                };
+                                window.paint_quad(gpui::quad(
+                                    grip_bounds,
+                                    Corners::all(px(6.0)),
+                                    badge_bg,
+                                    gpui::Edges::all(px(1.5)),
+                                    accent,
+                                    gpui::BorderStyle::Solid,
+                                ));
+                            }
+                        } else if before_after {
+                            if let Some(orig) = &prepared_original {
+                                paint_prepared(window, orig);
+                            } else if let Some(prim) = &prepared_primary {
+                                paint_prepared(window, prim);
+                            }
                         } else if let Some(prim) = &prepared_primary {
                             paint_prepared(window, prim);
+                            // The overlay was painted from the shown crop: it fits
+                            // only while the whole photograph is on screen.
+                            if !hide_photo
+                                && !scene.upside_down
+                                && whole_photo
+                                && let Some(overlay) = &scene.overlay
+                            {
+                                let _ = window.paint_image(
+                                    photo_bounds,
+                                    photo_bounds,
+                                    Corners::default(),
+                                    overlay.render_image.clone(),
+                                    0,
+                                    false,
+                                );
+                            }
+                            if !hide_photo && let Some(overlay) = &scene.mask_overlay {
+                                let _ = window.paint_image(
+                                    print::bounds(scene.mask_rect),
+                                    print::bounds(scene.mask_rect),
+                                    Corners::default(),
+                                    overlay.render_image.clone(),
+                                    0,
+                                    false,
+                                );
+                            }
+                            if !hide_photo && let Some(prompt) = &scene.prompt {
+                                paint_prompt(window, prompt, scene.mask_rect);
+                            }
                         }
-                    } else if let Some(prim) = &prepared_primary {
-                        paint_prepared(window, prim);
-                        // The overlay was painted from the shown crop: it fits
-                        // only while the whole photograph is on screen.
-                        if !hide_photo
-                            && !scene.upside_down
-                            && whole_photo
-                            && let Some(overlay) = &scene.overlay
-                        {
-                            let _ = window.paint_image(
-                                photo_bounds, photo_bounds,
-                                Corners::default(),
-                                overlay.render_image.clone(),
-                                0,
-                                false,
-                            );
+                        // Couldn't develop: the last develop all but gone under
+                        // the sheet (SwiftUI greys it at 0.12).
+                        if scene.failed && !hide_photo {
+                            window.paint_quad(fill(photo_bounds, hex_alpha(scene.ink.sheet, 0.88)));
                         }
-                        if !hide_photo
-                            && let Some(overlay) = &scene.mask_overlay
-                        {
-                            let _ = window.paint_image(
-                                print::bounds(scene.mask_rect), print::bounds(scene.mask_rect),
-                                Corners::default(),
-                                overlay.render_image.clone(),
-                                0,
-                                false,
-                            );
-                        }
-                        if !hide_photo
-                            && let Some(prompt) = &scene.prompt
-                        {
-                            paint_prompt(window, prompt, scene.mask_rect);
-                        }
-                    }
-                    // Couldn't develop: the last develop all but gone under
-                    // the sheet (SwiftUI greys it at 0.12).
-                    if scene.failed && !hide_photo {
-                        window.paint_quad(fill(photo_bounds, hex_alpha(scene.ink.sheet, 0.88)));
-                    }
-                });
+                    },
+                );
 
                 // The caption over the print, the label under it, the trim marks.
                 let mut targets = vec![];
                 if let Some(print) = print_rect.filter(|_| !hide_photo) {
                     let portrait = !zoomed && print.height > print.width;
-                    let mut p = print::Painter { window, cx, serif: scene.serif.clone(), plain: scene.plain };
-                    print::paint_caption(&mut p, canvas_rect, print, portrait, &scene.words, &scene.ink);
-                    if !zoomed && !scene.image_only && scene.croppable && !scene.failed && scene.words.prompt.is_none() {
-                        targets.extend(print::paint_trim_marks(window, print, &scene.ink, scene.hot, scene.over_print));
+                    let mut p = print::Painter {
+                        window,
+                        cx,
+                        serif: scene.serif.clone(),
+                        plain: scene.plain,
+                    };
+                    print::paint_caption(
+                        &mut p,
+                        canvas_rect,
+                        print,
+                        portrait,
+                        &scene.words,
+                        &scene.ink,
+                    );
+                    if !zoomed
+                        && !scene.image_only
+                        && scene.croppable
+                        && !scene.failed
+                        && scene.words.prompt.is_none()
+                    {
+                        targets.extend(print::paint_trim_marks(
+                            window,
+                            print,
+                            &scene.ink,
+                            scene.hot,
+                            scene.over_print,
+                        ));
                     }
                 }
                 entity.update(cx, |this, _| {
@@ -1997,14 +2288,17 @@ pub fn render_canvas(
                 && this.mask_selecting
                 && (this.canvas.prompt_path_drawing || this.canvas.prompt_box_drawing)
             {
-                if let Some(point) = source_fraction(&this.model, this.canvas.last_image_rect, this.canvas.upside_down, event.position) {
+                if let Some(point) = source_fraction(
+                    &this.model,
+                    this.canvas.last_image_rect,
+                    this.canvas.upside_down,
+                    event.position,
+                ) {
                     let point = [point[0] as f32, point[1] as f32];
                     if this.canvas.prompt_path_drawing {
-                        let far = this
-                            .mask_prompt
-                            .path
-                            .last()
-                            .is_none_or(|last| (last[0] - point[0]).hypot(last[1] - point[1]) > 0.004);
+                        let far = this.mask_prompt.path.last().is_none_or(|last| {
+                            (last[0] - point[0]).hypot(last[1] - point[1]) > 0.004
+                        });
                         if far {
                             this.mask_prompt.add_path_point(point);
                         }
@@ -2065,9 +2359,21 @@ pub fn render_canvas(
                         canvas(
                             |_, _, _| {},
                             move |_, _, window, _| {
-                                let _ = window.with_content_mask(Some(ContentMask { bounds: print::bounds(clip) }), |window| {
-                                    let _ = window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false);
-                                });
+                                let _ = window.with_content_mask(
+                                    Some(ContentMask {
+                                        bounds: print::bounds(clip),
+                                    }),
+                                    |window| {
+                                        let _ = window.paint_image(
+                                            bounds,
+                                            bounds,
+                                            Corners::default(),
+                                            image.clone(),
+                                            0,
+                                            false,
+                                        );
+                                    },
+                                );
                             },
                         )
                         .w_full()
@@ -2075,23 +2381,36 @@ pub fn render_canvas(
                     )
                     .with_animation(
                         ("develop-fade", id),
-                        Animation::new(Duration::from_millis(DEVELOP_FADE_MS)).with_easing(ease_out_quint()),
+                        Animation::new(Duration::from_millis(DEVELOP_FADE_MS))
+                            .with_easing(ease_out_quint()),
                         |el, k| el.opacity(1.0 - k),
                     ),
             )
         })
         // Couldn't develop: said where the photograph would be.
-        .when_some(failure.filter(|_| !dropping), |el, reason| el.child(develop_failure(&photo_name, reason, &ink, &theme, cx)))
+        .when_some(failure.filter(|_| !dropping), |el, reason| {
+            el.child(develop_failure(&photo_name, reason, &ink, &theme, cx))
+        })
         // Files over the canvas: the photograph gives way to where it'd go.
         .when(dropping, |el| {
-            let place = shown_print.unwrap_or_else(|| print::fit_rect(Rect::new(0.0, 0.0, canvas_origin.width, canvas_origin.height), Some(1.5)).unwrap_or_default());
-            el.child(div().absolute().inset_0().bg(canvas_bg)).child(drop_target(place, &ink, &theme))
+            let place = shown_print.unwrap_or_else(|| {
+                print::fit_rect(
+                    Rect::new(0.0, 0.0, canvas_origin.width, canvas_origin.height),
+                    Some(1.5),
+                )
+                .unwrap_or_default()
+            });
+            el.child(div().absolute().inset_0().bg(canvas_bg))
+                .child(drop_target(place, &ink, &theme))
         })
         // Developing, Updating or Loading original, 16 below the top of
         // the photograph's visible part, centred on it.
         .when_some(badge, |el, title| {
             let canvas = Rect::new(0.0, 0.0, canvas_origin.width, canvas_origin.height);
-            let visible = shown_print.map(|p| p.intersection(&canvas)).filter(|v| v.width > 0.0).unwrap_or(Rect::new(0.0, print::CAPTION_BAND, canvas.width, 0.0));
+            let visible = shown_print
+                .map(|p| p.intersection(&canvas))
+                .filter(|v| v.width > 0.0)
+                .unwrap_or(Rect::new(0.0, print::CAPTION_BAND, canvas.width, 0.0));
             el.child(
                 div()
                     .absolute()
@@ -2107,7 +2426,12 @@ pub fn render_canvas(
 }
 
 /// Files dragged over the canvas: whether they're over it now.
-fn track_drop(this: &mut NegsApp, event: &DragMoveEvent<ExternalPaths>, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn track_drop(
+    this: &mut NegsApp,
+    event: &DragMoveEvent<ExternalPaths>,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     let inside = event.bounds.contains(&event.event.position);
     if this.canvas.dropping != inside {
         this.canvas.dropping = inside;
@@ -2117,8 +2441,17 @@ fn track_drop(this: &mut NegsApp, event: &DragMoveEvent<ExternalPaths>, _window:
 
 /// Where a dropped file goes (`EmptyCanvas`, dropping): an accent outline
 /// 12 outside the print's place, r 4, and "drop to open it" in it.
-fn drop_target(place: Rect, ink: &SheetInk, theme: &crate::theme_gpui::GpuiTheme) -> impl IntoElement {
-    let ring = Rect::new(place.x - 12.0, place.y - 12.0, place.width + 24.0, place.height + 24.0);
+fn drop_target(
+    place: Rect,
+    ink: &SheetInk,
+    theme: &crate::theme_gpui::GpuiTheme,
+) -> impl IntoElement {
+    let ring = Rect::new(
+        place.x - 12.0,
+        place.y - 12.0,
+        place.width + 24.0,
+        place.height + 24.0,
+    );
     let (font, size_) = theme.serif_spec(22.0, 400.0, true);
     div()
         .absolute()
@@ -2140,7 +2473,11 @@ fn drop_target(place: Rect, ink: &SheetInk, theme: &crate::theme_gpui::GpuiTheme
 
 /// `DevelopTag`: the word in serif 17 italic over a short accent mark
 /// running along a line, on the theme's ground at 0.78.
-fn develop_tag(title: impl Into<gpui::SharedString>, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window) -> impl IntoElement {
+fn develop_tag(
+    title: impl Into<gpui::SharedString>,
+    theme: &crate::theme_gpui::GpuiTheme,
+    window: &mut Window,
+) -> impl IntoElement {
     let (font, size_) = theme.serif_spec(17.0, 400.0, true);
     let still = crate::motion::reduced();
     if !still {
@@ -2162,7 +2499,13 @@ fn develop_tag(title: impl Into<gpui::SharedString>, theme: &crate::theme_gpui::
             };
             window.paint_quad(fill(b, track));
             window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                window.paint_quad(fill(Bounds { origin: point(b.origin.x + px(x), b.origin.y), size: size(px(seg), px(1.0)) }, accent));
+                window.paint_quad(fill(
+                    Bounds {
+                        origin: point(b.origin.x + px(x), b.origin.y),
+                        size: size(px(seg), px(1.0)),
+                    },
+                    accent,
+                ));
             });
         },
     )
@@ -2180,8 +2523,21 @@ fn develop_tag(title: impl Into<gpui::SharedString>, theme: &crate::theme_gpui::
         .bg(hex_alpha(theme.tokens.hex.bg, 0.78))
         .border_1()
         .border_color(theme.paper.opacity(0.08))
-        .shadow(vec![BoxShadow { inset: false, color: gpui::black().opacity(0.4 * theme.tokens.shadow_strength()), offset: point(px(0.0), px(4.0)), blur_radius: px(8.0), spread_radius: px(0.0) }])
-        .child(div().font(font).text_size(px(size_)).text_color(theme.paper).whitespace_nowrap().child(title.into()))
+        .shadow(vec![BoxShadow {
+            inset: false,
+            color: gpui::black().opacity(0.4 * theme.tokens.shadow_strength()),
+            offset: point(px(0.0), px(4.0)),
+            blur_radius: px(8.0),
+            spread_radius: px(0.0),
+        }])
+        .child(
+            div()
+                .font(font)
+                .text_size(px(size_))
+                .text_color(theme.paper)
+                .whitespace_nowrap()
+                .child(title.into()),
+        )
         .child(line)
 }
 
@@ -2193,11 +2549,22 @@ fn running_epoch() -> &'static std::time::Instant {
 /// `DevelopFailure`: "DSC_2650.NEF couldn't be developed" in serif 24 600,
 /// the reason in serif 16 italic, and Try Again, centred between the
 /// caption's and the label's bands in the sheet's inks.
-fn develop_failure(name: &str, reason: String, ink: &SheetInk, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> impl IntoElement {
+fn develop_failure(
+    name: &str,
+    reason: String,
+    ink: &SheetInk,
+    theme: &crate::theme_gpui::GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> impl IntoElement {
     let (head_font, head_size) = theme.serif_spec(24.0, 600.0, false);
     let (reason_font, reason_size) = theme.serif_spec(16.0, 400.0, true);
-    let (button_font, button_size) = theme.serif_spec(crate::theme_gpui::scale::OUTLINED_BUTTON, 500.0, false);
-    let name = if name.is_empty() { "The photograph".to_string() } else { name.to_string() };
+    let (button_font, button_size) =
+        theme.serif_spec(crate::theme_gpui::scale::OUTLINED_BUTTON, 500.0, false);
+    let name = if name.is_empty() {
+        "The photograph".to_string()
+    } else {
+        name.to_string()
+    };
     let (track, dim, paper) = (hex(ink.track), hex(ink.dim), hex(ink.paper));
     div()
         .absolute()
@@ -2212,8 +2579,21 @@ fn develop_failure(name: &str, reason: String, ink: &SheetInk, theme: &crate::th
         .justify_center()
         .gap(px(10.0))
         .text_center()
-        .child(div().font(head_font).text_size(px(head_size)).text_color(paper).child(format!("{name} couldn\u{2019}t be developed")))
-        .child(div().font(reason_font).text_size(px(reason_size)).line_height(px(reason_size * 1.25 + 4.0)).text_color(hex(ink.label)).child(reason))
+        .child(
+            div()
+                .font(head_font)
+                .text_size(px(head_size))
+                .text_color(paper)
+                .child(format!("{name} couldn\u{2019}t be developed")),
+        )
+        .child(
+            div()
+                .font(reason_font)
+                .text_size(px(reason_size))
+                .line_height(px(reason_size * 1.25 + 4.0))
+                .text_color(hex(ink.label))
+                .child(reason),
+        )
         .child(
             div()
                 .id("develop-retry")
@@ -2248,12 +2628,22 @@ fn xy(p: Point<Pixels>) -> (f64, f64) {
 
 /// A press on the canvas: Prep's pickers, crop's handles and dial, the
 /// label's names and marks, else the split line, a pan or a double-click zoom.
-fn mouse_down(this: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn mouse_down(
+    this: &mut NegsApp,
+    event: &MouseDownEvent,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     let (x, y) = xy(event.position);
     let p = negs_app::crop::Point { x, y };
     // The RAW balance eyedropper reads the photograph where it was clicked.
     if this.inspector.wb_picking && this.model.prefs.tab() == "Light" {
-        if let Some(point) = source_fraction(&this.model, this.canvas.last_image_rect, this.canvas.upside_down, event.position) {
+        if let Some(point) = source_fraction(
+            &this.model,
+            this.canvas.last_image_rect,
+            this.canvas.upside_down,
+            event.position,
+        ) {
             this.model.pick_white_balance(point[0], point[1]);
         }
         this.inspector.wb_picking = false;
@@ -2275,7 +2665,12 @@ fn mouse_down(this: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, 
     }
     if this.model.prefs.tab() == "Masks" && !this.model.cropping() && this.mask_selecting {
         // Select object: drag a path or box, or click a point; release runs SAM.
-        if let Some(point) = source_fraction(&this.model, this.canvas.last_image_rect, this.canvas.upside_down, event.position) {
+        if let Some(point) = source_fraction(
+            &this.model,
+            this.canvas.last_image_rect,
+            this.canvas.upside_down,
+            event.position,
+        ) {
             let point = [point[0] as f32, point[1] as f32];
             crate::masks_ai::snapshot_prompt(this);
             this.mask_candidate = None;
@@ -2302,8 +2697,11 @@ fn mouse_down(this: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, 
         // A first stroke makes its own brush layer; New brush does the same
         // before the pointer reaches the canvas.
         if this.model.selected_mask().is_none() && this.model.source_size.0 > 0 {
-            let image = negs_app::masks::blank_for(this.model.source_size.0, this.model.source_size.1);
-            let _ = this.model.add_mask(negs_app::masks::MaskSource::Brush, &image);
+            let image =
+                negs_app::masks::blank_for(this.model.source_size.0, this.model.source_size.1);
+            let _ = this
+                .model
+                .add_mask(negs_app::masks::MaskSource::Brush, &image);
             this.after_model_update(cx);
         }
         let (canvas, model) = (&mut this.canvas, &this.model);
@@ -2365,10 +2763,18 @@ fn hover(this: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<NegsApp>) 
     let hot = print::hit(&this.canvas.targets, p);
     let over = this.canvas.print_rect.is_some_and(|r| r.contains(p));
     let crop_hover = match (&this.model.crop_session, this.canvas.crop_drag) {
-        (Some(session), None) => crop_view::target_at(rect_of(this.canvas.last_canvas_bounds), session, p),
+        (Some(session), None) => {
+            crop_view::target_at(rect_of(this.canvas.last_canvas_bounds), session, p)
+        }
         _ => this.canvas.crop_hover,
     };
-    if (hot, over, crop_hover) != (this.canvas.hot, this.canvas.over_print, this.canvas.crop_hover) {
+    if (hot, over, crop_hover)
+        != (
+            this.canvas.hot,
+            this.canvas.over_print,
+            this.canvas.crop_hover,
+        )
+    {
         this.canvas.hot = hot;
         this.canvas.over_print = over;
         this.canvas.crop_hover = crop_hover;
@@ -2377,8 +2783,14 @@ fn hover(this: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<NegsApp>) 
 }
 
 /// A crop drag anywhere in the window (from the root's mouse move).
-pub fn crop_drag_move(this: &mut NegsApp, position: Point<Pixels>, cx: &mut Context<NegsApp>) -> bool {
-    let Some(drag) = this.canvas.crop_drag else { return false };
+pub fn crop_drag_move(
+    this: &mut NegsApp,
+    position: Point<Pixels>,
+    cx: &mut Context<NegsApp>,
+) -> bool {
+    let Some(drag) = this.canvas.crop_drag else {
+        return false;
+    };
     let canvas = rect_of(this.canvas.last_canvas_bounds);
     let (x, y) = xy(position);
     if let Some(session) = this.model.crop_session.as_mut() {
@@ -2405,7 +2817,10 @@ pub fn pointer_up(app: &mut NegsApp, position: Point<Pixels>, cx: &mut Context<N
         return;
     }
     if let Some((target, _)) = app.canvas.pressed.take() {
-        let p = negs_app::crop::Point { x: f32::from(position.x) as f64, y: f32::from(position.y) as f64 };
+        let p = negs_app::crop::Point {
+            x: f32::from(position.x) as f64,
+            y: f32::from(position.y) as f64,
+        };
         if print::hit(&app.canvas.targets, p) == Some(target) {
             act(app, target, position, cx);
         }
@@ -2418,7 +2833,9 @@ pub fn pointer_up(app: &mut NegsApp, position: Point<Pixels>, cx: &mut Context<N
 
 /// The crop drag's button came up.
 pub fn crop_drag_end(this: &mut NegsApp, cx: &mut Context<NegsApp>) -> bool {
-    let Some(drag) = this.canvas.crop_drag.take() else { return false };
+    let Some(drag) = this.canvas.crop_drag.take() else {
+        return false;
+    };
     if let Some(session) = this.model.crop_session.as_mut() {
         crop_view::release(session, drag);
     }
@@ -2489,7 +2906,12 @@ fn render_compare(app: &mut NegsApp, ink: SheetInk, cx: &mut Context<NegsApp>) -
                     let _ = window.drop_image(image);
                 }
             });
-            let mut p = print::Painter { window, cx, serif: serif.clone(), plain };
+            let mut p = print::Painter {
+                window,
+                cx,
+                serif: serif.clone(),
+                plain,
+            };
             crate::compare_view::paint(&entity, &mut p, rect_of(bounds), &ink, &tokens);
         },
     )
@@ -2519,7 +2941,9 @@ fn render_compare(app: &mut NegsApp, ink: SheetInk, cx: &mut Context<NegsApp>) -
             cx.listener(|this, event: &MouseUpEvent, _window, cx| {
                 if let Some((target, _)) = this.canvas.pressed.take() {
                     let (x, y) = xy(event.position);
-                    if print::hit(&this.compare.targets, negs_app::crop::Point { x, y }) == Some(target) {
+                    if print::hit(&this.compare.targets, negs_app::crop::Point { x, y })
+                        == Some(target)
+                    {
                         act(this, target, event.position, cx);
                     }
                     cx.notify();
@@ -2544,7 +2968,12 @@ fn render_compare(app: &mut NegsApp, ink: SheetInk, cx: &mut Context<NegsApp>) -
 /// marks where the print will go, "Open a photograph" with Open the word
 /// to click, a line about the app, where to drop a file, and the recent
 /// photographs where the label goes.
-fn render_empty_state(app: &NegsApp, ink: &SheetInk, window: &mut Window, cx: &mut Context<NegsApp>) -> impl IntoElement {
+fn render_empty_state(
+    app: &NegsApp,
+    ink: &SheetInk,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> impl IntoElement {
     let theme = &app.theme;
     let canvas = rect_of(app.canvas.last_canvas_bounds);
     let entity = cx.entity().clone();
@@ -2573,7 +3002,15 @@ fn render_empty_state(app: &NegsApp, ink: &SheetInk, window: &mut Window, cx: &m
         return root.child(drop_target(place, ink, theme));
     }
     for (m, _) in print::trim_marks(place) {
-        root = root.child(div().absolute().left(px(m.x as f32)).top(px(m.y as f32)).w(px(m.width as f32)).h(px(m.height as f32)).bg(hex(ink.track)));
+        root = root.child(
+            div()
+                .absolute()
+                .left(px(m.x as f32))
+                .top(px(m.y as f32))
+                .w(px(m.width as f32))
+                .h(px(m.height as f32))
+                .bg(hex(ink.track)),
+        );
     }
     let (head_font, head_size) = theme.serif_spec(26.0, 600.0, false);
     let (tag_font, tag_size) = theme.serif_spec(16.0, 400.0, true);
@@ -2581,48 +3018,93 @@ fn render_empty_state(app: &NegsApp, ink: &SheetInk, window: &mut Window, cx: &m
     let (track, dim) = (hex(ink.track), hex(ink.dim));
     let open_help = "Open a photograph or a folder (Ctrl+O)";
     // The words, centred on the whole canvas, 24 in from its sides.
-    root = root.child(
-        div()
-            .absolute()
-            .inset_0()
-            .px(px(24.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .text_center()
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .whitespace_nowrap()
-                    .font(head_font)
-                    .text_size(px(head_size))
-                    .text_color(hex(ink.paper))
-                    .child(
-                        div()
-                            .id("empty-open")
-                            .relative()
-                            .cursor_pointer()
-                            .tooltip(crate::tooltip::tip(open_help, theme))
-                            .group("empty-open")
-                            .on_click(cx.listener(|this, _, window, cx| this.prompt_open_photo(window, cx)))
-                            .child(div().absolute().left_0().right_0().bottom(px(-1.0)).h(px(1.5)).bg(track).group_hover("empty-open", move |s| s.bg(dim)))
-                            .child("Open"),
-                    )
-                    .child(div().child("\u{a0}a photograph or a folder")),
-            )
-            .child(div().pt(px(10.0)).font(tag_font).text_size(px(tag_size)).text_color(hex(ink.label)).child("Explore film stocks, shape the print, and make it your own."))
-            .child(div().pt(px(16.0)).font(drop_font.clone()).text_size(px(drop_size)).text_color(dim).child("or drop a RAW, TIFF, PNG or JPEG file, or a folder of them, here")),
-    );
+    root =
+        root.child(
+            div()
+                .absolute()
+                .inset_0()
+                .px(px(24.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .whitespace_nowrap()
+                        .font(head_font)
+                        .text_size(px(head_size))
+                        .text_color(hex(ink.paper))
+                        .child(
+                            div()
+                                .id("empty-open")
+                                .relative()
+                                .cursor_pointer()
+                                .tooltip(crate::tooltip::tip(open_help, theme))
+                                .group("empty-open")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.prompt_open_photo(window, cx)
+                                }))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom(px(-1.0))
+                                        .h(px(1.5))
+                                        .bg(track)
+                                        .group_hover("empty-open", move |s| s.bg(dim)),
+                                )
+                                .child("Open"),
+                        )
+                        .child(div().child("\u{a0}a photograph or a folder")),
+                )
+                .child(
+                    div()
+                        .pt(px(10.0))
+                        .font(tag_font)
+                        .text_size(px(tag_size))
+                        .text_color(hex(ink.label))
+                        .child("Explore film stocks, shape the print, and make it your own."),
+                )
+                .child(
+                    div()
+                        .pt(px(16.0))
+                        .font(drop_font.clone())
+                        .text_size(px(drop_size))
+                        .text_color(dim)
+                        .child("or drop a RAW, TIFF, PNG or JPEG file, or a folder of them, here"),
+                ),
+        );
     // The recent photographs where the label goes: as many as fit whole.
-    let recent: Vec<std::path::PathBuf> = app.model.prefs.recent_files.iter().take(5).cloned().collect();
+    let recent: Vec<std::path::PathBuf> = app
+        .model
+        .prefs
+        .recent_files
+        .iter()
+        .take(5)
+        .cloned()
+        .collect();
     if !recent.is_empty() {
         let (name_font, name_size) = theme.serif_spec(17.5, 400.0, false);
         let room = (canvas.width - place.x - print::MARGIN) as f32;
         let measure = |window: &mut Window, text: &str, font: &gpui::Font, size_: f32| {
-            let run = gpui::TextRun { len: text.len(), font: font.clone(), color: dim, background_color: None, underline: None, strikethrough: None };
-            f32::from(window.text_system().shape_line(text.to_string().into(), px(size_), &[run], None).width)
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: dim,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(
+                window
+                    .text_system()
+                    .shape_line(text.to_string().into(), px(size_), &[run], None)
+                    .width,
+            )
         };
         let mut used = measure(window, "Recent", &drop_font, drop_size);
         let mut row = div()
@@ -2633,7 +3115,13 @@ fn render_empty_state(app: &NegsApp, ink: &SheetInk, window: &mut Window, cx: &m
             .items_baseline()
             .gap(px(18.0))
             .whitespace_nowrap()
-            .child(div().font(drop_font).text_size(px(drop_size)).text_color(dim).child("Recent"));
+            .child(
+                div()
+                    .font(drop_font)
+                    .text_size(px(drop_size))
+                    .text_color(dim)
+                    .child("Recent"),
+            );
         for (i, path) in recent.into_iter().enumerate() {
             let name = negs_app::model::file_name(&path);
             used += 18.0 + measure(window, &name, &name_font, name_size);
@@ -2659,7 +3147,15 @@ fn render_empty_state(app: &NegsApp, ink: &SheetInk, window: &mut Window, cx: &m
                         this.after_model_update(cx);
                         cx.notify();
                     }))
-                    .child(div().absolute().left_0().right_0().bottom(px(-1.0)).h(px(1.0)).group_hover(group, move |s| s.bg(track)))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(-1.0))
+                            .h(px(1.0))
+                            .group_hover(group, move |s| s.bg(track)),
+                    )
                     .child(name),
             );
         }
@@ -2713,7 +3209,11 @@ mod tests {
         // Standard and Low previews of one photograph print at one size.
         let standard = fit_zoom(canvas, 2.0, 1620.0, 1080.0, fw, fh);
         let low = fit_zoom(canvas, 2.0, 810.0, 540.0, fw, fh);
-        assert!((standard * 1620.0 - fitted).abs() < 1e-6, "{}", standard * 1620.0);
+        assert!(
+            (standard * 1620.0 - fitted).abs() < 1e-6,
+            "{}",
+            standard * 1620.0
+        );
         assert!((low * 810.0 - fitted).abs() < 1e-6, "{}", low * 810.0);
         // A photograph smaller than the band prints at its own pixels.
         let small = fit_zoom(canvas, 2.0, 76.0, 50.0, 300.0, 200.0);
@@ -2778,7 +3278,10 @@ mod tests {
     #[test]
     fn zoom_and_view_reset_end_pan_and_split_drags() {
         let mut canvas = CanvasState::default();
-        let start = Point { x: px(10.0), y: px(20.0) };
+        let start = Point {
+            x: px(10.0),
+            y: px(20.0),
+        };
         for action in 0..4 {
             canvas.dragging_pan = Some((start, canvas.pan));
             canvas.dragging_split = true;
@@ -2786,17 +3289,30 @@ mod tests {
                 0 => canvas.zoom_by(1.25),
                 1 => canvas.reset_fit(),
                 2 => canvas.set_actual_size(),
-                _ => canvas.restore_view(CanvasView { fit: false, zoom: 2.0, pan: (4.0, 5.0) }),
+                _ => canvas.restore_view(CanvasView {
+                    fit: false,
+                    zoom: 2.0,
+                    pan: (4.0, 5.0),
+                }),
             }
-            assert!(canvas.dragging_pan.is_none(), "pan drag survived action {action}");
-            assert!(!canvas.dragging_split, "split drag survived action {action}");
+            assert!(
+                canvas.dragging_pan.is_none(),
+                "pan drag survived action {action}"
+            );
+            assert!(
+                !canvas.dragging_split,
+                "split drag survived action {action}"
+            );
         }
     }
 
     #[test]
     fn cancel_and_release_drop_every_canvas_gesture() {
         let mut canvas = CanvasState::default();
-        let start = Point { x: px(10.0), y: px(20.0) };
+        let start = Point {
+            x: px(10.0),
+            y: px(20.0),
+        };
         // Release drops pan and split drags.
         canvas.dragging_pan = Some((start, (0.0, 0.0)));
         canvas.dragging_split = true;
@@ -2817,17 +3333,28 @@ mod tests {
         canvas.pressed = Some((Target::Lock, (0.0, 0.0)));
         assert!(canvas.cancel_pointer_gestures());
         assert!(!canvas.cancel_pointer_gestures());
-        assert!(!canvas.prompt_started && !canvas.prompt_path_drawing && !canvas.prompt_box_drawing);
+        assert!(
+            !canvas.prompt_started && !canvas.prompt_path_drawing && !canvas.prompt_box_drawing
+        );
         assert!(canvas.mask_stroke.is_none() && canvas.pressed.is_none());
     }
 
     #[test]
     fn a_click_reads_where_it_fell_on_the_photograph() {
         let photo = Rect::new(100.0, 50.0, 400.0, 200.0);
-        assert_eq!(shown_fraction(photo, (300.0, 100.0), false), Some([0.5, 0.25]));
-        assert_eq!(shown_fraction(photo, (300.0, 100.0), true), Some([0.5, 0.75]));
+        assert_eq!(
+            shown_fraction(photo, (300.0, 100.0), false),
+            Some([0.5, 0.25])
+        );
+        assert_eq!(
+            shown_fraction(photo, (300.0, 100.0), true),
+            Some([0.5, 0.75])
+        );
         let outside = shown_fraction(photo, (90.0, 100.0), false).unwrap();
         assert!(outside[0] < 0.0);
-        assert_eq!(shown_fraction(Rect::new(0.0, 0.0, 0.0, 0.0), (1.0, 1.0), false), None);
+        assert_eq!(
+            shown_fraction(Rect::new(0.0, 0.0, 0.0, 0.0), (1.0, 1.0), false),
+            None
+        );
     }
 }

@@ -438,6 +438,10 @@ impl Worker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log));
+        #[cfg(target_os = "linux")]
+        cmd.env("SPEKTRAFILM_BACKEND", "wgpu")
+            .env("SPEKTRAFILM_REQUIRE_GPU", "1")
+            .env("MESA_VK_DEVICE_SELECT", "1002:67ef");
         if self.background {
             platform::configure_command_below_normal(&mut cmd);
         } else {

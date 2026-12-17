@@ -20,17 +20,19 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, Font, FontWeight, Hsla, InteractiveElement, IntoElement, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, ScrollDelta,
-    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, fill, font, point,
-    px, size,
+    AnyElement, App, Bounds, ContentMask, Context, Font, FontWeight, Hsla, InteractiveElement,
+    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PathBuilder, Pixels, Point, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, fill, font, point, px, size,
 };
 use negs_app::model::{Model, dirty, is_photo};
 use negs_app::sheet_rules::{self as rules, StripLayout, ThumbSize};
 use negs_library::{Flag, Item, Selection, Summary};
 
 use crate::NegsApp;
-use crate::marks_gpui::{BoxInk, paint_box, paint_cross, paint_dot, paint_highlighter, paint_pencil, paint_star};
+use crate::marks_gpui::{
+    BoxInk, paint_box, paint_cross, paint_dot, paint_highlighter, paint_pencil, paint_star,
+};
 use crate::marks_raster::{Mark, MarkSprites, Sprite};
 use crate::theme_gpui::{GpuiTheme, hex};
 use crate::thumbs::{self, Thumb, Thumbs, Want};
@@ -155,7 +157,13 @@ impl StripState {
         }
         let x = f32::from(b.origin.x) + (self.layout.xs[index] - self.scroll) as f32;
         let y = f32::from(b.origin.y) + rules::STRIP_TOP as f32;
-        Some(Bounds { origin: point(px(x), px(y)), size: size(px(self.layout.widths[index] as f32), px(rules::PICTURE as f32)) })
+        Some(Bounds {
+            origin: point(px(x), px(y)),
+            size: size(
+                px(self.layout.widths[index] as f32),
+                px(rules::PICTURE as f32),
+            ),
+        })
     }
 
     /// The frames in view (no margin), for flights and the bench.
@@ -177,14 +185,20 @@ impl StripState {
 
     fn clamp(&mut self) {
         let visible = self.visible_width();
-        self.scroll = self.scroll.max(0.0).min((self.layout.width - visible).max(0.0));
+        self.scroll = self
+            .scroll
+            .max(0.0)
+            .min((self.layout.width - visible).max(0.0));
     }
 }
 
 /// The strip shows: a photograph open, the strip on (F6), no tray open.
 pub fn shown(app: &NegsApp) -> bool {
     // Compare has no strip: its height goes to the photographs.
-    app.model.prefs.filmstrip_visible && app.model.source.is_some() && app.model.tray_shown().is_none() && (app.model.comparison().is_none() || app.grid.covers())
+    app.model.prefs.filmstrip_visible
+        && app.model.source.is_some()
+        && app.model.tray_shown().is_none()
+        && (app.model.comparison().is_none() || app.grid.covers())
 }
 
 /// Explorer's / Finder's order: `IMG_2` before `IMG_10`, case folded.
@@ -224,7 +238,9 @@ pub fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 fn scan(folder: &Path) -> Vec<PathBuf> {
-    let Ok(read) = std::fs::read_dir(folder) else { return vec![] };
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return vec![];
+    };
     let mut files: Vec<PathBuf> = read
         .flatten()
         .filter(|e| e.metadata().is_ok_and(|m| m.is_file()))
@@ -232,7 +248,12 @@ fn scan(folder: &Path) -> Vec<PathBuf> {
         .map(|e| folder.join(e.file_name()))
         .filter(|p| is_photo(p))
         .collect();
-    files.sort_by(|a, b| natural_order(&a.file_name().unwrap_or_default().to_string_lossy(), &b.file_name().unwrap_or_default().to_string_lossy()));
+    files.sort_by(|a, b| {
+        natural_order(
+            &a.file_name().unwrap_or_default().to_string_lossy(),
+            &b.file_name().unwrap_or_default().to_string_lossy(),
+        )
+    });
     files
 }
 
@@ -252,7 +273,12 @@ pub fn cells(model: &Model, files: &[PathBuf]) -> Vec<Cell> {
                 Cell {
                     want: thumbs::want(model, &item, unedited.as_deref()),
                     name: negs_app::model::file_name(&photo.file.path),
-                    summary: Summary { rating: photo.rating, flag: photo.flag, edited: photo.edited, problem: photo.problem.clone() },
+                    summary: Summary {
+                        rating: photo.rating,
+                        flag: photo.flag,
+                        edited: photo.edited,
+                        problem: photo.problem.clone(),
+                    },
                     open: open.as_ref() == Some(&photo.file.path),
                     selected: selected.contains(&item),
                     pair: false,
@@ -280,10 +306,17 @@ pub fn cells(model: &Model, files: &[PathBuf]) -> Vec<Cell> {
         None => files
             .iter()
             .map(|path| Cell {
-                want: Want { item: Item::photo(path), key: None, loose: None },
+                want: Want {
+                    item: Item::photo(path),
+                    key: None,
+                    loose: None,
+                },
                 name: negs_app::model::file_name(path),
                 summary: Summary::default(),
-                open: model.source.as_ref().is_some_and(|s| negs_app::session::same_path(s, path)),
+                open: model
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| negs_app::session::same_path(s, path)),
                 selected: false,
                 pair: false,
             })
@@ -297,7 +330,12 @@ pub fn sync(app: &mut NegsApp) {
     if !shown(app) {
         return;
     }
-    let folder = app.model.source.as_ref().and_then(|s| s.parent()).map(Path::to_path_buf);
+    let folder = app
+        .model
+        .source
+        .as_ref()
+        .and_then(|s| s.parent())
+        .map(Path::to_path_buf);
     if app.model.shelf.library.is_none()
         && let Some(folder) = folder
         && app.strip.listed != Some(folder.clone())
@@ -324,13 +362,21 @@ pub fn sync(app: &mut NegsApp) {
 
 fn relist(app: &mut NegsApp) {
     let cells = cells(&app.model, &app.strip.files);
-    let widths: Vec<f64> = cells.iter().map(|c| rules::frame_width(app.thumbs.ratio(&c.want))).collect();
+    let widths: Vec<f64> = cells
+        .iter()
+        .map(|c| rules::frame_width(app.thumbs.ratio(&c.want)))
+        .collect();
     let strip = &mut app.strip;
     let layout = StripLayout::new(widths);
     let visible = strip.visible_width();
     let open_index = cells.iter().position(|c| c.open);
     let open_item = open_index.map(|i| cells[i].want.item.clone());
-    let same_list = strip.cells.len() == cells.len() && strip.cells.iter().zip(&cells).all(|(a, b)| a.want.item == b.want.item);
+    let same_list = strip.cells.len() == cells.len()
+        && strip
+            .cells
+            .iter()
+            .zip(&cells)
+            .all(|(a, b)| a.want.item == b.want.item);
     if open_item != strip.open {
         // Another photograph opened: it glides to the middle (at once the
         // first time, or when it's far away). If real bounds haven't arrived
@@ -340,7 +386,9 @@ fn relist(app: &mut NegsApp) {
             strip.glide = None;
             strip.scroll = 0.0;
         } else {
-            let target = open_index.map_or(0.0, |i| rules::centred(layout.middle(i), visible, layout.width));
+            let target = open_index.map_or(0.0, |i| {
+                rules::centred(layout.middle(i), visible, layout.width)
+            });
             let near = strip.open.is_some() && (target - strip.scroll).abs() < visible * 1.5;
             strip.glide = near.then(|| (strip.scroll, target, Instant::now()));
             if !near {
@@ -351,7 +399,9 @@ fn relist(app: &mut NegsApp) {
         strip.open = open_item;
     } else if same_list && strip.layout != layout && visible > 0.0 {
         // Shapes were read: the frame in the middle stays where it is.
-        let anchor = open_index.or_else(|| strip.layout.index_at(strip.scroll + visible / 2.0)).unwrap_or(0);
+        let anchor = open_index
+            .or_else(|| strip.layout.index_at(strip.scroll + visible / 2.0))
+            .unwrap_or(0);
         if anchor < layout.count() {
             strip.scroll = rules::hold(&strip.layout, &layout, anchor, strip.scroll, visible);
         }
@@ -376,13 +426,21 @@ fn request(app: &mut NegsApp) {
     let on_screen: Vec<usize> = range.clone().collect();
     let open = strip.open_index();
     let ahead = rules::prefetch_order(strip.cells.len(), &on_screen, open);
-    let wants: Vec<&Want> = on_screen.iter().chain(&ahead).map(|&i| &strip.cells[i].want).collect();
+    let wants: Vec<&Want> = on_screen
+        .iter()
+        .chain(&ahead)
+        .map(|&i| &strip.cells[i].want)
+        .collect();
     // Launch's develop first: reading previews beside it cost it 3 %.
-    if app.model.first_render_shown || app.model.render_failed || app.model.shelf.library.is_some() {
+    if app.model.first_render_shown || app.model.render_failed || app.model.shelf.library.is_some()
+    {
         app.thumbs.read(&wants, ThumbSize::Strip);
     }
     let all: Vec<Want> = strip.cells.iter().map(|c| c.want.clone()).collect();
-    app.thumbs.read_headers(&all, open.unwrap_or_else(|| rules::thumbnail_centre(&on_screen, None)));
+    app.thumbs.read_headers(
+        &all,
+        open.unwrap_or_else(|| rules::thumbnail_centre(&on_screen, None)),
+    );
     app.thumbs.pump(&app.model, &all, range, open);
 }
 
@@ -391,7 +449,11 @@ pub fn centre_open(app: &mut NegsApp) {
     let strip = &mut app.strip;
     if let Some(i) = strip.open_index() {
         let visible = strip.visible_width();
-        strip.set_scroll(rules::centred(strip.layout.middle(i), visible, strip.layout.width));
+        strip.set_scroll(rules::centred(
+            strip.layout.middle(i),
+            visible,
+            strip.layout.width,
+        ));
     }
 }
 
@@ -407,7 +469,9 @@ pub fn settle(app: &mut NegsApp) {
 
 #[allow(dead_code)]
 fn step_glide(strip: &mut StripState) -> bool {
-    let Some((from, to, started)) = strip.glide else { return false };
+    let Some((from, to, started)) = strip.glide else {
+        return false;
+    };
     let t = started.elapsed().as_secs_f64() * 1000.0 / rules::GLIDE_MS;
     strip.scroll = from + (to - from) * rules::smoothstep(t);
     if t >= 1.0 {
@@ -434,7 +498,9 @@ pub fn open_neighbour(app: &mut NegsApp, step: isize) {
     if app.model.shelf.library.is_some() {
         return app.model.step_photo(step);
     }
-    let Some(index) = app.strip.open_index() else { return };
+    let Some(index) = app.strip.open_index() else {
+        return;
+    };
     let next = index as isize + step;
     if next >= 0 && (next as usize) < app.strip.cells.len() {
         let path = app.strip.cells[next as usize].want.item.photo.clone();
@@ -459,7 +525,12 @@ pub fn click(model: &mut Model, item: &Item, modifiers: &Modifiers, open: bool) 
 }
 
 /// A click's change to the selection; true for a plain click (it opens).
-pub fn click_selection(selection: &mut Selection, item: &Item, modifiers: &Modifiers, order: &[Item]) -> bool {
+pub fn click_selection(
+    selection: &mut Selection,
+    item: &Item,
+    modifiers: &Modifiers,
+    order: &[Item],
+) -> bool {
     let toggle = modifiers.control;
     if toggle {
         selection.toggle(item, Some(order));
@@ -534,7 +605,11 @@ pub struct FramePaint {
 
 impl FramePaint {
     pub fn of(cell: &Cell, thumbs: &Thumbs, size: ThumbSize) -> Self {
-        let thumb = thumbs.shown(&cell.want, size).or_else(|| (size != ThumbSize::Strip).then(|| thumbs.shown(&cell.want, ThumbSize::Strip)).flatten());
+        let thumb = thumbs.shown(&cell.want, size).or_else(|| {
+            (size != ThumbSize::Strip)
+                .then(|| thumbs.shown(&cell.want, ThumbSize::Strip))
+                .flatten()
+        });
         Self {
             thumb,
             name: cell.name.clone().into(),
@@ -550,12 +625,22 @@ impl FramePaint {
 
     /// Looks up (or makes) the sprites for a
     /// `w` × `h` picture. `grid`: the grid's boxes, else the strip's.
-    pub fn with_sprites(mut self, sprites: &mut MarkSprites, w: f32, h: f32, scale: f32, inks: &Inks, grid: bool) -> Self {
+    pub fn with_sprites(
+        mut self,
+        sprites: &mut MarkSprites,
+        w: f32,
+        h: f32,
+        scale: f32,
+        inks: &Inks,
+        grid: bool,
+    ) -> Self {
         if self.rating > 0 {
             self.sprites.stars = sprites.stars(&self.name, self.rating.min(5), scale, inks.paper);
         }
         match self.flag {
-            Some(Flag::Reject) => self.sprites.cross = sprites.cross(&self.name, w, h, scale, inks.paper),
+            Some(Flag::Reject) => {
+                self.sprites.cross = sprites.cross(&self.name, w, h, scale, inks.paper)
+            }
             Some(Flag::Pick) => {
                 let kind = if grid { BoxInk::Grid } else { BoxInk::Strip };
                 self.sprites.pick = sprites.pick_box(kind, &self.name, w, h, scale, inks.paper);
@@ -563,7 +648,8 @@ impl FramePaint {
             None => {}
         }
         if grid && self.selected {
-            self.sprites.selection = sprites.pick_box(BoxInk::Selection, &self.name, w, h, scale, inks.selection);
+            self.sprites.selection =
+                sprites.pick_box(BoxInk::Selection, &self.name, w, h, scale, inks.selection);
         }
         self
     }
@@ -572,29 +658,75 @@ impl FramePaint {
 /// The marks one cell at `w` × `h` asks for: exactly what `with_sprites` looks
 /// up, so a page can have them all made before it paints. `grid`: the grid's
 /// boxes, else the strip's.
-pub fn cell_marks<'a>(cell: &'a Cell, w: f32, h: f32, scale: f32, inks: &Inks, grid: bool) -> Vec<Mark<'a>> {
+pub fn cell_marks<'a>(
+    cell: &'a Cell,
+    w: f32,
+    h: f32,
+    scale: f32,
+    inks: &Inks,
+    grid: bool,
+) -> Vec<Mark<'a>> {
     let mut marks = Vec::with_capacity(2);
     if cell.summary.rating > 0 {
-        marks.push(Mark::Stars { name: cell.name.as_str(), rating: cell.summary.rating.min(5), scale, color: inks.paper });
+        marks.push(Mark::Stars {
+            name: cell.name.as_str(),
+            rating: cell.summary.rating.min(5),
+            scale,
+            color: inks.paper,
+        });
     }
     match cell.summary.flag {
-        Some(Flag::Reject) => marks.push(Mark::Cross { name: cell.name.as_str(), w, h, scale, color: inks.paper }),
-        Some(Flag::Pick) => marks.push(Mark::Box { kind: if grid { BoxInk::Grid } else { BoxInk::Strip }, name: cell.name.as_str(), w, h, scale, color: inks.paper }),
+        Some(Flag::Reject) => marks.push(Mark::Cross {
+            name: cell.name.as_str(),
+            w,
+            h,
+            scale,
+            color: inks.paper,
+        }),
+        Some(Flag::Pick) => marks.push(Mark::Box {
+            kind: if grid { BoxInk::Grid } else { BoxInk::Strip },
+            name: cell.name.as_str(),
+            w,
+            h,
+            scale,
+            color: inks.paper,
+        }),
         None => {}
     }
     if grid && cell.selected {
-        marks.push(Mark::Box { kind: BoxInk::Selection, name: cell.name.as_str(), w, h, scale, color: inks.selection });
+        marks.push(Mark::Box {
+            kind: BoxInk::Selection,
+            name: cell.name.as_str(),
+            w,
+            h,
+            scale,
+            color: inks.selection,
+        });
     }
     marks
 }
 
 /// A thumbnail filling `r` (cropped to fill, as the views do), faded to
 /// `opacity` over `under` (the ground it lies on), else bare film.
-pub fn paint_picture(window: &mut Window, thumb: Option<&Arc<Thumb>>, r: Bounds<Pixels>, opacity: f32, under: Hsla, blank: Hsla) -> bool {
+pub fn paint_picture(
+    window: &mut Window,
+    thumb: Option<&Arc<Thumb>>,
+    r: Bounds<Pixels>,
+    opacity: f32,
+    under: Hsla,
+    blank: Hsla,
+) -> bool {
     match thumb {
         Some(t) => {
             window.with_content_mask(Some(ContentMask { bounds: r }), |window| {
-                let _ = window.paint_image(cover_bounds(r, t.width, t.height), cover_bounds(r, t.width, t.height), Default::default(), t.image().clone(), 0, false);
+                let _ = window.paint_image(
+                    cover_bounds(r, t.width, t.height),
+                    cover_bounds(r, t.width, t.height),
+                    Default::default(),
+                    t.image().clone(),
+                    0,
+                    false,
+                );
                 if opacity < 0.999 {
                     window.paint_quad(fill(r, under.opacity(1.0 - opacity)));
                 }
@@ -610,8 +742,21 @@ pub fn paint_picture(window: &mut Window, thumb: Option<&Arc<Thumb>>, r: Bounds<
 
 /// `PhotoMarks`: the reject's cross over the picture, the stars at its foot
 /// with their halo, the edited dot, and the "+J" badge.
-pub fn paint_marks(window: &mut Window, cx: &mut App, f: &FramePaint, r: Bounds<Pixels>, inks: &Inks, ui: &SharedString, in_strip: bool) {
-    let (x, y, w, h) = (f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width), f32::from(r.size.height));
+pub fn paint_marks(
+    window: &mut Window,
+    cx: &mut App,
+    f: &FramePaint,
+    r: Bounds<Pixels>,
+    inks: &Inks,
+    ui: &SharedString,
+    in_strip: bool,
+) {
+    let (x, y, w, h) = (
+        f32::from(r.origin.x),
+        f32::from(r.origin.y),
+        f32::from(r.size.width),
+        f32::from(r.size.height),
+    );
     if f.flag == Some(Flag::Reject) {
         match &f.sprites.cross {
             Some(s) => s.paint(window, r.origin),
@@ -624,40 +769,78 @@ pub fn paint_marks(window: &mut Window, cx: &mut App, f: &FramePaint, r: Bounds<
             Some(s) => s.paint(window, first),
             None => {
                 for i in 0..f.rating.min(5) as usize {
-                    paint_star(window, &f.name, i, point(first.x + px(i as f32 * (STAR + STAR_GAP)), first.y), inks.paper, true);
+                    paint_star(
+                        window,
+                        &f.name,
+                        i,
+                        point(first.x + px(i as f32 * (STAR + STAR_GAP)), first.y),
+                        inks.paper,
+                        true,
+                    );
                 }
             }
         }
     }
     if f.edited {
-        paint_dot(window, point(px(x + w - 11.0 - 3.5), px(y + 11.0 + 3.5)), 3.5, inks.accent);
+        paint_dot(
+            window,
+            point(px(x + w - 11.0 - 3.5), px(y + 11.0 + 3.5)),
+            3.5,
+            inks.accent,
+        );
     }
     if f.pair {
         let word: SharedString = if in_strip { "+J".into() } else { "+JPG".into() };
         let run = TextRun {
             len: word.len(),
-            font: Font { weight: FontWeight::SEMIBOLD, ..font(ui.clone()) },
+            font: Font {
+                weight: FontWeight::SEMIBOLD,
+                ..font(ui.clone())
+            },
             color: inks.paper,
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(word, px(10.0), &[run], None);
+        let line = window
+            .text_system()
+            .shape_line(word, px(10.0), &[run], None);
         let tw = f32::from(line.width);
         let inset = if in_strip { 5.0 } else { 7.0 };
-        let badge = Bounds { origin: point(px(x + w - inset - tw - 8.0), px(y + h - inset - 15.0)), size: size(px(tw + 8.0), px(15.0)) };
+        let badge = Bounds {
+            origin: point(px(x + w - inset - tw - 8.0), px(y + h - inset - 15.0)),
+            size: size(px(tw + 8.0), px(15.0)),
+        };
         window.paint_quad(fill(badge, gpui::black().opacity(0.6)).corner_radii(px(3.0)));
-        let _ = line.paint(point(badge.origin.x + px(4.0), badge.origin.y + px(1.5)), px(12.0), gpui::TextAlign::Left, None, window, cx);
+        let _ = line.paint(
+            point(badge.origin.x + px(4.0), badge.origin.y + px(1.5)),
+            px(12.0),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
 }
 
 /// A frame's pick box (or, `selection`, its selection box): a sprite, or
 /// paths when faded (a flight's) or too large to rasterise.
-pub fn paint_frame_box(window: &mut Window, f: &FramePaint, r: Bounds<Pixels>, kind: BoxInk, color: Hsla, alpha: f32) {
+pub fn paint_frame_box(
+    window: &mut Window,
+    f: &FramePaint,
+    r: Bounds<Pixels>,
+    kind: BoxInk,
+    color: Hsla,
+    alpha: f32,
+) {
     if alpha <= 0.0 {
         return;
     }
-    let sprite = if kind == BoxInk::Selection { &f.sprites.selection } else { &f.sprites.pick };
+    let sprite = if kind == BoxInk::Selection {
+        &f.sprites.selection
+    } else {
+        &f.sprites.pick
+    };
     match sprite {
         Some(s) if alpha >= 0.999 => s.paint(window, r.origin),
         _ => paint_box(window, kind, r, &f.name, color.opacity(color.a * alpha)),
@@ -669,21 +852,44 @@ pub fn paint_frame_box(window: &mut Window, f: &FramePaint, r: Bounds<Pixels>, k
 /// frames (they reach over the neighbours).
 // Mac parity: the strip's frame painting, wired when the page shows one.
 #[allow(dead_code)]
-pub fn paint_strip_frame(window: &mut Window, cx: &mut App, f: &FramePaint, r: Bounds<Pixels>, opacity: f32, inks: &Inks, ui: &SharedString) {
+pub fn paint_strip_frame(
+    window: &mut Window,
+    cx: &mut App,
+    f: &FramePaint,
+    r: Bounds<Pixels>,
+    opacity: f32,
+    inks: &Inks,
+    ui: &SharedString,
+) {
     paint_picture(window, f.thumb.as_ref(), r, opacity, inks.film, inks.blank);
     paint_marks(window, cx, f, r, inks, ui, true);
     let under_y = r.origin.y + r.size.height + px(rules::PENCIL_DROP as f32);
     if f.open {
         // 4.0 pt pencil under the open frame (`PhotoBrowser.swift:238`, `L25`),
         // or Light Table yellow highlighter (`lift: 0`).
-        let pencil = Bounds { origin: point(r.origin.x, under_y), size: size(r.size.width, px(rules::PENCIL_WIDTH as f32 + 2.0)) };
+        let pencil = Bounds {
+            origin: point(r.origin.x, under_y),
+            size: size(r.size.width, px(rules::PENCIL_WIDTH as f32 + 2.0)),
+        };
         if inks.highlighter {
             paint_highlighter(window, pencil, inks.plain, 0.0, inks.highlighter_ink);
         } else {
-            paint_pencil(window, pencil, inks.plain, rules::PENCIL_WIDTH as f32, inks.accent);
+            paint_pencil(
+                window,
+                pencil,
+                inks.plain,
+                rules::PENCIL_WIDTH as f32,
+                inks.accent,
+            );
         }
     } else if f.selected {
-        window.paint_quad(fill(Bounds { origin: point(r.origin.x, under_y), size: size(r.size.width, px(1.5)) }, inks.label));
+        window.paint_quad(fill(
+            Bounds {
+                origin: point(r.origin.x, under_y),
+                size: size(r.size.width, px(1.5)),
+            },
+            inks.label,
+        ));
     }
 }
 
@@ -703,14 +909,22 @@ pub fn render_strip_leader(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<A
     }
     let strip_open = app.model.prefs.filmstrip_visible;
     let hovered = app.strip.leader_hovered;
-    let h = if hovered { LEADER_RAISED } else { LEADER_HEIGHT };
+    let h = if hovered {
+        LEADER_RAISED
+    } else {
+        LEADER_HEIGHT
+    };
     let film_bg = app.theme.film;
     let arrow_col = if hovered {
         app.theme.film_paper
     } else {
         app.theme.film_label
     };
-    let tip = if strip_open { "Hide Film Strip (F6)" } else { "Show Film Strip (F6)" };
+    let tip = if strip_open {
+        "Hide Film Strip (F6)"
+    } else {
+        "Show Film Strip (F6)"
+    };
 
     let leader_canvas = canvas(
         |_b, _w, _cx| {},
@@ -784,18 +998,29 @@ pub fn render_strip_leader(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<A
 /// The strip's opacity for a frame (`rules::strip_opacity`).
 #[allow(dead_code)]
 pub fn strip_opacity(f: &FramePaint, hovered: bool, pressed: bool) -> f32 {
-    rules::strip_opacity(f.open, f.selected, f.flag == Some(Flag::Reject), hovered, pressed) as f32
+    rules::strip_opacity(
+        f.open,
+        f.selected,
+        f.flag == Some(Flag::Reject),
+        hovered,
+        pressed,
+    ) as f32
 }
 
 #[allow(dead_code)]
-pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render_strip(
+    app: &mut NegsApp,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     if !shown(app) {
         return None;
     }
     if step_glide(&mut app.strip) {
         window.request_animation_frame();
     }
-    if app.strip.synced != app.thumbs.revision || app.model.dirty != 0 || app.strip.cells.is_empty() {
+    if app.strip.synced != app.thumbs.revision || app.model.dirty != 0 || app.strip.cells.is_empty()
+    {
         sync(app);
     }
     let real_width = app.strip.visible_width();
@@ -803,22 +1028,50 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
         request(app);
     }
     // Before the first paint, the window's width (the canvas column is at most that).
-    let width = if real_width > 0.0 { real_width } else { f32::from(window.viewport_size().width) as f64 };
+    let width = if real_width > 0.0 {
+        real_width
+    } else {
+        f32::from(window.viewport_size().width) as f64
+    };
     let scale = window.scale_factor();
     let inks = Inks::of(&app.theme);
-    let NegsApp { strip, thumbs, sprites, .. } = app;
-    let range = strip.layout.indices(strip.scroll - rules::STRIP_MARGIN, strip.scroll + width + rules::STRIP_MARGIN);
+    let NegsApp {
+        strip,
+        thumbs,
+        sprites,
+        ..
+    } = app;
+    let range = strip.layout.indices(
+        strip.scroll - rules::STRIP_MARGIN,
+        strip.scroll + width + rules::STRIP_MARGIN,
+    );
     // The page's marks, made together on every core before the frame paints.
     let marks: Vec<Mark<'_>> = range
         .clone()
-        .flat_map(|i| cell_marks(&strip.cells[i], strip.layout.widths[i] as f32, rules::PICTURE as f32, scale, &inks, false))
+        .flat_map(|i| {
+            cell_marks(
+                &strip.cells[i],
+                strip.layout.widths[i] as f32,
+                rules::PICTURE as f32,
+                scale,
+                &inks,
+                false,
+            )
+        })
         .collect();
     sprites.bake(&marks);
     let frames: Vec<(f32, f32, FramePaint, f32)> = range
         .map(|i| {
             let cell = &strip.cells[i];
             let w = strip.layout.widths[i] as f32;
-            let f = FramePaint::of(cell, thumbs, ThumbSize::Strip).with_sprites(sprites, w, rules::PICTURE as f32, scale, &inks, false);
+            let f = FramePaint::of(cell, thumbs, ThumbSize::Strip).with_sprites(
+                sprites,
+                w,
+                rules::PICTURE as f32,
+                scale,
+                &inks,
+                false,
+            );
             let opacity = strip_opacity(&f, strip.hover == Some(i), strip.pressed == Some(i));
             ((strip.layout.xs[i] - strip.scroll) as f32, w, f, opacity)
         })
@@ -830,7 +1083,9 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
     let picture = canvas(
         move |bounds, window, _cx| {
             let old = bounds_cell.get();
-            if (f32::from(old.size.width) - f32::from(bounds.size.width)).abs() > 0.5 || old.origin != bounds.origin {
+            if (f32::from(old.size.width) - f32::from(bounds.size.width)).abs() > 0.5
+                || old.origin != bounds.origin
+            {
                 bounds_cell.set(bounds);
                 window.refresh();
             }
@@ -840,7 +1095,10 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
             window.paint_quad(fill(bounds, inks.film));
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 let rect = |x: f32, w: f32| Bounds {
-                    origin: point(bounds.origin.x + px(x), bounds.origin.y + px(rules::STRIP_TOP as f32)),
+                    origin: point(
+                        bounds.origin.x + px(x),
+                        bounds.origin.y + px(rules::STRIP_TOP as f32),
+                    ),
                     size: size(px(w), px(rules::PICTURE as f32)),
                 };
                 for (x, w, f, opacity) in &frames {
@@ -896,10 +1154,19 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                 cx.listener(|this, event: &MouseUpEvent, _window, cx| {
                     let pressed = this.strip.pressed.take();
                     cx.notify();
-                    let Some(index) = pressed.filter(|&i| index_at(&this.strip, event.position) == Some(i)) else { return };
+                    let Some(index) =
+                        pressed.filter(|&i| index_at(&this.strip, event.position) == Some(i))
+                    else {
+                        return;
+                    };
                     let cell = this.strip.cells[index].clone();
                     if this.model.shelf.library.is_some() {
-                        click(&mut this.model, &cell.want.item, &event.modifiers, !cell.open);
+                        click(
+                            &mut this.model,
+                            &cell.want.item,
+                            &event.modifiers,
+                            !cell.open,
+                        );
                     } else if !cell.open {
                         this.model.open(&cell.want.item.photo);
                     }
@@ -912,7 +1179,9 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
                     if this.model.cropping() || this.model.shelf.library.is_none() {
                         return;
                     }
-                    let Some(index) = index_at(&this.strip, event.position) else { return };
+                    let Some(index) = index_at(&this.strip, event.position) else {
+                        return;
+                    };
                     let item = this.strip.cells[index].want.item.clone();
                     this.open_library_menu(item, event.position, cx);
                 }),
@@ -937,8 +1206,14 @@ pub fn render_strip(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
 #[allow(dead_code)]
 pub fn index_at(strip: &StripState, at: Point<Pixels>) -> Option<usize> {
     let b = strip.bounds.get();
-    let (x, y) = (f32::from(at.x - b.origin.x) as f64, f32::from(at.y - b.origin.y) as f64);
-    (y >= rules::STRIP_TOP && y <= rules::STRIP_TOP + rules::PICTURE && x >= 0.0 && x < f32::from(b.size.width) as f64)
+    let (x, y) = (
+        f32::from(at.x - b.origin.x) as f64,
+        f32::from(at.y - b.origin.y) as f64,
+    );
+    (y >= rules::STRIP_TOP
+        && y <= rules::STRIP_TOP + rules::PICTURE
+        && x >= 0.0
+        && x < f32::from(b.size.width) as f64)
         .then(|| strip.layout.hit(x + strip.scroll))
         .flatten()
 }
@@ -949,45 +1224,97 @@ mod tests {
 
     #[test]
     fn clicks_select_open_toggle_and_extend() {
-        let items: Vec<Item> = (0..5).map(|i| Item::photo(format!("/roll/DSC_{i:04}.NEF"))).collect();
+        let items: Vec<Item> = (0..5)
+            .map(|i| Item::photo(format!("/roll/DSC_{i:04}.NEF")))
+            .collect();
         let mut selection = Selection::default();
         let plain = Modifiers::default();
-        let toggle = Modifiers { control: true, ..Default::default() };
-        let shift = Modifiers { shift: true, ..Default::default() };
-        assert!(click_selection(&mut selection, &items[1], &plain, &items), "a plain click opens");
-        assert!(!click_selection(&mut selection, &items[3], &toggle, &items), "a toggle doesn't");
+        let toggle = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert!(
+            click_selection(&mut selection, &items[1], &plain, &items),
+            "a plain click opens"
+        );
+        assert!(
+            !click_selection(&mut selection, &items[3], &toggle, &items),
+            "a toggle doesn't"
+        );
         assert_eq!(selection.selected().len(), 2);
         assert_eq!(selection.current(), Some(&items[1]));
         click_selection(&mut selection, &items[3], &toggle, &items);
         assert_eq!(selection.selected().len(), 1, "toggled off again");
         assert!(!click_selection(&mut selection, &items[4], &shift, &items));
         // The toggle moved the anchor to 3, as in Finder and Explorer.
-        assert_eq!(selection.selected(), &std::collections::HashSet::from([items[1].clone(), items[3].clone(), items[4].clone()]));
+        assert_eq!(
+            selection.selected(),
+            &std::collections::HashSet::from([
+                items[1].clone(),
+                items[3].clone(),
+                items[4].clone()
+            ])
+        );
         click_selection(&mut selection, &items[0], &plain, &items);
         assert_eq!(selection.selected().len(), 1);
     }
 
     #[test]
     fn natural_order_matches_explorer_and_finder() {
-        let mut names = vec!["IMG_10.jpg", "img_2.JPG", "IMG_1.jpg", "DSC_0100.NEF", "DSC_099.NEF", "a.jpg"];
+        let mut names = vec![
+            "IMG_10.jpg",
+            "img_2.JPG",
+            "IMG_1.jpg",
+            "DSC_0100.NEF",
+            "DSC_099.NEF",
+            "a.jpg",
+        ];
         names.sort_by(|a, b| natural_order(a, b));
-        assert_eq!(names, vec!["a.jpg", "DSC_099.NEF", "DSC_0100.NEF", "IMG_1.jpg", "img_2.JPG", "IMG_10.jpg"]);
+        assert_eq!(
+            names,
+            vec![
+                "a.jpg",
+                "DSC_099.NEF",
+                "DSC_0100.NEF",
+                "IMG_1.jpg",
+                "img_2.JPG",
+                "IMG_10.jpg"
+            ]
+        );
     }
 
     #[test]
     fn hit_testing_follows_scroll_and_ignores_the_rebate() {
         let mut strip = StripState::default();
         strip.layout = StripLayout::new(vec![100.0, 200.0, 150.0]);
-        strip.bounds.set(Bounds { origin: point(px(10.0), px(500.0)), size: size(px(300.0), px(rules::STRIP as f32)) });
+        strip.bounds.set(Bounds {
+            origin: point(px(10.0), px(500.0)),
+            size: size(px(300.0), px(rules::STRIP as f32)),
+        });
         let y = px(500.0 + rules::STRIP_TOP as f32 + 20.0);
         assert_eq!(index_at(&strip, point(px(15.0), y)), Some(0));
         assert_eq!(index_at(&strip, point(px(10.0 + 150.0), y)), Some(1));
-        assert_eq!(index_at(&strip, point(px(15.0), px(500.0 + rules::STRIP as f32 - 2.0))), None, "the rebate under the frames");
+        assert_eq!(
+            index_at(
+                &strip,
+                point(px(15.0), px(500.0 + rules::STRIP as f32 - 2.0))
+            ),
+            None,
+            "the rebate under the frames"
+        );
         strip.scroll = 200.0;
         strip.clamp();
         assert_eq!(index_at(&strip, point(px(10.0 + 150.0), y)), Some(2));
         let r = strip.frame_in_window(2).unwrap();
-        assert!((f32::from(r.origin.x) - (10.0 + strip.layout.xs[2] as f32 - strip.scroll as f32)).abs() < 0.01);
+        assert!(
+            (f32::from(r.origin.x) - (10.0 + strip.layout.xs[2] as f32 - strip.scroll as f32))
+                .abs()
+                < 0.01
+        );
         assert!(strip.on_screen().contains(&2));
     }
 
@@ -995,11 +1322,26 @@ mod tests {
     fn glide_eases_to_its_target() {
         let mut strip = StripState::default();
         strip.layout = StripLayout::new(vec![200.0; 20]);
-        strip.bounds.set(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(600.0), px(158.0)) });
-        strip.glide = Some((0.0, 1000.0, Instant::now() - std::time::Duration::from_millis(rules::GLIDE_MS as u64 / 2)));
+        strip.bounds.set(Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(600.0), px(158.0)),
+        });
+        strip.glide = Some((
+            0.0,
+            1000.0,
+            Instant::now() - std::time::Duration::from_millis(rules::GLIDE_MS as u64 / 2),
+        ));
         assert!(step_glide(&mut strip));
-        assert!(strip.scroll > 300.0 && strip.scroll < 700.0, "halfway along the smoothstep: {}", strip.scroll);
-        strip.glide = Some((0.0, 1000.0, Instant::now() - std::time::Duration::from_millis(rules::GLIDE_MS as u64 + 10)));
+        assert!(
+            strip.scroll > 300.0 && strip.scroll < 700.0,
+            "halfway along the smoothstep: {}",
+            strip.scroll
+        );
+        strip.glide = Some((
+            0.0,
+            1000.0,
+            Instant::now() - std::time::Duration::from_millis(rules::GLIDE_MS as u64 + 10),
+        ));
         assert!(!step_glide(&mut strip));
         assert!((strip.scroll - 1000.0).abs() < 1e-6);
     }
@@ -1009,7 +1351,11 @@ mod tests {
         let mut strip = StripState::default();
         strip.cells = (0..10)
             .map(|i| Cell {
-                want: Want { item: Item::photo(format!("/roll/DSC_{i:04}.NEF")), key: None, loose: None },
+                want: Want {
+                    item: Item::photo(format!("/roll/DSC_{i:04}.NEF")),
+                    key: None,
+                    loose: None,
+                },
                 name: format!("DSC_{i:04}.NEF"),
                 summary: Summary::default(),
                 open: i == 5,
@@ -1024,14 +1370,20 @@ mod tests {
         assert!(strip.needs_centre);
 
         // Once the strip paints with real width 600 px, open frame #5 centres immediately.
-        strip.bounds.set(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(600.0), px(158.0)) });
+        strip.bounds.set(Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(600.0), px(158.0)),
+        });
         assert!(strip.sync_width(600.0));
         assert!(!strip.needs_centre);
         let expected_600 = rules::centred(strip.layout.middle(5), 600.0, strip.layout.width);
         assert!((strip.scroll - expected_600).abs() < 1e-6);
 
         // Window/inspector resize to 800 px re-centres cleanly.
-        strip.bounds.set(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(800.0), px(158.0)) });
+        strip.bounds.set(Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(800.0), px(158.0)),
+        });
         assert!(strip.sync_width(800.0));
         let expected_800 = rules::centred(strip.layout.middle(5), 800.0, strip.layout.width);
         assert!((strip.scroll - expected_800).abs() < 1e-6);

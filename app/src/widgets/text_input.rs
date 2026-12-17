@@ -463,7 +463,11 @@ pub fn render_text_input<V: 'static>(
         theme.paper
     };
 
-    let caret_color = if style.ruled { theme.paper } else { theme.accent };
+    let caret_color = if style.ruled {
+        theme.paper
+    } else {
+        theme.accent
+    };
     let (font, eff_size) = if style.serif {
         theme.serif_spec(style.font_size, 400.0, false)
     } else {
@@ -530,9 +534,7 @@ pub fn render_text_input<V: 'static>(
         .when(style.align_right, |el| el.justify_end())
         .w(px(style.width))
         .h(px(style.height))
-        .when(style.ruled, |el| {
-            el.border_b_1().border_color(border_color)
-        })
+        .when(style.ruled, |el| el.border_b_1().border_color(border_color))
         .when(!style.ruled, |el| {
             el.px(px(6.0))
                 .rounded(px(4.0))

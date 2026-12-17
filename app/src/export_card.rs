@@ -23,10 +23,10 @@ use negs_app::model::{Edge, ExportSize, Model, PIXEL_RANGE, SaveSettings, Worksp
 use negs_app::session::Preferences;
 use negs_app::social::SlideFormat;
 
-use crate::{NegsApp, PendingExportCrop};
 use crate::alert::{Alert, Button};
 use crate::export_preflight;
 use crate::widgets::text_input::InlineTextState;
+use crate::{NegsApp, PendingExportCrop};
 
 /// Page and card padding, shared by the sheet and its shell.
 const SHEET_PAD: f32 = 32.0;
@@ -43,7 +43,10 @@ pub enum Job {
     Export,
     /// The grid's selection, each with its own edits, into a folder. `first`
     /// is the first photograph's `{name}` and `{film}`, for the example.
-    Batch { targets: Vec<negs_library::Item>, first: (String, String) },
+    Batch {
+        targets: Vec<negs_library::Item>,
+        first: (String, String),
+    },
 }
 
 impl Job {
@@ -98,12 +101,19 @@ impl Choices {
             engine: ExportEngine::from_key(&p.export_engine),
             edge: Edge::from_key(&p.export_edge),
             pixels: p.export_edge_pixels.clamp(PIXEL_RANGE.0, PIXEL_RANGE.1),
-            space: COLOR_SPACES.iter().position(|s| *s == p.color_space).unwrap_or(0),
+            space: COLOR_SPACES
+                .iter()
+                .position(|s| *s == p.color_space)
+                .unwrap_or(0),
             png_depth: depth(p.png_bit_depth),
             tiff_depth: depth(p.tiff_bit_depth),
             quality: p.jpeg_quality.clamp(QUALITY_RANGE.0, QUALITY_RANGE.1),
             naming: Naming::from_key(&p.batch_naming),
-            custom: if p.batch_custom_name.is_empty() { "{name}_{film}".into() } else { p.batch_custom_name.clone() },
+            custom: if p.batch_custom_name.is_empty() {
+                "{name}_{film}".into()
+            } else {
+                p.batch_custom_name.clone()
+            },
             existing: Existing::from_key(&p.batch_existing),
             social: None,
         }
@@ -158,18 +168,32 @@ impl Choices {
     pub fn settings(&self) -> SaveSettings {
         // A named social frame: 8-bit sRGB, cropped to fill the frame.
         if self.social.is_some() {
-            return SaveSettings { bit_depth: 8, color_space: 0, jpeg_quality: self.quality };
+            return SaveSettings {
+                bit_depth: 8,
+                color_space: 0,
+                jpeg_quality: self.quality,
+            };
         }
         let bit_depth = self.depth();
-        SaveSettings { bit_depth, color_space: SaveSettings::effective_space(self.space, bit_depth), jpeg_quality: self.quality }
+        SaveSettings {
+            bit_depth,
+            color_space: SaveSettings::effective_space(self.space, bit_depth),
+            jpeg_quality: self.quality,
+        }
     }
 
     pub fn size(&self) -> ExportSize {
         if let Some(format) = self.social {
             let (width, height) = format.pixels();
-            return ExportSize { edge: Edge::Long, pixels: width.max(height) };
+            return ExportSize {
+                edge: Edge::Long,
+                pixels: width.max(height),
+            };
         }
-        ExportSize { edge: self.edge, pixels: self.pixels.clamp(PIXEL_RANGE.0, PIXEL_RANGE.1) }
+        ExportSize {
+            edge: self.edge,
+            pixels: self.pixels.clamp(PIXEL_RANGE.0, PIXEL_RANGE.1),
+        }
     }
 
     /// The output size or social-frame label shown in the export plan.
@@ -192,22 +216,46 @@ impl Choices {
     /// adds (`extras`, from `Model::save_extras`), then the size and colour.
     pub fn message(&self, job: &Job, extras: &str, preview_space: &str) -> String {
         if let Job::Batch { targets, .. } = job {
-            return batch::message(targets.len(), self.engine, self.size(), self.settings(), preview_space, self.social);
+            return batch::message(
+                targets.len(),
+                self.engine,
+                self.size(),
+                self.settings(),
+                preview_space,
+                self.social,
+            );
         }
         let lead = Model::save_lead(job.exports().then_some(self.engine));
         if let Some(format) = self.social {
             let (width, height) = format.pixels();
-            let quality = (self.format == OutputFormat::Jpeg).then(|| format!(", JPEG quality {}", self.quality)).unwrap_or_default();
-            return format!("{lead}{extras} Crops the photograph to fill a {width} × {height} {} frame, in 8-bit sRGB{quality}.", format.title());
+            let quality = (self.format == OutputFormat::Jpeg)
+                .then(|| format!(", JPEG quality {}", self.quality))
+                .unwrap_or_default();
+            return format!(
+                "{lead}{extras} Crops the photograph to fill a {width} × {height} {} frame, in 8-bit sRGB{quality}.",
+                format.title()
+            );
         }
-        let size = self.size().summary().map(|s| format!(" {s}.")).unwrap_or_default();
-        let space = self.settings().summary(job.exports(), preview_space).map(|s| format!(" {s}.")).unwrap_or_default();
+        let size = self
+            .size()
+            .summary()
+            .map(|s| format!(" {s}."))
+            .unwrap_or_default();
+        let space = self
+            .settings()
+            .summary(job.exports(), preview_space)
+            .map(|s| format!(" {s}."))
+            .unwrap_or_default();
         format!("{lead}{extras}{size}{space}")
     }
 
     /// "For example: DSC_0412_kodak_portra_400.jpg".
     pub fn example(&self, first: &(String, String)) -> String {
-        format!("For example: {}", self.batch_options(false, false).file_name(&first.0, &first.1))
+        format!(
+            "For example: {}",
+            self.batch_options(false, false)
+                .file_name(&first.0, &first.1)
+        )
     }
 
     pub fn batch_options(&self, low_memory: bool, fast_grain: bool) -> batch::Options {
@@ -235,7 +283,10 @@ impl Choices {
 /// typed there wins (the engine encodes by extension); otherwise the
 /// format's own is added.
 pub fn destination(chosen: PathBuf, format: OutputFormat) -> (PathBuf, OutputFormat) {
-    let typed = chosen.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    let typed = chosen
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
     let known = match typed.as_deref() {
         Some("png") => Some(OutputFormat::Png),
         Some("jpg" | "jpeg") => Some(OutputFormat::Jpeg),
@@ -338,7 +389,11 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
     // The card's preview needs the whole photograph, not a zoomed tile.
     app.fit_for_export_card();
     let model = &app.model;
-    let active = if export { model.active_batch_items() } else { Vec::new() };
+    let active = if export {
+        model.active_batch_items()
+    } else {
+        Vec::new()
+    };
     let mut queue = if !export {
         Vec::new()
     } else if current {
@@ -351,13 +406,26 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
     if !active.is_empty() {
         queue.retain(|item| !active.contains(item));
     }
-    let job = if export { job_for(model, &queue) } else { Job::Preview };
+    let job = if export {
+        job_for(model, &queue)
+    } else {
+        Job::Preview
+    };
     let choices = Choices::from_prefs(&model.prefs);
-    let mut extras = if matches!(job, Job::Batch { .. }) { String::new() } else { model.save_extras() };
+    let mut extras = if matches!(job, Job::Batch { .. }) {
+        String::new()
+    } else {
+        model.save_extras()
+    };
     if matches!(job, Job::Export) && model.state.retouch_look().is_some() {
         extras += " Reruns Retouch at the chosen export size.";
     }
-    let folder = model.batch.as_ref().filter(|run| run.running).map(|run| run.journal.destination.clone()).unwrap_or_else(|| default_folder(model));
+    let folder = model
+        .batch
+        .as_ref()
+        .filter(|run| run.running)
+        .map(|run| run.journal.destination.clone())
+        .unwrap_or_else(|| default_folder(model));
     let name = model.default_name(choices.format);
     app.export_card = Some(ExportCard {
         flow: Flow::new(),
@@ -378,7 +446,18 @@ fn open_with(app: &mut NegsApp, export: bool, current: bool, cx: &mut Context<Ne
 /// The folder the card starts with: the last one, else the photograph's, else
 /// Pictures.
 fn default_folder(model: &Model) -> PathBuf {
-    model.prefs.save_folder().map(Path::to_path_buf).or_else(|| model.source.as_deref().and_then(Path::parent).map(Path::to_path_buf)).unwrap_or_else(negs_app::platform::pictures_dir)
+    model
+        .prefs
+        .save_folder()
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            model
+                .source
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(negs_app::platform::pictures_dir)
 }
 
 /// The job a queue makes: one open photograph exports alone; anything else
@@ -387,15 +466,27 @@ fn job_for(model: &Model, queue: &[negs_library::Item]) -> Job {
     if queue.len() == 1 && model.library_item().as_ref() == Some(&queue[0]) {
         return Job::Export;
     }
-    let first = queue.first().and_then(|_| model.batch_items(&queue[..1], &batch::Options::default()).into_iter().next());
-    let first = first.map(|i| (batch::batch_name(&i.photo, &i.title), i.state.film)).unwrap_or_default();
-    Job::Batch { targets: queue.to_vec(), first }
+    let first = queue.first().and_then(|_| {
+        model
+            .batch_items(&queue[..1], &batch::Options::default())
+            .into_iter()
+            .next()
+    });
+    let first = first
+        .map(|i| (batch::batch_name(&i.photo, &i.title), i.state.film))
+        .unwrap_or_default();
+    Job::Batch {
+        targets: queue.to_vec(),
+        first,
+    }
 }
 
 /// Takes the job and queue out, changes them, and puts them back: the model
 /// is read while the card is away.
 fn retarget(app: &mut NegsApp) {
-    let Some(mut card) = app.export_card.take() else { return };
+    let Some(mut card) = app.export_card.take() else {
+        return;
+    };
     if !matches!(card.job, Job::Preview) {
         card.job = job_for(&app.model, &card.queue);
     }
@@ -406,7 +497,9 @@ fn retarget(app: &mut NegsApp) {
 fn add_selection(app: &mut NegsApp) {
     let active = app.model.active_batch_items();
     let targets = app.model.export_targets();
-    let Some(card) = app.export_card.as_mut() else { return };
+    let Some(card) = app.export_card.as_mut() else {
+        return;
+    };
     for target in targets {
         if !active.contains(&target) && !card.queue.contains(&target) {
             card.queue.push(target);
@@ -416,7 +509,9 @@ fn add_selection(app: &mut NegsApp) {
 }
 
 fn remove_from_queue(app: &mut NegsApp, index: usize) {
-    let Some(card) = app.export_card.as_mut() else { return };
+    let Some(card) = app.export_card.as_mut() else {
+        return;
+    };
     if index < card.queue.len() {
         card.queue.remove(index);
     }
@@ -425,7 +520,9 @@ fn remove_from_queue(app: &mut NegsApp, index: usize) {
 
 /// Esc closes, Return continues (fields take their own keys first).
 pub fn key(app: &mut NegsApp, key: &str, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
-    let Some(card) = app.export_card.as_ref() else { return false };
+    let Some(card) = app.export_card.as_ref() else {
+        return false;
+    };
     let preview = matches!(card.job, Job::Preview);
     match key {
         "escape" => close(app, cx),
@@ -438,7 +535,9 @@ pub fn key(app: &mut NegsApp, key: &str, window: &mut Window, cx: &mut Context<N
 
 /// Continue: the flow moves on when the step is complete.
 pub fn advance(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    let Some(card) = app.export_card.as_mut() else { return };
+    let Some(card) = app.export_card.as_mut() else {
+        return;
+    };
     let photos = card.queue.len();
     if let Advance::Needs(reason) = card.flow.advance(photos) {
         app.model.refuse(&reason);
@@ -466,7 +565,9 @@ pub fn go_to(app: &mut NegsApp, step: Step, cx: &mut Context<NegsApp>) {
 
 /// The last step's one action: the existing exporter writes the files.
 pub fn start_export(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
-    let Some(card) = app.export_card.as_ref() else { return };
+    let Some(card) = app.export_card.as_ref() else {
+        return;
+    };
     let folder = PathBuf::from(card.folder.text().trim());
     if folder.as_os_str().is_empty() {
         app.model.refuse("Choose a folder to write into.");
@@ -478,7 +579,9 @@ pub fn start_export(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Neg
 
 /// Moves a photograph within the set; the order is the export order.
 fn move_in_queue(app: &mut NegsApp, index: usize, offset: isize) {
-    let Some(card) = app.export_card.as_mut() else { return };
+    let Some(card) = app.export_card.as_mut() else {
+        return;
+    };
     let target = index as isize + offset;
     if target < 0 || target as usize >= card.queue.len() {
         return;
@@ -499,7 +602,13 @@ pub fn close(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 
 /// Reads what's typed in the fields into the choices.
 fn take_fields(card: &mut ExportCard) {
-    let digits = |t: &str| t.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok();
+    let digits = |t: &str| {
+        t.chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .ok()
+    };
     if let Some(p) = digits(card.pixels.text()) {
         card.choices.pixels = p.clamp(PIXEL_RANGE.0, PIXEL_RANGE.1);
     }
@@ -516,9 +625,17 @@ fn take_fields(card: &mut ExportCard) {
 /// name for a single export, then the model saves or exports.
 pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     let (job, mut choices, folder, name, queue) = {
-        let Some(card) = app.export_card.as_mut() else { return };
+        let Some(card) = app.export_card.as_mut() else {
+            return;
+        };
         take_fields(card);
-        (card.job.clone(), card.choices.clone(), PathBuf::from(card.folder.text().trim()), card.name.text().trim().to_string(), card.queue.clone())
+        (
+            card.job.clone(),
+            card.choices.clone(),
+            PathBuf::from(card.folder.text().trim()),
+            card.name.text().trim().to_string(),
+            card.queue.clone(),
+        )
     };
     window.focus(&app.focus_handle.clone(), cx);
     if folder.as_os_str().is_empty() {
@@ -546,15 +663,31 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         return;
     }
     let retouch_single = matches!(job, Job::Export) && app.model.state.retouch_look().is_some();
-    if job.exports() && (matches!(job, Job::Batch { .. }) || choices.social.is_some() || retouch_single || appending) {
-        let mut options = choices.batch_options(app.model.prefs.low_memory_export, app.model.prefs.fast_grain);
+    if job.exports()
+        && (matches!(job, Job::Batch { .. })
+            || choices.social.is_some()
+            || retouch_single
+            || appending)
+    {
+        let mut options = choices.batch_options(
+            app.model.prefs.low_memory_export,
+            app.model.prefs.fast_grain,
+        );
         // A single photo keeps the sheet's typed name; a batch uses its template.
-        let single_named = matches!(job, Job::Export) && queue.len() == 1 && (appending || choices.social.is_some() || retouch_single);
+        let single_named = matches!(job, Job::Export)
+            && queue.len() == 1
+            && (appending || choices.social.is_some() || retouch_single);
         let named = single_named
             .then(|| {
-                let typed = if name.is_empty() { app.model.default_name(choices.format) } else { name.clone() };
+                let typed = if name.is_empty() {
+                    app.model.default_name(choices.format)
+                } else {
+                    name.clone()
+                };
                 let typed = Path::new(&typed).with_extension(options.output_format().extension());
-                typed.file_name().map(|name| name.to_string_lossy().into_owned())
+                typed
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
             })
             .flatten();
         // A single export numbers a taken name; only a batch asks Replace/Skip.
@@ -567,9 +700,13 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             start_batch(app, &job, &choices, folder, queue, options, named, cx);
             return;
         }
-        let flagged: HashSet<(PathBuf, Option<String>)> =
-            problems.iter().map(|problem| (problem.photo.clone(), problem.variant.clone())).collect();
-        let skippable = queue.iter().any(|item| !flagged.contains(&(item.photo.clone(), item.variant.clone())));
+        let flagged: HashSet<(PathBuf, Option<String>)> = problems
+            .iter()
+            .map(|problem| (problem.photo.clone(), problem.variant.clone()))
+            .collect();
+        let skippable = queue
+            .iter()
+            .any(|item| !flagged.contains(&(item.photo.clone(), item.variant.clone())));
         let mut detail = if skippable {
             String::from("Fix these or skip them for this export.\n\n")
         } else {
@@ -582,17 +719,39 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             .collect();
         detail.push_str(&lines.join("\n"));
         if problems.len() > 8 {
-            detail.push_str(&format!("\n…and {} more; Skip leaves these out too.", problems.len() - 8));
+            detail.push_str(&format!(
+                "\n…and {} more; Skip leaves these out too.",
+                problems.len() - 8
+            ));
         }
         let heading = if !skippable {
-            if queue.len() == 1 { "This photograph can’t export as saved".to_string() } else { "These photographs can’t export as saved".to_string() }
+            if queue.len() == 1 {
+                "This photograph can’t export as saved".to_string()
+            } else {
+                "These photographs can’t export as saved".to_string()
+            }
         } else {
-            format!("{} of {} photographs can’t export as saved", flagged.len(), queue.len())
+            format!(
+                "{} of {} photographs can’t export as saved",
+                flagged.len(),
+                queue.len()
+            )
         };
         let alert = if skippable {
-            Alert::new(heading.clone(), Some(&detail), vec![Button::new("Skip These and Export"), Button::cancel("Cancel and Fix")])
+            Alert::new(
+                heading.clone(),
+                Some(&detail),
+                vec![
+                    Button::new("Skip These and Export"),
+                    Button::cancel("Cancel and Fix"),
+                ],
+            )
         } else {
-            Alert::new(heading, Some(&detail), vec![Button::cancel("Close and Fix")])
+            Alert::new(
+                heading,
+                Some(&detail),
+                vec![Button::cancel("Close and Fix")],
+            )
         };
         let answer = app.ask(alert, cx);
         if skippable {
@@ -603,7 +762,9 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
                 let _ = this.update(cx, |app, cx| {
                     let kept: Vec<_> = queue
                         .into_iter()
-                        .filter(|item| !flagged.contains(&(item.photo.clone(), item.variant.clone())))
+                        .filter(|item| {
+                            !flagged.contains(&(item.photo.clone(), item.variant.clone()))
+                        })
                         .collect();
                     if !kept.is_empty() {
                         start_batch(app, &job, &choices, folder, kept, options, named, cx);
@@ -620,7 +781,8 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         return;
     }
     if let Err(error) = std::fs::create_dir_all(&folder) {
-        app.model.refuse(&format!("Cannot use that folder: {error}"));
+        app.model
+            .refuse(&format!("Cannot use that folder: {error}"));
         app.after_model_update(cx);
         cx.notify();
         return;
@@ -632,7 +794,11 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     match job {
         Job::Batch { .. } => {}
         Job::Preview | Job::Export => {
-            let typed = if name.is_empty() { app.model.default_name(choices.format) } else { name };
+            let typed = if name.is_empty() {
+                app.model.default_name(choices.format)
+            } else {
+                name
+            };
             // The picked format owns the extension: a typed one never wins here.
             let typed = Path::new(&typed).with_extension(choices.format.extension());
             let (path, format) = destination(folder.join(typed), choices.format);
@@ -652,12 +818,14 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
                 if let Some(reason) = app.model.export_refusal() {
                     app.model.refuse(reason);
                 } else {
-                    app.model.export(path, choices.engine, choices.size(), choices.settings());
+                    app.model
+                        .export(path, choices.engine, choices.size(), choices.settings());
                 }
             } else if let Some(reason) = app.model.save_refusal() {
                 app.model.refuse(reason);
             } else {
-                app.model.save_preview(path, choices.size(), choices.settings());
+                app.model
+                    .save_preview(path, choices.size(), choices.settings());
             }
         }
     }
@@ -677,7 +845,10 @@ fn start_batch(
     cx: &mut Context<NegsApp>,
 ) {
     if app.model.batch_running() {
-        match app.model.append_batch(queue, folder.clone(), options, named) {
+        match app
+            .model
+            .append_batch(queue, folder.clone(), options, named)
+        {
             Ok(_) => {
                 close_for_batch(app, job, choices, folder);
                 show_batch_progress(app);
@@ -692,7 +863,8 @@ fn start_batch(
         return;
     }
     if let Err(error) = std::fs::create_dir_all(&folder) {
-        app.model.refuse(&format!("Cannot use that folder: {error}"));
+        app.model
+            .refuse(&format!("Cannot use that folder: {error}"));
         app.after_model_update(cx);
         cx.notify();
         return;
@@ -722,16 +894,19 @@ fn show_batch_progress(app: &mut NegsApp) {
     }
 }
 
-/// A path no file has: `name_2.ext`, `name_3.ext`, …… The save dialog asked
+/// A path no file has: `name_1.ext`, `name_2.ext`, …… The save dialog asked
 /// before; the card must not write over a file unasked, so a search with
 /// nothing free is an error, never the taken name.
 fn free_name(path: PathBuf) -> Result<PathBuf, String> {
     if !path.exists() {
         return Ok(path);
     }
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
-    for n in 2..10_000 {
+    for n in 1..10_000 {
         let name = match &ext {
             Some(ext) => format!("{stem}_{n}.{ext}"),
             None => format!("{stem}_{n}"),
@@ -755,10 +930,21 @@ mod free_name_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let base = dir.join("shot.jpg");
         std::fs::write(&base, b"x").unwrap();
-        std::fs::write(dir.join("shot_2.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("shot_1.jpg"), b"x").unwrap();
         let got = free_name(base.clone()).unwrap();
-        assert_eq!(got.file_name().unwrap(), "shot_3.jpg");
+        assert_eq!(got.file_name().unwrap(), "shot_2.jpg");
         assert_ne!(got, base);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn first_taken_name_gets_one_suffix() {
+        let dir = std::env::temp_dir().join(format!("negs-free-name-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("shot.jpg");
+        std::fs::write(&base, b"x").unwrap();
+        let got = free_name(base).unwrap();
+        assert_eq!(got.file_name().unwrap(), "shot_1.jpg");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -774,7 +960,15 @@ mod free_name_tests {
 
 pub fn lut_name(state: &negs_app::state::EditState) -> String {
     let scanned = negs_app::json::boolean(&state.params["io"]["scan_film"]);
-    format!("{}_{}.cube", state.film, if scanned { "direct_scan" } else { state.paper.as_str() })
+    format!(
+        "{}_{}.cube",
+        state.film,
+        if scanned {
+            "direct_scan"
+        } else {
+            state.paper.as_str()
+        }
+    )
 }
 
 pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
@@ -783,7 +977,12 @@ pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         cx.notify();
         return;
     }
-    let folder = app.model.prefs.save_folder().map(Path::to_path_buf).unwrap_or_else(negs_app::platform::pictures_dir);
+    let folder = app
+        .model
+        .prefs
+        .save_folder()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(negs_app::platform::pictures_dir);
     let name = lut_name(&app.model.state);
     let receiver = cx.prompt_for_new_path(&folder, Some(&name));
     cx.spawn(async move |this, cx| {
@@ -800,7 +999,14 @@ pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             }
         };
         let _ = this.update(cx, |app, cx| {
-            let path = if chosen.extension().is_some_and(|e| e.eq_ignore_ascii_case("cube")) { chosen } else { chosen.with_extension("cube") };
+            let path = if chosen
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("cube"))
+            {
+                chosen
+            } else {
+                chosen.with_extension("cube")
+            };
             app.model.prefs.last_save_folder = path.parent().map(Path::to_path_buf);
             app.model.prefs.save();
             app.model.export_lut(path);
@@ -813,7 +1019,11 @@ pub fn export_lut(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 
 /// The card over the current surface. Hidden while the shared crop is active;
 /// the card stays in memory and returns on the same step when crop ends.
-pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render(
+    app: &mut NegsApp,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     if app.model.cropping() {
         return None;
     }
@@ -829,7 +1039,12 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
 
 /// Open the one shared crop from Export without closing the flow. Done and
 /// Cancel reveal the same card, step and queue again.
-pub fn crop_photo_from_export(app: &mut NegsApp, path: Option<PathBuf>, ratio: Option<(u32, u32)>, cx: &mut Context<NegsApp>) {
+pub fn crop_photo_from_export(
+    app: &mut NegsApp,
+    path: Option<PathBuf>,
+    ratio: Option<(u32, u32)>,
+    cx: &mut Context<NegsApp>,
+) {
     if app.export_return_workspace.is_none() {
         app.export_return_workspace = Some(app.model.workspace);
     }
@@ -840,7 +1055,11 @@ pub fn crop_photo_from_export(app: &mut NegsApp, path: Option<PathBuf>, ratio: O
         return;
     };
     let same = app.model.source.as_deref() == Some(path.as_path());
-    if same && app.model.image.is_some() && app.model.image_size.width > 0.0 && app.model.image_size.height > 0.0 {
+    if same
+        && app.model.image.is_some()
+        && app.model.image_size.width > 0.0
+        && app.model.image_size.height > 0.0
+    {
         let _ = app.model.show_workspace(Workspace::Develop);
         app.model.begin_crop();
         if let Some((width, height)) = ratio
@@ -850,7 +1069,10 @@ pub fn crop_photo_from_export(app: &mut NegsApp, path: Option<PathBuf>, ratio: O
         }
         app.pending_export_crop = None;
     } else {
-        app.pending_export_crop = Some(PendingExportCrop { path: path.clone(), ratio });
+        app.pending_export_crop = Some(PendingExportCrop {
+            path: path.clone(),
+            ratio,
+        });
         if !same {
             app.model.open(&path);
         }
@@ -870,8 +1092,15 @@ pub fn resume_after_crop(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 
 /// Start a pending export crop once the photograph has finished loading.
 pub fn start_pending_crop(app: &mut NegsApp) -> bool {
-    let Some(pending) = app.pending_export_crop.clone() else { return false };
-    if app.model.source.as_deref() != Some(pending.path.as_path()) || app.model.image.is_none() || app.model.image_size.width <= 0.0 || app.model.image_size.height <= 0.0 || app.model.cropping() {
+    let Some(pending) = app.pending_export_crop.clone() else {
+        return false;
+    };
+    if app.model.source.as_deref() != Some(pending.path.as_path())
+        || app.model.image.is_none()
+        || app.model.image_size.width <= 0.0
+        || app.model.image_size.height <= 0.0
+        || app.model.cropping()
+    {
         return false;
     }
     app.pending_export_crop = None;
@@ -886,7 +1115,11 @@ pub fn start_pending_crop(app: &mut NegsApp) -> bool {
 }
 
 /// The progress panel over the current workspace. It is not a surface.
-pub fn render_progress(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+pub fn render_progress(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     photos::progress(app, theme, cx)
 }
 #[cfg(test)]
@@ -924,7 +1157,10 @@ mod tests {
         assert_eq!(p.output_format, "tiff");
         assert_eq!(p.tiff_bit_depth, 16);
         assert_eq!(p.color_space, "ProPhoto RGB");
-        assert_eq!((p.export_edge.as_str(), p.export_edge_pixels), ("long", 3000));
+        assert_eq!(
+            (p.export_edge.as_str(), p.export_edge_pixels),
+            ("long", 3000)
+        );
         assert_eq!(p.export_engine, "reference");
         assert_eq!(p.last_save_folder, Some(PathBuf::from("/tmp")));
         assert_eq!(Choices::from_prefs(&p), c);
@@ -935,12 +1171,23 @@ mod tests {
         let mut p = prefs();
         let before = p.export_engine.clone();
         let mut c = Choices::from_prefs(&p);
-        c.engine = if before == "fast" { ExportEngine::Reference } else { ExportEngine::Fast };
+        c.engine = if before == "fast" {
+            ExportEngine::Reference
+        } else {
+            ExportEngine::Fast
+        };
         c.naming = Naming::Custom;
         c.store(&mut p, &Job::Preview, None);
         assert_eq!(p.export_engine, before);
         assert_ne!(p.batch_naming, "custom");
-        c.store(&mut p, &Job::Batch { targets: vec![], first: Default::default() }, None);
+        c.store(
+            &mut p,
+            &Job::Batch {
+                targets: vec![],
+                first: Default::default(),
+            },
+            None,
+        );
         assert_eq!(p.batch_naming, "custom");
     }
 
@@ -951,9 +1198,19 @@ mod tests {
         c.set_depth(8);
         c.space = PROPHOTO;
         assert!(!c.space_enabled(PROPHOTO));
-        assert_eq!(c.settings().color_space, negs_app::inspector_view::output::PROPHOTO_FALLBACK);
+        assert_eq!(
+            c.settings().color_space,
+            negs_app::inspector_view::output::PROPHOTO_FALLBACK
+        );
         c.set_depth(16);
-        assert_eq!(c.settings(), SaveSettings { bit_depth: 16, color_space: PROPHOTO, jpeg_quality: c.quality });
+        assert_eq!(
+            c.settings(),
+            SaveSettings {
+                bit_depth: 16,
+                color_space: PROPHOTO,
+                jpeg_quality: c.quality
+            }
+        );
         c.format = OutputFormat::Jpeg;
         assert_eq!(c.depth(), 8);
         c.format = OutputFormat::Png;
@@ -962,10 +1219,22 @@ mod tests {
 
     #[test]
     fn the_typed_extension_picks_the_format() {
-        assert_eq!(destination(PathBuf::from("/a/b.JPEG"), OutputFormat::Png), (PathBuf::from("/a/b.JPEG"), OutputFormat::Jpeg));
-        assert_eq!(destination(PathBuf::from("/a/b.tif"), OutputFormat::Png).1, OutputFormat::Tiff);
-        assert_eq!(destination(PathBuf::from("/a/b"), OutputFormat::Tiff), (PathBuf::from("/a/b.tif"), OutputFormat::Tiff));
-        assert_eq!(destination(PathBuf::from("/a/b.v2"), OutputFormat::Png), (PathBuf::from("/a/b.v2.png"), OutputFormat::Png));
+        assert_eq!(
+            destination(PathBuf::from("/a/b.JPEG"), OutputFormat::Png),
+            (PathBuf::from("/a/b.JPEG"), OutputFormat::Jpeg)
+        );
+        assert_eq!(
+            destination(PathBuf::from("/a/b.tif"), OutputFormat::Png).1,
+            OutputFormat::Tiff
+        );
+        assert_eq!(
+            destination(PathBuf::from("/a/b"), OutputFormat::Tiff),
+            (PathBuf::from("/a/b.tif"), OutputFormat::Tiff)
+        );
+        assert_eq!(
+            destination(PathBuf::from("/a/b.v2"), OutputFormat::Png),
+            (PathBuf::from("/a/b.v2.png"), OutputFormat::Png)
+        );
     }
 
     #[test]
@@ -974,20 +1243,44 @@ mod tests {
         c.space = 0;
         c.edge = Edge::Full;
         c.engine = ExportEngine::Fast;
-        assert_eq!(c.message(&Job::Export, " Crops the photograph.", "sRGB"), "Looks the same as Reference, in a fraction of the time. Crops the photograph.");
-        assert_eq!(c.message(&Job::Preview, "", "sRGB"), "Saves the preview as shown.");
+        assert_eq!(
+            c.message(&Job::Export, " Crops the photograph.", "sRGB"),
+            "Looks the same as Reference, in a fraction of the time. Crops the photograph."
+        );
+        assert_eq!(
+            c.message(&Job::Preview, "", "sRGB"),
+            "Saves the preview as shown."
+        );
         c.edge = Edge::Long;
         c.pixels = 2048;
-        assert!(c.message(&Job::Export, "", "sRGB").ends_with(" Fits 2048 px on the long edge."));
+        assert!(
+            c.message(&Job::Export, "", "sRGB")
+                .ends_with(" Fits 2048 px on the long edge.")
+        );
         c.social = Some(SlideFormat::Post);
         let message = c.message(&Job::Export, "", "sRGB");
-        assert!(message.contains("Crops the photograph to fill a 1080 × 1350 Post frame"), "{message}");
+        assert!(
+            message.contains("Crops the photograph to fill a 1080 × 1350 Post frame"),
+            "{message}"
+        );
         assert_eq!(c.output_summary(), "Post 1080 × 1350 frame");
-        assert_eq!(c.size(), ExportSize { edge: Edge::Long, pixels: 1350 });
+        assert_eq!(
+            c.size(),
+            ExportSize {
+                edge: Edge::Long,
+                pixels: 1350
+            }
+        );
         assert_eq!(c.settings().bit_depth, 8);
         assert_eq!(c.settings().color_space, 0);
-        let batch = Job::Batch { targets: vec![], first: ("DSC_1".into(), "kodak_gold_200".into()) };
-        assert!(c.message(&batch, "", "sRGB").starts_with("The queue is empty: add photographs first."));
+        let batch = Job::Batch {
+            targets: vec![],
+            first: ("DSC_1".into(), "kodak_gold_200".into()),
+        };
+        assert!(
+            c.message(&batch, "", "sRGB")
+                .starts_with("The queue is empty: add photographs first.")
+        );
         assert_eq!(batch.title(), "Export Photographs");
     }
 

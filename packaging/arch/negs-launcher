@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+prefix=/usr/lib/negs
+data=/usr/share/negs/data
+export SPEKTRAFILM_NATIVE_HELPER="$prefix/spektrafilm-native"
+export SPEKTRAFILM_F32_CLI="$prefix/spektrafilm"
+export SPEKTRAFILM_F64_CLI="$prefix/spektrafilm-f64"
+export SPEKTRAFILM_DATA_DIR="$data"
+exec "$prefix/Negs" "$@"

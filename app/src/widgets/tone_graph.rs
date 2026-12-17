@@ -128,9 +128,7 @@ impl ToneGraphState {
         let geometry = self.geometry();
 
         if let Some(drag) = &self.drag {
-            if let Some((path, value)) =
-                drag.value(model.tone_controls(), channel, &geometry, at)
-            {
+            if let Some((path, value)) = drag.value(model.tone_controls(), channel, &geometry, at) {
                 if (json::number(model.value(path)) - value).abs() > 1e-9 {
                     model.set(path, json::num(value));
                 }
@@ -481,87 +479,93 @@ pub fn render_tone_graph<V: 'static>(
         .gap(px(6.0))
         // Right-aligned inline RGB · R · G · B words
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .children(TONE_CHANNEL_BUTTONS.iter().enumerate().map(|(i, (label, _))| {
-                    let chosen = i.checked_sub(1) == channel;
-                    let cb = on_channel.clone();
-                    let font = theme.ui_font(if chosen {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    });
-                    div()
-                        .flex()
-                        .items_center()
-                        .when(i > 0, |el| {
-                            el.child(
-                                div()
-                                    .font(theme.ui_font(FontWeight::NORMAL))
-                                    .text_size(px(11.0))
-                                    .text_color(theme.track)
-                                    .child(" · "),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("tg-ch-{row_id}-{i}")))
-                                .relative()
-                                .pb(px(3.0))
-                                .when(enabled, |el| {
-                                    el.cursor_pointer()
-                                        .active(|s| s.opacity(0.62))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cb(this, row_id, RowAction::Press(i), window, cx);
-                                        }))
-                                })
-                                .when(chosen, |el| {
-                                    el.child(
-                                        canvas(
-                                            |_b, _w, _cx| {},
-                                            move |bounds: Bounds<Pixels>, (), window, _cx| {
-                                                let mark_rect = Bounds {
-                                                    origin: point(
-                                                        bounds.origin.x,
-                                                        bounds.origin.y + bounds.size.height - px(4.0),
-                                                    ),
-                                                    size: size(bounds.size.width, px(4.0)),
-                                                };
-                                                if highlighter {
-                                                    paint_highlighter(
-                                                        window,
-                                                        mark_rect,
-                                                        plain,
-                                                        4.0,
-                                                        highlighter_ink,
-                                                    );
-                                                } else {
-                                                    paint_pencil(
-                                                        window,
-                                                        mark_rect,
-                                                        plain,
-                                                        negs_marks::PENCIL_WIDTH as f32,
-                                                        accent_col,
-                                                    );
-                                                }
-                                            },
-                                        )
-                                        .absolute()
-                                        .inset_0(),
-                                    )
-                                })
-                                .child(
+            div().flex().items_center().justify_end().children(
+                TONE_CHANNEL_BUTTONS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, _))| {
+                        let chosen = i.checked_sub(1) == channel;
+                        let cb = on_channel.clone();
+                        let font = theme.ui_font(if chosen {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        });
+                        div()
+                            .flex()
+                            .items_center()
+                            .when(i > 0, |el| {
+                                el.child(
                                     div()
-                                        .relative()
-                                        .font(font)
+                                        .font(theme.ui_font(FontWeight::NORMAL))
                                         .text_size(px(11.0))
-                                        .text_color(if chosen { theme.paper } else { theme.dim })
-                                        .child(*label),
-                                ),
-                        )
-                })),
+                                        .text_color(theme.track)
+                                        .child(" · "),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("tg-ch-{row_id}-{i}")))
+                                    .relative()
+                                    .pb(px(3.0))
+                                    .when(enabled, |el| {
+                                        el.cursor_pointer().active(|s| s.opacity(0.62)).on_click(
+                                            cx.listener(move |this, _, window, cx| {
+                                                cb(this, row_id, RowAction::Press(i), window, cx);
+                                            }),
+                                        )
+                                    })
+                                    .when(chosen, |el| {
+                                        el.child(
+                                            canvas(
+                                                |_b, _w, _cx| {},
+                                                move |bounds: Bounds<Pixels>, (), window, _cx| {
+                                                    let mark_rect = Bounds {
+                                                        origin: point(
+                                                            bounds.origin.x,
+                                                            bounds.origin.y + bounds.size.height
+                                                                - px(4.0),
+                                                        ),
+                                                        size: size(bounds.size.width, px(4.0)),
+                                                    };
+                                                    if highlighter {
+                                                        paint_highlighter(
+                                                            window,
+                                                            mark_rect,
+                                                            plain,
+                                                            4.0,
+                                                            highlighter_ink,
+                                                        );
+                                                    } else {
+                                                        paint_pencil(
+                                                            window,
+                                                            mark_rect,
+                                                            plain,
+                                                            negs_marks::PENCIL_WIDTH as f32,
+                                                            accent_col,
+                                                        );
+                                                    }
+                                                },
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .font(font)
+                                            .text_size(px(11.0))
+                                            .text_color(if chosen {
+                                                theme.paper
+                                            } else {
+                                                theme.dim
+                                            })
+                                            .child(*label),
+                                    ),
+                            )
+                    }),
+            ),
         )
         // Borderless 170 px well in `theme.canvas`
         .child(
@@ -584,9 +588,11 @@ pub fn render_tone_graph<V: 'static>(
                         on_down(this, event, enabled, window, cx);
                     }),
                 )
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    on_hover(this, event, enabled, window, cx);
-                }))
+                .on_mouse_move(
+                    cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                        on_hover(this, event, enabled, window, cx);
+                    }),
+                )
                 .child(graph_canvas),
         )
         // Axis labels: shadows · midtones · highlights
@@ -686,9 +692,15 @@ mod tests {
         assert!((json::number(model.value(tone_graph::PRINT_EXPOSURE)) - 1.0).abs() < 1e-6);
 
         // Dragging Shadows handle vertically enables Print Curves and modifies gamma_factor_slow
-        let shad_pt = point(px(10.0 + geom.x(-2.0) as f32), px(20.0 + geom.y(0.4) as f32));
+        let shad_pt = point(
+            px(10.0 + geom.x(-2.0) as f32),
+            px(20.0 + geom.y(0.4) as f32),
+        );
         assert!(state.handle_mouse_down(&mut model, shad_pt, 1, true));
-        let shad_drag = point(px(10.0 + geom.x(-2.0) as f32), px(20.0 + geom.y(0.35) as f32));
+        let shad_drag = point(
+            px(10.0 + geom.x(-2.0) as f32),
+            px(20.0 + geom.y(0.35) as f32),
+        );
         assert!(state.handle_mouse_move(&mut model, shad_drag, true));
         assert!(state.handle_mouse_up(&mut model));
         assert!(json::boolean(model.value(tone_graph::ACTIVE)));

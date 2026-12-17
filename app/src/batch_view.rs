@@ -2,7 +2,10 @@
 //! An export never blocks the window: its progress and outcome live here,
 //! with Show to reveal the files and Cancel while it runs.
 
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
+};
 
 use crate::NegsApp;
 
@@ -41,20 +44,42 @@ pub fn words(model: &negs_app::model::Model) -> Option<Words> {
         });
     }
     if let Some(words) = &model.lightroom.words {
-        return Some(Words { text: words.clone(), ..Default::default() });
+        return Some(Words {
+            text: words.clone(),
+            ..Default::default()
+        });
     }
     if let Some(run) = batch.filter(|b| b.needs_attention()) {
         let (text, strong) = run.outcome_words();
-        return Some(Words { text, strong, dim: Some(format!("· {}", duration(run.done_seconds()))), show: true, ..Default::default() });
+        return Some(Words {
+            text,
+            strong,
+            dim: Some(format!("· {}", duration(run.done_seconds()))),
+            show: true,
+            ..Default::default()
+        });
     }
     if model.exporting {
-        let name = model.source.as_deref().map(negs_app::model::file_name).unwrap_or_default();
-        let folder = model.export_folder.as_deref().and_then(std::path::Path::file_name).map(|f| f.to_string_lossy().into_owned());
+        let name = model
+            .source
+            .as_deref()
+            .map(negs_app::model::file_name)
+            .unwrap_or_default();
+        let folder = model
+            .export_folder
+            .as_deref()
+            .and_then(std::path::Path::file_name)
+            .map(|f| f.to_string_lossy().into_owned());
         let text = match folder {
             Some(folder) => format!("Exporting {name} to {folder}"),
             None => format!("Exporting {name}"),
         };
-        return Some(Words { text, dim: Some(format!("· {} s", model.export_started.elapsed().as_secs())), cancel_export: true, ..Default::default() });
+        return Some(Words {
+            text,
+            dim: Some(format!("· {} s", model.export_started.elapsed().as_secs())),
+            cancel_export: true,
+            ..Default::default()
+        });
     }
     None
 }
@@ -69,10 +94,30 @@ pub fn render_words(app: &NegsApp, words: Words, cx: &mut Context<NegsApp>) -> A
         .gap(px(8.0))
         .min_w_0()
         .child(div().text_color(theme.label).truncate().child(words.text))
-        .when_some(words.strong, |el, s| el.child(div().text_color(theme.label).child("·")).child(div().font_weight(gpui::FontWeight(600.0)).text_color(paper).child(s)))
+        .when_some(words.strong, |el, s| {
+            el.child(div().text_color(theme.label).child("·")).child(
+                div()
+                    .font_weight(gpui::FontWeight(600.0))
+                    .text_color(paper)
+                    .child(s),
+            )
+        })
         .when_some(words.dim, |el, d| el.child(div().text_color(dim).child(d)))
         .when_some(words.progress, |el, f| {
-            el.child(div().w(px(90.0)).h(px(3.0)).rounded(px(2.0)).bg(theme.track).child(div().h_full().rounded(px(2.0)).bg(accent).w(relative(f.clamp(0.0, 1.0) as f32))))
+            el.child(
+                div()
+                    .w(px(90.0))
+                    .h(px(3.0))
+                    .rounded(px(2.0))
+                    .bg(theme.track)
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded(px(2.0))
+                            .bg(accent)
+                            .w(relative(f.clamp(0.0, 1.0) as f32)),
+                    ),
+            )
         })
         .when(words.show, |el| {
             let track = theme.track;
@@ -92,11 +137,23 @@ pub fn render_words(app: &NegsApp, words: Words, cx: &mut Context<NegsApp>) -> A
             )
         })
         .when(words.cancel_export, |el| {
-            el.child(div().id("export-cancel-status").cursor_pointer().px(px(6.0)).rounded(px(3.0)).border_1().border_color(theme.track).text_color(theme.label).hover(move |s| s.text_color(paper)).child("Cancel").on_click(cx.listener(|this, _, _w, cx| {
-                this.model.cancel_export();
-                this.after_model_update(cx);
-                cx.notify();
-            })))
+            el.child(
+                div()
+                    .id("export-cancel-status")
+                    .cursor_pointer()
+                    .px(px(6.0))
+                    .rounded(px(3.0))
+                    .border_1()
+                    .border_color(theme.track)
+                    .text_color(theme.label)
+                    .hover(move |s| s.text_color(paper))
+                    .child("Cancel")
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        this.model.cancel_export();
+                        this.after_model_update(cx);
+                        cx.notify();
+                    })),
+            )
         })
         .into_any_element()
 }
@@ -104,7 +161,9 @@ pub fn render_words(app: &NegsApp, words: Words, cx: &mut Context<NegsApp>) -> A
 /// Offers to resume a batch the last session didn't finish, once launch
 /// has settled (the Mac's `offerBatchResume`, `ui/batch.rs`).
 pub fn offer_resume(app: &mut NegsApp, window: &mut gpui::Window, cx: &mut Context<NegsApp>) {
-    let Some(journal) = app.model.unfinished_batch() else { return };
+    let Some(journal) = app.model.unfinished_batch() else {
+        return;
+    };
     let title = resume_title(&journal);
     let _ = window;
     let answer = app.ask(
@@ -132,10 +191,21 @@ pub fn offer_resume(app: &mut NegsApp, window: &mut gpui::Window, cx: &mut Conte
 
 pub fn resume_title(journal: &negs_app::batch::Journal) -> String {
     let count = journal.remaining();
-    let photographs = if count == 1 { "1 photograph".to_string() } else { format!("{count} photographs") };
-    let folder = journal.destination.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let photographs = if count == 1 {
+        "1 photograph".to_string()
+    } else {
+        format!("{count} photographs")
+    };
+    let folder = journal
+        .destination
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
     match journal.options.lightroom.as_deref() {
-        Some(kind) => format!("Resume sending {photographs} to {}?", negs_app::batch::lightroom_title(kind)),
+        Some(kind) => format!(
+            "Resume sending {photographs} to {}?",
+            negs_app::batch::lightroom_title(kind)
+        ),
         None => format!("Resume exporting {photographs} to “{folder}”?"),
     }
 }
@@ -168,16 +238,28 @@ mod tests {
                 seconds: None,
             })
             .collect();
-        Run { journal: Journal::new(PathBuf::from("/out/Roll"), Options::default(), items), current: running.then_some(1), running, cancelled: false, current_started: None }
+        Run {
+            journal: Journal::new(PathBuf::from("/out/Roll"), Options::default(), items),
+            current: running.then_some(1),
+            running,
+            cancelled: false,
+            current_started: None,
+        }
     }
 
     #[test]
     fn the_resume_offer_counts_what_is_left() {
         let r = run(&[Status::Done, Status::Waiting, Status::Waiting], false);
-        assert_eq!(resume_title(&r.journal), "Resume exporting 2 photographs to “Roll”?");
+        assert_eq!(
+            resume_title(&r.journal),
+            "Resume exporting 2 photographs to “Roll”?"
+        );
         let mut one = run(&[Status::Done, Status::Waiting], false);
         one.journal.options.lightroom = Some("classic".into());
-        assert_eq!(resume_title(&one.journal), "Resume sending 1 photograph to Lightroom Classic?");
+        assert_eq!(
+            resume_title(&one.journal),
+            "Resume sending 1 photograph to Lightroom Classic?"
+        );
     }
 
     #[test]

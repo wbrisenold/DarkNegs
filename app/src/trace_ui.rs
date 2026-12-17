@@ -12,7 +12,11 @@ static FILE: Mutex<Option<Option<std::io::BufWriter<std::fs::File>>>> = Mutex::n
 pub fn on() -> bool {
     let mut f = FILE.lock().expect("lock poisoned");
     if f.is_none() {
-        *f = Some(std::env::var_os("NEGS_TRACE_UI").and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new));
+        *f = Some(
+            std::env::var_os("NEGS_TRACE_UI")
+                .and_then(|p| std::fs::File::create(p).ok())
+                .map(std::io::BufWriter::new),
+        );
     }
     f.as_ref().is_some_and(|f| f.is_some())
 }

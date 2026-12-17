@@ -50,7 +50,13 @@ pub fn render(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> An
         let row_top = index as f32 * pitch;
         let current = index == history.current;
         let done = index < history.current;
-        let color = if current { theme.accent } else if done { theme.paper } else { theme.dim };
+        let color = if current {
+            theme.accent
+        } else if done {
+            theme.paper
+        } else {
+            theme.dim
+        };
         let marker = div()
             .size(px(5.0))
             .rounded_full()

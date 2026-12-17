@@ -51,7 +51,14 @@ pub struct SliderDrag {
 impl SliderDrag {
     /// Computes the snapped trackbar integer step position for a window X coordinate.
     pub fn position_for_x(&self, x: f32) -> i32 {
-        x_to_position(x, self.track_left, self.track_width, self.low, self.high, self.step)
+        x_to_position(
+            x,
+            self.track_left,
+            self.track_width,
+            self.low,
+            self.high,
+            self.step,
+        )
     }
 }
 
@@ -83,7 +90,14 @@ pub fn position_to_value(position: i32, low: f64, high: f64, step: f64) -> f64 {
 
 /// Converts a pointer X coordinate over `[track_left, track_left + track_width]`
 /// to the integer step position.
-pub fn x_to_position(x: f32, track_left: f32, track_width: f32, low: f64, high: f64, step: f64) -> i32 {
+pub fn x_to_position(
+    x: f32,
+    track_left: f32,
+    track_width: f32,
+    low: f64,
+    high: f64,
+    step: f64,
+) -> i32 {
     let w = track_width.max(1.0);
     let frac = ((x - track_left) / w).clamp(0.0, 1.0);
     fraction_to_position(frac, low, high, step)
@@ -92,7 +106,8 @@ pub fn x_to_position(x: f32, track_left: f32, track_width: f32, low: f64, high: 
 /// Callbacks connecting an `InkSlider` row to its owning GPUI view.
 pub struct SliderCallbacks<V: 'static> {
     pub on_bounds: Box<dyn Fn(&mut V, RowId, Bounds<Pixels>)>,
-    pub on_track_down: Box<dyn Fn(&mut V, RowId, SliderValue, &MouseDownEvent, &mut Window, &mut Context<V>)>,
+    pub on_track_down:
+        Box<dyn Fn(&mut V, RowId, SliderValue, &MouseDownEvent, &mut Window, &mut Context<V>)>,
     pub on_action: Box<dyn Fn(&mut V, RowId, RowAction, &mut Window, &mut Context<V>)>,
     pub on_begin_edit: Box<dyn Fn(&mut V, RowId, String, &mut Window, &mut Context<V>)>,
     pub on_edit_key: Box<dyn Fn(&mut V, RowId, &KeyDownEvent, &mut Window, &mut Context<V>)>,
@@ -246,9 +261,18 @@ pub fn render_ink_slider<V: 'static>(
     .w_full()
     .h(px(ROW_HEIGHT));
 
-    let label_color = if changed || hot { theme.paper } else { theme.label };
-    let val_color = if changed || hot { theme.paper } else { theme.dim };
-    let (val_font, val_size) = theme.serif_spec(scale::VALUE, if changed { 700.0 } else { 400.0 }, false);
+    let label_color = if changed || hot {
+        theme.paper
+    } else {
+        theme.label
+    };
+    let val_color = if changed || hot {
+        theme.paper
+    } else {
+        theme.dim
+    };
+    let (val_font, val_size) =
+        theme.serif_spec(scale::VALUE, if changed { 700.0 } else { 400.0 }, false);
     let plain = theme.tokens.plain;
     let highlighter = theme.tokens.highlighter;
     let accent = theme.accent;
@@ -293,12 +317,20 @@ pub fn render_ink_slider<V: 'static>(
                     .pb(px(2.0))
                     .when(enabled, |el| {
                         el.cursor_text()
-                            .when(!changed, |e| e.hover(move |s| s.border_b_1().border_color(dim_hover)))
+                            .when(!changed, |e| {
+                                e.hover(move |s| s.border_b_1().border_color(dim_hover))
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, window, cx| {
                                     cx.stop_propagation();
-                                    on_begin_edit(this, row_id, value_for_click.clone(), window, cx);
+                                    on_begin_edit(
+                                        this,
+                                        row_id,
+                                        value_for_click.clone(),
+                                        window,
+                                        cx,
+                                    );
                                 }),
                             )
                     })
@@ -308,13 +340,28 @@ pub fn render_ink_slider<V: 'static>(
                                 |_b, _w, _cx| {},
                                 move |bounds: Bounds<Pixels>, (), window, _cx| {
                                     let mark_rect = Bounds {
-                                        origin: point(bounds.origin.x, bounds.origin.y + bounds.size.height - px(4.0)),
+                                        origin: point(
+                                            bounds.origin.x,
+                                            bounds.origin.y + bounds.size.height - px(4.0),
+                                        ),
                                         size: size(bounds.size.width, px(5.0)),
                                     };
                                     if highlighter {
-                                        paint_highlighter(window, mark_rect, plain, 5.0, highlighter_ink);
+                                        paint_highlighter(
+                                            window,
+                                            mark_rect,
+                                            plain,
+                                            5.0,
+                                            highlighter_ink,
+                                        );
                                     } else {
-                                        paint_pencil(window, mark_rect, plain, negs_marks::PENCIL_WIDTH as f32, accent);
+                                        paint_pencil(
+                                            window,
+                                            mark_rect,
+                                            plain,
+                                            negs_marks::PENCIL_WIDTH as f32,
+                                            accent,
+                                        );
                                     }
                                 },
                             )
@@ -367,7 +414,9 @@ pub fn render_ink_slider<V: 'static>(
                             on_action_label(
                                 this,
                                 row_id,
-                                RowAction::Reset { double_click: false },
+                                RowAction::Reset {
+                                    double_click: false,
+                                },
                                 window,
                                 cx,
                             );
@@ -425,7 +474,9 @@ pub fn render_ink_slider<V: 'static>(
                         on_action_reset(
                             this,
                             row_id,
-                            RowAction::Reset { double_click: false },
+                            RowAction::Reset {
+                                double_click: false,
+                            },
                             window,
                             cx,
                         );

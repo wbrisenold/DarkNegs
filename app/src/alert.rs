@@ -12,8 +12,9 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, ease_out_quint, prelude::FluentBuilder, px,
+    Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, ease_out_quint,
+    prelude::FluentBuilder, px,
 };
 
 use crate::NegsApp;
@@ -31,7 +32,11 @@ fn split_error(message: &str) -> (String, String, Option<String>) {
         _ => (first.to_string(), String::new()),
     };
     let log = log.trim();
-    (instruction, content, (!log.is_empty()).then(|| log.to_string()))
+    (
+        instruction,
+        content,
+        (!log.is_empty()).then(|| log.to_string()),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,15 +54,24 @@ pub struct Button {
 
 impl Button {
     pub fn new(title: &str) -> Self {
-        Button { title: title.into(), role: Role::Plain }
+        Button {
+            title: title.into(),
+            role: Role::Plain,
+        }
     }
 
     pub fn cancel(title: &str) -> Self {
-        Button { title: title.into(), role: Role::Cancel }
+        Button {
+            title: title.into(),
+            role: Role::Cancel,
+        }
     }
 
     pub fn destructive(title: &str) -> Self {
-        Button { title: title.into(), role: Role::Destructive }
+        Button {
+            title: title.into(),
+            role: Role::Destructive,
+        }
     }
 }
 
@@ -75,7 +89,12 @@ pub struct Alert {
 
 impl Alert {
     pub fn new(title: impl Into<String>, detail: Option<&str>, buttons: Vec<Button>) -> Self {
-        Alert { title: title.into(), detail: detail.map(str::to_string).filter(|d| !d.is_empty()), buttons, choices: vec![] }
+        Alert {
+            title: title.into(),
+            detail: detail.map(str::to_string).filter(|d| !d.is_empty()),
+            buttons,
+            choices: vec![],
+        }
     }
 
     /// Something to say, with OK.
@@ -89,8 +108,17 @@ impl Alert {
         let (title, content, log) = split_error(message);
         let mut detail = content;
         if let Some(log) = log {
-            let tail: Vec<&str> = log.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
-            detail = format!("{detail}\n\n{}", tail.join("\n")).trim().to_string();
+            let tail: Vec<&str> = log
+                .lines()
+                .rev()
+                .take(12)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            detail = format!("{detail}\n\n{}", tail.join("\n"))
+                .trim()
+                .to_string();
         }
         Alert::note(title, Some(&detail))
     }
@@ -103,7 +131,10 @@ impl Alert {
     /// Esc's button: the Cancel one, or the only one there is. A question
     /// with neither stays until it's answered.
     pub fn cancel_index(&self) -> Option<usize> {
-        self.buttons.iter().position(|b| b.role == Role::Cancel).or((self.buttons.len() == 1).then_some(0))
+        self.buttons
+            .iter()
+            .position(|b| b.role == Role::Cancel)
+            .or((self.buttons.len() == 1).then_some(0))
     }
 }
 
@@ -139,16 +170,30 @@ impl Alerts {
         let (reply, answer) = async_channel::bounded(1);
         self.serial += 1;
         let choices = alert.choices.iter().map(|(_, on)| *on).collect();
-        let request = Request { alert, choices, reply, serial: self.serial };
-        if self.shown.is_none() { self.shown = Some(request) } else { self.waiting.push_back(request) }
+        let request = Request {
+            alert,
+            choices,
+            reply,
+            serial: self.serial,
+        };
+        if self.shown.is_none() {
+            self.shown = Some(request)
+        } else {
+            self.waiting.push_back(request)
+        }
         answer
     }
 
     /// Answers the alert shown with one of its buttons, and shows the next.
     fn answer(&mut self, button: usize) -> bool {
-        let Some(request) = self.shown.take_if(|r| button < r.alert.buttons.len()) else { return false };
+        let Some(request) = self.shown.take_if(|r| button < r.alert.buttons.len()) else {
+            return false;
+        };
         self.shown = self.waiting.pop_front();
-        let _ = request.reply.try_send(Answer { button, choices: request.choices });
+        let _ = request.reply.try_send(Answer {
+            button,
+            choices: request.choices,
+        });
         true
     }
 }
@@ -167,7 +212,11 @@ impl NegsApp {
 
     /// Asks from another window (Settings): the editing window comes
     /// forward and takes the keys, so Return and Esc answer it.
-    pub fn ask_front(&mut self, alert: Alert, cx: &mut Context<Self>) -> async_channel::Receiver<Answer> {
+    pub fn ask_front(
+        &mut self,
+        alert: Alert,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Answer> {
         let window = self.main_window;
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, _| window.activate_window());
@@ -190,7 +239,9 @@ impl NegsApp {
 /// Return answers with the default button, Esc with the Cancel one; every
 /// other key waits while an alert shows. True if an alert shows.
 pub fn key(app: &mut NegsApp, key: &str, cx: &mut Context<NegsApp>) -> bool {
-    let Some(shown) = app.alerts.shown.as_ref() else { return false };
+    let Some(shown) = app.alerts.shown.as_ref() else {
+        return false;
+    };
     match key {
         "enter" => {
             let i = shown.alert.default_index();
@@ -212,7 +263,11 @@ pub const WIDTH: f32 = 440.0;
 const GAP: f32 = 12.0;
 
 /// The alert shown, over the window below the title band.
-pub fn render(app: &NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render(
+    app: &NegsApp,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     let request = app.alerts.shown.as_ref()?;
     let theme = &app.theme;
     let alert = &request.alert;
@@ -229,16 +284,43 @@ pub fn render(app: &NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>) ->
         .border_color(theme.line)
         .rounded(px(10.0))
         .shadow(vec![
-            gpui::BoxShadow { inset: false, color: gpui::hsla(0.0, 0.0, 0.0, 0.7 * theme.tokens.shadow_strength()), offset: gpui::point(px(0.0), px(18.0)), blur_radius: px(50.0), spread_radius: px(0.0) },
-            gpui::BoxShadow { inset: false, color: gpui::hsla(0.0, 0.0, 0.0, 0.5 * theme.tokens.shadow_strength()), offset: gpui::point(px(0.0), px(3.0)), blur_radius: px(10.0), spread_radius: px(0.0) },
+            gpui::BoxShadow {
+                inset: false,
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.7 * theme.tokens.shadow_strength()),
+                offset: gpui::point(px(0.0), px(18.0)),
+                blur_radius: px(50.0),
+                spread_radius: px(0.0),
+            },
+            gpui::BoxShadow {
+                inset: false,
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.5 * theme.tokens.shadow_strength()),
+                offset: gpui::point(px(0.0), px(3.0)),
+                blur_radius: px(10.0),
+                spread_radius: px(0.0),
+            },
         ])
         .pt(px(22.0))
         .pb(px(20.0))
         .px(px(26.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(div().font(title_font).text_size(px(title_size)).line_height(px(title_size + 5.0)).text_color(theme.paper).child(SharedString::from(alert.title.clone())))
+        .child(
+            div()
+                .font(title_font)
+                .text_size(px(title_size))
+                .line_height(px(title_size + 5.0))
+                .text_color(theme.paper)
+                .child(SharedString::from(alert.title.clone())),
+        )
         .when_some(alert.detail.clone(), |d, detail| {
-            d.child(div().pt(px(8.0)).font(detail_font).text_size(px(detail_size)).line_height(px(detail_size + 6.0)).text_color(theme.label).child(detail))
+            d.child(
+                div()
+                    .pt(px(8.0))
+                    .font(detail_font)
+                    .text_size(px(detail_size))
+                    .line_height(px(detail_size + 6.0))
+                    .text_color(theme.label)
+                    .child(detail),
+            )
         });
     if !alert.choices.is_empty() {
         let mut list = div().pt(px(16.0)).flex().flex_col().gap(px(9.0));
@@ -260,15 +342,28 @@ pub fn render(app: &NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>) ->
                     .gap(px(9.0))
                     .cursor_pointer()
                     .on_click(toggle)
-                    .child(crate::widgets::controls::render_tick_box(SharedString::from(format!("alert-tick-{i}")), on, true, theme, cx, move |this: &mut NegsApp, _, _w, cx| {
-                        if let Some(shown) = this.alerts.shown.as_mut()
-                            && let Some(c) = shown.choices.get_mut(i)
-                        {
-                            *c = !*c;
-                            cx.notify();
-                        }
-                    }))
-                    .child(div().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(13.0)).text_color(theme.label).child(SharedString::from(title.clone()))),
+                    .child(crate::widgets::controls::render_tick_box(
+                        SharedString::from(format!("alert-tick-{i}")),
+                        on,
+                        true,
+                        theme,
+                        cx,
+                        move |this: &mut NegsApp, _, _w, cx| {
+                            if let Some(shown) = this.alerts.shown.as_mut()
+                                && let Some(c) = shown.choices.get_mut(i)
+                            {
+                                *c = !*c;
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .child(
+                        div()
+                            .font(theme.ui_font(gpui::FontWeight::NORMAL))
+                            .text_size(px(13.0))
+                            .text_color(theme.label)
+                            .child(SharedString::from(title.clone())),
+                    ),
             );
         }
         card = card.child(list);
@@ -280,15 +375,23 @@ pub fn render(app: &NegsApp, _window: &mut Window, cx: &mut Context<NegsApp>) ->
         buttons = buttons.child(if i == alert.default_index() {
             default_button(app, i, &title, cx)
         } else {
-            crate::widgets::controls::render_outlined_button(SharedString::from(format!("alert-button-{i}")), title, true, None, theme, cx, move |this: &mut NegsApp, _w, cx| {
-                this.answer_alert(i, cx)
-            })
+            crate::widgets::controls::render_outlined_button(
+                SharedString::from(format!("alert-button-{i}")),
+                title,
+                true,
+                None,
+                theme,
+                cx,
+                move |this: &mut NegsApp, _w, cx| this.answer_alert(i, cx),
+            )
         });
     }
     card = card.child(buttons);
-    let card = card.with_animation(("alert-in", request.serial as usize), Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()), |card, k| {
-        card.mt(px(-40.0 * (1.0 - k))).opacity(k)
-    });
+    let card = card.with_animation(
+        ("alert-in", request.serial as usize),
+        Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+        |card, k| card.mt(px(-40.0 * (1.0 - k))).opacity(k),
+    );
     let (dim_hex, dim_alpha) = theme.tokens.dimming();
     Some(
         div()
@@ -337,8 +440,20 @@ fn default_button(app: &NegsApp, i: usize, title: &str, cx: &mut Context<NegsApp
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(press_bg))
         .whitespace_nowrap()
-        .child(div().font(font).text_size(px(size)).text_color(theme.paper).child(SharedString::from(title.to_string())))
-        .child(div().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(10.5)).text_color(theme.dim).child("↩"))
+        .child(
+            div()
+                .font(font)
+                .text_size(px(size))
+                .text_color(theme.paper)
+                .child(SharedString::from(title.to_string())),
+        )
+        .child(
+            div()
+                .font(theme.ui_font(gpui::FontWeight::NORMAL))
+                .text_size(px(10.5))
+                .text_color(theme.dim)
+                .child("↩"),
+        )
         .on_click(cx.listener(move |this, _, _w, cx| this.answer_alert(i, cx)))
         .into_any_element()
 }
@@ -350,16 +465,32 @@ mod tests {
     #[test]
     fn alerts_wait_their_turn_and_answer_with_their_tick_boxes() {
         let mut alerts = Alerts::default();
-        let mut first = Alert::new("Copy Edits", Some("Choose the edits Paste Edits applies."), vec![Button::new("Copy"), Button::cancel("Cancel")]);
+        let mut first = Alert::new(
+            "Copy Edits",
+            Some("Choose the edits Paste Edits applies."),
+            vec![Button::new("Copy"), Button::cancel("Cancel")],
+        );
         first.choices = vec![("Crop".into(), true), ("Film".into(), false)];
         let a = alerts.ask(first);
         let b = alerts.ask(Alert::note("Done", None));
-        assert_eq!(alerts.shown.as_ref().map(|r| r.alert.title.as_str()), Some("Copy Edits"));
+        assert_eq!(
+            alerts.shown.as_ref().map(|r| r.alert.title.as_str()),
+            Some("Copy Edits")
+        );
         alerts.shown.as_mut().unwrap().choices[1] = true;
         assert!(!alerts.answer(5), "no such button");
         assert!(alerts.answer(0));
-        assert_eq!(a.try_recv(), Ok(Answer { button: 0, choices: vec![true, true] }));
-        assert_eq!(alerts.shown.as_ref().map(|r| r.alert.title.as_str()), Some("Done"));
+        assert_eq!(
+            a.try_recv(),
+            Ok(Answer {
+                button: 0,
+                choices: vec![true, true]
+            })
+        );
+        assert_eq!(
+            alerts.shown.as_ref().map(|r| r.alert.title.as_str()),
+            Some("Done")
+        );
         assert!(alerts.answer(0));
         assert!(b.try_recv().is_ok());
         assert!(!alerts.showing());
@@ -367,11 +498,29 @@ mod tests {
 
     #[test]
     fn esc_takes_cancel_or_the_only_button() {
-        let q = Alert::new("Delete?", None, vec![Button::destructive("Delete"), Button::cancel("Cancel")]);
+        let q = Alert::new(
+            "Delete?",
+            None,
+            vec![Button::destructive("Delete"), Button::cancel("Cancel")],
+        );
         assert_eq!((q.default_index(), q.cancel_index()), (0, Some(1)));
         assert_eq!(Alert::note("Hi", None).cancel_index(), Some(0));
-        assert_eq!(Alert::new("Resume?", None, vec![Button::new("Resume"), Button::new("Discard")]).cancel_index(), None);
+        assert_eq!(
+            Alert::new(
+                "Resume?",
+                None,
+                vec![Button::new("Resume"), Button::new("Discard")]
+            )
+            .cancel_index(),
+            None
+        );
         let e = Alert::error("Could not save the editing session. Negs stayed open.");
-        assert_eq!((e.title.as_str(), e.detail.as_deref()), ("Could not save the editing session", Some("Negs stayed open.")));
+        assert_eq!(
+            (e.title.as_str(), e.detail.as_deref()),
+            (
+                "Could not save the editing session",
+                Some("Negs stayed open.")
+            )
+        );
     }
 }

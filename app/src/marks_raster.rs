@@ -67,9 +67,27 @@ impl Sprite {
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Key {
-    Stars { name: String, rating: u8, scale: u32, color: u32 },
-    Cross { name: String, w: u32, h: u32, scale: u32, color: u32 },
-    Box { kind: u8, name: String, w: u32, h: u32, scale: u32, color: u32 },
+    Stars {
+        name: String,
+        rating: u8,
+        scale: u32,
+        color: u32,
+    },
+    Cross {
+        name: String,
+        w: u32,
+        h: u32,
+        scale: u32,
+        color: u32,
+    },
+    Box {
+        kind: u8,
+        name: String,
+        w: u32,
+        h: u32,
+        scale: u32,
+        color: u32,
+    },
 }
 
 fn q(v: f32) -> u32 {
@@ -94,38 +112,113 @@ pub struct MarkSprites {
 
 impl Default for MarkSprites {
     fn default() -> Self {
-        Self { lru: Lru::new(96 << 20, 1500), made: 0 }
+        Self {
+            lru: Lru::new(96 << 20, 1500),
+            made: 0,
+        }
     }
 }
 
 /// A mark the page will ask for, named as it will look it up.
 #[derive(Clone, Copy)]
 pub enum Mark<'a> {
-    Stars { name: &'a str, rating: u8, scale: f32, color: Hsla },
-    Cross { name: &'a str, w: f32, h: f32, scale: f32, color: Hsla },
-    Box { kind: BoxInk, name: &'a str, w: f32, h: f32, scale: f32, color: Hsla },
+    Stars {
+        name: &'a str,
+        rating: u8,
+        scale: f32,
+        color: Hsla,
+    },
+    Cross {
+        name: &'a str,
+        w: f32,
+        h: f32,
+        scale: f32,
+        color: Hsla,
+    },
+    Box {
+        kind: BoxInk,
+        name: &'a str,
+        w: f32,
+        h: f32,
+        scale: f32,
+        color: Hsla,
+    },
 }
 
 impl Mark<'_> {
     fn key(&self) -> Key {
         match *self {
-            Mark::Stars { name, rating, scale, color } => Key::Stars { name: name.to_string(), rating, scale: q(scale), color: color_key(color) },
-            Mark::Cross { name, w, h, scale, color } => Key::Cross { name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) },
-            Mark::Box { kind, name, w, h, scale, color } => Key::Box { kind: kind as u8, name: name.to_string(), w: q(w), h: q(h), scale: q(scale), color: color_key(color) },
+            Mark::Stars {
+                name,
+                rating,
+                scale,
+                color,
+            } => Key::Stars {
+                name: name.to_string(),
+                rating,
+                scale: q(scale),
+                color: color_key(color),
+            },
+            Mark::Cross {
+                name,
+                w,
+                h,
+                scale,
+                color,
+            } => Key::Cross {
+                name: name.to_string(),
+                w: q(w),
+                h: q(h),
+                scale: q(scale),
+                color: color_key(color),
+            },
+            Mark::Box {
+                kind,
+                name,
+                w,
+                h,
+                scale,
+                color,
+            } => Key::Box {
+                kind: kind as u8,
+                name: name.to_string(),
+                w: q(w),
+                h: q(h),
+                scale: q(scale),
+                color: color_key(color),
+            },
         }
     }
 
     fn make(&self) -> Option<Sprite> {
         match *self {
-            Mark::Stars { name, rating, scale, color } => {
+            Mark::Stars {
+                name,
+                rating,
+                scale,
+                color,
+            } => {
                 let (layers, origin, extent) = star_plan(name, rating, color);
                 render(&layers, origin, extent, scale)
             }
-            Mark::Cross { name, w, h, scale, color } => {
+            Mark::Cross {
+                name,
+                w,
+                h,
+                scale,
+                color,
+            } => {
                 let (layers, origin, extent) = cross_plan(name, w, h, color);
                 render(&layers, origin, extent, scale)
             }
-            Mark::Box { kind, name, w, h, scale, color } => {
+            Mark::Box {
+                kind,
+                name,
+                w,
+                h,
+                scale,
+                color,
+            } => {
                 let (layers, origin, extent) = box_plan(kind, name, w, h, color);
                 render(&layers, origin, extent, scale)
             }
@@ -142,7 +235,11 @@ impl MarkSprites {
     /// The mark's sprite, made if the cache hasn't one: `None` only for a
     /// mark too large to rasterise at all (`render`'s cap, beyond any library
     /// tile), which the caller draws as paths, as the Mac does.
-    fn get_or_make(&mut self, key: Key, make: impl FnOnce() -> Option<Sprite>) -> Option<Arc<Sprite>> {
+    fn get_or_make(
+        &mut self,
+        key: Key,
+        make: impl FnOnce() -> Option<Sprite>,
+    ) -> Option<Arc<Sprite>> {
         if let Some(s) = self.lru.get(&key) {
             return Some(s.clone());
         }
@@ -173,14 +270,27 @@ impl MarkSprites {
         }
         // A sprite is its own buffer work, so the page's marks split by count
         // across the cores and meet again in the order they were asked for.
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(missing.len()).min(SCRATCH_KEPT).max(1);
+        let cores = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(missing.len())
+            .min(SCRATCH_KEPT)
+            .max(1);
         let chunk = missing.len().div_ceil(cores);
         let made: Vec<(Key, Option<Sprite>)> = std::thread::scope(|scope| {
             let handles: Vec<_> = missing
                 .chunks(chunk)
-                .map(|part| scope.spawn(move || part.iter().map(|(key, mark)| (key.clone(), mark.make())).collect::<Vec<_>>()))
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|(key, mark)| (key.clone(), mark.make()))
+                            .collect::<Vec<_>>()
+                    })
+                })
                 .collect();
-            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
         });
         for (key, sprite) in made {
             if let Some(sprite) = sprite {
@@ -191,21 +301,60 @@ impl MarkSprites {
 
     /// The `rating` stars of `name`'s row at a frame's foot: anchored at the
     /// first star's centre.
-    pub fn stars(&mut self, name: &str, rating: u8, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
-        let mark = Mark::Stars { name, rating, scale, color };
+    pub fn stars(
+        &mut self,
+        name: &str,
+        rating: u8,
+        scale: f32,
+        color: Hsla,
+    ) -> Option<Arc<Sprite>> {
+        let mark = Mark::Stars {
+            name,
+            rating,
+            scale,
+            color,
+        };
         self.get_or_make(mark.key(), || mark.make())
     }
 
     /// A reject's cross over a `w` × `h` picture, anchored at its top left.
-    pub fn cross(&mut self, name: &str, w: f32, h: f32, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
-        let mark = Mark::Cross { name, w, h, scale, color };
+    pub fn cross(
+        &mut self,
+        name: &str,
+        w: f32,
+        h: f32,
+        scale: f32,
+        color: Hsla,
+    ) -> Option<Arc<Sprite>> {
+        let mark = Mark::Cross {
+            name,
+            w,
+            h,
+            scale,
+            color,
+        };
         self.get_or_make(mark.key(), || mark.make())
     }
 
     /// A pick's or the selection's box round a `w` × `h` picture, anchored
     /// at its top left.
-    pub fn pick_box(&mut self, kind: BoxInk, name: &str, w: f32, h: f32, scale: f32, color: Hsla) -> Option<Arc<Sprite>> {
-        let mark = Mark::Box { kind, name, w, h, scale, color };
+    pub fn pick_box(
+        &mut self,
+        kind: BoxInk,
+        name: &str,
+        w: f32,
+        h: f32,
+        scale: f32,
+        color: Hsla,
+    ) -> Option<Arc<Sprite>> {
+        let mark = Mark::Box {
+            kind,
+            name,
+            w,
+            h,
+            scale,
+            color,
+        };
         self.get_or_make(mark.key(), || mark.make())
     }
 }
@@ -219,10 +368,23 @@ fn star_plan(name: &str, rating: u8, color: Hsla) -> (Vec<Layer>, (f32, f32), (f
     let mut polys = vec![];
     for i in 0..rating.min(5) as usize {
         for stroke in negs_marks::star_strokes(name, i) {
-            polys.push(stroke.iter().map(|p| (p.x as f32 + i as f32 * step, p.y as f32)).collect::<Vec<_>>());
+            polys.push(
+                stroke
+                    .iter()
+                    .map(|p| (p.x as f32 + i as f32 * step, p.y as f32))
+                    .collect::<Vec<_>>(),
+            );
         }
     }
-    (vec![Layer { polys, color: rgba(color), halo: true }], (-half, -half), (width, 2.0 * half))
+    (
+        vec![Layer {
+            polys,
+            color: rgba(color),
+            halo: true,
+        }],
+        (-half, -half),
+        (width, 2.0 * half),
+    )
 }
 
 /// A reject's cross over a `w` × `h` picture and the DIP box that covers it.
@@ -234,15 +396,29 @@ fn cross_plan(name: &str, w: f32, h: f32, color: Hsla) -> (Vec<Layer>, (f32, f32
         .map(|s| {
             let mut c = rgba(color);
             c[3] *= s.opacity as f32;
-            Layer { polys: vec![to_f32(&s.outline)], color: c, halo: true }
+            Layer {
+                polys: vec![to_f32(&s.outline)],
+                color: c,
+                halo: true,
+            }
         })
         .collect();
-    (layers, (-HALO_REACH * 2.0, -HALO_REACH * 2.0), (w + HALO_REACH * 4.0, h + HALO_REACH * 4.0))
+    (
+        layers,
+        (-HALO_REACH * 2.0, -HALO_REACH * 2.0),
+        (w + HALO_REACH * 4.0, h + HALO_REACH * 4.0),
+    )
 }
 
 /// A pick's or the selection's box round a `w` × `h` picture, tilted, and the
 /// DIP box that covers it.
-fn box_plan(kind: BoxInk, name: &str, w: f32, h: f32, color: Hsla) -> (Vec<Layer>, (f32, f32), (f32, f32)) {
+fn box_plan(
+    kind: BoxInk,
+    name: &str,
+    w: f32,
+    h: f32,
+    color: Hsla,
+) -> (Vec<Layer>, (f32, f32), (f32, f32)) {
     let (wd, hd) = (w as f64, h as f64);
     let pick = match kind {
         BoxInk::Strip => negs_marks::pick_box_strip(wd, hd, name),
@@ -259,13 +435,24 @@ fn box_plan(kind: BoxInk, name: &str, w: f32, h: f32, color: Hsla) -> (Vec<Layer
             s.iter()
                 .map(|p| {
                     let (dx, dy) = (p.x - cx, p.y - cy);
-                    ((dx * cos - dy * sin + cx) as f32, (dx * sin + dy * cos + cy) as f32)
+                    (
+                        (dx * cos - dy * sin + cx) as f32,
+                        (dx * sin + dy * cos + cy) as f32,
+                    )
                 })
                 .collect()
         })
         .collect();
     let reach = negs_marks::REACH as f32;
-    (vec![Layer { polys, color: rgba(color), halo: false }], (-reach, -reach), (w + 2.0 * reach, h + 2.0 * reach))
+    (
+        vec![Layer {
+            polys,
+            color: rgba(color),
+            halo: false,
+        }],
+        (-reach, -reach),
+        (w + 2.0 * reach, h + 2.0 * reach),
+    )
 }
 
 fn to_f32(points: &[Pt]) -> Vec<(f32, f32)> {
@@ -394,7 +581,10 @@ struct Scratch {
 
 impl Scratch {
     fn bytes(&self) -> usize {
-        self.cov.iter().map(Field::bytes).sum::<usize>() + self.sum.bytes() + self.blur[0].bytes() + self.blur[1].bytes()
+        self.cov.iter().map(Field::bytes).sum::<usize>()
+            + self.sum.bytes()
+            + self.blur[0].bytes()
+            + self.blur[1].bytes()
     }
 }
 
@@ -411,7 +601,11 @@ static SCRATCH: Mutex<Vec<Scratch>> = Mutex::new(Vec::new());
 /// a layer may ink, not the whole frame: a cross or a box inks a few percent of
 /// its box, so the rest stays untouched.
 fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) -> Option<Sprite> {
-    let mut scratch = SCRATCH.lock().expect("lock poisoned").pop().unwrap_or_default();
+    let mut scratch = SCRATCH
+        .lock()
+        .expect("lock poisoned")
+        .pop()
+        .unwrap_or_default();
     let sprite = render_in(layers, origin, extent, scale, &mut scratch);
     let mut pool = SCRATCH.lock().expect("lock poisoned");
     let held: usize = pool.iter().map(Scratch::bytes).sum();
@@ -421,12 +615,25 @@ fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) 
     sprite
 }
 
-fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32, scratch: &mut Scratch) -> Option<Sprite> {
-    let (w, h) = ((extent.0 * scale).ceil().max(1.0) as usize, (extent.1 * scale).ceil().max(1.0) as usize);
+fn render_in(
+    layers: &[Layer],
+    origin: (f32, f32),
+    extent: (f32, f32),
+    scale: f32,
+    scratch: &mut Scratch,
+) -> Option<Sprite> {
+    let (w, h) = (
+        (extent.0 * scale).ceil().max(1.0) as usize,
+        (extent.1 * scale).ceil().max(1.0) as usize,
+    );
     if w * h > 4096 * 4096 {
         return None;
     }
-    let to_px = |p: &Vec<(f32, f32)>| -> Vec<(f32, f32)> { p.iter().map(|&(x, y)| ((x - origin.0) * scale, (y - origin.1) * scale)).collect() };
+    let to_px = |p: &Vec<(f32, f32)>| -> Vec<(f32, f32)> {
+        p.iter()
+            .map(|&(x, y)| ((x - origin.0) * scale, (y - origin.1) * scale))
+            .collect()
+    };
     while scratch.cov.len() < layers.len() {
         scratch.cov.push(Field::default());
     }
@@ -434,11 +641,19 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
         let polys: Vec<Vec<(f32, f32)>> = layers[i].polys.iter().map(to_px).collect();
         coverage(&polys, w, h, &mut scratch.cov[i]);
     }
-    let image = |bgra: Vec<u8>| Sprite { image: Some(bgra_to_render_image(bgra, w as u32, h as u32)), offset: origin, size: (w as f32 / scale, h as f32 / scale) };
+    let image = |bgra: Vec<u8>| Sprite {
+        image: Some(bgra_to_render_image(bgra, w as u32, h as u32)),
+        offset: origin,
+        size: (w as f32 / scale, h as f32 / scale),
+    };
     // One colour and no halo (the boxes): the colour at the coverage's strength.
     if layers.len() == 1 && !layers[0].halo {
         let c = layers[0].color;
-        let (r, g, b) = ((c[0].clamp(0.0, 1.0) * 255.0).round() as u8, (c[1].clamp(0.0, 1.0) * 255.0).round() as u8, (c[2].clamp(0.0, 1.0) * 255.0).round() as u8);
+        let (r, g, b) = (
+            (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        );
         let mut bgra = vec![0u8; w * h * 4];
         let mut any = false;
         let field = &scratch.cov[0];
@@ -450,7 +665,12 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
                     if v > 0.0 {
                         any = true;
                         let i = y * w + x as usize;
-                        bgra[i * 4..i * 4 + 4].copy_from_slice(&[b, g, r, ((v.min(1.0) * c[3]) * 255.0).round() as u8]);
+                        bgra[i * 4..i * 4 + 4].copy_from_slice(&[
+                            b,
+                            g,
+                            r,
+                            ((v.min(1.0) * c[3]) * 255.0).round() as u8,
+                        ]);
                     }
                 }
             }
@@ -460,7 +680,10 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
     // A row at a time: every layer's ink, summed once for the halo's blur. The
     // sum's runs are then the pixels a stroke covers and the blur's are those
     // grown by the halo's reach, so each later pass knows where to look.
-    debug_assert!(layers.iter().all(|l| l.halo), "a haloed mark's layers all halo");
+    debug_assert!(
+        layers.iter().all(|l| l.halo),
+        "a haloed mark's layers all halo"
+    );
     let sum = &mut scratch.sum;
     sum.open(w, h);
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(8);
@@ -494,7 +717,11 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
             }
         }
     }
-    let strength = layers.iter().map(|l| l.color[3]).fold(0.0f32, f32::max).max(0.4);
+    let strength = layers
+        .iter()
+        .map(|l| l.color[3])
+        .fold(0.0f32, f32::max)
+        .max(0.4);
     let [mid, out] = &mut scratch.blur;
     blur(&scratch.sum, (1.6 * scale).max(1.0), mid, out);
     let halo = &scratch.blur[1];
@@ -516,7 +743,8 @@ fn render_in(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f3
             row.fill(0.0);
             for (k, &(x0, x1)) in cell.runs.rows[y].iter().enumerate() {
                 let at = cell.offs[y][k] as usize;
-                row[x0 as usize..x1 as usize].copy_from_slice(&cell.data[at..at + (x1 - x0) as usize]);
+                row[x0 as usize..x1 as usize]
+                    .copy_from_slice(&cell.data[at..at + (x1 - x0) as usize]);
             }
         }
         if hrow.len() != w {
@@ -606,14 +834,26 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, field: &mut Field) {
             if (a.1 - b.1).abs() < 1e-6 {
                 continue;
             }
-            if a.1 < b.1 { edges.push((a.0, a.1, b.0, b.1, 1)) } else { edges.push((b.0, b.1, a.0, a.1, -1)) }
+            if a.1 < b.1 {
+                edges.push((a.0, a.1, b.0, b.1, 1))
+            } else {
+                edges.push((b.0, b.1, a.0, a.1, -1))
+            }
         }
     }
     if edges.is_empty() {
         return;
     }
-    let top = edges.iter().map(|e| e.1).fold(f32::INFINITY, f32::min).max(0.0);
-    let bottom = edges.iter().map(|e| e.3).fold(f32::NEG_INFINITY, f32::max).min(h as f32);
+    let top = edges
+        .iter()
+        .map(|e| e.1)
+        .fold(f32::INFINITY, f32::min)
+        .max(0.0);
+    let bottom = edges
+        .iter()
+        .map(|e| e.3)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .min(h as f32);
     let weight = 1.0 / SUB as f32;
     let first = (top * SUB as f32).floor() as usize;
     let last = ((bottom * SUB as f32).ceil() as usize).min(h * SUB);
@@ -677,7 +917,13 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize, field: &mut Field) {
 /// Writes row `y`'s `spans` into `field`, over the pixel runs they cover. The
 /// spans keep the order coverage made them, so the sums land as they always
 /// have; the runs are their pixel extent, sorted and merged.
-fn fill(field: &mut Field, y: usize, runs: &mut Vec<(u32, u32)>, spans: &[(f32, f32)], weight: f32) {
+fn fill(
+    field: &mut Field,
+    y: usize,
+    runs: &mut Vec<(u32, u32)>,
+    spans: &[(f32, f32)],
+    weight: f32,
+) {
     runs.clear();
     let w = field.w as f32;
     for &(a, b) in spans {
@@ -705,10 +951,18 @@ fn fill(field: &mut Field, y: usize, runs: &mut Vec<(u32, u32)>, spans: &[(f32, 
     }
     for &(a, b) in spans {
         let x = a.max(0.0) as u32;
-        let Some(k) = runs.iter().position(|&(lo, hi)| x >= lo && x < hi) else { continue };
+        let Some(k) = runs.iter().position(|&(lo, hi)| x >= lo && x < hi) else {
+            continue;
+        };
         let (lo, hi) = runs[k];
         let at = field.offs[y][k] as usize;
-        add_span(&mut field.data[at..at + (hi - lo) as usize], lo as usize, a, b, weight);
+        add_span(
+            &mut field.data[at..at + (hi - lo) as usize],
+            lo as usize,
+            a,
+            b,
+            weight,
+        );
     }
 }
 
@@ -717,7 +971,10 @@ fn fill(field: &mut Field, y: usize, runs: &mut Vec<(u32, u32)>, spans: &[(f32, 
 /// span's own pixels are inside the run, so only its ends can fall short.
 fn add_span(row: &mut [f32], x0: usize, a: f32, b: f32, weight: f32) {
     let end = x0 + row.len();
-    let (a, b) = (a.clamp(x0 as f32, end as f32), b.clamp(x0 as f32, end as f32));
+    let (a, b) = (
+        a.clamp(x0 as f32, end as f32),
+        b.clamp(x0 as f32, end as f32),
+    );
     if !(b > a) {
         return;
     }
@@ -821,9 +1078,17 @@ fn across(src: &Field, r: usize, dst: &mut Field, buf: &mut Vec<f32>) {
                 }
                 let at = src.offs[y][k] as usize;
                 let (f0, t0) = (from.max(lo), to);
-                buf[f0 - lo..t0 - lo].copy_from_slice(&src.data[at + (f0 - from)..at + (t0 - from)]);
+                buf[f0 - lo..t0 - lo]
+                    .copy_from_slice(&src.data[at + (f0 - from)..at + (t0 - from)]);
             }
-            box_sums(buf, a - lo, b - lo, r, norm, &mut dst.data[base..base + (b - a)]);
+            box_sums(
+                buf,
+                a - lo,
+                b - lo,
+                r,
+                norm,
+                &mut dst.data[base..base + (b - a)],
+            );
         }
     }
 }
@@ -897,7 +1162,14 @@ mod tests {
     }
 
     fn ref_layers(layers: &[Layer]) -> Vec<reference::Layer> {
-        layers.iter().map(|l| reference::Layer { polys: l.polys.clone(), color: l.color, halo: l.halo }).collect()
+        layers
+            .iter()
+            .map(|l| reference::Layer {
+                polys: l.polys.clone(),
+                color: l.color,
+                halo: l.halo,
+            })
+            .collect()
     }
 
     /// Every mark the app draws, rasterised by this code and by `d6d3dd76`'s
@@ -908,14 +1180,22 @@ mod tests {
         let paper = gpui::white();
         let selection = gpui::hsla(0.13, 0.95, 0.55, 1.0);
         let (mut marks, mut worst) = (0usize, (0i32, String::new()));
-        let mut check = |label: String, layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32| {
+        let mut check = |label: String,
+                         layers: &[Layer],
+                         origin: (f32, f32),
+                         extent: (f32, f32),
+                         scale: f32| {
             let got = render(layers, origin, extent, scale).expect(&label);
             let want = reference::render(&ref_layers(layers), origin, extent, scale).expect(&label);
             let image = got.image.as_ref().expect("sprite");
             let size = image.size(0);
             let (w, h) = (size.width.0 as usize, size.height.0 as usize);
             let got = image.as_bytes(0).expect("frame");
-            assert_eq!((w, h, got.len()), (want.1, want.2, want.0.len()), "{label}: box");
+            assert_eq!(
+                (w, h, got.len()),
+                (want.1, want.2, want.0.len()),
+                "{label}: box"
+            );
             let (mut d, mut at) = (0i32, 0usize);
             for (i, (a, b)) in got.iter().zip(&want.0).enumerate() {
                 let e = (*a as i32 - *b as i32).abs();
@@ -923,7 +1203,12 @@ mod tests {
                     (d, at) = (e, i);
                 }
             }
-            let at = format!("({},{}) {}", (at / 4) % w, (at / 4) / w, ["B", "G", "R", "A"][at % 4]);
+            let at = format!(
+                "({},{}) {}",
+                (at / 4) % w,
+                (at / 4) / w,
+                ["B", "G", "R", "A"][at % 4]
+            );
             if d > worst.0 {
                 worst = (d, format!("{label}: {at}"));
             }
@@ -937,16 +1222,38 @@ mod tests {
             for name in ["IMG_0001.CR3", "DSC_0001.NEF"] {
                 for rating in 1..=5u8 {
                     let (layers, origin, extent) = star_plan(name, rating, paper);
-                    check(format!("stars {rating} {name} @{scale}"), &layers, origin, extent, scale);
+                    check(
+                        format!("stars {rating} {name} @{scale}"),
+                        &layers,
+                        origin,
+                        extent,
+                        scale,
+                    );
                 }
                 for (w, h) in [(264.0f32, 176.0), (240.0, 360.0), (540.0, 360.0)] {
                     let (layers, origin, extent) = cross_plan(name, w, h, paper);
-                    check(format!("cross {w}x{h} {name} @{scale}"), &layers, origin, extent, scale);
+                    check(
+                        format!("cross {w}x{h} {name} @{scale}"),
+                        &layers,
+                        origin,
+                        extent,
+                        scale,
+                    );
                 }
-                for (kind, color) in [(BoxInk::Strip, paper), (BoxInk::Grid, paper), (BoxInk::Selection, selection)] {
+                for (kind, color) in [
+                    (BoxInk::Strip, paper),
+                    (BoxInk::Grid, paper),
+                    (BoxInk::Selection, selection),
+                ] {
                     for (w, h) in [(264.0f32, 176.0), (540.0, 360.0)] {
                         let (layers, origin, extent) = box_plan(kind, name, w, h, color);
-                        check(format!("box {kind:?} {w}x{h} {name} @{scale}"), &layers, origin, extent, scale);
+                        check(
+                            format!("box {kind:?} {w}x{h} {name} @{scale}"),
+                            &layers,
+                            origin,
+                            extent,
+                            scale,
+                        );
                     }
                 }
             }
@@ -969,13 +1276,22 @@ mod tests {
             for (k, &(a, b)) in runs.iter().enumerate() {
                 assert!(a < b, "row {y} run {k} holds nothing");
                 if k > 0 {
-                    assert!(runs[k - 1].1 < a, "row {y} run {k} touches the run before it");
+                    assert!(
+                        runs[k - 1].1 < a,
+                        "row {y} run {k} touches the run before it"
+                    );
                 }
-                assert!(a >= 1 && b <= 5, "row {y} run {k} reaches outside the square's x: {a}..{b}");
+                assert!(
+                    a >= 1 && b <= 5,
+                    "row {y} run {k} reaches outside the square's x: {a}..{b}"
+                );
                 let at = cell.offs[y][k] as usize;
                 assert_eq!(at, values, "offsets run with the data, row {y} run {k}");
                 let run = &cell.data[at..at + (b - a) as usize];
-                assert!(run.iter().all(|v| *v > 0.0), "row {y} run {k} holds a pixel the square misses");
+                assert!(
+                    run.iter().all(|v| *v > 0.0),
+                    "row {y} run {k} holds a pixel the square misses"
+                );
                 total += run.iter().sum::<f32>();
                 values += run.len();
             }
@@ -992,32 +1308,47 @@ mod tests {
         let _suite = suite();
         let paper = gpui::white();
         let selection = gpui::hsla(0.13, 0.95, 0.55, 1.0);
-        let check = |label: &str, layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32| {
-            let got = render(layers, origin, extent, scale).expect(label);
-            let want = reference::render(&ref_layers(layers), origin, extent, scale).expect(label);
-            let got = got.image.as_ref().expect("sprite").as_bytes(0).expect("frame");
-            let w = want.1;
-            let ink = |bgra: &[u8]| {
-                let (mut n, mut mass) = (0usize, 0u64);
-                let mut box_ = (usize::MAX, usize::MAX, 0usize, 0usize);
-                for (i, p) in bgra.chunks_exact(4).enumerate() {
-                    if p[3] == 0 {
-                        continue;
+        let check =
+            |label: &str, layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32| {
+                let got = render(layers, origin, extent, scale).expect(label);
+                let want =
+                    reference::render(&ref_layers(layers), origin, extent, scale).expect(label);
+                let got = got
+                    .image
+                    .as_ref()
+                    .expect("sprite")
+                    .as_bytes(0)
+                    .expect("frame");
+                let w = want.1;
+                let ink = |bgra: &[u8]| {
+                    let (mut n, mut mass) = (0usize, 0u64);
+                    let mut box_ = (usize::MAX, usize::MAX, 0usize, 0usize);
+                    for (i, p) in bgra.chunks_exact(4).enumerate() {
+                        if p[3] == 0 {
+                            continue;
+                        }
+                        n += 1;
+                        mass += p[3] as u64;
+                        let (x, y) = (i % w, i / w);
+                        box_ = (
+                            box_.0.min(x),
+                            box_.1.min(y),
+                            box_.2.max(x + 1),
+                            box_.3.max(y + 1),
+                        );
                     }
-                    n += 1;
-                    mass += p[3] as u64;
-                    let (x, y) = (i % w, i / w);
-                    box_ = (box_.0.min(x), box_.1.min(y), box_.2.max(x + 1), box_.3.max(y + 1));
-                }
-                (n, mass, box_)
+                    (n, mass, box_)
+                };
+                let (gn, gm, gbox) = ink(got);
+                let (wn, wm, wbox) = ink(&want.0);
+                assert_eq!(gbox, wbox, "{label}: the ink's box");
+                assert!(
+                    gn.abs_diff(wn) <= 8,
+                    "{label}: {gn} lit pixels against {wn}"
+                );
+                let drift = (gm as f64 - wm as f64).abs() / (wm as f64).max(1.0);
+                assert!(drift < 0.005, "{label}: ink strength {gm} against {wm}");
             };
-            let (gn, gm, gbox) = ink(got);
-            let (wn, wm, wbox) = ink(&want.0);
-            assert_eq!(gbox, wbox, "{label}: the ink's box");
-            assert!(gn.abs_diff(wn) <= 8, "{label}: {gn} lit pixels against {wn}");
-            let drift = (gm as f64 - wm as f64).abs() / (wm as f64).max(1.0);
-            assert!(drift < 0.005, "{label}: ink strength {gm} against {wm}");
-        };
         let (cross, origin, extent) = cross_plan("IMG_0001.CR3", 540.0, 360.0, paper);
         check("cross 540x360 @2", &cross, origin, extent, 2.0);
         let (cross, origin, extent) = cross_plan("DSC_0001.NEF", 264.0, 176.0, paper);
@@ -1026,7 +1357,8 @@ mod tests {
         check("stars 5 @2", &stars, origin, extent, 2.0);
         let (stars, origin, extent) = star_plan("DSC_0001.NEF", 2, paper);
         check("stars 2 @1", &stars, origin, extent, 1.0);
-        let (box_, origin, extent) = box_plan(BoxInk::Selection, "IMG_0001.CR3", 540.0, 360.0, selection);
+        let (box_, origin, extent) =
+            box_plan(BoxInk::Selection, "IMG_0001.CR3", 540.0, 360.0, selection);
         check("box selection 540x360 @2", &box_, origin, extent, 2.0);
     }
 
@@ -1041,18 +1373,31 @@ mod tests {
             .iter()
             .flat_map(|name| {
                 [
-                    Mark::Stars { name: name.as_str(), rating: 5, scale: 2.0, color: paper },
-                    Mark::Cross { name: name.as_str(), w: 540.0, h: 360.0, scale: 2.0, color: paper },
+                    Mark::Stars {
+                        name: name.as_str(),
+                        rating: 5,
+                        scale: 2.0,
+                        color: paper,
+                    },
+                    Mark::Cross {
+                        name: name.as_str(),
+                        w: 540.0,
+                        h: 360.0,
+                        scale: 2.0,
+                        color: paper,
+                    },
                 ]
             })
             .collect();
         sprites.bake(&marks);
         assert_eq!(sprites.made, 32, "sixteen frames' stars and crosses");
-        assert!(sprites.stars(&names[0], 5, 2.0, paper).is_some(), "a baked mark is a hit");
+        assert!(
+            sprites.stars(&names[0], 5, 2.0, paper).is_some(),
+            "a baked mark is a hit"
+        );
         sprites.bake(&marks);
         assert_eq!(sprites.made, 32, "a warm page bakes nothing");
     }
-
 
     #[test]
     fn coverage_of_a_square_is_exact_inside_and_fractional_at_its_edges() {
@@ -1062,11 +1407,18 @@ mod tests {
         coverage(&square, 6, 4, &mut cell);
         let at = |x: usize, y: usize| cell.at(y, x);
         assert!((at(2, 1) - 1.0).abs() < 1e-5 && (at(3, 2) - 1.0).abs() < 1e-5);
-        assert!((at(1, 1) - 0.5).abs() < 1e-5, "half the pixel: {}", at(1, 1));
+        assert!(
+            (at(1, 1) - 0.5).abs() < 1e-5,
+            "half the pixel: {}",
+            at(1, 1)
+        );
         assert!((at(4, 2) - 0.5).abs() < 1e-5);
         assert_eq!(at(0, 0), 0.0);
         assert_eq!(at(5, 3), 0.0);
-        let total: f32 = (0..4).flat_map(|y| (0..6).map(move |x| (x, y))).map(|(x, y)| cell.at(y, x)).sum();
+        let total: f32 = (0..4)
+            .flat_map(|y| (0..6).map(move |x| (x, y)))
+            .map(|(x, y)| cell.at(y, x))
+            .sum();
         assert!((total - 6.0).abs() < 1e-4, "area 3 × 2: {total}");
     }
 
@@ -1084,7 +1436,10 @@ mod tests {
             .collect();
         let mut cell = Field::default();
         coverage(&[pts], 40, 40, &mut cell);
-        assert!(cell.at(20, 20) > 0.99, "the pentagon in the middle is filled");
+        assert!(
+            cell.at(20, 20) > 0.99,
+            "the pentagon in the middle is filled"
+        );
         assert_eq!(cell.at(2, 2), 0.0);
     }
 
@@ -1094,14 +1449,21 @@ mod tests {
         let mut sprites = MarkSprites::default();
         let paper = gpui::white();
         let a = sprites.stars("DSC_0001.NEF", 3, 2.0, paper).expect("made");
-        let b = sprites.stars("DSC_0001.NEF", 3, 2.0, paper).expect("cached");
+        let b = sprites
+            .stars("DSC_0001.NEF", 3, 2.0, paper)
+            .expect("cached");
         assert!(Arc::ptr_eq(&a, &b));
         assert_eq!(sprites.made, 1);
         // Three stars and their halos: about 3 × 14.5 DIP across.
         assert!(a.size.0 > 35.0 && a.size.0 < 50.0, "{:?}", a.size);
-        let box_ = sprites.pick_box(BoxInk::Selection, "DSC_0001.NEF", 240.0, 160.0, 2.0, paper).expect("box");
+        let box_ = sprites
+            .pick_box(BoxInk::Selection, "DSC_0001.NEF", 240.0, 160.0, 2.0, paper)
+            .expect("box");
         assert!(box_.size.0 >= 240.0 + 2.0 * negs_marks::REACH as f32 - 0.5);
-        assert_eq!(box_.offset, (-(negs_marks::REACH as f32), -(negs_marks::REACH as f32)));
+        assert_eq!(
+            box_.offset,
+            (-(negs_marks::REACH as f32), -(negs_marks::REACH as f32))
+        );
     }
 
     #[test]
@@ -1115,8 +1477,16 @@ mod tests {
         for i in 0..6 {
             let name = format!("IMG_{i:04}.CR3");
             assert!(sprites.stars(&name, 5, 2.0, paper).is_some(), "stars {i}");
-            assert!(sprites.pick_box(BoxInk::Grid, &name, 264.0, 176.0, 2.0, paper).is_some(), "pick {i}");
-            assert!(sprites.cross(&name, 264.0, 176.0, 2.0, paper).is_some(), "cross {i}");
+            assert!(
+                sprites
+                    .pick_box(BoxInk::Grid, &name, 264.0, 176.0, 2.0, paper)
+                    .is_some(),
+                "pick {i}"
+            );
+            assert!(
+                sprites.cross(&name, 264.0, 176.0, 2.0, paper).is_some(),
+                "cross {i}"
+            );
         }
         assert_eq!(sprites.made, 18, "each mark made once, then cached");
     }
@@ -1136,5 +1506,4 @@ mod tests {
         println!("{per:.2} ms per frame's three sprites");
         assert!(per < 25.0, "{per:.1} ms");
     }
-
 }

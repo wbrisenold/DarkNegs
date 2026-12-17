@@ -2,8 +2,8 @@
 //! Every step shows the exact exported frame in the shell's preview stage.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, px, prelude::FluentBuilder,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use negs_app::batch;
 use negs_app::export_flow::{Advance, Step};
@@ -11,7 +11,12 @@ use negs_app::export_flow::{Advance, Step};
 use super::{advance, back, close, start_export};
 use crate::NegsApp;
 
-pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub(super) fn view(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     let step = app.export_card.as_ref()?.flow.step();
     let body = match step {
         Step::Photos => photos_step(app, theme, cx),
@@ -31,8 +36,19 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
                 .flex_col()
                 .gap(px(4.0))
                 .min_w_0()
-                .child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).child(step.title()))
-                .child(div().text_size(px(12.5)).text_color(theme.dim).child(step.hint())),
+                .child(
+                    div()
+                        .font(title_font)
+                        .text_size(px(title_size))
+                        .text_color(theme.paper)
+                        .child(step.title()),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme.dim)
+                        .child(step.hint()),
+                ),
         )
         .when_some(action, |d, action| d.child(action));
     let scroll = div()
@@ -60,34 +76,69 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, wind
     )
 }
 
-fn photos_step(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+fn photos_step(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     super::photos::queue_section(app, theme, cx)
 }
 
-fn format_step(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+fn format_step(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     super::photos::format_choices(app, theme, window, cx)
 }
 
 /// The last step: destination, file plan and the one Export action.
-fn export_step(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+fn export_step(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     let (appending, choices, queue) = {
         let card = app.export_card.as_ref()?;
-        (card.appending(&app.model), card.choices.clone(), card.queue.clone())
+        (
+            card.appending(&app.model),
+            card.choices.clone(),
+            card.queue.clone(),
+        )
     };
     let destination = super::photos::destination_fields(app, theme, window, cx)?;
-    let options = choices.batch_options(app.model.prefs.low_memory_export, app.model.prefs.fast_grain);
+    let options = choices.batch_options(
+        app.model.prefs.low_memory_export,
+        app.model.prefs.fast_grain,
+    );
     let items = app.model.batch_items(&queue, &options);
     let problems = crate::export_preflight::problems(&items);
     let detail = choices.output_summary();
     let mut rows = div().flex().flex_col().gap(px(0.0));
     for (index, item) in items.iter().enumerate() {
-        let name = options.file_name(&batch::batch_name(&item.photo, &item.title), &item.state.film);
-        let problem = problems.iter().find(|problem| problem.photo == item.photo && problem.variant == item.variant);
-        rows = rows.child(plan_row(theme, name, detail.clone(), problem.map(|problem| problem.reason.clone()), index + 1 == items.len()));
+        let name = options.file_name(
+            &batch::batch_name(&item.photo, &item.title),
+            &item.state.film,
+        );
+        let problem = problems
+            .iter()
+            .find(|problem| problem.photo == item.photo && problem.variant == item.variant);
+        rows = rows.child(plan_row(
+            theme,
+            name,
+            detail.clone(),
+            problem.map(|problem| problem.reason.clone()),
+            index + 1 == items.len(),
+        ));
     }
     let count = items.len();
     let file_word = if count == 1 { "file" } else { "files" };
-    let summary = format!("{count} {file_word} · {} · {detail}", choices.format.title());
+    let summary = format!(
+        "{count} {file_word} · {} · {detail}",
+        choices.format.title()
+    );
     Some(
         div()
             .flex()
@@ -106,7 +157,11 @@ fn export_step(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: 
                         .border_color(theme.line)
                         .bg(theme.canvas)
                         .child(div().w(px(2.0)).h(px(14.0)).rounded_full().bg(theme.accent))
-                        .child(div().text_size(px(12.0)).text_color(theme.label).child("Adds these photos to the active export with these settings.")),
+                        .child(
+                            div().text_size(px(12.0)).text_color(theme.label).child(
+                                "Adds these photos to the active export with these settings.",
+                            ),
+                        ),
                 )
             })
             .child(destination)
@@ -121,8 +176,19 @@ fn export_step(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: 
                             .items_center()
                             .justify_between()
                             .gap(px(10.0))
-                            .child(div().font(theme.ui_font(gpui::FontWeight::MEDIUM)).text_size(px(12.5)).text_color(theme.paper).child("Files"))
-                            .child(div().text_size(px(11.0)).text_color(theme.dim).child(summary)),
+                            .child(
+                                div()
+                                    .font(theme.ui_font(gpui::FontWeight::MEDIUM))
+                                    .text_size(px(12.5))
+                                    .text_color(theme.paper)
+                                    .child("Files"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.dim)
+                                    .child(summary),
+                            ),
                     )
                     .child(
                         div()
@@ -132,15 +198,32 @@ fn export_step(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, window: 
                             .bg(theme.canvas)
                             .px(px(12.0))
                             .py(px(2.0))
-                            .child(div().id("export-plan-list").max_h(px(220.0)).overflow_y_scroll().child(rows)),
+                            .child(
+                                div()
+                                    .id("export-plan-list")
+                                    .max_h(px(220.0))
+                                    .overflow_y_scroll()
+                                    .child(rows),
+                            ),
                     )
-                    .child(div().text_size(px(11.0)).text_color(theme.dim).child("Finished files stay if you close the flow during the run.")),
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme.dim)
+                            .child("Finished files stay if you close the flow during the run."),
+                    ),
             )
             .into_any_element(),
     )
 }
 
-fn plan_row(theme: &crate::theme_gpui::GpuiTheme, name: String, size: String, problem: Option<String>, last: bool) -> AnyElement {
+fn plan_row(
+    theme: &crate::theme_gpui::GpuiTheme,
+    name: String,
+    size: String,
+    problem: Option<String>,
+    last: bool,
+) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -154,17 +237,47 @@ fn plan_row(theme: &crate::theme_gpui::GpuiTheme, name: String, size: String, pr
                 .flex_col()
                 .gap(px(1.0))
                 .min_w_0()
-                .child(div().text_size(px(12.5)).text_color(theme.paper).map(crate::theme_gpui::one_line).child(name))
-                .when_some(problem, |d, reason| d.child(div().text_size(px(10.5)).text_color(theme.warn).child(reason))),
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme.paper)
+                        .map(crate::theme_gpui::one_line)
+                        .child(name),
+                )
+                .when_some(problem, |d, reason| {
+                    d.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.warn)
+                            .child(reason),
+                    )
+                }),
         )
-        .child(div().flex_shrink_0().text_size(px(11.5)).text_color(theme.dim).child(size))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(11.5))
+                .text_color(theme.dim)
+                .child(size),
+        )
         .into_any_element()
 }
 
-fn footer(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+fn footer(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let (step, verdict, count, appending) = {
-        let Some(card) = app.export_card.as_ref() else { return div().into_any_element() };
-        (card.flow.step(), card.flow.can_advance(card.queue.len()), card.queue.len(), card.appending(&app.model))
+        let Some(card) = app.export_card.as_ref() else {
+            return div().into_any_element();
+        };
+        (
+            card.flow.step(),
+            card.flow.can_advance(card.queue.len()),
+            card.queue.len(),
+            card.appending(&app.model),
+        )
     };
     let last = step == Step::Export;
     let reason = match verdict {
@@ -185,9 +298,13 @@ fn footer(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Cont
         "Continue to Export".to_owned()
     };
     let secondary = if step == Step::Photos {
-        super::photos::sheet_secondary("export-cancel", "Cancel", theme, cx, |this, _w, cx| close(this, cx))
+        super::photos::sheet_secondary("export-cancel", "Cancel", theme, cx, |this, _w, cx| {
+            close(this, cx)
+        })
     } else {
-        super::photos::sheet_secondary("export-back", "Back", theme, cx, |this, _w, cx| back(this, cx))
+        super::photos::sheet_secondary("export-back", "Back", theme, cx, |this, _w, cx| {
+            back(this, cx)
+        })
     };
     let (go_font, go_size) = theme.serif_spec(14.0, 650.0, false);
     let go = div()
@@ -202,7 +319,13 @@ fn footer(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Cont
         .bg(theme.fill)
         .text_color(theme.on_fill)
         .whitespace_nowrap()
-        .when(reason.is_some(), |d| d.opacity(negs_app::theme::DISABLED_OPACITY).tooltip(crate::tooltip::tip(reason.clone().unwrap_or_default(), theme)))
+        .when(reason.is_some(), |d| {
+            d.opacity(negs_app::theme::DISABLED_OPACITY)
+                .tooltip(crate::tooltip::tip(
+                    reason.clone().unwrap_or_default(),
+                    theme,
+                ))
+        })
         .when(reason.is_none(), |d| {
             d.cursor_pointer()
                 .hover(|s| s.opacity(0.94))
@@ -225,6 +348,20 @@ fn footer(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cx: &mut Cont
         .border_t_1()
         .border_color(theme.line)
         .child(secondary)
-        .child(div().flex().items_center().gap(px(10.0)).when_some(reason, |d, reason| d.child(div().text_size(px(11.5)).text_color(theme.dim).child(reason))).child(go))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .when_some(reason, |d, reason| {
+                    d.child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.dim)
+                            .child(reason),
+                    )
+                })
+                .child(go),
+        )
         .into_any_element()
 }

@@ -2,9 +2,9 @@
 //! and custom vector window caption buttons.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Font, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    PathBuilder, Pixels, SharedString, Styled, TextRun, Window, WindowControlArea, canvas, div,
-    fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Font, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, PathBuilder, Pixels, SharedString, Styled, TextRun, Window, WindowControlArea,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 use negs_app::model::Workspace;
 use negs_app::theme::DISABLED_OPACITY;
@@ -126,7 +126,12 @@ pub fn title_room(
     switcher_w: f32,
 ) -> f32 {
     let left_used = MENU_INSET + menu_bar_width + NAME_GAP;
-    let left_used = left_used + (if switcher_w > 0.0 { switcher_w + 2.0 * NAME_GAP } else { 0.0 });
+    let left_used = left_used
+        + (if switcher_w > 0.0 {
+            switcher_w + 2.0 * NAME_GAP
+        } else {
+            0.0
+        });
     let captions_w = if !fullscreen {
         3.0 * CAPTION_BUTTON_WIDTH
     } else {
@@ -177,11 +182,7 @@ fn workspace_word(
 }
 
 /// `Library | Develop`, the choice the model owns.
-fn workspace_switcher(
-    app: &NegsApp,
-    theme: &GpuiTheme,
-    cx: &mut Context<NegsApp>,
-) -> AnyElement {
+fn workspace_switcher(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let selected = app.model.workspace;
 
     div()
@@ -253,7 +254,10 @@ fn view_switch_word(
                     move |_bounds, _window, _cx| {},
                     move |bounds: Bounds<Pixels>, (), window, _cx| {
                         let mark_rect = Bounds {
-                            origin: point(bounds.origin.x, bounds.origin.y + bounds.size.height - px(6.0)),
+                            origin: point(
+                                bounds.origin.x,
+                                bounds.origin.y + bounds.size.height - px(6.0),
+                            ),
                             size: size(bounds.size.width, px(6.0)),
                         };
                         paint_highlighter(window, mark_rect, plain, 5.0, highlighter_ink);
@@ -378,13 +382,13 @@ pub fn render_titlebar(
         .children(caption_buttons(theme, window, false))
 }
 
-fn studio_controls(
-    app: &NegsApp,
-    theme: &GpuiTheme,
-    cx: &mut Context<NegsApp>,
-) -> AnyElement {
+fn studio_controls(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     // A batch run opens its progress journal.
-    let export_title = if app.model.batch.is_some() { "Progress" } else { "Export" };
+    let export_title = if app.model.batch.is_some() {
+        "Progress"
+    } else {
+        "Export"
+    };
     let can_export = app.model.can_export() || app.model.batch.is_some();
     let reopen = !app.model.inspector_visible && !app.model.cropping();
     div()
@@ -530,11 +534,7 @@ fn paint_caption_glyph(
 
 /// Custom-drawn vector Minimise, Maximise and Close buttons. Hidden in
 /// fullscreen. Settings passes `close_only: true`.
-pub fn caption_buttons(
-    theme: &GpuiTheme,
-    window: &Window,
-    close_only: bool,
-) -> Option<AnyElement> {
+pub fn caption_buttons(theme: &GpuiTheme, window: &Window, close_only: bool) -> Option<AnyElement> {
     if window.is_fullscreen() {
         return None;
     }
@@ -583,12 +583,24 @@ pub fn caption_buttons(
     let mut row = div().flex().flex_none().h_full();
     if !close_only {
         row = row
-            .child(button("caption-min", WindowControlArea::Min, CaptionKind::Min))
-            .child(button("caption-max", WindowControlArea::Max, CaptionKind::Max));
+            .child(button(
+                "caption-min",
+                WindowControlArea::Min,
+                CaptionKind::Min,
+            ))
+            .child(button(
+                "caption-max",
+                WindowControlArea::Max,
+                CaptionKind::Max,
+            ));
     }
     Some(
-        row.child(button("caption-close", WindowControlArea::Close, CaptionKind::Close))
-            .into_any_element(),
+        row.child(button(
+            "caption-close",
+            WindowControlArea::Close,
+            CaptionKind::Close,
+        ))
+        .into_any_element(),
     )
 }
 

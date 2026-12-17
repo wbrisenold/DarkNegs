@@ -187,6 +187,7 @@ actions!(
         ThemeDaylight,
         ThemePlain,
         ThemePlainDark,
+        ThemeOmarchy,
         QuitApp,
         CheckForUpdates,
         ToggleAllControls,
@@ -1937,6 +1938,7 @@ impl gpui::Render for NegsApp {
             .on_action(cx.listener(|this, _: &ThemeDaylight, _window, cx| this.set_theme(ThemeName::Daylight, cx)))
             .on_action(cx.listener(|this, _: &ThemePlain, _window, cx| this.set_theme(ThemeName::Plain, cx)))
             .on_action(cx.listener(|this, _: &ThemePlainDark, _window, cx| this.set_theme(ThemeName::PlainDark, cx)))
+            .on_action(cx.listener(|this, _: &ThemeOmarchy, _window, cx| this.set_theme(ThemeName::Omarchy, cx)))
             .on_action(cx.listener(|this, _: &ToggleCompare, _window, cx| {
                 compare_view::toggle(this);
                 this.after_model_update(cx);
@@ -2525,6 +2527,7 @@ fn menus(lightroom: &[negs_app::lightroom::Kind], recent: &[PathBuf]) -> Vec<Men
                     MenuItem::action("Da&ylight", ThemeDaylight),
                     MenuItem::action("&Plain", ThemePlain),
                     MenuItem::action("Plain Dar&k", ThemePlainDark),
+                    MenuItem::action("&Omarchy", ThemeOmarchy),
                 ],
             }),
             MenuItem::submenu(Menu { disabled: false,

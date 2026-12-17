@@ -1,6 +1,5 @@
 # Maintainer: Negs fork (wbrisenold)
-# Builds the shared GPUI app (`app/`) against Arch's own toolchain and libraries.
-# The film engine is linked in, so this installs one binary and no helper.
+# Builds GPUI app and shared film engine against Arch toolchain and libraries.
 pkgname=negs-gpui-git
 pkgver=0.21.0
 pkgrel=1
@@ -27,6 +26,8 @@ makedepends=(
   'cmake'
   'clang'
   'pkgconf'
+  'openblas'
+  'gcc-fortran'
 )
 source=("${pkgname}::git+${url}.git#branch=main")
 sha256sums=('SKIP')
@@ -41,13 +42,18 @@ pkgver() {
 
 build() {
   cd "${pkgname}"
-  # `app/` is its own workspace, so the binary lands in app/target/release.
+  cargo build --release --locked -p spektrafilm-native -p spektrafilm-cli
   cargo build --release --locked --manifest-path app/Cargo.toml
 }
 
 package() {
   cd "${pkgname}"
-  install -Dm755 app/target/release/Negs "${pkgdir}/usr/bin/negs"
+  install -Dm755 app/target/release/Negs "${pkgdir}/usr/lib/negs/Negs"
+  install -Dm755 target/release/spektrafilm-native "${pkgdir}/usr/lib/negs/spektrafilm-native"
+  install -Dm755 target/release/spektrafilm "${pkgdir}/usr/lib/negs/spektrafilm"
+  install -Dm755 target/release/spektrafilm-f64 "${pkgdir}/usr/lib/negs/spektrafilm-f64"
+  cp -a data "${pkgdir}/usr/share/negs/"
+  install -Dm755 packaging/arch/negs-launcher "${pkgdir}/usr/bin/negs"
   # Pixmaps takes any icon size, so no hicolor directory has to match the PNG.
   install -Dm644 assets/negs-icon.png "${pkgdir}/usr/share/pixmaps/negs.png"
   install -Dm644 packaging/arch/negs.desktop "${pkgdir}/usr/share/applications/negs.desktop"

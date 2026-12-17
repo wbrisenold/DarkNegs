@@ -36,8 +36,8 @@ pub fn render_status_bar(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<Any
 
     let comparing = app.model.comparison().cloned();
     let export_words = crate::batch_view::words(&app.model);
-    let exporting_or_batch = app.model.exporting
-        || app.model.batch.as_ref().is_some_and(|b| b.running);
+    let exporting_or_batch =
+        app.model.exporting || app.model.batch.as_ref().is_some_and(|b| b.running);
 
     let left_el: AnyElement = if let Some(words) = export_words {
         crate::batch_view::render_words(app, words, cx)
@@ -253,94 +253,90 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
         .when(failed, |el| el.opacity(0.38))
         // Original ⌄
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .id("status-original")
-                        .tooltip(crate::tooltip::tip(original_tip, theme))
-                        .relative()
-                        .pb(px(1.0))
-                        .when(!can_original, |el| el.opacity(0.38))
-                        .when(can_original, |el| {
-                            el.cursor_pointer()
-                                .on_hover(cx.listener(|this, &inside, _window, _cx| {
-                                    if inside {
-                                        this.model.prepare_original();
+            div().flex().items_center().gap(px(3.0)).child(
+                div()
+                    .id("status-original")
+                    .tooltip(crate::tooltip::tip(original_tip, theme))
+                    .relative()
+                    .pb(px(1.0))
+                    .when(!can_original, |el| el.opacity(0.38))
+                    .when(can_original, |el| {
+                        el.cursor_pointer()
+                            .on_hover(cx.listener(|this, &inside, _window, _cx| {
+                                if inside {
+                                    this.model.prepare_original();
+                                }
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.original_menu_open = false;
+                                    if mode == OriginalMode::Hold {
+                                        this.set_hold_original(true, cx);
+                                    } else {
+                                        this.model.toggle_original_compare();
+                                        this.after_model_update(cx);
+                                        cx.notify();
                                     }
-                                }))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _event, _window, cx| {
-                                        cx.stop_propagation();
-                                        this.original_menu_open = false;
-                                        if mode == OriginalMode::Hold {
-                                            this.set_hold_original(true, cx);
-                                        } else {
-                                            this.model.toggle_original_compare();
-                                            this.after_model_update(cx);
-                                            cx.notify();
-                                        }
-                                    }),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _event, _window, cx| {
-                                        if mode == OriginalMode::Hold {
-                                            this.set_hold_original(false, cx);
-                                        }
-                                    }),
-                                )
-                                .on_mouse_up_out(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _event, _window, cx| {
-                                        if mode == OriginalMode::Hold {
-                                            this.set_hold_original(false, cx);
-                                        }
-                                    }),
-                                )
-                        })
-                        .when(original_on, |el| {
-                            el.child(
-                                canvas(
-                                    |_b, _w, _cx| {},
-                                    move |bounds: Bounds<Pixels>, (), window, _cx| {
-                                        let r = Bounds {
-                                            origin: point(
-                                                bounds.origin.x,
-                                                bounds.origin.y + bounds.size.height - px(2.0),
-                                            ),
-                                            size: size(bounds.size.width, px(5.0)),
-                                        };
-                                        if highlighter {
-                                            paint_highlighter(window, r, plain, 5.0, highlighter_ink);
-                                        } else {
-                                            paint_pencil(
-                                                window,
-                                                r,
-                                                plain,
-                                                negs_marks::PENCIL_WIDTH as f32,
-                                                accent,
-                                            );
-                                        }
-                                    },
-                                )
-                                .absolute()
-                                .inset_0(),
+                                }),
                             )
-                        })
-                        .child(
-                            div()
-                                .relative()
-                                .text_color(if original_on { paper } else { dim })
-                                .when(can_original && !original_on, |d| {
-                                    d.hover(move |s| s.text_color(label))
-                                })
-                                .child(original_word),
-                        ),
-                ),
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    if mode == OriginalMode::Hold {
+                                        this.set_hold_original(false, cx);
+                                    }
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    if mode == OriginalMode::Hold {
+                                        this.set_hold_original(false, cx);
+                                    }
+                                }),
+                            )
+                    })
+                    .when(original_on, |el| {
+                        el.child(
+                            canvas(
+                                |_b, _w, _cx| {},
+                                move |bounds: Bounds<Pixels>, (), window, _cx| {
+                                    let r = Bounds {
+                                        origin: point(
+                                            bounds.origin.x,
+                                            bounds.origin.y + bounds.size.height - px(2.0),
+                                        ),
+                                        size: size(bounds.size.width, px(5.0)),
+                                    };
+                                    if highlighter {
+                                        paint_highlighter(window, r, plain, 5.0, highlighter_ink);
+                                    } else {
+                                        paint_pencil(
+                                            window,
+                                            r,
+                                            plain,
+                                            negs_marks::PENCIL_WIDTH as f32,
+                                            accent,
+                                        );
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .text_color(if original_on { paper } else { dim })
+                            .when(can_original && !original_on, |d| {
+                                d.hover(move |s| s.text_color(label))
+                            })
+                            .child(original_word),
+                    ),
+            ),
         )
         // 1 × 10 vertical track rule
         .child(div().w(px(1.0)).h(px(10.0)).bg(track))
@@ -354,14 +350,13 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
                 .child(
                     div()
                         .id("status-zoom-fit")
-                        .tooltip(crate::tooltip::tip(
-                            "Fit photograph (Ctrl+0)",
-                            theme,
-                        ))
+                        .tooltip(crate::tooltip::tip("Fit photograph (Ctrl+0)", theme))
                         .text_color(if fit_active { paper } else { dim })
                         .when(!cropping && !failed, |el| {
                             el.cursor_pointer()
-                                .hover(move |s| s.text_color(if fit_active { paper } else { label }))
+                                .hover(move |s| {
+                                    s.text_color(if fit_active { paper } else { label })
+                                })
                                 .on_click(cx.listener(|this, _, _window, cx| {
                                     this.set_zoom_fit(true, cx);
                                 }))
@@ -371,14 +366,13 @@ fn status_tools(app: &NegsApp, cx: &mut Context<NegsApp>) -> impl IntoElement {
                 .child(
                     div()
                         .id("status-zoom-100")
-                        .tooltip(crate::tooltip::tip(
-                            "Actual size (Ctrl+1)",
-                            theme,
-                        ))
+                        .tooltip(crate::tooltip::tip("Actual size (Ctrl+1)", theme))
                         .text_color(if !fit_active { paper } else { dim })
                         .when(!cropping && !failed, |el| {
                             el.cursor_pointer()
-                                .hover(move |s| s.text_color(if !fit_active { paper } else { label }))
+                                .hover(move |s| {
+                                    s.text_color(if !fit_active { paper } else { label })
+                                })
                                 .on_click(cx.listener(|this, _, _window, cx| {
                                     this.set_zoom_fit(false, cx);
                                 }))
@@ -544,45 +538,51 @@ fn compare_tools(app: &NegsApp, slider: bool, cx: &mut Context<NegsApp>) -> impl
         .items_center()
         .gap(px(12.0))
         .flex_shrink_0()
-        .child(word("cmp-side", "Side by side", !slider).on_click(cx.listener(
-            |this, _, _w, cx| {
+        .child(
+            word("cmp-side", "Side by side", !slider).on_click(cx.listener(|this, _, _w, cx| {
                 this.model.set_compare_layout(Layout::SideBySide);
                 this.after_model_update(cx);
                 cx.notify();
-            },
-        )))
-        .child(word("cmp-slider", "Slider", slider).on_click(cx.listener(
-            |this, _, _w, cx| {
+            })),
+        )
+        .child(
+            word("cmp-slider", "Slider", slider).on_click(cx.listener(|this, _, _w, cx| {
                 this.model.set_compare_layout(Layout::Slider);
                 this.after_model_update(cx);
                 cx.notify();
-            },
-        )))
+            })),
+        )
         .child(cap("S"))
         .child(rule())
-        .child(word("cmp-swap", "Swap", false).on_click(cx.listener(|this, _, _w, cx| {
-            this.model.swap_compared();
-            this.after_model_update(cx);
-            cx.notify();
-        })))
+        .child(
+            word("cmp-swap", "Swap", false).on_click(cx.listener(|this, _, _w, cx| {
+                this.model.swap_compared();
+                this.after_model_update(cx);
+                cx.notify();
+            })),
+        )
         .child(rule())
-        .child(word("cmp-fit", "Fit", fitting).on_click(cx.listener(|this, _, _w, cx| {
-            this.model.zoom(true);
-            this.after_model_update(cx);
-            cx.notify();
-        })))
-        .child(word("cmp-actual", "100%", !fitting).on_click(cx.listener(
-            |this, _, _w, cx| {
+        .child(
+            word("cmp-fit", "Fit", fitting).on_click(cx.listener(|this, _, _w, cx| {
+                this.model.zoom(true);
+                this.after_model_update(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            word("cmp-actual", "100%", !fitting).on_click(cx.listener(|this, _, _w, cx| {
                 this.model.zoom(false);
                 this.after_model_update(cx);
                 cx.notify();
-            },
-        )))
+            })),
+        )
         .child(rule())
-        .child(word("cmp-done", "Done", false).on_click(cx.listener(|this, _, _w, cx| {
-            crate::compare_view::leave(this);
-            this.after_model_update(cx);
-            cx.notify();
-        })))
+        .child(
+            word("cmp-done", "Done", false).on_click(cx.listener(|this, _, _w, cx| {
+                crate::compare_view::leave(this);
+                this.after_model_update(cx);
+                cx.notify();
+            })),
+        )
         .child(cap("Esc"))
 }

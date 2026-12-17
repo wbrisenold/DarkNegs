@@ -219,7 +219,11 @@ fn tracked_section_title(
     let upper = title.to_uppercase();
     let (font, sz) = theme.serif_spec(scale::SECTION_HEAD, 700.0, false);
     let tracking = sz * scale::SECTION_TRACKING_EM;
-    let color = if skipped || !changed { theme.dim } else { theme.label };
+    let color = if skipped || !changed {
+        theme.dim
+    } else {
+        theme.label
+    };
     let plain = theme.tokens.plain;
     let strike_color = theme.accent;
 
@@ -235,9 +239,10 @@ fn tracked_section_title(
             underline: None,
             strikethrough: None,
         };
-        let shaped = window
-            .text_system()
-            .shape_line(SharedString::from(ch.clone()), px(sz), &[run], None);
+        let shaped =
+            window
+                .text_system()
+                .shape_line(SharedString::from(ch.clone()), px(sz), &[run], None);
         let cw = f32::from(shaped.width);
         widths.push(cw);
         total_w += cw;
@@ -267,12 +272,22 @@ fn tracked_section_title(
                     &[run],
                     None,
                 );
-                let _ = shaped.paint(point(px(x), y), px(height), gpui::TextAlign::Left, None, window, cx);
+                let _ = shaped.paint(
+                    point(px(x), y),
+                    px(height),
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
                 x += widths[i] + tracking;
             }
             if skipped {
                 let strike_rect = Bounds {
-                    origin: point(bounds.origin.x, bounds.origin.y + bounds.size.height * 0.5 - px(2.0)),
+                    origin: point(
+                        bounds.origin.x,
+                        bounds.origin.y + bounds.size.height * 0.5 - px(2.0),
+                    ),
                     size: size(bounds.size.width, px(5.0)),
                 };
                 paint_pencil(window, strike_rect, plain, 1.8, strike_color);
@@ -332,12 +347,11 @@ pub fn render_section_header(
                         .flex()
                         .items_center()
                         .gap(px(7.0))
-                        .child(
-                            div()
-                                .size(px(4.0))
-                                .rounded_full()
-                                .bg(if row.changed { theme.accent } else { theme.track.opacity(0.7) }),
-                        )
+                        .child(div().size(px(4.0)).rounded_full().bg(if row.changed {
+                            theme.accent
+                        } else {
+                            theme.track.opacity(0.7)
+                        }))
                         .child(tracked_section_title(
                             row.title.to_string(),
                             row.skipped,
@@ -382,8 +396,11 @@ pub fn render_group_header<V: 'static>(
     let open = row.open && !skipped;
     let muted = off || skipped;
 
-    let (title_font, title_size) =
-        theme.serif_spec(scale::MODULE_TITLE, if muted { 400.0 } else { 600.0 }, false);
+    let (title_font, title_size) = theme.serif_spec(
+        scale::MODULE_TITLE,
+        if muted { 400.0 } else { 600.0 },
+        false,
+    );
     let title_color = if muted || !enabled {
         theme.dim
     } else {
@@ -431,7 +448,9 @@ pub fn render_group_header<V: 'static>(
         .w_full()
         .flex()
         .flex_col()
-        .when(ruled, |el| el.child(div().w_full().h(px(1.0)).bg(theme.line)))
+        .when(ruled, |el| {
+            el.child(div().w_full().h(px(1.0)).bg(theme.line))
+        })
         .child(
             div()
                 .id(SharedString::from(format!("group-hdr-{row_id}")))
@@ -441,9 +460,10 @@ pub fn render_group_header<V: 'static>(
                 .h(px(MODULE_HEIGHT))
                 .px(px(GUTTER))
                 .when(enabled && !skipped, |el| {
-                    el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
-                        on_toggle_open(this, window, cx);
-                    }))
+                    el.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_toggle_open(this, window, cx);
+                        }))
                 })
                 .child(chevron_canvas)
                 // Module title + optional skipped pencil strike
@@ -467,7 +487,8 @@ pub fn render_group_header<V: 'static>(
                                         let r = Bounds {
                                             origin: point(
                                                 bounds.origin.x,
-                                                bounds.origin.y + bounds.size.height * 0.5 - px(2.0),
+                                                bounds.origin.y + bounds.size.height * 0.5
+                                                    - px(2.0),
                                             ),
                                             size: size(bounds.size.width, px(5.0)),
                                         };
@@ -524,7 +545,11 @@ pub fn render_toggle_row<V: 'static>(
     let row_id = row.id;
     let enabled = row.enabled;
     let next = !row.checked;
-    let label_color = if row.changed { theme.paper } else { theme.label };
+    let label_color = if row.changed {
+        theme.paper
+    } else {
+        theme.label
+    };
     let hover_paper = theme.paper;
     let on_check_row = on_check.clone();
 
@@ -681,7 +706,13 @@ pub fn render_choice_row<V: 'static>(
                                             size: size(bounds.size.width, px(5.0)),
                                         };
                                         if highlighter {
-                                            paint_highlighter(window, r, plain, 5.0, highlighter_ink);
+                                            paint_highlighter(
+                                                window,
+                                                r,
+                                                plain,
+                                                5.0,
+                                                highlighter_ink,
+                                            );
                                         } else {
                                             paint_pencil(
                                                 window,
@@ -860,7 +891,11 @@ pub fn render_flat_field_row<V: 'static>(
                     div()
                         .font(theme.ui_font(FontWeight::NORMAL))
                         .text_size(px(scale::ROW_LABEL))
-                        .text_color(if row.changed { theme.paper } else { theme.label })
+                        .text_color(if row.changed {
+                            theme.paper
+                        } else {
+                            theme.label
+                        })
                         .child(SharedString::from(row.title.clone())),
                 )
                 .child(
@@ -1037,7 +1072,8 @@ pub fn render_border_styles_row<V: 'static>(
                             let count = 8usize;
                             let gap = 2.5f32;
                             let pad_x = 2.0f32;
-                            let hole_w = (w - 2.0 * pad_x - (count - 1) as f32 * gap) / count as f32;
+                            let hole_w =
+                                (w - 2.0 * pad_x - (count - 1) as f32 * gap) / count as f32;
                             for row_y in [y + 2.0, y + h - 5.5] {
                                 for k in 0..count {
                                     let hx = x + pad_x + k as f32 * (hole_w + gap);

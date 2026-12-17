@@ -12,8 +12,8 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, ScrollDelta, ScrollEvent,
+    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Corners, FocusHandle, FontWeight,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, ScrollDelta, ScrollEvent,
     SharedString, Window, canvas, div, fill, point, prelude::*, px,
 };
 use negs_app::model::Model;
@@ -352,9 +352,8 @@ impl TrayState {
         let char_len = query.chars().count();
         self.search_cursor = self.search_cursor.min(char_len);
 
-        let byte_idx = |s: &str, ci: usize| -> usize {
-            s.char_indices().nth(ci).map_or(s.len(), |(b, _)| b)
-        };
+        let byte_idx =
+            |s: &str, ci: usize| -> usize { s.char_indices().nth(ci).map_or(s.len(), |(b, _)| b) };
 
         if cmd {
             match key {
@@ -547,7 +546,13 @@ pub fn render_tray(
                 continue;
             }
             let word = turned.get(&section.title, 13.5, plain, scale, film_label);
-            let origin = crate::turned_text::centred_origin(&word, x as f32, rules::TITLE as f32, rules::TOP as f32, rules::PICTURE as f32);
+            let origin = crate::turned_text::centred_origin(
+                &word,
+                x as f32,
+                rules::TITLE as f32,
+                rules::TOP as f32,
+                rules::PICTURE as f32,
+            );
             titles.push((word, origin));
         }
     }
@@ -628,7 +633,8 @@ pub fn render_tray(
                             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                                 let draw_bounds = cover_bounds(bounds, img_w, img_h);
                                 let _ = window.paint_image(
-                                    draw_bounds, draw_bounds,
+                                    draw_bounds,
+                                    draw_bounds,
                                     Corners::default(),
                                     render_img.clone(),
                                     0,
@@ -678,7 +684,11 @@ pub fn render_tray(
             .child(
                 div()
                     .min_w_0()
-                    .font(if is_selected { name_sel_font.clone() } else { name_font.clone() })
+                    .font(if is_selected {
+                        name_sel_font.clone()
+                    } else {
+                        name_font.clone()
+                    })
                     .text_size(px(name_size))
                     .line_height(px(rules::NAME_LINE as f32))
                     .text_color(name_color)
@@ -696,7 +706,11 @@ pub fn render_tray(
                 )
             });
 
-        let tip = if is_your_negative { negs_app::negative::TILE_TEXT.to_string() } else { entry.name.clone() };
+        let tip = if is_your_negative {
+            negs_app::negative::TILE_TEXT.to_string()
+        } else {
+            entry.name.clone()
+        };
         tile_elements.push(
             div()
                 .id(SharedString::from(format!("tray-tile-{si}-{i}")))
@@ -769,9 +783,19 @@ pub fn render_tray(
             for &(x, y) in &rings {
                 let r = Bounds {
                     origin: point(o.x + px(x - 7.0), o.y + px(y - 6.0)),
-                    size: gpui::size(px(rules::TILE as f32 + 14.0), px(rules::PICTURE as f32 + 7.0)),
+                    size: gpui::size(
+                        px(rules::TILE as f32 + 14.0),
+                        px(rules::PICTURE as f32 + 7.0),
+                    ),
                 };
-                crate::marks_gpui::paint_ring(window, r, negs_marks::Radii::BOX, -1.0, plain, film_accent);
+                crate::marks_gpui::paint_ring(
+                    window,
+                    r,
+                    negs_marks::Radii::BOX,
+                    -1.0,
+                    plain,
+                    film_accent,
+                );
             }
         },
     )
@@ -811,7 +835,9 @@ pub fn render_tray(
                     .child(rules::no_match(&visit.query, paper)),
             )
         })
-        .when(!sections.is_empty(), |el| el.children(tile_elements).child(marks));
+        .when(!sections.is_empty(), |el| {
+            el.children(tile_elements).child(marks)
+        });
 
     let foot_bar = render_foot_bar(
         app,
@@ -945,8 +971,20 @@ fn text_width(window: &Window, text: &str, font: &gpui::Font, size: f32) -> f32 
     if text.is_empty() {
         return 0.0;
     }
-    let run = gpui::TextRun { len: text.len(), font: font.clone(), color: Hsla::black(), background_color: None, underline: None, strikethrough: None };
-    f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), px(size), &[run], None).width)
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color: Hsla::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        window
+            .text_system()
+            .shape_line(SharedString::from(text.to_string()), px(size), &[run], None)
+            .width,
+    )
 }
 
 /// The pencil under a word on the film (`PencilStroke().pencil(onFilm:)`):
@@ -961,7 +999,13 @@ fn film_pencil(theme: &GpuiTheme) -> impl Fn(Bounds<Pixels>, &mut Window) + 'sta
         if highlighter {
             crate::marks_gpui::paint_highlighter(window, r, plain, 5.0, ink);
         } else {
-            crate::marks_gpui::paint_pencil(window, r, plain, negs_marks::PENCIL_WIDTH as f32, accent);
+            crate::marks_gpui::paint_pencil(
+                window,
+                r,
+                plain,
+                negs_marks::PENCIL_WIDTH as f32,
+                accent,
+            );
         }
     }
 }
@@ -970,12 +1014,15 @@ fn film_pencil(theme: &GpuiTheme) -> impl Fn(Bounds<Pixels>, &mut Window) + 'sta
 /// with the film's pencil in it.
 fn pencil_under(theme: &GpuiTheme, height: f32, drop: f32) -> impl IntoElement {
     let paint = film_pencil(theme);
-    canvas(|_b, _w, _cx| {}, move |bounds: Bounds<Pixels>, (), window, _cx| paint(bounds, window))
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom(px(-drop))
-        .h(px(height))
+    canvas(
+        |_b, _w, _cx| {},
+        move |bounds: Bounds<Pixels>, (), window, _cx| paint(bounds, window),
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .bottom(px(-drop))
+    .h(px(height))
 }
 
 /// The tray's foot (`TrayFoot`): the group index (the count while
@@ -997,7 +1044,8 @@ fn render_foot_bar(
 ) -> impl IntoElement {
     let searching = rules::searching(query);
     let f = theme.tokens.film;
-    let (film_paper, film_label, film_dim, film_accent) = (hex(f.paper), hex(f.label), hex(f.dim), hex(f.accent));
+    let (film_paper, film_label, film_dim, film_accent) =
+        (hex(f.paper), hex(f.label), hex(f.dim), hex(f.accent));
     let (words_font, words_size) = theme.serif_spec(13.0, 400.0, true);
     let (done_font, done_size) = theme.serif_spec(14.0, 600.0, false);
     const PAD: f32 = 18.0;
@@ -1012,7 +1060,11 @@ fn render_foot_bar(
     let shows_keep = paper && !read_as;
     let shows_search = !paper && !read_as;
     if shows_keep {
-        right_w += SPACING + 6.0 + print::LOCK.0 as f32 + 5.0 + text_width(window, keep_words, &words_font, words_size);
+        right_w += SPACING
+            + 6.0
+            + print::LOCK.0 as f32
+            + 5.0
+            + text_width(window, keep_words, &words_font, words_size);
     } else if shows_search {
         right_w += SPACING + 6.0 + SEARCH_W;
     }
@@ -1044,7 +1096,13 @@ fn render_foot_bar(
             used = next;
             let is_active = i == active_group;
             let hot = app.tray.hovered_index == Some(i);
-            let color = if is_active { film_paper } else if hot { film_label } else { film_dim };
+            let color = if is_active {
+                film_paper
+            } else if hot {
+                film_label
+            } else {
+                film_dim
+            };
             words.push(
                 div()
                     .id(SharedString::from(format!("tray-group-idx-{i}")))
@@ -1057,7 +1115,13 @@ fn render_foot_bar(
                     .line_height(px((words_size * 1.25).round()))
                     .text_color(color)
                     .on_hover(cx.listener(move |this, inside: &bool, _w, cx| {
-                        let now = if *inside { Some(i) } else if this.tray.hovered_index == Some(i) { None } else { this.tray.hovered_index };
+                        let now = if *inside {
+                            Some(i)
+                        } else if this.tray.hovered_index == Some(i) {
+                            None
+                        } else {
+                            this.tray.hovered_index
+                        };
                         if now != this.tray.hovered_index {
                             this.tray.hovered_index = now;
                             cx.notify();
@@ -1091,7 +1155,11 @@ fn render_foot_bar(
     let hint_text = rules::hint(before_name);
     let (arrow_font, arrow_size) = (theme.ui_font(FontWeight::NORMAL), words_size * 0.9);
     let hint_w = match hint_text.split_once("← →") {
-        Some((a, b)) => text_width(window, a, &words_font, words_size) + text_width(window, "← →", &arrow_font, arrow_size) + text_width(window, b, &words_font, words_size),
+        Some((a, b)) => {
+            text_width(window, a, &words_font, words_size)
+                + text_width(window, "← →", &arrow_font, arrow_size)
+                + text_width(window, b, &words_font, words_size)
+        }
         None => text_width(window, &hint_text, &words_font, words_size),
     };
     let hint_fits = used + SPACING + hint_w <= room + SPACING;
@@ -1105,7 +1173,12 @@ fn render_foot_bar(
         .when(hint_fits, |el| match hint_text.split_once("← →") {
             Some((a, b)) => el
                 .child(a.to_string())
-                .child(div().font(arrow_font.clone()).text_size(px(arrow_size)).child("← →"))
+                .child(
+                    div()
+                        .font(arrow_font.clone())
+                        .text_size(px(arrow_size))
+                        .child("← →"),
+                )
                 .child(b.to_string()),
             None => el.child(hint_text.clone()),
         });
@@ -1113,8 +1186,18 @@ fn render_foot_bar(
     let mut right = div().flex().items_center().flex_shrink_0();
     if shows_keep {
         let hot = app.tray.hovered_keep;
-        let (lock_ink, word_ink) = if keep_paper { (film_accent, film_paper) } else if hot { (film_label, film_label) } else { (film_dim, film_dim) };
-        let help = if keep_paper { negs_app::help::PAPER_KEPT } else { negs_app::help::PAPER_LOCK };
+        let (lock_ink, word_ink) = if keep_paper {
+            (film_accent, film_paper)
+        } else if hot {
+            (film_label, film_label)
+        } else {
+            (film_dim, film_dim)
+        };
+        let help = if keep_paper {
+            negs_app::help::PAPER_KEPT
+        } else {
+            negs_app::help::PAPER_LOCK
+        };
         right = right.child(
             div()
                 .id("tray-keep-paper")
@@ -1138,18 +1221,37 @@ fn render_foot_bar(
                     }),
                 )
                 .child(
-                    canvas(|_b, _w, _cx| {}, move |bounds: Bounds<Pixels>, (), window, _cx| {
-                        let o = bounds.origin;
-                        print::paint_lock(window, keep_paper, f32::from(o.x) as f64, f32::from(o.y) as f64, lock_ink);
-                    })
+                    canvas(
+                        |_b, _w, _cx| {},
+                        move |bounds: Bounds<Pixels>, (), window, _cx| {
+                            let o = bounds.origin;
+                            print::paint_lock(
+                                window,
+                                keep_paper,
+                                f32::from(o.x) as f64,
+                                f32::from(o.y) as f64,
+                                lock_ink,
+                            );
+                        },
+                    )
                     .w(px(print::LOCK.0 as f32))
                     .h(px(print::LOCK.1 as f32))
                     .mb(px(2.0)),
                 )
-                .child(div().font(words_font.clone()).text_size(px(words_size)).text_color(word_ink).child(keep_words)),
+                .child(
+                    div()
+                        .font(words_font.clone())
+                        .text_size(px(words_size))
+                        .text_color(word_ink)
+                        .child(keep_words),
+                ),
         );
     } else if shows_search {
-        right = right.child(div().ml(px(SPACING + 6.0)).child(render_search_box(app, query, theme, window, cx)));
+        right = right.child(
+            div()
+                .ml(px(SPACING + 6.0))
+                .child(render_search_box(app, query, theme, window, cx)),
+        );
     }
     right = right.child(
         div()
@@ -1258,12 +1360,22 @@ fn render_search_box(
                         })
                         .child(after),
                 )
-                .when(query.is_empty(), |el| el.child(div().text_color(film_dim).child("Search films")))
+                .when(query.is_empty(), |el| {
+                    el.child(div().text_color(film_dim).child("Search films"))
+                })
                 .into_any_element()
         })
         .when(focused, |el| el.child(pencil_under(theme, 5.0, 3.0)))
         .when(!focused, |el| {
-            el.child(div().absolute().left_0().right_0().bottom_0().h(px(1.0)).bg(film_line))
+            el.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.0))
+                    .bg(film_line),
+            )
         })
 }
 #[cfg(test)]
@@ -1373,7 +1485,10 @@ mod tests {
         let all_count: usize = sections.iter().map(|s| s.stocks.len()).sum();
         let at_start = visible_tile_indices(&sections, 0.0, 260.0);
         assert!(!at_start.is_empty());
-        assert!(at_start.len() < all_count, "far-right tiles should be culled");
+        assert!(
+            at_start.len() < all_count,
+            "far-right tiles should be culled"
+        );
         assert_eq!(at_start[0].0, 0);
         assert_eq!(at_start[0].1, 0);
     }

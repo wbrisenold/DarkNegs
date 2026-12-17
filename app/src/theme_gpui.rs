@@ -1,5 +1,5 @@
 //! Embedded Newsreader typography, editorial type scale, tabular figures,
-//! Plain-theme substitution, and all 6 Negs themes mapped from
+//! Plain-theme substitution, and all 7 Negs themes mapped from
 //! `negs_app::theme::Tokens` to GPUI `Hsla` colors.
 
 use std::borrow::Cow;
@@ -421,7 +421,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_six_themes_construct_and_cycle() {
+    fn all_themes_construct_and_cycle() {
         for name in ThemeName::ALL {
             let t = GpuiTheme::from_name(name);
             assert_eq!(t.name, name);

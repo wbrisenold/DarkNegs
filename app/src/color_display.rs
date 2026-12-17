@@ -44,7 +44,11 @@ pub fn active_display_profile(window: &Window, cx: &App) -> DisplayColorProfile 
     let display_id = window.display(cx).map(|d| u64::from(d.id()));
     let display_key = display_id.map(u64::from).unwrap_or(0);
     let (transform, label) = icc::describe_display(display_id.map(|id| id as u32));
-    DisplayColorProfile { transform: transform.map(Arc::new), label, display_key }
+    DisplayColorProfile {
+        transform: transform.map(Arc::new),
+        label,
+        display_key,
+    }
 }
 
 /// A pixel rectangle within the oriented, cropped source photograph.
@@ -118,9 +122,7 @@ pub fn color_manage_linear_to_bgra(
             let max_idx = t.lut.len() - 1;
             let last = max_idx as f32;
             std::array::from_fn(|c| {
-                let m = t.matrix[c][0] * rgb[0]
-                    + t.matrix[c][1] * rgb[1]
-                    + t.matrix[c][2] * rgb[2];
+                let m = t.matrix[c][0] * rgb[0] + t.matrix[c][1] * rgb[1] + t.matrix[c][2] * rgb[2];
                 let p = srgb_encode(m) * last;
                 let i = (p.floor() as usize).min(max_idx);
                 let j = (i + 1).min(max_idx);
@@ -754,7 +756,9 @@ mod tests {
     #[test]
     fn bgra_channel_order_on_srgb() {
         // Pure sRGB red [255, 0, 0, 255] -> GPUI BGRA [0, 0, 255, 255].
-        let red_rgba = vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
+        let red_rgba = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ];
         let out = resample_and_color_manage_bgra(
             &red_rgba,
             4,
@@ -766,9 +770,21 @@ mod tests {
             1,
             None,
         );
-        assert_eq!(&out[0..4], &[0, 0, 255, 255], "red must pack as BGRA [0,0,255,255]");
-        assert_eq!(&out[4..8], &[0, 255, 0, 255], "green must pack as BGRA [0,255,0,255]");
-        assert_eq!(&out[8..12], &[255, 0, 0, 255], "blue must pack as BGRA [255,0,0,255]");
+        assert_eq!(
+            &out[0..4],
+            &[0, 0, 255, 255],
+            "red must pack as BGRA [0,0,255,255]"
+        );
+        assert_eq!(
+            &out[4..8],
+            &[0, 255, 0, 255],
+            "green must pack as BGRA [0,255,0,255]"
+        );
+        assert_eq!(
+            &out[8..12],
+            &[255, 0, 0, 255],
+            "blue must pack as BGRA [255,0,0,255]"
+        );
         assert_eq!(&out[12..16], &[255, 255, 255, 255], "white stays white");
     }
 
@@ -789,8 +805,14 @@ mod tests {
         );
         let (b, g, r, a) = (out[0], out[1], out[2], out[3]);
         assert_eq!(a, 255);
-        assert!(r < 240 && r > 220, "sRGB red on P3 should have R < 240, got R={r} G={g} B={b}");
-        assert!(g > 30 && g < 70, "sRGB red on P3 should add green > 30, got R={r} G={g} B={b}");
+        assert!(
+            r < 240 && r > 220,
+            "sRGB red on P3 should have R < 240, got R={r} G={g} B={b}"
+        );
+        assert!(
+            g > 30 && g < 70,
+            "sRGB red on P3 should add green > 30, got R={r} G={g} B={b}"
+        );
     }
 
     #[test]
@@ -877,7 +899,10 @@ mod tests {
             .collect();
         let lo = *row[4..54].iter().min().unwrap();
         let hi = *row[4..54].iter().max().unwrap();
-        assert!(hi > 200 && lo < 60, "3px stripes must remain crisp: {lo}..{hi}");
+        assert!(
+            hi > 200 && lo < 60,
+            "3px stripes must remain crisp: {lo}..{hi}"
+        );
     }
 
     #[test]

@@ -170,7 +170,11 @@ mod tests {
         cache.begin_frame();
         let first = cache.get_or_insert(&bmp);
         assert_eq!(cache.len(), 1);
-        assert_eq!(Arc::strong_count(&bmp), 2, "cache keeps Bitmap alive to prevent pointer reuse");
+        assert_eq!(
+            Arc::strong_count(&bmp),
+            2,
+            "cache keeps Bitmap alive to prevent pointer reuse"
+        );
 
         let second = cache.get_or_insert(&bmp);
         assert!(Arc::ptr_eq(&first, &second), "second lookup must hit cache");
@@ -210,7 +214,11 @@ mod tests {
         assert_eq!(evicted.len(), 1);
         assert!(Arc::ptr_eq(&evicted[0], &img_b));
         assert_eq!(cache.len(), 1);
-        assert_eq!(Arc::strong_count(&b), 1, "evicted Bitmap strong ref released");
+        assert_eq!(
+            Arc::strong_count(&b),
+            1,
+            "evicted Bitmap strong ref released"
+        );
 
         // Frame 3: touch nothing -> `a` is evicted too.
         cache.begin_frame();

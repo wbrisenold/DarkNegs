@@ -8,13 +8,14 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Point, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, deferred, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    deferred, div, px,
 };
 use negs_app::library_layout::{TILE_STEP, clamp_tile};
 use negs_app::model::LibraryKey;
-use negs_library::{EditsFilter, Filter, Flag, FlagFilter, Item, RatingFilter};
 use negs_library::browse::Sort;
+use negs_library::{EditsFilter, Filter, Flag, FlagFilter, Item, RatingFilter};
 
 use crate::NegsApp;
 
@@ -48,7 +49,11 @@ pub enum Command {
     Lightroom(negs_app::lightroom::Kind),
     /// The `index`th entry of the film's or paper's stock menu, with the
     /// tiles off (`stock_entries`); `read_as`: Read as's films.
-    Stock { paper: bool, read_as: bool, index: usize },
+    Stock {
+        paper: bool,
+        read_as: bool,
+        index: usize,
+    },
     /// The film menu's Your negative.
     Negative,
     /// The grid's Edit Photograph: the photograph clicked opens.
@@ -67,6 +72,7 @@ pub enum Command {
     LibraryAnalyzeAll,
     LibraryRegroup,
     LibraryRejectBlurry,
+    LibraryPickTopPercent,
     LibraryCullSettings,
     /// The selected photographs' analysis, from the Analyze menu.
     LibraryAnalyzeSelection,
@@ -131,20 +137,52 @@ fn render_look_entries(current: &str) -> Vec<Entry> {
     negs_app::state::RENDER_LOOKS
         .iter()
         .enumerate()
-        .map(|(i, look)| entry(titles[i], None, true, *look == current, Command::RenderLook(i)))
+        .map(|(i, look)| {
+            entry(
+                titles[i],
+                None,
+                true,
+                *look == current,
+                Command::RenderLook(i),
+            )
+        })
         .collect()
 }
 
-fn entry(label: impl Into<SharedString>, hint: Option<&str>, enabled: bool, checked: bool, command: Command) -> Entry {
-    Entry { label: label.into(), hint: hint.map(|h| SharedString::from(h.to_string())), enabled, checked, kind: Kind::Do(command) }
+fn entry(
+    label: impl Into<SharedString>,
+    hint: Option<&str>,
+    enabled: bool,
+    checked: bool,
+    command: Command,
+) -> Entry {
+    Entry {
+        label: label.into(),
+        hint: hint.map(|h| SharedString::from(h.to_string())),
+        enabled,
+        checked,
+        kind: Kind::Do(command),
+    }
 }
 
 fn sub(label: &str, enabled: bool, entries: Vec<Entry>) -> Entry {
-    Entry { label: label.to_string().into(), hint: None, enabled, checked: false, kind: Kind::Sub(entries) }
+    Entry {
+        label: label.to_string().into(),
+        hint: None,
+        enabled,
+        checked: false,
+        kind: Kind::Sub(entries),
+    }
 }
 
 fn rule() -> Entry {
-    Entry { label: SharedString::default(), hint: None, enabled: false, checked: false, kind: Kind::Rule }
+    Entry {
+        label: SharedString::default(),
+        hint: None,
+        enabled: false,
+        checked: false,
+        kind: Kind::Rule,
+    }
 }
 
 /// The open menu: where, what, and where the pointer or keyboard is.
@@ -170,7 +208,18 @@ pub struct MenuState {
 
 impl MenuState {
     pub fn new(at: Point<Pixels>, entries: Vec<Entry>) -> Self {
-        MenuState { at, entries, from: None, targets: None, hot: None, sub: None, sub_hot: None, typed: String::new(), typed_at: None, scroll: ScrollHandle::new() }
+        MenuState {
+            at,
+            entries,
+            from: None,
+            targets: None,
+            hot: None,
+            sub: None,
+            sub_hot: None,
+            typed: String::new(),
+            typed_at: None,
+            scroll: ScrollHandle::new(),
+        }
     }
 
     fn sub_entries(&self) -> Option<&[Entry]> {
@@ -188,7 +237,11 @@ impl MenuState {
     /// ↑ or ↓: the next row that can be chosen, round the end.
     fn step(&mut self, by: isize) {
         let in_sub = self.in_sub();
-        let (rows, at) = if in_sub { (self.sub_entries().unwrap_or(&[]), self.sub_hot) } else { (&self.entries[..], self.hot) };
+        let (rows, at) = if in_sub {
+            (self.sub_entries().unwrap_or(&[]), self.sub_hot)
+        } else {
+            (&self.entries[..], self.hot)
+        };
         let n = rows.len() as isize;
         if n == 0 {
             return;
@@ -200,7 +253,10 @@ impl MenuState {
                 break;
             }
         }
-        let found = rows.get(i as usize).filter(|e| e.live()).map(|_| i as usize);
+        let found = rows
+            .get(i as usize)
+            .filter(|e| e.live())
+            .map(|_| i as usize);
         if in_sub {
             self.sub_hot = found.or(self.sub_hot);
         } else {
@@ -217,21 +273,36 @@ impl MenuState {
     fn open_sub(&mut self, i: usize) {
         self.hot = Some(i);
         self.sub = Some(i);
-        self.sub_hot = self.sub_entries().and_then(|rows| rows.iter().position(Entry::live));
+        self.sub_hot = self
+            .sub_entries()
+            .and_then(|rows| rows.iter().position(Entry::live));
     }
 
     /// Type to select, as the Mac's menus: the letters typed within a second
     /// of each other light the first row they begin (★ and spaces aside).
     fn type_select(&mut self, ch: &str, now: Instant) {
-        if self.typed_at.is_none_or(|t| now.duration_since(t) > TYPE_PAUSE) {
+        if self
+            .typed_at
+            .is_none_or(|t| now.duration_since(t) > TYPE_PAUSE)
+        {
             self.typed.clear();
         }
         self.typed_at = Some(now);
         self.typed.push_str(&ch.to_lowercase());
         let typed = self.typed.clone();
         let in_sub = self.in_sub();
-        let rows = if in_sub { self.sub_entries().unwrap_or(&[]) } else { &self.entries[..] };
-        let begins = |e: &Entry| e.live() && e.label.trim_start_matches(['★', ' ']).to_lowercase().starts_with(&typed);
+        let rows = if in_sub {
+            self.sub_entries().unwrap_or(&[])
+        } else {
+            &self.entries[..]
+        };
+        let begins = |e: &Entry| {
+            e.live()
+                && e.label
+                    .trim_start_matches(['★', ' '])
+                    .to_lowercase()
+                    .starts_with(&typed)
+        };
         if let Some(i) = rows.iter().position(begins) {
             if in_sub {
                 self.sub_hot = Some(i);
@@ -261,69 +332,214 @@ fn hint(text: &str) -> Option<&str> {
 /// the grid Edit Photograph first, then the compare offer; Rating and Flag
 /// as submenus, ticked when all the targets agree; the edits; Export and
 /// Lightroom; Duplicate and Reset Edits; the Trash; Show in Finder.
-pub fn context_entries(app: &NegsApp, targets: &[Item], in_grid: bool, offer: &negs_app::compare::Offer) -> Vec<Entry> {
+pub fn context_entries(
+    app: &NegsApp,
+    targets: &[Item],
+    in_grid: bool,
+    offer: &negs_app::compare::Offer,
+) -> Vec<Entry> {
     let model = &app.model;
     let library = model.shelf.library.as_ref();
     let can = model.can_change_library();
     let m = modifier();
     let count = targets.len();
-    let several = if count > 1 { format!(" to {count} Photographs") } else { String::new() };
-    let summaries: Vec<_> = library.map(|l| targets.iter().map(|i| l.summary(i)).collect()).unwrap_or_default();
-    let all = |f: &dyn Fn(&negs_library::Summary) -> bool| !summaries.is_empty() && summaries.iter().all(f);
+    let several = if count > 1 {
+        format!(" to {count} Photographs")
+    } else {
+        String::new()
+    };
+    let summaries: Vec<_> = library
+        .map(|l| targets.iter().map(|i| l.summary(i)).collect())
+        .unwrap_or_default();
+    let all = |f: &dyn Fn(&negs_library::Summary) -> bool| {
+        !summaries.is_empty() && summaries.iter().all(f)
+    };
     let mut out = vec![];
     if in_grid {
-        out.push(entry("Edit Photograph", hint("E"), true, false, Command::Edit));
+        out.push(entry(
+            "Edit Photograph",
+            hint("E"),
+            true,
+            false,
+            Command::Edit,
+        ));
     }
-    out.push(entry(offer.title.clone(), hint("C"), offer.enabled, false, Command::CompareOffer));
+    out.push(entry(
+        offer.title.clone(),
+        hint("C"),
+        offer.enabled,
+        false,
+        Command::CompareOffer,
+    ));
     out.push(rule());
     let rating = (0..=5i64)
         .map(|stars| {
-            let label = if stars == 0 { "None".to_string() } else { "★".repeat(stars as usize) };
-            entry(label, hint(&stars.to_string()), can, all(&|s| s.rating as i64 == stars), Command::Rate(stars))
+            let label = if stars == 0 {
+                "None".to_string()
+            } else {
+                "★".repeat(stars as usize)
+            };
+            entry(
+                label,
+                hint(&stars.to_string()),
+                can,
+                all(&|s| s.rating as i64 == stars),
+                Command::Rate(stars),
+            )
         })
         .collect();
     out.push(sub("Rating", can, rating));
     let flag = vec![
-        entry("Pick", hint("P"), can, all(&|s| s.flag == Some(Flag::Pick)), Command::Pick),
-        entry("Reject", hint("X"), can, all(&|s| s.flag == Some(Flag::Reject)), Command::Reject),
-        entry("Unflagged", hint("U"), can, all(&|s| s.flag.is_none()), Command::Unflag),
+        entry(
+            "Pick",
+            hint("P"),
+            can,
+            all(&|s| s.flag == Some(Flag::Pick)),
+            Command::Pick,
+        ),
+        entry(
+            "Reject",
+            hint("X"),
+            can,
+            all(&|s| s.flag == Some(Flag::Reject)),
+            Command::Reject,
+        ),
+        entry(
+            "Unflagged",
+            hint("U"),
+            can,
+            all(&|s| s.flag.is_none()),
+            Command::Unflag,
+        ),
     ];
     out.push(sub("Flag", can, flag));
     out.push(rule());
-    out.push(entry("Copy Edits", hint(&format!("{m}Shift+C")), can, false, Command::CopyEdits));
-    out.push(entry(format!("Paste Edits{several}"), hint(&format!("{m}Shift+V")), model.can_paste_edits(), false, Command::PasteEdits));
-    out.push(entry(format!("Paste from Previous{several}"), None, model.can_paste_from_previous(), false, Command::PastePrevious));
+    out.push(entry(
+        "Copy Edits",
+        hint(&format!("{m}Shift+C")),
+        can,
+        false,
+        Command::CopyEdits,
+    ));
+    out.push(entry(
+        format!("Paste Edits{several}"),
+        hint(&format!("{m}Shift+V")),
+        model.can_paste_edits(),
+        false,
+        Command::PasteEdits,
+    ));
+    out.push(entry(
+        format!("Paste from Previous{several}"),
+        None,
+        model.can_paste_from_previous(),
+        false,
+        Command::PastePrevious,
+    ));
     out.push(rule());
     // Ticket 48: the batch card for these, and Lightroom when installed.
-    out.push(entry(if count > 1 { format!("Export {count} Photographs…") } else { "Export…".into() }, None, model.can_export_any(), false, Command::Export));
+    out.push(entry(
+        if count > 1 {
+            format!("Export {count} Photographs…")
+        } else {
+            "Export…".into()
+        },
+        None,
+        model.can_export_any(),
+        false,
+        Command::Export,
+    ));
     for kind in model.lightroom_kinds() {
-        out.push(entry(negs_app::lightroom::menu_title(kind, count), None, model.can_open_in_lightroom(kind), false, Command::Lightroom(kind)));
+        out.push(entry(
+            negs_app::lightroom::menu_title(kind, count),
+            None,
+            model.can_open_in_lightroom(kind),
+            false,
+            Command::Lightroom(kind),
+        ));
     }
     out.push(rule());
-    out.push(entry(if count > 1 { format!("Duplicate {count} Photographs") } else { "Duplicate".into() }, hint(&format!("{m}D")), can, false, Command::Duplicate));
-    out.push(entry(if count > 1 { format!("Reset Edits of {count} Photographs") } else { "Reset Edits".into() }, None, can, false, Command::ResetEdits));
+    out.push(entry(
+        if count > 1 {
+            format!("Duplicate {count} Photographs")
+        } else {
+            "Duplicate".into()
+        },
+        hint(&format!("{m}D")),
+        can,
+        false,
+        Command::Duplicate,
+    ));
+    out.push(entry(
+        if count > 1 {
+            format!("Reset Edits of {count} Photographs")
+        } else {
+            "Reset Edits".into()
+        },
+        None,
+        can,
+        false,
+        Command::ResetEdits,
+    ));
     out.push(rule());
     let trash = "Trash";
-    let title = if count > 1 { format!("Move {count} Photographs to {trash}…") } else { format!("Move to {trash}…") };
-    out.push(entry(title, hint("Del"), can && count > 0, false, Command::Trash));
+    let title = if count > 1 {
+        format!("Move {count} Photographs to {trash}…")
+    } else {
+        format!("Move to {trash}…")
+    };
+    out.push(entry(
+        title,
+        hint("Del"),
+        can && count > 0,
+        false,
+        Command::Trash,
+    ));
     out.push(rule());
-    out.push(entry("Show in Files", None, count > 0, false, Command::Reveal));
+    out.push(entry(
+        "Show in Files",
+        None,
+        count > 0,
+        false,
+        Command::Reveal,
+    ));
     out
 }
 
 /// The film or paper menu's entries, with the tiles off (`windows/`'s
 /// `stock_entries`): the favourites, starred, then each group's heading
 /// (None: can't be chosen) and stocks. Read as lists the colour negatives.
-pub fn stock_entries(model: &negs_app::model::Model, paper: bool, read_as: bool) -> Vec<(String, Option<(String, bool)>)> {
+pub fn stock_entries(
+    model: &negs_app::model::Model,
+    paper: bool,
+    read_as: bool,
+) -> Vec<(String, Option<(String, bool)>)> {
     let (films, papers) = (model.listed_films(), model.listed_papers());
-    let groups = if paper { negs_app::state::paper_groups(&papers) } else { negs_app::state::film_groups(&films, &model.papers()) };
-    let mut entries: Vec<(String, Option<(String, bool)>)> = model.favorite_stocks(paper).iter().map(|s| (format!("★ {}", s.name), Some((s.id.clone(), true)))).collect();
+    let groups = if paper {
+        negs_app::state::paper_groups(&papers)
+    } else {
+        negs_app::state::film_groups(&films, &model.papers())
+    };
+    let mut entries: Vec<(String, Option<(String, bool)>)> = model
+        .favorite_stocks(paper)
+        .iter()
+        .map(|s| (format!("★ {}", s.name), Some((s.id.clone(), true))))
+        .collect();
     for group in groups {
         entries.push((group.title.into(), None));
-        entries.extend(group.stocks.iter().map(|s| (s.name.clone(), Some((s.id.clone(), false)))));
+        entries.extend(
+            group
+                .stocks
+                .iter()
+                .map(|s| (s.name.clone(), Some((s.id.clone(), false)))),
+        );
     }
     if read_as {
-        let readable = |id: &str| model.stocks.iter().any(|s| s.id == id && negs_app::negative::readable(s));
+        let readable = |id: &str| {
+            model
+                .stocks
+                .iter()
+                .any(|s| s.id == id && negs_app::negative::readable(s))
+        };
         entries.retain(|(_, e)| e.as_ref().is_none_or(|(id, _)| readable(id)));
     }
     entries
@@ -332,21 +548,37 @@ pub fn stock_entries(model: &negs_app::model::Model, paper: bool, read_as: bool)
 /// The stock menu as the library menu's rows: headings dimmed, the chosen
 /// stock ticked, and the film's ends with Your negative.
 pub fn stock_menu(model: &negs_app::model::Model, paper: bool, read_as: bool) -> Vec<Entry> {
-    let current = if paper { &model.state.paper } else { &model.state.film };
+    let current = if paper {
+        &model.state.paper
+    } else {
+        &model.state.film
+    };
     let mut out: Vec<Entry> = stock_entries(model, paper, read_as)
         .into_iter()
         .enumerate()
         .map(|(index, (label, e))| {
-            let command = Command::Stock { paper, read_as, index };
+            let command = Command::Stock {
+                paper,
+                read_as,
+                index,
+            };
             match e {
                 None => entry(label, None, false, false, command),
-                Some((id, favourite)) => entry(label, None, true, &id == current && !favourite, command),
+                Some((id, favourite)) => {
+                    entry(label, None, true, &id == current && !favourite, command)
+                }
             }
         })
         .collect();
     if !paper && !read_as {
         out.push(rule());
-        out.push(entry(negs_app::negative::NAME, None, true, model.is_negative(), Command::Negative));
+        out.push(entry(
+            negs_app::negative::NAME,
+            None,
+            true,
+            model.is_negative(),
+            Command::Negative,
+        ));
     }
     out
 }
@@ -356,14 +588,25 @@ pub fn filter_entries(app: &NegsApp) -> Vec<Entry> {
     let model = &app.model;
     // The mark filter narrows Develop's strip and grid. The Library sheet has
     // its own search and chips, so the control is not offered there.
-    let on = model.shelf.library.is_some() && model.workspace != negs_app::model::Workspace::Library;
+    let on =
+        model.shelf.library.is_some() && model.workspace != negs_app::model::Workspace::Library;
     let filter = model.library_filter();
     // Each choice's count: how many photographs it would show now.
-    let counts = model.shelf.library.as_ref().map(|library| library.filter_counts());
+    let counts = model
+        .shelf
+        .library
+        .as_ref()
+        .map(|library| library.filter_counts());
     let mut out = vec![];
     for (i, (rating, title)) in Filter::rating_choices().iter().enumerate() {
         let hint = counts.as_ref().map(|c| c.ratings[i].to_string());
-        out.push(entry(title.clone(), hint.as_deref(), on, filter.rating == *rating, Command::FilterRating(i)));
+        out.push(entry(
+            title.clone(),
+            hint.as_deref(),
+            on,
+            filter.rating == *rating,
+            Command::FilterRating(i),
+        ));
     }
     out.push(rule());
     for (i, (flag, title)) in FlagFilter::CHOICES.iter().enumerate() {
@@ -371,20 +614,56 @@ pub fn filter_entries(app: &NegsApp) -> Vec<Entry> {
         // flag can widen the sheet.
         let mut next = filter.clone();
         next.toggle_flag(*flag);
-        let hint = model.shelf.library.as_ref().map(|library| library.filter_count(&next).to_string());
-        out.push(entry(*title, hint.as_deref(), on, filter.flags.contains(flag), Command::FilterFlag(i)));
+        let hint = model
+            .shelf
+            .library
+            .as_ref()
+            .map(|library| library.filter_count(&next).to_string());
+        out.push(entry(
+            *title,
+            hint.as_deref(),
+            on,
+            filter.flags.contains(flag),
+            Command::FilterFlag(i),
+        ));
     }
     out.push(rule());
     let mut edited_filter = filter.clone();
     edited_filter.toggle_edits(EditsFilter::Edited);
-    let edited = model.shelf.library.as_ref().map(|library| library.filter_count(&edited_filter).to_string());
-    out.push(entry("Edited", edited.as_deref(), on, filter.edits == EditsFilter::Edited, Command::FilterEdited));
+    let edited = model
+        .shelf
+        .library
+        .as_ref()
+        .map(|library| library.filter_count(&edited_filter).to_string());
+    out.push(entry(
+        "Edited",
+        edited.as_deref(),
+        on,
+        filter.edits == EditsFilter::Edited,
+        Command::FilterEdited,
+    ));
     let mut unedited_filter = filter.clone();
     unedited_filter.toggle_edits(EditsFilter::Unedited);
-    let unedited = model.shelf.library.as_ref().map(|library| library.filter_count(&unedited_filter).to_string());
-    out.push(entry("Unedited", unedited.as_deref(), on, filter.edits == EditsFilter::Unedited, Command::FilterUnedited));
+    let unedited = model
+        .shelf
+        .library
+        .as_ref()
+        .map(|library| library.filter_count(&unedited_filter).to_string());
+    out.push(entry(
+        "Unedited",
+        unedited.as_deref(),
+        on,
+        filter.edits == EditsFilter::Unedited,
+        Command::FilterUnedited,
+    ));
     out.push(rule());
-    out.push(entry("Clear Filter", None, filter.active(), false, Command::ClearFilter));
+    out.push(entry(
+        "Clear Filter",
+        None,
+        filter.active(),
+        false,
+        Command::ClearFilter,
+    ));
     out
 }
 
@@ -405,7 +684,13 @@ impl NegsApp {
     }
 
     /// With the tiles off, the film's or paper's stock menu at `at`.
-    pub fn open_stock_menu(&mut self, paper: bool, read_as: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub fn open_stock_menu(
+        &mut self,
+        paper: bool,
+        read_as: bool,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.menu = Some(MenuState::new(at, stock_menu(&self.model, paper, read_as)));
         cx.notify();
     }
@@ -424,12 +709,32 @@ impl NegsApp {
     }
 
     /// A preset's menu: Apply, Rename, Export…, Delete… (`PresetInspector`).
-    pub fn open_preset_menu(&mut self, file: negs_app::presets::PresetFile, valid: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub fn open_preset_menu(
+        &mut self,
+        file: negs_app::presets::PresetFile,
+        valid: bool,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let can = self.model.can_change_presets();
-        let item = |label: &str, act: PresetAct, enabled: bool| entry(label.to_string(), None, enabled, false, Command::Preset(act, file.clone()));
+        let item = |label: &str, act: PresetAct, enabled: bool| {
+            entry(
+                label.to_string(),
+                None,
+                enabled,
+                false,
+                Command::Preset(act, file.clone()),
+            )
+        };
         let entries = vec![
             item("Apply", PresetAct::Apply, valid && can),
-            entry("Rename".to_string(), hint("F2"), can, false, Command::Preset(PresetAct::Rename, file.clone())),
+            entry(
+                "Rename".to_string(),
+                hint("F2"),
+                can,
+                false,
+                Command::Preset(PresetAct::Rename, file.clone()),
+            ),
             item("Export…", PresetAct::Export, true),
             rule(),
             item("Delete…", PresetAct::Delete, can),
@@ -450,7 +755,13 @@ impl NegsApp {
         self.model.set_acting_on(None);
     }
 
-    pub fn run_command(&mut self, command: Command, from: Option<Item>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn run_command(
+        &mut self,
+        command: Command,
+        from: Option<Item>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match &command {
             Command::Edit => {
                 if let Some(item) = from {
@@ -470,7 +781,9 @@ impl NegsApp {
                 match act {
                     PresetAct::Apply => self.model.apply_preset(&file),
                     PresetAct::Rename => self.presets.begin_rename(&file, window, cx),
-                    PresetAct::Export => crate::presets::PresetsState::prompt_export_preset(file, window, cx),
+                    PresetAct::Export => {
+                        crate::presets::PresetsState::prompt_export_preset(file, window, cx)
+                    }
                     PresetAct::Delete => self.ask_delete_preset(file, window, cx),
                 }
                 self.after_model_update(cx);
@@ -483,7 +796,10 @@ impl NegsApp {
             }
             Command::LibraryNewFolder => {
                 self.library.new_album = false;
-                self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
+                self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(
+                    cx.focus_handle(),
+                    "",
+                ));
                 cx.notify();
                 return;
             }
@@ -525,9 +841,17 @@ impl NegsApp {
         }
         let model = &mut self.model;
         match command {
-            Command::CompareOffer | Command::Edit | Command::Reveal | Command::Preset(..)
-            | Command::LibraryImport | Command::LibraryNewFolder | Command::LibraryNewAlbum
-            | Command::LibraryCullSettings | Command::LibraryMosaic(..) | Command::LibraryTile(..) | Command::LibraryInspector(..)
+            Command::CompareOffer
+            | Command::Edit
+            | Command::Reveal
+            | Command::Preset(..)
+            | Command::LibraryImport
+            | Command::LibraryNewFolder
+            | Command::LibraryNewAlbum
+            | Command::LibraryCullSettings
+            | Command::LibraryMosaic(..)
+            | Command::LibraryTile(..)
+            | Command::LibraryInspector(..)
             | Command::LibraryReview => {}
             Command::Export => {
                 // Menu targets already in `acting_on`; same card as File › Export.
@@ -535,8 +859,15 @@ impl NegsApp {
             }
             Command::Lightroom(kind) => model.open_in_lightroom(kind),
             Command::Negative => model.choose_negative(),
-            Command::Stock { paper, read_as, index } => {
-                if let Some(Some((id, _))) = stock_entries(model, paper, read_as).get(index).map(|(_, e)| e.clone()) {
+            Command::Stock {
+                paper,
+                read_as,
+                index,
+            } => {
+                if let Some(Some((id, _))) = stock_entries(model, paper, read_as)
+                    .get(index)
+                    .map(|(_, e)| e.clone())
+                {
                     if paper {
                         model.choose_paper(&id)
                     } else if read_as {
@@ -588,7 +919,9 @@ impl NegsApp {
             Command::ClearFilter => model.set_library_filter(Filter::default()),
             Command::FilterRating(i) => {
                 let mut filter = model.library_filter();
-                filter.rating = Filter::rating_choices().get(i).map_or(RatingFilter::Any, |(r, _)| *r);
+                filter.rating = Filter::rating_choices()
+                    .get(i)
+                    .map_or(RatingFilter::Any, |(r, _)| *r);
                 model.set_library_filter(filter);
             }
             Command::FilterFlag(i) => {
@@ -598,7 +931,11 @@ impl NegsApp {
             }
             Command::FilterEdited | Command::FilterUnedited => {
                 let mut filter = model.library_filter();
-                filter.toggle_edits(if command == Command::FilterEdited { EditsFilter::Edited } else { EditsFilter::Unedited });
+                filter.toggle_edits(if command == Command::FilterEdited {
+                    EditsFilter::Edited
+                } else {
+                    EditsFilter::Unedited
+                });
                 model.set_library_filter(filter);
             }
             Command::LibraryRescan => {
@@ -610,6 +947,7 @@ impl NegsApp {
             Command::LibraryAnalyzeAll => model.cull_analyze(true),
             Command::LibraryRegroup => model.cull_regroup(),
             Command::LibraryRejectBlurry => model.cull_reject_blurry(),
+            Command::LibraryPickTopPercent => model.cull_pick_top_percent(25.0),
             Command::LibraryAnalyzeSelection => model.cull_analyze_selection(),
             Command::LibrarySort(index) => {
                 if let Some(sort) = Sort::ALL.get(index) {
@@ -621,7 +959,10 @@ impl NegsApp {
             }
             Command::RenderLook(i) => {
                 if let Some(look) = negs_app::state::RENDER_LOOKS.get(i) {
-                    model.set("io.render_look", serde_json::Value::String((*look).to_string()));
+                    model.set(
+                        "io.render_look",
+                        serde_json::Value::String((*look).to_string()),
+                    );
                 }
             }
         }
@@ -630,11 +971,19 @@ impl NegsApp {
     }
 
     /// A preset's Delete…: asks first, as on the Mac (`deletePreset`).
-    fn ask_delete_preset(&mut self, file: negs_app::presets::PresetFile, _window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_delete_preset(
+        &mut self,
+        file: negs_app::presets::PresetFile,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let alert = crate::alert::Alert::new(
             format!("Delete the preset “{}”?", file.name()),
             Some("This can’t be undone. Photographs edited with it keep their settings."),
-            vec![crate::alert::Button::destructive("Delete"), crate::alert::Button::cancel("Cancel")],
+            vec![
+                crate::alert::Button::destructive("Delete"),
+                crate::alert::Button::cancel("Cancel"),
+            ],
         );
         let answer = self.ask(alert, cx);
         cx.spawn(async move |this, cx| {
@@ -652,12 +1001,20 @@ impl NegsApp {
     /// Deletes the rating targets, or `items`, asking first when `asking`
     /// or when their volume has no Trash (`requestDelete`). Undo puts them
     /// back.
-    pub fn request_delete(&mut self, items: Option<Vec<negs_library::Item>>, asking: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn request_delete(
+        &mut self,
+        items: Option<Vec<negs_library::Item>>,
+        asking: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.model.can_change_library() {
             return;
         }
         let items = items.unwrap_or_else(|| self.model.delete_targets());
-        let Some((plan, question, permanent)) = self.model.delete_question(&items) else { return };
+        let Some((plan, question, permanent)) = self.model.delete_question(&items) else {
+            return;
+        };
         if !(asking || permanent) {
             self.model.delete_photos(plan);
             self.after_model_update(cx);
@@ -665,7 +1022,14 @@ impl NegsApp {
             return;
         }
         let _ = window;
-        let alert = crate::alert::Alert::new(question.message.clone(), Some(&question.information), vec![crate::alert::Button::destructive(&question.button), crate::alert::Button::cancel("Cancel")]);
+        let alert = crate::alert::Alert::new(
+            question.message.clone(),
+            Some(&question.information),
+            vec![
+                crate::alert::Button::destructive(&question.button),
+                crate::alert::Button::cancel("Cancel"),
+            ],
+        );
         let answer = self.ask(alert, cx);
         cx.spawn(async move |this, cx| {
             if answer.recv().await.is_ok_and(|a| a.button == 0) {
@@ -683,13 +1047,22 @@ impl NegsApp {
 /// Shows the photographs' files in the file manager: their folder with
 /// them selected.
 fn reveal(items: &[Item]) {
-    let files: Vec<std::path::PathBuf> = items.iter().map(|i| i.photo.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let files: Vec<std::path::PathBuf> = items
+        .iter()
+        .map(|i| i.photo.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     crate::reveal::show(&files);
 }
 
 /// The open menu over everything, and its submenu when one is open; a
 /// click anywhere else closes it (and goes no further, as on the Mac).
-pub fn render_menu(app: &NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render_menu(
+    app: &NegsApp,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     use crate::widgets::menu as dress;
     let menu = app.menu.as_ref()?;
     let theme = &app.theme;
@@ -697,7 +1070,18 @@ pub fn render_menu(app: &NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     let view = (dress::f(viewport.width), dress::f(viewport.height));
     let ticked = |rows: &[Entry]| rows.iter().any(|e| e.checked);
     let measure = |window: &mut Window, rows: &[Entry]| {
-        let w = dress::width(window, theme, rows.iter().filter(|e| !e.rule()).map(|e| (e.label.as_ref(), e.hint.as_ref().map(|h| h.as_ref()), matches!(e.kind, Kind::Sub(_)))), ticked(rows));
+        let w = dress::width(
+            window,
+            theme,
+            rows.iter().filter(|e| !e.rule()).map(|e| {
+                (
+                    e.label.as_ref(),
+                    e.hint.as_ref().map(|h| h.as_ref()),
+                    matches!(e.kind, Kind::Sub(_)),
+                )
+            }),
+            ticked(rows),
+        );
         // A long menu (the stocks) scrolls inside the window.
         let h = dress::height(rows.iter().map(Entry::rule)).min(view.1 - 16.0);
         (w, h)
@@ -705,7 +1089,15 @@ pub fn render_menu(app: &NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
     let (w, h) = measure(window, &menu.entries);
     let (x, y) = dress::place((dress::f(menu.at.x), dress::f(menu.at.y)), (w, h), view);
     let main_ticked = ticked(&menu.entries);
-    let mut list = dress::panel(theme).id("library-menu").absolute().left(px(x)).top(px(y)).w(px(w)).max_h(px(h)).overflow_y_scroll().track_scroll(&menu.scroll);
+    let mut list = dress::panel(theme)
+        .id("library-menu")
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .w(px(w))
+        .max_h(px(h))
+        .overflow_y_scroll()
+        .track_scroll(&menu.scroll);
     let mut sub_top = None;
     let mut row_y = y + 1.0 + dress::PAD - f32::from(menu.scroll.offset().y);
     for (i, e) in menu.entries.iter().enumerate() {
@@ -719,31 +1111,47 @@ pub fn render_menu(app: &NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             sub_top = Some(row_y);
         }
         let lit = menu.hot == Some(i) || menu.sub == Some(i);
-        let row = dress::row(theme, dress::Row { label: &e.label, hint: e.hint.as_ref().map(|h| h.as_ref()), enabled: e.enabled, checked: e.checked, sub: is_sub, lit, ticked: main_ticked })
-            .id(("library-menu-row", i))
-            .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                let Some(menu) = this.menu.as_mut() else { return };
-                if !*hovered {
-                    // Off a row: the lit row stays only while its submenu shows.
-                    if menu.hot == Some(i) && menu.sub != Some(i) {
-                        menu.hot = None;
-                        cx.notify();
-                    }
-                    return;
+        let row = dress::row(
+            theme,
+            dress::Row {
+                label: &e.label,
+                hint: e.hint.as_ref().map(|h| h.as_ref()),
+                enabled: e.enabled,
+                checked: e.checked,
+                sub: is_sub,
+                lit,
+                ticked: main_ticked,
+            },
+        )
+        .id(("library-menu-row", i))
+        .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+            let Some(menu) = this.menu.as_mut() else {
+                return;
+            };
+            if !*hovered {
+                // Off a row: the lit row stays only while its submenu shows.
+                if menu.hot == Some(i) && menu.sub != Some(i) {
+                    menu.hot = None;
+                    cx.notify();
                 }
-                let live = menu.entries[i].live();
-                menu.hot = live.then_some(i);
-                menu.sub = (live && matches!(menu.entries[i].kind, Kind::Sub(_))).then_some(i);
-                menu.sub_hot = None;
-                cx.notify();
-            }));
-        let row = match (&e.kind, e.enabled) {
-            (Kind::Do(command), true) => {
-                let command = command.clone();
-                row.on_click(cx.listener(move |this, _, window, cx| this.choose(command.clone(), window, cx)))
+                return;
             }
-            _ => row,
-        };
+            let live = menu.entries[i].live();
+            menu.hot = live.then_some(i);
+            menu.sub = (live && matches!(menu.entries[i].kind, Kind::Sub(_))).then_some(i);
+            menu.sub_hot = None;
+            cx.notify();
+        }));
+        let row =
+            match (&e.kind, e.enabled) {
+                (Kind::Do(command), true) => {
+                    let command = command.clone();
+                    row.on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose(command.clone(), window, cx)
+                    }))
+                }
+                _ => row,
+            };
         list = list.child(row);
         row_y += dress::ROW;
     }
@@ -753,49 +1161,85 @@ pub fn render_menu(app: &NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
         .inset_0()
         // What's under it neither lights nor shows its tooltip.
         .occlude()
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _w, cx| {
-            this.close_menu();
-            cx.stop_propagation();
-            cx.notify();
-        }))
-        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _w, cx| {
-            this.close_menu();
-            cx.stop_propagation();
-            cx.notify();
-        }))
-        .child(list.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()));
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _w, cx| {
+                this.close_menu();
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, _, _w, cx| {
+                this.close_menu();
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .child(
+            list.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
+        );
     if let (Some(rows), Some(top)) = (menu.sub_entries(), sub_top) {
         let (sw, sh) = measure(window, rows);
         let (sx, sy) = dress::place_sub(x, w, top, (sw, sh), view);
         let sub_ticked = ticked(rows);
-        let mut panel = dress::panel(theme).id("library-submenu").absolute().left(px(sx)).top(px(sy)).w(px(sw));
+        let mut panel = dress::panel(theme)
+            .id("library-submenu")
+            .absolute()
+            .left(px(sx))
+            .top(px(sy))
+            .w(px(sw));
         for (j, e) in rows.iter().enumerate() {
             if e.rule() {
                 panel = panel.child(dress::rule(theme));
                 continue;
             }
-            let row = dress::row(theme, dress::Row { label: &e.label, hint: e.hint.as_ref().map(|h| h.as_ref()), enabled: e.enabled, checked: e.checked, sub: false, lit: menu.sub_hot == Some(j), ticked: sub_ticked })
-                .id(("library-submenu-row", j))
-                .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                    let Some(menu) = this.menu.as_mut() else { return };
-                    let live = menu.sub_entries().and_then(|r| r.get(j)).is_some_and(Entry::live);
-                    if *hovered && live {
-                        menu.sub_hot = Some(j);
-                    } else if !*hovered && menu.sub_hot == Some(j) {
-                        menu.sub_hot = None;
-                    }
-                    cx.notify();
-                }));
+            let row = dress::row(
+                theme,
+                dress::Row {
+                    label: &e.label,
+                    hint: e.hint.as_ref().map(|h| h.as_ref()),
+                    enabled: e.enabled,
+                    checked: e.checked,
+                    sub: false,
+                    lit: menu.sub_hot == Some(j),
+                    ticked: sub_ticked,
+                },
+            )
+            .id(("library-submenu-row", j))
+            .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                let Some(menu) = this.menu.as_mut() else {
+                    return;
+                };
+                let live = menu
+                    .sub_entries()
+                    .and_then(|r| r.get(j))
+                    .is_some_and(Entry::live);
+                if *hovered && live {
+                    menu.sub_hot = Some(j);
+                } else if !*hovered && menu.sub_hot == Some(j) {
+                    menu.sub_hot = None;
+                }
+                cx.notify();
+            }));
             let row = match (&e.kind, e.enabled) {
                 (Kind::Do(command), true) => {
                     let command = command.clone();
-                    row.on_click(cx.listener(move |this, _, window, cx| this.choose(command.clone(), window, cx)))
+                    row.on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose(command.clone(), window, cx)
+                    }))
                 }
                 _ => row,
             };
             panel = panel.child(row);
         }
-        layer = layer.child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()));
+        layer = layer.child(
+            panel
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
+        );
     }
     Some(deferred(layer).with_priority(10).into_any_element())
 }
@@ -804,8 +1248,15 @@ pub fn render_menu(app: &NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
 /// out of a submenu, Return or Space chooses, Esc closes (a submenu first),
 /// letters select the row they begin. It takes every key while open; a
 /// shortcut with ⌘ or Ctrl closes it and goes on.
-pub fn menu_key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
-    let Some(menu) = app.menu.as_mut() else { return false };
+pub fn menu_key(
+    app: &mut NegsApp,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> bool {
+    let Some(menu) = app.menu.as_mut() else {
+        return false;
+    };
     let k = &event.keystroke;
     if k.modifiers.platform || k.modifiers.control {
         app.menu = None;
@@ -840,7 +1291,11 @@ pub fn menu_key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx
         }
         "enter" | "space" => {
             if menu.in_sub() {
-                chosen = menu.sub_entries().and_then(|r| r.get(menu.sub_hot?)).filter(|e| e.live()).and_then(|e| e.command().cloned());
+                chosen = menu
+                    .sub_entries()
+                    .and_then(|r| r.get(menu.sub_hot?))
+                    .filter(|e| e.live())
+                    .and_then(|e| e.command().cloned());
             } else if let Some(i) = menu.hot {
                 match &menu.entries[i].kind {
                     Kind::Sub(_) => menu.open_sub(i),
@@ -850,7 +1305,11 @@ pub fn menu_key(app: &mut NegsApp, event: &KeyDownEvent, window: &mut Window, cx
             }
         }
         _ => {
-            if let Some(ch) = k.key_char.as_deref().filter(|c| c.chars().count() == 1 && !c.chars().all(char::is_control)) {
+            if let Some(ch) = k
+                .key_char
+                .as_deref()
+                .filter(|c| c.chars().count() == 1 && !c.chars().all(char::is_control))
+            {
                 menu.type_select(ch, Instant::now());
             }
         }
@@ -875,7 +1334,11 @@ mod stock_menu_tests {
             paper,
             positive: false,
             bw,
-            target: if paper { String::new() } else { "kodak_portra_endura".into() },
+            target: if paper {
+                String::new()
+            } else {
+                "kodak_portra_endura".into()
+            },
             times: vec![1.0, 2.0],
             grain: serde_json::Value::Null,
             fotufilm: false,
@@ -887,7 +1350,11 @@ mod stock_menu_tests {
 
     fn model() -> negs_app::model::Model {
         let mut model = negs_app::model::Model::new(Preferences::default());
-        model.stocks = vec![stock("kodak_gold_200", "Kodak Gold 200", false, false), stock("ilford_hp5", "Ilford HP5 Plus", false, true), stock("kodak_portra_endura", "Kodak Portra Endura", true, false)];
+        model.stocks = vec![
+            stock("kodak_gold_200", "Kodak Gold 200", false, false),
+            stock("ilford_hp5", "Ilford HP5 Plus", false, true),
+            stock("kodak_portra_endura", "Kodak Portra Endura", true, false),
+        ];
         model.state.film = "kodak_gold_200".into();
         model
     }
@@ -896,10 +1363,24 @@ mod stock_menu_tests {
     fn the_stock_menu_ticks_the_film_and_ends_with_your_negative() {
         let model = model();
         let menu = stock_menu(&model, false, false);
-        let names: Vec<_> = menu.iter().filter(|e| e.enabled).map(|e| e.label.to_string()).collect();
-        assert!(names.contains(&"Kodak Gold 200".to_string()) && names.contains(&"Ilford HP5 Plus".to_string()), "{names:?}");
-        assert!(menu.iter().any(|e| e.checked && e.label.as_ref() == "Kodak Gold 200"));
-        assert_eq!(menu.last().map(|e| e.label.to_string()), Some(negs_app::negative::NAME.to_string()));
+        let names: Vec<_> = menu
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| e.label.to_string())
+            .collect();
+        assert!(
+            names.contains(&"Kodak Gold 200".to_string())
+                && names.contains(&"Ilford HP5 Plus".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            menu.iter()
+                .any(|e| e.checked && e.label.as_ref() == "Kodak Gold 200")
+        );
+        assert_eq!(
+            menu.last().map(|e| e.label.to_string()),
+            Some(negs_app::negative::NAME.to_string())
+        );
         // Headings can't be chosen.
         assert!(menu.iter().any(|e| !e.enabled && e.command().is_some()));
     }
@@ -908,10 +1389,21 @@ mod stock_menu_tests {
     fn read_as_lists_only_colour_negatives() {
         let model = model();
         let entries = stock_entries(&model, false, true);
-        assert!(entries.iter().all(|(_, e)| e.as_ref().is_none_or(|(id, _)| id != "ilford_hp5")));
-        assert!(entries.iter().any(|(_, e)| e.as_ref().is_some_and(|(id, _)| id == "kodak_gold_200")));
+        assert!(
+            entries
+                .iter()
+                .all(|(_, e)| e.as_ref().is_none_or(|(id, _)| id != "ilford_hp5"))
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|(_, e)| e.as_ref().is_some_and(|(id, _)| id == "kodak_gold_200"))
+        );
         let papers = stock_entries(&model, true, false);
-        assert!(papers.iter().any(|(_, e)| e.as_ref().is_some_and(|(id, _)| id == "kodak_portra_endura")));
+        assert!(papers.iter().any(|(_, e)| {
+            e.as_ref()
+                .is_some_and(|(id, _)| id == "kodak_portra_endura")
+        }));
     }
 }
 
@@ -936,7 +1428,21 @@ mod keys_tests {
     use super::*;
 
     fn menu() -> MenuState {
-        let rate = (0..=2).map(|n| entry(if n == 0 { "None".to_string() } else { "★".repeat(n) }, None, true, false, Command::Rate(n as i64))).collect();
+        let rate = (0..=2)
+            .map(|n| {
+                entry(
+                    if n == 0 {
+                        "None".to_string()
+                    } else {
+                        "★".repeat(n)
+                    },
+                    None,
+                    true,
+                    false,
+                    Command::Rate(n as i64),
+                )
+            })
+            .collect();
         let entries = vec![
             entry("Compare with 1", None, false, false, Command::CompareOffer),
             rule(),
@@ -978,7 +1484,11 @@ mod keys_tests {
         m.type_select("e", t + Duration::from_millis(200));
         assert_eq!(m.hot, Some(6), "\"de\": Delete");
         m.type_select("c", t + Duration::from_millis(2000));
-        assert_eq!(m.hot, Some(3), "after a pause a new word; Compare is dimmed");
+        assert_eq!(
+            m.hot,
+            Some(3),
+            "after a pause a new word; Compare is dimmed"
+        );
         m.type_select("p", t + Duration::from_millis(4000));
         assert_eq!(m.hot, Some(3), "nothing live begins with p: stays");
         m.open_sub(2);

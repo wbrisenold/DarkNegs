@@ -23,7 +23,10 @@ pub fn problems(items: &[Item]) -> Vec<Problem> {
     for item in items {
         // A failed item kept the open photograph's state: never read it.
         if item.status == Status::Failed {
-            let reason = item.reason.clone().unwrap_or_else(|| "This photograph cannot be exported as saved.".into());
+            let reason = item
+                .reason
+                .clone()
+                .unwrap_or_else(|| "This photograph cannot be exported as saved.".into());
             out.push(problem(item, reason));
             continue;
         }
@@ -35,23 +38,35 @@ pub fn problems(items: &[Item]) -> Vec<Problem> {
 }
 
 fn problem(item: &Item, reason: String) -> Problem {
-    Problem { photo: item.photo.clone(), variant: item.variant.clone(), title: item.title.clone(), reason }
+    Problem {
+        photo: item.photo.clone(),
+        variant: item.variant.clone(),
+        title: item.title.clone(),
+        reason,
+    }
 }
 
 /// The engine's own check (`PostParams::unreadable_mask_reason`): a layer that
 /// repaints the frame, paints something, and whose mask or repair PNG cannot
 /// be read.
 fn mask_problems(params: &Value) -> Vec<String> {
-    let Some(post) = params.get("post") else { return Vec::new() };
+    let Some(post) = params.get("post") else {
+        return Vec::new();
+    };
     let layers = post.get("background_masks").and_then(Value::as_array);
     let mut out = Vec::new();
     // Pre-layer sidecars use one mask; the engine reads it only when the
     // layer list is empty or absent.
     if layers.map_or(true, Vec::is_empty) {
         let mask = text(post, "background_mask_png_base64");
-        let active = ["background_exposure_ev", "background_temperature", "background_tint", "background_saturation"]
-            .iter()
-            .any(|key| post.get(*key).and_then(Value::as_f64).unwrap_or(0.0) != 0.0);
+        let active = [
+            "background_exposure_ev",
+            "background_temperature",
+            "background_tint",
+            "background_saturation",
+        ]
+        .iter()
+        .any(|key| post.get(*key).and_then(Value::as_f64).unwrap_or(0.0) != 0.0);
         if active && !mask.is_empty() && !reads_png(mask, false) {
             out.push("Mask layer 1 could not be read.".into());
         }
@@ -66,7 +81,11 @@ fn mask_problems(params: &Value) -> Vec<String> {
             continue;
         }
         let id = text(layer, "id").trim();
-        let name = if id.is_empty() { (index + 1).to_string() } else { id.to_string() };
+        let name = if id.is_empty() {
+            (index + 1).to_string()
+        } else {
+            id.to_string()
+        };
         out.push(format!("Mask layer {name} could not be read."));
     }
     out
@@ -109,7 +128,10 @@ mod tests {
         let params = json!({ "post": { "background_masks": [
             { "id": "sky", "mask_png_base64": "not a png", "exposure_ev": 1.0 }
         ] } });
-        assert_eq!(mask_problems(&params), vec!["Mask layer sky could not be read."]);
+        assert_eq!(
+            mask_problems(&params),
+            vec!["Mask layer sky could not be read."]
+        );
     }
 
     #[test]
@@ -126,7 +148,10 @@ mod tests {
         let repair = json!({ "post": { "background_masks": [
             { "id": "sky", "mask_png_base64": mask(), "inpaint_patch_png_base64": "not a png" }
         ] } });
-        assert_eq!(mask_problems(&repair), vec!["Mask layer sky could not be read."]);
+        assert_eq!(
+            mask_problems(&repair),
+            vec!["Mask layer sky could not be read."]
+        );
     }
 
     #[test]
@@ -135,7 +160,10 @@ mod tests {
             "background_mask_png_base64": "not a png",
             "background_exposure_ev": 1.0
         } });
-        assert_eq!(mask_problems(&broken), vec!["Mask layer 1 could not be read."]);
+        assert_eq!(
+            mask_problems(&broken),
+            vec!["Mask layer 1 could not be read."]
+        );
         let quiet = json!({ "post": {
             "background_mask_png_base64": "not a png",
             "background_exposure_ev": 0.0
@@ -152,7 +180,9 @@ mod tests {
     fn mask() -> String {
         let png = image::GrayImage::from_raw(2, 1, vec![0, 255]).unwrap();
         let mut encoded = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageLuma8(png).write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageLuma8(png)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
         base64::engine::general_purpose::STANDARD.encode(encoded.into_inner())
     }
 }

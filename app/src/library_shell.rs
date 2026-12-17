@@ -15,17 +15,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, ScrollDelta, ScrollEvent, SharedString, Styled, Window, canvas,
-    div, point, prelude::*, px, relative, size,
+    AnyElement, Bounds, ContentMask, Context, FontWeight, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, ScrollDelta, ScrollEvent, SharedString, Styled, Window,
+    canvas, div, point, prelude::*, px, relative, size,
 };
 use negs_app::library_layout::{CAPTION, LibraryLayout, TILE_DEFAULT};
 use negs_app::library_stats::{self, Bucket, Gear, Metric, Range, Stats};
 use negs_app::model::{LibraryKey, Workspace};
 use negs_app::sheet_rules::ThumbSize;
 use negs_library::browse::{Camera, Chip, Days, Scope, Set, Sort, modified_text};
-use negs_library::stats::StatFilter;
 use negs_library::cull::{self, Analysis, Filter as CullFilter, Settings};
+use negs_library::stats::StatFilter;
 use negs_library::{Flag, Item};
 
 use crate::NegsApp;
@@ -36,7 +36,9 @@ use crate::theme_gpui::{GpuiTheme, one_line};
 use crate::thumbs::{Thumb, Want};
 use crate::tile_cache::cover_bounds;
 use crate::titlebar::TITLEBAR_HEIGHT;
-use crate::widgets::text_input::{InlineTextState, TextInputOutcome, TextInputStyle, render_text_input};
+use crate::widgets::text_input::{
+    InlineTextState, TextInputOutcome, TextInputStyle, render_text_input,
+};
 
 /// The catalog rail's width (`LibraryWorkspaceView`'s `220`).
 pub const SIDEBAR_WIDTH: f32 = 220.0;
@@ -194,7 +196,11 @@ fn cards(app: &NegsApp) -> Vec<Card> {
 
 pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
     let theme = app.theme.clone();
-    let pass = if app.pass.on { crate::pass_bar::PASS_HEIGHT } else { 0.0 };
+    let pass = if app.pass.on {
+        crate::pass_bar::PASS_HEIGHT
+    } else {
+        0.0
+    };
     let height = (f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT - pass).max(120.0);
     let width = f32::from(window.viewport_size().width);
     if app.library.page == Page::Review {
@@ -205,7 +211,11 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     }
 
     let cards = cards(app);
-    let rail = if app.library.inspector { INSPECTOR_WIDTH + 1.0 } else { 0.0 };
+    let rail = if app.library.inspector {
+        INSPECTOR_WIDTH + 1.0
+    } else {
+        0.0
+    };
     let sheet_w = (width - SIDEBAR_WIDTH - 1.0 - rail - 1.0).max(240.0) as f64;
     let chips = app.model.browse.chips();
     let selected = app.model.browse.selection().selected().len();
@@ -217,15 +227,43 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
         || chips.iter().any(Chip::is_filter);
     let chips_h = if filtering { CHIPS } else { 0.0 };
     let selection_h = if selected > 0 { SELECTION } else { 0.0 };
-    let folder_h = if app.library.new_folder.is_some() { SELECTION } else { 0.0 };
-    let settings_h = if app.library.cull_settings.is_some() { CULL_SETTINGS } else { 0.0 };
-    let report_h = if app.library.report.is_some() { BANNER } else { 0.0 };
-    let failure_h = if app.model.browse.failure().is_some() { BANNER } else { 0.0 };
-    let sheet_h = (height - TOOLBAR - folder_h - report_h - failure_h - chips_h - selection_h - settings_h).max(80.0) as f64;
+    let folder_h = if app.library.new_folder.is_some() {
+        SELECTION
+    } else {
+        0.0
+    };
+    let settings_h = if app.library.cull_settings.is_some() {
+        CULL_SETTINGS
+    } else {
+        0.0
+    };
+    let report_h = if app.library.report.is_some() {
+        BANNER
+    } else {
+        0.0
+    };
+    let failure_h = if app.model.browse.failure().is_some() {
+        BANNER
+    } else {
+        0.0
+    };
+    let sheet_h =
+        (height - TOOLBAR - folder_h - report_h - failure_h - chips_h - selection_h - settings_h)
+            .max(80.0) as f64;
 
     // The sheet's cells, and the previews of the ones in view.
-    let wants: Vec<Want> = cards.iter().map(|card| Want { item: card.item(), key: None, loose: None }).collect();
-    let ratios: Vec<f64> = wants.iter().map(|want| app.thumbs.ratio(want).unwrap_or(1.5)).collect();
+    let wants: Vec<Want> = cards
+        .iter()
+        .map(|card| Want {
+            item: card.item(),
+            key: None,
+            loose: None,
+        })
+        .collect();
+    let ratios: Vec<f64> = wants
+        .iter()
+        .map(|want| app.thumbs.ratio(want).unwrap_or(1.5))
+        .collect();
     let layout = if app.library.mosaic {
         LibraryLayout::mosaic(&ratios, sheet_w)
     } else {
@@ -233,7 +271,10 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     };
     let max_scroll = (layout.height - sheet_h).max(0.0);
     app.library.scroll = app.library.scroll.clamp(0.0, max_scroll);
-    let asked: Vec<Want> = wants.get(layout.range(app.library.scroll, app.library.scroll + sheet_h)).unwrap_or(&[]).to_vec();
+    let asked: Vec<Want> = wants
+        .get(layout.range(app.library.scroll, app.library.scroll + sheet_h))
+        .unwrap_or(&[])
+        .to_vec();
     if !asked.is_empty() {
         app.thumbs.read_headers(&asked, asked.len() / 2);
         let borrows: Vec<&Want> = asked.iter().collect();
@@ -241,7 +282,11 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
     }
     // The inspector's preview.
     let preview_want = if app.library.inspector {
-        app.model.browse.selection().current().map(|item| Want { item: item.clone(), key: None, loose: None })
+        app.model.browse.selection().current().map(|item| Want {
+            item: item.clone(),
+            key: None,
+            loose: None,
+        })
     } else {
         None
     };
@@ -249,13 +294,17 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
         let borrows = [want];
         app.thumbs.read(&borrows, ThumbSize::Large);
     }
-    let preview = preview_want.as_ref().and_then(|want| app.thumbs.shown(want, ThumbSize::Large));
+    let preview = preview_want
+        .as_ref()
+        .and_then(|want| app.thumbs.shown(want, ThumbSize::Large));
     app.library.viewport = sheet_h;
     app.library.sidebar_viewport = (height - RAIL_HEAD - RAIL_FOOT).max(60.0) as f64;
     app.library.layout = layout.clone();
 
     let sidebar_el = sidebar(app, &theme, cx);
-    let centre_el = centre(app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, filtering, selected, window, cx);
+    let centre_el = centre(
+        app, &theme, &cards, &chips, &layout, sheet_w, sheet_h, filtering, selected, window, cx,
+    );
     let inspector_el = if app.library.inspector {
         inspector(app, &theme, preview, height, cx)
     } else {
@@ -274,7 +323,11 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
         .child(sidebar_el)
         .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line))
         .child(centre_el)
-        .children(app.library.inspector.then(|| div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line)))
+        .children(
+            app.library
+                .inspector
+                .then(|| div().w(px(1.0)).h_full().flex_shrink_0().bg(theme.line)),
+        )
         .child(inspector_el);
     width_el.into_any_element()
 }
@@ -312,9 +365,21 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .iter()
         .filter(|facet| active_days != Some(&facet.days))
         .collect();
-    let camera_shown = if app.library.facets_all_cameras { camera_listed.len() } else { camera_listed.len().min(5) };
-    let lens_shown = if app.library.facets_all_lenses { lens_listed.len() } else { lens_listed.len().min(5) };
-    let year_shown = if app.library.facets_all_years { year_listed.len() } else { year_listed.len().min(5) };
+    let camera_shown = if app.library.facets_all_cameras {
+        camera_listed.len()
+    } else {
+        camera_listed.len().min(5)
+    };
+    let lens_shown = if app.library.facets_all_lenses {
+        lens_listed.len()
+    } else {
+        lens_listed.len().min(5)
+    };
+    let year_shown = if app.library.facets_all_years {
+        year_listed.len()
+    } else {
+        year_listed.len().min(5)
+    };
     let gear_open = app.library.gear_open;
     // One disclosure head, then pinned active rows and the open lists.
     let closed_rows = 1 + active_facets;
@@ -322,7 +387,10 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
     if cameras.is_empty() && lenses.is_empty() {
         open_rows += 1;
     } else {
-        for (len, shown) in [(camera_listed.len(), camera_shown), (lens_listed.len(), lens_shown)] {
+        for (len, shown) in [
+            (camera_listed.len(), camera_shown),
+            (lens_listed.len(), lens_shown),
+        ] {
             if len > 0 {
                 open_rows += 1 + shown + usize::from(len > 5);
             }
@@ -348,15 +416,44 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         if set == Set::FiveStars || (set == Set::Missing && count == 0) {
             continue;
         }
-        rows = rows.child(set_row(theme, set, count, browse.set() == set && browse.folder_filter().is_none(), cx));
+        rows = rows.child(set_row(
+            theme,
+            set,
+            count,
+            browse.set() == set && browse.folder_filter().is_none(),
+            cx,
+        ));
         if set == Set::All {
-            rows = rows.child(review_row(theme, browse.visible_count(), app.library.page == Page::Review, cx));
+            rows = rows.child(review_row(
+                theme,
+                browse.visible_count(),
+                app.library.page == Page::Review,
+                cx,
+            ));
         }
     }
 
-    let albums_head = div().w_full().flex().items_center().justify_between().child(section_head(theme, "ALBUMS"))
-        .child(word_button(theme, "library-new-album-heading", "New Album…", false, cx, |this, _window, cx| this.begin_new_album(cx)));
-    let mut folders = div().w_full().flex().flex_col().gap(px(2.0)).pt(px(15.0)).child(albums_head);
+    let albums_head = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(section_head(theme, "ALBUMS"))
+        .child(word_button(
+            theme,
+            "library-new-album-heading",
+            "New Album…",
+            false,
+            cx,
+            |this, _window, cx| this.begin_new_album(cx),
+        ));
+    let mut folders = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .pt(px(15.0))
+        .child(albums_head);
     if browse.folders().is_empty() {
         folders = folders.child(
             div()
@@ -365,7 +462,11 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .font(note_font.clone())
                 .text_size(px(note_size))
                 .text_color(theme.dim)
-                .child(if browse.has_catalog() { "No folders yet" } else { "Make an album to begin." }),
+                .child(if browse.has_catalog() {
+                    "No folders yet"
+                } else {
+                    "Make an album to begin."
+                }),
         );
     } else {
         for folder in browse.folders() {
@@ -376,7 +477,10 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
             let (row_size, count_size) = (12.0, 9.0);
             folders = folders.child(
                 div()
-                    .id(SharedString::from(format!("library-folder-{}", folder.path)))
+                    .id(SharedString::from(format!(
+                        "library-folder-{}",
+                        folder.path
+                    )))
                     .h(px(ROW))
                     .w_full()
                     .rounded(px(4.0))
@@ -387,15 +491,13 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                     .justify_between()
                     .cursor_pointer()
                     .when(selected, |el| el.bg(theme.subtle_active))
-                    .child(
-                        one_line(
-                            div()
-                                .font(row_font)
-                                .text_size(px(row_size))
-                                .text_color(if selected { theme.paper } else { theme.label })
-                                .child(folder.name.clone()),
-                        ),
-                    )
+                    .child(one_line(
+                        div()
+                            .font(row_font)
+                            .text_size(px(row_size))
+                            .text_color(if selected { theme.paper } else { theme.label })
+                            .child(folder.name.clone()),
+                    ))
                     .child(
                         div()
                             .font(count_font)
@@ -404,7 +506,11 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                             .child(folder.count.to_string()),
                     )
                     .on_click(cx.listener(move |this, _, _window, cx| {
-                        let next = if this.model.browse.folder_filter() == Some(path.as_str()) { None } else { Some(path.clone()) };
+                        let next = if this.model.browse.folder_filter() == Some(path.as_str()) {
+                            None
+                        } else {
+                            Some(path.clone())
+                        };
                         this.library.page = Page::Photos;
                         this.model.library_folder(next);
                         this.after_model_update(cx);
@@ -450,8 +556,14 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 )
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.library.gear_open = !this.library.gear_open;
-                    let rows = if this.library.gear_open { open_rows } else { closed_rows };
-                    let content = (this.model.browse.folders().len() + rows + 6) as f64 * (ROW + 1.0) as f64 + 60.0;
+                    let rows = if this.library.gear_open {
+                        open_rows
+                    } else {
+                        closed_rows
+                    };
+                    let content = (this.model.browse.folders().len() + rows + 6) as f64
+                        * (ROW + 1.0) as f64
+                        + 60.0;
                     let max = (content - this.library.sidebar_viewport).max(0.0);
                     this.library.sidebar_scroll = this.library.sidebar_scroll.clamp(0.0, max);
                     cx.notify();
@@ -530,12 +642,19 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
 
     if gear_open {
         if cameras.is_empty() && lenses.is_empty() {
-            facets_panel = facets_panel.child(empty_note(theme, "Analyze frames to read camera and lens names."));
+            facets_panel = facets_panel.child(empty_note(
+                theme,
+                "Analyze frames to read camera and lens names.",
+            ));
         } else {
             if !camera_listed.is_empty() {
                 facets_panel = facets_panel.child(facet_subhead(theme, "Cameras"));
                 for facet in &camera_listed[..camera_shown] {
-                    let value = if facet.unknown { Camera::Unknown } else { Camera::Named(facet.name.clone()) };
+                    let value = if facet.unknown {
+                        Camera::Unknown
+                    } else {
+                        Camera::Named(facet.name.clone())
+                    };
                     facets_panel = facets_panel.child(facet_row(
                         theme,
                         format!("library-camera-{}", facet.name),
@@ -544,16 +663,27 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                         false,
                         cx,
                         move |this| {
-                            let next = if this.model.browse.camera_filter() == Some(&value) { None } else { Some(value.clone()) };
+                            let next = if this.model.browse.camera_filter() == Some(&value) {
+                                None
+                            } else {
+                                Some(value.clone())
+                            };
                             this.model.browse_mut().set_camera_filter(next);
                         },
                     ));
                 }
                 if camera_listed.len() > 5 {
                     let expanded = app.library.facets_all_cameras;
-                    facets_panel = facets_panel.child(more_button(theme, "library-cameras-more", expanded, camera_listed.len(), cx, |this| {
-                        this.library.facets_all_cameras = !this.library.facets_all_cameras;
-                    }));
+                    facets_panel = facets_panel.child(more_button(
+                        theme,
+                        "library-cameras-more",
+                        expanded,
+                        camera_listed.len(),
+                        cx,
+                        |this| {
+                            this.library.facets_all_cameras = !this.library.facets_all_cameras;
+                        },
+                    ));
                 }
             }
             if !lens_listed.is_empty() {
@@ -568,16 +698,27 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                         false,
                         cx,
                         move |this| {
-                            let next = if this.model.browse.lens_filter() == Some(value.as_str()) { None } else { Some(value.clone()) };
+                            let next = if this.model.browse.lens_filter() == Some(value.as_str()) {
+                                None
+                            } else {
+                                Some(value.clone())
+                            };
                             this.model.browse_mut().set_lens_filter(next);
                         },
                     ));
                 }
                 if lens_listed.len() > 5 {
                     let expanded = app.library.facets_all_lenses;
-                    facets_panel = facets_panel.child(more_button(theme, "library-lenses-more", expanded, lens_listed.len(), cx, |this| {
-                        this.library.facets_all_lenses = !this.library.facets_all_lenses;
-                    }));
+                    facets_panel = facets_panel.child(more_button(
+                        theme,
+                        "library-lenses-more",
+                        expanded,
+                        lens_listed.len(),
+                        cx,
+                        |this| {
+                            this.library.facets_all_lenses = !this.library.facets_all_lenses;
+                        },
+                    ));
                 }
             }
         }
@@ -594,20 +735,34 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                     false,
                     cx,
                     move |this| {
-                        let next = if this.model.browse.date_filter() == Some(&days) { None } else { Some(days.clone()) };
+                        let next = if this.model.browse.date_filter() == Some(&days) {
+                            None
+                        } else {
+                            Some(days.clone())
+                        };
                         this.model.browse_mut().set_date_filter(next);
                     },
                 ));
             }
             if year_listed.len() > 5 {
                 let expanded = app.library.facets_all_years;
-                facets_panel = facets_panel.child(more_button(theme, "library-years-more", expanded, year_listed.len(), cx, |this| {
-                    this.library.facets_all_years = !this.library.facets_all_years;
-                }));
+                facets_panel = facets_panel.child(more_button(
+                    theme,
+                    "library-years-more",
+                    expanded,
+                    year_listed.len(),
+                    cx,
+                    |this| {
+                        this.library.facets_all_years = !this.library.facets_all_years;
+                    },
+                ));
             }
         } else if years.is_empty() && active_days.is_none() && !dated_only {
             facets_panel = facets_panel.child(facet_subhead(theme, "Years"));
-            facets_panel = facets_panel.child(empty_note(theme, "No capture dates yet. Analyze frames to fill them."));
+            facets_panel = facets_panel.child(empty_note(
+                theme,
+                "No capture dates yet. Analyze frames to fill them.",
+            ));
         }
     }
 
@@ -637,7 +792,11 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                     div()
                         .font(insights_font)
                         .text_size(px(12.0))
-                        .text_color(if insights_selected { theme.paper } else { theme.label })
+                        .text_color(if insights_selected {
+                            theme.paper
+                        } else {
+                            theme.label
+                        })
                         .child("Statistics"),
                 )
                 .on_click(cx.listener(|this, _, _window, cx| {
@@ -662,7 +821,9 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 ScrollDelta::Lines(l) => (l.y as f64, true),
             };
             let step = if notch { dy * 40.0 } else { dy };
-            let content = (this.model.browse.folders().len() + facet_rows + 6) as f64 * (ROW + 1.0) as f64 + 60.0;
+            let content = (this.model.browse.folders().len() + facet_rows + 6) as f64
+                * (ROW + 1.0) as f64
+                + 60.0;
             let max = (content - this.library.sidebar_viewport).max(0.0);
             this.library.sidebar_scroll = (this.library.sidebar_scroll - step).clamp(0.0, max);
             cx.notify();
@@ -704,7 +865,11 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                 .font(note_font.clone())
                 .text_size(px(9.0))
                 .text_color(theme.dim)
-                .child(format!("{}/{} analyzed", browse.analyzed_count(), browse.photos().len())),
+                .child(format!(
+                    "{}/{} analyzed",
+                    browse.analyzed_count(),
+                    browse.photos().len()
+                )),
         );
     let footer = div()
         .h(px(RAIL_FOOT))
@@ -739,7 +904,13 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(div().w(px(5.0)).h(px(5.0)).rounded(px(2.5)).bg(theme.accent))
+                        .child(
+                            div()
+                                .w(px(5.0))
+                                .h(px(5.0))
+                                .rounded(px(2.5))
+                                .bg(theme.accent),
+                        )
                         .child(
                             div()
                                 .font(theme.ui_font(FontWeight::BOLD))
@@ -760,7 +931,9 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
                         .font(note_font.clone())
                         .text_size(px(note_size))
                         .text_color(theme.dim)
-                        .child(negs_library::filter::photographs(app.model.browse.scanned())),
+                        .child(negs_library::filter::photographs(
+                            app.model.browse.scanned(),
+                        )),
                 ),
         )
         .child(tree)
@@ -768,7 +941,13 @@ fn sidebar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyEl
         .into_any_element()
 }
 
-fn set_row(theme: &GpuiTheme, set: Set, count: usize, selected: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+fn set_row(
+    theme: &GpuiTheme,
+    set: Set,
+    count: usize,
+    selected: bool,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let font = theme.ui_font(FontWeight::NORMAL);
     let count_font = font.clone();
     let (size, count_size) = (12.0, 9.0);
@@ -806,7 +985,12 @@ fn set_row(theme: &GpuiTheme, set: Set, count: usize, selected: bool, cx: &mut C
         .into_any_element()
 }
 
-fn review_row(theme: &GpuiTheme, count: usize, selected: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+fn review_row(
+    theme: &GpuiTheme,
+    count: usize,
+    selected: bool,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let font = theme.ui_font(FontWeight::NORMAL);
     let count_font = font.clone();
     let (size, count_size) = (12.0, 9.0);
@@ -891,16 +1075,20 @@ fn facet_row(
         .cursor_pointer()
         .when(active, |el| el.bg(theme.subtle_active))
         .hover(|el| el.bg(theme.subtle_hover))
+        .child(one_line(
+            div()
+                .font(font)
+                .text_size(px(12.0))
+                .text_color(if active { theme.paper } else { theme.label })
+                .child(label.to_string()),
+        ))
         .child(
-            one_line(
-                div()
-                    .font(font)
-                    .text_size(px(12.0))
-                    .text_color(if active { theme.paper } else { theme.label })
-                    .child(label.to_string()),
-            ),
+            div()
+                .font(count_font)
+                .text_size(px(9.0))
+                .text_color(theme.dim)
+                .child(count.to_string()),
         )
-        .child(div().font(count_font).text_size(px(9.0)).text_color(theme.dim).child(count.to_string()))
         .on_click(cx.listener(move |this, _, _window, cx| {
             toggle(this);
             this.library.page = Page::Photos;
@@ -943,7 +1131,11 @@ fn toolbar_button(
         .rounded(px(6.0))
         .bg(theme.panel)
         .border_1()
-        .border_color(if active { accent.opacity(0.5) } else { theme.line })
+        .border_color(if active {
+            accent.opacity(0.5)
+        } else {
+            theme.line
+        })
         .font(font)
         .text_size(px(12.0))
         .text_color(if active { accent } else { dim })
@@ -1010,7 +1202,11 @@ fn toolbar_text(
         .rounded(px(6.0))
         .bg(theme.panel)
         .border_1()
-        .border_color(if active { accent.opacity(0.5) } else { theme.line })
+        .border_color(if active {
+            accent.opacity(0.5)
+        } else {
+            theme.line
+        })
         .font(font)
         .text_size(px(10.0))
         .text_color(if active { accent } else { label })
@@ -1071,7 +1267,11 @@ fn centre(
     } else if let Some(stat) = browse.stat_filter() {
         stat.title.clone()
     } else if let Some(folder) = browse.folder_filter() {
-        if folder.is_empty() { "Library root".to_string() } else { folder.rsplit('/').next().unwrap_or(folder).to_string() }
+        if folder.is_empty() {
+            "Library root".to_string()
+        } else {
+            folder.rsplit('/').next().unwrap_or(folder).to_string()
+        }
     } else if review.len() == 1 {
         review[0].title().to_string()
     } else if chips.iter().any(|chip| matches!(chip, Chip::Dated)) {
@@ -1182,18 +1382,38 @@ fn centre(
                 })),
         )
         .child(div().flex_1())
-        .child(toolbar_text(theme, "library-add", "Add ▾", "Add photos, a folder or rescan", false, cx, |this, window, cx| {
-            open_add_menu(this, window, cx)
-        }))
+        .child(toolbar_text(
+            theme,
+            "library-add",
+            "Add ▾",
+            "Add photos, a folder or rescan",
+            false,
+            cx,
+            |this, window, cx| open_add_menu(this, window, cx),
+        ))
         .child(sort_button(theme, sort_word, compact, cx))
         .child(search_box)
-        .child(toolbar_text(theme, "library-filter", if compact { "Filter" } else { "Filters" }, "Show filters", filtering, cx, |this, _window, cx| {
-            this.library.showing_filters = !this.library.showing_filters;
-            cx.notify();
-        }))
-        .child(toolbar_text(theme, "library-view", "View ▾", "Layout, Grid thumbnail size and inspector", false, cx, |this, window, cx| {
-            open_view_menu(this, window, cx)
-        }))
+        .child(toolbar_text(
+            theme,
+            "library-filter",
+            if compact { "Filter" } else { "Filters" },
+            "Show filters",
+            filtering,
+            cx,
+            |this, _window, cx| {
+                this.library.showing_filters = !this.library.showing_filters;
+                cx.notify();
+            },
+        ))
+        .child(toolbar_text(
+            theme,
+            "library-view",
+            "View ▾",
+            "Layout, Grid thumbnail size and inspector",
+            false,
+            cx,
+            |this, window, cx| open_view_menu(this, window, cx),
+        ))
         .child(analyze_control(app, theme, cx));
 
     // The New Album or New Folder field.
@@ -1215,7 +1435,11 @@ fn centre(
                 width: 190.0,
                 height: 22.0,
                 font_size: 11.0,
-                placeholder: SharedString::from(if making_album { "Album name" } else { "Folder name" }),
+                placeholder: SharedString::from(if making_album {
+                    "Album name"
+                } else {
+                    "Folder name"
+                }),
                 ruled: true,
                 serif: false,
                 ..Default::default()
@@ -1225,7 +1449,12 @@ fn centre(
             cx,
             |this, event, window, cx| {
                 let was_album = this.library.new_album;
-                match this.library.new_folder.as_mut().map(|state| state.handle_key_event(event, cx)) {
+                match this
+                    .library
+                    .new_folder
+                    .as_mut()
+                    .map(|state| state.handle_key_event(event, cx))
+                {
                     Some(TextInputOutcome::Commit(text)) => {
                         let made = if this.library.new_album {
                             this.model.library_new_album(&text)
@@ -1276,18 +1505,29 @@ fn centre(
                     .font(note_font.clone())
                     .text_size(px(note_size))
                     .text_color(theme.dim)
-                    .child(if making_album { "New album".to_string() } else { format!("New folder in {destination}") }),
+                    .child(if making_album {
+                        "New album".to_string()
+                    } else {
+                        format!("New folder in {destination}")
+                    }),
             )
             .child(field)
-            .child(word_button(theme, "library-new-folder-cancel", "Cancel", false, cx, |this, _window, cx| {
-                this.library.new_folder = None;
-                this.library.new_album = false;
-                cx.notify()
-            }))
+            .child(word_button(
+                theme,
+                "library-new-folder-cancel",
+                "Cancel",
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.library.new_folder = None;
+                    this.library.new_album = false;
+                    cx.notify()
+                },
+            ))
             .into_any_element()
     });
 
-        let chip_row = filtering.then(|| {
+    let chip_row = filtering.then(|| {
         let mut row = div()
             .h(px(CHIPS))
             .w_full()
@@ -1317,39 +1557,84 @@ fn centre(
                 Camera::Named(name) => name.clone(),
                 Camera::Unknown => "Unknown camera".to_string(),
             };
-            chips_area = chips_area.child(chip_button(theme, "library-chip-camera", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.model.browse_mut().clear_scope();
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-camera",
+                word,
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.browse_mut().clear_scope();
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         if let Some(lens) = browse.lens_filter() {
-            chips_area = chips_area.child(chip_button(theme, "library-chip-lens", lens.to_string(), browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.model.browse_mut().clear_scope();
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-lens",
+                lens.to_string(),
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.browse_mut().clear_scope();
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         if let Some(stat) = browse.stat_filter() {
-            chips_area = chips_area.child(chip_button(theme, "library-chip-stat", stat.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.model.browse_mut().clear_scope();
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-stat",
+                stat.title.clone(),
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.browse_mut().clear_scope();
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         if let Some(days) = browse.date_filter() {
-            chips_area = chips_area.child(chip_button(theme, "library-chip-days", days.title.clone(), browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.model.browse_mut().clear_scope();
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-days",
+                days.title.clone(),
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.browse_mut().clear_scope();
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         if chips.iter().any(|chip| matches!(chip, Chip::Dated)) {
-            chips_area = chips_area.child(chip_button(theme, "library-chip-dated", Chip::DATED_TITLE, browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.model.browse_mut().clear_chip(&Chip::Dated);
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-dated",
+                Chip::DATED_TITLE,
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.browse_mut().clear_chip(&Chip::Dated);
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         if let Some(folder) = browse.folder_filter() {
             let word = if folder.is_empty() {
@@ -1357,35 +1642,69 @@ fn centre(
             } else {
                 folder.rsplit('/').next().unwrap_or(folder).to_string()
             };
-            chips_area = chips_area.child(chip_button(theme, "library-chip-folder", word, browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.model.library_folder(None);
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-folder",
+                word,
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.library_folder(None);
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         if !browse.search().trim().is_empty() {
-            chips_area = chips_area.child(chip_button(theme, "library-chip-search", format!("“{}”", browse.search().trim()), browse.visible_count(), true, false, cx, |this, _window, cx| {
-                this.library.search.sync_external("");
-                this.model.library_search("");
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                "library-chip-search",
+                format!("“{}”", browse.search().trim()),
+                browse.visible_count(),
+                true,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.library.search.sync_external("");
+                    this.model.library_search("");
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         // Cull filters, independent of the rail's set.
         for filter in CullFilter::ALL {
             let active = review.contains(&filter);
             let count = browse.count_cull(filter);
-            chips_area = chips_area.child(chip_button(theme, SharedString::from(format!("library-cull-chip-{}", filter.key())), filter.title(), count, active, true, cx, move |this, _window, cx| {
-                this.model.cull_toggle(filter);
-                this.after_model_update(cx);
-                cx.notify();
-            }));
+            chips_area = chips_area.child(chip_button(
+                theme,
+                SharedString::from(format!("library-cull-chip-{}", filter.key())),
+                filter.title(),
+                count,
+                active,
+                true,
+                cx,
+                move |this, _window, cx| {
+                    this.model.cull_toggle(filter);
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ));
         }
         row = row.child(chips_area);
         if has_any {
-            row = row.child(word_button(theme, "library-clear-filters", "Clear Filters", false, cx, |this, _window, cx| {
-                clear_library_filters(this, cx);
-            }));
+            row = row.child(word_button(
+                theme,
+                "library-clear-filters",
+                "Clear Filters",
+                false,
+                cx,
+                |this, _window, cx| {
+                    clear_library_filters(this, cx);
+                },
+            ));
         }
         row
     });
@@ -1394,8 +1713,8 @@ fn centre(
         first_run_state(theme, cx)
     } else if cards.is_empty() {
         // A folder is a place, not a filter: an empty folder gets its own note.
-        let narrowed = chips.iter().any(Chip::narrows)
-            || !app.model.browse.review_filters().is_empty();
+        let narrowed =
+            chips.iter().any(Chip::narrows) || !app.model.browse.review_filters().is_empty();
         if narrowed {
             empty_state(
                 theme,
@@ -1419,7 +1738,11 @@ fn centre(
                 },
             )
         } else {
-            let album = app.model.browse.folder_filter().is_some_and(|scope| !scope.is_empty() && !scope.contains('/'));
+            let album = app
+                .model
+                .browse
+                .folder_filter()
+                .is_some_and(|scope| !scope.is_empty() && !scope.contains('/'));
             empty_state(
                 theme,
                 "No photographs here",
@@ -1438,8 +1761,16 @@ fn centre(
     };
 
     // An import's word, then a failed scan's: the Mac's two banners.
-    let report = app.library.report.clone().map(|text| banner(theme, &note_font, note_size, text, false));
-    let failure = app.model.browse.failure().map(|text| banner(theme, &note_font, note_size, text.to_string(), true));
+    let report = app
+        .library
+        .report
+        .clone()
+        .map(|text| banner(theme, &note_font, note_size, text, false));
+    let failure = app
+        .model
+        .browse
+        .failure()
+        .map(|text| banner(theme, &note_font, note_size, text.to_string(), true));
 
     div()
         .id("library-centre")
@@ -1455,15 +1786,29 @@ fn centre(
         .children(failure)
         .children(chip_row)
         .child(body)
-        .children(if selected > 0 { Some(selection_bar(app, theme, selected, cx)) } else { None })
+        .children(if selected > 0 {
+            Some(selection_bar(app, theme, selected, cx))
+        } else {
+            None
+        })
         .into_any_element()
 }
 
 /// One line over the sheet: what an import did, or why the scan failed
 /// (`operationBanner` and `failureBanner`).
-fn banner(theme: &GpuiTheme, font: &gpui::Font, size: f32, text: String, failed: bool) -> AnyElement {
+fn banner(
+    theme: &GpuiTheme,
+    font: &gpui::Font,
+    size: f32,
+    text: String,
+    failed: bool,
+) -> AnyElement {
     div()
-        .id(if failed { "library-failure" } else { "library-report" })
+        .id(if failed {
+            "library-failure"
+        } else {
+            "library-report"
+        })
         .h(px(BANNER))
         .flex_shrink_0()
         .px(px(14.0))
@@ -1471,7 +1816,11 @@ fn banner(theme: &GpuiTheme, font: &gpui::Font, size: f32, text: String, failed:
         .items_center()
         .border_b_1()
         .border_color(theme.line)
-        .bg(if failed { theme.warn.opacity(0.10) } else { theme.panel })
+        .bg(if failed {
+            theme.warn.opacity(0.10)
+        } else {
+            theme.panel
+        })
         .font(font.clone())
         .text_size(px(size))
         .text_color(if failed { theme.warn } else { theme.label })
@@ -1493,13 +1842,24 @@ fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
                     .font(font)
                     .text_size(px(10.0))
                     .text_color(theme.accent)
-                    .child(format!("Analyzing {}/{}", app.model.cull.done, app.model.cull.total)),
+                    .child(format!(
+                        "Analyzing {}/{}",
+                        app.model.cull.done, app.model.cull.total
+                    )),
             )
-            .child(toolbar_button(theme, "library-cull-cancel", "✕", "Cancel", false, cx, |this, _window, cx| {
-                this.model.cull_cancel();
-                this.after_model_update(cx);
-                cx.notify();
-            }))
+            .child(toolbar_button(
+                theme,
+                "library-cull-cancel",
+                "✕",
+                "Cancel",
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.model.cull_cancel();
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ))
             .into_any_element();
     }
     div()
@@ -1525,7 +1885,12 @@ fn analyze_control(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
         .into_any_element()
 }
 
-fn menu_entry(label: impl Into<SharedString>, command: Command, enabled: bool, checked: bool) -> Entry {
+fn menu_entry(
+    label: impl Into<SharedString>,
+    command: Command,
+    enabled: bool,
+    checked: bool,
+) -> Entry {
     Entry {
         label: label.into(),
         hint: None,
@@ -1536,7 +1901,13 @@ fn menu_entry(label: impl Into<SharedString>, command: Command, enabled: bool, c
 }
 
 fn menu_rule() -> Entry {
-    Entry { label: SharedString::default(), hint: None, enabled: false, checked: false, kind: Kind::Rule }
+    Entry {
+        label: SharedString::default(),
+        hint: None,
+        enabled: false,
+        checked: false,
+        kind: Kind::Rule,
+    }
 }
 
 fn open_menu(app: &mut NegsApp, window: &Window, entries: Vec<Entry>, cx: &mut Context<NegsApp>) {
@@ -1558,15 +1929,35 @@ fn open_add_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsAp
 fn open_view_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     let grid = !app.library.mosaic;
     let mut entries = vec![
-        menu_entry("Mosaic", Command::LibraryMosaic(true), true, app.library.mosaic),
-        menu_entry("Grid", Command::LibraryMosaic(false), true, !app.library.mosaic),
+        menu_entry(
+            "Mosaic",
+            Command::LibraryMosaic(true),
+            true,
+            app.library.mosaic,
+        ),
+        menu_entry(
+            "Grid",
+            Command::LibraryMosaic(false),
+            true,
+            !app.library.mosaic,
+        ),
         menu_rule(),
         menu_entry("Larger Thumbnails", Command::LibraryTile(1), grid, false),
         menu_entry("Smaller Thumbnails", Command::LibraryTile(-1), grid, false),
         menu_rule(),
-        menu_entry("Inspector", Command::LibraryInspector(!app.library.inspector), true, app.library.inspector),
+        menu_entry(
+            "Inspector",
+            Command::LibraryInspector(!app.library.inspector),
+            true,
+            app.library.inspector,
+        ),
     ];
-    let mut review = menu_entry("Review", Command::LibraryReview, app.model.browse.visible_count() > 0, false);
+    let mut review = menu_entry(
+        "Review",
+        Command::LibraryReview,
+        app.model.browse.visible_count() > 0,
+        false,
+    );
     review.hint = Some("R".into());
     entries.push(review);
     open_menu(app, window, entries, cx);
@@ -1577,7 +1968,14 @@ fn open_sort_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsA
     let entries = Sort::ALL
         .into_iter()
         .enumerate()
-        .map(|(index, sort)| menu_entry(sort.title(), Command::LibrarySort(index), true, sort == current))
+        .map(|(index, sort)| {
+            menu_entry(
+                sort.title(),
+                Command::LibrarySort(index),
+                true,
+                sort == current,
+            )
+        })
         .collect();
     open_menu(app, window, entries, cx);
 }
@@ -1587,25 +1985,70 @@ fn open_analyze_menu(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Ne
     let has_selection = !app.model.browse.selection().selected().is_empty();
     let mut entries = Vec::new();
     if has_selection {
-        entries.push(menu_entry("Analyze Selected", Command::LibraryAnalyzeSelection, has_root && !app.model.cull.running, false));
+        entries.push(menu_entry(
+            "Analyze Selected",
+            Command::LibraryAnalyzeSelection,
+            has_root && !app.model.cull.running,
+            false,
+        ));
         entries.push(menu_rule());
     }
-    entries.push(menu_entry("Analyze New", Command::LibraryAnalyzeNew, has_root, false));
-    entries.push(menu_entry("Analyze All Again", Command::LibraryAnalyzeAll, has_root, false));
+    entries.push(menu_entry(
+        "Analyze New",
+        Command::LibraryAnalyzeNew,
+        has_root,
+        false,
+    ));
+    entries.push(menu_entry(
+        "Analyze All Again",
+        Command::LibraryAnalyzeAll,
+        has_root,
+        false,
+    ));
     entries.push(menu_rule());
-    entries.push(menu_entry("Regroup Duplicates & Scenes", Command::LibraryRegroup, has_root, false));
-    entries.push(menu_entry("Reject Blurry Frames", Command::LibraryRejectBlurry, has_root, false));
+    entries.push(menu_entry(
+        "Regroup Duplicates & Scenes",
+        Command::LibraryRegroup,
+        has_root,
+        false,
+    ));
+    entries.push(menu_entry(
+        "Reject Blurry Frames",
+        Command::LibraryRejectBlurry,
+        has_root,
+        false,
+    ));
+    entries.push(menu_entry(
+        "Pick Top 25% per Scene",
+        Command::LibraryPickTopPercent,
+        has_root,
+        false,
+    ));
     entries.push(menu_rule());
-    entries.push(menu_entry("Cull Settings…", Command::LibraryCullSettings, true, false));
+    entries.push(menu_entry(
+        "Cull Settings…",
+        Command::LibraryCullSettings,
+        true,
+        false,
+    ));
     open_menu(app, window, entries, cx);
 }
 
 fn rating_menu(app: &mut NegsApp, window: &Window, cx: &mut Context<NegsApp>) {
-    let current = app.model.browse.current().map(|photo| photo.rating as i64).unwrap_or(0);
+    let current = app
+        .model
+        .browse
+        .current()
+        .map(|photo| photo.rating as i64)
+        .unwrap_or(0);
     let entries = (0..=5i64)
         .map(|stars| {
             menu_entry(
-                if stars == 0 { "No Rating".to_string() } else { "★".repeat(stars as usize) },
+                if stars == 0 {
+                    "No Rating".to_string()
+                } else {
+                    "★".repeat(stars as usize)
+                },
                 Command::LibraryRate(stars),
                 true,
                 current == stars,
@@ -1618,14 +2061,36 @@ fn rating_menu(app: &mut NegsApp, window: &Window, cx: &mut Context<NegsApp>) {
 /// Cull Settings over the sheet (`CullSettingsSheet`): four thresholds,
 /// stepped rather than slid, and Save regroups from stored results.
 fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let Some(settings) = app.library.cull_settings.clone() else { return div().into_any_element() };
+    let Some(settings) = app.library.cull_settings.clone() else {
+        return div().into_any_element();
+    };
     let font = theme.ui_font(FontWeight::NORMAL);
     let size = 9.5;
     let rows = [
-        ("blur", "Blur threshold", format!("{:.0}", settings.blur_threshold), "Laplacian variance below this reads as blurry."),
-        ("exposure", "Exposure threshold", format!("{:.0}%", settings.exposure_threshold * 100.0), "Percentage of pixels in either luma tail."),
-        ("duplicate", "Duplicate distance", settings.duplicate_threshold.to_string(), "Hamming distance within the 5 s window."),
-        ("scene", "Scene window", format!("{} s", settings.scene_window_secs), "Seconds between scene breaks."),
+        (
+            "blur",
+            "Blur threshold",
+            format!("{:.0}", settings.blur_threshold),
+            "Laplacian variance below this reads as blurry.",
+        ),
+        (
+            "exposure",
+            "Exposure threshold",
+            format!("{:.0}%", settings.exposure_threshold * 100.0),
+            "Percentage of pixels in either luma tail.",
+        ),
+        (
+            "duplicate",
+            "Duplicate distance",
+            settings.duplicate_threshold.to_string(),
+            "Hamming distance within the 5 s window.",
+        ),
+        (
+            "scene",
+            "Scene window",
+            format!("{} s", settings.scene_window_secs),
+            "Seconds between scene breaks.",
+        ),
     ];
     let mut grid = div().flex().flex_wrap().gap(px(10.0));
     for (index, (key, label, value, help)) in rows.into_iter().enumerate() {
@@ -1650,11 +2115,25 @@ fn cull_settings_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>
                     .text_color(theme.label)
                     .child(label)
                     .child(div().flex_1())
-                    .child(step_word(theme, key, index, "cull-step-down", "−", -step, cx))
+                    .child(step_word(
+                        theme,
+                        key,
+                        index,
+                        "cull-step-down",
+                        "−",
+                        -step,
+                        cx,
+                    ))
                     .child(div().text_color(theme.paper).child(value_text))
                     .child(step_word(theme, key, index, "cull-step-up", "+", step, cx)),
             )
-            .child(div().font(font.clone()).text_size(px(size - 1.0)).text_color(theme.dim).child(help));
+            .child(
+                div()
+                    .font(font.clone())
+                    .text_size(px(size - 1.0))
+                    .text_color(theme.dim)
+                    .child(help),
+            );
         grid = grid.child(cell);
     }
     div()
@@ -1722,10 +2201,22 @@ fn step_word(
         .on_click(cx.listener(move |this, _, _window, cx| {
             if let Some(settings) = this.library.cull_settings.as_mut() {
                 match row {
-                    0 => settings.blur_threshold = (settings.blur_threshold + delta).clamp(10.0, 500.0),
-                    1 => settings.exposure_threshold = (settings.exposure_threshold + delta / 100.0).clamp(0.05, 0.9),
-                    2 => settings.duplicate_threshold = (settings.duplicate_threshold + delta as i64).clamp(0, 30),
-                    _ => settings.scene_window_secs = (settings.scene_window_secs + delta as i64).clamp(5, 300),
+                    0 => {
+                        settings.blur_threshold =
+                            (settings.blur_threshold + delta).clamp(10.0, 500.0)
+                    }
+                    1 => {
+                        settings.exposure_threshold =
+                            (settings.exposure_threshold + delta / 100.0).clamp(0.05, 0.9)
+                    }
+                    2 => {
+                        settings.duplicate_threshold =
+                            (settings.duplicate_threshold + delta as i64).clamp(0, 30)
+                    }
+                    _ => {
+                        settings.scene_window_secs =
+                            (settings.scene_window_secs + delta as i64).clamp(5, 300)
+                    }
                 }
             }
             cx.notify();
@@ -1733,7 +2224,12 @@ fn step_word(
         .into_any_element()
 }
 
-fn sort_button(theme: &GpuiTheme, title: &str, compact: bool, cx: &mut Context<NegsApp>) -> AnyElement {
+fn sort_button(
+    theme: &GpuiTheme,
+    title: &str,
+    compact: bool,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let font = theme.ui_font(FontWeight::MEDIUM);
     let mut button = div()
         .id("library-sort")
@@ -1800,14 +2296,27 @@ fn chip_button(
         .max_w(px(180.0))
         .rounded(px(11.0))
         .border_1()
-        .border_color(if active { tint.opacity(0.5) } else { theme.line })
-        .bg(if active { tint.opacity(0.11) } else { theme.panel })
+        .border_color(if active {
+            tint.opacity(0.5)
+        } else {
+            theme.line
+        })
+        .bg(if active {
+            tint.opacity(0.11)
+        } else {
+            theme.panel
+        })
         .font(font)
         .text_size(px(9.5))
         .text_color(if active { tint } else { theme.label })
         .cursor_pointer()
         .child(one_line(div().child(word)))
-        .child(div().text_size(px(8.5)).text_color(theme.dim).child(count.to_string()))
+        .child(
+            div()
+                .text_size(px(8.5))
+                .text_color(theme.dim)
+                .child(count.to_string()),
+        )
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .into_any_element()
 }
@@ -1857,7 +2366,13 @@ fn empty_state(
                 .font(action_font)
                 .text_size(px(11.0))
                 .text_color(theme.paper)
-                .child(empty_link(theme, "library-empty-action", action, cx, on_click)),
+                .child(empty_link(
+                    theme,
+                    "library-empty-action",
+                    action,
+                    cx,
+                    on_click,
+                )),
         )
         .into_any_element()
 }
@@ -1955,23 +2470,43 @@ fn sheet(
     let selection = app.model.browse.selection();
 
     let cull_settings = app.model.browse.settings().clone();
-    let mut tiles = div().absolute().left(px(0.0)).top(px(0.0)).w(px(sheet_w as f32)).h(px(sheet_h as f32));
+    let mut tiles = div()
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w(px(sheet_w as f32))
+        .h(px(sheet_h as f32));
     for index in layout.range(scroll, scroll + sheet_h) {
         let card = &cards[index];
         let frame = layout.frames[index];
         let item = card.item();
         let selected = selection.contains(&item);
         let current = selection.current() == Some(&item);
-        let want = Want { item: item.clone(), key: None, loose: None };
+        let want = Want {
+            item: item.clone(),
+            key: None,
+            loose: None,
+        };
         let thumb = app.thumbs.shown(&want, ThumbSize::Medium);
         let name = card.name.clone();
         let missing = card.missing;
         let rating = card.rating;
         let flag = card.flag;
-        let (paper, accent, warn, dim, blank, badge, label) =
-            (theme.paper, theme.accent, theme.warn, theme.dim, theme.blank, theme.badge_bg, theme.label);
+        let (paper, accent, warn, dim, blank, badge, label) = (
+            theme.paper,
+            theme.accent,
+            theme.warn,
+            theme.dim,
+            theme.blank,
+            theme.badge_bg,
+            theme.label,
+        );
         let technical = technical_line(card);
-        let name_font = theme.ui_font(if selected { FontWeight::MEDIUM } else { FontWeight::NORMAL });
+        let name_font = theme.ui_font(if selected {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        });
         let tech_font = theme.ui_font(FontWeight::NORMAL);
         let tag_font = theme.ui_font(FontWeight::SEMIBOLD);
         let (name_size, tech_size, tag_size) = (10.5, 8.5, 7.5);
@@ -1988,7 +2523,13 @@ fn sheet(
                     .text_color(paper)
                     .child(word)
             };
-            let mut row = div().absolute().right(px(5.0)).top(px(4.0)).flex().items_center().gap(px(3.0));
+            let mut row = div()
+                .absolute()
+                .right(px(5.0))
+                .top(px(4.0))
+                .flex()
+                .items_center()
+                .gap(px(3.0));
             if let Some(group) = &analysis.duplicate_group_id {
                 let color = cull::DUPLICATE_COLORS[cull::duplicate_color_index(group)];
                 row = row.child(
@@ -2022,7 +2563,11 @@ fn sheet(
                 .font(note_font.clone())
                 .text_size(px(note_size))
                 .text_color(if missing { warn } else { dim })
-                .child(one_line(div().child(if missing { "Missing".to_string() } else { name.clone() })))
+                .child(one_line(div().child(if missing {
+                    "Missing".to_string()
+                } else {
+                    name.clone()
+                })))
                 .into_any_element(),
         };
 
@@ -2087,8 +2632,14 @@ fn sheet(
                         .overflow_hidden()
                         .rounded(px(6.0))
                         .bg(blank)
-                        .when(selected || current, |el| el.border(px(1.6)).border_color(paper))
-                        .when(!selected && !current, |el| el.hover(move |style| style.border_1().border_color(paper.opacity(0.24))))
+                        .when(selected || current, |el| {
+                            el.border(px(1.6)).border_color(paper)
+                        })
+                        .when(!selected && !current, |el| {
+                            el.hover(move |style| {
+                                style.border_1().border_color(paper.opacity(0.24))
+                            })
+                        })
                         .child(picture)
                         .when(flag == Some(Flag::Reject), |el| {
                             el.child(div().absolute().inset_0().bg(theme.canvas.opacity(0.42)))
@@ -2127,10 +2678,18 @@ fn sheet(
                                 }))
                                 .children(match flag {
                                     Some(Flag::Pick) => Some(
-                                        div().font(tag_font.clone()).text_size(px(tag_size)).text_color(accent).child("✓"),
+                                        div()
+                                            .font(tag_font.clone())
+                                            .text_size(px(tag_size))
+                                            .text_color(accent)
+                                            .child("✓"),
                                     ),
                                     Some(Flag::Reject) => Some(
-                                        div().font(tag_font.clone()).text_size(px(tag_size)).text_color(warn).child("✕"),
+                                        div()
+                                            .font(tag_font.clone())
+                                            .text_size(px(tag_size))
+                                            .text_color(warn)
+                                            .child("✕"),
                                     ),
                                     None => None,
                                 }),
@@ -2146,7 +2705,11 @@ fn sheet(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.model.library_click(&item, event.modifiers.secondary(cx), event.modifiers.shift);
+                        this.model.library_click(
+                            &item,
+                            event.modifiers.secondary(cx),
+                            event.modifiers.shift,
+                        );
                         if event.click_count >= 2 {
                             let item = this.model.browse.selection().current().cloned();
                             if let Some(item) = item {
@@ -2183,9 +2746,19 @@ fn sheet(
         .into_any_element()
 }
 
-fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Context<NegsApp>) -> AnyElement {
+fn selection_bar(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    count: usize,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let font = theme.ui_font(FontWeight::MEDIUM);
-    let rating = app.model.browse.current().map(|photo| photo.rating).unwrap_or(0);
+    let rating = app
+        .model
+        .browse
+        .current()
+        .map(|photo| photo.rating)
+        .unwrap_or(0);
     div()
         .h(px(SELECTION))
         .flex_shrink_0()
@@ -2204,30 +2777,63 @@ fn selection_bar(app: &NegsApp, theme: &GpuiTheme, count: usize, cx: &mut Contex
                 .child(format!("{count} selected")),
         )
         .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
-        .child(bar_button(theme, "library-selection-pick", "Pick", false, cx, |this, _window, cx| {
-            this.model.browse_key(LibraryKey::Pick);
-            this.after_model_update(cx);
-            cx.notify();
-        }))
-        .child(bar_button(theme, "library-selection-reject", "Reject", false, cx, |this, _window, cx| {
-            this.model.browse_key(LibraryKey::Reject);
-            this.after_model_update(cx);
-            cx.notify();
-        }))
-        .child(bar_button(theme, "library-selection-unflag", "Unflag", false, cx, |this, _window, cx| {
-            this.model.browse_key(LibraryKey::Unflag);
-            this.after_model_update(cx);
-            cx.notify();
-        }))
+        .child(bar_button(
+            theme,
+            "library-selection-pick",
+            "Pick",
+            false,
+            cx,
+            |this, _window, cx| {
+                this.model.browse_key(LibraryKey::Pick);
+                this.after_model_update(cx);
+                cx.notify();
+            },
+        ))
+        .child(bar_button(
+            theme,
+            "library-selection-reject",
+            "Reject",
+            false,
+            cx,
+            |this, _window, cx| {
+                this.model.browse_key(LibraryKey::Reject);
+                this.after_model_update(cx);
+                cx.notify();
+            },
+        ))
+        .child(bar_button(
+            theme,
+            "library-selection-unflag",
+            "Unflag",
+            false,
+            cx,
+            |this, _window, cx| {
+                this.model.browse_key(LibraryKey::Unflag);
+                this.after_model_update(cx);
+                cx.notify();
+            },
+        ))
         .child(rating_button(theme, rating, cx))
         .child(div().flex_1())
-        .child(bar_button(theme, "library-selection-trash", "Move to Trash…", true, cx, |this, window, cx| {
-            this.request_library_delete(None, window, cx)
-        }))
-        .child(word_button(theme, "library-selection-deselect", "Deselect", false, cx, |this, _window, cx| {
-            this.model.browse.selection_mut().deselect_all();
-            cx.notify()
-        }))
+        .child(bar_button(
+            theme,
+            "library-selection-trash",
+            "Move to Trash…",
+            true,
+            cx,
+            |this, window, cx| this.request_library_delete(None, window, cx),
+        ))
+        .child(word_button(
+            theme,
+            "library-selection-deselect",
+            "Deselect",
+            false,
+            cx,
+            |this, _window, cx| {
+                this.model.browse.selection_mut().deselect_all();
+                cx.notify()
+            },
+        ))
         .into_any_element()
 }
 
@@ -2242,8 +2848,16 @@ fn bar_button(
 ) -> AnyElement {
     let font = theme.ui_font(FontWeight::MEDIUM);
     let ink = if danger { theme.warn } else { theme.label };
-    let bg = if danger { theme.warn.opacity(0.10) } else { theme.panel };
-    let border = if danger { theme.warn.opacity(0.35) } else { theme.line };
+    let bg = if danger {
+        theme.warn.opacity(0.10)
+    } else {
+        theme.panel
+    };
+    let border = if danger {
+        theme.warn.opacity(0.35)
+    } else {
+        theme.line
+    };
     div()
         .id(id)
         .h(px(24.0))
@@ -2280,7 +2894,11 @@ fn rating_button(theme: &GpuiTheme, rating: u8, cx: &mut Context<NegsApp>) -> An
         .text_color(theme.label)
         .hover(move |style| style.text_color(theme.accent))
         .child("★")
-        .child(if rating == 0 { "Rating".to_string() } else { "★".repeat(rating as usize) })
+        .child(if rating == 0 {
+            "Rating".to_string()
+        } else {
+            "★".repeat(rating as usize)
+        })
         .child("▾")
         .on_click(cx.listener(|this, _, window, cx| rating_menu(this, window, cx)))
         .into_any_element()
@@ -2288,7 +2906,13 @@ fn rating_button(theme: &GpuiTheme, rating: u8, cx: &mut Context<NegsApp>) -> An
 
 // MARK: The inspector
 
-fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, height: f32, cx: &mut Context<NegsApp>) -> AnyElement {
+fn inspector(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    preview: Option<Arc<Thumb>>,
+    height: f32,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let note_size = 9.5;
     let current = app.model.browse.current();
@@ -2304,77 +2928,94 @@ fn inspector(app: &NegsApp, theme: &GpuiTheme, preview: Option<Arc<Thumb>>, heig
         .pt(px(14.0))
         .gap(px(15.0));
 
-    column = match current {
-        None => column.child(
-            div()
-                .font(note_font.clone())
-                .text_size(px(note_size))
-                .text_color(theme.dim)
-                .child("Select a photograph to inspect it."),
-        ),
-        Some(photo) => {
-            let card = Card {
-                path: photo.file.path.clone(),
-                name: photo.file.name.clone(),
-                folder: photo.folder.clone(),
-                rating: photo.rating,
-                flag: photo.flag,
-                missing: photo.missing,
-                problem_text: photo.problem.clone(),
-                modified: photo.file.modified,
-                size: photo.file.size,
-                analysis: app.model.browse.analysis(&photo.file.path).cloned(),
-            };
-            column
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(px(184.0))
-                        .rounded(px(6.0))
-                        .bg(theme.film)
-                        .border_1()
-                        .border_color(theme.line)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset(px(5.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(match (preview.as_ref(), card.missing) {
-                                    (_, true) => div()
-                                        .font(note_font.clone())
-                                        .text_size(px(note_size))
-                                        .text_color(theme.warn)
-                                        .child("File not found")
-                                        .into_any_element(),
-                                    (Some(thumb), false) => painted(thumb.clone(), true),
-                                    (None, false) => div().into_any_element(),
-                                }),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(6.0))
-                                .top(px(6.0))
-                                .child(square_button(theme, "library-inspector-hide", "✕", "Hide Inspector", false, cx, |this, _window, cx| {
-                                    this.library.inspector = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(details(theme, &card, false, app.model.browse.settings(), cx))
-        }
-    };
+    column =
+        match current {
+            None => column.child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(note_size))
+                    .text_color(theme.dim)
+                    .child("Select a photograph to inspect it."),
+            ),
+            Some(photo) => {
+                let card = Card {
+                    path: photo.file.path.clone(),
+                    name: photo.file.name.clone(),
+                    folder: photo.folder.clone(),
+                    rating: photo.rating,
+                    flag: photo.flag,
+                    missing: photo.missing,
+                    problem_text: photo.problem.clone(),
+                    modified: photo.file.modified,
+                    size: photo.file.size,
+                    analysis: app.model.browse.analysis(&photo.file.path).cloned(),
+                };
+                column
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(184.0))
+                            .rounded(px(6.0))
+                            .bg(theme.film)
+                            .border_1()
+                            .border_color(theme.line)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(match (preview.as_ref(), card.missing) {
+                                        (_, true) => div()
+                                            .font(note_font.clone())
+                                            .text_size(px(note_size))
+                                            .text_color(theme.warn)
+                                            .child("File not found")
+                                            .into_any_element(),
+                                        (Some(thumb), false) => painted(thumb.clone(), true),
+                                        (None, false) => div().into_any_element(),
+                                    }),
+                            )
+                            .child(div().absolute().right(px(6.0)).top(px(6.0)).child(
+                                square_button(
+                                    theme,
+                                    "library-inspector-hide",
+                                    "✕",
+                                    "Hide Inspector",
+                                    false,
+                                    cx,
+                                    |this, _window, cx| {
+                                        this.library.inspector = false;
+                                        cx.notify();
+                                    },
+                                ),
+                            )),
+                    )
+                    .child(details(
+                        theme,
+                        &card,
+                        false,
+                        app.model.browse.settings(),
+                        cx,
+                    ))
+            }
+        };
 
     column.into_any_element()
 }
 
 /// Rating, flag, properties and the actions for one photograph. The Review
 /// rail and the inspector draw the same block (`LibraryDetails`).
-fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Settings, cx: &mut Context<NegsApp>) -> AnyElement {
+fn details(
+    theme: &GpuiTheme,
+    card: &Card,
+    review_hint: bool,
+    settings: &Settings,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let name_font = theme.ui_font(FontWeight::SEMIBOLD);
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let row_font = theme.ui_font(FontWeight::NORMAL);
@@ -2400,7 +3041,10 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
                 .text_color(if filled { theme.accent } else { theme.track })
                 .child("★")
                 .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.model.browse_mark(std::slice::from_ref(&chosen), LibraryKey::Rate(stars_n as i64));
+                    this.model.browse_mark(
+                        std::slice::from_ref(&chosen),
+                        LibraryKey::Rate(stars_n as i64),
+                    );
                     this.after_model_update(cx);
                     cx.notify();
                 })),
@@ -2416,18 +3060,28 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
             .text_color(theme.dim)
             .child("✕")
             .on_click(cx.listener(move |this, _, _window, cx| {
-                this.model.browse_mark(std::slice::from_ref(&none), LibraryKey::Rate(0));
+                this.model
+                    .browse_mark(std::slice::from_ref(&none), LibraryKey::Rate(0));
                 this.after_model_update(cx);
                 cx.notify();
             })),
     );
     rating_row = rating_row.child(stars);
 
-    let mut flag_row = div().flex().items_center().justify_between().child(section_head(theme, "FLAG"));
+    let mut flag_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(section_head(theme, "FLAG"));
     let mut flags = div().flex().items_center().gap(px(4.0));
     for (word, glyph, key, active) in [
         ("Pick", "✓", LibraryKey::Pick, card.flag == Some(Flag::Pick)),
-        ("Reject", "✕", LibraryKey::Reject, card.flag == Some(Flag::Reject)),
+        (
+            "Reject",
+            "✕",
+            LibraryKey::Reject,
+            card.flag == Some(Flag::Reject),
+        ),
         ("Unflag", "○", LibraryKey::Unflag, card.flag.is_none()),
     ] {
         let chosen = item.clone();
@@ -2444,7 +3098,11 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
                 .font(row_font.clone())
                 .text_size(px(row_size))
                 .text_color(if active { theme.paper } else { theme.dim })
-                .bg(if active { theme.accent.opacity(0.18) } else { theme.canvas })
+                .bg(if active {
+                    theme.accent.opacity(0.18)
+                } else {
+                    theme.canvas
+                })
                 .child(glyph)
                 .child(word)
                 .on_click(cx.listener(move |this, _, _window, cx| {
@@ -2474,7 +3132,11 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
                 .font(note_font.clone())
                 .text_size(px(note_size))
                 .text_color(theme.dim)
-                .child(one_line(div().child(if card.folder.is_empty() { "Library root".to_string() } else { card.folder.clone() }))),
+                .child(one_line(div().child(if card.folder.is_empty() {
+                    "Library root".to_string()
+                } else {
+                    card.folder.clone()
+                }))),
         );
     if card.missing {
         block = block.child(
@@ -2501,15 +3163,44 @@ fn details(theme: &GpuiTheme, card: &Card, review_hint: bool, settings: &Setting
         .child(flag_row)
         .child(div().h(px(1.0)).w_full().bg(theme.line))
         .child(section_head(theme, "PROPERTIES"))
-        .child(detail_row(theme, "Folder", if card.folder.is_empty() { "Library root".into() } else { card.folder.clone() }))
-        .children(card.modified.map(|time| detail_row(theme, "Modified", modified_text(time))))
-        .children(card.size.map(|bytes| detail_row(theme, "Size", byte_count(bytes))))
-        .children(card.analysis.as_ref().and_then(|analysis| match (analysis.pixel_width, analysis.pixel_height) {
-            (Some(width), Some(height)) => Some(detail_row(theme, "Pixels", format!("{width} × {height}"))),
-            _ => None,
+        .child(detail_row(
+            theme,
+            "Folder",
+            if card.folder.is_empty() {
+                "Library root".into()
+            } else {
+                card.folder.clone()
+            },
+        ))
+        .children(
+            card.modified
+                .map(|time| detail_row(theme, "Modified", modified_text(time))),
+        )
+        .children(
+            card.size
+                .map(|bytes| detail_row(theme, "Size", byte_count(bytes))),
+        )
+        .children(card.analysis.as_ref().and_then(|analysis| {
+            match (analysis.pixel_width, analysis.pixel_height) {
+                (Some(width), Some(height)) => {
+                    Some(detail_row(theme, "Pixels", format!("{width} × {height}")))
+                }
+                _ => None,
+            }
         }))
-        .children(card.analysis.as_ref().and_then(|analysis| analysis.camera.clone().filter(|camera| !camera.is_empty()).map(|camera| detail_row(theme, "Camera", camera))))
-        .children(card.analysis.as_ref().and_then(exposure_text).map(|exposure| detail_row(theme, "Exposure", exposure)))
+        .children(card.analysis.as_ref().and_then(|analysis| {
+            analysis
+                .camera
+                .clone()
+                .filter(|camera| !camera.is_empty())
+                .map(|camera| detail_row(theme, "Camera", camera))
+        }))
+        .children(
+            card.analysis
+                .as_ref()
+                .and_then(exposure_text)
+                .map(|exposure| detail_row(theme, "Exposure", exposure)),
+        )
         .child(div().h(px(1.0)).w_full().bg(theme.line))
         .child(cull_block(theme, card, settings, cx))
         .child(div().h(px(1.0)).w_full().bg(theme.line))
@@ -2544,7 +3235,12 @@ fn exposure_text(analysis: &Analysis) -> Option<String> {
 /// OpenPhotoCull's verdicts for the selected frame (`LibraryDetails`'s
 /// `cullResults`): the blur intent, focus and exposure, the duplicate group
 /// with Pick Best, and the scene.
-fn cull_block(theme: &GpuiTheme, card: &Card, settings: &Settings, cx: &mut Context<NegsApp>) -> AnyElement {
+fn cull_block(
+    theme: &GpuiTheme,
+    card: &Card,
+    settings: &Settings,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let row_font = note_font.clone();
     let (note_size, row_size) = (9.0, 9.5);
@@ -2565,20 +3261,57 @@ fn cull_block(theme: &GpuiTheme, card: &Card, settings: &Settings, cx: &mut Cont
                         .font(note_font.clone())
                         .text_size(px(note_size))
                         .text_color(theme.label)
-                        .child(card.analysis.as_ref().map(|analysis| cull::blur_intent(analysis).title()).unwrap_or("—")),
+                        .child(
+                            card.analysis
+                                .as_ref()
+                                .map(|analysis| cull::blur_intent(analysis).title())
+                                .unwrap_or("—"),
+                        ),
                 ),
         );
     let Some(analysis) = &card.analysis else {
         return div().into_any_element();
     };
     block = block
-        .child(verdict_row(theme, "Focus", analysis.subject_focus.as_ref().map(|focus| focus.verdict.clone()).unwrap_or_else(|| "—".into()), analysis.subject_focus.as_ref().is_some_and(|focus| focus.verdict == "BackFocus") || cull::is_blurry(analysis, settings)))
-        .child(verdict_row(theme, "Exposure", cull::exposure_verdict(analysis, settings).to_string(), cull::has_exposure_issue(analysis, settings)));
+        .child(verdict_row(
+            theme,
+            "Focus",
+            analysis
+                .subject_focus
+                .as_ref()
+                .map(|focus| focus.verdict.clone())
+                .unwrap_or_else(|| "—".into()),
+            analysis
+                .subject_focus
+                .as_ref()
+                .is_some_and(|focus| focus.verdict == "BackFocus")
+                || cull::is_blurry(analysis, settings),
+        ))
+        .child(verdict_row(
+            theme,
+            "Exposure",
+            cull::exposure_verdict(analysis, settings).to_string(),
+            cull::has_exposure_issue(analysis, settings),
+        ));
     if let Some(eyes) = &analysis.closed_eyes {
-        block = block.child(verdict_row(theme, "Eyes", if eyes.has_closed_eyes { "Closed" } else { "Open" }.into(), eyes.has_closed_eyes));
+        block = block.child(verdict_row(
+            theme,
+            "Eyes",
+            if eyes.has_closed_eyes {
+                "Closed"
+            } else {
+                "Open"
+            }
+            .into(),
+            eyes.has_closed_eyes,
+        ));
     }
     if let Some(blur) = &analysis.blur {
-        block = block.child(detail_row(theme, "Sharpness", format!("{:.0}", blur.laplacian_variance)));
+        block = block.child(detail_row(
+            theme,
+            "Sharpness",
+            format!("{:.0}", blur.laplacian_variance),
+        ));
     }
     if let Some(group) = &analysis.duplicate_group_id {
         let item = card.item();
@@ -2592,11 +3325,18 @@ fn cull_block(theme: &GpuiTheme, card: &Card, settings: &Settings, cx: &mut Cont
                 .text_color(theme.label)
                 .child(format!("Duplicate {}", cull::duplicate_label(group)))
                 .child(div().flex_1())
-                .child(word_button(theme, "library-pick-best", "Pick Best", false, cx, move |this, _window, cx| {
-                    this.model.cull_pick_best(&item);
-                    this.after_model_update(cx);
-                    cx.notify();
-                })),
+                .child(word_button(
+                    theme,
+                    "library-pick-best",
+                    "Pick Best",
+                    false,
+                    cx,
+                    move |this, _window, cx| {
+                        this.model.cull_pick_best(&item);
+                        this.after_model_update(cx);
+                        cx.notify();
+                    },
+                )),
         );
     }
     if let Some(scene) = &analysis.scene_group_id {
@@ -2617,8 +3357,18 @@ fn verdict_row(theme: &GpuiTheme, label: &'static str, value: String, bad: bool)
         .flex()
         .items_center()
         .gap(px(7.0))
-        .child(div().w(px(5.0)).h(px(5.0)).rounded(px(2.5)).bg(if bad { theme.warn } else { theme.accent }))
-        .child(div().font(label_font).text_size(px(label_size)).text_color(theme.dim).child(label))
+        .child(div().w(px(5.0)).h(px(5.0)).rounded(px(2.5)).bg(if bad {
+            theme.warn
+        } else {
+            theme.accent
+        }))
+        .child(
+            div()
+                .font(label_font)
+                .text_size(px(label_size))
+                .text_color(theme.dim)
+                .child(label),
+        )
         .child(div().flex_1())
         .child(
             div()
@@ -2677,15 +3427,23 @@ fn open_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> Any
         .text_size(px(10.0))
         .child("Open in Develop");
     if !missing {
-        button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
-            open_in_develop(this, item.clone(), window, cx)
-        }));
+        button =
+            button
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    open_in_develop(this, item.clone(), window, cx)
+                }));
     }
     button.into_any_element()
 }
 
 /// A 26 pt secondary/danger action in the inspector (`LibraryActionButton`).
-fn detail_action(theme: &GpuiTheme, id: &'static str, word: &'static str, danger: bool) -> gpui::Stateful<gpui::Div> {
+fn detail_action(
+    theme: &GpuiTheme,
+    id: &'static str,
+    word: &'static str,
+    danger: bool,
+) -> gpui::Stateful<gpui::Div> {
     let font = theme.ui_font(FontWeight::MEDIUM);
     div()
         .id(id)
@@ -2695,9 +3453,17 @@ fn detail_action(theme: &GpuiTheme, id: &'static str, word: &'static str, danger
         .items_center()
         .justify_center()
         .rounded(px(5.0))
-        .bg(if danger { theme.warn.opacity(0.10) } else { theme.panel })
+        .bg(if danger {
+            theme.warn.opacity(0.10)
+        } else {
+            theme.panel
+        })
         .border_1()
-        .border_color(if danger { theme.warn.opacity(0.35) } else { theme.line })
+        .border_color(if danger {
+            theme.warn.opacity(0.35)
+        } else {
+            theme.line
+        })
         .font(font)
         .text_size(px(9.5))
         .text_color(if danger { theme.warn } else { theme.label })
@@ -2709,9 +3475,11 @@ fn reveal_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> A
     let missing = card.missing;
     let mut button = detail_action(theme, "library-reveal", "Show in Folder", false);
     if !missing {
-        button = button.cursor_pointer().on_click(cx.listener(move |_, _, _, _cx| {
-            crate::reveal::show(std::slice::from_ref(&path));
-        }));
+        button = button
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, _cx| {
+                crate::reveal::show(std::slice::from_ref(&path));
+            }));
     }
     button.into_any_element()
 }
@@ -2721,9 +3489,11 @@ fn trash_button(theme: &GpuiTheme, card: &Card, cx: &mut Context<NegsApp>) -> An
     let missing = card.missing;
     let mut button = detail_action(theme, "library-trash", "Move to Trash…", true);
     if !missing {
-        button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
-            this.request_library_delete(Some(vec![item.clone()]), window, cx);
-        }));
+        button = button
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.request_library_delete(Some(vec![item.clone()]), window, cx);
+            }));
     }
     button.into_any_element()
 }
@@ -2741,7 +3511,10 @@ fn stats_photos(app: &NegsApp) -> Vec<library_stats::Photo<'_>> {
         .map(|photo| library_stats::Photo {
             folder: &photo.folder,
             size: photo.file.size,
-            modified_day: photo.file.modified.map(|time| library_stats::local_day(negs_library::cull::seconds_of(time))),
+            modified_day: photo
+                .file
+                .modified
+                .map(|time| library_stats::local_day(negs_library::cull::seconds_of(time))),
             rating: photo.rating,
             flag: photo.flag,
             missing: photo.missing,
@@ -2753,19 +3526,34 @@ fn stats_photos(app: &NegsApp) -> Vec<library_stats::Photo<'_>> {
 /// The Statistics page (`LibraryStatsView`): totals, the shooting calendar,
 /// cameras, lenses, culling, the library's own facts, the four histograms and
 /// folders, in the Mac's order. A row opens the sheet on what it names.
-fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx: &mut Context<NegsApp>) -> AnyElement {
+fn statistics(
+    app: &mut NegsApp,
+    theme: &GpuiTheme,
+    _width: f32,
+    height: f32,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let stats = {
         let photos = stats_photos(app);
-        Stats::of(&photos, app.library.stats_range, app.model.browse.settings(), library_stats::today())
+        Stats::of(
+            &photos,
+            app.library.stats_range,
+            app.model.browse.settings(),
+            library_stats::today(),
+        )
     };
     let analyzing = app.model.cull.running;
     let (done, total) = (app.model.cull.done, app.model.cull.total);
     // Every row carries the page's range, as the Mac passes its date filter.
-    let days = app.library.stats_range.date_filter(library_stats::today()).map(|filter| Days {
-        start: filter.start,
-        end: filter.end,
-        title: app.library.stats_range.title().to_string(),
-    });
+    let days = app
+        .library
+        .stats_range
+        .date_filter(library_stats::today())
+        .map(|filter| Days {
+            start: filter.start,
+            end: filter.end,
+            title: app.library.stats_range.title().to_string(),
+        });
 
     let head_font = theme.ui_font(FontWeight::BOLD);
     let title_font = theme.ui_font(FontWeight::BOLD);
@@ -2791,7 +3579,13 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .when(selected, |el| el.bg(theme.accent.opacity(0.18)))
-                .child(div().font(ui.clone()).text_size(px(9.5)).text_color(if selected { theme.paper } else { theme.dim }).child(range.title()))
+                .child(
+                    div()
+                        .font(ui.clone())
+                        .text_size(px(9.5))
+                        .text_color(if selected { theme.paper } else { theme.dim })
+                        .child(range.title()),
+                )
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.library.stats_range = range;
                     cx.notify();
@@ -2809,14 +3603,30 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(div().font(head_font.clone()).text_size(px(9.0)).text_color(theme.accent).child("LIBRARY STATISTICS"))
-                .child(div().font(title_font.clone()).text_size(px(24.0)).text_color(theme.paper).child("What you shoot"))
+                .child(
+                    div()
+                        .font(head_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(theme.accent)
+                        .child("LIBRARY STATISTICS"),
+                )
+                .child(
+                    div()
+                        .font(title_font.clone())
+                        .text_size(px(24.0))
+                        .text_color(theme.paper)
+                        .child("What you shoot"),
+                )
                 .child(
                     div()
                         .font(note_font.clone())
                         .text_size(px(10.0))
                         .text_color(theme.dim)
-                        .child(format!("{} photographs · {}", library_stats::count_text(stats.total), stats.span)),
+                        .child(format!(
+                            "{} photographs · {}",
+                            library_stats::count_text(stats.total),
+                            stats.span
+                        )),
                 ),
         )
         .child(
@@ -2825,16 +3635,30 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                 .items_center()
                 .gap(px(12.0))
                 .when(analyzing, |el| {
-                    el.child(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.dim).child(format!("{done}/{total}")))
+                    el.child(
+                        div()
+                            .font(note_font.clone())
+                            .text_size(px(9.5))
+                            .text_color(theme.dim)
+                            .child(format!("{done}/{total}")),
+                    )
                 })
                 .child(range_picker),
         );
 
-    let kpi = |title: &'static str, value: usize, detail: String, tint: Hsla, id: &'static str, scope: Scope| -> AnyElement {
+    let kpi = |title: &'static str,
+               value: usize,
+               detail: String,
+               tint: Hsla,
+               id: &'static str,
+               scope: Scope|
+     -> AnyElement {
         div()
             .id(id)
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+            .on_click(
+                cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)),
+            )
             .child(
                 div()
                     .p(px(12.0))
@@ -2845,16 +3669,37 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                     .flex()
                     .flex_col()
                     .gap(px(5.0))
-                    .child(div().font(head_font.clone()).text_size(px(8.0)).text_color(theme.dim).child(title))
-                    .child(div().font(title_font.clone()).text_size(px(25.0)).text_color(tint).child(library_stats::count_text(value)))
-                    .child(one_line(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(detail))),
+                    .child(
+                        div()
+                            .font(head_font.clone())
+                            .text_size(px(8.0))
+                            .text_color(theme.dim)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .font(title_font.clone())
+                            .text_size(px(25.0))
+                            .text_color(tint)
+                            .child(library_stats::count_text(value)),
+                    )
+                    .child(one_line(
+                        div()
+                            .font(note_font.clone())
+                            .text_size(px(9.0))
+                            .text_color(theme.dim)
+                            .child(detail),
+                    )),
             )
             .into_any_element()
     };
     let rejected_detail = if stats.total == 0 {
         "—".to_string()
     } else {
-        format!("{} of library", library_stats::percent(stats.rejects as f64 / stats.total as f64))
+        format!(
+            "{} of library",
+            library_stats::percent(stats.rejects as f64 / stats.total as f64)
+        )
     };
     let kpis = div()
         .flex()
@@ -2865,15 +3710,26 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             format!("{} analyzed", library_stats::count_text(stats.analyzed)),
             theme.paper,
             "stats-kpi-photographs",
-            Scope { set: Some(Set::All), days: days.clone(), ..Scope::default() },
+            Scope {
+                set: Some(Set::All),
+                days: days.clone(),
+                ..Scope::default()
+            },
         ))
         .child(kpi(
             "PICKS",
             stats.picks,
-            stats.keep_rate().map(|rate| format!("{} keep rate", library_stats::percent(rate))).unwrap_or_else(|| "No decisions".into()),
+            stats
+                .keep_rate()
+                .map(|rate| format!("{} keep rate", library_stats::percent(rate)))
+                .unwrap_or_else(|| "No decisions".into()),
             theme.accent,
             "stats-kpi-picks",
-            Scope { set: Some(Set::Picks), days: days.clone(), ..Scope::default() },
+            Scope {
+                set: Some(Set::Picks),
+                days: days.clone(),
+                ..Scope::default()
+            },
         ))
         .child(kpi(
             "REJECTED",
@@ -2881,103 +3737,187 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             rejected_detail,
             theme.warn,
             "stats-kpi-rejected",
-            Scope { set: Some(Set::Rejected), days: days.clone(), ..Scope::default() },
+            Scope {
+                set: Some(Set::Rejected),
+                days: days.clone(),
+                ..Scope::default()
+            },
         ))
         .child(kpi(
             "UNRATED",
             stats.unrated,
-            format!("{} at five stars", library_stats::count_text(stats.five_star)),
+            format!(
+                "{} at five stars",
+                library_stats::count_text(stats.five_star)
+            ),
             theme.paper,
             "stats-kpi-unrated",
-            Scope { set: Some(Set::Unrated), days: days.clone(), ..Scope::default() },
+            Scope {
+                set: Some(Set::Unrated),
+                days: days.clone(),
+                ..Scope::default()
+            },
         ));
 
     // The calendar: latest 24 months until asked for all, as the Mac caps it.
-    let months: Vec<&library_stats::Month> = if app.library.stats_all_months || stats.calendar_months.len() <= 24 {
-        stats.calendar_months.iter().collect()
-    } else {
-        stats.calendar_months.iter().skip(stats.calendar_months.len() - 24).collect()
-    };
+    let months: Vec<&library_stats::Month> =
+        if app.library.stats_all_months || stats.calendar_months.len() <= 24 {
+            stats.calendar_months.iter().collect()
+        } else {
+            stats
+                .calendar_months
+                .iter()
+                .skip(stats.calendar_months.len() - 24)
+                .collect()
+        };
     let calendar_note = if stats.calendar_months.len() > 24 && !app.library.stats_all_months {
         format!("Latest 24 of {} months", stats.calendar_months.len())
     } else {
         stats.calendar_title.to_string()
     };
     let mut grid = div().flex().flex_col().gap(px(2.0));
-    let mut weekday_row = div().flex().items_center().gap(px(2.0)).child(div().w(px(46.0)));
+    let mut weekday_row = div()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .child(div().w(px(46.0)));
     for letter in ["S", "M", "T", "W", "T", "F", "S"] {
         weekday_row = weekday_row.child(
-            div()
-                .w(px(9.0))
-                .flex()
-                .justify_center()
-                .child(div().font(note_font.clone()).text_size(px(7.5)).text_color(theme.dim).child(letter)),
+            div().w(px(9.0)).flex().justify_center().child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(7.5))
+                    .text_color(theme.dim)
+                    .child(letter),
+            ),
         );
     }
     grid = grid.child(weekday_row);
     for month in &months {
-        let mut row = div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .child(div().w(px(46.0)).child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(month.label.clone())));
+        let mut row = div().flex().items_center().gap(px(2.0)).child(
+            div().w(px(46.0)).child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(8.5))
+                    .text_color(theme.dim)
+                    .child(month.label.clone()),
+            ),
+        );
         for cell in &month.days {
             let square = match cell {
                 Some(day) if day.count > 0 => {
-                    let ratio = ((1.0 + day.count as f64).ln() / (1.0 + stats.calendar_max.max(1) as f64).ln()) as f32;
+                    let ratio = ((1.0 + day.count as f64).ln()
+                        / (1.0 + stats.calendar_max.max(1) as f64).ln())
+                        as f32;
                     let scope = Scope {
                         dated: true,
-                        days: Some(Days { start: day.date, end: day.date + 1, title: library_stats::day_text(day.date) }),
+                        days: Some(Days {
+                            start: day.date,
+                            end: day.date + 1,
+                            title: library_stats::day_text(day.date),
+                        }),
                         ..Scope::default()
                     };
                     div()
                         .id(SharedString::from(format!("stats-day-{}", day.date)))
                         .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
-                        .child(div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.accent.opacity(0.25 + 0.75 * ratio)))
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            open_stats_row(this, scope.clone(), cx)
+                        }))
+                        .child(
+                            div()
+                                .w(px(9.0))
+                                .h(px(9.0))
+                                .rounded(px(1.5))
+                                .bg(theme.accent.opacity(0.25 + 0.75 * ratio)),
+                        )
                         .into_any_element()
                 }
-                Some(_) => div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.track.opacity(0.25)).into_any_element(),
+                Some(_) => div()
+                    .w(px(9.0))
+                    .h(px(9.0))
+                    .rounded(px(1.5))
+                    .bg(theme.track.opacity(0.25))
+                    .into_any_element(),
                 None => div().w(px(9.0)).h(px(9.0)).into_any_element(),
             };
             row = row.child(square);
         }
         grid = grid.child(row);
     }
-    let mut legend = div().flex().items_center().gap(px(4.0)).child(div().font(note_font.clone()).text_size(px(8.0)).text_color(theme.dim).child("Less"));
+    let mut legend = div().flex().items_center().gap(px(4.0)).child(
+        div()
+            .font(note_font.clone())
+            .text_size(px(8.0))
+            .text_color(theme.dim)
+            .child("Less"),
+    );
     for opacity in [0.15f32, 0.35, 0.55, 0.8, 1.0] {
-        legend = legend.child(div().w(px(9.0)).h(px(9.0)).rounded(px(1.5)).bg(theme.accent.opacity(opacity)));
-    }
-    legend = legend.child(div().font(note_font.clone()).text_size(px(8.0)).text_color(theme.dim).child("More"));
-    let calendar_body = div()
-        .flex()
-        .items_start()
-        .gap(px(18.0))
-        .child(grid)
-        .child(
+        legend = legend.child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child({
-                    let scope = Scope { dated: true, days: days.clone(), ..Scope::default() };
-                    div()
-                        .id("stats-calendar-total")
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
-                        .child(div().font(title_font.clone()).text_size(px(22.0)).text_color(theme.paper).child(library_stats::count_text(stats.calendar_frames)))
-                })
-                .child(
-                    div()
-                        .font(note_font.clone())
-                        .text_size(px(9.0))
-                        .text_color(theme.dim)
-                        .child(format!("photographs on {} shooting days", stats.calendar_days)),
-                )
-                .child(legend)
-                .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child("Each row is a month; each square a day.")),
+                .w(px(9.0))
+                .h(px(9.0))
+                .rounded(px(1.5))
+                .bg(theme.accent.opacity(opacity)),
         );
-    let mut calendar_card = stats_card(theme, "SHOOTING CALENDAR", Some(calendar_note), calendar_body.into_any_element());
+    }
+    legend = legend.child(
+        div()
+            .font(note_font.clone())
+            .text_size(px(8.0))
+            .text_color(theme.dim)
+            .child("More"),
+    );
+    let calendar_body = div().flex().items_start().gap(px(18.0)).child(grid).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child({
+                let scope = Scope {
+                    dated: true,
+                    days: days.clone(),
+                    ..Scope::default()
+                };
+                div()
+                    .id("stats-calendar-total")
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        open_stats_row(this, scope.clone(), cx)
+                    }))
+                    .child(
+                        div()
+                            .font(title_font.clone())
+                            .text_size(px(22.0))
+                            .text_color(theme.paper)
+                            .child(library_stats::count_text(stats.calendar_frames)),
+                    )
+            })
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(9.0))
+                    .text_color(theme.dim)
+                    .child(format!(
+                        "photographs on {} shooting days",
+                        stats.calendar_days
+                    )),
+            )
+            .child(legend)
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(8.5))
+                    .text_color(theme.dim)
+                    .child("Each row is a month; each square a day."),
+            ),
+    );
+    let mut calendar_card = stats_card(
+        theme,
+        "SHOOTING CALENDAR",
+        Some(calendar_note),
+        calendar_body.into_any_element(),
+    );
     if stats.calendar_months.len() > 24 {
         let expanded = app.library.stats_all_months;
         calendar_card = div()
@@ -2985,23 +3925,45 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(calendar_card)
-            .child(more_button(theme, "stats-months-more", expanded, stats.calendar_months.len(), cx, |this| {
-                this.library.stats_all_months = !this.library.stats_all_months;
-            }))
+            .child(more_button(
+                theme,
+                "stats-months-more",
+                expanded,
+                stats.calendar_months.len(),
+                cx,
+                |this| {
+                    this.library.stats_all_months = !this.library.stats_all_months;
+                },
+            ))
             .into_any_element();
     }
 
     // Cameras and lenses: seven rows each until asked for all.
     let mut cameras_body = div().flex().flex_col().gap(px(7.0));
     if stats.cameras.is_empty() {
-        cameras_body = cameras_body.child(empty_note(theme, "Analyze frames to read camera names."));
+        cameras_body =
+            cameras_body.child(empty_note(theme, "Analyze frames to read camera names."));
     } else {
-        for row in stats_gear_rows(theme, &stats.cameras, app.library.stats_all_cameras, 7, false, days.clone(), cx) {
+        for row in stats_gear_rows(
+            theme,
+            &stats.cameras,
+            app.library.stats_all_cameras,
+            7,
+            false,
+            days.clone(),
+            cx,
+        ) {
             cameras_body = cameras_body.child(row);
         }
     }
-    let cameras_note = (!stats.cameras.is_empty()).then(|| format!("{} bodies", stats.cameras.len()));
-    let mut cameras_card = stats_card(theme, "CAMERAS", cameras_note, cameras_body.into_any_element());
+    let cameras_note =
+        (!stats.cameras.is_empty()).then(|| format!("{} bodies", stats.cameras.len()));
+    let mut cameras_card = stats_card(
+        theme,
+        "CAMERAS",
+        cameras_note,
+        cameras_body.into_any_element(),
+    );
     if stats.cameras.len() > 7 {
         let expanded = app.library.stats_all_cameras;
         cameras_card = div()
@@ -3009,9 +3971,16 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(cameras_card)
-            .child(more_button(theme, "stats-cameras-more", expanded, stats.cameras.len(), cx, |this| {
-                this.library.stats_all_cameras = !this.library.stats_all_cameras;
-            }))
+            .child(more_button(
+                theme,
+                "stats-cameras-more",
+                expanded,
+                stats.cameras.len(),
+                cx,
+                |this| {
+                    this.library.stats_all_cameras = !this.library.stats_all_cameras;
+                },
+            ))
             .into_any_element();
     }
 
@@ -3019,14 +3988,25 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
     if stats.lenses.is_empty() {
         lenses_body = lenses_body.child(empty_note(theme, "Analyze frames to read lens names."));
     } else {
-        for row in stats_gear_rows(theme, &stats.lenses, app.library.stats_all_lenses, 7, true, days.clone(), cx) {
+        for row in stats_gear_rows(
+            theme,
+            &stats.lenses,
+            app.library.stats_all_lenses,
+            7,
+            true,
+            days.clone(),
+            cx,
+        ) {
             lenses_body = lenses_body.child(row);
         }
     }
     if stats.lens_missing > 0 {
         lenses_body = lenses_body.child(empty_note(
             theme,
-            &format!("Cached frames predate lens reading. Analyze All Again to fill {}.", stats.lens_missing),
+            &format!(
+                "Cached frames predate lens reading. Analyze All Again to fill {}.",
+                stats.lens_missing
+            ),
         ));
     }
     let lenses_note = (!stats.lenses.is_empty()).then(|| format!("{} lenses", stats.lenses.len()));
@@ -3038,39 +4018,53 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(lenses_card)
-            .child(more_button(theme, "stats-lenses-more", expanded, stats.lenses.len(), cx, |this| {
-                this.library.stats_all_lenses = !this.library.stats_all_lenses;
-            }))
+            .child(more_button(
+                theme,
+                "stats-lenses-more",
+                expanded,
+                stats.lenses.len(),
+                cx,
+                |this| {
+                    this.library.stats_all_lenses = !this.library.stats_all_lenses;
+                },
+            ))
             .into_any_element();
     }
 
     // Culling: the keep rate, the flags, how much is analyzed, and the chips.
-    let mut culling_body = div()
-        .flex()
-        .flex_col()
-        .gap(px(7.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .font(title_font.clone())
-                        .text_size(px(26.0))
-                        .text_color(theme.accent)
-                        .child(stats.keep_rate().map(library_stats::percent).unwrap_or_else(|| "—".into())),
-                )
-                .child(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.dim).child("keep rate"))
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .font(note_font.clone())
-                        .text_size(px(9.0))
-                        .text_color(theme.dim)
-                        .child(format!("{} picks · {} rejects", stats.picks, stats.rejects)),
-                ),
-        );
+    let mut culling_body = div().flex().flex_col().gap(px(7.0)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .font(title_font.clone())
+                    .text_size(px(26.0))
+                    .text_color(theme.accent)
+                    .child(
+                        stats
+                            .keep_rate()
+                            .map(library_stats::percent)
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+            )
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(9.5))
+                    .text_color(theme.dim)
+                    .child("keep rate"),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .font(note_font.clone())
+                    .text_size(px(9.0))
+                    .text_color(theme.dim)
+                    .child(format!("{} picks · {} rejects", stats.picks, stats.rejects)),
+            ),
+    );
     let total = stats.total.max(1) as f32;
     culling_body = culling_body.child(
         div()
@@ -3079,9 +4073,30 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .rounded(px(3.0))
             .overflow_hidden()
             .flex()
-            .when(stats.picks > 0, |el| el.child(div().h_full().bg(theme.accent).w(relative(stats.picks as f32 / total))))
-            .when(stats.rejects > 0, |el| el.child(div().h_full().bg(theme.warn).w(relative(stats.rejects as f32 / total))))
-            .when(stats.unflagged > 0, |el| el.child(div().h_full().bg(theme.track.opacity(0.45)).w(relative(stats.unflagged as f32 / total)))),
+            .when(stats.picks > 0, |el| {
+                el.child(
+                    div()
+                        .h_full()
+                        .bg(theme.accent)
+                        .w(relative(stats.picks as f32 / total)),
+                )
+            })
+            .when(stats.rejects > 0, |el| {
+                el.child(
+                    div()
+                        .h_full()
+                        .bg(theme.warn)
+                        .w(relative(stats.rejects as f32 / total)),
+                )
+            })
+            .when(stats.unflagged > 0, |el| {
+                el.child(
+                    div()
+                        .h_full()
+                        .bg(theme.track.opacity(0.45))
+                        .w(relative(stats.unflagged as f32 / total)),
+                )
+            }),
     );
     culling_body = culling_body.child(
         div()
@@ -3093,7 +4108,13 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child("Analyzed"))
+                    .child(
+                        div()
+                            .font(note_font.clone())
+                            .text_size(px(9.0))
+                            .text_color(theme.dim)
+                            .child("Analyzed"),
+                    )
                     .child(
                         div()
                             .font(note_font.clone())
@@ -3102,124 +4123,302 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
                             .child(format!("{}/{}", stats.analyzed, stats.total)),
                     ),
             )
-            .child(stats_bar(theme, stats.analyzed as f64, stats.total.max(1) as f64, theme.accent.opacity(0.55))),
+            .child(stats_bar(
+                theme,
+                stats.analyzed as f64,
+                stats.total.max(1) as f64,
+                theme.accent.opacity(0.55),
+            )),
     );
-    let metric = |title: &'static str, value: usize, warn: bool, scope: Option<Scope>| -> AnyElement {
-        let card = div()
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .child(div().w(px(4.0)).h(px(4.0)).rounded(px(2.0)).bg(if warn && value > 0 { theme.warn } else { theme.track }))
-            .child(one_line(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(title)))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .font(note_font.clone())
-                    .text_size(px(9.0))
-                    .text_color(if warn && value > 0 { theme.warn } else { theme.label })
-                    .child(value.to_string()),
-            );
-        // An empty metric has nothing to open, as the Mac's rows have it.
-        match scope.filter(|_| value > 0) {
-            Some(scope) => div()
-                .id(SharedString::from(format!("stats-cull-{title}")))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
-                .child(card)
-                .into_any_element(),
-            None => card.into_any_element(),
-        }
-    };
+    let metric =
+        |title: &'static str, value: usize, warn: bool, scope: Option<Scope>| -> AnyElement {
+            let card = div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .w(px(4.0))
+                        .h(px(4.0))
+                        .rounded(px(2.0))
+                        .bg(if warn && value > 0 {
+                            theme.warn
+                        } else {
+                            theme.track
+                        }),
+                )
+                .child(one_line(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(8.5))
+                        .text_color(theme.dim)
+                        .child(title),
+                ))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(if warn && value > 0 {
+                            theme.warn
+                        } else {
+                            theme.label
+                        })
+                        .child(value.to_string()),
+                );
+            // An empty metric has nothing to open, as the Mac's rows have it.
+            match scope.filter(|_| value > 0) {
+                Some(scope) => div()
+                    .id(SharedString::from(format!("stats-cull-{title}")))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        open_stats_row(this, scope.clone(), cx)
+                    }))
+                    .child(card)
+                    .into_any_element(),
+                None => card.into_any_element(),
+            }
+        };
     let metrics = [
         ("Blurry", stats.blurry, true, Some(CullFilter::Blurry)),
-        ("Exposure", stats.exposure_issues, true, Some(CullFilter::Exposure)),
-        ("Back focus", stats.back_focus, true, Some(CullFilter::BackFocus)),
-        ("Closed eyes", stats.closed_eyes, true, Some(CullFilter::ClosedEyes)),
-        ("In duplicate groups", stats.duplicates, false, Some(CullFilter::Duplicates)),
+        (
+            "Exposure",
+            stats.exposure_issues,
+            true,
+            Some(CullFilter::Exposure),
+        ),
+        (
+            "Back focus",
+            stats.back_focus,
+            true,
+            Some(CullFilter::BackFocus),
+        ),
+        (
+            "Closed eyes",
+            stats.closed_eyes,
+            true,
+            Some(CullFilter::ClosedEyes),
+        ),
+        (
+            "In duplicate groups",
+            stats.duplicates,
+            false,
+            Some(CullFilter::Duplicates),
+        ),
         ("Five stars", stats.five_star, false, None),
     ];
     for pair in metrics.chunks(2) {
         let mut row = div().flex().gap(px(7.0));
         for (title, value, warn, cull) in pair {
             let scope = match cull {
-                Some(filter) => Some(Scope { cull: Some(*filter), days: days.clone(), ..Scope::default() }),
-                None => Some(Scope { set: Some(Set::FiveStars), days: days.clone(), ..Scope::default() }),
+                Some(filter) => Some(Scope {
+                    cull: Some(*filter),
+                    days: days.clone(),
+                    ..Scope::default()
+                }),
+                None => Some(Scope {
+                    set: Some(Set::FiveStars),
+                    days: days.clone(),
+                    ..Scope::default()
+                }),
             };
-            row = row.child(div().flex_1().min_w(px(0.0)).child(metric(*title, *value, *warn, scope)));
+            row = row.child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(metric(*title, *value, *warn, scope)),
+            );
         }
         culling_body = culling_body.child(row);
     }
     if stats.analyzed == 0 {
-        culling_body = culling_body.child(empty_note(theme, "Analyze frames to fill culling progress."));
+        culling_body = culling_body.child(empty_note(
+            theme,
+            "Analyze frames to fill culling progress.",
+        ));
     }
-    let culling_card = stats_card(theme, "CULLING", Some(format!("{} of {} analyzed", stats.analyzed, stats.total)), culling_body.into_any_element());
+    let culling_card = stats_card(
+        theme,
+        "CULLING",
+        Some(format!("{} of {} analyzed", stats.analyzed, stats.total)),
+        culling_body.into_any_element(),
+    );
 
     // The library's own facts.
-    let fact = |title: &'static str, value: String, scope: Option<Scope>| -> AnyElement {
-        let row = div()
-            .flex()
-            .items_start()
-            .gap(px(8.0))
-            .child(div().w(px(88.0)).font(note_font.clone()).text_size(px(9.0)).text_color(theme.dim).child(title))
-            .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(value)));
-        // Culling has no action on Mac; every other fact opens sheet.
-        match scope {
-            Some(scope) => div()
-                .id(SharedString::from(format!("stats-fact-{title}")))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
-                .child(row)
-                .into_any_element(),
-            None => row.into_any_element(),
-        }
+    let fact =
+        |title: &'static str, value: String, scope: Option<Scope>| -> AnyElement {
+            let row = div()
+                .flex()
+                .items_start()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w(px(88.0))
+                        .font(note_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(theme.dim)
+                        .child(title),
+                )
+                .child(one_line(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.5))
+                        .text_color(theme.label)
+                        .child(value),
+                ));
+            // Culling has no action on Mac; every other fact opens sheet.
+            match scope {
+                Some(scope) => div()
+                    .id(SharedString::from(format!("stats-fact-{title}")))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        open_stats_row(this, scope.clone(), cx)
+                    }))
+                    .child(row)
+                    .into_any_element(),
+                None => row.into_any_element(),
+            }
+        };
+    let every_frame = Scope {
+        days: days.clone(),
+        ..Scope::default()
     };
-    let every_frame = Scope { days: days.clone(), ..Scope::default() };
-    let missing = Scope { set: Some(Set::Missing), days: days.clone(), ..Scope::default() };
+    let missing = Scope {
+        set: Some(Set::Missing),
+        days: days.clone(),
+        ..Scope::default()
+    };
     let library_body = div()
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .child(fact("Photographs", library_stats::count_text(stats.total), Some(every_frame.clone())))
-        .child(fact("On disk", byte_count(stats.total_bytes), Some(every_frame.clone())))
+        .child(fact(
+            "Photographs",
+            library_stats::count_text(stats.total),
+            Some(every_frame.clone()),
+        ))
+        .child(fact(
+            "On disk",
+            byte_count(stats.total_bytes),
+            Some(every_frame.clone()),
+        ))
         .child(fact("Missing", stats.missing.to_string(), Some(missing)))
         .child(fact("Capture span", stats.span.clone(), Some(every_frame)))
-        .child(fact("Culling", if stats.analyzed == 0 { "Not analyzed".into() } else { format!("{} analyzed", stats.analyzed) }, None))
+        .child(fact(
+            "Culling",
+            if stats.analyzed == 0 {
+                "Not analyzed".into()
+            } else {
+                format!("{} analyzed", stats.analyzed)
+            },
+            None,
+        ))
         .child(empty_note(theme, "Disk size is the files’ current size."));
-    let library_card = stats_card(theme, "LIBRARY", Some(format!("{} folders", stats.folder_count)), library_body.into_any_element());
+    let library_card = stats_card(
+        theme,
+        "LIBRARY",
+        Some(format!("{} folders", stats.folder_count)),
+        library_body.into_any_element(),
+    );
 
-    let focal_card = histogram_card(theme, "FOCAL LENGTH", Metric::Focal, &stats.focal_lengths, stats.analyzed, days.clone(), cx);
-    let aperture_card = histogram_card(theme, "APERTURE", Metric::Aperture, &stats.apertures, stats.analyzed, days.clone(), cx);
-    let shutter_card = histogram_card(theme, "SHUTTER", Metric::Shutter, &stats.shutters, stats.analyzed, days.clone(), cx);
-    let iso_card = histogram_card(theme, "ISO", Metric::Iso, &stats.isos, stats.analyzed, days.clone(), cx);
+    let focal_card = histogram_card(
+        theme,
+        "FOCAL LENGTH",
+        Metric::Focal,
+        &stats.focal_lengths,
+        stats.analyzed,
+        days.clone(),
+        cx,
+    );
+    let aperture_card = histogram_card(
+        theme,
+        "APERTURE",
+        Metric::Aperture,
+        &stats.apertures,
+        stats.analyzed,
+        days.clone(),
+        cx,
+    );
+    let shutter_card = histogram_card(
+        theme,
+        "SHUTTER",
+        Metric::Shutter,
+        &stats.shutters,
+        stats.analyzed,
+        days.clone(),
+        cx,
+    );
+    let iso_card = histogram_card(
+        theme,
+        "ISO",
+        Metric::Iso,
+        &stats.isos,
+        stats.analyzed,
+        days.clone(),
+        cx,
+    );
 
     let mut folders_body = div().flex().flex_col().gap(px(4.0));
     if stats.folders.is_empty() {
         folders_body = folders_body.child(empty_note(theme, "No photographs in this range."));
     } else {
-        let shown = if app.library.stats_all_folders { stats.folders.len() } else { stats.folders.len().min(8) };
+        let shown = if app.library.stats_all_folders {
+            stats.folders.len()
+        } else {
+            stats.folders.len().min(8)
+        };
         for folder in &stats.folders[..shown] {
-            let scope = Scope { folder: Some(folder.path.clone()), days: days.clone(), ..Scope::default() };
+            let scope = Scope {
+                folder: Some(folder.path.clone()),
+                days: days.clone(),
+                ..Scope::default()
+            };
             let id = format!("stats-folder-{}", folder.path);
             folders_body = folders_body.child(
                 div()
                     .id(SharedString::from(id))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        open_stats_row(this, scope.clone(), cx)
+                    }))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(6.0))
                             .py(px(2.0))
-                            .child(one_line(div().font(note_font.clone()).text_size(px(9.5)).text_color(theme.label).child(folder.name.clone())))
+                            .child(one_line(
+                                div()
+                                    .font(note_font.clone())
+                                    .text_size(px(9.5))
+                                    .text_color(theme.label)
+                                    .child(folder.name.clone()),
+                            ))
                             .child(div().flex_1())
-                            .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(byte_count(folder.bytes)))
-                            .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.paper).child(folder.count.to_string())),
+                            .child(
+                                div()
+                                    .font(note_font.clone())
+                                    .text_size(px(8.5))
+                                    .text_color(theme.dim)
+                                    .child(byte_count(folder.bytes)),
+                            )
+                            .child(
+                                div()
+                                    .font(note_font.clone())
+                                    .text_size(px(9.0))
+                                    .text_color(theme.paper)
+                                    .child(folder.count.to_string()),
+                            ),
                     ),
             );
         }
     }
-    let mut folders_card = stats_card(theme, "FOLDERS", Some(format!("{} folders", stats.folder_count)), folders_body.into_any_element());
+    let mut folders_card = stats_card(
+        theme,
+        "FOLDERS",
+        Some(format!("{} folders", stats.folder_count)),
+        folders_body.into_any_element(),
+    );
     if stats.folders.len() > 8 {
         let expanded = app.library.stats_all_folders;
         folders_card = div()
@@ -3227,9 +4426,16 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
             .flex_col()
             .gap(px(4.0))
             .child(folders_card)
-            .child(more_button(theme, "stats-folders-more", expanded, stats.folders.len(), cx, |this| {
-                this.library.stats_all_folders = !this.library.stats_all_folders;
-            }))
+            .child(more_button(
+                theme,
+                "stats-folders-more",
+                expanded,
+                stats.folders.len(),
+                cx,
+                |this| {
+                    this.library.stats_all_folders = !this.library.stats_all_folders;
+                },
+            ))
             .into_any_element();
     }
 
@@ -3242,10 +4448,34 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
         .child(header)
         .child(kpis)
         .child(calendar_card)
-        .child(div().flex().gap(px(12.0)).child(cameras_card).child(lenses_card))
-        .child(div().flex().gap(px(12.0)).child(culling_card).child(library_card))
-        .child(div().flex().gap(px(12.0)).child(focal_card).child(aperture_card))
-        .child(div().flex().gap(px(12.0)).child(shutter_card).child(iso_card))
+        .child(
+            div()
+                .flex()
+                .gap(px(12.0))
+                .child(cameras_card)
+                .child(lenses_card),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(12.0))
+                .child(culling_card)
+                .child(library_card),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(12.0))
+                .child(focal_card)
+                .child(aperture_card),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(12.0))
+                .child(shutter_card)
+                .child(iso_card),
+        )
         .child(folders_card);
 
     let page = div()
@@ -3273,7 +4503,12 @@ fn statistics(app: &mut NegsApp, theme: &GpuiTheme, _width: f32, height: f32, cx
 }
 
 /// One Statistics card: its title, an optional note, and its body.
-fn stats_card(theme: &GpuiTheme, title: &'static str, note: Option<String>, body: AnyElement) -> AnyElement {
+fn stats_card(
+    theme: &GpuiTheme,
+    title: &'static str,
+    note: Option<String>,
+    body: AnyElement,
+) -> AnyElement {
     let head_font = theme.ui_font(FontWeight::BOLD);
     let note_font = theme.ui_font(FontWeight::NORMAL);
     div()
@@ -3293,8 +4528,20 @@ fn stats_card(theme: &GpuiTheme, title: &'static str, note: Option<String>, body
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
-                .child(div().font(head_font).text_size(px(8.5)).text_color(theme.dim).child(title))
-                .child(one_line(div().font(note_font).text_size(px(8.5)).text_color(theme.dim).child(note.unwrap_or_default()))),
+                .child(
+                    div()
+                        .font(head_font)
+                        .text_size(px(8.5))
+                        .text_color(theme.dim)
+                        .child(title),
+                )
+                .child(one_line(
+                    div()
+                        .font(note_font)
+                        .text_size(px(8.5))
+                        .text_color(theme.dim)
+                        .child(note.unwrap_or_default()),
+                )),
         )
         .child(body)
         .into_any_element()
@@ -3302,7 +4549,11 @@ fn stats_card(theme: &GpuiTheme, title: &'static str, note: Option<String>, body
 
 /// A five-pixel bar: `value` of `max`, tinted.
 fn stats_bar(theme: &GpuiTheme, value: f64, max: f64, tint: Hsla) -> AnyElement {
-    let ratio = if max > 0.0 { (value / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let ratio = if max > 0.0 {
+        (value / max).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
     div()
         .h(px(5.0))
         .w_full()
@@ -3333,7 +4584,11 @@ fn stats_gear_rows(
     cx: &mut Context<NegsApp>,
 ) -> Vec<AnyElement> {
     let max = gears.iter().map(|gear| gear.count).max().unwrap_or(1);
-    let shown = if expanded { gears } else { &gears[..gears.len().min(limit)] };
+    let shown = if expanded {
+        gears
+    } else {
+        &gears[..gears.len().min(limit)]
+    };
     shown
         .iter()
         .map(|gear| {
@@ -3346,11 +4601,19 @@ fn stats_gear_rows(
                 days: days.clone(),
                 ..Scope::default()
             };
-            let id = format!("stats-{}-{}", if lens { "lens" } else { "camera" }, gear.name);
+            let id = format!(
+                "stats-{}-{}",
+                if lens { "lens" } else { "camera" },
+                gear.name
+            );
             div()
                 .id(SharedString::from(id))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                .on_click(
+                    cx.listener(move |this, _, _window, cx| {
+                        open_stats_row(this, scope.clone(), cx)
+                    }),
+                )
                 .child(gear_row(theme, gear, max))
                 .into_any_element()
         })
@@ -3370,20 +4633,40 @@ fn gear_row(theme: &GpuiTheme, gear: &Gear, max: usize) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(one_line(div().font(name_font).text_size(px(9.5)).text_color(theme.label).child(gear.name.clone())))
+                .child(one_line(
+                    div()
+                        .font(name_font)
+                        .text_size(px(9.5))
+                        .text_color(theme.label)
+                        .child(gear.name.clone()),
+                ))
                 .child(div().flex_1())
-                .child(div().font(note_font.clone()).text_size(px(9.0)).text_color(theme.paper).child(gear.count.to_string()))
+                .child(
+                    div()
+                        .font(note_font.clone())
+                        .text_size(px(9.0))
+                        .text_color(theme.paper)
+                        .child(gear.count.to_string()),
+                )
                 .when(gear.keep_rate().is_some(), |el| {
                     el.child(
                         div()
                             .font(note_font.clone())
                             .text_size(px(8.5))
                             .text_color(theme.dim)
-                            .child(format!("{} keep", library_stats::percent(gear.keep_rate().unwrap_or(0.0)))),
+                            .child(format!(
+                                "{} keep",
+                                library_stats::percent(gear.keep_rate().unwrap_or(0.0))
+                            )),
                     )
                 }),
         )
-        .child(stats_bar(theme, gear.count as f64, max as f64, theme.accent))
+        .child(stats_bar(
+            theme,
+            gear.count as f64,
+            max as f64,
+            theme.accent,
+        ))
         .into_any_element()
 }
 
@@ -3414,31 +4697,59 @@ fn histogram_card(
                         .flex()
                         .items_center()
                         .gap(px(4.0))
-                        .child(one_line(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.label).child(bucket.label)))
+                        .child(one_line(
+                            div()
+                                .font(note_font.clone())
+                                .text_size(px(8.5))
+                                .text_color(theme.label)
+                                .child(bucket.label),
+                        ))
                         .child(div().flex_1())
-                        .child(div().font(note_font.clone()).text_size(px(8.5)).text_color(theme.dim).child(bucket.count.to_string())),
+                        .child(
+                            div()
+                                .font(note_font.clone())
+                                .text_size(px(8.5))
+                                .text_color(theme.dim)
+                                .child(bucket.count.to_string()),
+                        ),
                 )
-                .child(stats_bar(theme, bucket.count as f64, max as f64, theme.accent.opacity(0.8)));
+                .child(stats_bar(
+                    theme,
+                    bucket.count as f64,
+                    max as f64,
+                    theme.accent.opacity(0.8),
+                ));
             // An empty bar has nothing to open, as the Mac's page has it.
             let bar = if bucket.count == 0 {
                 bar.into_any_element()
             } else {
                 let scope = Scope {
-                    stat: Some(StatFilter { metric, index, title: bucket.label.to_string() }),
+                    stat: Some(StatFilter {
+                        metric,
+                        index,
+                        title: bucket.label.to_string(),
+                    }),
                     days: days.clone(),
                     ..Scope::default()
                 };
                 div()
                     .id(SharedString::from(format!("stats-bar-{title}-{index}")))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| open_stats_row(this, scope.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        open_stats_row(this, scope.clone(), cx)
+                    }))
                     .child(bar)
                     .into_any_element()
             };
             body = body.child(bar);
         }
     }
-    stats_card(theme, title, Some(format!("{analyzed} analyzed frames")), body.into_any_element())
+    stats_card(
+        theme,
+        title,
+        Some(format!("{analyzed} analyzed frames")),
+        body.into_any_element(),
+    )
 }
 
 /// A card's quiet line: what to do, or what the numbers leave out.
@@ -3452,7 +4763,14 @@ fn empty_note(theme: &GpuiTheme, text: &str) -> AnyElement {
 }
 
 /// "Show all N" / "Show less", as the Mac's cards carry it.
-fn more_button(theme: &GpuiTheme, id: &'static str, expanded: bool, total: usize, cx: &mut Context<NegsApp>, toggle: impl Fn(&mut NegsApp) + 'static) -> AnyElement {
+fn more_button(
+    theme: &GpuiTheme,
+    id: &'static str,
+    expanded: bool,
+    total: usize,
+    cx: &mut Context<NegsApp>,
+    toggle: impl Fn(&mut NegsApp) + 'static,
+) -> AnyElement {
     let font = theme.ui_font(FontWeight::NORMAL);
     div()
         .id(id)
@@ -3460,7 +4778,11 @@ fn more_button(theme: &GpuiTheme, id: &'static str, expanded: bool, total: usize
         .font(font)
         .text_size(px(9.0))
         .text_color(theme.accent)
-        .child(if expanded { "Show less".to_string() } else { format!("Show all {total}") })
+        .child(if expanded {
+            "Show less".to_string()
+        } else {
+            format!("Show all {total}")
+        })
         .on_click(cx.listener(move |this, _, _window, cx| {
             toggle(this);
             cx.notify();
@@ -3468,7 +4790,14 @@ fn more_button(theme: &GpuiTheme, id: &'static str, expanded: bool, total: usize
         .into_any_element()
 }
 
-fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
+fn review(
+    app: &mut NegsApp,
+    theme: &GpuiTheme,
+    width: f32,
+    height: f32,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let cards = cards(app);
     let note_font = theme.ui_font(FontWeight::NORMAL);
     let review_font = theme.ui_font(FontWeight::BOLD);
@@ -3476,7 +4805,8 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
     let caption_font = theme.ui_font(FontWeight::MEDIUM);
     let tech_font = theme.ui_font(FontWeight::NORMAL);
     let tag_font = theme.ui_font(FontWeight::MEDIUM);
-    let (note_size, review_size, name_size, caption_size, tech_size, tag_size) = (9.5, 9.0, 11.0, 10.5, 9.0, 9.0);
+    let (note_size, review_size, name_size, caption_size, tech_size, tag_size) =
+        (9.5, 9.0, 11.0, 10.5, 9.0, 9.0);
 
     if cards.is_empty() {
         return div()
@@ -3497,12 +4827,19 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                     .text_color(theme.dim)
                     .child("Nothing to review here."),
             )
-            .child(word_button(theme, "library-review-back-empty", "Library", false, cx, |this, window, cx| {
-                this.library.page = Page::Photos;
-                window.focus(&cx.focus_handle(), cx);
-                this.after_model_update(cx);
-                cx.notify();
-            }))
+            .child(word_button(
+                theme,
+                "library-review-back-empty",
+                "Library",
+                false,
+                cx,
+                |this, window, cx| {
+                    this.library.page = Page::Photos;
+                    window.focus(&cx.focus_handle(), cx);
+                    this.after_model_update(cx);
+                    cx.notify();
+                },
+            ))
             .into_any_element();
     }
 
@@ -3515,7 +4852,11 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
     let item = card.item();
 
     // The stage's picture, and the filmstrip's frames.
-    let want = Want { item: item.clone(), key: None, loose: None };
+    let want = Want {
+        item: item.clone(),
+        key: None,
+        loose: None,
+    };
     {
         let borrows = [&want];
         app.thumbs.read(&borrows, ThumbSize::Large);
@@ -3531,7 +4872,14 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
     }
     app.library.review_from = from;
     let end = (from + span).min(cards.len());
-    let strip_wants: Vec<Want> = cards[from..end].iter().map(|card| Want { item: card.item(), key: None, loose: None }).collect();
+    let strip_wants: Vec<Want> = cards[from..end]
+        .iter()
+        .map(|card| Want {
+            item: card.item(),
+            key: None,
+            loose: None,
+        })
+        .collect();
     {
         let borrows: Vec<&Want> = strip_wants.iter().collect();
         app.thumbs.read(&borrows, ThumbSize::Strip);
@@ -3548,11 +4896,19 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
             .bg(theme.panel)
             .border_b_1()
             .border_color(theme.line)
-            .child(review_button(theme, "library-review-back", "‹ Library", false, false, cx, |this, _window, cx| {
-                this.library.page = Page::Photos;
-                this.after_model_update(cx);
-                cx.notify()
-            }))
+            .child(review_button(
+                theme,
+                "library-review-back",
+                "‹ Library",
+                false,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.library.page = Page::Photos;
+                    this.after_model_update(cx);
+                    cx.notify()
+                },
+            ))
             .child(div().h(px(18.0)).w(px(1.0)).bg(theme.line))
             .child(
                 div()
@@ -3576,16 +4932,32 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
                     .text_color(theme.dim)
                     .child(format!("{} / {}", index + 1, cards.len())),
             )
-            .child(review_button(theme, "library-review-details", "Details", app.library.details, false, cx, |this, _window, cx| {
-                this.library.details = !this.library.details;
-                cx.notify()
-            }))
-            .child(review_button(theme, "library-review-develop", "Develop", true, true, cx, move |this, window, cx| {
-                let item = this.model.browse.selection().current().cloned();
-                if let Some(item) = item {
-                    open_in_develop(this, item, window, cx);
-                }
-            }))
+            .child(review_button(
+                theme,
+                "library-review-details",
+                "Details",
+                app.library.details,
+                false,
+                cx,
+                |this, _window, cx| {
+                    this.library.details = !this.library.details;
+                    cx.notify()
+                },
+            ))
+            .child(review_button(
+                theme,
+                "library-review-develop",
+                "Develop",
+                true,
+                true,
+                cx,
+                move |this, window, cx| {
+                    let item = this.model.browse.selection().current().cloned();
+                    if let Some(item) = item {
+                        open_in_develop(this, item, window, cx);
+                    }
+                },
+            ))
     };
 
     let stage_picture: AnyElement = if card.missing {
@@ -3617,9 +4989,29 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
         .relative()
         .w_full()
         .bg(gpui::black())
-        .child(div().absolute().left(px(54.0)).right(px(54.0)).top(px(24.0)).bottom(px(24.0)).child(stage_picture))
-        .child(div().absolute().left(px(14.0)).top(px(step_top)).child(review_step(theme, "library-review-prev", "‹", -1, cx)))
-        .child(div().absolute().right(px(14.0)).top(px(step_top)).child(review_step(theme, "library-review-next", "›", 1, cx)))
+        .child(
+            div()
+                .absolute()
+                .left(px(54.0))
+                .right(px(54.0))
+                .top(px(24.0))
+                .bottom(px(24.0))
+                .child(stage_picture),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(14.0))
+                .top(px(step_top))
+                .child(review_step(theme, "library-review-prev", "‹", -1, cx)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(px(14.0))
+                .top(px(step_top))
+                .child(review_step(theme, "library-review-next", "›", 1, cx)),
+        )
         .child(
             div()
                 .absolute()
@@ -3685,7 +5077,17 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
         None
     };
 
-    let mut strip = div().h(px(REVIEW_STRIP)).flex_shrink_0().w_full().flex().items_center().gap(px(4.0)).px(px(10.0)).bg(theme.panel).border_t_1().border_color(theme.line);
+    let mut strip = div()
+        .h(px(REVIEW_STRIP))
+        .flex_shrink_0()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(10.0))
+        .bg(theme.panel)
+        .border_t_1()
+        .border_color(theme.line);
     for (offset, candidate) in cards[from..end].iter().enumerate() {
         let candidate_index = from + offset;
         let thumb = app.thumbs.shown(&strip_wants[offset], ThumbSize::Strip);
@@ -3693,14 +5095,20 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
         let is_current = candidate_index == index;
         strip = strip.child(
             div()
-                .id(SharedString::from(format!("library-review-frame-{candidate_index}")))
+                .id(SharedString::from(format!(
+                    "library-review-frame-{candidate_index}"
+                )))
                 .w(px(66.0))
                 .h(px(46.0))
                 .flex_shrink_0()
                 .rounded(px(3.5))
                 .overflow_hidden()
                 .border(px(if is_current { 1.6 } else { 0.7 }))
-                .border_color(if is_current { theme.paper } else { theme.line.opacity(0.55) })
+                .border_color(if is_current {
+                    theme.paper
+                } else {
+                    theme.line.opacity(0.55)
+                })
                 .cursor_pointer()
                 .when(candidate.flag == Some(Flag::Reject), |el| el.opacity(0.48))
                 .child(match thumb {
@@ -3724,14 +5132,26 @@ fn review(app: &mut NegsApp, theme: &GpuiTheme, width: f32, height: f32, _window
         .flex_col()
         .bg(theme.canvas)
         .child(header)
-        .child(div().flex_1().min_h_0().flex().flex_row().child(stage).children(rail))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .child(stage)
+                .children(rail),
+        )
         .child(strip)
         .into_any_element()
 }
 
 /// Dimensions · size · type, the line under a photograph (`libraryAssetTechnicalLine`).
 fn technical_line(card: &Card) -> String {
-    let kind = card.path.extension().map(|ext| ext.to_string_lossy().to_uppercase()).unwrap_or_default();
+    let kind = card
+        .path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_uppercase())
+        .unwrap_or_default();
     match (card.size.map(byte_count), kind.is_empty()) {
         (Some(bytes), false) => format!("{bytes}  ·  {kind}"),
         (Some(bytes), true) => bytes,
@@ -3759,11 +5179,29 @@ fn review_button(
         .items_center()
         .rounded(px(6.0))
         .border_1()
-        .border_color(if filled { theme.fill } else if active { theme.accent.opacity(0.4) } else { theme.line })
-        .bg(if filled { theme.fill } else if active { theme.subtle_active } else { theme.panel })
+        .border_color(if filled {
+            theme.fill
+        } else if active {
+            theme.accent.opacity(0.4)
+        } else {
+            theme.line
+        })
+        .bg(if filled {
+            theme.fill
+        } else if active {
+            theme.subtle_active
+        } else {
+            theme.panel
+        })
         .font(font)
         .text_size(px(10.0))
-        .text_color(if filled { theme.on_fill } else if active { theme.accent } else { theme.label })
+        .text_color(if filled {
+            theme.on_fill
+        } else if active {
+            theme.accent
+        } else {
+            theme.label
+        })
         .cursor_pointer()
         .child(word)
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
@@ -3771,7 +5209,13 @@ fn review_button(
 }
 
 /// A 34 pt round chevron over the Review stage.
-fn review_step(theme: &GpuiTheme, id: &'static str, word: &'static str, offset: isize, cx: &mut Context<NegsApp>) -> AnyElement {
+fn review_step(
+    theme: &GpuiTheme,
+    id: &'static str,
+    word: &'static str,
+    offset: isize,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let font = theme.ui_font(FontWeight::SEMIBOLD);
     let size = 12.0;
     div()
@@ -3800,7 +5244,10 @@ impl NegsApp {
     /// The one album-name flow: the heading, the add menu and File use it.
     pub fn begin_new_album(&mut self, cx: &mut Context<Self>) {
         self.library.new_album = true;
-        self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(cx.focus_handle(), ""));
+        self.library.new_folder = Some(crate::widgets::text_input::InlineTextState::new(
+            cx.focus_handle(),
+            "",
+        ));
         cx.notify();
     }
 
@@ -3849,7 +5296,10 @@ impl NegsApp {
             match answer {
                 Ok(Some(paths)) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.library.report = app.model.library_import(&paths).map(|report| report.summary());
+                        app.library.report = app
+                            .model
+                            .library_import(&paths)
+                            .map(|report| report.summary());
                         app.after_model_update(cx);
                         cx.notify();
                     });
@@ -3869,13 +5319,23 @@ impl NegsApp {
 
     /// Photo › Move to Trash… in the Library: asks first, then moves every
     /// chosen photograph and its sidecar to the bin as one undo step.
-    pub fn request_library_delete(&mut self, items: Option<Vec<Item>>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn request_library_delete(
+        &mut self,
+        items: Option<Vec<Item>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let items = items.unwrap_or_else(|| self.model.browse.targets());
-        let Some((plan, question, permanent)) = self.model.browse_delete_question(&items) else { return };
+        let Some((plan, question, permanent)) = self.model.browse_delete_question(&items) else {
+            return;
+        };
         let alert = Alert::new(
             question.message.clone(),
             Some(&question.information),
-            vec![Button::destructive(&question.button), Button::cancel("Cancel")],
+            vec![
+                Button::destructive(&question.button),
+                Button::cancel("Cancel"),
+            ],
         );
         let answer = self.ask(alert, cx);
         cx.spawn(async move |this, cx| {
@@ -3893,7 +5353,12 @@ impl NegsApp {
 }
 
 /// Opens the photograph in Develop, leaving the Library (`openPhoto`).
-pub fn open_in_develop(app: &mut NegsApp, item: Item, window: &mut Window, cx: &mut Context<NegsApp>) {
+pub fn open_in_develop(
+    app: &mut NegsApp,
+    item: Item,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     if !app.model.library_open(item) {
         return;
     }
@@ -3921,7 +5386,13 @@ pub(crate) fn begin_review(app: &mut NegsApp, window: &mut Window, cx: &mut Cont
 
 /// ← and → in Review, wrapping at the ends (`stepReview`).
 fn step_review(app: &mut NegsApp, offset: isize, _window: &mut Window, cx: &mut Context<NegsApp>) {
-    let order: Vec<Item> = app.model.browse.shown().iter().map(|photo| photo.item()).collect();
+    let order: Vec<Item> = app
+        .model
+        .browse
+        .shown()
+        .iter()
+        .map(|photo| photo.item())
+        .collect();
     if order.is_empty() {
         return;
     }
@@ -3941,7 +5412,13 @@ fn step_review(app: &mut NegsApp, offset: isize, _window: &mut Window, cx: &mut 
 
 /// ← → ↑ ↓ on the sheet, `extend` keeping the selection a range.
 fn step_selection(app: &mut NegsApp, offset: isize, extend: bool, cx: &mut Context<NegsApp>) {
-    let order: Vec<Item> = app.model.browse.shown().iter().map(|photo| photo.item()).collect();
+    let order: Vec<Item> = app
+        .model
+        .browse
+        .shown()
+        .iter()
+        .map(|photo| photo.item())
+        .collect();
     if order.is_empty() {
         return;
     }
@@ -3955,7 +5432,10 @@ fn step_selection(app: &mut NegsApp, offset: isize, extend: bool, cx: &mut Conte
     let next = (index as isize + offset).clamp(0, order.len() as isize - 1) as usize;
     let item = order[next].clone();
     if extend {
-        app.model.browse_mut().selection_mut().extend_to(&item, &order);
+        app.model
+            .browse_mut()
+            .selection_mut()
+            .extend_to(&item, &order);
     } else {
         app.model.browse_mut().selection_mut().select(&item);
     }
@@ -3975,7 +5455,12 @@ fn step_selection(app: &mut NegsApp, offset: isize, extend: bool, cx: &mut Conte
 
 /// The Library's own keys, by page. Anything with a modifier beyond Shift
 /// belongs to the menus.
-pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) -> bool {
+pub fn key(
+    app: &mut NegsApp,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> bool {
     let modifiers = &event.keystroke.modifiers;
     if modifiers.platform || modifiers.control || modifiers.alt {
         return false;
@@ -3995,12 +5480,27 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
                 true
             }
             "return" | "enter" | "space" => {
-                let Some(item) = app.model.browse.selection().current().cloned() else { return false };
+                let Some(item) = app.model.browse.selection().current().cloned() else {
+                    return false;
+                };
                 open_in_develop(app, item, window, cx);
                 true
             }
             "delete" | "backspace" => {
-                if app.model.browse.selection().current().and_then(|item| app.model.browse.photos().iter().find(|photo| photo.file.path == item.photo)).is_some_and(|photo| photo.missing) {
+                if app
+                    .model
+                    .browse
+                    .selection()
+                    .current()
+                    .and_then(|item| {
+                        app.model
+                            .browse
+                            .photos()
+                            .iter()
+                            .find(|photo| photo.file.path == item.photo)
+                    })
+                    .is_some_and(|photo| photo.missing)
+                {
                     return false;
                 }
                 app.request_library_delete(None, window, cx);
@@ -4024,7 +5524,9 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
                 true
             }
             "escape" => {
-                if app.model.browse.chips().is_empty() && app.model.browse.review_filters().is_empty() {
+                if app.model.browse.chips().is_empty()
+                    && app.model.browse.review_filters().is_empty()
+                {
                     return false;
                 }
                 app.model.browse_mut().clear_filters();
@@ -4045,7 +5547,9 @@ pub fn key(app: &mut NegsApp, event: &gpui::KeyDownEvent, window: &mut Window, c
                 true
             }
             "return" | "enter" | "space" => {
-                let Some(item) = app.model.browse.selection().current().cloned() else { return false };
+                let Some(item) = app.model.browse.selection().current().cloned() else {
+                    return false;
+                };
                 open_in_develop(app, item, window, cx);
                 true
             }
@@ -4066,9 +5570,20 @@ fn painted(thumb: Arc<Thumb>, contain: bool) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let area = if contain { contain_bounds(bounds, width, height) } else { cover_bounds(bounds, width, height) };
+            let area = if contain {
+                contain_bounds(bounds, width, height)
+            } else {
+                cover_bounds(bounds, width, height)
+            };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let _ = window.paint_image(area, area, Default::default(), thumb.image().clone(), 0, false);
+                let _ = window.paint_image(
+                    area,
+                    area,
+                    Default::default(),
+                    thumb.image().clone(),
+                    0,
+                    false,
+                );
             });
         },
     )

@@ -146,7 +146,12 @@ pub fn plane_to_render_image(plane: &[u8]) -> Arc<RenderImage> {
     for pixel in plane.chunks_exact(4) {
         let alpha = pixel[3] as u32;
         let premultiply = |value: u8| (value as u32 * alpha / 255) as u8;
-        bgra.extend_from_slice(&[premultiply(pixel[2]), premultiply(pixel[1]), premultiply(pixel[0]), pixel[3]]);
+        bgra.extend_from_slice(&[
+            premultiply(pixel[2]),
+            premultiply(pixel[1]),
+            premultiply(pixel[0]),
+            pixel[3],
+        ]);
     }
     bgra_to_render_image(bgra, SCOPE_W as u32, SCOPE_H as u32)
 }
@@ -237,9 +242,30 @@ pub fn render_scopes<V: 'static>(
                 if peak <= 0.0 {
                     return;
                 }
-                paint_histogram_channel(window, &hist.red, peak, inset, hex_alpha(0xff6b6b, 0.40), hex_alpha(0xff6b6b, 0.90));
-                paint_histogram_channel(window, &hist.green, peak, inset, hex_alpha(0x6bcc78, 0.40), hex_alpha(0x6bcc78, 0.90));
-                paint_histogram_channel(window, &hist.blue, peak, inset, hex_alpha(0x4d96ff, 0.40), hex_alpha(0x4d96ff, 0.90));
+                paint_histogram_channel(
+                    window,
+                    &hist.red,
+                    peak,
+                    inset,
+                    hex_alpha(0xff6b6b, 0.40),
+                    hex_alpha(0xff6b6b, 0.90),
+                );
+                paint_histogram_channel(
+                    window,
+                    &hist.green,
+                    peak,
+                    inset,
+                    hex_alpha(0x6bcc78, 0.40),
+                    hex_alpha(0x6bcc78, 0.90),
+                );
+                paint_histogram_channel(
+                    window,
+                    &hist.blue,
+                    peak,
+                    inset,
+                    hex_alpha(0x4d96ff, 0.40),
+                    hex_alpha(0x4d96ff, 0.90),
+                );
             },
         )
         .size_full();
@@ -255,8 +281,10 @@ pub fn render_scopes<V: 'static>(
                     let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
                     Bounds {
                         origin: point(
-                            bounds.origin.x + px(((f32::from(bounds.size.width) - side) * 0.5).max(0.0)),
-                            bounds.origin.y + px(((f32::from(bounds.size.height) - side) * 0.5).max(0.0)),
+                            bounds.origin.x
+                                + px(((f32::from(bounds.size.width) - side) * 0.5).max(0.0)),
+                            bounds.origin.y
+                                + px(((f32::from(bounds.size.height) - side) * 0.5).max(0.0)),
                         ),
                         size: size(px(side), px(side)),
                     }
@@ -276,7 +304,8 @@ pub fn render_scopes<V: 'static>(
                     }
                 }
                 if let Some(img) = &plane_img {
-                    let _ = window.paint_image(draw, draw, Corners::default(), img.clone(), 0, false);
+                    let _ =
+                        window.paint_image(draw, draw, Corners::default(), img.clone(), 0, false);
                 }
             },
         )
@@ -307,7 +336,11 @@ pub fn render_scopes<V: 'static>(
         row.child(plane_canvas).into_any_element()
     };
 
-    let grip_color = if dragging_height { theme.dim } else { theme.track };
+    let grip_color = if dragging_height {
+        theme.dim
+    } else {
+        theme.track
+    };
     let grip_hover = theme.dim;
     let word_font = theme.ui_font(FontWeight::MEDIUM);
     let note_font = theme.ui_font(FontWeight::NORMAL);
@@ -387,7 +420,13 @@ pub fn render_scopes<V: 'static>(
                 ),
         )
         // Overlay tools: the Mac's five toggles, one at a time.
-        .child(div().h(px(SCOPE_TOOLS_HEIGHT)).flex().items_center().child(tools))
+        .child(
+            div()
+                .h(px(SCOPE_TOOLS_HEIGHT))
+                .flex()
+                .items_center()
+                .child(tools),
+        )
         // Borderless plot well in `bg`
         .child(
             div()
@@ -448,7 +487,10 @@ mod tests {
 
     #[test]
     fn scope_height_drag_clamps_to_session_bounds() {
-        let drag = ScopeHeightDrag { start_y: 100.0, start_height: SCOPE_HEIGHTS.0 };
+        let drag = ScopeHeightDrag {
+            start_y: 100.0,
+            start_height: SCOPE_HEIGHTS.0,
+        };
         assert_eq!(drag.height_for_y(100.0), SCOPE_HEIGHTS.0);
         assert_eq!(drag.height_for_y(20.0), SCOPE_HEIGHTS.0);
         assert_eq!(drag.height_for_y(200.0), SCOPE_HEIGHTS.0 + 100.0);

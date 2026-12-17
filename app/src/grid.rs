@@ -29,9 +29,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, Font, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels,
-    ScrollDelta, ScrollEvent, SharedString, Styled, TextRun, Window, canvas, div, fill, font, point, px, size,
+    AnyElement, App, Bounds, ContentMask, Context, Font, FontStyle, FontWeight, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathBuilder, Pixels, ScrollDelta, ScrollEvent, SharedString,
+    Styled, TextRun, Window, canvas, div, fill, font, point, px, size,
 };
 use negs_app::model::dirty;
 use negs_app::sheet_rules::{self as rules, Part, Rect, SheetLayout, ThumbSize};
@@ -69,7 +70,13 @@ fn ease_out(p: f64) -> f64 {
 /// `NEGS_FLIGHT_SLOW=<factor>` slows the flight down for frame captures.
 fn slow() -> f64 {
     static SLOW: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *SLOW.get_or_init(|| std::env::var("NEGS_FLIGHT_SLOW").ok().and_then(|s| s.parse().ok()).filter(|f: &f64| *f >= 1.0).unwrap_or(1.0))
+    *SLOW.get_or_init(|| {
+        std::env::var("NEGS_FLIGHT_SLOW")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|f: &f64| *f >= 1.0)
+            .unwrap_or(1.0)
+    })
 }
 
 fn lerp(a: f64, b: f64, k: f64) -> f64 {
@@ -77,11 +84,19 @@ fn lerp(a: f64, b: f64, k: f64) -> f64 {
 }
 
 fn lerp_rect(a: &Rect, b: &Rect, k: f64) -> Rect {
-    Rect::new(lerp(a.x, b.x, k), lerp(a.y, b.y, k), lerp(a.w, b.w, k), lerp(a.h, b.h, k))
+    Rect::new(
+        lerp(a.x, b.x, k),
+        lerp(a.y, b.y, k),
+        lerp(a.w, b.w, k),
+        lerp(a.h, b.h, k),
+    )
 }
 
 fn bounds(r: &Rect) -> Bounds<Pixels> {
-    Bounds { origin: point(px(r.x as f32), px(r.y as f32)), size: size(px(r.w as f32), px(r.h as f32)) }
+    Bounds {
+        origin: point(px(r.x as f32), px(r.y as f32)),
+        size: size(px(r.w as f32), px(r.h as f32)),
+    }
 }
 
 /// A thumbnail travelling between the strip and the grid (window DIPs).
@@ -116,7 +131,8 @@ pub struct Flight {
 impl Flight {
     /// Milliseconds in.
     pub fn elapsed(&self) -> f64 {
-        self.frozen.unwrap_or_else(|| self.started.elapsed().as_secs_f64() * 1000.0 / slow())
+        self.frozen
+            .unwrap_or_else(|| self.started.elapsed().as_secs_f64() * 1000.0 / slow())
     }
 
     /// Holds it at `at` ms, or lets it go on from where it's held.
@@ -136,7 +152,11 @@ impl Flight {
     /// The sheet's mask: growing from the band to the window, or back.
     pub fn mask(&self, e: f64) -> Rect {
         let k = ease((e / DURATION).clamp(0.0, 1.0));
-        if self.opening { lerp_rect(&self.band, &self.reach, k) } else { lerp_rect(&self.reach, &self.band, k) }
+        if self.opening {
+            lerp_rect(&self.band, &self.reach, k)
+        } else {
+            lerp_rect(&self.reach, &self.band, k)
+        }
     }
 
     /// The whole sheet's opacity: a fold fades it off the strip at the end.
@@ -151,12 +171,19 @@ impl Flight {
     /// one waits under its flyer, its boxes fading in as it lands; the rest
     /// fade up once the sheet is mostly open (or out, folding).
     pub fn cell_alpha(&self, index: usize, e: f64) -> (f32, f32) {
-        let Some(&(carried, delay)) = self.cells.get(&index) else { return (1.0, 1.0) };
+        let Some(&(carried, delay)) = self.cells.get(&index) else {
+            return (1.0, 1.0);
+        };
         let clamp = |v: f64| v.clamp(0.0, 1.0);
         if self.opening {
             if carried {
                 let picture = if e >= delay + DURATION { 1.0 } else { 0.0 };
-                (picture, ease_out(clamp((e - delay - DURATION * BOXES_FROM) / (DURATION * (1.0 - BOXES_FROM)))) as f32)
+                (
+                    picture,
+                    ease_out(clamp(
+                        (e - delay - DURATION * BOXES_FROM) / (DURATION * (1.0 - BOXES_FROM)),
+                    )) as f32,
+                )
             } else {
                 let a = ease_out(clamp((e - DURATION * 0.35 - delay) / (DURATION * 0.55))) as f32;
                 (a, a)
@@ -181,7 +208,11 @@ impl Flight {
             // frame alone does, neither brighter nor dimmer.
             let op = f.opacity.1 as f64;
             let u = ((e - (DURATION - FOLD_FADE)) / FOLD_FADE).clamp(0.0, 1.0);
-            opacity = if op >= 0.999 { 1.0 } else { (op * (1.0 - u) / (1.0 - op * u)) as f32 };
+            opacity = if op >= 0.999 {
+                1.0
+            } else {
+                (op * (1.0 - u) / (1.0 - op * u)) as f32
+            };
         }
         Some((r, opacity))
     }
@@ -250,11 +281,15 @@ impl GridState {
     }
 
     fn clamp(&mut self) {
-        self.scroll = self.scroll.max(0.0).min((self.layout.height - self.viewport()).max(0.0));
+        self.scroll = self
+            .scroll
+            .max(0.0)
+            .min((self.layout.height - self.viewport()).max(0.0));
     }
 
     pub fn on_screen(&self) -> std::ops::Range<usize> {
-        self.layout.indices(self.scroll, self.scroll + self.viewport())
+        self.layout
+            .indices(self.scroll, self.scroll + self.viewport())
     }
 
     /// Open and still: the photograph view under it needn't be drawn.
@@ -275,21 +310,32 @@ impl GridState {
 
     fn cell_at(&self, x: f64, y: f64) -> Option<usize> {
         let y = y - TOP;
-        (y >= rules::SENTENCE && y < rules::SENTENCE + self.viewport()).then(|| self.layout.hit(x, y - rules::SENTENCE + self.scroll)).flatten()
+        (y >= rules::SENTENCE && y < rules::SENTENCE + self.viewport())
+            .then(|| self.layout.hit(x, y - rules::SENTENCE + self.scroll))
+            .flatten()
     }
 
     fn act_at(&self, x: f64, y: f64) -> Option<Act> {
         let y = y - TOP;
-        self.places.borrow().iter().find(|(r, _)| r.contains(x, y)).map(|(_, a)| *a)
+        self.places
+            .borrow()
+            .iter()
+            .find(|(r, _)| r.contains(x, y))
+            .map(|(_, a)| *a)
     }
 
     fn knob(&self) -> Option<(f64, f64)> {
-        rules::bar_knob(self.scroll, self.layout.height, self.viewport()).map(|(top, length)| (TOP + rules::SENTENCE + top, length))
+        rules::bar_knob(self.scroll, self.layout.height, self.viewport())
+            .map(|(top, length)| (TOP + rules::SENTENCE + top, length))
     }
 
     fn on_bar(&self, x: f64, y: f64) -> bool {
         let top = TOP + rules::SENTENCE;
-        self.knob().is_some() && self.flight.is_none() && x >= self.width() - rules::BAR_REACH && y >= top && y < top + self.viewport()
+        self.knob().is_some()
+            && self.flight.is_none()
+            && x >= self.width() - rules::BAR_REACH
+            && y >= top
+            && y < top + self.viewport()
     }
 
     fn bar_look(&self) -> (f32, bool) {
@@ -299,7 +345,9 @@ impl GridState {
         if self.bar_hover || self.bar_drag.is_some() {
             return (1.0, true);
         }
-        let since = self.scrolled_at.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64() * 1000.0);
+        let since = self
+            .scrolled_at
+            .map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64() * 1000.0);
         (rules::bar_opacity(since) as f32, false)
     }
 }
@@ -323,7 +371,12 @@ pub fn sync(app: &mut NegsApp) {
 /// way down the view keeps its place (`keep_anchor`).
 fn relayout(app: &mut NegsApp) -> bool {
     let size = app.model.prefs.grid_size;
-    let ratios: Vec<f64> = app.grid.cells.iter().map(|c| app.thumbs.ratio(&c.want).unwrap_or(rules::FALLBACK_RATIO)).collect();
+    let ratios: Vec<f64> = app
+        .grid
+        .cells
+        .iter()
+        .map(|c| app.thumbs.ratio(&c.want).unwrap_or(rules::FALLBACK_RATIO))
+        .collect();
     let grid = &mut app.grid;
     let (width, viewport) = (grid.width(), grid.viewport());
     if width <= 0.0 {
@@ -334,11 +387,20 @@ fn relayout(app: &mut NegsApp) -> bool {
         return false;
     }
     let (ax, ay) = (width / 2.0, grid.scroll + viewport / 3.0);
-    let anchor = grid.layout.hit(ax, ay).or_else(|| grid.layout.nearest(ax, ay));
+    let anchor = grid
+        .layout
+        .hit(ax, ay)
+        .or_else(|| grid.layout.nearest(ax, ay));
     if let (Some(index), true) = (anchor, grid.layout.frames.len() == layout.frames.len()) {
         let f = grid.layout.frames[index];
         let down = ((ay - f.y) / f.h.max(1.0)).clamp(0.0, 1.0);
-        grid.scroll = rules::keep_anchor(&layout, index, down, f.y + f.h * down - grid.scroll, viewport);
+        grid.scroll = rules::keep_anchor(
+            &layout,
+            index,
+            down,
+            f.y + f.h * down - grid.scroll,
+            viewport,
+        );
     }
     grid.layout = layout;
     grid.clamp();
@@ -360,7 +422,11 @@ fn request(app: &mut NegsApp) {
     let shown: Vec<usize> = range.clone().collect();
     let open = grid.cells.iter().position(|c| c.open);
     let ahead = rules::prefetch_order(grid.cells.len(), &shown, open);
-    let wants: Vec<&Want> = shown.iter().chain(&ahead).map(|&i| &grid.cells[i].want).collect();
+    let wants: Vec<&Want> = shown
+        .iter()
+        .chain(&ahead)
+        .map(|&i| &grid.cells[i].want)
+        .collect();
     let size = ThumbSize::for_rows(app.model.prefs.grid_size, grid.scale.max(1.0));
     app.thumbs.read(&wants, size);
     let all: Vec<Want> = grid.cells.iter().map(|c| c.want.clone()).collect();
@@ -372,7 +438,11 @@ fn request(app: &mut NegsApp) {
 /// G: the grid, opening out of the strip.
 pub fn open(app: &mut NegsApp) {
     let returning = app.grid.flight.as_ref().is_some_and(|f| !f.opening);
-    if (app.grid.shown && !returning) || app.model.shelf.library.is_none() || app.model.cropping() || app.model.source.is_none() {
+    if (app.grid.shown && !returning)
+        || app.model.shelf.library.is_none()
+        || app.model.cropping()
+        || app.model.source.is_none()
+    {
         return;
     }
     app.close_menu();
@@ -387,7 +457,8 @@ pub fn open(app: &mut NegsApp) {
     app.model.shelf.in_grid = true;
     app.model.dirty |= dirty::STRIP | dirty::CHROME;
     // The editor closed: its film side won't be used soon (ticket 41).
-    app.model.release_film_cache(negs_app::film_cache_release::Reason::EditorClosed);
+    app.model
+        .release_film_cache(negs_app::film_cache_release::Reason::EditorClosed);
     app.thumbs.held = true;
     let opened_from = app.model.library_item();
     let grid = &mut app.grid;
@@ -400,7 +471,13 @@ pub fn open(app: &mut NegsApp) {
     }
     sync(app);
     let grid = &mut app.grid;
-    if !returning && let Some(row) = grid.cells.iter().position(|c| c.open).and_then(|i| grid.layout.row_of(i)) {
+    if !returning
+        && let Some(row) = grid
+            .cells
+            .iter()
+            .position(|c| c.open)
+            .and_then(|i| grid.layout.row_of(i))
+    {
         grid.scroll = grid.layout.centre_row(row, grid.viewport());
         grid.clamp();
     }
@@ -438,7 +515,11 @@ pub fn toggle(app: &mut NegsApp, window: &Window) {
         relayout(app);
     }
     let folding = app.grid.flight.as_ref().is_some_and(|f| !f.opening);
-    if app.grid.shown && !folding { close(app, true) } else { open(app) }
+    if app.grid.shown && !folding {
+        close(app, true)
+    } else {
+        open(app)
+    }
 }
 
 /// The strip's band in the window (DIPs): the strip and the status line
@@ -449,10 +530,20 @@ fn band(app: &NegsApp) -> Rect {
     let strip_on = strip::shown(app);
     let b = app.strip.bounds.get();
     if strip_on && f32::from(b.size.width) > 0.0 {
-        Rect::new(f32::from(b.origin.x) as f64, f32::from(b.origin.y) as f64, f32::from(b.size.width) as f64, rules::STRIP + status)
+        Rect::new(
+            f32::from(b.origin.x) as f64,
+            f32::from(b.origin.y) as f64,
+            f32::from(b.size.width) as f64,
+            rules::STRIP + status,
+        )
     } else {
         let canvas_w = f32::from(app.canvas.last_canvas_bounds.size.width) as f64;
-        Rect::new(0.0, h - status, if canvas_w > 0.0 { canvas_w } else { w }, status)
+        Rect::new(
+            0.0,
+            h - status,
+            if canvas_w > 0.0 { canvas_w } else { w },
+            status,
+        )
     }
 }
 
@@ -464,38 +555,82 @@ fn start_flight(app: &mut NegsApp, opening: bool) {
     }
     let band = band(app);
     let (w, h) = app.grid.window;
-    let reach = Rect::new(0.0, TOP - (h - TOP) * MASK_REACH, w, (h - TOP) * (1.0 + MASK_REACH));
+    let reach = Rect::new(
+        0.0,
+        TOP - (h - TOP) * MASK_REACH,
+        w,
+        (h - TOP) * (1.0 + MASK_REACH),
+    );
     let grid = &app.grid;
     let viewport = grid.viewport_rect();
     let order = app.model.shown_items();
-    let current = app.model.shelf.selection.current().and_then(|c| order.iter().position(|i| i == c)).or_else(|| grid.cells.iter().position(|c| c.open)).unwrap_or(0);
+    let current = app
+        .model
+        .shelf
+        .selection
+        .current()
+        .and_then(|c| order.iter().position(|i| i == c))
+        .or_else(|| grid.cells.iter().position(|c| c.open))
+        .unwrap_or(0);
     // The strip's frames in its band, by photograph.
     let strip_index: HashMap<&Item, usize> = if strip::shown(app) {
-        app.strip.cells.iter().enumerate().map(|(i, c)| (&c.want.item, i)).collect()
+        app.strip
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (&c.want.item, i))
+            .collect()
     } else {
         HashMap::new()
     };
     let grid_size = ThumbSize::for_rows(app.model.prefs.grid_size, grid.scale.max(1.0));
     // The open photograph flies between its place on the canvas and its cell.
     let photo = app.model.library_item();
-    let photo_index = photo.as_ref().and_then(|p| grid.cells.iter().position(|c| &c.want.item == p));
-    let canvas_rect = |b: Bounds<Pixels>| Rect::new(f32::from(b.origin.x) as f64, f32::from(b.origin.y) as f64, f32::from(b.size.width) as f64, f32::from(b.size.height) as f64);
+    let photo_index = photo
+        .as_ref()
+        .and_then(|p| grid.cells.iter().position(|c| &c.want.item == p));
+    let canvas_rect = |b: Bounds<Pixels>| {
+        Rect::new(
+            f32::from(b.origin.x) as f64,
+            f32::from(b.origin.y) as f64,
+            f32::from(b.size.width) as f64,
+            f32::from(b.size.height) as f64,
+        )
+    };
     let on_canvas: Option<(Rect, Arc<Thumb>)> = photo_index.and_then(|i| {
         let want = &grid.cells[i].want;
-        let thumb = app.thumbs.shown(want, grid_size).or_else(|| app.thumbs.shown(want, ThumbSize::Strip));
+        let thumb = app
+            .thumbs
+            .shown(want, grid_size)
+            .or_else(|| app.thumbs.shown(want, ThumbSize::Strip));
         let drawn = canvas_rect(app.canvas.last_photo_bounds);
         if opening {
             // The canvas's own picture, so nothing changes as it lifts off.
-            let image = app.canvas.whole_image().filter(|_| app.canvas.fit && drawn.w > 1.0)?;
+            let image = app
+                .canvas
+                .whole_image()
+                .filter(|_| app.canvas.fit && drawn.w > 1.0)?;
             let size = image.size(0);
-            let t = Arc::new(Thumb::wrap(image, size.width.0 as u32, size.height.0 as u32));
+            let t = Arc::new(Thumb::wrap(
+                image,
+                size.width.0 as u32,
+                size.height.0 as u32,
+            ));
             Some((drawn, t))
         } else {
             let thumb = thumb?;
             // Where the canvas will draw it: where it was, if it's the same
             // photograph, else fitted to the canvas as the canvas fits it.
-            let same = grid.opened_from.as_ref() == photo.as_ref() && drawn.w > 1.0 && app.canvas.fit;
-            let rect = if same { drawn } else { fit_rect(canvas_rect(app.canvas.last_canvas_bounds), Some(thumb.ratio()))? };
+            let same =
+                grid.opened_from.as_ref() == photo.as_ref() && drawn.w > 1.0 && app.canvas.fit;
+            let rect = if same {
+                drawn
+            } else {
+                fit_rect(
+                    canvas_rect(app.canvas.last_canvas_bounds),
+                    Some(thumb.ratio()),
+                )?
+            };
             Some((rect, thumb))
         }
     });
@@ -510,23 +645,59 @@ fn start_flight(app: &mut NegsApp, opening: bool) {
                 continue;
             }
             let cell = &grid.cells[i];
-            let delay = if opening { STAGGER * (i.abs_diff(current).min(STAGGER_STEPS)) as f64 } else { 0.0 };
-            let from = strip_index.get(&cell.want.item).and_then(|&s| app.strip.frame_in_window(s)).map(|b| {
-                Rect::new(f32::from(b.origin.x) as f64, f32::from(b.origin.y) as f64, f32::from(b.size.width) as f64, f32::from(b.size.height) as f64)
+            let delay = if opening {
+                STAGGER * (i.abs_diff(current).min(STAGGER_STEPS)) as f64
+            } else {
+                0.0
+            };
+            let from = strip_index
+                .get(&cell.want.item)
+                .and_then(|&s| app.strip.frame_in_window(s))
+                .map(|b| {
+                    Rect::new(
+                        f32::from(b.origin.x) as f64,
+                        f32::from(b.origin.y) as f64,
+                        f32::from(b.size.width) as f64,
+                        f32::from(b.size.height) as f64,
+                    )
+                });
+            let from = from.filter(|r| {
+                r.intersects(&band) && r.x >= band.x - 1.0 && r.max_x() <= band.max_x() + r.w
             });
-            let from = from.filter(|r| r.intersects(&band) && r.x >= band.x - 1.0 && r.max_x() <= band.max_x() + r.w);
-            let thumb = app.thumbs.shown(&cell.want, grid_size).or_else(|| app.thumbs.shown(&cell.want, ThumbSize::Strip));
+            let thumb = app
+                .thumbs
+                .shown(&cell.want, grid_size)
+                .or_else(|| app.thumbs.shown(&cell.want, ThumbSize::Strip));
             let rejected = cell.summary.flag == Some(Flag::Reject);
-            let strip_op = rules::strip_opacity(cell.open, cell.selected, rejected, false, false) as f32;
-            let grid_op = if rejected { rules::reject_opacity(false, cell.open) as f32 } else { 1.0 };
+            let strip_op =
+                rules::strip_opacity(cell.open, cell.selected, rejected, false, false) as f32;
+            let grid_op = if rejected {
+                rules::reject_opacity(false, cell.open) as f32
+            } else {
+                1.0
+            };
             if Some(i) == photo_index
                 && let Some((rect, image)) = on_canvas.clone()
             {
                 end = end.max(delay + DURATION);
                 canvas_flyer = Some(if opening {
-                    Flyer { index: i, thumb: image, from: rect, to, opacity: (1.0, grid_op), delay }
+                    Flyer {
+                        index: i,
+                        thumb: image,
+                        from: rect,
+                        to,
+                        opacity: (1.0, grid_op),
+                        delay,
+                    }
                 } else {
-                    Flyer { index: i, thumb: image, from: to, to: rect, opacity: (grid_op, 1.0), delay: 0.0 }
+                    Flyer {
+                        index: i,
+                        thumb: image,
+                        from: to,
+                        to: rect,
+                        opacity: (grid_op, 1.0),
+                        delay: 0.0,
+                    }
                 });
                 cells.insert(i, (true, delay));
                 continue;
@@ -535,9 +706,23 @@ fn start_flight(app: &mut NegsApp, opening: bool) {
             if let (true, Some(from), Some(thumb)) = (carried, from, thumb) {
                 end = end.max(delay + DURATION);
                 flyers.push(if opening {
-                    Flyer { index: i, thumb, from, to, opacity: (strip_op, grid_op), delay }
+                    Flyer {
+                        index: i,
+                        thumb,
+                        from,
+                        to,
+                        opacity: (strip_op, grid_op),
+                        delay,
+                    }
                 } else {
-                    Flyer { index: i, thumb, from: to, to: from, opacity: (grid_op, strip_op), delay: 0.0 }
+                    Flyer {
+                        index: i,
+                        thumb,
+                        from: to,
+                        to: from,
+                        opacity: (grid_op, strip_op),
+                        delay: 0.0,
+                    }
                 });
             }
             cells.insert(i, (carried, delay));
@@ -546,7 +731,17 @@ fn start_flight(app: &mut NegsApp, opening: bool) {
     if opening {
         end += 20.0;
     }
-    app.grid.flight = Some(Flight { opening, started: Instant::now(), band, reach, flyers, canvas_flyer, cells, end, frozen: None });
+    app.grid.flight = Some(Flight {
+        opening,
+        started: Instant::now(),
+        band,
+        reach,
+        flyers,
+        canvas_flyer,
+        cells,
+        end,
+        frozen: None,
+    });
 }
 
 /// A picture of shape `ratio` fitted inside `canvas` as the canvas fits a
@@ -555,7 +750,10 @@ fn start_flight(app: &mut NegsApp, opening: bool) {
 /// Where the canvas draws a photograph of `ratio`: fitted between the
 /// print's caption and label bands (`print::fit_rect`).
 fn fit_rect(canvas: Rect, ratio: Option<f64>) -> Option<Rect> {
-    let r = crate::print::fit_rect(negs_app::crop::Rect::new(canvas.x, canvas.y, canvas.w, canvas.h), ratio)?;
+    let r = crate::print::fit_rect(
+        negs_app::crop::Rect::new(canvas.x, canvas.y, canvas.w, canvas.h),
+        ratio,
+    )?;
     Some(Rect::new(r.x, r.y, r.width, r.height))
 }
 
@@ -658,7 +856,9 @@ fn step(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) {
     let now = Instant::now();
     if let Some(to) = app.grid.glide {
         let grid = &mut app.grid;
-        let dt = grid.ticked.map_or(16.0, |t| (now - t).as_secs_f64() * 1000.0);
+        let dt = grid
+            .ticked
+            .map_or(16.0, |t| (now - t).as_secs_f64() * 1000.0);
         grid.ticked = Some(now);
         let before = grid.scroll;
         grid.scroll = rules::wheel_glide(grid.scroll, to, dt);
@@ -707,7 +907,13 @@ pub fn key_down(app: &mut NegsApp, event: &KeyDownEvent) -> bool {
     let m = &keystroke.modifiers;
     let command = m.control;
     let order = app.model.shown_items();
-    let current = app.model.shelf.selection.current().and_then(|c| order.iter().position(|i| i == c)).or_else(|| app.grid.cells.iter().position(|c| c.open));
+    let current = app
+        .model
+        .shelf
+        .selection
+        .current()
+        .and_then(|c| order.iter().position(|i| i == c))
+        .or_else(|| app.grid.cells.iter().position(|c| c.open));
     let target = match keystroke.key.as_str() {
         "escape" | "enter" => {
             close(app, keystroke.key == "enter");
@@ -724,7 +930,14 @@ pub fn key_down(app: &mut NegsApp, event: &KeyDownEvent) -> bool {
         }
         "pageup" | "pagedown" => {
             let page = app.grid.viewport();
-            scroll_by(app, if keystroke.key == "pageup" { -page } else { page });
+            scroll_by(
+                app,
+                if keystroke.key == "pageup" {
+                    -page
+                } else {
+                    page
+                },
+            );
             return true;
         }
         key => match moved(key, current, order.len(), &app.grid.layout) {
@@ -733,7 +946,12 @@ pub fn key_down(app: &mut NegsApp, event: &KeyDownEvent) -> bool {
         },
     };
     if let Some(index) = target {
-        move_selection(&mut app.model.shelf.selection, &order[index], &order, m.shift);
+        move_selection(
+            &mut app.model.shelf.selection,
+            &order[index],
+            &order,
+            m.shift,
+        );
         app.model.dirty |= dirty::STRIP | dirty::CHROME;
         if index < app.grid.layout.frames.len() {
             reveal(app, index);
@@ -744,7 +962,12 @@ pub fn key_down(app: &mut NegsApp, event: &KeyDownEvent) -> bool {
 
 /// Where an arrow, Home or End takes the current photograph among `count`
 /// shown (`None`: not such a key; `Some(None)`: nowhere to go).
-fn moved(key: &str, current: Option<usize>, count: usize, layout: &SheetLayout) -> Option<Option<usize>> {
+fn moved(
+    key: &str,
+    current: Option<usize>,
+    count: usize,
+    layout: &SheetLayout,
+) -> Option<Option<usize>> {
     let target = match key {
         "left" => current.map(|c| c.saturating_sub(1)),
         "right" => current.map(|c| (c + 1).min(count.saturating_sub(1))),
@@ -768,9 +991,21 @@ fn move_selection(selection: &mut Selection, item: &Item, order: &[Item], shift:
 
 /// The rubber band from `start` to `now` (sheet space): what was selected
 /// when it began, and every photograph it touches.
-fn band_select(selection: &mut Selection, layout: &SheetLayout, cells: &[Cell], start: (f64, f64), now: (f64, f64), base: &HashSet<Item>) {
+fn band_select(
+    selection: &mut Selection,
+    layout: &SheetLayout,
+    cells: &[Cell],
+    start: (f64, f64),
+    now: (f64, f64),
+    base: &HashSet<Item>,
+) {
     let band = Rect::spanning(start, now);
-    let items: Vec<Item> = layout.indices_in(&band).into_iter().filter_map(|i| cells.get(i)).map(|c| c.want.item.clone()).collect();
+    let items: Vec<Item> = layout
+        .indices_in(&band)
+        .into_iter()
+        .filter_map(|i| cells.get(i))
+        .map(|c| c.want.item.clone())
+        .collect();
     selection.band(&items, base);
 }
 
@@ -810,21 +1045,72 @@ struct SheetPaint {
     places: Rc<RefCell<Vec<(Rect, Act)>>>,
 }
 
-fn shape(window: &mut Window, text: &str, family: &SharedString, italic: bool, size_: f32, color: Hsla) -> gpui::ShapedLine {
-    let font = Font { style: if italic { FontStyle::Italic } else { FontStyle::Normal }, weight: FontWeight::NORMAL, ..font(family.clone()) };
-    let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    window.text_system().shape_line(SharedString::from(text.to_string()), px(size_), &[run], None)
+fn shape(
+    window: &mut Window,
+    text: &str,
+    family: &SharedString,
+    italic: bool,
+    size_: f32,
+    color: Hsla,
+) -> gpui::ShapedLine {
+    let font = Font {
+        style: if italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        },
+        weight: FontWeight::NORMAL,
+        ..font(family.clone())
+    };
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(
+        SharedString::from(text.to_string()),
+        px(size_),
+        &[run],
+        None,
+    )
 }
 
-fn shape_font(window: &mut Window, text: &str, (font, size_): &(Font, f32), color: Hsla) -> gpui::ShapedLine {
-    let run = TextRun { len: text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-    window.text_system().shape_line(SharedString::from(text.to_string()), px(*size_), &[run], None)
+fn shape_font(
+    window: &mut Window,
+    text: &str,
+    (font, size_): &(Font, f32),
+    color: Hsla,
+) -> gpui::ShapedLine {
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(
+        SharedString::from(text.to_string()),
+        px(*size_),
+        &[run],
+        None,
+    )
 }
 
 /// Paints `line` with its baseline at `baseline`.
 fn paint_text(window: &mut Window, cx: &mut App, line: &gpui::ShapedLine, x: f32, baseline: f32) {
     let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
-    let _ = line.paint(point(px(x), px(baseline - ascent)), px(ascent + descent), gpui::TextAlign::Left, None, window, cx);
+    let _ = line.paint(
+        point(px(x), px(baseline - ascent)),
+        px(ascent + descent),
+        gpui::TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
 }
 
 fn stroke_line(window: &mut Window, a: (f32, f32), b: (f32, f32), width: f32, color: Hsla) {
@@ -842,18 +1128,31 @@ impl SheetPaint {
         let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
         window.paint_quad(fill(b, self.ground));
         let at = |r: &Rect| bounds(&Rect::new(r.x + ox as f64, r.y + oy as f64, r.w, r.h));
-        let sheet = Bounds { origin: point(px(ox), px(oy + rules::SENTENCE as f32)), size: size(px(w), px(self.viewport as f32)) };
+        let sheet = Bounds {
+            origin: point(px(ox), px(oy + rules::SENTENCE as f32)),
+            size: size(px(w), px(self.viewport as f32)),
+        };
         window.with_content_mask(Some(ContentMask { bounds: sheet }), |window| {
             for c in &self.cells {
                 if c.alpha.0 <= 0.0 {
                     continue;
                 }
                 let r = at(&c.rect);
-                strip::paint_picture(window, c.frame.thumb.as_ref(), r, c.opacity, self.ground, self.inks.blank);
+                strip::paint_picture(
+                    window,
+                    c.frame.thumb.as_ref(),
+                    r,
+                    c.opacity,
+                    self.ground,
+                    self.inks.blank,
+                );
                 strip::paint_marks(window, cx, &c.frame, r, &self.inks, &self.ui, false);
                 if c.alpha.0 < 0.999 {
                     // Fading up (or out) over the sheet's ground.
-                    let halo = Bounds { origin: point(r.origin.x - px(4.0), r.origin.y - px(4.0)), size: size(r.size.width + px(8.0), r.size.height + px(8.0)) };
+                    let halo = Bounds {
+                        origin: point(r.origin.x - px(4.0), r.origin.y - px(4.0)),
+                        size: size(r.size.width + px(8.0), r.size.height + px(8.0)),
+                    };
                     window.paint_quad(fill(halo, self.ground.opacity(1.0 - c.alpha.0)));
                 }
             }
@@ -861,17 +1160,40 @@ impl SheetPaint {
             // thumbnails beside them: all the pick boxes, then the selection's.
             for c in &self.cells {
                 if c.frame.flag == Some(Flag::Pick) {
-                    strip::paint_frame_box(window, &c.frame, at(&c.rect), BoxInk::Grid, self.inks.paper, c.alpha.1);
+                    strip::paint_frame_box(
+                        window,
+                        &c.frame,
+                        at(&c.rect),
+                        BoxInk::Grid,
+                        self.inks.paper,
+                        c.alpha.1,
+                    );
                 }
             }
             for c in &self.cells {
                 if c.frame.selected {
-                    strip::paint_frame_box(window, &c.frame, at(&c.rect), BoxInk::Selection, self.inks.selection, c.alpha.1);
+                    strip::paint_frame_box(
+                        window,
+                        &c.frame,
+                        at(&c.rect),
+                        BoxInk::Selection,
+                        self.inks.selection,
+                        c.alpha.1,
+                    );
                 }
             }
             if let Some(band) = &self.band {
-                let r = at(&Rect::new(band.x, band.y + rules::SENTENCE - self.scroll, band.w, band.h));
-                window.paint_quad(fill(r, self.paper.opacity(0.08)).border_widths(px(1.0)).border_color(self.paper.opacity(0.45)));
+                let r = at(&Rect::new(
+                    band.x,
+                    band.y + rules::SENTENCE - self.scroll,
+                    band.w,
+                    band.h,
+                ));
+                window.paint_quad(
+                    fill(r, self.paper.opacity(0.08))
+                        .border_widths(px(1.0))
+                        .border_color(self.paper.opacity(0.45)),
+                );
             }
         });
         // The overlay scroll bar.
@@ -879,12 +1201,21 @@ impl SheetPaint {
         if opacity > 0.0
             && let Some((y, length)) = rules::bar_knob(self.scroll, self.content, self.viewport)
         {
-            let width = if wide { rules::BAR_WIDE } else { rules::BAR_WIDTH } as f32;
+            let width = if wide {
+                rules::BAR_WIDE
+            } else {
+                rules::BAR_WIDTH
+            } as f32;
             let r = Bounds {
-                origin: point(px(ox + w - rules::BAR_INSET as f32 - width), px(oy + rules::SENTENCE as f32 + y as f32)),
+                origin: point(
+                    px(ox + w - rules::BAR_INSET as f32 - width),
+                    px(oy + rules::SENTENCE as f32 + y as f32),
+                ),
                 size: size(px(width), px(length as f32)),
             };
-            window.paint_quad(fill(r, self.paper.opacity(0.5 * opacity)).corner_radii(px(width / 2.0)));
+            window.paint_quad(
+                fill(r, self.paper.opacity(0.5 * opacity)).corner_radii(px(width / 2.0)),
+            );
         }
         let mut places = vec![];
         // The sentence (`SheetSentence`): serif 17 italic in dim, the filter's
@@ -905,28 +1236,71 @@ impl SheetPaint {
                     let descent = f32::from(line.descent);
                     if *on {
                         // 5 tall, its foot 5 under the word's box.
-                        let r = Bounds { origin: point(px(x), px(baseline + descent)), size: size(px(tw), px(5.0)) };
+                        let r = Bounds {
+                            origin: point(px(x), px(baseline + descent)),
+                            size: size(px(tw), px(5.0)),
+                        };
                         match self.highlighter {
                             Some(ink) => paint_highlighter(window, r, self.inks.plain, 5.0, ink),
-                            None => paint_pencil(window, r, self.inks.plain, negs_marks::PENCIL_WIDTH as f32, self.accent),
+                            None => paint_pencil(
+                                window,
+                                r,
+                                self.inks.plain,
+                                negs_marks::PENCIL_WIDTH as f32,
+                                self.accent,
+                            ),
                         }
                     } else {
-                        window.paint_quad(fill(Bounds { origin: point(px(x), px(baseline + descent + 2.0)), size: size(px(tw), px(1.0)) }, self.track));
+                        window.paint_quad(fill(
+                            Bounds {
+                                origin: point(px(x), px(baseline + descent + 2.0)),
+                                size: size(px(tw), px(1.0)),
+                            },
+                            self.track,
+                        ));
                     }
                     paint_text(window, cx, &line, x, baseline);
                     // The ⌄ (UI 12, dim, 4 after the word, raised 2), drawn:
                     // 7 × 3.5.
                     let (cx_, cy) = (x + tw + 4.0 + 3.5, baseline - 3.5);
-                    stroke_line(window, (cx_ - 3.0, cy - 1.5), (cx_, cy + 1.5), 1.1, self.dim);
-                    stroke_line(window, (cx_, cy + 1.5), (cx_ + 3.0, cy - 1.5), 1.1, self.dim);
-                    places.push((Rect::new((x - ox) as f64 - 4.0, 0.0, tw as f64 + 20.0, rules::SENTENCE), Act::Filter));
+                    stroke_line(
+                        window,
+                        (cx_ - 3.0, cy - 1.5),
+                        (cx_, cy + 1.5),
+                        1.1,
+                        self.dim,
+                    );
+                    stroke_line(
+                        window,
+                        (cx_, cy + 1.5),
+                        (cx_ + 3.0, cy - 1.5),
+                        1.1,
+                        self.dim,
+                    );
+                    places.push((
+                        Rect::new(
+                            (x - ox) as f64 - 4.0,
+                            0.0,
+                            tw as f64 + 20.0,
+                            rules::SENTENCE,
+                        ),
+                        Act::Filter,
+                    ));
                     x += tw + 11.0;
                 }
                 Part::Clear => {
                     // In the UI face: the subsetted serif has no ×.
                     let line = shape(window, "  ×", &self.ui, false, 16.0, self.dim);
                     paint_text(window, cx, &line, x, baseline);
-                    places.push((Rect::new((x - ox) as f64, 0.0, f32::from(line.width) as f64 + 6.0, rules::SENTENCE), Act::Clear));
+                    places.push((
+                        Rect::new(
+                            (x - ox) as f64,
+                            0.0,
+                            f32::from(line.width) as f64 + 6.0,
+                            rules::SENTENCE,
+                        ),
+                        Act::Clear,
+                    ));
                     x += f32::from(line.width);
                 }
             }
@@ -940,20 +1314,53 @@ impl SheetPaint {
         paint_text(window, cx, &count, ox + 18.0, foot_base);
         let slider_x = (w - 18.0) as f64 - SLIDER;
         // The track inside the slider's 5 each side, so the knob never clips.
-        let track = Rect::new(slider_x + 5.0, (foot_y - oy + foot_h / 2.0).round() as f64 - 0.5, SLIDER - 10.0, 1.0);
+        let track = Rect::new(
+            slider_x + 5.0,
+            (foot_y - oy + foot_h / 2.0).round() as f64 - 0.5,
+            SLIDER - 10.0,
+            1.0,
+        );
         window.paint_quad(fill(at(&track), self.track));
         let knob = (ox as f64 + track.x + track.w * rules::size_fraction(self.size)) as f32;
         let ky = oy + track.y as f32 + 0.5;
-        let kb = Bounds { origin: point(px(knob - 4.5), px(ky - 4.5)), size: size(px(9.0), px(9.0)) };
-        window.paint_quad(gpui::quad(kb, px(4.5), self.ground, px(1.5), self.label, Default::default()));
+        let kb = Bounds {
+            origin: point(px(knob - 4.5), px(ky - 4.5)),
+            size: size(px(9.0), px(9.0)),
+        };
+        window.paint_quad(gpui::quad(
+            kb,
+            px(4.5),
+            self.ground,
+            px(1.5),
+            self.label,
+            Default::default(),
+        ));
         let label = shape(window, "Size", &self.ui, false, 11.0, self.dim);
-        paint_text(window, cx, &label, ox + slider_x as f32 - 14.0 - f32::from(label.width), foot_base);
-        places.push((Rect::new(track.x - 6.0, (foot_y - oy) as f64, track.w + 12.0, rules::FOOT), Act::Size));
+        paint_text(
+            window,
+            cx,
+            &label,
+            ox + slider_x as f32 - 14.0 - f32::from(label.width),
+            foot_base,
+        );
+        places.push((
+            Rect::new(
+                track.x - 6.0,
+                (foot_y - oy) as f64,
+                track.w + 12.0,
+                rules::FOOT,
+            ),
+            Act::Size,
+        ));
         *self.places.borrow_mut() = places;
     }
 }
 
-pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render_grid(
+    app: &mut NegsApp,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     if !app.grid.shown {
         return None;
     }
@@ -970,7 +1377,10 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
     if !app.grid.shown {
         return None;
     }
-    if app.grid.synced != app.thumbs.revision || app.model.dirty != 0 || app.grid.layout.frames.len() != app.grid.cells.len() {
+    if app.grid.synced != app.thumbs.revision
+        || app.model.dirty != 0
+        || app.grid.layout.frames.len() != app.grid.cells.len()
+    {
         sync(app);
         if !app.grid.shown {
             return None;
@@ -982,12 +1392,20 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
     let filter = model.library_filter();
     let total = model.shelf.library.as_ref().map_or(0, |l| l.items().len());
     let selected = model.shelf.selection.selected().len();
-    let NegsApp { grid, thumbs, sprites, .. } = app;
+    let NegsApp {
+        grid,
+        thumbs,
+        sprites,
+        ..
+    } = app;
     let e = grid.flight.as_ref().map(|f| f.elapsed());
     let viewport = grid.viewport();
     let thumb_size = ThumbSize::for_rows(model.prefs.grid_size, scale.max(1.0));
     let range = if grid.layout.frames.len() == grid.cells.len() {
-        grid.layout.indices(grid.scroll - rules::GRID_MARGIN, grid.scroll + viewport + rules::GRID_MARGIN)
+        grid.layout.indices(
+            grid.scroll - rules::GRID_MARGIN,
+            grid.scroll + viewport + rules::GRID_MARGIN,
+        )
     } else {
         0..0
     };
@@ -996,7 +1414,14 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
         .clone()
         .flat_map(|i| {
             let f = grid.layout.frames[i];
-            strip::cell_marks(&grid.cells[i], f.w as f32, f.h as f32, scale as f32, &inks, true)
+            strip::cell_marks(
+                &grid.cells[i],
+                f.w as f32,
+                f.h as f32,
+                scale as f32,
+                &inks,
+                true,
+            )
         })
         .collect();
     sprites.bake(&marks);
@@ -1004,7 +1429,14 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
         .map(|i| {
             let f = grid.layout.frames[i];
             let cell = &grid.cells[i];
-            let frame = FramePaint::of(cell, thumbs, thumb_size).with_sprites(sprites, f.w as f32, f.h as f32, scale as f32, &inks, true);
+            let frame = FramePaint::of(cell, thumbs, thumb_size).with_sprites(
+                sprites,
+                f.w as f32,
+                f.h as f32,
+                scale as f32,
+                &inks,
+                true,
+            );
             let rejected = cell.summary.flag == Some(Flag::Reject);
             let alpha = match (&grid.flight, e) {
                 (Some(flight), Some(e)) => flight.cell_alpha(i, e),
@@ -1013,7 +1445,11 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
             CellPaint {
                 rect: Rect::new(f.x, rules::SENTENCE + f.y - grid.scroll, f.w, f.h),
                 frame,
-                opacity: if rejected { rules::reject_opacity(false, false) as f32 } else { 1.0 },
+                opacity: if rejected {
+                    rules::reject_opacity(false, false) as f32
+                } else {
+                    1.0
+                },
                 alpha,
             }
         })
@@ -1027,7 +1463,10 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
         scroll: grid.scroll,
         content: grid.layout.height,
         viewport,
-        band: grid.dragging.as_ref().map(|(a, b, _)| Rect::spanning(*a, *b)),
+        band: grid
+            .dragging
+            .as_ref()
+            .map(|(a, b, _)| Rect::spanning(*a, *b)),
         inks,
         ground: theme.grid,
         dim: theme.dim,
@@ -1056,11 +1495,26 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
         .w(px(w as f32))
         .h(px(oh as f32))
         .opacity(sheet_alpha)
-        .child(canvas(|_, _, _| {}, move |b, _, window, cx| paint.paint(b, window, cx)).size_full());
-    let mut masked = div().absolute().left(px(mx as f32)).top(px(my as f32)).w(px(mask.w as f32)).h(px(mask.h.max(0.0) as f32)).overflow_hidden().child(sheet);
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, cx| paint.paint(b, window, cx),
+            )
+            .size_full(),
+        );
+    let mut masked = div()
+        .absolute()
+        .left(px(mx as f32))
+        .top(px(my as f32))
+        .w(px(mask.w as f32))
+        .h(px(mask.h.max(0.0) as f32))
+        .overflow_hidden()
+        .child(sheet);
     if let (Some(flight), Some(e)) = (&grid.flight, e) {
         for flyer in &flight.flyers {
-            let Some((r, opacity)) = flight.flyer_at(flyer, e) else { continue };
+            let Some((r, opacity)) = flight.flyer_at(flyer, e) else {
+                continue;
+            };
             let thumb = flyer.thumb.clone();
             masked = masked.child(
                 div()
@@ -1074,9 +1528,19 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
                         canvas(
                             |_, _, _| {},
                             move |b, _, window, _| {
-                                window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                                    let _ = window.paint_image(cover_bounds(b, thumb.width, thumb.height), cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
-                                });
+                                window.with_content_mask(
+                                    Some(ContentMask { bounds: b }),
+                                    |window| {
+                                        let _ = window.paint_image(
+                                            cover_bounds(b, thumb.width, thumb.height),
+                                            cover_bounds(b, thumb.width, thumb.height),
+                                            Default::default(),
+                                            thumb.image().clone(),
+                                            0,
+                                            false,
+                                        );
+                                    },
+                                );
                             },
                         )
                         .size_full(),
@@ -1086,7 +1550,10 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
     }
 
     let lifted = match (&grid.flight, e) {
-        (Some(flight), Some(e)) => flight.canvas_flyer.as_ref().and_then(|f| flight.flyer_at(f, e).map(|(r, o)| (r, o, f.thumb.clone()))),
+        (Some(flight), Some(e)) => flight
+            .canvas_flyer
+            .as_ref()
+            .and_then(|f| flight.flyer_at(f, e).map(|(r, o)| (r, o, f.thumb.clone()))),
         _ => None,
     };
     let lifted = lifted.map(|(r, opacity, thumb)| {
@@ -1102,7 +1569,14 @@ pub fn render_grid(app: &mut NegsApp, window: &mut Window, cx: &mut Context<Negs
                     |_, _, _| {},
                     move |b, _, window, _| {
                         window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                            let _ = window.paint_image(cover_bounds(b, thumb.width, thumb.height), cover_bounds(b, thumb.width, thumb.height), Default::default(), thumb.image().clone(), 0, false);
+                            let _ = window.paint_image(
+                                cover_bounds(b, thumb.width, thumb.height),
+                                cover_bounds(b, thumb.width, thumb.height),
+                                Default::default(),
+                                thumb.image().clone(),
+                                0,
+                                false,
+                            );
                         });
                     },
                 )
@@ -1138,7 +1612,12 @@ fn xy(p: gpui::Point<Pixels>) -> (f64, f64) {
     (f32::from(p.x) as f64, f32::from(p.y) as f64)
 }
 
-fn mouse_down(app: &mut NegsApp, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) {
+fn mouse_down(
+    app: &mut NegsApp,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     app.close_menu();
     window.focus(&app.focus_handle.clone(), cx);
     if app.grid.flight.is_some() {
@@ -1148,7 +1627,9 @@ fn mouse_down(app: &mut NegsApp, event: &MouseDownEvent, window: &mut Window, cx
     let grid = &mut app.grid;
     if grid.on_bar(x, y) {
         // The knob drags; above or below it pages.
-        let Some((top, length)) = grid.knob() else { return };
+        let Some((top, length)) = grid.knob() else {
+            return;
+        };
         if y >= top && y < top + length {
             grid.bar_drag = Some(y - top);
             grid.glide = None;
@@ -1186,7 +1667,11 @@ fn mouse_down(app: &mut NegsApp, event: &MouseDownEvent, window: &mut Window, cx
             // A band from the gaps: ⌘/Ctrl adds to what's selected.
             let sheet = (x, y - TOP - rules::SENTENCE + grid.scroll);
             let adding = event.modifiers.control;
-            let base = if adding { app.model.shelf.selection.selected().clone() } else { HashSet::new() };
+            let base = if adding {
+                app.model.shelf.selection.selected().clone()
+            } else {
+                HashSet::new()
+            };
             grid.dragging = Some((sheet, sheet, base));
             if !adding {
                 app.model.shelf.selection.deselect_all();
@@ -1199,17 +1684,29 @@ fn mouse_down(app: &mut NegsApp, event: &MouseDownEvent, window: &mut Window, cx
     cx.notify();
 }
 
-fn right_down(app: &mut NegsApp, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn right_down(
+    app: &mut NegsApp,
+    event: &MouseDownEvent,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     if app.grid.flight.is_some() {
         return;
     }
     let (x, y) = xy(event.position);
-    let Some(index) = app.grid.cell_at(x, y) else { return };
+    let Some(index) = app.grid.cell_at(x, y) else {
+        return;
+    };
     let item = app.grid.cells[index].want.item.clone();
     app.open_library_menu(item, event.position, cx);
 }
 
-fn mouse_move(app: &mut NegsApp, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn mouse_move(
+    app: &mut NegsApp,
+    event: &MouseMoveEvent,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     let (x, y) = xy(event.position);
     let grid = &mut app.grid;
     if grid.flight.is_some() {
@@ -1221,7 +1718,11 @@ fn mouse_move(app: &mut NegsApp, event: &MouseMoveEvent, _window: &mut Window, c
     }
     if let Some(grab) = grid.bar_drag {
         let viewport = grid.viewport();
-        grid.scroll = rules::bar_scroll(y - TOP - rules::SENTENCE - grab, grid.layout.height, viewport);
+        grid.scroll = rules::bar_scroll(
+            y - TOP - rules::SENTENCE - grab,
+            grid.layout.height,
+            viewport,
+        );
         grid.clamp();
         grid.scrolled_at = Some(Instant::now());
         request(app);
@@ -1234,15 +1735,29 @@ fn mouse_move(app: &mut NegsApp, event: &MouseMoveEvent, _window: &mut Window, c
         grid.scrolled_at = Some(Instant::now());
         cx.notify();
     }
-    let Some((start, _, base)) = grid.dragging.take() else { return };
+    let Some((start, _, base)) = grid.dragging.take() else {
+        return;
+    };
     let now = (x, y - TOP - rules::SENTENCE + grid.scroll);
-    band_select(&mut app.model.shelf.selection, &grid.layout, &grid.cells, start, now, &base);
+    band_select(
+        &mut app.model.shelf.selection,
+        &grid.layout,
+        &grid.cells,
+        start,
+        now,
+        &base,
+    );
     app.model.dirty |= dirty::STRIP | dirty::CHROME;
     app.grid.dragging = Some((start, now, base));
     cx.notify();
 }
 
-fn mouse_up(app: &mut NegsApp, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn mouse_up(
+    app: &mut NegsApp,
+    event: &MouseUpEvent,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     let grid = &mut app.grid;
     let was = grid.dragging.take().is_some() | std::mem::take(&mut grid.sliding);
     if grid.bar_drag.take().is_some() {
@@ -1257,7 +1772,12 @@ fn mouse_up(app: &mut NegsApp, event: &MouseUpEvent, _window: &mut Window, cx: &
     }
 }
 
-fn scroll_wheel(app: &mut NegsApp, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<NegsApp>) {
+fn scroll_wheel(
+    app: &mut NegsApp,
+    event: &ScrollEvent,
+    _window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     if app.grid.flight.is_some() {
         return;
     }
@@ -1268,7 +1788,10 @@ fn scroll_wheel(app: &mut NegsApp, event: &ScrollEvent, _window: &mut Window, cx
     };
     if sizing {
         let notches = if notch { dy } else { dy / 50.0 };
-        set_size(app, app.model.prefs.grid_size + rules::GRID_SIZE_STEP * notches);
+        set_size(
+            app,
+            app.model.prefs.grid_size + rules::GRID_SIZE_STEP * notches,
+        );
     } else if notch {
         wheel(app, -dy * rules::WHEEL_STEP, true);
     } else {
@@ -1290,17 +1813,58 @@ mod tests {
         let band = Rect::new(0.0, 700.0, 900.0, 186.0);
         let reach = Rect::new(0.0, -150.0, 1200.0, 1050.0);
         let flyers = vec![
-            Flyer { index: 0, thumb: thumb.clone(), from: Rect::new(10.0, 706.0, 210.0, 140.0), to: Rect::new(16.0, 112.0, 264.0, 176.0), opacity: (1.0, 1.0), delay: 0.0 },
-            Flyer { index: 1, thumb, from: Rect::new(226.0, 706.0, 210.0, 140.0), to: Rect::new(286.0, 112.0, 264.0, 176.0), opacity: (rules::STRIP_DIM as f32, 1.0), delay: 32.0 },
+            Flyer {
+                index: 0,
+                thumb: thumb.clone(),
+                from: Rect::new(10.0, 706.0, 210.0, 140.0),
+                to: Rect::new(16.0, 112.0, 264.0, 176.0),
+                opacity: (1.0, 1.0),
+                delay: 0.0,
+            },
+            Flyer {
+                index: 1,
+                thumb,
+                from: Rect::new(226.0, 706.0, 210.0, 140.0),
+                to: Rect::new(286.0, 112.0, 264.0, 176.0),
+                opacity: (rules::STRIP_DIM as f32, 1.0),
+                delay: 32.0,
+            },
         ];
-        Flight { opening, started: Instant::now(), band, reach, flyers, canvas_flyer: None, cells, end: if opening { 32.0 + DURATION + 20.0 } else { DURATION }, frozen: None }
+        Flight {
+            opening,
+            started: Instant::now(),
+            band,
+            reach,
+            flyers,
+            canvas_flyer: None,
+            cells,
+            end: if opening {
+                32.0 + DURATION + 20.0
+            } else {
+                DURATION
+            },
+            frozen: None,
+        }
     }
 
     fn roll(n: usize) -> (Vec<Item>, Vec<Cell>) {
-        let items: Vec<Item> = (0..n).map(|i| Item::photo(format!("/roll/DSC_{i:04}.NEF"))).collect();
+        let items: Vec<Item> = (0..n)
+            .map(|i| Item::photo(format!("/roll/DSC_{i:04}.NEF")))
+            .collect();
         let cells = items
             .iter()
-            .map(|item| Cell { want: Want { item: item.clone(), key: None, loose: None }, name: String::new(), summary: Default::default(), open: false, selected: false, pair: false })
+            .map(|item| Cell {
+                want: Want {
+                    item: item.clone(),
+                    key: None,
+                    loose: None,
+                },
+                name: String::new(),
+                summary: Default::default(),
+                open: false,
+                selected: false,
+                pair: false,
+            })
             .collect();
         (items, cells)
     }
@@ -1308,20 +1872,44 @@ mod tests {
     #[test]
     fn arrows_home_and_end_walk_the_sheet() {
         // Ten 3:2 frames, four to a row at this width.
-        let layout = SheetLayout::new(&[1.5; 10], 4.0 * 264.0 + 3.0 * 24.0 + 2.0 * rules::GRID_SIDE, 176.0);
+        let layout = SheetLayout::new(
+            &[1.5; 10],
+            4.0 * 264.0 + 3.0 * 24.0 + 2.0 * rules::GRID_SIDE,
+            176.0,
+        );
         let per_row = layout.vertical(0, 1).expect("a second row");
         assert!(per_row > 1);
         assert_eq!(moved("right", Some(0), 10, &layout), Some(Some(1)));
-        assert_eq!(moved("right", Some(9), 10, &layout), Some(Some(9)), "stops at the last");
-        assert_eq!(moved("left", Some(0), 10, &layout), Some(Some(0)), "stops at the first");
+        assert_eq!(
+            moved("right", Some(9), 10, &layout),
+            Some(Some(9)),
+            "stops at the last"
+        );
+        assert_eq!(
+            moved("left", Some(0), 10, &layout),
+            Some(Some(0)),
+            "stops at the first"
+        );
         assert_eq!(moved("down", Some(1), 10, &layout), Some(Some(1 + per_row)));
         assert_eq!(moved("up", Some(1 + per_row), 10, &layout), Some(Some(1)));
-        assert_eq!(moved("up", Some(1), 10, &layout), Some(None), "nothing above the first row");
+        assert_eq!(
+            moved("up", Some(1), 10, &layout),
+            Some(None),
+            "nothing above the first row"
+        );
         assert_eq!(moved("home", Some(5), 10, &layout), Some(Some(0)));
         assert_eq!(moved("end", None, 10, &layout), Some(Some(9)));
         assert_eq!(moved("end", None, 0, &layout), Some(None), "an empty sheet");
-        assert_eq!(moved("right", None, 10, &layout), Some(None), "nothing current");
-        assert_eq!(moved("x", Some(0), 10, &layout), None, "not a move: the app's binding");
+        assert_eq!(
+            moved("right", None, 10, &layout),
+            Some(None),
+            "nothing current"
+        );
+        assert_eq!(
+            moved("x", Some(0), 10, &layout),
+            None,
+            "not a move: the app's binding"
+        );
     }
 
     #[test]
@@ -1332,9 +1920,17 @@ mod tests {
         move_selection(&mut selection, &items[3], &items, true);
         move_selection(&mut selection, &items[4], &items, true);
         assert_eq!(selection.selected().len(), 3);
-        assert_eq!(selection.current(), Some(&items[2]), "Shift moves the range, not the current one");
+        assert_eq!(
+            selection.current(),
+            Some(&items[2]),
+            "Shift moves the range, not the current one"
+        );
         move_selection(&mut selection, &items[1], &items, true);
-        assert_eq!(selection.selected(), &HashSet::from([items[1].clone(), items[2].clone()]), "back past the anchor: the range turns");
+        assert_eq!(
+            selection.selected(),
+            &HashSet::from([items[1].clone(), items[2].clone()]),
+            "back past the anchor: the range turns"
+        );
         move_selection(&mut selection, &items[5], &items, false);
         assert_eq!(selection.selected(), &HashSet::from([items[5].clone()]));
     }
@@ -1342,7 +1938,11 @@ mod tests {
     #[test]
     fn the_rubber_band_adds_what_it_touches_to_what_was_selected() {
         let (items, cells) = roll(8);
-        let layout = SheetLayout::new(&[1.5; 8], 4.0 * 264.0 + 3.0 * 24.0 + 2.0 * rules::GRID_SIDE, 176.0);
+        let layout = SheetLayout::new(
+            &[1.5; 8],
+            4.0 * 264.0 + 3.0 * 24.0 + 2.0 * rules::GRID_SIDE,
+            176.0,
+        );
         let mut selection = Selection::default();
         selection.select(&items[7]);
         let base = selection.selected().clone();
@@ -1350,14 +1950,45 @@ mod tests {
         let a = &layout.frames[0];
         let b = &layout.frames[1];
         let start = (a.x - 4.0, a.y - 4.0);
-        band_select(&mut selection, &layout, &cells, start, (b.x + 2.0, b.y + 2.0), &base);
-        assert_eq!(selection.selected(), &HashSet::from([items[0].clone(), items[1].clone(), items[7].clone()]));
+        band_select(
+            &mut selection,
+            &layout,
+            &cells,
+            start,
+            (b.x + 2.0, b.y + 2.0),
+            &base,
+        );
+        assert_eq!(
+            selection.selected(),
+            &HashSet::from([items[0].clone(), items[1].clone(), items[7].clone()])
+        );
         // Dragged back: only what it touches now.
-        band_select(&mut selection, &layout, &cells, start, (a.x + 2.0, a.y + 2.0), &base);
-        assert_eq!(selection.selected(), &HashSet::from([items[0].clone(), items[7].clone()]));
-        assert_eq!(selection.current(), Some(&items[7]), "the current one stays");
+        band_select(
+            &mut selection,
+            &layout,
+            &cells,
+            start,
+            (a.x + 2.0, a.y + 2.0),
+            &base,
+        );
+        assert_eq!(
+            selection.selected(),
+            &HashSet::from([items[0].clone(), items[7].clone()])
+        );
+        assert_eq!(
+            selection.current(),
+            Some(&items[7]),
+            "the current one stays"
+        );
         // Between the rows' frames: nothing but the base.
-        band_select(&mut selection, &layout, &cells, start, (a.x - 1.0, a.y - 1.0), &base);
+        band_select(
+            &mut selection,
+            &layout,
+            &cells,
+            start,
+            (a.x - 1.0, a.y - 1.0),
+            &base,
+        );
         assert_eq!(selection.selected(), &base);
     }
 
@@ -1370,7 +2001,10 @@ mod tests {
         assert!(mid.y < f.band.y && mid.y > f.reach.y);
         // The curve is mostly there by a third of the way.
         let third = f.mask(DURATION / 3.0);
-        assert!((third.y - f.reach.y) / (f.band.y - f.reach.y) < 0.3, "{third:?}");
+        assert!(
+            (third.y - f.reach.y) / (f.band.y - f.reach.y) < 0.3,
+            "{third:?}"
+        );
         let fold = flight(false);
         assert_eq!(fold.mask(0.0), fold.reach);
         assert_eq!(fold.mask(DURATION), fold.band);
@@ -1381,10 +2015,16 @@ mod tests {
         let f = flight(true);
         let (r, o) = f.flyer_at(&f.flyers[1], 10.0).expect("waiting to start");
         assert_eq!(r, f.flyers[1].from, "a staggered flyer holds its start");
-        assert!((o - rules::STRIP_DIM as f32).abs() < 1e-6, "it leaves the strip dimmed as the strip shows it");
+        assert!(
+            (o - rules::STRIP_DIM as f32).abs() < 1e-6,
+            "it leaves the strip dimmed as the strip shows it"
+        );
         let (r, o) = f.flyer_at(&f.flyers[1], 32.0 + DURATION - 1.0).unwrap();
         assert!((r.x - f.flyers[1].to.x).abs() < 1.0 && (o - 1.0).abs() < 0.01);
-        assert!(f.flyer_at(&f.flyers[1], 32.0 + DURATION).is_none(), "landed: the cell shows");
+        assert!(
+            f.flyer_at(&f.flyers[1], 32.0 + DURATION).is_none(),
+            "landed: the cell shows"
+        );
         // The carried cell waits hidden under it, its boxes fading in as it lands.
         assert_eq!(f.cell_alpha(1, 32.0 + DURATION - 1.0).0, 0.0);
         assert_eq!(f.cell_alpha(1, 32.0 + DURATION).0, 1.0);

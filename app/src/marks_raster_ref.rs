@@ -13,18 +13,37 @@ pub struct Layer {
 
 /// Rasterises `layers` over the DIP rect at `origin` of `extent` at `scale`.
 /// The halos of every layer that has one are one blur, under all fills.
-pub fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f32) -> Option<(Vec<u8>, usize, usize)> {
-    let (w, h) = ((extent.0 * scale).ceil().max(1.0) as usize, (extent.1 * scale).ceil().max(1.0) as usize);
+pub fn render(
+    layers: &[Layer],
+    origin: (f32, f32),
+    extent: (f32, f32),
+    scale: f32,
+) -> Option<(Vec<u8>, usize, usize)> {
+    let (w, h) = (
+        (extent.0 * scale).ceil().max(1.0) as usize,
+        (extent.1 * scale).ceil().max(1.0) as usize,
+    );
     if w * h > 4096 * 4096 {
         return None;
     }
-    let to_px = |p: &Vec<(f32, f32)>| -> Vec<(f32, f32)> { p.iter().map(|&(x, y)| ((x - origin.0) * scale, (y - origin.1) * scale)).collect() };
-    let covers: Vec<Vec<f32>> = layers.iter().map(|l| coverage(&l.polys.iter().map(to_px).collect::<Vec<_>>(), w, h)).collect();
+    let to_px = |p: &Vec<(f32, f32)>| -> Vec<(f32, f32)> {
+        p.iter()
+            .map(|&(x, y)| ((x - origin.0) * scale, (y - origin.1) * scale))
+            .collect()
+    };
+    let covers: Vec<Vec<f32>> = layers
+        .iter()
+        .map(|l| coverage(&l.polys.iter().map(to_px).collect::<Vec<_>>(), w, h))
+        .collect();
     let image = |bgra: Vec<u8>| (bgra, w, h);
     // One colour and no halo (the boxes): the colour at the coverage's strength.
     if layers.len() == 1 && !layers[0].halo {
         let c = layers[0].color;
-        let (r, g, b) = ((c[0].clamp(0.0, 1.0) * 255.0).round() as u8, (c[1].clamp(0.0, 1.0) * 255.0).round() as u8, (c[2].clamp(0.0, 1.0) * 255.0).round() as u8);
+        let (r, g, b) = (
+            (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        );
         let mut bgra = vec![0u8; w * h * 4];
         let mut any = false;
         for (p, &v) in bgra.chunks_exact_mut(4).zip(&covers[0]) {
@@ -47,7 +66,11 @@ pub fn render(layers: &[Layer], origin: (f32, f32), extent: (f32, f32), scale: f
                 *s = (*s + c).min(1.0);
             }
         }
-        let strength = haloed.iter().map(|&i| layers[i].color[3]).fold(0.0f32, f32::max).max(0.4);
+        let strength = haloed
+            .iter()
+            .map(|&i| layers[i].color[3])
+            .fold(0.0f32, f32::max)
+            .max(0.4);
         let halo = blur(&sum, w, h, (1.6 * scale).max(1.0));
         Some((halo, 0.62 * strength))
     };
@@ -126,14 +149,26 @@ fn coverage(polys: &[Vec<(f32, f32)>], w: usize, h: usize) -> Vec<f32> {
             if (a.1 - b.1).abs() < 1e-6 {
                 continue;
             }
-            if a.1 < b.1 { edges.push((a.0, a.1, b.0, b.1, 1)) } else { edges.push((b.0, b.1, a.0, a.1, -1)) }
+            if a.1 < b.1 {
+                edges.push((a.0, a.1, b.0, b.1, 1))
+            } else {
+                edges.push((b.0, b.1, a.0, a.1, -1))
+            }
         }
     }
     if edges.is_empty() {
         return cov;
     }
-    let top = edges.iter().map(|e| e.1).fold(f32::INFINITY, f32::min).max(0.0);
-    let bottom = edges.iter().map(|e| e.3).fold(f32::NEG_INFINITY, f32::max).min(h as f32);
+    let top = edges
+        .iter()
+        .map(|e| e.1)
+        .fold(f32::INFINITY, f32::min)
+        .max(0.0);
+    let bottom = edges
+        .iter()
+        .map(|e| e.3)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .min(h as f32);
     let weight = 1.0 / SUB as f32;
     let first = (top * SUB as f32).floor() as usize;
     let last = ((bottom * SUB as f32).ceil() as usize).min(h * SUB);
@@ -221,9 +256,16 @@ fn blur(src: &[f32], w: usize, h: usize, radius: f32) -> Vec<f32> {
         return vec![0.0; w * h];
     }
     let pad = 3 * r;
-    let (x0, y0, x1, y1) = (x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad).min(w), (y1 + pad).min(h));
+    let (x0, y0, x1, y1) = (
+        x0.saturating_sub(pad),
+        y0.saturating_sub(pad),
+        (x1 + pad).min(w),
+        (y1 + pad).min(h),
+    );
     let (bw, bh) = (x1 - x0, y1 - y0);
-    let mut a: Vec<f32> = (0..bh).flat_map(|y| src[(y0 + y) * w + x0..(y0 + y) * w + x1].iter().copied()).collect();
+    let mut a: Vec<f32> = (0..bh)
+        .flat_map(|y| src[(y0 + y) * w + x0..(y0 + y) * w + x1].iter().copied())
+        .collect();
     let mut b = vec![0f32; a.len()];
     for _ in 0..3 {
         box_pass_rows(&a, &mut b, bw, bh, r);
@@ -283,4 +325,3 @@ fn box_pass_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
         }
     }
 }
-

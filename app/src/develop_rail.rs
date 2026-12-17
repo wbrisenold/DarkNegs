@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ScrollDelta,
-    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, canvas,
-    div, fill, point, prelude::*, px, size,
+    AnyElement, Bounds, ContentMask, Context, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, TextRun, Window,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 use negs_app::model::Workspace;
 use negs_app::sheet_rules::ThumbSize;
@@ -50,7 +50,11 @@ pub struct RailState {
 }
 
 /// The whole column; `None` while the Library, grid or Image Only covers it.
-pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render(
+    app: &mut NegsApp,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     if app.model.source.is_none() || app.canvas.image_only || app.grid.covers() {
         return None;
     }
@@ -91,17 +95,29 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
     let look_raw = negs_app::json::string(&app.model.value("io.render_look"));
     let look = look_title(look_raw);
     // Mac tints a changed output look with the accent, like a tab's dot.
-    let look_color = if matches!(look_raw, "" | "off") { theme.paper } else { theme.accent };
+    let look_color = if matches!(look_raw, "" | "off") {
+        theme.paper
+    } else {
+        theme.accent
+    };
     let label_font = theme.ui_font(FontWeight::BOLD);
     let film_font = theme.mono_font(FontWeight::SEMIBOLD);
     let paper_font = theme.mono_font(FontWeight::MEDIUM);
     let original_note = if original {
-        Some(if scanning { "Showing original · not printed — scanning the film" } else { "Showing original · printed on" })
+        Some(if scanning {
+            "Showing original · not printed — scanning the film"
+        } else {
+            "Showing original · printed on"
+        })
     } else {
         None
     };
     let film_color = if original { theme.dim } else { theme.paper };
-    let paper_color = if original || scanning { theme.dim } else { theme.paper };
+    let paper_color = if original || scanning {
+        theme.dim
+    } else {
+        theme.paper
+    };
     let header = div()
         .flex()
         .items_center()
@@ -142,7 +158,9 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
                 film_font,
                 theme,
                 cx,
-                |this, cx| this.open_stock_menu(false, false, point(px(RAIL_WIDTH + 2.0), px(120.0)), cx),
+                |this, cx| {
+                    this.open_stock_menu(false, false, point(px(RAIL_WIDTH + 2.0), px(120.0)), cx)
+                },
             ),
             theme,
         ))
@@ -155,7 +173,9 @@ fn print_label(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> A
                 paper_font,
                 theme,
                 cx,
-                |this, cx| this.open_stock_menu(true, false, point(px(RAIL_WIDTH + 2.0), px(190.0)), cx),
+                |this, cx| {
+                    this.open_stock_menu(true, false, point(px(RAIL_WIDTH + 2.0), px(190.0)), cx)
+                },
             ),
             theme,
         ))
@@ -296,10 +316,18 @@ fn hidden_strip(theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
         .into_any_element()
 }
 
-fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mut Context<NegsApp>) -> AnyElement {
+fn photo_rail(
+    app: &mut NegsApp,
+    theme: &GpuiTheme,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let cells = rail_cells(app);
     let scope = app.model.library_scope_of_source();
-    let scope_label = scope.map_or_else(|| "All Photographs".to_string(), |scope| scope.replace('/', " / "));
+    let scope_label = scope.map_or_else(
+        || "All Photographs".to_string(),
+        |scope| scope.replace('/', " / "),
+    );
     let open = cells.iter().position(|c| c.open);
     let open_item = open.map(|i| cells[i].want.item.photo.clone());
     if app.rail.open != open_item {
@@ -362,73 +390,102 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
             // A row scrolled past the top still overlaps the label above;
             // keep every card inside the list.
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for (i, (cell, frame)) in frames.iter().enumerate() {
-                let index = first + i;
-                let y = 9.0 + index as f32 * STEP - scroll;
-                if y + CARD_H < 0.0 || y > f32::from(bounds.size.height) {
-                    continue;
+                for (i, (cell, frame)) in frames.iter().enumerate() {
+                    let index = first + i;
+                    let y = 9.0 + index as f32 * STEP - scroll;
+                    if y + CARD_H < 0.0 || y > f32::from(bounds.size.height) {
+                        continue;
+                    }
+                    let x = f32::from(bounds.origin.x) + PAD;
+                    let y = f32::from(bounds.origin.y) + y;
+                    let card = Bounds {
+                        origin: point(px(x), px(y)),
+                        size: size(px(CARD_W), px(CARD_H)),
+                    };
+                    let border = if cell.open {
+                        2.0
+                    } else if cell.selected {
+                        1.5
+                    } else {
+                        1.0
+                    };
+                    let border_color = if cell.open {
+                        inks.accent
+                    } else if cell.selected {
+                        inks.label
+                    } else {
+                        film_line
+                    };
+                    window.paint_quad(fill(card, border_color).corner_radii(px(7.0)));
+                    let inner = Bounds {
+                        origin: point(px(x + border), px(y + border)),
+                        size: size(px(CARD_W - 2.0 * border), px(CARD_H - 2.0 * border)),
+                    };
+                    // The Mac lifts the open frame's card off the film (`Theme.card`).
+                    let card_bg = if cell.open { list_card } else { list_film };
+                    window
+                        .paint_quad(fill(inner, card_bg).corner_radii(px((7.0 - border).max(0.0))));
+                    let image = Bounds {
+                        origin: point(px(x + 6.0), px(y + 6.0)),
+                        size: size(px(IMAGE_W), px(IMAGE_H)),
+                    };
+                    let rejected = frame.flag == Some(Flag::Reject);
+                    let opacity = if rejected {
+                        if cell.open || cell.selected {
+                            0.5
+                        } else {
+                            0.22
+                        }
+                    } else {
+                        1.0
+                    };
+                    paint_picture(
+                        window,
+                        frame.thumb.as_ref(),
+                        image,
+                        opacity,
+                        inks.film,
+                        inks.blank,
+                    );
+                    paint_marks(window, cx, frame, image, &inks, &ui, false);
+                    let name_font = if cell.open {
+                        font_for(ui.clone(), FontWeight::SEMIBOLD)
+                    } else {
+                        font_for(ui.clone(), FontWeight::NORMAL)
+                    };
+                    let name: SharedString = cell.name.clone().into();
+                    let color = if cell.open { inks.paper } else { inks.label };
+                    let run = TextRun {
+                        len: name.len(),
+                        font: name_font,
+                        color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line = window
+                        .text_system()
+                        .shape_line(name.clone(), px(9.5), &[run], None);
+                    let text_bounds = Bounds {
+                        origin: point(px(x + 6.0), px(y + 6.0 + IMAGE_H + 4.0)),
+                        size: size(px(IMAGE_W), px(12.0)),
+                    };
+                    window.with_content_mask(
+                        Some(ContentMask {
+                            bounds: text_bounds,
+                        }),
+                        |window| {
+                            let _ = line.paint(
+                                text_bounds.origin,
+                                px(12.0),
+                                gpui::TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        },
+                    );
                 }
-                let x = f32::from(bounds.origin.x) + PAD;
-                let y = f32::from(bounds.origin.y) + y;
-                let card = Bounds { origin: point(px(x), px(y)), size: size(px(CARD_W), px(CARD_H)) };
-                let border = if cell.open {
-                    2.0
-                } else if cell.selected {
-                    1.5
-                } else {
-                    1.0
-                };
-                let border_color = if cell.open {
-                    inks.accent
-                } else if cell.selected {
-                    inks.label
-                } else {
-                    film_line
-                };
-                window.paint_quad(fill(card, border_color).corner_radii(px(7.0)));
-                let inner = Bounds {
-                    origin: point(px(x + border), px(y + border)),
-                    size: size(px(CARD_W - 2.0 * border), px(CARD_H - 2.0 * border)),
-                };
-                // The Mac lifts the open frame's card off the film (`Theme.card`).
-                let card_bg = if cell.open { list_card } else { list_film };
-                window.paint_quad(fill(inner, card_bg).corner_radii(px((7.0 - border).max(0.0))));
-                let image = Bounds {
-                    origin: point(px(x + 6.0), px(y + 6.0)),
-                    size: size(px(IMAGE_W), px(IMAGE_H)),
-                };
-                let rejected = frame.flag == Some(Flag::Reject);
-                let opacity = if rejected {
-                    if cell.open || cell.selected { 0.5 } else { 0.22 }
-                } else {
-                    1.0
-                };
-                paint_picture(window, frame.thumb.as_ref(), image, opacity, inks.film, inks.blank);
-                paint_marks(window, cx, frame, image, &inks, &ui, false);
-                let name_font = if cell.open {
-                    font_for(ui.clone(), FontWeight::SEMIBOLD)
-                } else {
-                    font_for(ui.clone(), FontWeight::NORMAL)
-                };
-                let name: SharedString = cell.name.clone().into();
-                let color = if cell.open { inks.paper } else { inks.label };
-                let run = TextRun {
-                    len: name.len(),
-                    font: name_font,
-                    color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let line = window.text_system().shape_line(name.clone(), px(9.5), &[run], None);
-                let text_bounds = Bounds {
-                    origin: point(px(x + 6.0), px(y + 6.0 + IMAGE_H + 4.0)),
-                    size: size(px(IMAGE_W), px(12.0)),
-                };
-                window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
-                    let _ = line.paint(text_bounds.origin, px(12.0), gpui::TextAlign::Left, None, window, cx);
-                });
-            }
             });
         },
     )
@@ -516,13 +573,20 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                     cx.listener(|this, event: &MouseUpEvent, _window, cx| {
                         let pressed = this.rail.pressed.take();
                         cx.notify();
-                        let Some(index) = pressed.filter(|&i| index_at(this, event.position) == Some(i)) else {
+                        let Some(index) =
+                            pressed.filter(|&i| index_at(this, event.position) == Some(i))
+                        else {
                             return;
                         };
                         let cell = rail_cells(this).get(index).cloned();
                         let Some(cell) = cell else { return };
                         if this.model.shelf.library.is_some() {
-                            strip::click(&mut this.model, &cell.want.item, &event.modifiers, !cell.open);
+                            strip::click(
+                                &mut this.model,
+                                &cell.want.item,
+                                &event.modifiers,
+                                !cell.open,
+                            );
                         } else if !cell.open {
                             this.model.open(&cell.want.item.photo);
                         }
@@ -535,8 +599,12 @@ fn photo_rail(app: &mut NegsApp, theme: &GpuiTheme, window: &mut Window, cx: &mu
                         if this.model.cropping() || this.model.shelf.library.is_none() {
                             return;
                         }
-                        let Some(index) = index_at(this, event.position) else { return };
-                        let Some(cell) = rail_cells(this).get(index).cloned() else { return };
+                        let Some(index) = index_at(this, event.position) else {
+                            return;
+                        };
+                        let Some(cell) = rail_cells(this).get(index).cloned() else {
+                            return;
+                        };
                         this.open_library_menu(cell.want.item, event.position, cx);
                     }),
                 )
@@ -571,7 +639,11 @@ fn rail_cells(app: &NegsApp) -> Vec<Cell> {
     {
         let item = negs_library::Item::photo(source);
         cells.push(Cell {
-            want: crate::thumbs::Want { item: item.clone(), key: None, loose: None },
+            want: crate::thumbs::Want {
+                item: item.clone(),
+                key: None,
+                loose: None,
+            },
             name: item.file_name(),
             summary: negs_library::Summary::default(),
             open: true,
@@ -599,4 +671,3 @@ fn index_at(app: &NegsApp, at: Point<Pixels>) -> Option<usize> {
     let index = (y / STEP).floor() as usize;
     (y % STEP <= CARD_H).then_some(index)
 }
-

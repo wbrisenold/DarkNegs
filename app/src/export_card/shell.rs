@@ -2,25 +2,44 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, prelude::FluentBuilder,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use negs_app::export_flow::Step;
 
 use super::{Job, close, go_to};
 use crate::NegsApp;
 
-pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, content: AnyElement, cx: &mut Context<NegsApp>) -> AnyElement {
-    if matches!(app.export_card.as_ref().map(|card| &card.job), Some(Job::Preview)) {
+pub(super) fn view(
+    app: &mut NegsApp,
+    theme: &crate::theme_gpui::GpuiTheme,
+    content: AnyElement,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
+    if matches!(
+        app.export_card.as_ref().map(|card| &card.job),
+        Some(Job::Preview)
+    ) {
         return save_preview_overlay(theme, content);
     }
     let (title_font, title_size) = theme.serif_spec(19.0, 600.0, false);
     let (step, social, photo_count, appending) = match app.export_card.as_ref() {
-        Some(card) => (card.flow.step(), card.choices.social, card.queue.len(), card.appending(&app.model)),
+        Some(card) => (
+            card.flow.step(),
+            card.choices.social,
+            card.queue.len(),
+            card.appending(&app.model),
+        ),
         None => (Step::default(), None, 0, false),
     };
     let preview = super::photos::current_preview(app, theme, 500.0, 340.0, social, "");
     let has_preview = preview.is_some();
-    let source_name = app.model.source.as_ref().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "No photo selected".into());
+    let source_name = app
+        .model
+        .source
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "No photo selected".into());
     let count_label = match (appending, photo_count) {
         (true, 0) => "No photos to add".to_owned(),
         (true, 1) => "1 photo to add".to_owned(),
@@ -46,14 +65,26 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
             .items_center()
             .justify_center()
             .border_1()
-            .border_color(if current { theme.fill } else if reachable { theme.dim } else { theme.line })
+            .border_color(if current {
+                theme.fill
+            } else if reachable {
+                theme.dim
+            } else {
+                theme.line
+            })
             .when(current, |d| d.bg(theme.fill))
             .when(!current, |d| d.bg(theme.canvas))
             .child(
                 div()
                     .font(theme.ui_font(gpui::FontWeight::MEDIUM))
                     .text_size(px(9.5))
-                    .text_color(if current { theme.on_fill } else if reachable { theme.label } else { theme.dim })
+                    .text_color(if current {
+                        theme.on_fill
+                    } else if reachable {
+                        theme.label
+                    } else {
+                        theme.dim
+                    })
                     .child(format!("{}", index + 1)),
             );
         let item = div()
@@ -72,9 +103,19 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
             .child(badge)
             .child(
                 div()
-                    .font(theme.ui_font(if current { gpui::FontWeight::MEDIUM } else { gpui::FontWeight::NORMAL }))
+                    .font(theme.ui_font(if current {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    }))
                     .text_size(px(12.0))
-                    .text_color(if current { theme.paper } else if reachable { theme.label } else { theme.dim })
+                    .text_color(if current {
+                        theme.paper
+                    } else if reachable {
+                        theme.label
+                    } else {
+                        theme.dim
+                    })
                     .whitespace_nowrap()
                     .child(each.title()),
             );
@@ -117,11 +158,33 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
                 .flex()
                 .items_baseline()
                 .gap(px(8.0))
-                .child(div().font(title_font).text_size(px(title_size)).text_color(theme.paper).whitespace_nowrap().child("Export studio"))
-                .when(appending, |d| d.child(div().text_size(px(11.0)).text_color(theme.accent).whitespace_nowrap().child("Adding photos"))),
+                .child(
+                    div()
+                        .font(title_font)
+                        .text_size(px(title_size))
+                        .text_color(theme.paper)
+                        .whitespace_nowrap()
+                        .child("Export studio"),
+                )
+                .when(appending, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme.accent)
+                            .whitespace_nowrap()
+                            .child("Adding photos"),
+                    )
+                }),
         )
         .child(steps)
-        .child(div().w(px(28.0)).flex_shrink_0().flex().justify_end().child(close_button));
+        .child(
+            div()
+                .w(px(28.0))
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .child(close_button),
+        );
     let stage = div()
         .w(px(400.0))
         .h_full()
@@ -139,9 +202,26 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(div().font(theme.ui_font(gpui::FontWeight::MEDIUM)).text_size(px(11.5)).text_color(theme.dim).child("Preview"))
-                .child(div().text_size(px(13.0)).text_color(theme.paper).map(crate::theme_gpui::one_line).child(source_name))
-                .child(div().text_size(px(11.0)).text_color(theme.dim).child(count_label)),
+                .child(
+                    div()
+                        .font(theme.ui_font(gpui::FontWeight::MEDIUM))
+                        .text_size(px(11.5))
+                        .text_color(theme.dim)
+                        .child("Preview"),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(theme.paper)
+                        .map(crate::theme_gpui::one_line)
+                        .child(source_name),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme.dim)
+                        .child(count_label),
+                ),
         )
         .child(
             div()
@@ -154,11 +234,32 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
                 .py(px(16.0))
                 .when_some(preview, |d, preview| d.child(preview))
                 .when(!has_preview, |d| {
-                    d.child(div().max_w(px(240.0)).text_center().text_size(px(12.0)).text_color(theme.dim).child("Choose a photo in the queue to see its exported frame."))
+                    d.child(
+                        div()
+                            .max_w(px(240.0))
+                            .text_center()
+                            .text_size(px(12.0))
+                            .text_color(theme.dim)
+                            .child("Choose a photo in the queue to see its exported frame."),
+                    )
                 }),
         )
-        .child(div().px(px(24.0)).pb(px(20.0)).text_size(px(10.5)).text_color(theme.dim).child("Exact exported frame. No UI matte or overlay is included."));
-    let content_box = div().id("export-workspace-content").flex_1().min_h_0().flex().flex_col().px(px(28.0)).py(px(24.0));
+        .child(
+            div()
+                .px(px(24.0))
+                .pb(px(20.0))
+                .text_size(px(10.5))
+                .text_color(theme.dim)
+                .child("Exact exported frame. No UI matte or overlay is included."),
+        );
+    let content_box = div()
+        .id("export-workspace-content")
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .px(px(28.0))
+        .py(px(24.0));
     div()
         .id("export-overlay")
         .absolute()
@@ -190,7 +291,16 @@ pub(super) fn view(app: &mut NegsApp, theme: &crate::theme_gpui::GpuiTheme, cont
                 .shadow_lg()
                 .overflow_hidden()
                 .child(stage)
-                .child(div().flex_1().min_w_0().flex().flex_col().bg(theme.panel).child(header).child(content_box.child(content))),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .bg(theme.panel)
+                        .child(header)
+                        .child(content_box.child(content)),
+                ),
         )
         .into_any_element()
 }

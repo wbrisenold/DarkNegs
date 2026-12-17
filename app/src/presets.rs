@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    Bounds, ClipboardItem, ContentMask, Context, Corners, DragMoveEvent, ExternalPaths, FocusHandle,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathPromptOptions, Pixels, Point, SharedString, Window, canvas, div, fill, prelude::*, px,
+    Bounds, ClipboardItem, ContentMask, Context, Corners, DragMoveEvent, ExternalPaths,
+    FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathPromptOptions, Pixels, Point, SharedString, Window, canvas, div, fill,
+    prelude::*, px,
 };
 use negs_app::model::Model;
 use negs_app::presets::{Library, PresetFile, Status as PresetStatus, name as preset_name};
@@ -30,7 +31,11 @@ const COLUMN_GAP: f32 = 14.0;
 const ROW_GAP: f32 = 20.0;
 const SIDE_GUTTER: f32 = 22.0;
 /// The loose ring round the pane while files are over it (`presets.css`).
-const DROP_RING: negs_marks::Radii = negs_marks::Radii { horizontal: [18.0, 26.0, 16.0, 24.0], vertical: [22.0, 14.0, 26.0, 16.0], relative: false };
+const DROP_RING: negs_marks::Radii = negs_marks::Radii {
+    horizontal: [18.0, 26.0, 16.0, 24.0],
+    vertical: [22.0, 14.0, 26.0, 16.0],
+    relative: false,
+};
 const PRESETS_EMPTY_TEXT: &str = "Save this photograph’s film, paper and Lab settings with New, or import presets made in Negs or spektrafilm. You can also drop them here.";
 /// Where "New" is in it, upright in `label`.
 const PRESETS_EMPTY_NEW: std::ops::Range<usize> = 59..62;
@@ -251,7 +256,6 @@ struct DragReorder {
     over: usize,
 }
 
-
 /// Interactive state for the Presets sidebar.
 pub struct PresetsState {
     pub tile_cache: TileImageCache,
@@ -284,7 +288,6 @@ impl PresetsState {
     pub fn is_renaming(&self) -> bool {
         self.renaming.is_some()
     }
-
 
     /// Releases all cached preset thumbnail `RenderImage`s from GPUI's atlas.
     pub fn clear_cache(&mut self, window: &mut Window) {
@@ -432,11 +435,7 @@ impl PresetsState {
     }
 
     /// Prompts the user for a destination `.json` path and exports `file` byte-for-byte.
-    pub fn prompt_export_preset(
-        file: PresetFile,
-        _window: &mut Window,
-        cx: &mut Context<NegsApp>,
-    ) {
+    pub fn prompt_export_preset(file: PresetFile, _window: &mut Window, cx: &mut Context<NegsApp>) {
         let suggested = format!("{}.json", file.name());
         let dir = negs_app::platform::pictures_dir();
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
@@ -611,7 +610,11 @@ pub fn render_presets(
 
     // The tiles' width: two columns in the gutters, 14 apart; pictures 3:2.
     let pane_w = f32::from(pane_bounds.size.width);
-    let pane_w = if pane_w > 1.0 { pane_w } else { PRESETS_SIDEBAR_WIDTH };
+    let pane_w = if pane_w > 1.0 {
+        pane_w
+    } else {
+        PRESETS_SIDEBAR_WIDTH
+    };
     let tile_w = ((pane_w - 2.0 * SIDE_GUTTER - COLUMN_GAP) / 2.0).max(40.0);
     let picture_h = (tile_w * 2.0 / 3.0).round();
 
@@ -655,7 +658,14 @@ pub fn render_presets(
             if cells.len() == 1 {
                 cells.push(div().w(px(tile_w)).into_any_element());
             }
-            rows.push(div().flex().flex_row().items_start().gap(px(COLUMN_GAP)).children(cells));
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(COLUMN_GAP))
+                    .children(cells),
+            );
         }
 
         div()
@@ -695,13 +705,16 @@ pub fn render_presets(
     // The loose ring round the pane while files are over it, 9 in.
     let drop_ring = {
         let theme = theme.clone();
-        canvas(|_b, _w, _cx| {}, move |bounds: Bounds<Pixels>, (), window, _cx| {
-            let r = Bounds {
-                origin: gpui::point(bounds.origin.x + px(9.0), bounds.origin.y + px(9.0)),
-                size: gpui::size(bounds.size.width - px(18.0), bounds.size.height - px(18.0)),
-            };
-            crate::marks_gpui::paint_ink_ring(window, r, DROP_RING, 0.0, &theme);
-        })
+        canvas(
+            |_b, _w, _cx| {},
+            move |bounds: Bounds<Pixels>, (), window, _cx| {
+                let r = Bounds {
+                    origin: gpui::point(bounds.origin.x + px(9.0), bounds.origin.y + px(9.0)),
+                    size: gpui::size(bounds.size.width - px(18.0), bounds.size.height - px(18.0)),
+                };
+                crate::marks_gpui::paint_ink_ring(window, r, DROP_RING, 0.0, &theme);
+            },
+        )
         .absolute()
         .inset_0()
     };
@@ -718,13 +731,16 @@ pub fn render_presets(
         // `InkRule` under the pane's header.
         .border_t_1()
         .border_color(theme.line)
-        .on_drag_move::<ExternalPaths>(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _window, cx| {
-            let inside = event.bounds.contains(&event.event.position) && this.model.can_change_presets();
-            if this.presets.drop_active != inside {
-                this.presets.drop_active = inside;
-                cx.notify();
-            }
-        }))
+        .on_drag_move::<ExternalPaths>(cx.listener(
+            |this, event: &DragMoveEvent<ExternalPaths>, _window, cx| {
+                let inside =
+                    event.bounds.contains(&event.event.position) && this.model.can_change_presets();
+                if this.presets.drop_active != inside {
+                    this.presets.drop_active = inside;
+                    cx.notify();
+                }
+            },
+        ))
         .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
             this.presets.drop_active = false;
             let json_paths = filter_json_paths(paths.paths());
@@ -759,7 +775,6 @@ pub fn render_presets(
         .child(body)
         .when(!files.is_empty(), |el| el.child(footer))
         .when(drop_active, |el| el.child(drop_ring))
-
 }
 
 /// One preset (`PresetTile`): the photograph developed through it at 3:2,
@@ -804,7 +819,8 @@ fn render_preset_tile(
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         let draw_bounds = cover_bounds(bounds, img_w, img_h);
                         let _ = window.paint_image(
-                            draw_bounds, draw_bounds,
+                            draw_bounds,
+                            draw_bounds,
                             Corners::default(),
                             render_img.clone(),
                             0,
@@ -828,10 +844,13 @@ fn render_preset_tile(
             .bg(blank)
             .when_some(thumb_canvas.filter(|_| !is_invalid), |el, c| el.child(c))
             .when(is_invalid, |el| {
-                el.flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().font(cant_font).text_size(px(cant_size)).text_color(dim).child("can’t be read"))
+                el.flex().items_center().justify_center().child(
+                    div()
+                        .font(cant_font)
+                        .text_size(px(cant_size))
+                        .text_color(dim)
+                        .child("can’t be read"),
+                )
             })
     });
 
@@ -839,13 +858,16 @@ fn render_preset_tile(
     // tilted −1°), over the clip.
     let ring = (applied && show_previews).then(|| {
         let theme = theme.clone();
-        canvas(|_b, _w, _cx| {}, move |bounds: Bounds<Pixels>, (), window, _cx| {
-            let r = Bounds {
-                origin: gpui::point(bounds.origin.x - px(7.0), bounds.origin.y - px(6.0)),
-                size: gpui::size(px(tile_w + 14.0), px(picture_h + 12.0)),
-            };
-            crate::marks_gpui::paint_ink_ring(window, r, negs_marks::Radii::BOX, -1.0, &theme);
-        })
+        canvas(
+            |_b, _w, _cx| {},
+            move |bounds: Bounds<Pixels>, (), window, _cx| {
+                let r = Bounds {
+                    origin: gpui::point(bounds.origin.x - px(7.0), bounds.origin.y - px(6.0)),
+                    size: gpui::size(px(tile_w + 14.0), px(picture_h + 12.0)),
+                };
+                crate::marks_gpui::paint_ink_ring(window, r, negs_marks::Radii::BOX, -1.0, &theme);
+            },
+        )
         .absolute()
         .left_0()
         .top_0()
@@ -854,7 +876,12 @@ fn render_preset_tile(
     });
 
     let (name_font, name_size) = theme.serif_spec(15.0, if applied { 600.0 } else { 400.0 }, false);
-    let name_block = if let Some(rename) = app.presets.renaming.as_ref().filter(|rename| rename.file.path == file.path) {
+    let name_block = if let Some(rename) = app
+        .presets
+        .renaming
+        .as_ref()
+        .filter(|rename| rename.file.path == file.path)
+    {
         let (before, after) = rename.before_and_after_cursor();
         let before = before.to_string();
         let after = after.to_string();
@@ -865,13 +892,28 @@ fn render_preset_tile(
         let (warn_font, warn_size) = theme.serif_spec(12.5, 400.0, true);
         let pencil = {
             let theme = theme.clone();
-            canvas(|_b, _w, _cx| {}, move |bounds: Bounds<Pixels>, (), window, _cx| {
-                if theme.tokens.highlighter {
-                    crate::marks_gpui::paint_highlighter(window, bounds, theme.tokens.plain, 5.0, theme.highlighter_ink);
-                } else {
-                    crate::marks_gpui::paint_pencil(window, bounds, theme.tokens.plain, negs_marks::PENCIL_WIDTH as f32, theme.accent);
-                }
-            })
+            canvas(
+                |_b, _w, _cx| {},
+                move |bounds: Bounds<Pixels>, (), window, _cx| {
+                    if theme.tokens.highlighter {
+                        crate::marks_gpui::paint_highlighter(
+                            window,
+                            bounds,
+                            theme.tokens.plain,
+                            5.0,
+                            theme.highlighter_ink,
+                        );
+                    } else {
+                        crate::marks_gpui::paint_pencil(
+                            window,
+                            bounds,
+                            theme.tokens.plain,
+                            negs_marks::PENCIL_WIDTH as f32,
+                            theme.accent,
+                        );
+                    }
+                },
+            )
             .absolute()
             .left_0()
             .right_0()
@@ -976,13 +1018,22 @@ fn render_preset_tile(
             .child(div().map(one_line).child(film.clone()))
             .child({
                 // The lead in italic, the paper upright, cut as one line.
-                let text = if paper_name.is_empty() { paper_lead.to_string() } else { format!("{paper_lead} {paper_name}") };
+                let text = if paper_name.is_empty() {
+                    paper_lead.to_string()
+                } else {
+                    format!("{paper_lead} {paper_name}")
+                };
                 let lead = 0..paper_lead.len();
                 let italic = lead_font.style;
-                div().map(one_line).child(gpui::StyledText::new(text).with_highlights([(
-                    lead,
-                    gpui::HighlightStyle { font_style: Some(italic), ..Default::default() },
-                )]))
+                div()
+                    .map(one_line)
+                    .child(gpui::StyledText::new(text).with_highlights([(
+                        lead,
+                        gpui::HighlightStyle {
+                            font_style: Some(italic),
+                            ..Default::default()
+                        },
+                    )]))
             })
             .into_any_element(),
         PresetDetail::Invalid(reason) => div()
@@ -1009,25 +1060,35 @@ fn render_preset_tile(
         .flex()
         .flex_col()
         .when(is_drag_source, |el| el.opacity(0.45))
-        .when(!enabled, |el| el.opacity(negs_app::theme::DISABLED_OPACITY as f32))
+        .when(!enabled, |el| {
+            el.opacity(negs_app::theme::DISABLED_OPACITY as f32)
+        })
         .tooltip(crate::tooltip::tip(tip, theme))
         .on_hover(cx.listener(move |this, inside: &bool, _w, cx| {
-            let now = if *inside { Some(index) } else if this.presets.hovered == Some(index) { None } else { this.presets.hovered };
+            let now = if *inside {
+                Some(index)
+            } else if this.presets.hovered == Some(index) {
+                None
+            } else {
+                this.presets.hovered
+            };
             if now != this.presets.hovered {
                 this.presets.hovered = now;
                 cx.notify();
             }
         }))
-        .on_drop(cx.listener(move |this, paths: &ExternalPaths, _window, cx| {
-            cx.stop_propagation();
-            this.presets.drop_active = false;
-            let json_paths = filter_json_paths(paths.paths());
-            if !json_paths.is_empty() {
-                this.model.import_presets(json_paths, Some(index));
-                let _ = this.model.pump_previews();
-            }
-            cx.notify();
-        }))
+        .on_drop(
+            cx.listener(move |this, paths: &ExternalPaths, _window, cx| {
+                cx.stop_propagation();
+                this.presets.drop_active = false;
+                let json_paths = filter_json_paths(paths.paths());
+                if !json_paths.is_empty() {
+                    this.model.import_presets(json_paths, Some(index));
+                    let _ = this.model.pump_previews();
+                }
+                cx.notify();
+            }),
+        )
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1043,24 +1104,29 @@ fn render_preset_tile(
                 cx.notify();
             }),
         )
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-            if let Some(drag) = this.presets.drag.as_mut() {
-                // Where it's held: the place it would land in.
-                if drag.over != position {
-                    drag.over = position;
-                    cx.notify();
+        .on_mouse_move(
+            cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                if let Some(drag) = this.presets.drag.as_mut() {
+                    // Where it's held: the place it would land in.
+                    if drag.over != position {
+                        drag.over = position;
+                        cx.notify();
+                    }
+                    return;
                 }
-                return;
-            }
-            if let Some((from, start)) = this.presets.press {
-                let dx = f32::from(event.position.x - start.x).abs();
-                let dy = f32::from(event.position.y - start.y).abs();
-                if dx >= DRAG_THRESHOLD_PX || dy >= DRAG_THRESHOLD_PX {
-                    this.presets.drag = Some(DragReorder { from, over: position });
-                    cx.notify();
+                if let Some((from, start)) = this.presets.press {
+                    let dx = f32::from(event.position.x - start.x).abs();
+                    let dy = f32::from(event.position.y - start.y).abs();
+                    if dx >= DRAG_THRESHOLD_PX || dy >= DRAG_THRESHOLD_PX {
+                        this.presets.drag = Some(DragReorder {
+                            from,
+                            over: position,
+                        });
+                        cx.notify();
+                    }
                 }
-            }
-        }))
+            }),
+        )
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
@@ -1085,7 +1151,10 @@ fn render_preset_tile(
             cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
                 cx.stop_propagation();
                 this.presets.selected_index = Some(index);
-                let valid = matches!(this.model.preset_status.get(&file_ctx), Some(PresetStatus::Valid { .. }));
+                let valid = matches!(
+                    this.model.preset_status.get(&file_ctx),
+                    Some(PresetStatus::Valid { .. })
+                );
                 this.open_preset_menu(file_ctx.clone(), valid, event.position, cx);
             }),
         )
@@ -1145,18 +1214,27 @@ fn render_empty_state(
                 .text_center()
                 .child(gpui::StyledText::new(PRESETS_EMPTY_TEXT).with_highlights([(
                     PRESETS_EMPTY_NEW,
-                    gpui::HighlightStyle { color: Some(theme.label), font_style: Some(new_font.style), font_weight: Some(new_font.weight), ..Default::default() },
+                    gpui::HighlightStyle {
+                        color: Some(theme.label),
+                        font_style: Some(new_font.style),
+                        font_weight: Some(new_font.weight),
+                        ..Default::default()
+                    },
                 )])),
         )
-        .child(div().mt(px(6.0)).child(crate::widgets::controls::render_outlined_button(
-            "presets-empty-import",
-            "Import Presets…",
-            enabled,
-            Some(format!("Import presets ({shortcut})").into()),
-            theme,
-            cx,
-            |_this, window, cx| PresetsState::prompt_import_presets(window, cx),
-        )))
+        .child(
+            div()
+                .mt(px(6.0))
+                .child(crate::widgets::controls::render_outlined_button(
+                    "presets-empty-import",
+                    "Import Presets…",
+                    enabled,
+                    Some(format!("Import presets ({shortcut})").into()),
+                    theme,
+                    cx,
+                    |_this, window, cx| PresetsState::prompt_import_presets(window, cx),
+                )),
+        )
 }
 
 #[cfg(test)]

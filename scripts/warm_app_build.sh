@@ -5,6 +5,14 @@
 # See AGENTS.md "Local warm build gate".
 set -euo pipefail
 
+# One native build at a time; avoid CPU and thermal spikes.
+build_lock=/tmp/negs-warm-build.lock
+exec 9>"$build_lock"
+if ! flock -n 9; then
+    echo "another Negs build is running; refusing concurrent build" >&2
+    exit 75
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 

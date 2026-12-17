@@ -10,7 +10,9 @@
 //! records where each name, the lock, the marks and the turn arrows are, for
 //! the canvas's clicks.
 
-use gpui::{App, Bounds, Hsla, PathBuilder, Pixels, SharedString, TextRun, Window, fill, point, px, size};
+use gpui::{
+    App, Bounds, Hsla, PathBuilder, Pixels, SharedString, TextRun, Window, fill, point, px, size,
+};
 use negs_app::crop::{Handle, Point, Rect, Size};
 use negs_marks::{Path, Pt, Seg};
 
@@ -64,7 +66,12 @@ const DIAL_HEIGHT: f64 = 18.0;
 /// The band the photograph lies in, between the caption's band above and
 /// the label's below; zoomed in, it scrolls under them.
 pub fn band(canvas: Rect) -> Rect {
-    Rect::new(canvas.x, canvas.y + CAPTION_BAND, canvas.width, (canvas.height - CAPTION_BAND - LABEL_BAND).max(1.0))
+    Rect::new(
+        canvas.x,
+        canvas.y + CAPTION_BAND,
+        canvas.width,
+        (canvas.height - CAPTION_BAND - LABEL_BAND).max(1.0),
+    )
 }
 
 /// What a fitted print fills: the band less the side margins.
@@ -82,34 +89,70 @@ pub fn fit_rect(canvas: Rect, ratio: Option<f64>) -> Option<Rect> {
     }
     let b = band(canvas);
     let (aw, ah) = fit_room(canvas);
-    let (w, h) = if aw / ah > ratio { (ah * ratio, ah) } else { (aw, aw / ratio) };
-    Some(Rect::new(b.x + (b.width - w) / 2.0, b.y + (b.height - h) / 2.0, w, h))
+    let (w, h) = if aw / ah > ratio {
+        (ah * ratio, ah)
+    } else {
+        (aw, aw / ratio)
+    };
+    Some(Rect::new(
+        b.x + (b.width - w) / 2.0,
+        b.y + (b.height - h) / 2.0,
+        w,
+        h,
+    ))
 }
 
 /// The trim marks beside `print`'s corners, level with its top and bottom
 /// edges, with the corner each is beside.
 pub fn trim_marks(print: Rect) -> [(Rect, Handle); 4] {
     let (top, bottom) = (print.y, print.max_y() - MARK_WEIGHT);
-    let (left, right) = (print.x - MARK_REACH, print.max_x() + MARK_REACH - MARK_LENGTH);
+    let (left, right) = (
+        print.x - MARK_REACH,
+        print.max_x() + MARK_REACH - MARK_LENGTH,
+    );
     [
-        (Rect::new(left, top, MARK_LENGTH, MARK_WEIGHT), Handle { x: -1, y: -1 }),
-        (Rect::new(right, top, MARK_LENGTH, MARK_WEIGHT), Handle { x: 1, y: -1 }),
-        (Rect::new(left, bottom, MARK_LENGTH, MARK_WEIGHT), Handle { x: -1, y: 1 }),
-        (Rect::new(right, bottom, MARK_LENGTH, MARK_WEIGHT), Handle { x: 1, y: 1 }),
+        (
+            Rect::new(left, top, MARK_LENGTH, MARK_WEIGHT),
+            Handle { x: -1, y: -1 },
+        ),
+        (
+            Rect::new(right, top, MARK_LENGTH, MARK_WEIGHT),
+            Handle { x: 1, y: -1 },
+        ),
+        (
+            Rect::new(left, bottom, MARK_LENGTH, MARK_WEIGHT),
+            Handle { x: -1, y: 1 },
+        ),
+        (
+            Rect::new(right, bottom, MARK_LENGTH, MARK_WEIGHT),
+            Handle { x: 1, y: 1 },
+        ),
     ]
 }
 
 /// Where a trim mark takes clicks.
 pub fn mark_target(mark: Rect) -> Rect {
-    Rect::new(mark.x - 4.0, mark.y - 9.0, mark.width + 8.0, mark.height + 18.0)
+    Rect::new(
+        mark.x - 4.0,
+        mark.y - 9.0,
+        mark.width + 8.0,
+        mark.height + 18.0,
+    )
 }
 
 /// The photograph's place while cropping, as the print's: fitted between
 /// the caption's and the label's bands and the side margins
 /// (`CropEditor.place`). Returns the frame and DIPs per photo pixel.
 pub fn crop_place(canvas: Rect, photo: Size) -> (Rect, f64) {
-    let room = Size::new((canvas.width - 2.0 * MARGIN).max(1.0), (canvas.height - CAPTION_BAND - CROP_LABEL_BAND).max(1.0));
-    let scale = if photo.width > 0.0 && photo.height > 0.0 { (room.width / photo.width).min(room.height / photo.height) } else { 1.0 };
+    let room = Size::new(
+        (canvas.width - 2.0 * MARGIN).max(1.0),
+        (canvas.height - CAPTION_BAND - CROP_LABEL_BAND).max(1.0),
+    );
+    let scale = if photo.width > 0.0 && photo.height > 0.0 {
+        (room.width / photo.width).min(room.height / photo.height)
+    } else {
+        1.0
+    };
     let fitted = Size::new(photo.width * scale, photo.height * scale);
     let frame = Rect::new(
         canvas.x + ((canvas.width - fitted.width) / 2.0).round(),
@@ -123,14 +166,22 @@ pub fn crop_place(canvas: Rect, photo: Size) -> (Rect, f64) {
 /// The dial's tick row under `frame`, 10 DIPs below it, with its angle over it.
 pub fn dial_rect(frame: Rect) -> Rect {
     let angle_height = 20.0;
-    Rect::new((frame.mid_x() - DIAL_WIDTH / 2.0).round(), (frame.max_y() + 10.0 + angle_height + 4.0).round(), DIAL_WIDTH, DIAL_HEIGHT)
+    Rect::new(
+        (frame.mid_x() - DIAL_WIDTH / 2.0).round(),
+        (frame.max_y() + 10.0 + angle_height + 4.0).round(),
+        DIAL_WIDTH,
+        DIAL_HEIGHT,
+    )
 }
 
 /// The quarter-turn arrows either side of the dial: 24 DIPs square, 34
 /// outside its ends, 4 above its ticks. `true` turns clockwise.
 pub fn turn_rects(dial: Rect) -> [(Rect, bool); 2] {
     let s = 24.0;
-    [(Rect::new(dial.x - 34.0, dial.y - 4.0, s, s), false), (Rect::new(dial.max_x() + 34.0 - s, dial.y - 4.0, s, s), true)]
+    [
+        (Rect::new(dial.x - 34.0, dial.y - 4.0, s, s), false),
+        (Rect::new(dial.max_x() + 34.0 - s, dial.y - 4.0, s, s), true),
+    ]
 }
 
 /// "0.0°", in the reader's decimal mark.
@@ -220,10 +271,19 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub const fn serif(size: f32, weight: f32) -> Self {
-        Self { size, weight, italic: false, tracking: 0.0, mono: false }
+        Self {
+            size,
+            weight,
+            italic: false,
+            tracking: 0.0,
+            mono: false,
+        }
     }
     pub const fn italic(self) -> Self {
-        Self { italic: true, ..self }
+        Self {
+            italic: true,
+            ..self
+        }
     }
     pub const fn mono(self) -> Self {
         Self { mono: true, ..self }
@@ -270,7 +330,11 @@ impl Painter<'_> {
                 features: crate::theme_gpui::tabular_features(),
                 fallbacks: None,
                 weight: gpui::FontWeight(style.weight),
-                style: if style.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal },
+                style: if style.italic {
+                    gpui::FontStyle::Italic
+                } else {
+                    gpui::FontStyle::Normal
+                },
             };
             (font, style.size)
         } else {
@@ -282,23 +346,49 @@ impl Painter<'_> {
                 style.italic,
             )
         };
-        let run = TextRun { len: text.len(), font: f, color, background_color: None, underline: None, strikethrough: None };
-        self.window.text_system().shape_line(SharedString::from(text.to_string()), px(effective_size), &[run], None)
+        let run = TextRun {
+            len: text.len(),
+            font: f,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        self.window.text_system().shape_line(
+            SharedString::from(text.to_string()),
+            px(effective_size),
+            &[run],
+            None,
+        )
     }
 
     pub fn measure(&mut self, text: &str, style: &TextStyle) -> Metrics {
         let line = self.shape(text, style, gpui::black());
-        let (ascent, descent) = (f32::from(line.ascent) as f64, f32::from(line.descent) as f64);
+        let (ascent, descent) = (
+            f32::from(line.ascent) as f64,
+            f32::from(line.descent) as f64,
+        );
         let tracking_extra = if !self.plain && style.tracking.abs() > 1e-4 {
             text.chars().count().saturating_sub(1) as f64 * style.tracking as f64
         } else {
             0.0
         };
-        Metrics { width: (f32::from(line.width) as f64 + tracking_extra).max(0.0), height: ascent + descent, baseline: ascent }
+        Metrics {
+            width: (f32::from(line.width) as f64 + tracking_extra).max(0.0),
+            height: ascent + descent,
+            baseline: ascent,
+        }
     }
 
     /// Words with their baseline at `baseline` and their left at `x`.
-    pub fn word(&mut self, text: &str, style: TextStyle, color: Hsla, x: f64, baseline: f64) -> Metrics {
+    pub fn word(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        color: Hsla,
+        x: f64,
+        baseline: f64,
+    ) -> Metrics {
         if !self.plain && style.tracking.abs() > 1e-4 && text.chars().count() > 1 {
             let whole = self.shape(text, &style, color);
             let (ascent, descent) = (f32::from(whole.ascent), f32::from(whole.descent));
@@ -310,20 +400,42 @@ impl Painter<'_> {
                 let glyph = self.shape(s, &style, color);
                 let gw = f32::from(glyph.width) as f64;
                 if gw > 0.0 {
-                    let _ = glyph.paint(point(px(cursor as f32), px(baseline as f32 - ascent)), px(ascent + descent), gpui::TextAlign::Left, None, self.window, self.cx);
+                    let _ = glyph.paint(
+                        point(px(cursor as f32), px(baseline as f32 - ascent)),
+                        px(ascent + descent),
+                        gpui::TextAlign::Left,
+                        None,
+                        self.window,
+                        self.cx,
+                    );
                 }
                 cursor += gw;
                 if i + 1 < count {
                     cursor += style.tracking as f64;
                 }
             }
-            return Metrics { width: (cursor - x).max(0.0), height: (ascent + descent) as f64, baseline: ascent as f64 };
+            return Metrics {
+                width: (cursor - x).max(0.0),
+                height: (ascent + descent) as f64,
+                baseline: ascent as f64,
+            };
         }
         let line = self.shape(text, &style, color);
         let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
-        let m = Metrics { width: f32::from(line.width) as f64, height: (ascent + descent) as f64, baseline: ascent as f64 };
+        let m = Metrics {
+            width: f32::from(line.width) as f64,
+            height: (ascent + descent) as f64,
+            baseline: ascent as f64,
+        };
         if m.width > 0.0 {
-            let _ = line.paint(point(px(x as f32), px(baseline as f32 - ascent)), px(ascent + descent), gpui::TextAlign::Left, None, self.window, self.cx);
+            let _ = line.paint(
+                point(px(x as f32), px(baseline as f32 - ascent)),
+                px(ascent + descent),
+                gpui::TextAlign::Left,
+                None,
+                self.window,
+                self.cx,
+            );
         }
         m
     }
@@ -338,14 +450,24 @@ impl Painter<'_> {
         let (mut low, mut high) = (0, chars.len());
         while low < high {
             let mid = (low + high).div_ceil(2);
-            let candidate: String = chars[..mid].iter().collect::<String>().trim_end().to_string() + "…";
+            let candidate: String = chars[..mid]
+                .iter()
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+                + "…";
             if self.measure(&candidate, style).width <= room {
                 low = mid
             } else {
                 high = mid - 1
             }
         }
-        chars[..low].iter().collect::<String>().trim_end().to_string() + "…"
+        chars[..low]
+            .iter()
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+            + "…"
     }
 
     pub fn fill(&mut self, r: Rect, color: Hsla) {
@@ -354,12 +476,21 @@ impl Painter<'_> {
 
     /// The pencil through or under a name, `w` DIPs long, 6 tall.
     fn strike_mark(&mut self, x: f64, y: f64, w: f64, color: Hsla) {
-        paint_pencil(self.window, bounds(Rect::new(x, y, w.max(1.0), 6.0)), self.plain, negs_marks::PENCIL_WIDTH as f32, color);
+        paint_pencil(
+            self.window,
+            bounds(Rect::new(x, y, w.max(1.0), 6.0)),
+            self.plain,
+            negs_marks::PENCIL_WIDTH as f32,
+            color,
+        );
     }
 }
 
 pub fn bounds(r: Rect) -> Bounds<Pixels> {
-    Bounds { origin: point(px(r.x as f32), px(r.y as f32)), size: size(px(r.width as f32), px(r.height as f32)) }
+    Bounds {
+        origin: point(px(r.x as f32), px(r.y as f32)),
+        size: size(px(r.width as f32), px(r.height as f32)),
+    }
 }
 
 /// The `⌄` after a stock's name, its box's top left at (x, y).
@@ -377,19 +508,63 @@ pub fn paint_caret(window: &mut Window, x: f64, y: f64, color: Hsla) {
 /// The paper lock, `LOCK` DIPs, its top left at (x, y): a body with a
 /// shackle over it, swung up and right when open.
 pub fn paint_lock(window: &mut Window, closed: bool, x: f64, y: f64, color: Hsla) {
-    window.paint_quad(fill(bounds(Rect::new(x + 1.0, y + 5.5, 8.0, 6.0)), color).corner_radii(px(1.4)));
-    let (left, right, top, foot) = if closed { (2.9, 7.1, 1.2, 5.8) } else { (5.4, 9.6, 0.2, 5.8) };
+    window.paint_quad(
+        fill(bounds(Rect::new(x + 1.0, y + 5.5, 8.0, 6.0)), color).corner_radii(px(1.4)),
+    );
+    let (left, right, top, foot) = if closed {
+        (2.9, 7.1, 1.2, 5.8)
+    } else {
+        (5.4, 9.6, 0.2, 5.8)
+    };
     let r = (right - left) / 2.0;
     let k = 0.5523 * r;
     let left_foot = if closed { foot } else { 3.4 };
     let shackle = Path(vec![
-        Seg::Move(Pt { x: left, y: left_foot }),
-        Seg::Line(Pt { x: left, y: top + r }),
-        Seg::Cubic(Pt { x: left, y: top + r - k }, Pt { x: left + r - k, y: top }, Pt { x: left + r, y: top }),
-        Seg::Cubic(Pt { x: left + r + k, y: top }, Pt { x: right, y: top + r - k }, Pt { x: right, y: top + r }),
+        Seg::Move(Pt {
+            x: left,
+            y: left_foot,
+        }),
+        Seg::Line(Pt {
+            x: left,
+            y: top + r,
+        }),
+        Seg::Cubic(
+            Pt {
+                x: left,
+                y: top + r - k,
+            },
+            Pt {
+                x: left + r - k,
+                y: top,
+            },
+            Pt {
+                x: left + r,
+                y: top,
+            },
+        ),
+        Seg::Cubic(
+            Pt {
+                x: left + r + k,
+                y: top,
+            },
+            Pt {
+                x: right,
+                y: top + r - k,
+            },
+            Pt {
+                x: right,
+                y: top + r,
+            },
+        ),
         Seg::Line(Pt { x: right, y: foot }),
     ]);
-    paint_marks_path(window, &shackle, point(px(x as f32), px(y as f32)), Some(1.3), color);
+    paint_marks_path(
+        window,
+        &shackle,
+        point(px(x as f32), px(y as f32)),
+        Some(1.3),
+        color,
+    );
 }
 
 /// A quarter-turn arrow (`arrow.clockwise` at 14 pt) in a 24-DIP box.
@@ -397,7 +572,10 @@ fn paint_turn(window: &mut Window, clockwise: bool, x: f64, y: f64, color: Hsla)
     let (cx, cy, r) = (12.0, 12.5, 5.6);
     let dir = if clockwise { 1.0 } else { -1.0 };
     let (start, sweep, steps) = (-90.0f64, 300.0f64, 5);
-    let at = |deg: f64| Pt { x: cx + r * deg.to_radians().cos(), y: cy + r * deg.to_radians().sin() };
+    let at = |deg: f64| Pt {
+        x: cx + r * deg.to_radians().cos(),
+        y: cy + r * deg.to_radians().sin(),
+    };
     let mut segs = vec![Seg::Move(at(start + dir * 20.0))];
     let step = sweep / steps as f64;
     for i in 0..steps {
@@ -406,12 +584,38 @@ fn paint_turn(window: &mut Window, clockwise: bool, x: f64, y: f64, color: Hsla)
         let k = 4.0 / 3.0 * ((a1 - a0) / 4.0).tan() * r;
         let p0 = (cx + r * a0.cos(), cy + r * a0.sin());
         let p1 = (cx + r * a1.cos(), cy + r * a1.sin());
-        segs.push(Seg::Cubic(Pt { x: p0.0 - k * a0.sin(), y: p0.1 + k * a0.cos() }, Pt { x: p1.0 + k * a1.sin(), y: p1.1 - k * a1.cos() }, Pt { x: p1.0, y: p1.1 }));
+        segs.push(Seg::Cubic(
+            Pt {
+                x: p0.0 - k * a0.sin(),
+                y: p0.1 + k * a0.cos(),
+            },
+            Pt {
+                x: p1.0 + k * a1.sin(),
+                y: p1.1 - k * a1.cos(),
+            },
+            Pt { x: p1.0, y: p1.1 },
+        ));
     }
     let origin = point(px(x as f32), px(y as f32));
     paint_marks_path(window, &Path(segs), origin, Some(1.3), color);
-    let (hx, hy) = (12.0 + 5.6 * (-70.0f64).to_radians().cos() * dir, 12.5 + 5.6 * (-70.0f64).to_radians().sin());
-    let head = Path::polygon(&[Pt { x: hx - dir * 3.6, y: hy - 2.9 }, Pt { x: hx + dir * 1.4, y: hy - 0.2 }, Pt { x: hx - dir * 2.6, y: hy + 3.0 }]);
+    let (hx, hy) = (
+        12.0 + 5.6 * (-70.0f64).to_radians().cos() * dir,
+        12.5 + 5.6 * (-70.0f64).to_radians().sin(),
+    );
+    let head = Path::polygon(&[
+        Pt {
+            x: hx - dir * 3.6,
+            y: hy - 2.9,
+        },
+        Pt {
+            x: hx + dir * 1.4,
+            y: hy - 0.2,
+        },
+        Pt {
+            x: hx - dir * 2.6,
+            y: hy + 3.0,
+        },
+    ]);
     paint_marks_path(window, &head, origin, None, color);
 }
 
@@ -436,11 +640,23 @@ pub fn caption_span(canvas: Rect, print: Rect, portrait: bool) -> (f64, f64, f64
 /// in `track`, the file name at the right in `dim`, its line's foot 10 DIPs
 /// above the print. The file name goes first when they don't fit; a
 /// portrait's caption is centred over `print` within the canvas margin and has none.
-pub fn paint_caption(p: &mut Painter, canvas: Rect, print: Rect, portrait: bool, words: &PrintWords, ink: &SheetInk) {
+pub fn paint_caption(
+    p: &mut Painter,
+    canvas: Rect,
+    print: Rect,
+    portrait: bool,
+    words: &PrintWords,
+    ink: &SheetInk,
+) {
     let (left, right, width) = caption_span(canvas, print, portrait);
     let dot = p.measure("·", &CAPTION_UPRIGHT).width;
-    let widths: Vec<f64> = words.facts.iter().map(|f| p.measure(f, &CAPTION).width).collect();
-    let line = |n: usize| widths[..n].iter().sum::<f64>() + n.saturating_sub(1) as f64 * (2.0 * GAP + dot);
+    let widths: Vec<f64> = words
+        .facts
+        .iter()
+        .map(|f| p.measure(f, &CAPTION).width)
+        .collect();
+    let line =
+        |n: usize| widths[..n].iter().sum::<f64>() + n.saturating_sub(1) as f64 * (2.0 * GAP + dot);
     let mut n = words.facts.len();
     while n > 1 && line(n) > width {
         n -= 1;
@@ -469,7 +685,13 @@ pub fn paint_caption(p: &mut Painter, canvas: Rect, print: Rect, portrait: bool,
         x += p.word(fact, CAPTION, hex(ink.label), x, baseline).width;
     }
     if shows_file {
-        p.word(&words.file, CAPTION_UPRIGHT, hex(ink.dim), right - file.width, baseline);
+        p.word(
+            &words.file,
+            CAPTION_UPRIGHT,
+            hex(ink.dim),
+            right - file.width,
+            baseline,
+        );
     }
 }
 
@@ -477,7 +699,10 @@ pub fn paint_caption(p: &mut Painter, canvas: Rect, print: Rect, portrait: bool,
 /// Light table's highlighter, lifted behind the name's foot (`L3`).
 pub fn open_mark(p: &mut Painter, x: f64, foot: f64, width: f64, ink: &SheetInk) {
     if ink.highlighter {
-        let color = hex_alpha(negs_app::theme::HIGHLIGHTER_INK, negs_app::theme::HIGHLIGHTER_OPACITY);
+        let color = hex_alpha(
+            negs_app::theme::HIGHLIGHTER_INK,
+            negs_app::theme::HIGHLIGHTER_OPACITY,
+        );
         let r = Rect::new(x, foot - 1.0, width.max(1.0), 6.0);
         crate::marks_gpui::paint_highlighter(p.window, bounds(r), p.plain, 5.0, color);
     } else {
@@ -489,7 +714,16 @@ pub fn open_mark(p: &mut Painter, x: f64, foot: f64, width: f64, ink: &SheetInk)
 /// Original's strike at 0.34, scanning's lower strike at 0.54 of the line.
 #[allow(clippy::too_many_arguments)]
 #[allow(dead_code)]
-fn strike(p: &mut Painter, x: f64, baseline: f64, m: &Metrics, size: f32, at: f64, part: f64, ink: &SheetInk) {
+fn strike(
+    p: &mut Painter,
+    x: f64,
+    baseline: f64,
+    m: &Metrics,
+    size: f32,
+    at: f64,
+    part: f64,
+    ink: &SheetInk,
+) {
     let w = m.width * part;
     let y = if p.plain && at < 0.5 {
         let size = size as f64;
@@ -506,7 +740,14 @@ fn strike(p: &mut Painter, x: f64, baseline: f64, m: &Metrics, size: f32, at: f6
 /// print to the canvas's margin. Returns where its names and the lock are.
 /// Mac parity: the label under the print, for a canvas band that has room.
 #[allow(dead_code)]
-pub fn paint_label(p: &mut Painter, canvas: Rect, print: Rect, words: &PrintWords, ink: &SheetInk, hot: Option<Target>) -> Vec<(Target, Rect)> {
+pub fn paint_label(
+    p: &mut Painter,
+    canvas: Rect,
+    print: Rect,
+    words: &PrintWords,
+    ink: &SheetInk,
+    hot: Option<Target>,
+) -> Vec<(Target, Rect)> {
     let mut targets = vec![];
     let left = print.x.max(canvas.x + MARGIN);
     let right = print.max_x().min(canvas.max_x() - MARGIN);
@@ -542,20 +783,54 @@ pub fn paint_label(p: &mut Painter, canvas: Rect, print: Rect, words: &PrintWord
     };
     let film_color = if original { ink.dim } else { ink.paper };
     let film_room = if one_row { width } else { canvas_width } - INNER - caret;
-    let film = if words.negative { negs_app::negative::NAME.to_string() } else { p.fitted(&words.film, &FILM, film_room) };
+    let film = if words.negative {
+        negs_app::negative::NAME.to_string()
+    } else {
+        p.fitted(&words.film, &FILM, film_room)
+    };
     if opens && ink.highlighter && words.tray == Some(false) {
         let fm_pre = p.measure(&film, &FILM);
-        open_mark(p, left, film_baseline - fm_pre.baseline + fm_pre.height, fm_pre.width, ink);
+        open_mark(
+            p,
+            left,
+            film_baseline - fm_pre.baseline + fm_pre.height,
+            fm_pre.width,
+            ink,
+        );
     }
     let fm = p.word(&film, FILM, hex(film_color), left, film_baseline);
-    let film_rect = Rect::new(left, film_baseline - fm.baseline, fm.width + INNER + caret, fm.height + 5.0);
+    let film_rect = Rect::new(
+        left,
+        film_baseline - fm.baseline,
+        fm.width + INNER + caret,
+        fm.height + 5.0,
+    );
     if opens {
-        paint_caret(p.window, left + fm.width + INNER + 1.0, film_baseline - 6.0, hex(ink.dim));
+        paint_caret(
+            p.window,
+            left + fm.width + INNER + 1.0,
+            film_baseline - 6.0,
+            hex(ink.dim),
+        );
         targets.push((Target::Film, film_rect));
         if words.tray == Some(false) && !ink.highlighter {
-            open_mark(p, left, film_baseline - fm.baseline + fm.height, fm.width, ink);
+            open_mark(
+                p,
+                left,
+                film_baseline - fm.baseline + fm.height,
+                fm.width,
+                ink,
+            );
         } else if words.tray != Some(false) && hot == Some(Target::Film) {
-            p.fill(Rect::new(left, film_baseline - fm.baseline + fm.height + 4.0, fm.width, 1.5), hex(ink.track));
+            p.fill(
+                Rect::new(
+                    left,
+                    film_baseline - fm.baseline + fm.height + 4.0,
+                    fm.width,
+                    1.5,
+                ),
+                hex(ink.track),
+            );
         }
     }
     if original {
@@ -570,17 +845,34 @@ pub fn paint_label(p: &mut Painter, canvas: Rect, print: Rect, words: &PrintWord
         let name = p.fitted(&words.film, &PAPER, room);
         if opens && ink.highlighter && words.read_as_open {
             let nm_pre = p.measure(&name, &PAPER);
-            open_mark(p, x, film_baseline - nm_pre.baseline + nm_pre.height, nm_pre.width, ink);
+            open_mark(
+                p,
+                x,
+                film_baseline - nm_pre.baseline + nm_pre.height,
+                nm_pre.width,
+                ink,
+            );
         }
         let nm = p.word(&name, PAPER, hex(film_color), x, film_baseline);
         let name_top = film_baseline - nm.baseline;
         if opens {
-            paint_caret(p.window, x + nm.width + INNER + 1.0, film_baseline - 6.0, hex(ink.dim));
-            targets.push((Target::ReadAs, Rect::new(x, name_top, nm.width + INNER + caret, nm.height + 5.0)));
+            paint_caret(
+                p.window,
+                x + nm.width + INNER + 1.0,
+                film_baseline - 6.0,
+                hex(ink.dim),
+            );
+            targets.push((
+                Target::ReadAs,
+                Rect::new(x, name_top, nm.width + INNER + caret, nm.height + 5.0),
+            ));
             if words.read_as_open && !ink.highlighter {
                 open_mark(p, x, name_top + nm.height, nm.width, ink);
             } else if !words.read_as_open && hot == Some(Target::ReadAs) {
-                p.fill(Rect::new(x, name_top + nm.height + 4.0, nm.width, 1.5), hex(ink.track));
+                p.fill(
+                    Rect::new(x, name_top + nm.height + 4.0, nm.width, 1.5),
+                    hex(ink.track),
+                );
             }
         }
         if original {
@@ -602,35 +894,102 @@ pub fn paint_label(p: &mut Painter, canvas: Rect, print: Rect, words: &PrintWord
         } else {
             (ink.track, ink.dim)
         };
-        paint_lock(p.window, words.keep_paper, x, paper_baseline - LOCK.1 + 1.0, hex(lock_color));
-        let km = p.word(kind, KIND, hex(kind_color), x + LOCK.0 + LOCK_SPACING, paper_baseline);
-        targets.push((Target::Lock, Rect::new(x, paper_baseline - 14.0, LOCK.0 + LOCK_SPACING + km.width, 19.0)));
+        paint_lock(
+            p.window,
+            words.keep_paper,
+            x,
+            paper_baseline - LOCK.1 + 1.0,
+            hex(lock_color),
+        );
+        let km = p.word(
+            kind,
+            KIND,
+            hex(kind_color),
+            x + LOCK.0 + LOCK_SPACING,
+            paper_baseline,
+        );
+        targets.push((
+            Target::Lock,
+            Rect::new(
+                x,
+                paper_baseline - 14.0,
+                LOCK.0 + LOCK_SPACING + km.width,
+                19.0,
+            ),
+        ));
         x += LOCK.0 + LOCK_SPACING + km.width + INNER;
     } else {
         let km = p.word(kind, KIND, hex(ink.dim), x, paper_baseline);
         x += km.width + INNER;
     }
-    let original_width = if original { 6.0 + p.measure("the original", &THE_ORIGINAL).width } else { 0.0 };
+    let original_width = if original {
+        6.0 + p.measure("the original", &THE_ORIGINAL).width
+    } else {
+        0.0
+    };
     let room = (canvas.max_x() - MARGIN - x - INNER - caret - original_width).max(20.0);
     let paper = p.fitted(&words.paper, &PAPER, room);
-    let paper_color = if original || scanning { ink.dim } else { ink.paper };
+    let paper_color = if original || scanning {
+        ink.dim
+    } else {
+        ink.paper
+    };
     if paper_opens && ink.highlighter && words.tray == Some(true) {
         let pm_pre = p.measure(&paper, &PAPER);
-        open_mark(p, x, paper_baseline - pm_pre.baseline + pm_pre.height, pm_pre.width, ink);
+        open_mark(
+            p,
+            x,
+            paper_baseline - pm_pre.baseline + pm_pre.height,
+            pm_pre.width,
+            ink,
+        );
     }
     let pm = p.word(&paper, PAPER, hex(paper_color), x, paper_baseline);
     if paper_opens {
-        paint_caret(p.window, x + pm.width + INNER + 1.0, paper_baseline - 6.0, hex(ink.dim));
-        targets.push((Target::Paper, Rect::new(x, paper_baseline - pm.baseline, pm.width + INNER + caret, pm.height + 5.0)));
+        paint_caret(
+            p.window,
+            x + pm.width + INNER + 1.0,
+            paper_baseline - 6.0,
+            hex(ink.dim),
+        );
+        targets.push((
+            Target::Paper,
+            Rect::new(
+                x,
+                paper_baseline - pm.baseline,
+                pm.width + INNER + caret,
+                pm.height + 5.0,
+            ),
+        ));
         if words.tray == Some(true) && !ink.highlighter {
-            open_mark(p, x, paper_baseline - pm.baseline + pm.height, pm.width, ink);
+            open_mark(
+                p,
+                x,
+                paper_baseline - pm.baseline + pm.height,
+                pm.width,
+                ink,
+            );
         } else if words.tray != Some(true) && hot == Some(Target::Paper) {
-            p.fill(Rect::new(x, paper_baseline - pm.baseline + pm.height + 4.0, pm.width, 1.5), hex(ink.track));
+            p.fill(
+                Rect::new(
+                    x,
+                    paper_baseline - pm.baseline + pm.height + 4.0,
+                    pm.width,
+                    1.5,
+                ),
+                hex(ink.track),
+            );
         }
     }
     if original {
         strike(p, x, paper_baseline, &pm, PAPER.size, 0.34, 1.0, ink);
-        p.word("the original", THE_ORIGINAL, hex(ink.paper), x + pm.width + 6.0, paper_baseline);
+        p.word(
+            "the original",
+            THE_ORIGINAL,
+            hex(ink.paper),
+            x + pm.width + 6.0,
+            paper_baseline,
+        );
     } else if scanning {
         strike(p, x, paper_baseline, &pm, PAPER.size, 0.54, 0.88, ink);
     }
@@ -639,11 +998,23 @@ pub fn paint_label(p: &mut Painter, canvas: Rect, print: Rect, words: &PrintWord
 
 /// The trim marks beside `print`: `track`, `label` while the pointer is
 /// over the print, `paper` on the mark under it.
-pub fn paint_trim_marks(window: &mut Window, print: Rect, ink: &SheetInk, hot: Option<Target>, over_print: bool) -> Vec<(Target, Rect)> {
+pub fn paint_trim_marks(
+    window: &mut Window,
+    print: Rect,
+    ink: &SheetInk,
+    hot: Option<Target>,
+    over_print: bool,
+) -> Vec<(Target, Rect)> {
     let mut targets = vec![];
     for (mark, handle) in trim_marks(print) {
         let lit = hot == Some(Target::Mark(handle));
-        let color = if lit { ink.paper } else if over_print { ink.label } else { ink.track };
+        let color = if lit {
+            ink.paper
+        } else if over_print {
+            ink.label
+        } else {
+            ink.track
+        };
         window.paint_quad(fill(bounds(mark), hex(color)));
         targets.push((Target::Mark(handle), mark_target(mark)));
     }
@@ -654,13 +1025,26 @@ pub fn paint_trim_marks(window: &mut Window, print: Rect, ink: &SheetInk, hot: O
 /// over 61 ticks a degree apart, every fifth longer in `dim`, the others
 /// `track`, zero a 2 × 17 line in the pencil; a quarter-turn arrow at each
 /// end, `dim`, `paper` under the pointer.
-pub fn paint_dial(p: &mut Painter, frame: Rect, angle: f64, ink: &SheetInk, hot: Option<Target>, decimal: char) -> Vec<(Target, Rect)> {
+pub fn paint_dial(
+    p: &mut Painter,
+    frame: Rect,
+    angle: f64,
+    ink: &SheetInk,
+    hot: Option<Target>,
+    decimal: char,
+) -> Vec<(Target, Rect)> {
     let dial = dial_rect(frame);
     let label = degrees(angle, decimal);
     let m = p.measure(&label, &ANGLE);
     if m.height > 0.0 {
         let baseline = dial.y - 4.0 - (m.height - m.baseline);
-        p.word(&label, ANGLE, hex(ink.paper), dial.mid_x() - m.width / 2.0, baseline);
+        p.word(
+            &label,
+            ANGLE,
+            hex(ink.paper),
+            dial.mid_x() - m.width / 2.0,
+            baseline,
+        );
     }
     let mid = dial.x + dial.width / 2.0;
     for degree in -75..=75 {
@@ -670,16 +1054,33 @@ pub fn paint_dial(p: &mut Painter, frame: Rect, angle: f64, ink: &SheetInk, hot:
         }
         let (zero, major) = (degree == 0, degree % 5 == 0);
         if zero {
-            p.window.paint_quad(fill(bounds(Rect::new(x - 1.0, dial.y, 2.0, 17.0)), hex(ink.accent)).corner_radii(px(1.0)));
+            p.window.paint_quad(
+                fill(
+                    bounds(Rect::new(x - 1.0, dial.y, 2.0, 17.0)),
+                    hex(ink.accent),
+                )
+                .corner_radii(px(1.0)),
+            );
         } else {
             let h = if major { 11.0 } else { 6.0 };
-            p.fill(Rect::new(x - 0.5, dial.y, 1.0, h), hex(if major { ink.dim } else { ink.track }));
+            p.fill(
+                Rect::new(x - 0.5, dial.y, 1.0, h),
+                hex(if major { ink.dim } else { ink.track }),
+            );
         }
     }
     let mut targets = vec![];
     for (r, clockwise) in turn_rects(dial) {
-        let target = if clockwise { Target::TurnRight } else { Target::TurnLeft };
-        let color = if hot == Some(target) { ink.paper } else { ink.dim };
+        let target = if clockwise {
+            Target::TurnRight
+        } else {
+            Target::TurnLeft
+        };
+        let color = if hot == Some(target) {
+            ink.paper
+        } else {
+            ink.dim
+        };
         paint_turn(p.window, clockwise, r.x, r.y, hex(color));
         targets.push((target, r));
     }
@@ -713,7 +1114,9 @@ mod tests {
         let dial = dial_rect(frame);
         assert_eq!(dial.width, DIAL_WIDTH);
         assert!(dial.y > frame.max_y() + 30.0);
-        let [(left, false), (right, true)] = turn_rects(dial) else { panic!() };
+        let [(left, false), (right, true)] = turn_rects(dial) else {
+            panic!()
+        };
         assert!(left.max_x() < dial.x && right.x > dial.max_x());
     }
 
@@ -741,7 +1144,10 @@ mod tests {
 
     #[test]
     fn the_label_kind_follows_lock_scan_and_original() {
-        let mut w = PrintWords { keep_paper: true, ..Default::default() };
+        let mut w = PrintWords {
+            keep_paper: true,
+            ..Default::default()
+        };
         assert_eq!(label_kind(&w), "always printed on");
         w.original = true;
         assert_eq!(label_kind(&w), "printed on");

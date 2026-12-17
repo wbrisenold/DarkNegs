@@ -35,7 +35,10 @@ impl Turned {
     /// Paints with its top left at `origin`.
     pub fn paint(&self, window: &mut Window, origin: Point<Pixels>) {
         let Some(image) = &self.image else { return };
-        let bounds = Bounds { origin, size: size(px(self.width), px(self.height)) };
+        let bounds = Bounds {
+            origin,
+            size: size(px(self.width), px(self.height)),
+        };
         let _ = window.paint_image(bounds, bounds, Default::default(), image.clone(), 0, false);
     }
 }
@@ -68,20 +71,39 @@ enum Face {
 
 fn newsreader_italic() -> &'static Face {
     static FACE: OnceLock<Face> = OnceLock::new();
-    FACE.get_or_init(|| Face::Ref(FontRef::try_from_slice(crate::theme_gpui::NEWSREADER_ITALIC_400).expect("embedded Newsreader italic")))
+    FACE.get_or_init(|| {
+        Face::Ref(
+            FontRef::try_from_slice(crate::theme_gpui::NEWSREADER_ITALIC_400)
+                .expect("embedded Newsreader italic"),
+        )
+    })
 }
 
 fn newsreader_upright() -> &'static Face {
     static FACE: OnceLock<Face> = OnceLock::new();
-    FACE.get_or_init(|| Face::Ref(FontRef::try_from_slice(crate::theme_gpui::NEWSREADER_400).expect("embedded Newsreader")))
+    FACE.get_or_init(|| {
+        Face::Ref(
+            FontRef::try_from_slice(crate::theme_gpui::NEWSREADER_400)
+                .expect("embedded Newsreader"),
+        )
+    })
 }
 
 /// The system UI sans for Plain, read from its file.
 fn ui_sans() -> &'static Face {
     static FACE: OnceLock<Option<Face>> = OnceLock::new();
     FACE.get_or_init(|| {
-        let candidates = ["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf"];
-        candidates.iter().find_map(|p| std::fs::read(p).ok().and_then(|bytes| FontVec::try_from_vec(bytes).ok()).map(Face::Owned))
+        let candidates = [
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        ];
+        candidates.iter().find_map(|p| {
+            std::fs::read(p)
+                .ok()
+                .and_then(|bytes| FontVec::try_from_vec(bytes).ok())
+                .map(Face::Owned)
+        })
     })
     .as_ref()
     .unwrap_or_else(newsreader_upright)
@@ -95,8 +117,21 @@ impl TurnedText {
 
     /// `text` at `size_pt` (the serif's size; Plain's sans at 0.95×), turned
     /// to read upwards, in `color`.
-    pub fn get(&mut self, text: &str, size_pt: f32, plain: bool, scale: f32, color: Hsla) -> Arc<Turned> {
-        let key = Key { text: text.to_string(), size: (size_pt * 8.0) as u32, plain, scale: (scale * 8.0) as u32, color: color_key(color) };
+    pub fn get(
+        &mut self,
+        text: &str,
+        size_pt: f32,
+        plain: bool,
+        scale: f32,
+        color: Hsla,
+    ) -> Arc<Turned> {
+        let key = Key {
+            text: text.to_string(),
+            size: (size_pt * 8.0) as u32,
+            plain,
+            scale: (scale * 8.0) as u32,
+            color: color_key(color),
+        };
         if let Some(t) = self.cache.get(&key) {
             return t.clone();
         }
@@ -110,9 +145,29 @@ impl TurnedText {
 }
 
 fn make(text: &str, size_pt: f32, plain: bool, scale: f32, color: Hsla) -> Turned {
-    match if plain { ui_sans() } else { newsreader_italic() } {
-        Face::Ref(f) => make_with(f, text, if plain { size_pt * crate::theme_gpui::PLAIN_SCALE } else { size_pt }, scale, color),
-        Face::Owned(f) => make_with(f, text, size_pt * crate::theme_gpui::PLAIN_SCALE, scale, color),
+    match if plain {
+        ui_sans()
+    } else {
+        newsreader_italic()
+    } {
+        Face::Ref(f) => make_with(
+            f,
+            text,
+            if plain {
+                size_pt * crate::theme_gpui::PLAIN_SCALE
+            } else {
+                size_pt
+            },
+            scale,
+            color,
+        ),
+        Face::Owned(f) => make_with(
+            f,
+            text,
+            size_pt * crate::theme_gpui::PLAIN_SCALE,
+            scale,
+            color,
+        ),
     }
 }
 
@@ -143,7 +198,10 @@ fn make_with<F: Font>(font: &F, text: &str, size_pt: f32, scale: f32, color: Hsl
         if let Some(outline) = font.outline_glyph(g) {
             let b = outline.px_bounds();
             outline.draw(|gx, gy, c| {
-                let (px_, py_) = (b.min.x as i32 + gx as i32 + 1, b.min.y as i32 + gy as i32 + 1);
+                let (px_, py_) = (
+                    b.min.x as i32 + gx as i32 + 1,
+                    b.min.y as i32 + gy as i32 + 1,
+                );
                 if px_ >= 0 && py_ >= 0 && (px_ as usize) < lw && (py_ as usize) < lh {
                     let i = py_ as usize * lw + px_ as usize;
                     cover[i] = (cover[i] + c).min(1.0);
@@ -154,7 +212,11 @@ fn make_with<F: Font>(font: &F, text: &str, size_pt: f32, scale: f32, color: Hsl
     // Turned −90°: the line's x runs up the image, its y runs across.
     let (tw, th) = (lh, lw);
     let rgba: Rgba = color.into();
-    let (r, g, b) = ((rgba.r * 255.0).round() as u8, (rgba.g * 255.0).round() as u8, (rgba.b * 255.0).round() as u8);
+    let (r, g, b) = (
+        (rgba.r * 255.0).round() as u8,
+        (rgba.g * 255.0).round() as u8,
+        (rgba.b * 255.0).round() as u8,
+    );
     let mut bgra = vec![0u8; tw * th * 4];
     for ty in 0..th {
         for tx in 0..tw {
@@ -168,15 +230,26 @@ fn make_with<F: Font>(font: &F, text: &str, size_pt: f32, scale: f32, color: Hsl
             bgra[o + 3] = (c * rgba.a * 255.0).round() as u8;
         }
     }
-    let image = if tw > 0 && th > 0 { Some(bgra_to_render_image(bgra, tw as u32, th as u32)) } else { None };
-    Turned { image, width: tw as f32 / scale, height: th as f32 / scale }
+    let image = if tw > 0 && th > 0 {
+        Some(bgra_to_render_image(bgra, tw as u32, th as u32))
+    } else {
+        None
+    };
+    Turned {
+        image,
+        width: tw as f32 / scale,
+        height: th as f32 / scale,
+    }
 }
 
 /// Where a turned word of `turned` sits, centred in a band `band_w` wide
 /// starting at `x` and on the span `top..top+span` (`Tray.swift`: the name
 /// framed `title × picture`).
 pub fn centred_origin(turned: &Turned, x: f32, band_w: f32, top: f32, span: f32) -> Point<Pixels> {
-    point(px((x + (band_w - turned.width) / 2.0).round()), px((top + (span - turned.height) / 2.0).round()))
+    point(
+        px((x + (band_w - turned.width) / 2.0).round()),
+        px((top + (span - turned.height) / 2.0).round()),
+    )
 }
 
 #[cfg(test)]

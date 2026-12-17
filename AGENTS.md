@@ -21,6 +21,9 @@
   the harness and test the changed screen: drive clicks, keys and drags, take
   screenshots, and check the expected result. Never use the host desktop for UI
   tests. Record the commands and results in the ticket or audit.
+- For every visible UI update, capture fresh README-quality screenshots from the
+  isolated harness and keep them with the README assets when they document the
+  current UI. Never capture README screenshots from host desktop.
 - Say what each CI result proves. A build or a passing test is not a UI pass;
   the isolated Sway screen check is. If the harness cannot run, say why and
   report the UI check as unverified.
@@ -96,12 +99,22 @@
   depend on it.
 - `tests/preview_pipeline.sh` is hard gate for these invariants. Update gate and
   focused tests together when changing render lifecycle.
+- `tests/edit_persistence.sh` is hard gate for edit restoration. Every inspector
+  edit must survive photo changes and reopen; update gate and focused tests
+  together when changing restore or sidecar paths.
 - Export owns separate full-resolution work and sibling staging. Encode metadata
   into staging, then atomically replace destination; never write partial export
   directly to final path. Fast export reuses only export-resolution frame with
   matching state, colour space and output settings.
 
 ## Build workflow
+
+- Builds are strictly serialized. `.cargo/config.toml` sets `jobs = 1`, and
+  `scripts/warm_app_build.sh` takes a non-blocking lock. Never start a second
+  Cargo build, check, test or package command while one is running; a lock
+  refusal is a regression-gate failure, not a reason to bypass the guard.
+- `python3 scripts/check_build_policy.py` is a hard regression gate for this
+  rule and must pass before build-policy changes are accepted.
 
 - Local artifact trees are disposable. Reclaim them with
   `python3 scripts/cleanup_storage.py --build-caches --apply` after stopping

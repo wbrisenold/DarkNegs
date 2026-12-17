@@ -400,6 +400,7 @@ if [ "$continuity_problems" -eq 0 ]; then ok "C27 handoff ledger and map"; else 
 # C28 preview lifecycle contract
 if tests/preview_pipeline.sh; then ok "C28 preview pipeline contract"; else bad "C28 preview pipeline contract"; fi
 if tests/export_pipeline.sh; then ok "C29 export pipeline contract"; else bad "C29 export pipeline contract"; fi
+if tests/edit_persistence.sh; then ok "C30 edit persistence contract"; else bad "C30 edit persistence contract"; fi
 
 printf '\n%s checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

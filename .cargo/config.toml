@@ -1,3 +1,7 @@
+# Keep native DuckDB/ONNX builds usable on laptops.
+[build]
+jobs = 1
+
 # getrandom 0.3 (via rand) needs an explicit browser entropy backend.
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

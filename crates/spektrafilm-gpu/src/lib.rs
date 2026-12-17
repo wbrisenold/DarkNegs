@@ -889,9 +889,15 @@ pub fn select_backend() -> Box<dyn ComputeBackend> {
                 return Box::new(gpu);
             }
             if requested.as_deref() == Some("wgpu") {
+                if std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_some() {
+                    panic!("wgpu backend requested but unavailable; refusing CPU fallback");
+                }
                 tracing::warn!("wgpu backend requested but unavailable; falling back");
             }
         }
+    }
+    if std::env::var_os("SPEKTRAFILM_REQUIRE_GPU").is_some() {
+        panic!("GPU required but no wgpu backend is available");
     }
     tracing::info!("using CPU backend");
     Box::new(cpu_backend::CpuBackend)

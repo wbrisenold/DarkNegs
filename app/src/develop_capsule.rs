@@ -85,7 +85,11 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
             cx,
             |app, cx| {
                 app.format_list = false;
-                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::Format) { None } else { Some(CapsuleMenu::Format) };
+                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::Format) {
+                    None
+                } else {
+                    Some(CapsuleMenu::Format)
+                };
                 cx.notify();
             },
         ))
@@ -97,13 +101,21 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
             Icon::Compare,
             "Compare",
             "Save and compare this photo’s original and edit versions",
-            if app.preview_compare == PreviewCompare::Off { theme.label } else { theme.accent },
+            if app.preview_compare == PreviewCompare::Off {
+                theme.label
+            } else {
+                theme.accent
+            },
             theme,
             window,
             cx,
             |app, cx| {
                 app.format_list = false;
-                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::Compare) { None } else { Some(CapsuleMenu::Compare) };
+                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::Compare) {
+                    None
+                } else {
+                    Some(CapsuleMenu::Compare)
+                };
                 cx.notify();
             },
         ))
@@ -115,7 +127,11 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
             Icon::Frame,
             "Frame",
             "Show a viewer-only frame; it is never exported",
-            if app.frame_border { theme.accent } else { theme.label },
+            if app.frame_border {
+                theme.accent
+            } else {
+                theme.label
+            },
             theme,
             window,
             cx,
@@ -133,7 +149,11 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
             Icon::History,
             "History",
             "Review this photo’s edit steps and jump to any of them",
-            if app.capsule_menu == Some(CapsuleMenu::History) { theme.accent } else { theme.label },
+            if app.capsule_menu == Some(CapsuleMenu::History) {
+                theme.accent
+            } else {
+                theme.label
+            },
             theme,
             window,
             cx,
@@ -142,7 +162,11 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
                 if app.capsule_menu != Some(CapsuleMenu::History) {
                     app.history_scroll = crate::history::scroll_to_current(app);
                 }
-                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::History) { None } else { Some(CapsuleMenu::History) };
+                app.capsule_menu = if app.capsule_menu == Some(CapsuleMenu::History) {
+                    None
+                } else {
+                    Some(CapsuleMenu::History)
+                };
                 cx.notify();
             },
         ));
@@ -157,16 +181,14 @@ pub fn render(app: &NegsApp, window: &gpui::Window, cx: &mut Context<NegsApp>) -
     let mut overlay = div().absolute().inset_0();
     if app.capsule_menu.is_some() {
         // A click anywhere on the canvas closes the popover, as the Mac's does.
-        overlay = overlay.child(
-            div()
-                .absolute()
-                .inset_0()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _event, _window, cx| {
-                    this.capsule_menu = None;
-                    this.format_list = false;
-                    cx.notify();
-                })),
-        );
+        overlay = overlay.child(div().absolute().inset_0().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event, _window, cx| {
+                this.capsule_menu = None;
+                this.format_list = false;
+                cx.notify();
+            }),
+        ));
     }
     match app.preview_compare {
         PreviewCompare::Wipe => {
@@ -249,7 +271,11 @@ fn capsule_button(
         .py(px(6.0))
         .rounded(px(12.0))
         .border_1()
-        .border_color(if focused { theme.paper } else { hex_alpha(0x000000, 0.0) })
+        .border_color(if focused {
+            theme.paper
+        } else {
+            hex_alpha(0x000000, 0.0)
+        })
         .cursor_pointer()
         .tooltip(crate::tooltip::tip(help, theme))
         .active(|s| s.opacity(0.62))
@@ -269,7 +295,12 @@ fn capsule_button(
 }
 
 fn capsule_divider(theme: &GpuiTheme) -> AnyElement {
-    div().mx(px(3.0)).w(px(1.0)).h(px(16.0)).bg(theme.line).into_any_element()
+    div()
+        .mx(px(3.0))
+        .w(px(1.0))
+        .h(px(16.0))
+        .bg(theme.line)
+        .into_any_element()
 }
 
 fn icon_element(icon: Icon, color: gpui::Hsla) -> AnyElement {
@@ -299,19 +330,99 @@ fn icon_element(icon: Icon, color: gpui::Hsla) -> AnyElement {
             .rounded_full()
             .border_1()
             .border_color(color)
-            .child(div().absolute().top(px(2.0)).left(px(4.0)).w(px(1.0)).h(px(3.0)).bg(color))
-            .child(div().absolute().top(px(4.0)).left(px(4.0)).w(px(3.0)).h(px(1.0)).bg(color)),
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.0))
+                    .left(px(4.0))
+                    .w(px(1.0))
+                    .h(px(3.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .left(px(4.0))
+                    .w(px(3.0))
+                    .h(px(1.0))
+                    .bg(color),
+            ),
         Icon::Frame => div()
             .relative()
             .size(px(10.0))
-            .child(div().absolute().top_0().left_0().w(px(4.0)).h(px(1.0)).bg(color))
-            .child(div().absolute().top_0().left_0().w(px(1.0)).h(px(4.0)).bg(color))
-            .child(div().absolute().top_0().right_0().w(px(4.0)).h(px(1.0)).bg(color))
-            .child(div().absolute().top_0().right_0().w(px(1.0)).h(px(4.0)).bg(color))
-            .child(div().absolute().bottom_0().left_0().w(px(4.0)).h(px(1.0)).bg(color))
-            .child(div().absolute().bottom_0().left_0().w(px(1.0)).h(px(4.0)).bg(color))
-            .child(div().absolute().bottom_0().right_0().w(px(4.0)).h(px(1.0)).bg(color))
-            .child(div().absolute().bottom_0().right_0().w(px(1.0)).h(px(4.0)).bg(color)),
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(4.0))
+                    .h(px(1.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(1.0))
+                    .h(px(4.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .w(px(4.0))
+                    .h(px(1.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .w(px(1.0))
+                    .h(px(4.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(4.0))
+                    .h(px(1.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(1.0))
+                    .h(px(4.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(4.0))
+                    .h(px(1.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(1.0))
+                    .h(px(4.0))
+                    .bg(color),
+            ),
     };
     body.into_any_element()
 }
@@ -320,7 +431,9 @@ fn icon_element(icon: Icon, color: gpui::Hsla) -> AnyElement {
 /// one 29 pt `ChoiceRow` whose value opens the format menu.
 fn format_panel(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let mm = negs_app::json::number(&app.model.value(state::FILM_FORMAT.path()));
-    let current = (!app.model.custom_film_format).then(|| state::film_format(mm)).flatten();
+    let current = (!app.model.custom_film_format)
+        .then(|| state::film_format(mm))
+        .flatten();
     let value = current.map_or("Custom", |i| state::FILM_FORMATS[i].0);
     let active = app.format_list;
     let row = div()
@@ -415,7 +528,9 @@ fn format_panel(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> 
 /// the value and its rows are 22 pt high.
 fn format_menu(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
     let mm = negs_app::json::number(&app.model.value(state::FILM_FORMAT.path()));
-    let current = (!app.model.custom_film_format).then(|| state::film_format(mm)).flatten();
+    let current = (!app.model.custom_film_format)
+        .then(|| state::film_format(mm))
+        .flatten();
     let mut menu = div()
         .absolute()
         .top(px(29.0))
@@ -641,10 +756,21 @@ fn wipe_label(words: &'static str, right: bool, theme: &GpuiTheme) -> AnyElement
 
 /// The Mac's `versionChoice`: a small black card with the slot, its state,
 /// and the accent when that version is the one the controls edit.
-fn version_choice(app: &NegsApp, slot: u8, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+fn version_choice(
+    app: &NegsApp,
+    slot: u8,
+    theme: &GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let saved = app.model.saved_versions.iter().any(|v| v.slot == slot);
     let selected = app.model.editing_version_slot == Some(slot);
-    let note = if selected { "EDITING" } else if saved { "Click to edit" } else { "Not saved" };
+    let note = if selected {
+        "EDITING"
+    } else if saved {
+        "Click to edit"
+    } else {
+        "Not saved"
+    };
     let card = div()
         .id(SharedString::from(format!("capsule-version-{slot}")))
         .flex()
@@ -654,47 +780,75 @@ fn version_choice(app: &NegsApp, slot: u8, theme: &GpuiTheme, cx: &mut Context<N
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(7.0))
-        .bg(if selected { hex_alpha(theme.tokens.hex.accent, 0.18) } else { hex_alpha(0x000000, 0.72) })
+        .bg(if selected {
+            hex_alpha(theme.tokens.hex.accent, 0.18)
+        } else {
+            hex_alpha(0x000000, 0.72)
+        })
         .border_1()
-        .border_color(if selected { hex_alpha(theme.tokens.hex.accent, 0.85) } else { hex_alpha(0xffffff, 0.28) })
+        .border_color(if selected {
+            hex_alpha(theme.tokens.hex.accent, 0.85)
+        } else {
+            hex_alpha(0xffffff, 0.28)
+        })
         .when(saved, |el| {
-            el.cursor_pointer().on_click(cx.listener(move |this, _event, _window, cx| {
-                cx.stop_propagation();
-                this.model.select_version_for_editing(slot);
-                this.after_model_update(cx);
-                cx.notify();
-            }))
+            el.cursor_pointer()
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    cx.stop_propagation();
+                    this.model.select_version_for_editing(slot);
+                    this.after_model_update(cx);
+                    cx.notify();
+                }))
         })
         .when(!saved, |el| el.opacity(0.6))
         .child(
             div()
                 .font(theme.ui_font(gpui::FontWeight::BOLD))
                 .text_size(px(10.0))
-                .text_color(if selected { theme.accent } else { gpui::white() })
+                .text_color(if selected {
+                    theme.accent
+                } else {
+                    gpui::white()
+                })
                 .child(format!("VERSION {slot}")),
         )
         .child(
             div()
                 .font(theme.ui_font(gpui::FontWeight::MEDIUM))
                 .text_size(px(9.0))
-                .text_color(if selected { theme.accent } else { gpui::white() })
+                .text_color(if selected {
+                    theme.accent
+                } else {
+                    gpui::white()
+                })
                 .child(note),
         );
     card.into_any_element()
 }
 
 fn version_bar(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
-    let label = if app.model.version_rendering { "Rendering versions…" } else { "Fit Both" };
+    let label = if app.model.version_rendering {
+        "Rendering versions…"
+    } else {
+        "Fit Both"
+    };
     wipe_bar_with(theme, cx, label)
 }
 
 /// `VERSION n` over the print while a saved version shows outside Compare
 /// (`NegsApp.swift:723`).
 fn version_badge(app: &NegsApp, theme: &GpuiTheme) -> AnyElement {
-    let Some(slot) = app.model.preview_version_slot else { return div().into_any_element() };
+    let Some(slot) = app.model.preview_version_slot else {
+        return div().into_any_element();
+    };
     let origin = app.canvas.last_canvas_bounds;
-    let Some(print) = app.canvas.print_rect else { return div().into_any_element() };
-    let (x, y) = (print.x as f32 - f32::from(origin.origin.x), print.y as f32 - f32::from(origin.origin.y));
+    let Some(print) = app.canvas.print_rect else {
+        return div().into_any_element();
+    };
+    let (x, y) = (
+        print.x as f32 - f32::from(origin.origin.x),
+        print.y as f32 - f32::from(origin.origin.y),
+    );
     div()
         .absolute()
         .left(px(x + 12.0))
@@ -724,7 +878,10 @@ fn three_up_panel(
     let saved = slot.is_some_and(|slot| app.model.saved_versions.iter().any(|v| v.slot == slot));
     let chosen = slot.is_some() && slot == app.model.editing_version_slot;
     let text = match slot {
-        Some(slot) if saved => format!("VERSION {slot}  {}", if chosen { "EDITING" } else { "EDIT" }),
+        Some(slot) if saved => format!(
+            "VERSION {slot}  {}",
+            if chosen { "EDITING" } else { "EDIT" }
+        ),
         Some(slot) => format!("VERSION {slot}"),
         None => "Before".to_string(),
     };
@@ -817,7 +974,12 @@ fn three_up_labels(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) 
         .child(three_up_panel(app, theme, cx, left, width, 0.0, None))
         .child(three_up_panel(app, theme, cx, left, width, 1.0, Some(1)))
         .child(three_up_panel(app, theme, cx, left, width, 2.0, Some(2)));
-    div().absolute().inset_0().child(header).child(row).into_any_element()
+    div()
+        .absolute()
+        .inset_0()
+        .child(header)
+        .child(row)
+        .into_any_element()
 }
 
 fn wipe_bar(theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
@@ -855,22 +1017,28 @@ fn wipe_bar_with(
         .text_size(px(11.0))
         .text_color(out)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(button("wipe-out", "−").on_click(cx.listener(|this, _, _window, cx| {
-            this.canvas.fit = false;
-            this.canvas.zoom_by(0.8);
-            cx.notify();
-        })))
-        .child(button("wipe-fit", fit_label).on_click(cx.listener(|this, _, _window, cx| {
-            this.set_zoom_fit(true, cx);
-        })))
-        .child(button("wipe-in", "+").on_click(cx.listener(|this, _, _window, cx| {
-            this.canvas.fit = false;
-            this.canvas.zoom_by(1.25);
-            cx.notify();
-        })))
+        .child(
+            button("wipe-out", "−").on_click(cx.listener(|this, _, _window, cx| {
+                this.canvas.fit = false;
+                this.canvas.zoom_by(0.8);
+                cx.notify();
+            })),
+        )
+        .child(
+            button("wipe-fit", fit_label).on_click(cx.listener(|this, _, _window, cx| {
+                this.set_zoom_fit(true, cx);
+            })),
+        )
+        .child(
+            button("wipe-in", "+").on_click(cx.listener(|this, _, _window, cx| {
+                this.canvas.fit = false;
+                this.canvas.zoom_by(1.25);
+                cx.notify();
+            })),
+        )
         .child(div().w(px(1.0)).h(px(16.0)).bg(hex_alpha(0xffffff, 0.35)))
-        .child(button("wipe-exit", "Exit Wipe").on_click(cx.listener(
-            |this, _, _window, cx| set_compare(this, PreviewCompare::Off, cx),
-        )))
+        .child(button("wipe-exit", "Exit Wipe").on_click(
+            cx.listener(|this, _, _window, cx| set_compare(this, PreviewCompare::Off, cx)),
+        ))
         .into_any_element()
 }

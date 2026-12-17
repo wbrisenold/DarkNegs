@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 #[cfg(not(feature = "onnx"))]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(feature = "onnx"))]
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(feature = "onnx"))]
 use std::time::Duration;
 
@@ -89,7 +89,11 @@ pub fn open_models(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
 
 pub fn status_line(app: &NegsApp) -> String {
     if app.masks_ai.running {
-        return app.masks_ai.status.clone().unwrap_or_else(|| "ONNX: running…".into());
+        return app
+            .masks_ai
+            .status
+            .clone()
+            .unwrap_or_else(|| "ONNX: running…".into());
     }
     if let Some(status) = &app.masks_ai.status {
         return status.clone();
@@ -131,9 +135,9 @@ pub fn begin_sky(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
     cx.notify();
 
     let picture_id = picture.id;
-    let task = cx.background_executor().spawn(async move {
-        negs_app::sky::detect_with_cancel(&rgb, &cancel)
-    });
+    let task = cx
+        .background_executor()
+        .spawn(async move { negs_app::sky::detect_with_cancel(&rgb, &cancel) });
     cx.spawn(async move |this, cx| {
         let mask = task.await;
         let _ = this.update(cx, |app, cx| {
@@ -144,7 +148,8 @@ pub fn begin_sky(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
                 return;
             }
             if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
-                app.masks_ai.status = Some("The photograph changed before the sky was ready.".into());
+                app.masks_ai.status =
+                    Some("The photograph changed before the sky was ready.".into());
                 cx.notify();
                 return;
             }
@@ -153,7 +158,8 @@ pub fn begin_sky(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
                 cx.notify();
                 return;
             }
-            let warm = mask.pixels().filter(|pixel| pixel.0[0] > 200).count() * 100 / (mask.width() * mask.height()).max(1) as usize;
+            let warm = mask.pixels().filter(|pixel| pixel.0[0] > 200).count() * 100
+                / (mask.width() * mask.height()).max(1) as usize;
             if app.model.add_mask(MaskSource::Sky, &mask).is_some() {
                 app.masks_ai.status = Some(format!("Sky added · {warm}% of the frame."));
                 app.after_model_update(cx);
@@ -168,6 +174,9 @@ pub fn begin_sky(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
 pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsApp>) {
     if app.masks_ai.running {
         return;
+    }
+    if source == MaskSource::People {
+        return begin_people(app, cx);
     }
     let Some(provider) = source.provider() else {
         return;
@@ -206,15 +215,16 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
 
     let (width, height) = (picture.width, picture.height);
     let picture_id = picture.id;
-    let task = cx.background_executor().spawn(async move {
-        infer(&model, &rgba, width, height, source, cancel)
-    });
+    let task = cx
+        .background_executor()
+        .spawn(async move { infer(&model, &rgba, width, height, source, cancel) });
     cx.spawn(async move |this, cx| {
         let result = task.await;
         let _ = this.update(cx, |app, cx| {
             app.masks_ai.running = false;
             if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
-                app.masks_ai.status = Some("The photograph changed before the mask was ready.".into());
+                app.masks_ai.status =
+                    Some("The photograph changed before the mask was ready.".into());
                 cx.notify();
                 return;
             }
@@ -241,9 +251,62 @@ pub fn begin(app: &mut NegsApp, source: MaskSource, cx: &mut gpui::Context<NegsA
     .detach();
 }
 
+/// Builds People mask from Buffalo SCRFD face boxes.
+fn begin_people(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
+    let Some(model) = buffalo_detector_path() else {
+        app.masks_ai.status = Some("InsightFace Buffalo-L detector not installed.".into());
+        app.masks_ai.needs_models = true;
+        let _ = app.ask(
+            crate::alert::Alert::note(
+                "Buffalo model not found",
+                Some("Download InsightFace Buffalo-L from Settings › AI Models."),
+            ),
+            cx,
+        );
+        return;
+    };
+    let Some(picture) = app.model.image.clone() else {
+        return;
+    };
+    let Some(rgba) = picture.with_pixels(|pixels| pixels.to_vec()) else {
+        return;
+    };
+    app.masks_ai.cancel = Arc::new(AtomicBool::new(false));
+    let cancel = app.masks_ai.cancel.clone();
+    app.masks_ai.running = true;
+    app.masks_ai.status = Some("Buffalo: finding people…".into());
+    let picture_id = picture.id;
+    let (width, height) = (picture.width, picture.height);
+    let task = cx
+        .background_executor()
+        .spawn(async move { infer_people(&model, &rgba, width, height, cancel) });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |app, cx| {
+            app.masks_ai.running = false;
+            if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
+                return;
+            }
+            match result {
+                Ok(mask) => {
+                    let _ = app.model.add_mask(MaskSource::People, &mask);
+                    app.masks_ai.status = Some("People mask added with Buffalo.".into());
+                    app.after_model_update(cx);
+                }
+                Err(error) => {
+                    app.masks_ai.status = Some(error);
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 /// Save prompt and candidate before a tool edit, for the tool's Undo.
 pub fn snapshot_prompt(app: &mut NegsApp) {
-    app.mask_tool_undo.push((app.mask_prompt.clone(), app.mask_candidate.clone()));
+    app.mask_tool_undo
+        .push((app.mask_prompt.clone(), app.mask_candidate.clone()));
     if app.mask_tool_undo.len() > 64 {
         app.mask_tool_undo.remove(0);
     }
@@ -317,14 +380,22 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
         app.masks_ai.retry = None;
         app.masks_ai.needs_models = true;
         let detail = "Put encoder.onnx and decoder.onnx in ~/.local/share/negs/models/sam2.1-hiera-tiny, or set NEGS_ONNX_MODELS to its folder. Settings › AI Models can download them.";
-        let _ = app.ask(crate::alert::Alert::note("SAM 2.1 model not found", Some(detail)), cx);
+        let _ = app.ask(
+            crate::alert::Alert::note("SAM 2.1 model not found", Some(detail)),
+            cx,
+        );
         return;
     };
     let Some(picture) = app.model.image.clone() else {
         return;
     };
     let Some(rgba) = picture.with_pixels(|pixels| pixels.to_vec()) else {
-        let _ = app.ask(crate::alert::Alert::error("The preview pixels are not available for object selection."), cx);
+        let _ = app.ask(
+            crate::alert::Alert::error(
+                "The preview pixels are not available for object selection.",
+            ),
+            cx,
+        );
         return;
     };
     let prompt = app.mask_prompt.clone();
@@ -340,14 +411,23 @@ pub fn begin_sam(app: &mut NegsApp, cx: &mut gpui::Context<NegsApp>) {
     let picture_id = picture.id;
     let task_prompt = prompt.clone();
     let task = cx.background_executor().spawn(async move {
-        infer_sam(&encoder, &decoder, &rgba, width, height, &task_prompt, cancel)
+        infer_sam(
+            &encoder,
+            &decoder,
+            &rgba,
+            width,
+            height,
+            &task_prompt,
+            cancel,
+        )
     });
     cx.spawn(async move |this, cx| {
         let result = task.await;
         let _ = this.update(cx, |app, cx| {
             app.masks_ai.running = false;
             if app.model.image.as_ref().map(|picture| picture.id) != Some(picture_id) {
-                app.masks_ai.status = Some("The photograph changed before the object was ready.".into());
+                app.masks_ai.status =
+                    Some("The photograph changed before the object was ready.".into());
                 cx.notify();
                 return;
             }
@@ -432,8 +512,14 @@ fn infer_sam_in_python(
     if width == 0 || height == 0 || rgba.len() < width as usize * height as usize * 4 {
         return Err("The preview pixels are incomplete.".into());
     }
-    let rgb = RgbImage::from_raw(width, height, rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
-        .ok_or("The preview pixels are incomplete.")?;
+    let rgb = RgbImage::from_raw(
+        width,
+        height,
+        rgba.chunks_exact(4)
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .collect(),
+    )
+    .ok_or("The preview pixels are incomplete.")?;
     let long = width.max(height);
     let scale = 1024.0 / long as f64;
     let rw = ((width as f64 * scale).round() as u32).max(1);
@@ -447,7 +533,10 @@ fn infer_sam_in_python(
             serde_json::json!([
                 point[0] * rw as f32,
                 point[1] * rh as f32,
-                prompt.labels.get(index).map_or(1, |polarity| polarity.label())
+                prompt
+                    .labels
+                    .get(index)
+                    .map_or(1, |polarity| polarity.label())
             ])
         })
         .collect();
@@ -501,14 +590,24 @@ fn infer_sam_in_python(
     let output = run_helper_with_retry(command, input.as_raw(), HELPER_TIMEOUT, &cancel)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("SAM inference failed: {}", stderr.lines().last().unwrap_or("no detail")));
+        return Err(format!(
+            "SAM inference failed: {}",
+            stderr.lines().last().unwrap_or("no detail")
+        ));
     }
     let expected = target.width() as usize * target.height() as usize;
     if output.stdout.len() < expected {
-        return Err(format!("SAM returned {} bytes, expected {expected}.", output.stdout.len()));
+        return Err(format!(
+            "SAM returned {} bytes, expected {expected}.",
+            output.stdout.len()
+        ));
     }
-    GrayImage::from_raw(target.width(), target.height(), output.stdout[..expected].to_vec())
-        .ok_or_else(|| "SAM returned an unreadable mask".into())
+    GrayImage::from_raw(
+        target.width(),
+        target.height(),
+        output.stdout[..expected].to_vec(),
+    )
+    .ok_or_else(|| "SAM returned an unreadable mask".into())
 }
 
 /// File names a provider accepts, best first: BEN3 matte, then MobileSAM
@@ -527,11 +626,22 @@ fn model_name(provider: Provider) -> &'static str {
 fn model_path(provider: Provider) -> Option<PathBuf> {
     let folders = model_folders();
     for name in model_names(provider) {
-        if let Some(path) = folders.iter().map(|dir| dir.join(name)).find(|path| path.is_file()) {
+        if let Some(path) = folders
+            .iter()
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+        {
             return Some(path);
         }
     }
     None
+}
+
+fn buffalo_detector_path() -> Option<PathBuf> {
+    model_folders()
+        .into_iter()
+        .map(|dir| dir.join("cull/insightface/det_10g.onnx"))
+        .find(|path| path.is_file())
 }
 
 fn model_folders() -> Vec<PathBuf> {
@@ -564,6 +674,28 @@ fn infer(
     crate::masks_onnx::infer(model, rgba, width, height, source, &cancel)
 }
 
+#[cfg(feature = "onnx")]
+fn infer_people(
+    model: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    cancel: Arc<AtomicBool>,
+) -> Result<GrayImage, String> {
+    crate::masks_onnx::infer_buffalo_people(model, rgba, width, height, &cancel)
+}
+
+#[cfg(not(feature = "onnx"))]
+fn infer_people(
+    _model: &Path,
+    _rgba: &[u8],
+    _width: u32,
+    _height: u32,
+    _cancel: Arc<AtomicBool>,
+) -> Result<GrayImage, String> {
+    Err("Buffalo People masks require the ONNX build of Negs.".into())
+}
+
 /// Built without `onnx`: `python3` and its `onnxruntime` package do the pass.
 #[cfg(not(feature = "onnx"))]
 fn infer(
@@ -592,17 +724,18 @@ fn infer_in_python(
     let Some(rgb) = RgbImage::from_raw(
         width,
         height,
-        rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect(),
+        rgba.chunks_exact(4)
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .collect(),
     ) else {
         return Err("The preview pixels are incomplete.".into());
     };
-    let side = if source.provider() == Some(Provider::Depth) { 518 } else { INPUT_SIDE };
-    let input = image::imageops::resize(
-        &rgb,
-        side,
-        side,
-        image::imageops::FilterType::Triangle,
-    );
+    let side = if source.provider() == Some(Provider::Depth) {
+        518
+    } else {
+        INPUT_SIDE
+    };
+    let input = image::imageops::resize(&rgb, side, side, image::imageops::FilterType::Triangle);
     // Private name: another process cannot swap the file this runs.
     let mut script = crate::temp_file::TempFile::create("masks-infer", "py")
         .map_err(|error| format!("The mask helper could not be written: {error}"))?;
@@ -630,7 +763,10 @@ fn infer_in_python(
     let output = run_helper_with_retry(command, input.as_raw(), HELPER_TIMEOUT, &cancel)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("ONNX inference failed: {}", stderr.lines().last().unwrap_or("no detail")));
+        return Err(format!(
+            "ONNX inference failed: {}",
+            stderr.lines().last().unwrap_or("no detail")
+        ));
     }
     let expected = side as usize * side as usize;
     if output.stdout.len() < expected {
@@ -739,7 +875,10 @@ fn run_helper_once(
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(HelperFailure {
-                        message: format!("Mask inference timed out after {} seconds.", timeout.as_secs()),
+                        message: format!(
+                            "Mask inference timed out after {} seconds.",
+                            timeout.as_secs()
+                        ),
                         retryable: false,
                     });
                 }
@@ -759,7 +898,12 @@ fn run_helper_once(
     let stderr = stderr_thread.join().unwrap_or_default();
     let write_error = write_error.lock().ok().and_then(|mut slot| slot.take());
     let text = String::from_utf8_lossy(&stderr);
-    let detail = text.lines().rev().find(|line| !line.trim().is_empty()).map(str::trim).unwrap_or("");
+    let detail = text
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or("");
     if !status.success() {
         let mut message = String::from("Mask inference worker exited");
         if let Some(code) = status.code() {
@@ -781,9 +925,16 @@ fn run_helper_once(
         } else if detail.contains("ModuleNotFoundError") {
             message.push_str(". Install python3 onnxruntime (python3 -m pip install onnxruntime) or build with the onnx feature.");
         }
-        return Err(HelperFailure { message, retryable: broken_pipe });
+        return Err(HelperFailure {
+            message,
+            retryable: broken_pipe,
+        });
     }
-    Ok(HelperOutput { status, stdout, stderr })
+    Ok(HelperOutput {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Runs the helper, retrying once after a broken pipe or lost worker.
@@ -821,7 +972,11 @@ fn threshold_inverted(mask: &mut GrayImage, at: u8) {
 #[cfg(not(feature = "onnx"))]
 fn band(mask: &mut GrayImage, low: u8, high: u8) {
     for pixel in mask.pixels_mut() {
-        pixel.0[0] = if (low..=high).contains(&pixel.0[0]) { 255 } else { 0 };
+        pixel.0[0] = if (low..=high).contains(&pixel.0[0]) {
+            255
+        } else {
+            0
+        };
     }
 }
 
@@ -837,7 +992,8 @@ mod tests {
             cmd
         };
         let cancel = AtomicBool::new(false);
-        let error = run_helper_with_retry(command, b"pixels", Duration::from_secs(5), &cancel).unwrap_err();
+        let error =
+            run_helper_with_retry(command, b"pixels", Duration::from_secs(5), &cancel).unwrap_err();
         assert!(error.contains("boom"), "{error}");
         assert!(error.contains("code 3"), "{error}");
     }
@@ -850,7 +1006,8 @@ mod tests {
             cmd
         };
         let cancel = AtomicBool::new(true);
-        let error = run_helper_with_retry(command, b"", Duration::from_secs(5), &cancel).unwrap_err();
+        let error =
+            run_helper_with_retry(command, b"", Duration::from_secs(5), &cancel).unwrap_err();
         assert_eq!(error, CANCELLED);
     }
 
@@ -863,9 +1020,13 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let started = std::time::Instant::now();
-        let error = run_helper_with_retry(command, b"", Duration::from_secs(1), &cancel).unwrap_err();
+        let error =
+            run_helper_with_retry(command, b"", Duration::from_secs(1), &cancel).unwrap_err();
         assert!(error.contains("timed out after 1 seconds"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(3), "timeout did not stop worker");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "timeout did not stop worker"
+        );
     }
 
     #[test]
@@ -885,7 +1046,8 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let input = vec![0u8; 4 * 1024 * 1024];
-        let output = run_helper_with_retry(command, &input, Duration::from_secs(5), &cancel).unwrap();
+        let output =
+            run_helper_with_retry(command, &input, Duration::from_secs(5), &cancel).unwrap();
         assert!(output.status.success());
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }

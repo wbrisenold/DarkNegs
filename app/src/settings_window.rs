@@ -3,7 +3,12 @@
 //! Photographs, Speed, Upkeep and Look. It reads and changes the main
 //! window's `NegsApp` through its entity, and redraws when that changes.
 
-use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, size};
+use gpui::{
+    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    size,
+};
 use negs_app::edits::Tab as InspectorTab;
 use negs_app::inspector_view;
 use negs_app::lightroom::Kind;
@@ -12,9 +17,9 @@ use negs_app::theme::ThemeName;
 
 use crate::NegsApp;
 use crate::crop_view::{hint, ink_rule, row_label, section};
+use crate::sheet::ViewerSheet;
 use crate::theme_gpui::hex;
 use crate::widgets::controls::{GUTTER, ROW_HEIGHT, render_outlined_button, render_tick_box};
-use crate::sheet::ViewerSheet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -27,7 +32,14 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Photographs, Tab::Defaults, Tab::Speed, Tab::Upkeep, Tab::Look, Tab::AiModels];
+    pub const ALL: [Tab; 6] = [
+        Tab::Photographs,
+        Tab::Defaults,
+        Tab::Speed,
+        Tab::Upkeep,
+        Tab::Look,
+        Tab::AiModels,
+    ];
     pub fn title(self) -> &'static str {
         match self {
             Tab::Photographs => "Photographs",
@@ -40,7 +52,10 @@ impl Tab {
     }
     /// As the Mac stores it (`settingsTab`); anything else is Photographs.
     pub fn parse(text: &str) -> Tab {
-        Tab::ALL.into_iter().find(|t| t.title() == text).unwrap_or(Tab::Photographs)
+        Tab::ALL
+            .into_iter()
+            .find(|t| t.title() == text)
+            .unwrap_or(Tab::Photographs)
     }
 }
 
@@ -102,7 +117,8 @@ const NEW_PHOTOS: &str = "A photo you haven’t edited opens with this film and 
 const SEPARATE_JPEGS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are two photos.";
 const PAIRED_JPEGS: &str = "A RAW and the camera’s JPEG of the same name, such as IMG_0412.CR3 and IMG_0412.JPG, are one photo: the RAW develops, the JPEG goes to the Trash with it, and Original can show it. A JPEG you’ve already rated or edited stays a photo of its own.";
 const SIDECARS_ON: &str = "Each photo remembers its own edits in a small file beside it, such as IMG_0412.CR3.negs, which travels with the folder. A photo you haven’t edited starts with the film and paper above, default Prep and Lab settings and no border; the Image Size and output colour stay.";
-const SIDECARS_OFF: &str = "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.";
+const SIDECARS_OFF: &str =
+    "Ratings and edits won’t be saved. Reopening a photo starts from the defaults.";
 const LIGHTROOM_CLOUD: &str = "Open in Lightroom sends full-size 16-bit TIFFs. Each is deleted once Lightroom has copied it into its library, or after a week.";
 const LIGHTROOM_CLASSIC: &str = "Lightroom Classic adds the TIFFs in “Negs for Lightroom” in Pictures where they are, so Negs never deletes them. Delete them only once Classic no longer needs them.";
 const PREVIEW_QUALITY: &str = "The editor draws a RAW at this much of the Mac’s preview size: Standard is up to 38% of the photograph, 1080 px on its short edge. Lower is quicker and softer on screen. Exports always develop every pixel.";
@@ -110,7 +126,11 @@ const FAST_GRAIN: &str = "Uses a faster CPU grain pattern for previews and Fast 
 
 /// Settings › Preview quality: ids and titles; `quality_fraction` holds
 /// each one's part of the Mac's clamp.
-const QUALITIES: [(&str, &str); 3] = [("low", "Low"), ("medium", "Medium"), ("standard", "Standard")];
+const QUALITIES: [(&str, &str); 3] = [
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("standard", "Standard"),
+];
 
 /// Settings › Defaults › Spectral upsampling, as the engine names them.
 const SPECTRAL: [(&str, &str); 3] = [
@@ -150,7 +170,9 @@ pub fn rows(tab: Tab) -> Vec<Row> {
         Tab::Photographs => vec![
             Row::Section("Films"),
             Row::List("Fotufilm films", List::Fotufilm),
-            Row::Hint(Hint::Text("Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it.")),
+            Row::Hint(Hint::Text(
+                "Films ported from Fotufilm. From datasheets hides the eight it models from sample photographs rather than the manufacturer’s data. Photos already using a hidden film keep it.",
+            )),
             Row::Tick("Show Negs-built films", Tick::NegsBuilt),
             Row::Hint(Hint::Text(negs_app::state::NEGS_BUILT_HINT)),
             Row::Section("Changing film"),
@@ -169,38 +191,58 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::List("Paper", List::NewPaper),
             Row::Hint(Hint::NewPhotos),
             Row::List("Film format", List::FilmFormat),
-            Row::Hint(Hint::Text("The film frame’s long edge, in millimetres. It sets the scale of grain and halation: 35 mm is the engine’s default, 56 mm covers 6×4.5 and 6×6, 120 mm is 4×5. Existing edited photos keep their own.")),
+            Row::Hint(Hint::Text(
+                "The film frame’s long edge, in millimetres. It sets the scale of grain and halation: 35 mm is the engine’s default, 56 mm covers 6×4.5 and 6×6, 120 mm is 4×5. Existing edited photos keep their own.",
+            )),
             Row::List("Spectral upsampling", List::Spectral),
-            Row::Hint(Hint::Text("Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method.")),
+            Row::Hint(Hint::Text(
+                "Sets how RGB colours become film-exposure spectra for new photographs. Existing edited photos keep their chosen method.",
+            )),
             Row::List("Output tone", List::RenderLook),
-            Row::Hint(Hint::Text("The transform applied after the film scan for new photographs. Edited photos keep their own.")),
+            Row::Hint(Hint::Text(
+                "The transform applied after the film scan for new photographs. Edited photos keep their own.",
+            )),
             Row::Tick("Match to camera brightness", Tick::MatchNew),
-            Row::Hint(Hint::Text("New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself.")),
+            Row::Hint(Hint::Text(
+                "New photographs start with Prep › Match camera brightness on: a RAW develops about as bright as the camera's own preview, a JPEG or TIFF as the file itself.",
+            )),
         ],
         Tab::Speed => vec![
             Row::Section("Previews"),
             Row::List("Preview quality", List::Quality),
             Row::Hint(Hint::Text(PREVIEW_QUALITY)),
             Row::Tick("Film, paper and preset previews", Tick::Previews),
-            Row::Hint(Hint::Text("Show each film, paper and preset on your photograph. Turn off to use simple menus and lists on slower computers.")),
+            Row::Hint(Hint::Text(
+                "Show each film, paper and preset on your photograph. Turn off to use simple menus and lists on slower computers.",
+            )),
             Row::Tick("Limit preview to 12 MP", Tick::LimitPreview),
-            Row::Hint(Hint::Text("Develops the preview faster on large photographs. Export keeps the full Image Size.")),
+            Row::Hint(Hint::Text(
+                "Develops the preview faster on large photographs. Export keeps the full Image Size.",
+            )),
             Row::Tick("Fast grain", Tick::FastGrain),
             Row::Hint(Hint::Text(FAST_GRAIN)),
             Row::Section("Export"),
             Row::Tick("Use less memory for export", Tick::LowMemory),
-            Row::Hint(Hint::Text("Develops the grain one colour at a time. Same result, less memory, longer export.")),
+            Row::Hint(Hint::Text(
+                "Develops the grain one colour at a time. Same result, less memory, longer export.",
+            )),
         ],
         Tab::Upkeep => {
             let mut rows = if crate::updates::configured() {
                 vec![
                     Row::Section("Updates"),
                     Row::Tick("Automatically check for updates", Tick::AutoUpdates),
-                    Row::Hint(Hint::Text("Updates are installed only when you choose to restart Negs.")),
+                    Row::Hint(Hint::Text(
+                        "Updates are installed only when you choose to restart Negs.",
+                    )),
                     Row::Updates,
                 ]
             } else {
-                vec![Row::Section("Updates"), Row::Updates, Row::Hint(Hint::Text("Install a release build to receive updates."))]
+                vec![
+                    Row::Section("Updates"),
+                    Row::Updates,
+                    Row::Hint(Hint::Text("Install a release build to receive updates.")),
+                ]
             };
             rows.extend([
                 Row::Section("Thumbnails"),
@@ -226,15 +268,21 @@ pub fn rows(tab: Tab) -> Vec<Row> {
             Row::Hint(Hint::Theme),
             Row::Section("Viewer"),
             Row::List("Sheet", List::Sheet),
-            Row::Hint(Hint::Text("The colour behind the photograph. Theme’s own follows the theme; a grey is fairer for judging a photograph. The caption and the label under it change their ink to suit.")),
+            Row::Hint(Hint::Text(
+                "The colour behind the photograph. Theme’s own follows the theme; a grey is fairer for judging a photograph. The caption and the label under it change their ink to suit.",
+            )),
             Row::Section("Inspector"),
             Row::Arrange,
-            Row::Hint(Hint::Text("Choose the order of the inspector’s tabs, and of the sections inside each tab. Nothing here changes a photograph.")),
+            Row::Hint(Hint::Text(
+                "Choose the order of the inspector’s tabs, and of the sections inside each tab. Nothing here changes a photograph.",
+            )),
         ],
         Tab::AiModels => {
             let mut rows = vec![
                 Row::Section("AI mask models"),
-                Row::Hint(Hint::Text("Prompted selection (SAM 2.1) and subject or background masks (BEN3) download pinned ONNX weights into ~/.local/share/negs/models, or NEGS_ONNX_MODELS when set. Each download is checked against its pinned SHA-256 before it is kept. Sky masks need no model.")),
+                Row::Hint(Hint::Text(
+                    "Prompted selection (SAM 2.1) and subject or background masks (BEN3) download pinned ONNX weights into ~/.local/share/negs/models, or NEGS_ONNX_MODELS when set. Each download is checked against its pinned SHA-256 before it is kept. Sky masks need no model.",
+                )),
             ];
             for index in 0..crate::mask_models::specs().len() {
                 rows.push(Row::AiModel(index));
@@ -340,7 +388,19 @@ pub struct SettingsView {
 impl SettingsView {
     fn new(app: Entity<NegsApp>, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        let mut view = SettingsView { app, focus: cx.focus_handle(), open: None, sent: [None, None], deleting: false, thumbnail_bytes: None, emptying: false, measured: 0.0, arranging: None, model_downloading: None, model_status: None };
+        let mut view = SettingsView {
+            app,
+            focus: cx.focus_handle(),
+            open: None,
+            sent: [None, None],
+            deleting: false,
+            thumbnail_bytes: None,
+            emptying: false,
+            measured: 0.0,
+            arranging: None,
+            model_downloading: None,
+            model_status: None,
+        };
         view.measure_sent(cx);
         view.measure_thumbnails(cx);
         view
@@ -350,17 +410,24 @@ impl SettingsView {
         if self.model_downloading.is_some() {
             return;
         }
-        let Some(spec) = crate::mask_models::specs().get(index).cloned() else { return };
+        let Some(spec) = crate::mask_models::specs().get(index).cloned() else {
+            return;
+        };
         self.model_downloading = Some(spec.key.clone());
         self.model_status = None;
         cx.notify();
-        let task = cx.background_executor().spawn(async move { crate::mask_models::download(&spec) });
+        let task = cx
+            .background_executor()
+            .spawn(async move { crate::mask_models::download(&spec) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.model_downloading = None;
                 view.model_status = Some(match result {
-                    Ok(path) => format!("Downloaded and verified {}. Open the mask panel again to use it.", path.display()),
+                    Ok(path) => format!(
+                        "Downloaded and verified {}. Open the mask panel again to use it.",
+                        path.display()
+                    ),
                     Err(error) => error,
                 });
                 cx.notify();
@@ -370,7 +437,9 @@ impl SettingsView {
     }
 
     fn measure_sent(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async { Kind::ALL.map(|k| negs_app::lightroom::size_of(&k.folder())) });
+        let task = cx
+            .background_executor()
+            .spawn(async { Kind::ALL.map(|k| negs_app::lightroom::size_of(&k.folder())) });
         cx.spawn(async move |this, cx| {
             let sizes = task.await;
             let _ = this.update(cx, |view, cx| {
@@ -384,7 +453,9 @@ impl SettingsView {
     /// Thumbnails and kept develops together (`thumbnailCacheSize`).
     fn measure_thumbnails(&mut self, cx: &mut Context<Self>) {
         use negs_app::edited_store::{renders, thumbnails};
-        let task = cx.background_executor().spawn(async { thumbnails().size() + renders().size() });
+        let task = cx
+            .background_executor()
+            .spawn(async { thumbnails().size() + renders().size() });
         cx.spawn(async move |this, cx| {
             let bytes = task.await;
             let _ = this.update(cx, |view, cx| {
@@ -437,7 +508,9 @@ impl SettingsView {
     /// (`inspectorBlockOrder`).
     fn step_block(&mut self, index: usize, offset: isize, cx: &mut Context<Self>) {
         let Some(tab) = self.arranging else { return };
-        self.change(cx, move |app, _| step_block(&mut app.model, tab, index, offset));
+        self.change(cx, move |app, _| {
+            step_block(&mut app.model, tab, index, offset)
+        });
     }
 
     /// Settings › Look › Arrange… (`InspectorLayoutEditor`): the inspector's
@@ -464,13 +537,30 @@ impl SettingsView {
             .px(px(GUTTER))
             .pt(px(14.0))
             .pb(px(10.0))
-            .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child("Inspector Layout"))
-            .child(render_outlined_button("settings-arrange-done", "Done", true, None, theme, cx, |view: &mut SettingsView, _w, cx| {
-                view.arranging = None;
-                cx.notify();
-            }));
+            .child(
+                div()
+                    .font(title_font)
+                    .text_size(px(title_size))
+                    .text_color(paper)
+                    .child("Inspector Layout"),
+            )
+            .child(render_outlined_button(
+                "settings-arrange-done",
+                "Done",
+                true,
+                None,
+                theme,
+                cx,
+                |view: &mut SettingsView, _w, cx| {
+                    view.arranging = None;
+                    cx.notify();
+                },
+            ));
 
-        let mut list = div().flex().flex_col().child(section("Tabs", true, theme, window));
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .child(section("Tabs", true, theme, window));
         for (i, tab) in tabs.iter().enumerate() {
             list = list.child(order_row(
                 theme,
@@ -484,13 +574,23 @@ impl SettingsView {
             ));
         }
         list = list.child(section("Sections", false, theme, window));
-        let mut chooser = div().flex().items_center().gap(px(14.0)).px(px(GUTTER)).h(px(30.0));
+        let mut chooser = div()
+            .flex()
+            .items_center()
+            .gap(px(14.0))
+            .px(px(GUTTER))
+            .h(px(30.0));
         for tab in InspectorTab::ALL {
             chooser = chooser.child(
                 div()
                     .id(SharedString::from(format!("arrange-tab-{}", tab.title())))
                     .cursor_pointer()
-                    .child(crate::inspector::render_tab_word(tab.title(), tab == chosen, theme, window))
+                    .child(crate::inspector::render_tab_word(
+                        tab.title(),
+                        tab == chosen,
+                        theme,
+                        window,
+                    ))
                     .on_click(cx.listener(move |view, _, _w, cx| {
                         view.arranging = Some(tab);
                         cx.notify();
@@ -511,7 +611,11 @@ impl SettingsView {
             ));
         }
         list = list.child(hint(
-            &format!("Sections scroll in this order inside {}, which has {}.", chosen.title(), blocks.len()),
+            &format!(
+                "Sections scroll in this order inside {}, which has {}.",
+                chosen.title(),
+                blocks.len()
+            ),
             false,
             theme,
         ));
@@ -529,7 +633,8 @@ impl SettingsView {
                         app.model.prefs.inspector_tab_order.clear();
                         app.model.prefs.inspector_block_order.clear();
                         app.model.prefs.save();
-                        app.model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
+                        app.model.dirty |=
+                            negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
                     });
                 },
             ),
@@ -570,7 +675,11 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NegsApp, &mut Context<NegsApp>)) {
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut NegsApp, &mut Context<NegsApp>),
+    ) {
         self.app.update(cx, |app, cx| {
             f(app, cx);
             app.after_model_update(cx);
@@ -586,7 +695,9 @@ impl SettingsView {
         let go = move |view: &mut SettingsView, cx: &mut Context<SettingsView>| {
             view.deleting = true;
             cx.notify();
-            let task = cx.background_executor().spawn(async move { negs_app::lightroom::delete_sent(&kind.folder()) });
+            let task = cx
+                .background_executor()
+                .spawn(async move { negs_app::lightroom::delete_sent(&kind.folder()) });
             cx.spawn(async move |this, cx| {
                 task.await;
                 let _ = this.update(cx, |view, cx| {
@@ -599,8 +710,13 @@ impl SettingsView {
         if kind == Kind::Classic {
             let alert = crate::alert::Alert::new(
                 "Delete the TIFFs sent to Lightroom Classic?",
-                Some("Lightroom Classic may still use them: photos it added from “Negs for Lightroom” go missing there."),
-                vec![crate::alert::Button::destructive("Delete"), crate::alert::Button::cancel("Cancel")],
+                Some(
+                    "Lightroom Classic may still use them: photos it added from “Negs for Lightroom” go missing there.",
+                ),
+                vec![
+                    crate::alert::Button::destructive("Delete"),
+                    crate::alert::Button::cancel("Cancel"),
+                ],
             );
             let answer = self.app.update(cx, |app, cx| app.ask_front(alert, cx));
             cx.spawn(async move |this, cx| {
@@ -628,7 +744,12 @@ const BAND: f32 = 38.0;
 
 /// A figure in the serif with words before or after it in dim italic
 /// (`FigureText`): "*Last checked* 10 Nov 2026, 21:14", "4.9 MB *sent*".
-fn figure_text(lead: Option<&str>, figure: String, trail: Option<&str>, theme: &crate::theme_gpui::GpuiTheme) -> AnyElement {
+fn figure_text(
+    lead: Option<&str>,
+    figure: String,
+    trail: Option<&str>,
+    theme: &crate::theme_gpui::GpuiTheme,
+) -> AnyElement {
     let (italic, size_) = theme.serif_spec(14.5, 400.0, true);
     let (upright, _) = theme.serif_spec(14.5, 400.0, false);
     div()
@@ -637,21 +758,50 @@ fn figure_text(lead: Option<&str>, figure: String, trail: Option<&str>, theme: &
         .gap(px(5.0))
         .whitespace_nowrap()
         .text_size(px(size_))
-        .when_some(lead, |d, l| d.child(div().font(italic.clone()).text_color(theme.dim).child(l.to_string())))
+        .when_some(lead, |d, l| {
+            d.child(
+                div()
+                    .font(italic.clone())
+                    .text_color(theme.dim)
+                    .child(l.to_string()),
+            )
+        })
         .child(div().font(upright).text_color(theme.paper).child(figure))
-        .when_some(trail, |d, t| d.child(div().font(italic).text_color(theme.dim).child(t.to_string())))
+        .when_some(trail, |d, t| {
+            d.child(
+                div()
+                    .font(italic)
+                    .text_color(theme.dim)
+                    .child(t.to_string()),
+            )
+        })
         .into_any_element()
 }
 
 /// Words at the row's start and an outlined button at its end (`ButtonRow`).
 fn button_row(lead: AnyElement, button: AnyElement) -> AnyElement {
-    div().flex().items_center().justify_between().gap(px(8.0)).min_h(px(ROW_HEIGHT)).px(px(GUTTER)).child(lead).child(button).into_any_element()
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .min_h(px(ROW_HEIGHT))
+        .px(px(GUTTER))
+        .child(lead)
+        .child(button)
+        .into_any_element()
 }
 
 /// The window in a theme's colours, 62 tall (`ThemeMiniature`).
 fn theme_miniature(t: &crate::theme_gpui::GpuiTheme) -> AnyElement {
     let bg = hex(t.tokens.hex.bg);
-    let picture = || gpui::linear_gradient(180.0, gpui::linear_color_stop(gpui::rgb(0x8cadc7), 0.0), gpui::linear_color_stop(gpui::rgb(0xdbbd8f), 1.0));
+    let picture = || {
+        gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(gpui::rgb(0x8cadc7), 0.0),
+            gpui::linear_color_stop(gpui::rgb(0xdbbd8f), 1.0),
+        )
+    };
     let capsule = |w: f32, h: f32, c: gpui::Hsla| div().w(px(w)).h(px(h)).rounded_full().bg(c);
     let mut strip = div().flex().gap(px(2.0)).pt(px(2.0)).h(px(13.0)).bg(t.film);
     for i in 0..4 {
@@ -660,16 +810,42 @@ fn theme_miniature(t: &crate::theme_gpui::GpuiTheme) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(1.0))
-                .child(div().w(px(15.0)).flex_1().bg(picture()).opacity(if i == 1 { 1.0 } else { 0.45 }))
-                .child(div().w(px(15.0)).h(px(1.5)).when(i == 1, |d| d.bg(hex(t.tokens.film.accent)))),
+                .child(div().w(px(15.0)).flex_1().bg(picture()).opacity(if i == 1 {
+                    1.0
+                } else {
+                    0.45
+                }))
+                .child(
+                    div()
+                        .w(px(15.0))
+                        .h(px(1.5))
+                        .when(i == 1, |d| d.bg(hex(t.tokens.film.accent))),
+                ),
         );
     }
     let sheet = div()
         .relative()
         .flex_1()
         .bg(bg)
-        .child(div().absolute().left(px(8.0)).top(px(3.0)).w(px(40.0)).h(px(27.0)).bg(picture()))
-        .child(div().absolute().left(px(8.0)).top(px(33.0)).flex().gap(px(3.0)).child(capsule(20.0, 2.5, t.paper)).child(capsule(14.0, 2.5, t.dim)));
+        .child(
+            div()
+                .absolute()
+                .left(px(8.0))
+                .top(px(3.0))
+                .w(px(40.0))
+                .h(px(27.0))
+                .bg(picture()),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(8.0))
+                .top(px(33.0))
+                .flex()
+                .gap(px(3.0))
+                .child(capsule(20.0, 2.5, t.paper))
+                .child(capsule(14.0, 2.5, t.dim)),
+        );
     let mut panel = div()
         .w(px(30.0))
         .flex()
@@ -681,7 +857,17 @@ fn theme_miniature(t: &crate::theme_gpui::GpuiTheme) -> AnyElement {
         .border_l_1()
         .border_t_1()
         .border_color(t.line)
-        .child(div().relative().child(capsule(15.0, 3.0, t.paper)).child(div().absolute().left_0().w(px(15.0)).top(px(3.5)).h(px(1.2)).bg(t.accent)));
+        .child(
+            div().relative().child(capsule(15.0, 3.0, t.paper)).child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .w(px(15.0))
+                    .top(px(3.5))
+                    .h(px(1.2))
+                    .bg(t.accent),
+            ),
+        );
     for w in [0.7, 1.0, 0.6] {
         panel = panel.child(capsule(20.0 * w, 2.0, t.label.opacity(0.7)));
     }
@@ -695,7 +881,13 @@ fn theme_miniature(t: &crate::theme_gpui::GpuiTheme) -> AnyElement {
         .border_1()
         .border_color(t.line)
         .child(div().h(px(7.0)).bg(bg))
-        .child(div().flex_1().flex().child(div().flex_1().flex().flex_col().child(sheet).child(strip)).child(panel))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .child(div().flex_1().flex().flex_col().child(sheet).child(strip))
+                .child(panel),
+        )
         .into_any_element()
 }
 
@@ -722,7 +914,6 @@ impl Render for SettingsView {
         let (paper, label, dim, line) = (theme.paper, theme.label, theme.dim, theme.line);
         let (value_font, value_size) = theme.serif_spec(14.5, 400.0, false);
 
-
         // The title band: "Settings" in serif 15 600, with Close.
         let (title_font, title_size) = theme.serif_spec(15.0, 600.0, false);
         let close_button = render_outlined_button(
@@ -745,18 +936,38 @@ impl Render for SettingsView {
             .flex_none()
             .px(px(14.0))
             .bg(hex(theme.tokens.hex.bg))
-            .child(div().font(title_font).text_size(px(title_size)).text_color(paper).child("Settings"))
+            .child(
+                div()
+                    .font(title_font)
+                    .text_size(px(title_size))
+                    .text_color(paper)
+                    .child("Settings"),
+            )
             .child(close_button);
 
         // The tabs: the inspector's serif words, the pencil under the chosen one.
         // 5 over them, not SwiftUI's 8: GPUI's taller line puts the words 3 lower.
-        let mut tabs = div().flex().items_baseline().gap(px(24.0)).px(px(GUTTER)).pt(px(5.0)).h(px(50.0)).flex_none().border_b_1().border_color(line);
+        let mut tabs = div()
+            .flex()
+            .items_baseline()
+            .gap(px(24.0))
+            .px(px(GUTTER))
+            .pt(px(5.0))
+            .h(px(50.0))
+            .flex_none()
+            .border_b_1()
+            .border_color(line);
         for t in Tab::ALL {
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", t.title())))
                     .cursor_pointer()
-                    .child(crate::inspector::render_tab_word(t.title(), t == tab, &theme, window))
+                    .child(crate::inspector::render_tab_word(
+                        t.title(),
+                        t == tab,
+                        &theme,
+                        window,
+                    ))
                     .on_click(cx.listener(move |view, _, _w, cx| {
                         view.open = None;
                         view.change(cx, |app, _cx| {
@@ -767,8 +978,13 @@ impl Render for SettingsView {
             );
         }
 
-        let app_data_wait = app.app_data_busy().then_some("Wait for the current save or export to finish before removing app data.");
-        let shown_kinds: Vec<Kind> = Kind::ALL.into_iter().filter(|k| self.lightroom_shown(&kinds, *k)).collect();
+        let app_data_wait = app
+            .app_data_busy()
+            .then_some("Wait for the current save or export to finish before removing app data.");
+        let shown_kinds: Vec<Kind> = Kind::ALL
+            .into_iter()
+            .filter(|k| self.lightroom_shown(&kinds, *k))
+            .collect();
         let mut page = div().relative().flex().flex_col().flex_none().w(px(WIDTH));
         let mut in_section = false;
         for (i, row) in rows(tab).into_iter().enumerate() {
@@ -790,11 +1006,30 @@ impl Render for SettingsView {
                 Row::Hint(Hint::AppDataBusy) => {
                     // A reason, in `label` (`HintText(reason:)`).
                     let (font, size_) = theme.serif_spec(13.0, 400.0, true);
-                    div().w_full().px(px(GUTTER)).pb(px(7.0)).font(font).text_size(px(size_)).line_height(px(13.5)).text_color(label).child(app_data_wait.unwrap_or_default()).into_any_element()
+                    div()
+                        .w_full()
+                        .px(px(GUTTER))
+                        .pb(px(7.0))
+                        .font(font)
+                        .text_size(px(size_))
+                        .line_height(px(13.5))
+                        .text_color(label)
+                        .child(app_data_wait.unwrap_or_default())
+                        .into_any_element()
                 }
-                Row::Hint(h) => hint(hint_text(model, theme.name, h), h == Hint::Lightroom(Kind::Classic), &theme),
+                Row::Hint(h) => hint(
+                    hint_text(model, theme.name, h),
+                    h == Hint::Lightroom(Kind::Classic),
+                    &theme,
+                ),
                 Row::Thumbnails => button_row(
-                    figure_text(None, self.thumbnail_bytes.map_or_else(|| "…".to_string(), byte_count), Some("of 1 GB"), &theme),
+                    figure_text(
+                        None,
+                        self.thumbnail_bytes
+                            .map_or_else(|| "…".to_string(), byte_count),
+                        Some("of 1 GB"),
+                        &theme,
+                    ),
                     render_outlined_button(
                         "settings-empty-thumbnails",
                         "Empty Thumbnail Cache",
@@ -809,9 +1044,17 @@ impl Render for SettingsView {
                     let app_entity = self.app.clone();
                     button_row(
                         div().into_any_element(),
-                        render_outlined_button("settings-remove-app-data", "Remove All App Data and Quit…", app_data_wait.is_none(), None, &theme, cx, move |_: &mut SettingsView, _window, cx| {
-                            app_entity.update(cx, |app, cx| app.remove_app_data(cx));
-                        }),
+                        render_outlined_button(
+                            "settings-remove-app-data",
+                            "Remove All App Data and Quit…",
+                            app_data_wait.is_none(),
+                            None,
+                            &theme,
+                            cx,
+                            move |_: &mut SettingsView, _window, cx| {
+                                app_entity.update(cx, |app, cx| app.remove_app_data(cx));
+                            },
+                        ),
                     )
                 }
                 Row::Tick(title, tick) => {
@@ -826,78 +1069,145 @@ impl Render for SettingsView {
                         .h(px(ROW_HEIGHT))
                         .px(px(GUTTER))
                         .cursor_pointer()
-                        .child(row_label(title, false, &theme).flex_1().group_hover(group, move |s| s.text_color(paper)))
-                        .child(render_tick_box(format!("settings-box-{i}").into(), on, false, &theme, cx, |_: &mut SettingsView, _, _, _| {}))
-                        .on_click(cx.listener(move |view, _, _w, cx| view.change(cx, move |app, _| set_tick(&mut app.model, tick, !on))))
+                        .child(
+                            row_label(title, false, &theme)
+                                .flex_1()
+                                .group_hover(group, move |s| s.text_color(paper)),
+                        )
+                        .child(render_tick_box(
+                            format!("settings-box-{i}").into(),
+                            on,
+                            false,
+                            &theme,
+                            cx,
+                            |_: &mut SettingsView, _, _, _| {},
+                        ))
+                        .on_click(cx.listener(move |view, _, _w, cx| {
+                            view.change(cx, move |app, _| set_tick(&mut app.model, tick, !on))
+                        }))
                         .into_any_element()
                 }
                 Row::List(title, List::NewPaper) if model.new_photo_film_is_slide() => {
                     // A slide is scanned, without a paper: struck through.
-                    let name = model.new_photo_paper_choices().into_iter().find(|(id, _)| *id == model.new_photo_stocks().1).map(|(_, n)| n).unwrap_or_default();
+                    let name = model
+                        .new_photo_paper_choices()
+                        .into_iter()
+                        .find(|(id, _)| *id == model.new_photo_stocks().1)
+                        .map(|(_, n)| n)
+                        .unwrap_or_default();
                     let (plain, accent) = (theme.tokens.plain, theme.accent);
                     div()
                         .flex()
                         .flex_col()
                         .child(
-                            div().flex().items_center().gap(px(8.0)).h(px(ROW_HEIGHT)).px(px(GUTTER)).child(row_label(title, false, &theme).flex_1()).child(
-                                div()
-                                    .relative()
-                                    .font(value_font.clone())
-                                    .text_size(px(value_size))
-                                    .text_color(dim)
-                                    .child(name)
-                                    .child(
-                                        gpui::canvas(
-                                            |_b, _w, _cx| {},
-                                            move |b: Bounds<gpui::Pixels>, (), window, _cx| {
-                                                let r = Bounds { origin: gpui::point(b.origin.x, b.origin.y + b.size.height * 0.5 - px(1.5)), size: size(b.size.width, px(5.0)) };
-                                                crate::marks_gpui::paint_pencil(window, r, plain, 1.8, accent);
-                                            },
-                                        )
-                                        .absolute()
-                                        .inset_0(),
-                                    ),
-                            ),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .h(px(ROW_HEIGHT))
+                                .px(px(GUTTER))
+                                .child(row_label(title, false, &theme).flex_1())
+                                .child(
+                                    div()
+                                        .relative()
+                                        .font(value_font.clone())
+                                        .text_size(px(value_size))
+                                        .text_color(dim)
+                                        .child(name)
+                                        .child(
+                                            gpui::canvas(
+                                                |_b, _w, _cx| {},
+                                                move |b: Bounds<gpui::Pixels>, (), window, _cx| {
+                                                    let r = Bounds {
+                                                        origin: gpui::point(
+                                                            b.origin.x,
+                                                            b.origin.y + b.size.height * 0.5
+                                                                - px(1.5),
+                                                        ),
+                                                        size: size(b.size.width, px(5.0)),
+                                                    };
+                                                    crate::marks_gpui::paint_pencil(
+                                                        window, r, plain, 1.8, accent,
+                                                    );
+                                                },
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        ),
+                                ),
                         )
                         .child(hint("not printed — scanning the film", false, &theme))
                         .into_any_element()
                 }
                 Row::List(title, list) => {
-                    let (choices, chosen, enabled): (Vec<(String, String)>, String, bool) = match list {
-                        List::NewFilm => {
-                            let films = model.new_photo_film_choices();
-                            let any = !films.is_empty();
-                            (films, model.new_photo_stocks().0, any)
-                        }
-                        List::NewPaper => {
-                            let papers = model.new_photo_paper_choices();
-                            let any = !papers.is_empty();
-                            (papers, model.new_photo_stocks().1, any)
-                        }
-                        List::Fotufilm => (
-                            FotufilmFilms::ALL.iter().map(|f| (f.key().to_string(), f.title().to_string())).collect(),
-                            FotufilmFilms::from_key(&model.prefs.fotufilm_films).key().to_string(),
-                            true,
-                        ),
-                        List::Sheet => (ViewerSheet::ALL.iter().map(|s| (s.key().to_string(), s.title().to_string())).collect(), crate::sheet::from_prefs(&model.prefs).key().to_string(), true),
-                        List::Quality => (QUALITIES.iter().map(|(key, title)| (key.to_string(), title.to_string())).collect(), quality_key(model.prefs.preview_quality).to_string(), true),
-                        List::FilmFormat => (
-                            negs_app::state::FILM_FORMATS.iter().map(|(name, mm)| (mm.to_string(), (*name).to_string())).collect(),
-                            model.prefs.new_photo_film_format.to_string(),
-                            true,
-                        ),
-                        List::Spectral => (
-                            SPECTRAL.iter().map(|(key, title)| (key.to_string(), title.to_string())).collect(),
-                            model.prefs.new_photo_spectral.clone(),
-                            true,
-                        ),
-                        List::RenderLook => (
-                            OUTPUT_TONES.iter().map(|(key, title)| (key.to_string(), title.to_string())).collect(),
-                            model.prefs.new_photo_render_look.clone(),
-                            true,
-                        ),
-                    };
-                    let shown_name = choices.iter().find(|(id, _)| *id == chosen).map(|(_, n)| n.clone()).unwrap_or_else(|| "—".into());
+                    let (choices, chosen, enabled): (Vec<(String, String)>, String, bool) =
+                        match list {
+                            List::NewFilm => {
+                                let films = model.new_photo_film_choices();
+                                let any = !films.is_empty();
+                                (films, model.new_photo_stocks().0, any)
+                            }
+                            List::NewPaper => {
+                                let papers = model.new_photo_paper_choices();
+                                let any = !papers.is_empty();
+                                (papers, model.new_photo_stocks().1, any)
+                            }
+                            List::Fotufilm => (
+                                FotufilmFilms::ALL
+                                    .iter()
+                                    .map(|f| (f.key().to_string(), f.title().to_string()))
+                                    .collect(),
+                                FotufilmFilms::from_key(&model.prefs.fotufilm_films)
+                                    .key()
+                                    .to_string(),
+                                true,
+                            ),
+                            List::Sheet => (
+                                ViewerSheet::ALL
+                                    .iter()
+                                    .map(|s| (s.key().to_string(), s.title().to_string()))
+                                    .collect(),
+                                crate::sheet::from_prefs(&model.prefs).key().to_string(),
+                                true,
+                            ),
+                            List::Quality => (
+                                QUALITIES
+                                    .iter()
+                                    .map(|(key, title)| (key.to_string(), title.to_string()))
+                                    .collect(),
+                                quality_key(model.prefs.preview_quality).to_string(),
+                                true,
+                            ),
+                            List::FilmFormat => (
+                                negs_app::state::FILM_FORMATS
+                                    .iter()
+                                    .map(|(name, mm)| (mm.to_string(), (*name).to_string()))
+                                    .collect(),
+                                model.prefs.new_photo_film_format.to_string(),
+                                true,
+                            ),
+                            List::Spectral => (
+                                SPECTRAL
+                                    .iter()
+                                    .map(|(key, title)| (key.to_string(), title.to_string()))
+                                    .collect(),
+                                model.prefs.new_photo_spectral.clone(),
+                                true,
+                            ),
+                            List::RenderLook => (
+                                OUTPUT_TONES
+                                    .iter()
+                                    .map(|(key, title)| (key.to_string(), title.to_string()))
+                                    .collect(),
+                                model.prefs.new_photo_render_look.clone(),
+                                true,
+                            ),
+                        };
+                    let shown_name = choices
+                        .iter()
+                        .find(|(id, _)| *id == chosen)
+                        .map(|(_, n)| n.clone())
+                        .unwrap_or_else(|| "—".into());
                     let open = self.open == Some(list);
                     let group: SharedString = format!("settings-list-{i}").into();
                     // `ChoiceRow`: the label, then the value in the serif and ⌄.
@@ -911,21 +1221,42 @@ impl Render for SettingsView {
                             .h(px(ROW_HEIGHT))
                             .px(px(GUTTER))
                             .when(!enabled, |d| d.opacity(negs_app::theme::DISABLED_OPACITY))
-                            .child(row_label(title, open, &theme).flex_1().group_hover(group, move |s| s.text_color(paper)))
+                            .child(
+                                row_label(title, open, &theme)
+                                    .flex_1()
+                                    .group_hover(group, move |s| s.text_color(paper)),
+                            )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
                                     .min_w_0()
-                                    .child(div().min_w_0().font(value_font.clone()).text_size(px(value_size)).text_color(paper).map(crate::theme_gpui::one_line).child(shown_name))
-                                    .child(crate::widgets::controls::render_caret(if open { paper } else { dim })),
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font(value_font.clone())
+                                            .text_size(px(value_size))
+                                            .text_color(paper)
+                                            .map(crate::theme_gpui::one_line)
+                                            .child(shown_name),
+                                    )
+                                    .child(crate::widgets::controls::render_caret(if open {
+                                        paper
+                                    } else {
+                                        dim
+                                    })),
                             )
                             .when(enabled, |d| {
-                                d.cursor_pointer().on_click(cx.listener(move |view, _, _w, cx| {
-                                    view.open = if view.open == Some(list) { None } else { Some(list) };
-                                    cx.notify();
-                                }))
+                                d.cursor_pointer()
+                                    .on_click(cx.listener(move |view, _, _w, cx| {
+                                        view.open = if view.open == Some(list) {
+                                            None
+                                        } else {
+                                            Some(list)
+                                        };
+                                        cx.notify();
+                                    }))
                             }),
                     );
                     if open {
@@ -957,28 +1288,50 @@ impl Render for SettingsView {
                                     .px(px(10.0))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme.subtle_hover))
-                                    .child(div().w(px(10.0)).text_size(px(11.0)).text_color(label).child(if on { "✓" } else { "" }))
-                                    .child(div().font(option_font.clone()).text_size(px(option_size)).text_color(if on { paper } else { label }).map(crate::theme_gpui::one_line).child(name))
+                                    .child(
+                                        div()
+                                            .w(px(10.0))
+                                            .text_size(px(11.0))
+                                            .text_color(label)
+                                            .child(if on { "✓" } else { "" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .font(option_font.clone())
+                                            .text_size(px(option_size))
+                                            .text_color(if on { paper } else { label })
+                                            .map(crate::theme_gpui::one_line)
+                                            .child(name),
+                                    )
                                     .on_click(cx.listener(move |view, _, _w, cx| {
                                         view.open = None;
                                         let id = id.clone();
                                         view.change(cx, move |app, cx| match list {
                                             List::NewFilm => app.model.set_new_photo_film(&id),
                                             List::NewPaper => app.model.set_new_photo_paper(&id),
-                                            List::Fotufilm => app.model.set_fotufilm_films(FotufilmFilms::from_key(&id)),
+                                            List::Fotufilm => app
+                                                .model
+                                                .set_fotufilm_films(FotufilmFilms::from_key(&id)),
                                             List::Sheet => {
-                                                if let Some(sheet) = ViewerSheet::ALL.into_iter().find(|s| s.key() == id) {
+                                                if let Some(sheet) = ViewerSheet::ALL
+                                                    .into_iter()
+                                                    .find(|s| s.key() == id)
+                                                {
                                                     app.choose_sheet(sheet, cx);
                                                 }
                                             }
-                                            List::Quality => app.model.set_preview_quality(quality_fraction(&id)),
+                                            List::Quality => {
+                                                app.model.set_preview_quality(quality_fraction(&id))
+                                            }
                                             List::FilmFormat => {
                                                 if let Ok(mm) = id.parse::<f64>() {
                                                     app.model.set_new_photo_film_format(mm);
                                                 }
                                             }
                                             List::Spectral => app.model.set_new_photo_spectral(&id),
-                                            List::RenderLook => app.model.set_new_photo_render_look(&id),
+                                            List::RenderLook => {
+                                                app.model.set_new_photo_render_look(&id)
+                                            }
                                         });
                                     })),
                             );
@@ -988,28 +1341,79 @@ impl Render for SettingsView {
                     el.into_any_element()
                 }
                 Row::Updates if crate::updates::configured() => button_row(
-                    crate::updates::last_check().map_or_else(|| div().into_any_element(), |when| figure_text(Some("Last checked"), when, None, &theme)),
-                    render_outlined_button("settings-check-updates", "Check for Updates…", true, None, &theme, cx, |_: &mut SettingsView, _w, _cx| crate::updates::check(true)),
+                    crate::updates::last_check().map_or_else(
+                        || div().into_any_element(),
+                        |when| figure_text(Some("Last checked"), when, None, &theme),
+                    ),
+                    render_outlined_button(
+                        "settings-check-updates",
+                        "Check for Updates…",
+                        true,
+                        None,
+                        &theme,
+                        cx,
+                        |_: &mut SettingsView, _w, _cx| crate::updates::check(true),
+                    ),
                 ),
-                Row::Updates => div().flex().items_center().min_h(px(ROW_HEIGHT)).px(px(GUTTER)).child(row_label("Updates are not configured for this build.", false, &theme)).into_any_element(),
+                Row::Updates => div()
+                    .flex()
+                    .items_center()
+                    .min_h(px(ROW_HEIGHT))
+                    .px(px(GUTTER))
+                    .child(row_label(
+                        "Updates are not configured for this build.",
+                        false,
+                        &theme,
+                    ))
+                    .into_any_element(),
                 Row::Lightroom(kind) => {
                     let bytes = self.sent[kind as usize];
-                    let can = !self.deleting && !model.batch_running() && bytes.is_some_and(|b| b > 0);
+                    let can =
+                        !self.deleting && !model.batch_running() && bytes.is_some_and(|b| b > 0);
                     let lead = (shown_kinds.len() > 1).then(|| kind.title());
-                    let title = if self.deleting { "Deleting…" } else if kind == Kind::Classic { "Delete Copies…" } else { "Delete Sent Copies" };
+                    let title = if self.deleting {
+                        "Deleting…"
+                    } else if kind == Kind::Classic {
+                        "Delete Copies…"
+                    } else {
+                        "Delete Sent Copies"
+                    };
                     button_row(
-                        figure_text(lead, bytes.map_or_else(|| "…".to_string(), byte_count), Some("sent"), &theme),
-                        render_outlined_button(format!("settings-delete-sent-{i}"), title, can, None, &theme, cx, move |view: &mut SettingsView, window, cx| view.delete_sent(kind, window, cx)),
+                        figure_text(
+                            lead,
+                            bytes.map_or_else(|| "…".to_string(), byte_count),
+                            Some("sent"),
+                            &theme,
+                        ),
+                        render_outlined_button(
+                            format!("settings-delete-sent-{i}"),
+                            title,
+                            can,
+                            None,
+                            &theme,
+                            cx,
+                            move |view: &mut SettingsView, window, cx| {
+                                view.delete_sent(kind, window, cx)
+                            },
+                        ),
                     )
                 }
                 Row::Arrange => {
                     let tab = InspectorTab::from_title(app.model.prefs.tab());
                     button_row(
                         figure_text(None, "Tabs and sections".to_string(), None, &theme),
-                        render_outlined_button("settings-arrange", "Arrange…", true, None, &theme, cx, move |view: &mut SettingsView, _w, cx| {
-                            view.arranging = Some(tab);
-                            cx.notify();
-                        }),
+                        render_outlined_button(
+                            "settings-arrange",
+                            "Arrange…",
+                            true,
+                            None,
+                            &theme,
+                            cx,
+                            move |view: &mut SettingsView, _w, cx| {
+                                view.arranging = Some(tab);
+                                cx.notify();
+                            },
+                        ),
                     )
                 }
                 Row::AiModel(index) => {
@@ -1017,8 +1421,20 @@ impl Render for SettingsView {
                     let spec = &specs[index];
                     let installed = crate::mask_models::is_installed(spec);
                     let downloading = self.model_downloading.as_deref() == Some(spec.key.as_str());
-                    let status = if installed { "Installed" } else if downloading { "Downloading…" } else { "Not installed" };
-                    let button_label = if installed { "Installed" } else if downloading { "Downloading…" } else { "Download" };
+                    let status = if installed {
+                        "Installed"
+                    } else if downloading {
+                        "Downloading…"
+                    } else {
+                        "Not installed"
+                    };
+                    let button_label = if installed {
+                        "Installed"
+                    } else if downloading {
+                        "Downloading…"
+                    } else {
+                        "Download"
+                    };
                     let dim_color = dim;
                     div()
                         .flex()
@@ -1032,8 +1448,25 @@ impl Render for SettingsView {
                                 .items_center()
                                 .gap(px(8.0))
                                 .min_h(px(ROW_HEIGHT))
-                                .child(div().flex_shrink_0().flex_1().font(theme.ui_font(gpui::FontWeight::NORMAL)).text_size(px(12.0)).text_color(theme.label).child(spec.title.clone()))
-                                .child(div().text_size(px(12.0)).text_color(if installed { theme.accent } else { dim_color }).child(status))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex_1()
+                                        .font(theme.ui_font(gpui::FontWeight::NORMAL))
+                                        .text_size(px(12.0))
+                                        .text_color(theme.label)
+                                        .child(spec.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(if installed {
+                                            theme.accent
+                                        } else {
+                                            dim_color
+                                        })
+                                        .child(status),
+                                )
                                 .child(render_outlined_button(
                                     SharedString::from(format!("settings-download-{index}")),
                                     button_label,
@@ -1041,24 +1474,53 @@ impl Render for SettingsView {
                                     None,
                                     &theme,
                                     cx,
-                                    move |view: &mut SettingsView, _w, cx| view.start_model_download(index, cx),
+                                    move |view: &mut SettingsView, _w, cx| {
+                                        view.start_model_download(index, cx)
+                                    },
                                 )),
                         )
-                        .child(div().text_size(px(12.0)).text_color(dim_color).child(format!("{} · {} · {}", spec.file, byte_count(spec.bytes), spec.license)))
-                        .child(div().text_size(px(11.0)).text_color(dim_color).child(format!("SHA-256 {}… · {}", &spec.sha256[..12.min(spec.sha256.len())], spec.source)))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(dim_color)
+                                .child(format!(
+                                    "{} · {} · {}",
+                                    spec.file,
+                                    byte_count(spec.bytes),
+                                    spec.license
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(dim_color)
+                                .child(format!(
+                                    "SHA-256 {}… · {}",
+                                    &spec.sha256[..12.min(spec.sha256.len())],
+                                    spec.source
+                                )),
+                        )
                         .into_any_element()
                 }
                 Row::Themes => {
                     // Three to a row, the chosen one ringed in the pencil.
-                    let mut grid = div().flex().flex_col().gap(px(12.0)).px(px(GUTTER)).pt(px(12.0)).pb(px(8.0));
+                    let mut grid = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .px(px(GUTTER))
+                        .pt(px(12.0))
+                        .pb(px(8.0));
                     for row_names in ThemeName::ALL.chunks(3) {
                         let mut line_el = div().flex().items_start().gap(px(12.0));
                         for name in row_names {
                             let name = *name;
                             let t = crate::theme_gpui::GpuiTheme::from_name(name);
                             let on = name == theme.name;
-                            let (name_font, name_size) = theme.serif_spec(14.0, if on { 700.0 } else { 400.0 }, false);
-                            let group: SharedString = format!("settings-theme-{}", name.key()).into();
+                            let (name_font, name_size) =
+                                theme.serif_spec(14.0, if on { 700.0 } else { 400.0 }, false);
+                            let group: SharedString =
+                                format!("settings-theme-{}", name.key()).into();
                             let (plain, accent) = (theme.tokens.plain, theme.accent);
                             line_el = line_el.child(
                                 div()
@@ -1110,7 +1572,15 @@ impl Render for SettingsView {
             page = page.child(el);
         }
         if let Some(status) = &self.model_status {
-            page = page.child(div().w_full().px(px(GUTTER)).pb(px(10.0)).text_size(px(12.0)).text_color(theme.label).child(status.clone()));
+            page = page.child(
+                div()
+                    .w_full()
+                    .px(px(GUTTER))
+                    .pb(px(10.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.label)
+                    .child(status.clone()),
+            );
         }
         if in_section {
             page = page.child(ink_rule(&theme));
@@ -1142,7 +1612,16 @@ impl Render for SettingsView {
             .font_family(theme.ui_family.clone())
             .child(band)
             .child(tabs)
-            .child(div().id("settings-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().child(page))
+            .child(
+                div()
+                    .id("settings-body")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(page),
+            )
             .children(sheet)
     }
 }
@@ -1151,9 +1630,18 @@ impl Render for SettingsView {
 /// (`inspectorTabOrder`).
 fn step_tab(model: &mut negs_app::model::Model, index: usize, offset: isize) {
     let mut tabs = inspector_view::tab_order(&model.prefs.inspector_tab_order);
-    let Some(target) = index.checked_add_signed(offset).filter(|target| *target < tabs.len()) else { return };
+    let Some(target) = index
+        .checked_add_signed(offset)
+        .filter(|target| *target < tabs.len())
+    else {
+        return;
+    };
     tabs.swap(index, target);
-    model.prefs.inspector_tab_order = tabs.iter().map(|tab| tab.title()).collect::<Vec<_>>().join(",");
+    model.prefs.inspector_tab_order = tabs
+        .iter()
+        .map(|tab| tab.title())
+        .collect::<Vec<_>>()
+        .join(",");
     model.prefs.save();
     model.dirty |= negs_app::model::dirty::STRUCTURE | negs_app::model::dirty::INSPECTOR;
 }
@@ -1161,8 +1649,17 @@ fn step_tab(model: &mut negs_app::model::Model, index: usize, offset: isize) {
 /// Moves one section up or down in its tab's saved order
 /// (`inspectorBlockOrder`); the other tabs' entries stay.
 fn step_block(model: &mut negs_app::model::Model, tab: InspectorTab, index: usize, offset: isize) {
-    let mut blocks = inspector_view::blocks(&model.prefs.inspector_block_order, tab, inspector_view::rows());
-    let Some(target) = index.checked_add_signed(offset).filter(|target| *target < blocks.len()) else { return };
+    let mut blocks = inspector_view::blocks(
+        &model.prefs.inspector_block_order,
+        tab,
+        inspector_view::rows(),
+    );
+    let Some(target) = index
+        .checked_add_signed(offset)
+        .filter(|target| *target < blocks.len())
+    else {
+        return;
+    };
     blocks.swap(index, target);
     let stored = inspector_view::storing(&blocks, tab, &model.prefs.inspector_block_order);
     model.prefs.inspector_block_order = stored;
@@ -1189,8 +1686,24 @@ fn order_row(
         .h(px(ROW_HEIGHT))
         .px(px(GUTTER))
         .child(row_label(title, false, theme).flex_1())
-        .child(order_step(theme, format!("arrange-up-{key}"), "▴", format!("Move {title} up"), index > 0, cx, up))
-        .child(order_step(theme, format!("arrange-down-{key}"), "▾", format!("Move {title} down"), index + 1 < count, cx, down))
+        .child(order_step(
+            theme,
+            format!("arrange-up-{key}"),
+            "▴",
+            format!("Move {title} up"),
+            index > 0,
+            cx,
+            up,
+        ))
+        .child(order_step(
+            theme,
+            format!("arrange-down-{key}"),
+            "▾",
+            format!("Move {title} down"),
+            index + 1 < count,
+            cx,
+            down,
+        ))
         .into_any_element()
 }
 
@@ -1213,7 +1726,11 @@ fn order_step(
         .items_center()
         .justify_center()
         .text_size(px(11.0))
-        .text_color(if enabled { theme.label } else { theme.dim.opacity(0.4) })
+        .text_color(if enabled {
+            theme.label
+        } else {
+            theme.dim.opacity(0.4)
+        })
         .tooltip(crate::tooltip::tip(help, theme))
         .when(enabled, |d| {
             d.cursor_pointer()
@@ -1247,7 +1764,9 @@ pub fn close(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 
 /// Escape closes an open list, then Settings itself.
 pub fn escape(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
-    let Some(view) = app.settings_window.clone() else { return };
+    let Some(view) = app.settings_window.clone() else {
+        return;
+    };
     let consumed = view.update(cx, |view, cx| {
         let consumed = view.arranging.take().is_some() || view.open.take().is_some();
         if consumed {
@@ -1261,7 +1780,11 @@ pub fn escape(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 }
 
 /// The floating Settings card over the whole app; it blocks clicks behind it.
-pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
+pub fn render(
+    app: &mut NegsApp,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) -> Option<AnyElement> {
     let view = app.settings_window.clone()?;
     let theme = app.theme.clone();
     let (dim_hex, dim_alpha) = theme.tokens.dimming();
@@ -1292,8 +1815,20 @@ pub fn render(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>)
                     .border_color(theme.line)
                     .overflow_hidden()
                     .shadow(vec![
-                        gpui::BoxShadow { inset: false, color: gpui::hsla(0.0, 0.0, 0.0, 0.7 * theme.tokens.shadow_strength()), offset: gpui::point(px(0.0), px(18.0)), blur_radius: px(50.0), spread_radius: px(0.0) },
-                        gpui::BoxShadow { inset: false, color: gpui::hsla(0.0, 0.0, 0.0, 0.5 * theme.tokens.shadow_strength()), offset: gpui::point(px(0.0), px(3.0)), blur_radius: px(10.0), spread_radius: px(0.0) },
+                        gpui::BoxShadow {
+                            inset: false,
+                            color: gpui::hsla(0.0, 0.0, 0.0, 0.7 * theme.tokens.shadow_strength()),
+                            offset: gpui::point(px(0.0), px(18.0)),
+                            blur_radius: px(50.0),
+                            spread_radius: px(0.0),
+                        },
+                        gpui::BoxShadow {
+                            inset: false,
+                            color: gpui::hsla(0.0, 0.0, 0.0, 0.5 * theme.tokens.shadow_strength()),
+                            offset: gpui::point(px(0.0), px(3.0)),
+                            blur_radius: px(10.0),
+                            spread_radius: px(0.0),
+                        },
                     ])
                     .child(view),
             )
@@ -1307,11 +1842,28 @@ mod tests {
 
     #[test]
     fn the_pages_hold_the_windows_apps_sections() {
-        let sections = |tab| rows(tab).into_iter().filter_map(|r| if let Row::Section(s) = r { Some(s) } else { None }).collect::<Vec<_>>();
-        assert_eq!(sections(Tab::Photographs), ["Films", "Changing film", "RAW + JPEG", "Edits"]);
+        let sections = |tab| {
+            rows(tab)
+                .into_iter()
+                .filter_map(|r| {
+                    if let Row::Section(s) = r {
+                        Some(s)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sections(Tab::Photographs),
+            ["Films", "Changing film", "RAW + JPEG", "Edits"]
+        );
         assert_eq!(sections(Tab::Defaults), ["New photographs"]);
         assert_eq!(sections(Tab::Speed), ["Previews", "Export"]);
-        assert_eq!(sections(Tab::Upkeep), ["Updates", "Thumbnails", "Lightroom", "App data"]);
+        assert_eq!(
+            sections(Tab::Upkeep),
+            ["Updates", "Thumbnails", "Lightroom", "App data"]
+        );
         assert_eq!(sections(Tab::Look), ["Theme", "Viewer", "Inspector"]);
         assert_eq!(Tab::parse("Look"), Tab::Look);
         assert_eq!(Tab::parse("nonsense"), Tab::Photographs);
@@ -1322,7 +1874,10 @@ mod tests {
     #[test]
     fn speed_offers_fast_grain_with_an_accuracy_note() {
         let rows = rows(Tab::Speed);
-        assert!(rows.iter().any(|row| matches!(row, Row::Tick(_, Tick::FastGrain))));
+        assert!(
+            rows.iter()
+                .any(|row| matches!(row, Row::Tick(_, Tick::FastGrain)))
+        );
         assert!(rows.iter().any(|row| matches!(row, Row::Hint(Hint::Text(text)) if text.contains("Reference always uses exact grain"))));
     }
 

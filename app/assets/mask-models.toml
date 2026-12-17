@@ -26,3 +26,23 @@ sha256 = "a8aee342cb7742e95cf1a3251201608e0978701c6ddc39598ca1b6fce7ccd4f3"
 license = "MIT; bundled DINOv3 encoder state; review third-party terms"
 source = "https://huggingface.co/PramaLLC/BEN3"
 bytes = 431727379
+
+# Offline Linux cull face detector. Five landmarks; no identity data.
+[yunet_face_detector]
+title = "YuNet · Face detector"
+url = "https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/a61a428929148171b488f024b5d6774f93cdbc13/tasks/task1/onnx/yunet.onnx"
+file = "cull/yunet.onnx"
+sha256 = "be449cd884ae1bc17e089b78e132e80df959b88452f32c487c6fb0a8c8e27f14"
+license = "MIT"
+source = "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet"
+bytes = 344799
+
+# Research-only model pack. Do not redistribute without InsightFace model terms.
+[insightface_buffalo_l_research]
+title = "InsightFace Buffalo-L · research only"
+url = "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
+file = "cull/buffalo_l.zip"
+sha256 = "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f"
+license = "Non-commercial academic research only; InsightFace model terms"
+source = "https://github.com/deepinsight/insightface/blob/master/python-package/docs/model_zoo.md"
+bytes = 288621354

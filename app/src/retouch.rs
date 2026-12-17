@@ -19,7 +19,7 @@ use base64::Engine as _;
 use gpui::Context;
 use negs_app::picture::Picture;
 pub use negs_app::retouch_engine::{RetouchEngine, engine_binary};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::NegsApp;
 
@@ -117,7 +117,8 @@ impl RetouchSlider {
     }
 
     pub fn from_id(id: usize) -> Option<RetouchSlider> {
-        id.checked_sub(SLIDER_BASE).and_then(|index| Self::ALL.get(index).copied())
+        id.checked_sub(SLIDER_BASE)
+            .and_then(|index| Self::ALL.get(index).copied())
     }
 
     /// Stable sidecar key. Rename only with a migration.
@@ -278,7 +279,11 @@ pub const GROUPS: [(&str, &[RetouchSlider]); 7] = [
     ),
     (
         "Dodge & burn",
-        &[RetouchSlider::Contour, RetouchSlider::Highlights, RetouchSlider::Shadows],
+        &[
+            RetouchSlider::Contour,
+            RetouchSlider::Highlights,
+            RetouchSlider::Shadows,
+        ],
     ),
     (
         "Backdrop",
@@ -432,7 +437,9 @@ impl RetouchLook {
         if !raw.is_object() {
             *raw = json!({});
         }
-        let Some(values) = raw.as_object_mut() else { return };
+        let Some(values) = raw.as_object_mut() else {
+            return;
+        };
         for slider in RetouchSlider::ALL {
             let value = self.get(slider);
             if (value - slider.default()).abs() <= 1e-9 {
@@ -541,9 +548,13 @@ impl RetouchLook {
             });
         }
 
-        if [RetouchSlider::Contour, RetouchSlider::Highlights, RetouchSlider::Shadows]
-            .iter()
-            .any(|slider| value(*slider).abs() > 1e-9)
+        if [
+            RetouchSlider::Contour,
+            RetouchSlider::Highlights,
+            RetouchSlider::Shadows,
+        ]
+        .iter()
+        .any(|slider| value(*slider).abs() > 1e-9)
         {
             look["dodge_burn"] = json!({
                 "contour": value(RetouchSlider::Contour),
@@ -620,14 +631,20 @@ impl RetouchState {
     /// Turns the inverted skin check on or off. The normal preview stays.
     pub fn set_check(&mut self, on: bool) {
         self.check = on;
-        self.check_preview = if on { self.preview.as_ref().and_then(check_picture) } else { None };
-        self.status = Some(if on && self.check_preview.is_none() && self.preview.is_some() {
-            "The skin check needs the preview pixels. Open Retouch again.".into()
-        } else if on {
-            "Skin check. Uneven tone shows bright.".into()
+        self.check_preview = if on {
+            self.preview.as_ref().and_then(check_picture)
         } else {
-            "Normal retouch view.".into()
-        });
+            None
+        };
+        self.status = Some(
+            if on && self.check_preview.is_none() && self.preview.is_some() {
+                "The skin check needs the preview pixels. Open Retouch again.".into()
+            } else if on {
+                "Skin check. Uneven tone shows bright.".into()
+            } else {
+                "Normal retouch view.".into()
+            },
+        );
     }
 
     /// What the canvas paints: the skin check while it is on, else the preview.
@@ -649,7 +666,11 @@ impl RetouchState {
     }
 
     fn set_preview(&mut self, preview: Option<Picture>) {
-        self.check_preview = if self.check { preview.as_ref().and_then(check_picture) } else { None };
+        self.check_preview = if self.check {
+            preview.as_ref().and_then(check_picture)
+        } else {
+            None
+        };
         self.preview = preview;
     }
 
@@ -699,7 +720,10 @@ impl RetouchState {
                 values.remove("engine");
             }
         }
-        self.raw.as_object().is_some_and(|values| !values.is_empty()).then(|| self.raw.clone())
+        self.raw
+            .as_object()
+            .is_some_and(|values| !values.is_empty())
+            .then(|| self.raw.clone())
     }
 
     /// The edit changed under the preview: drop it, keep the engine.
@@ -720,8 +744,11 @@ fn ensure_engine(app: &mut NegsApp) -> Result<Arc<Mutex<RetouchEngine>>, String>
     if let Some(engine) = &app.retouch.engine {
         return Ok(engine.clone());
     }
-    let binary = engine_binary().ok_or("Retouch is not installed yet. Set it up, then try again.")?;
-    let engine = Arc::new(Mutex::new(RetouchEngine::start(&binary).map_err(|error| format!("{error:#}"))?));
+    let binary =
+        engine_binary().ok_or("Retouch is not installed yet. Set it up, then try again.")?;
+    let engine = Arc::new(Mutex::new(
+        RetouchEngine::start(&binary).map_err(|error| format!("{error:#}"))?,
+    ));
     app.retouch.engine = Some(engine.clone());
     app.retouch.engine_bin = Some(binary);
     Ok(engine)
@@ -755,7 +782,8 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         return;
     };
     if engine_binary().is_none() {
-        app.retouch.status = Some("Retouch is not installed yet. Set it up, then try again.".into());
+        app.retouch.status =
+            Some("Retouch is not installed yet. Set it up, then try again.".into());
         cx.notify();
         return;
     }
@@ -795,8 +823,12 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     cx.notify();
     let task = cx.background_executor().spawn(async move {
         let result = (|| -> Result<Vec<u8>, String> {
-            let mut engine = engine.lock().map_err(|_| "The retouch engine is busy.".to_string())?;
-            engine.open(preview_file.path()).map_err(|error| format!("{error:#}"))?;
+            let mut engine = engine
+                .lock()
+                .map_err(|_| "The retouch engine is busy.".to_string())?;
+            engine
+                .open(preview_file.path())
+                .map_err(|error| format!("{error:#}"))?;
             let response = engine.render(look).map_err(|error| format!("{error:#}"))?;
             let bytes = decode_preview(&response)?;
             if hair > 0.0 {
@@ -814,7 +846,8 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             if app.model.image.as_ref().map(|picture| picture.id) != Some(source_id) {
                 app.retouch.set_preview(None);
                 app.retouch.source_id = None;
-                app.retouch.status = Some("The edit changed while Retouch rendered. Open it again.".into());
+                app.retouch.status =
+                    Some("The edit changed while Retouch rendered. Open it again.".into());
                 cx.notify();
                 return;
             }
@@ -825,7 +858,9 @@ pub fn open(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
                         app.retouch.source_id = Some(source_id);
                         app.retouch.status = Some(app.retouch.preview_status().into());
                     }
-                    None => app.retouch.status = Some("The retouch preview could not be read.".into()),
+                    None => {
+                        app.retouch.status = Some("The retouch preview could not be read.".into())
+                    }
                 },
                 Err(error) => {
                     app.retouch.engine = None;
@@ -852,8 +887,12 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
         app.retouch.dirty = true;
         return;
     }
-    let Some(engine) = app.retouch.engine.clone() else { return };
-    let Some(binary) = app.retouch.engine_bin.clone() else { return };
+    let Some(engine) = app.retouch.engine.clone() else {
+        return;
+    };
+    let Some(binary) = app.retouch.engine_bin.clone() else {
+        return;
+    };
     let look = app.retouch.look.json();
     let hair = app.retouch.look.get(RetouchSlider::Hair);
     app.retouch.running = true;
@@ -866,7 +905,9 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     cx.notify();
     let task = cx.background_executor().spawn(async move {
         (|| -> Result<Vec<u8>, String> {
-            let mut engine = engine.lock().map_err(|_| "The retouch engine is busy.".to_string())?;
+            let mut engine = engine
+                .lock()
+                .map_err(|_| "The retouch engine is busy.".to_string())?;
             let response = engine.render(look).map_err(|error| format!("{error:#}"))?;
             let bytes = decode_preview(&response)?;
             if hair > 0.0 {
@@ -885,7 +926,8 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             {
                 app.retouch.set_preview(None);
                 app.retouch.source_id = None;
-                app.retouch.status = Some("The edit changed while Retouch rendered. Open it again.".into());
+                app.retouch.status =
+                    Some("The edit changed while Retouch rendered. Open it again.".into());
                 cx.notify();
                 return;
             }
@@ -895,7 +937,9 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
                         app.retouch.set_preview(Some(picture));
                         app.retouch.status = Some(app.retouch.preview_status().into());
                     }
-                    None => app.retouch.status = Some("The retouch preview could not be read.".into()),
+                    None => {
+                        app.retouch.status = Some("The retouch preview could not be read.".into())
+                    }
                 },
                 Err(error) => {
                     app.retouch.engine = None;
@@ -912,8 +956,6 @@ pub fn render(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     .detach();
 }
 
-
-
 /// Installs the engine and its models with the repo's setup script.
 pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     if app.retouch.running {
@@ -922,26 +964,38 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
     let mut script = match crate::temp_file::TempFile::create("retouch-setup", "sh") {
         Ok(file) => file,
         Err(error) => {
-            app.retouch.status = Some(format!("The retouch setup script could not be written: {error}"));
+            app.retouch.status = Some(format!(
+                "The retouch setup script could not be written: {error}"
+            ));
             cx.notify();
             return;
         }
     };
     if let Err(error) = script.write(SETUP_SCRIPT.as_bytes()) {
-        app.retouch.status = Some(format!("The retouch setup script could not be written: {error}"));
+        app.retouch.status = Some(format!(
+            "The retouch setup script could not be written: {error}"
+        ));
         cx.notify();
         return;
     }
     app.retouch.running = true;
-    app.retouch.status = Some("Installing the retouch engine and its models… this can take a few minutes.".into());
+    app.retouch.status =
+        Some("Installing the retouch engine and its models… this can take a few minutes.".into());
     cx.notify();
     let task = cx.background_executor().spawn(async move {
-        let run = Command::new("bash").arg(script.path()).output().map_err(|error| format!("The setup script did not start: {error}"))?;
+        let run = Command::new("bash")
+            .arg(script.path())
+            .output()
+            .map_err(|error| format!("The setup script did not start: {error}"))?;
         if run.status.success() {
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&run.stderr);
-            let last = stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("the setup script failed");
+            let last = stderr
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("the setup script failed");
             Err(last.to_string())
         }
     });
@@ -951,8 +1005,12 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
             app.retouch.running = false;
             app.retouch.engine_bin = engine_binary();
             app.retouch.status = Some(match result {
-                Ok(()) if app.retouch.engine_bin.is_some() => "Retouch is ready. Open this edit.".into(),
-                Ok(()) => "The setup finished, but the engine was not found. See docs/retouch.md.".into(),
+                Ok(()) if app.retouch.engine_bin.is_some() => {
+                    "Retouch is ready. Open this edit.".into()
+                }
+                Ok(()) => {
+                    "The setup finished, but the engine was not found. See docs/retouch.md.".into()
+                }
                 Err(error) => format!("Retouch setup failed: {error}"),
             });
             cx.notify();
@@ -962,11 +1020,17 @@ pub fn setup(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 }
 
 /// The engine's own input: a JPEG of the developed preview, 2048 px.
-pub(crate) fn write_preview(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+pub(crate) fn write_preview(
+    path: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
     let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
         .ok_or("The preview has invalid dimensions.")?;
     let rgb = image::DynamicImage::ImageRgba8(image).to_rgb8();
-    let file = File::create(path).map_err(|error| format!("The preview could not be written: {error}"))?;
+    let file =
+        File::create(path).map_err(|error| format!("The preview could not be written: {error}"))?;
     image::codecs::jpeg::JpegEncoder::new_with_quality(BufWriter::new(file), 95)
         .encode_image(&rgb)
         .map_err(|error| format!("The preview could not be written: {error}"))
@@ -1019,7 +1083,11 @@ fn run_hair(engine_bin: &Path, jpeg: &[u8], amount: f64) -> Result<Vec<u8>, Stri
     let python = engine_bin
         .parent()
         .ok_or("The retouch engine path has no folder.")?
-        .join(if cfg!(windows) { "python.exe" } else { "python" });
+        .join(if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python"
+        });
     if !python.is_file() {
         return Err("The retouch engine's Python was not found.".into());
     }
@@ -1042,7 +1110,11 @@ fn run_hair(engine_bin: &Path, jpeg: &[u8], amount: f64) -> Result<Vec<u8>, Stri
         .map_err(|error| format!("The hair pass did not start: {error}"))?;
     if !run.status.success() {
         let stderr = String::from_utf8_lossy(&run.stderr);
-        let last = stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("the hair pass failed");
+        let last = stderr
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("the hair pass failed");
         return Err(format!("Stray hair removal failed: {last}"));
     }
     std::fs::read(output.path()).map_err(|error| format!("The hair pass wrote no image: {error}"))
@@ -1059,7 +1131,10 @@ mod tests {
             assert!(ids.insert(slider.id()));
             assert_eq!(RetouchSlider::from_id(slider.id()), Some(slider));
         }
-        assert_eq!(RetouchSlider::from_id(SLIDER_BASE + RetouchSlider::ALL.len()), None);
+        assert_eq!(
+            RetouchSlider::from_id(SLIDER_BASE + RetouchSlider::ALL.len()),
+            None
+        );
     }
 
     #[test]
@@ -1067,7 +1142,10 @@ mod tests {
         let look = RetouchLook::default().json();
         assert_eq!(look["removals"], true);
         for key in ["skin", "eyes", "mouth", "dodge_burn", "backdrop"] {
-            assert!(look.get(key).is_none(), "{key} must stay out of an empty look");
+            assert!(
+                look.get(key).is_none(),
+                "{key} must stay out of an empty look"
+            );
         }
     }
 
@@ -1098,7 +1176,11 @@ mod tests {
         look.set(RetouchSlider::Whites, 0.4);
         look.apply_preset(RetouchPreset::Portrait);
         let json = look.json();
-        assert!(json["skin"]["face"]["smooth"].as_f64().is_some_and(|value| value > 0.0));
+        assert!(
+            json["skin"]["face"]["smooth"]
+                .as_f64()
+                .is_some_and(|value| value > 0.0)
+        );
         assert_eq!(json["eyes"]["whites"], 0.4);
         assert!(look.get(RetouchSlider::Smooth) > look.get(RetouchSlider::Texture));
     }
@@ -1116,7 +1198,11 @@ mod tests {
             RetouchSlider::Texture,
             RetouchSlider::Pores,
         ] {
-            assert!(portrait.get(slider) > full_body.get(slider), "{}", slider.title());
+            assert!(
+                portrait.get(slider) > full_body.get(slider),
+                "{}",
+                slider.title()
+            );
         }
     }
 
@@ -1146,9 +1232,15 @@ mod tests {
         state.set_preview(Some(Picture::new(vec![0, 0, 0, 255], 1, 1)));
         state.set_check(true);
         assert!(state.check);
-        assert_eq!(state.display_preview().unwrap().with_pixels(|p| p[0]), Some(255));
+        assert_eq!(
+            state.display_preview().unwrap().with_pixels(|p| p[0]),
+            Some(255)
+        );
         state.set_preview(Some(Picture::new(vec![255, 255, 255, 255], 1, 1)));
-        assert_eq!(state.display_preview().unwrap().with_pixels(|p| p[0]), Some(0));
+        assert_eq!(
+            state.display_preview().unwrap().with_pixels(|p| p[0]),
+            Some(0)
+        );
         state.close();
         assert!(!state.check);
         assert!(state.preview.is_none());

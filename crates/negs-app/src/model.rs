@@ -2180,13 +2180,6 @@ impl Model {
         if !factor.is_null() {
             json::set(&mut restored, state::SIZE_FACTOR, factor);
         }
-        // The inspector no longer edits Post tone or colour; an older
-        // session's Post edits would otherwise stay applied with no
-        // control to undo them.
-        let post = json::get(&self.defaults, "post").clone();
-        if !post.is_null() {
-            json::set(&mut restored, "post", post);
-        }
         restored
     }
 
@@ -6310,20 +6303,24 @@ mod tests {
         let _ = std::fs::remove_file(file);
     }
 
-    /// Restoring: an older session's Post edits go (no control can undo
-    /// them now), and its per-photograph preview limit becomes the setting.
+    /// Restoring keeps every edit, and its per-photograph preview limit becomes
+    /// the setting.
     #[test]
-    fn restored_sessions_drop_post_edits_and_lend_the_preview_limit() {
+    fn restored_sessions_keep_post_edits_and_lend_the_preview_limit() {
         let file = photo("restore");
         let mut model = catalog_model(Preferences::default());
         let mut state = model.state.clone();
         json::set(&mut state.params, "post.contrast", json!(20));
+        json::set(&mut state.params, "post.film_expand.blacks", json!(-6.5));
+        json::set(&mut state.params, "post.skin_shaper.global_sat", json!(0.4));
         json::set(&mut state.params, "prep.shadows", json!(15));
         state.limit_preview = true;
         state.brightness_match = Some(state::BrightnessMatch { ev: Some(0.3), inputs: Some(json!({"a": 1})), highlight_limited: true });
         let session = EditorSession { schema: EditorSession::SCHEMA, source: file.clone(), state, inspector_visible: true, fit_image: true, library: false, workspace: Workspace::Develop };
         model.open_restoring(&file, Some(session.clone()));
-        assert_eq!(json::number(model.state.value("post.contrast")), 0.0);
+        assert_eq!(json::number(model.state.value("post.contrast")), 20.0);
+        assert_eq!(json::number(model.state.value("post.film_expand.blacks")), -6.5);
+        assert_eq!(json::number(model.state.value("post.skin_shaper.global_sat")), 0.4);
         assert_eq!(json::number(model.state.value("prep.shadows")), 15.0);
         assert_eq!((model.prefs.limit_preview, model.state.limit_preview), (Some(true), true));
         assert_eq!(model.state.brightness_match, session.state.brightness_match, "The match restores with the session");

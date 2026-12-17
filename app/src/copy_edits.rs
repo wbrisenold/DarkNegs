@@ -176,7 +176,10 @@ pub fn render(app: &NegsApp, cx: &mut Context<NegsApp>) -> Option<AnyElement> {
             .items_center()
             .justify_center()
             .bg(crate::theme_gpui::hex_alpha(dim_hex, dim_alpha))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _w, cx| close(this, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _w, cx| close(this, cx)),
+            )
             .child(card_el)
             .into_any_element(),
     )

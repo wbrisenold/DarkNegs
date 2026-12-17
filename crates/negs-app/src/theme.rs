@@ -1,5 +1,5 @@
-//! The six built-in Negs themes (Darkroom, Contact sheet, Light table,
-//! Daylight, Plain, Plain dark), their sRGB hex tokens, and WCAG contrast
+//! The seven built-in Negs themes (Darkroom, Contact sheet, Light table,
+//! Daylight, Plain, Plain dark, Omarchy), their sRGB hex tokens, and WCAG contrast
 //! helpers. Pure Rust with zero UI-toolkit or OS dependencies.
 
 /// A built-in theme. Darkroom is the default. On Windows, Plain follows
@@ -12,10 +12,11 @@ pub enum ThemeName {
     Daylight,
     Plain,
     PlainDark,
+    Omarchy,
 }
 
 impl ThemeName {
-    pub const ALL: [ThemeName; 6] = [Self::Darkroom, Self::ContactSheet, Self::LightTable, Self::Daylight, Self::Plain, Self::PlainDark];
+    pub const ALL: [ThemeName; 7] = [Self::Darkroom, Self::ContactSheet, Self::LightTable, Self::Daylight, Self::Plain, Self::PlainDark, Self::Omarchy];
 
     /// The stored name, as the macOS app's `AppTheme` raw value.
     pub fn key(self) -> &'static str {
@@ -26,6 +27,7 @@ impl ThemeName {
             Self::Daylight => "daylight",
             Self::Plain => "plain",
             Self::PlainDark => "plainDark",
+            Self::Omarchy => "omarchy",
         }
     }
 
@@ -43,6 +45,7 @@ impl ThemeName {
             Self::Daylight => "Daylight",
             Self::Plain => "Plain",
             Self::PlainDark => "Plain dark",
+            Self::Omarchy => "Omarchy",
         }
     }
 
@@ -55,6 +58,7 @@ impl ThemeName {
             Self::Daylight => "Soft grey with an amber pencil, the calmest of the light ones.",
             Self::Plain => "Black on light grey in the system font, with plain blue marks. The easiest to read. The default when Windows is light.",
             Self::PlainDark => "Plain in dark greys: light words in the system font, blue marks. The default when Windows is dark.",
+            Self::Omarchy => "Graphite surfaces, warm text and one amber action color for a focused Wayland-native workspace.",
         }
     }
 
@@ -66,6 +70,7 @@ impl ThemeName {
             Self::Daylight => &DAYLIGHT,
             Self::Plain => &PLAIN,
             Self::PlainDark => &PLAIN_DARK,
+            Self::Omarchy => &OMARCHY,
         }
     }
 }
@@ -267,6 +272,26 @@ const PLAIN_DARK_HEX: Hex = Hex {
 /// Plain in dark greys: words 7 : 1 and up on every ground, a lighter blue
 /// for marks, a readable dark red.
 pub const PLAIN_DARK: Tokens = Tokens { hex: PLAIN_DARK_HEX, dark: true, highlighter: false, plain: true, film: PLAIN_DARK_HEX };
+
+const OMARCHY_HEX: Hex = Hex {
+    bg: 0x111214,
+    panel: 0x1b1d20,
+    film: 0x0b0c0e,
+    grid: 0x15171a,
+    line: 0x303338,
+    track: 0x555960,
+    dim: 0xa0a3a8,
+    label: 0xd0d1d2,
+    paper: 0xf3eee4,
+    accent: 0xe6a84b,
+    fill: 0xe6a84b,
+    on_fill: 0x19130b,
+    warn: 0xff8b72,
+    blank: 0x24272b,
+};
+
+/// Restrained graphite surfaces with warm text and one amber action color.
+pub const OMARCHY: Tokens = Tokens { hex: OMARCHY_HEX, dark: true, highlighter: false, plain: true, film: OMARCHY_HEX };
 
 /// The highlighter's yellow and strength (Light table).
 pub const HIGHLIGHTER_INK: u32 = 0xffd23f;

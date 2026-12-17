@@ -5,8 +5,8 @@
 //! band inset 5 from the sides. Drawn in the theme's colours, with no blur.
 
 use gpui::{
-    BoxShadow, Div, Font, FontStyle, FontWeight, InteractiveElement, ParentElement, Pixels, SharedString, Styled, TextRun, Window, div,
-    hsla, point, prelude::FluentBuilder, px,
+    BoxShadow, Div, Font, FontStyle, FontWeight, InteractiveElement, ParentElement, Pixels,
+    SharedString, Styled, TextRun, Window, div, hsla, point, prelude::FluentBuilder, px,
 };
 
 use crate::theme_gpui::GpuiTheme;
@@ -40,8 +40,20 @@ pub fn panel(theme: &GpuiTheme) -> Div {
         .border_color(theme.line)
         .rounded(px(RADIUS))
         .shadow(vec![
-            BoxShadow { inset: false, color: hsla(0.0, 0.0, 0.0, 0.40), offset: point(px(0.0), px(10.0)), blur_radius: px(28.0), spread_radius: px(0.0) },
-            BoxShadow { inset: false, color: hsla(0.0, 0.0, 0.0, 0.25), offset: point(px(0.0), px(1.0)), blur_radius: px(3.0), spread_radius: px(0.0) },
+            BoxShadow {
+                inset: false,
+                color: hsla(0.0, 0.0, 0.0, 0.40),
+                offset: point(px(0.0), px(10.0)),
+                blur_radius: px(28.0),
+                spread_radius: px(0.0),
+            },
+            BoxShadow {
+                inset: false,
+                color: hsla(0.0, 0.0, 0.0, 0.25),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(3.0),
+                spread_radius: px(0.0),
+            },
         ])
         .font_family(theme.ui_family.clone())
         .text_size(px(TEXT))
@@ -50,7 +62,13 @@ pub fn panel(theme: &GpuiTheme) -> Div {
 
 /// A rule between groups.
 pub fn rule(theme: &GpuiTheme) -> Div {
-    div().flex_none().h(px(RULE)).px(px(INSET)).flex().items_center().child(div().w_full().h(px(1.0)).bg(theme.line))
+    div()
+        .flex_none()
+        .h(px(RULE))
+        .px(px(INSET))
+        .flex()
+        .items_center()
+        .child(div().w_full().h(px(1.0)).bg(theme.line))
 }
 
 /// What a row shows; the caller gives it an id and its handlers.
@@ -68,7 +86,11 @@ pub struct Row<'a> {
 }
 
 pub fn row(theme: &GpuiTheme, r: Row) -> Div {
-    let ink = if r.enabled { theme.paper } else { theme.dim.opacity(0.55) };
+    let ink = if r.enabled {
+        theme.paper
+    } else {
+        theme.dim.opacity(0.55)
+    };
     let inset = if r.ticked { TICKED } else { INSET };
     div().flex_none().h(px(ROW)).px(px(BAND)).child(
         div()
@@ -81,24 +103,75 @@ pub fn row(theme: &GpuiTheme, r: Row) -> Div {
             .text_color(ink)
             .when(r.lit && r.enabled, |d| d.bg(theme.subtle_hover))
             .when(r.ticked, |d| {
-                d.child(div().absolute().left(px(6.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).when(r.checked, |d| d.child("✓")))
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(6.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(r.checked, |d| d.child("✓")),
+                )
             })
             .relative()
-            .child(div().flex_1().whitespace_nowrap().child(SharedString::from(r.label.to_string())))
-            .when_some(r.hint, |d, h| d.child(div().pl(px(GAP)).text_color(theme.dim).whitespace_nowrap().child(SharedString::from(h.to_string()))))
-            .when(r.sub, |d| d.child(div().pl(px(GAP)).text_size(px(15.0)).text_color(if r.enabled { theme.label } else { ink }).child("›"))),
+            .child(
+                div()
+                    .flex_1()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(r.label.to_string())),
+            )
+            .when_some(r.hint, |d, h| {
+                d.child(
+                    div()
+                        .pl(px(GAP))
+                        .text_color(theme.dim)
+                        .whitespace_nowrap()
+                        .child(SharedString::from(h.to_string())),
+                )
+            })
+            .when(r.sub, |d| {
+                d.child(
+                    div()
+                        .pl(px(GAP))
+                        .text_size(px(15.0))
+                        .text_color(if r.enabled { theme.label } else { ink })
+                        .child("›"),
+                )
+            }),
     )
 }
 
 /// A menu's width: its widest row, at least `MIN_WIDTH`.
-pub fn width<'a>(window: &mut Window, theme: &GpuiTheme, rows: impl Iterator<Item = (&'a str, Option<&'a str>, bool)>, ticked: bool) -> f32 {
-    let font = Font { family: theme.ui_family.clone(), features: Default::default(), fallbacks: None, weight: FontWeight::NORMAL, style: FontStyle::Normal };
+pub fn width<'a>(
+    window: &mut Window,
+    theme: &GpuiTheme,
+    rows: impl Iterator<Item = (&'a str, Option<&'a str>, bool)>,
+    ticked: bool,
+) -> f32 {
+    let font = Font {
+        family: theme.ui_family.clone(),
+        features: Default::default(),
+        fallbacks: None,
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+    };
     let measure = |text: &str| -> f32 {
         if text.is_empty() {
             return 0.0;
         }
-        let run = TextRun { len: text.len(), font: font.clone(), color: theme.paper, background_color: None, underline: None, strikethrough: None };
-        f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), px(TEXT), &[run], None).width)
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: theme.paper,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f32::from(
+            window
+                .text_system()
+                .shape_line(SharedString::from(text.to_string()), px(TEXT), &[run], None)
+                .width,
+        )
     };
     let mut widest: f32 = 0.0;
     for (label, hint, sub) in rows {
@@ -130,9 +203,19 @@ pub fn place(at: (f32, f32), size: (f32, f32), viewport: (f32, f32)) -> (f32, f3
 /// Where a submenu of `size` opens beside its menu (`menu_x`, `menu_w`) at
 /// the row whose top is `row_y`: right of it, else left, its first row
 /// level with the row.
-pub fn place_sub(menu_x: f32, menu_w: f32, row_y: f32, size: (f32, f32), viewport: (f32, f32)) -> (f32, f32) {
+pub fn place_sub(
+    menu_x: f32,
+    menu_w: f32,
+    row_y: f32,
+    size: (f32, f32),
+    viewport: (f32, f32),
+) -> (f32, f32) {
     let right = menu_x + menu_w - OVERLAP;
-    let x = if right + size.0 <= viewport.0 - 8.0 { right } else { (menu_x - size.0 + OVERLAP).max(8.0) };
+    let x = if right + size.0 <= viewport.0 - 8.0 {
+        right
+    } else {
+        (menu_x - size.0 + OVERLAP).max(8.0)
+    };
     let y = (row_y - PAD - 1.0).min(viewport.1 - size.1 - 8.0).max(8.0);
     (x, y)
 }
@@ -148,10 +231,22 @@ mod tests {
 
     #[test]
     fn a_menu_stays_in_the_window_and_a_submenu_flips_left_at_the_edge() {
-        assert_eq!(place((100.0, 100.0), (200.0, 300.0), (1000.0, 800.0)), (100.0, 100.0));
+        assert_eq!(
+            place((100.0, 100.0), (200.0, 300.0), (1000.0, 800.0)),
+            (100.0, 100.0)
+        );
         // Near the bottom right: moved up and left, as the Mac's.
-        assert_eq!(place((950.0, 700.0), (200.0, 300.0), (1000.0, 800.0)), (792.0, 492.0));
-        assert_eq!(place_sub(100.0, 200.0, 150.0, (160.0, 100.0), (1000.0, 800.0)), (296.0, 144.0));
-        assert_eq!(place_sub(700.0, 200.0, 150.0, (160.0, 100.0), (1000.0, 800.0)), (544.0, 144.0));
+        assert_eq!(
+            place((950.0, 700.0), (200.0, 300.0), (1000.0, 800.0)),
+            (792.0, 492.0)
+        );
+        assert_eq!(
+            place_sub(100.0, 200.0, 150.0, (160.0, 100.0), (1000.0, 800.0)),
+            (296.0, 144.0)
+        );
+        assert_eq!(
+            place_sub(700.0, 200.0, 150.0, (160.0, 100.0), (1000.0, 800.0)),
+            (544.0, 144.0)
+        );
     }
 }

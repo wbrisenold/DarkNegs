@@ -7,8 +7,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, BorderStyle, Bounds, Context, Corners, Edges, Focusable, FontWeight, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
-    Pixels, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, TextRun, Window, canvas, div, fill,
-    point, prelude::*, px, quad, size,
+    Pixels, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, TextRun, Window, canvas, div,
+    fill, point, prelude::*, px, quad, size,
 };
 use negs_app::border::BorderColor;
 use negs_app::edits::{self, MoreAction, Tab};
@@ -18,8 +18,8 @@ use negs_app::inspector_view::{
 };
 use negs_app::masks::{MaskField, MaskSource, PromptMode, PromptPolarity, RangeParam};
 use negs_app::model::{Model, Pane, dirty};
-use negs_app::overlay::Overlay;
 use negs_app::negative::Pick;
+use negs_app::overlay::Overlay;
 use negs_app::session::SCOPE_HEIGHTS;
 use negs_app::state;
 use negs_app::theme::DISABLED_OPACITY;
@@ -29,11 +29,11 @@ use crate::marks_gpui::{paint_highlighter, paint_pencil};
 use crate::theme_gpui::{GpuiTheme, scale, tab_tracking};
 use crate::widgets::color_filter::render_color_filter;
 use crate::widgets::controls::{
-    BORDER_COLOR_PRESETS, GUTTER, border_color_hsla, render_actions_row,
-    render_balance_print_row, render_border_styles_row, render_choice_row, render_color_row,
-    render_edit_dot, render_flat_field_row, render_group_header, render_longest_side_row,
-    render_more_row, render_note_row, render_outlined_button, render_photograph_row,
-    render_section_header, render_tick_box, render_toggle_row, render_word_button,
+    BORDER_COLOR_PRESETS, GUTTER, border_color_hsla, render_actions_row, render_balance_print_row,
+    render_border_styles_row, render_choice_row, render_color_row, render_edit_dot,
+    render_flat_field_row, render_group_header, render_longest_side_row, render_more_row,
+    render_note_row, render_outlined_button, render_photograph_row, render_section_header,
+    render_tick_box, render_toggle_row, render_word_button,
 };
 use crate::widgets::scopes::{
     ScopeHeightDrag, ScopesCache, mode_from_pref, mode_pref, render_scopes, scopes_total_height,
@@ -416,10 +416,10 @@ pub fn handle_root_mouse_move(
     }
 
     if app.inspector.tone_graph.is_dragging() {
-        let changed = app
-            .inspector
-            .tone_graph
-            .handle_mouse_move(&mut app.model, event.position, true);
+        let changed =
+            app.inspector
+                .tone_graph
+                .handle_mouse_move(&mut app.model, event.position, true);
         if changed {
             app.after_model_update(cx);
             cx.notify();
@@ -438,7 +438,13 @@ pub fn handle_root_mouse_up(
 ) -> bool {
     if let Some(drag) = app.inspector.active_slider_drag.take() {
         let pos = drag.last_position.unwrap_or(0);
-        dispatch_row(app, drag.row_id, RowAction::Track(pos, Track::End), window, cx);
+        dispatch_row(
+            app,
+            drag.row_id,
+            RowAction::Track(pos, Track::End),
+            window,
+            cx,
+        );
         // The gesture is over: its edit reaches the sidecar now.
         let _ = app.model.library_flush();
         return true;
@@ -539,7 +545,13 @@ fn handle_slider_track_down(
     app.inspector.editing_slider = None;
 
     if event.click_count >= 2 {
-        dispatch_row(app, row_id, RowAction::Reset { double_click: true }, window, cx);
+        dispatch_row(
+            app,
+            row_id,
+            RowAction::Reset { double_click: true },
+            window,
+            cx,
+        );
         return;
     }
 
@@ -685,7 +697,9 @@ fn render_row(
                     dispatch_row(
                         this,
                         row_id,
-                        RowAction::Reset { double_click: false },
+                        RowAction::Reset {
+                            double_click: false,
+                        },
                         window,
                         cx,
                     );
@@ -730,7 +744,9 @@ fn render_row(
                         dispatch_row(
                             this,
                             row_id,
-                            RowAction::Reset { double_click: false },
+                            RowAction::Reset {
+                                double_click: false,
+                            },
                             window,
                             cx,
                         );
@@ -799,16 +815,12 @@ fn render_row(
         )
         .into_any_element(),
 
-        Kind::Actions(buttons) => render_actions_row(
-            row,
-            buttons,
-            theme,
-            cx,
-            move |this, idx, window, cx| {
+        Kind::Actions(buttons) => {
+            render_actions_row(row, buttons, theme, cx, move |this, idx, window, cx| {
                 dispatch_row(this, row_id, RowAction::Press(idx), window, cx);
-            },
-        )
-        .into_any_element(),
+            })
+            .into_any_element()
+        }
 
         Kind::FlatField => render_flat_field_row(
             row,
@@ -858,7 +870,10 @@ fn render_row(
             window,
             cx,
             |this, event, window, cx| {
-                let outcome = this.inspector.longest_side_input.handle_key_event(event, cx);
+                let outcome = this
+                    .inspector
+                    .longest_side_input
+                    .handle_key_event(event, cx);
                 match outcome {
                     TextInputOutcome::Commit(_) => {
                         commit_longest_side(this, cx);
@@ -868,7 +883,9 @@ fn render_row(
                         this.model.size_error = None;
                         let current = state::size_target(&this.model.state.params)
                             .map_or_else(String::new, |v| v.to_string());
-                        this.inspector.longest_side_input.sync_external(current.clone());
+                        this.inspector
+                            .longest_side_input
+                            .sync_external(current.clone());
                         this.inspector.longest_side_synced = current;
                         window.focus(&this.focus_handle(cx), cx);
                         cx.notify();
@@ -904,7 +921,9 @@ fn render_pane_header(
     let has_photo = app.model.source.is_some();
     let can_reset = has_photo && !app.model.stocks.is_empty() && !app.model.cropping();
     let can_presets = app.model.can_change_presets();
-    let reset_help: &'static str = if app.model.global_reset_saved() && !app.model.reset_keep_groups().is_empty() {
+    let reset_help: &'static str = if app.model.global_reset_saved()
+        && !app.model.reset_keep_groups().is_empty()
+    {
         "Apply your saved global reset defaults and restore the rest. You can undo this."
     } else {
         "Restore defaults on all tabs while keeping the film, paper, rotation, crop, border, and Image Size. You can undo this."
@@ -1053,8 +1072,15 @@ fn render_pane_header(
                         .cursor_pointer()
                         .font(theme.ui_font(FontWeight::SEMIBOLD))
                         .text_size(px(12.0))
-                        .text_color(if app.inspector.open_reset_options { theme.paper } else { theme.dim })
-                        .tooltip(crate::tooltip::tip("Choose and save global reset defaults", theme))
+                        .text_color(if app.inspector.open_reset_options {
+                            theme.paper
+                        } else {
+                            theme.dim
+                        })
+                        .tooltip(crate::tooltip::tip(
+                            "Choose and save global reset defaults",
+                            theme,
+                        ))
                         .on_click(cx.listener(|this, _, _window, cx| {
                             let open = !this.inspector.open_reset_options;
                             this.inspector.close_popovers();
@@ -1170,7 +1196,14 @@ pub(crate) fn render_tab_word(
                         &[run],
                         None,
                     );
-                    let _ = shaped.paint(point(px(x), bounds.origin.y), px(text_h), gpui::TextAlign::Left, None, window, cx);
+                    let _ = shaped.paint(
+                        point(px(x), bounds.origin.y),
+                        px(text_h),
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
                     x += char_widths[i] + track;
                 }
             } else {
@@ -1188,7 +1221,14 @@ pub(crate) fn render_tab_word(
                     &[run],
                     None,
                 );
-                let _ = shaped.paint(bounds.origin, px(text_h), gpui::TextAlign::Left, None, window, cx);
+                let _ = shaped.paint(
+                    bounds.origin,
+                    px(text_h),
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
             }
 
             if chosen && !highlighter {
@@ -1227,91 +1267,109 @@ fn render_tab_bar(
         .gap(px(2.0))
         .border_b_1()
         .border_color(theme.line)
-        .children(drawn_tabs(&app.model).into_iter().enumerate().map(|(slot, tab)| {
-            let active = tab == active_tab;
-            let count = view.counts[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(slot)];
-            let ink = if active { theme.accent } else { theme.label };
-            let weight = if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
-            div()
-                .id(SharedString::from(format!("insp-tab-{}", tab.title())))
-                .relative()
-                .flex_1()
-                .h(px(38.0))
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .active(|s| s.opacity(0.62))
-                .when(active, |el| {
-                    el.bg(theme.accent.opacity(0.13))
-                        .border_1()
-                        .border_color(theme.accent.opacity(0.32))
-                })
-                .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.inspector.close_popovers();
-                    this.inspector.wb_picking = false;
-                    if this.model.prefs.tab() != tab.title() || !this.model.prefs.inspector_tab_chosen {
-                        this.model.prefs.choose_tab(tab.title());
-                        this.model.prefs.save();
-                        this.inspector.scroll_handle.set_offset(point(px(0.0), px(0.0)));
-                        this.model.dirty |= dirty::STRUCTURE;
-                    }
-                    this.after_model_update(cx);
-                    cx.notify();
-                }))
-                .child(
+        .children(
+            drawn_tabs(&app.model)
+                .into_iter()
+                .enumerate()
+                .map(|(slot, tab)| {
+                    let active = tab == active_tab;
+                    let count =
+                        view.counts[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(slot)];
+                    let ink = if active { theme.accent } else { theme.label };
+                    let weight = if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    };
                     div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(3.0))
-                        .size_full()
-                        .px(px(2.0))
-                        .py(px(5.0))
-                        .child(tab_icon(tab, ink))
+                        .id(SharedString::from(format!("insp-tab-{}", tab.title())))
+                        .relative()
+                        .flex_1()
+                        .h(px(38.0))
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.62))
+                        .when(active, |el| {
+                            el.bg(theme.accent.opacity(0.13))
+                                .border_1()
+                                .border_color(theme.accent.opacity(0.32))
+                        })
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            this.inspector.close_popovers();
+                            this.inspector.wb_picking = false;
+                            if this.model.prefs.tab() != tab.title()
+                                || !this.model.prefs.inspector_tab_chosen
+                            {
+                                this.model.prefs.choose_tab(tab.title());
+                                this.model.prefs.save();
+                                this.inspector
+                                    .scroll_handle
+                                    .set_offset(point(px(0.0), px(0.0)));
+                                this.model.dirty |= dirty::STRUCTURE;
+                            }
+                            this.after_model_update(cx);
+                            cx.notify();
+                        }))
                         .child(
                             div()
-                                .font(theme.ui_font(weight))
-                                .text_size(px(9.5))
-                                .text_color(ink)
-                                .child(tab.title()),
-                        ),
-                )
-                .when(count > 0, |el| {
-                    el.child(
-                        div()
-                            .id(SharedString::from(format!("insp-tab-count-{}", tab.title())))
-                            .absolute()
-                            .top(px(3.0))
-                            .right(px(4.0))
-                            .size(px(5.0))
-                            .rounded_full()
-                            .bg(theme.accent)
-                            .tooltip(crate::tooltip::tip(
-                                format!(
-                                    "Show the {} on {}",
-                                    if count == 1 { "edit" } else { "edits" },
-                                    tab.title()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(3.0))
+                                .size_full()
+                                .px(px(2.0))
+                                .py(px(5.0))
+                                .child(tab_icon(tab, ink))
+                                .child(
+                                    div()
+                                        .font(theme.ui_font(weight))
+                                        .text_size(px(9.5))
+                                        .text_color(ink)
+                                        .child(tab.title()),
                                 ),
-                                theme,
-                            ))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    cx.stop_propagation();
-                                    let next = if this.inspector.open_tab_edits == Some(tab) {
-                                        None
-                                    } else {
-                                        Some(tab)
-                                    };
-                                    this.inspector.close_popovers();
-                                    this.inspector.open_tab_edits = next;
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                })
-        }))
+                        )
+                        .when(count > 0, |el| {
+                            el.child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "insp-tab-count-{}",
+                                        tab.title()
+                                    )))
+                                    .absolute()
+                                    .top(px(3.0))
+                                    .right(px(4.0))
+                                    .size(px(5.0))
+                                    .rounded_full()
+                                    .bg(theme.accent)
+                                    .tooltip(crate::tooltip::tip(
+                                        format!(
+                                            "Show the {} on {}",
+                                            if count == 1 { "edit" } else { "edits" },
+                                            tab.title()
+                                        ),
+                                        theme,
+                                    ))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _event, _window, cx| {
+                                            cx.stop_propagation();
+                                            let next = if this.inspector.open_tab_edits == Some(tab)
+                                            {
+                                                None
+                                            } else {
+                                                Some(tab)
+                                            };
+                                            this.inspector.close_popovers();
+                                            this.inspector.open_tab_edits = next;
+                                            cx.notify();
+                                        }),
+                                    ),
+                            )
+                        })
+                }),
+        )
         .into_any_element()
 }
 
@@ -1323,22 +1381,97 @@ fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
         Tab::Light => div()
             .relative()
             .size(px(12.0))
-            .child(div().absolute().top(px(3.0)).left(px(3.0)).size(px(6.0)).rounded_full().border_1().border_color(ink))
-            .child(div().absolute().top(px(0.4)).left(px(5.4)).child(bar(1.2, 1.6)))
-            .child(div().absolute().bottom(px(0.4)).left(px(5.4)).child(bar(1.2, 1.6)))
-            .child(div().absolute().top(px(5.4)).left(px(0.4)).child(bar(1.6, 1.2)))
-            .child(div().absolute().top(px(5.4)).right(px(0.4)).child(bar(1.6, 1.2)))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(3.0))
+                    .left(px(3.0))
+                    .size(px(6.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.4))
+                    .left(px(5.4))
+                    .child(bar(1.2, 1.6)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(0.4))
+                    .left(px(5.4))
+                    .child(bar(1.2, 1.6)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(5.4))
+                    .left(px(0.4))
+                    .child(bar(1.6, 1.2)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(5.4))
+                    .right(px(0.4))
+                    .child(bar(1.6, 1.2)),
+            )
             .into_any_element(),
         // sliders: three tracks with their knobs apart.
         Tab::Color => div()
             .relative()
             .size(px(12.0))
-            .child(div().absolute().top(px(1.6)).left(px(1.0)).child(bar(10.0, 1.2)))
-            .child(div().absolute().top(px(5.4)).left(px(1.0)).child(bar(10.0, 1.2)))
-            .child(div().absolute().top(px(9.2)).left(px(1.0)).child(bar(10.0, 1.2)))
-            .child(div().absolute().top(px(0.2)).left(px(7.2)).size(px(4.0)).rounded_full().bg(ink))
-            .child(div().absolute().top(px(4.0)).left(px(3.0)).size(px(4.0)).rounded_full().bg(ink))
-            .child(div().absolute().top(px(7.8)).left(px(6.0)).size(px(4.0)).rounded_full().bg(ink))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(1.6))
+                    .left(px(1.0))
+                    .child(bar(10.0, 1.2)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(5.4))
+                    .left(px(1.0))
+                    .child(bar(10.0, 1.2)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.2))
+                    .left(px(1.0))
+                    .child(bar(10.0, 1.2)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.2))
+                    .left(px(7.2))
+                    .size(px(4.0))
+                    .rounded_full()
+                    .bg(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .left(px(3.0))
+                    .size(px(4.0))
+                    .rounded_full()
+                    .bg(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.8))
+                    .left(px(6.0))
+                    .size(px(4.0))
+                    .rounded_full()
+                    .bg(ink),
+            )
             .into_any_element(),
         // camera.macro: a lens in its barrel.
         Tab::Film => div()
@@ -1352,7 +1485,13 @@ fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .child(div().size(px(3.4)).rounded_full().border_1().border_color(ink))
+            .child(
+                div()
+                    .size(px(3.4))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ink),
+            )
             .into_any_element(),
         // person.crop.rectangle: a head in a frame.
         Tab::Masks => div()
@@ -1369,17 +1508,68 @@ fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
                     .border_1()
                     .border_color(ink),
             )
-            .child(div().absolute().top(px(3.4)).left(px(4.6)).size(px(2.8)).rounded_full().border_1().border_color(ink))
-            .child(div().absolute().top(px(7.2)).left(px(3.4)).w(px(5.2)).h(px(1.4)).rounded_full().bg(ink))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(3.4))
+                    .left(px(4.6))
+                    .size(px(2.8))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.2))
+                    .left(px(3.4))
+                    .w(px(5.2))
+                    .h(px(1.4))
+                    .rounded_full()
+                    .bg(ink),
+            )
             .into_any_element(),
         // wand.and.stars: a wand with sparkles around it.
         Tab::Retouch => div()
             .relative()
             .size(px(12.0))
-            .child(div().absolute().top(px(6.4)).left(px(1.4)).w(px(8.4)).h(px(1.3)).rounded_full().bg(ink))
-            .child(div().absolute().top(px(0.6)).left(px(8.0)).size(px(2.6)).rounded_full().bg(ink))
-            .child(div().absolute().top(px(2.4)).left(px(1.0)).size(px(1.7)).rounded_full().bg(ink))
-            .child(div().absolute().top(px(9.2)).left(px(5.6)).size(px(1.4)).rounded_full().bg(ink))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(6.4))
+                    .left(px(1.4))
+                    .w(px(8.4))
+                    .h(px(1.3))
+                    .rounded_full()
+                    .bg(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.6))
+                    .left(px(8.0))
+                    .size(px(2.6))
+                    .rounded_full()
+                    .bg(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.4))
+                    .left(px(1.0))
+                    .size(px(1.7))
+                    .rounded_full()
+                    .bg(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.2))
+                    .left(px(5.6))
+                    .size(px(1.4))
+                    .rounded_full()
+                    .bg(ink),
+            )
             .into_any_element(),
         // square.and.arrow.up: a frame with the arrow above it.
         Tab::Export => div()
@@ -1396,8 +1586,20 @@ fn tab_icon(tab: Tab, ink: gpui::Hsla) -> AnyElement {
                     .border_1()
                     .border_color(ink),
             )
-            .child(div().absolute().top(px(0.2)).left(px(5.4)).child(bar(1.2, 5.4)))
-            .child(div().absolute().top(px(0.2)).left(px(3.6)).child(bar(4.8, 1.2)))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.2))
+                    .left(px(5.4))
+                    .child(bar(1.2, 5.4)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.2))
+                    .left(px(3.6))
+                    .child(bar(4.8, 1.2)),
+            )
             .into_any_element(),
     }
 }
@@ -1566,89 +1768,85 @@ fn render_tab_edits_popover(
                     .child(head),
             )
             // Individual edits list
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .max_h(px(320.0))
-                    .children(edits_rc.iter().enumerate().map(|(i, edit)| {
-                        let edits_for_click = edits_rc.clone();
-                        let reset_tip = SharedString::from(format!("Reset {}", edit.title));
-                        div()
-                            .id(SharedString::from(format!("tab-edit-item-{i}")))
-                            .flex()
-                            .flex_col()
-                            .child(div().w_full().h(px(1.0)).bg(theme.line))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0))
-                                    .py(px(5.0))
-                                    .child(
-                                        div()
-                                            .font(ui_font.clone())
-                                            .text_size(px(scale::ROW_LABEL))
-                                            .text_color(theme.label)
-                                            .truncate()
-                                            .min_w_0()
-                                            .child(edit.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .flex_shrink_0()
-                                            .child(
-                                                div()
-                                                    .font(ui_font.clone())
-                                                    .text_size(px(scale::ROW_LABEL))
-                                                    .text_color(theme.dim)
-                                                    .child(edit.value.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "tab-edit-reset-{i}"
-                                                    )))
-                                                    .tooltip(crate::tooltip::tip(reset_tip, theme))
-                                                    .cursor_pointer()
-                                                    .w(px(18.0))
-                                                    .h(px(18.0))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .font(reset_font.clone())
-                                                    .text_size(px(reset_size))
-                                                    .text_color(theme.label)
-                                                    .hover(move |s| s.text_color(paper_hover))
-                                                    .active(|s| s.opacity(0.62))
-                                                    .on_click(cx.listener(
-                                                        move |this, _, window, cx| {
-                                                            if let Some(effect) =
-                                                                inspector_view::edit_list(
-                                                                    tab,
-                                                                    &edits_for_click,
-                                                                    EditChoice::One(i),
-                                                                )
-                                                            {
-                                                                apply_effects(
-                                                                    this,
-                                                                    vec![effect],
-                                                                    window,
-                                                                    cx,
-                                                                );
-                                                            }
-                                                        },
-                                                    ))
-                                                    .child("↺"),
-                                            ),
-                                    ),
-                            )
-                    })),
-            )
+            .child(div().flex().flex_col().max_h(px(320.0)).children(
+                edits_rc.iter().enumerate().map(|(i, edit)| {
+                    let edits_for_click = edits_rc.clone();
+                    let reset_tip = SharedString::from(format!("Reset {}", edit.title));
+                    div()
+                        .id(SharedString::from(format!("tab-edit-item-{i}")))
+                        .flex()
+                        .flex_col()
+                        .child(div().w_full().h(px(1.0)).bg(theme.line))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .py(px(5.0))
+                                .child(
+                                    div()
+                                        .font(ui_font.clone())
+                                        .text_size(px(scale::ROW_LABEL))
+                                        .text_color(theme.label)
+                                        .truncate()
+                                        .min_w_0()
+                                        .child(edit.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .font(ui_font.clone())
+                                                .text_size(px(scale::ROW_LABEL))
+                                                .text_color(theme.dim)
+                                                .child(edit.value.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "tab-edit-reset-{i}"
+                                                )))
+                                                .tooltip(crate::tooltip::tip(reset_tip, theme))
+                                                .cursor_pointer()
+                                                .w(px(18.0))
+                                                .h(px(18.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .font(reset_font.clone())
+                                                .text_size(px(reset_size))
+                                                .text_color(theme.label)
+                                                .hover(move |s| s.text_color(paper_hover))
+                                                .active(|s| s.opacity(0.62))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        if let Some(effect) =
+                                                            inspector_view::edit_list(
+                                                                tab,
+                                                                &edits_for_click,
+                                                                EditChoice::One(i),
+                                                            )
+                                                        {
+                                                            apply_effects(
+                                                                this,
+                                                                vec![effect],
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
+                                                    },
+                                                ))
+                                                .child("↺"),
+                                        ),
+                                ),
+                        )
+                }),
+            ))
             // Bottom rule + left-aligned WordButton("Reset <Tab>")
             .child(div().w_full().h(px(1.0)).bg(theme.line))
             .child({
@@ -1684,7 +1882,11 @@ fn render_tab_edits_popover(
 
 /// The global reset's kept groups and saved baseline, under the header's
 /// ellipsis (`Keep on Reset options` on the Mac).
-fn render_reset_options_popover(app: &NegsApp, theme: &GpuiTheme, cx: &mut Context<NegsApp>) -> AnyElement {
+fn render_reset_options_popover(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cx: &mut Context<NegsApp>,
+) -> AnyElement {
     let groups = app.model.reset_keep_groups();
     let saved = app.model.global_reset_saved();
     let can_save = !groups.is_empty() && app.model.source.is_some();
@@ -1857,13 +2059,7 @@ fn render_choice_popover(
                             .child(label),
                     )
                     .when(is_sel, |el| {
-                        el.child(
-                            div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(theme.accent),
-                        )
+                        el.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(theme.accent))
                     })
             }))
             .into_any_element(),
@@ -1927,49 +2123,50 @@ fn render_color_picker_popover(
                 )
         })
         // Preset swatches: White, Black, Warm, Cream
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .children(BORDER_COLOR_PRESETS.into_iter().map(|(name, color)| {
-                    let active = color == current;
-                    div()
-                        .id(SharedString::from(format!("bcol-preset-{name}")))
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(4.0))
-                        .p(px(5.0))
-                        .rounded(px(4.0))
-                        .bg(if active {
-                            theme.accent.opacity(0.18)
-                        } else {
-                            theme.canvas
-                        })
-                        .border_1()
-                        .border_color(if active { theme.accent } else { theme.line })
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, _window, cx| {
-                            this.model.set_border_color(line, color);
-                            this.inspector.open_color_picker = None;
-                            this.after_model_update(cx);
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .w(px(20.0))
-                                .h(px(20.0))
-                                .rounded(px(3.0))
-                                .bg(border_color_hsla(color))
-                                .border_1()
-                                .border_color(theme.track),
-                        )
-                        .child(div().text_size(px(10.0)).text_color(theme.label).child(name))
-                })),
-        )
+        .child(div().flex().items_center().gap(px(6.0)).children(
+            BORDER_COLOR_PRESETS.into_iter().map(|(name, color)| {
+                let active = color == current;
+                div()
+                    .id(SharedString::from(format!("bcol-preset-{name}")))
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .p(px(5.0))
+                    .rounded(px(4.0))
+                    .bg(if active {
+                        theme.accent.opacity(0.18)
+                    } else {
+                        theme.canvas
+                    })
+                    .border_1()
+                    .border_color(if active { theme.accent } else { theme.line })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.model.set_border_color(line, color);
+                        this.inspector.open_color_picker = None;
+                        this.after_model_update(cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(3.0))
+                            .bg(border_color_hsla(color))
+                            .border_1()
+                            .border_color(theme.track),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(theme.label)
+                            .child(name),
+                    )
+            }),
+        ))
         // Custom hex input + Apply button
         .child(
             div()
@@ -2099,14 +2296,18 @@ pub fn render_inspector_column(
     // Resolve the cached scope raster before immutable borrows below.
     let scope_mode = mode_from_pref(&app.model.prefs.scope_mode);
     let picture_id = app.model.image.as_ref().map_or(0, |p| p.id);
-    let plane_img = app
-        .inspector
-        .scopes_cache
-        .resolve_plane(app.model.scopes.as_ref(), scope_mode, picture_id);
+    let plane_img =
+        app.inspector
+            .scopes_cache
+            .resolve_plane(app.model.scopes.as_ref(), scope_mode, picture_id);
     let overlay_mode = Overlay::from_key(&app.model.prefs.overlay_mode);
 
     let pane_header = render_pane_header(app, &view, &theme, cx);
-    let compare_words = if app.grid.covers() { None } else { crate::compare_view::note_words(app) };
+    let compare_words = if app.grid.covers() {
+        None
+    } else {
+        crate::compare_view::note_words(app)
+    };
     let original_active = compare_words.as_ref().is_some_and(|w| w.0);
     let compare_note = compare_words.map(|words| crate::compare_note(app, words, cx));
 
@@ -2159,7 +2360,11 @@ pub fn render_inspector_column(
             },
             |this, overlay, _window, cx| {
                 let current = Overlay::from_key(&this.model.prefs.overlay_mode);
-                this.model.set_overlay(if current == overlay { Overlay::Off } else { overlay });
+                this.model.set_overlay(if current == overlay {
+                    Overlay::Off
+                } else {
+                    overlay
+                });
                 cx.notify();
             },
             |this, event, _window, cx| {
@@ -2183,36 +2388,41 @@ pub fn render_inspector_column(
         let mut visible_elements: Vec<AnyElement> = Vec::new();
         let mut revealed_batch: Vec<AnyElement> = Vec::new();
         let mut prev_visible_kind: Option<Kind> = None;
-        let flush_revealed = |batch: &mut Vec<AnyElement>, out: &mut Vec<AnyElement>, track: gpui::Hsla| {
-            if batch.is_empty() {
-                return;
-            }
-            let items = std::mem::take(batch);
-            out.push(
-                div()
-                    .relative()
-                    .w_full()
-                    .pl(px(12.0))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(GUTTER))
-                            .top(px(4.0))
-                            .bottom(px(4.0))
-                            .w(px(1.0))
-                            .bg(track),
-                    )
-                    .children(items)
-                    .into_any_element(),
-            );
-        };
+        let flush_revealed =
+            |batch: &mut Vec<AnyElement>, out: &mut Vec<AnyElement>, track: gpui::Hsla| {
+                if batch.is_empty() {
+                    return;
+                }
+                let items = std::mem::take(batch);
+                out.push(
+                    div()
+                        .relative()
+                        .w_full()
+                        .pl(px(12.0))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(GUTTER))
+                                .top(px(4.0))
+                                .bottom(px(4.0))
+                                .w(px(1.0))
+                                .bg(track),
+                        )
+                        .children(items)
+                        .into_any_element(),
+                );
+            };
 
         let rows = drawn_rows(&app.model, &view);
         let wb_anchor = rows
             .iter()
-            .filter(|id| view.rows.get(**id).is_some_and(|row| is_white_balance_row(row.kind)))
+            .filter(|id| {
+                view.rows
+                    .get(**id)
+                    .is_some_and(|row| is_white_balance_row(row.kind))
+            })
             .next_back()
             .copied();
         for (idx, id) in rows.into_iter().enumerate() {
@@ -2341,7 +2551,15 @@ pub fn render_inspector_column(
             // Comparing: "Editing ③ the left one" under the header; against
             // the original nothing on the panel applies, so it dims.
             .when_some(compare_note, |el, note| el.child(note))
-            .child(div().flex_1().min_h_0().flex().flex_col().when(original_active, |d| d.opacity(0.45)).child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .when(original_active, |d| d.opacity(0.45))
+                    .child(body),
+            )
             .when(any_popover, |el| {
                 el.child(
                     div()
@@ -2448,8 +2666,12 @@ fn mask_slider_value(
 fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
     let field = mask_field(row_id);
     let range_param = mask_range_param(row_id);
-    let selected = (field.is_some() || range_param.is_some()).then(|| app.model.selected_mask()).flatten();
-    let Some(slider) = mask_slider_value(app, row_id, selected.as_ref()) else { return };
+    let selected = (field.is_some() || range_param.is_some())
+        .then(|| app.model.selected_mask())
+        .flatten();
+    let Some(slider) = mask_slider_value(app, row_id, selected.as_ref()) else {
+        return;
+    };
     let value = match action {
         RowAction::Set(value) => value.clamp(slider.low, slider.high),
         RowAction::Track(position, _) => {
@@ -2474,7 +2696,8 @@ fn apply_mask_row(app: &mut NegsApp, row_id: RowId, action: RowAction) {
     } else if let Some(param) = range_param {
         if let Some(layer) = &selected {
             let stored = (value / range_param_scale(param)) as f32;
-            app.model.set_mask_range_param(&layer.id, param, stored, "Adjust Mask Range");
+            app.model
+                .set_mask_range_param(&layer.id, param, stored, "Adjust Mask Range");
         }
     } else if row_id == MASK_OPACITY_ROW {
         app.model.prefs.mask_opacity = value;
@@ -2515,10 +2738,20 @@ fn mask_slider(
         title: label.into(),
         value: negs_app::state::format_value(slider.value, slider.step),
         slider: Some(slider),
-        help: Some(format!("Reset to {}", negs_app::state::format_value(slider.default, slider.step)).into()),
+        help: Some(
+            format!(
+                "Reset to {}",
+                negs_app::state::format_value(slider.default, slider.step)
+            )
+            .into(),
+        ),
         ..Default::default()
     };
-    let dragging = app.inspector.active_slider_drag.as_ref().is_some_and(|d| d.row_id == row_id);
+    let dragging = app
+        .inspector
+        .active_slider_drag
+        .as_ref()
+        .is_some_and(|d| d.row_id == row_id);
     let hovered = app.inspector.hovered_slider == Some(row_id);
     render_ink_slider(
         &row,
@@ -2531,7 +2764,9 @@ fn mask_slider(
         cx,
         SliderCallbacks {
             on_bounds: Box::new(|this, id, bounds| this.inspector.set_track_bounds(id, bounds)),
-            on_track_down: Box::new(|this, id, sv, event, win, cx| handle_slider_track_down(this, id, sv, event, win, cx)),
+            on_track_down: Box::new(|this, id, sv, event, win, cx| {
+                handle_slider_track_down(this, id, sv, event, win, cx)
+            }),
             on_action: Box::new(|this, id, action, win, cx| {
                 if mask_row(id) {
                     apply_mask_row(this, id, action);
@@ -2564,8 +2799,16 @@ fn mask_slider(
     .into_any_element()
 }
 
-fn mask_heading(title: &'static str, first: bool, theme: &GpuiTheme, window: &Window) -> AnyElement {
-    let row = RowView { title: title.into(), ..Default::default() };
+fn mask_heading(
+    title: &'static str,
+    first: bool,
+    theme: &GpuiTheme,
+    window: &Window,
+) -> AnyElement {
+    let row = RowView {
+        title: title.into(),
+        ..Default::default()
+    };
     render_section_header(&row, first, theme, window)
 }
 
@@ -2577,7 +2820,9 @@ fn render_masks_panel(
 ) -> Vec<AnyElement> {
     let stack = app.model.mask_stack();
     let selected = app.model.selected_mask();
-    let selected_index = selected.as_ref().and_then(|layer| stack.layers.iter().position(|l| l.id == layer.id));
+    let selected_index = selected
+        .as_ref()
+        .and_then(|layer| stack.layers.iter().position(|l| l.id == layer.id));
     let has_layers = !stack.layers.is_empty();
     let has_image = app.model.image.is_some();
     let mut out = vec![];
@@ -2595,7 +2840,7 @@ fn render_masks_panel(
         ("Subject", MaskSource::Subject, "Finds the main subject: a person, an animal or an object. One person on a portrait; a group gives the main subject. Needs ben3/ben3.onnx, mobile_sam_vit_t.onnx or u2net.onnx."),
         ("Background", MaskSource::Background, "Everything except the main subject."),
         ("Sky", MaskSource::Sky, "Finds a blue or overcast sky from its colour and place. No model needed; a warm sunset may need the brush."),
-        ("People", MaskSource::People, "Finds people with the BEN3 matte on this build. For several people use Select object."),
+        ("People", MaskSource::People, "Finds faces with InsightFace Buffalo and creates one mask for all detected people."),
         ("Depth near", MaskSource::DepthNear, "The nearest depth band. Needs depth_anything.onnx."),
         ("Depth mid", MaskSource::DepthMiddle, "The middle depth band."),
         ("Depth far", MaskSource::DepthFar, "The farthest depth band."),
@@ -2671,10 +2916,20 @@ fn render_masks_panel(
 
     out.push(mask_heading("Select object", false, theme, window));
     let selecting = app.mask_selecting;
-    let mut prompt_row = div().w_full().px(px(GUTTER)).pb(px(6.0)).flex().flex_wrap().gap(px(6.0));
+    let mut prompt_row = div()
+        .w_full()
+        .px(px(GUTTER))
+        .pb(px(6.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(6.0));
     prompt_row = prompt_row.child(render_outlined_button(
         "mask-select-object",
-        if selecting { "Selecting…" } else { "Select object" },
+        if selecting {
+            "Selecting…"
+        } else {
+            "Select object"
+        },
         has_image,
         Some("Clicks on the photograph become SAM 2.1 prompts and run at once.".into()),
         theme,
@@ -2691,7 +2946,11 @@ fn render_masks_panel(
         let current = app.mask_prompt.mode == mode;
         prompt_row = prompt_row.child(render_outlined_button(
             format!("mask-prompt-{}", mode.title().to_ascii_lowercase()),
-            if current { format!("✓ {}", mode.title()) } else { mode.title().into() },
+            if current {
+                format!("✓ {}", mode.title())
+            } else {
+                mode.title().into()
+            },
             has_image,
             Some(match mode {
                 PromptMode::Point => "Each click adds one positive or negative point.".into(),
@@ -2716,7 +2975,11 @@ fn render_masks_panel(
         let current = app.mask_prompt.polarity == polarity;
         prompt_row = prompt_row.child(render_outlined_button(
             format!("mask-polarity-{}", polarity.title().to_ascii_lowercase()),
-            if current { format!("✓ {}", polarity.title()) } else { polarity.title().into() },
+            if current {
+                format!("✓ {}", polarity.title())
+            } else {
+                polarity.title().into()
+            },
             has_image,
             Some(match polarity {
                 PromptPolarity::Add => "Clicks add this area to the selection.".into(),
@@ -2736,7 +2999,11 @@ fn render_masks_panel(
         let current = app.mask_prompt.level == level;
         prompt_row = prompt_row.child(render_outlined_button(
             format!("mask-level-{}", label.to_ascii_lowercase()),
-            if current { format!("✓ {label}") } else { label.into() },
+            if current {
+                format!("✓ {label}")
+            } else {
+                label.into()
+            },
             has_image,
             Some(match level {
                 0 => "Small region around the click.".into(),
@@ -2759,7 +3026,9 @@ fn render_masks_panel(
         .child(render_outlined_button(
             "mask-prompt-clear",
             "Clear",
-            app.mask_prompt.has_prompts() || app.mask_candidate.is_some() || !app.mask_tool_undo.is_empty(),
+            app.mask_prompt.has_prompts()
+                || app.mask_candidate.is_some()
+                || !app.mask_tool_undo.is_empty(),
             Some("Removes all prompts for the next object.".into()),
             theme,
             cx,
@@ -2834,7 +3103,14 @@ fn render_masks_panel(
         "Select object to click a point or drag a path or box on the photograph.".to_string()
     };
     out.push(
-        div().w_full().px(px(GUTTER)).pb(px(8.0)).text_size(px(11.0)).text_color(theme.dim).child(prompt_hint).into_any_element(),
+        div()
+            .w_full()
+            .px(px(GUTTER))
+            .pb(px(8.0))
+            .text_size(px(11.0))
+            .text_color(theme.dim)
+            .child(prompt_hint)
+            .into_any_element(),
     );
     if app.masks_ai.running {
         let running = div()
@@ -2915,44 +3191,40 @@ fn render_masks_panel(
                             if layer.has_image() { "mask" } else { "empty" }
                         )),
                 )
-                .child(
-                    render_word_button(
-                        "mask-invert",
-                        "Invert",
-                        12.5,
-                        layer.has_image(),
-                        None,
-                        theme,
-                        cx,
-                        |this, _window, cx| {
-                            if let Some(layer) = this.model.selected_mask() {
-                                this.model.invert_mask(&layer.id);
-                                this.canvas.cancel_mask_stroke();
-                                this.after_model_update(cx);
-                                cx.notify();
-                            }
-                        },
-                    ),
-                )
-                .child(
-                    render_word_button(
-                        "mask-remove",
-                        "Remove",
-                        12.5,
-                        true,
-                        None,
-                        theme,
-                        cx,
-                        |this, _window, cx| {
-                            if let Some(layer) = this.model.selected_mask() {
-                                this.model.remove_mask(&layer.id);
-                                this.canvas.cancel_mask_stroke();
-                                this.after_model_update(cx);
-                                cx.notify();
-                            }
-                        },
-                    ),
-                )
+                .child(render_word_button(
+                    "mask-invert",
+                    "Invert",
+                    12.5,
+                    layer.has_image(),
+                    None,
+                    theme,
+                    cx,
+                    |this, _window, cx| {
+                        if let Some(layer) = this.model.selected_mask() {
+                            this.model.invert_mask(&layer.id);
+                            this.canvas.cancel_mask_stroke();
+                            this.after_model_update(cx);
+                            cx.notify();
+                        }
+                    },
+                ))
+                .child(render_word_button(
+                    "mask-remove",
+                    "Remove",
+                    12.5,
+                    true,
+                    None,
+                    theme,
+                    cx,
+                    |this, _window, cx| {
+                        if let Some(layer) = this.model.selected_mask() {
+                            this.model.remove_mask(&layer.id);
+                            this.canvas.cancel_mask_stroke();
+                            this.after_model_update(cx);
+                            cx.notify();
+                        }
+                    },
+                ))
                 .child(render_word_button(
                     "mask-remove-all",
                     "Remove all",
@@ -3000,9 +3272,15 @@ fn render_masks_panel(
                             .flex_1()
                             .font(theme.ui_font(FontWeight::NORMAL))
                             .text_size(px(12.0))
-                            .child(if layer.has_patch() { format!("{} (repaired)", layer.label(index)) } else { layer.label(index) }),
+                            .child(if layer.has_patch() {
+                                format!("{} (repaired)", layer.label(index))
+                            } else {
+                                layer.label(index)
+                            }),
                     )
-                    .when(layer.corrections() > 0, |el| el.child(format!("{} edits", layer.corrections())))
+                    .when(layer.corrections() > 0, |el| {
+                        el.child(format!("{} edits", layer.corrections()))
+                    })
                     .into_any_element()
             }))
             .into_any_element(),
@@ -3047,11 +3325,23 @@ fn render_masks_panel(
                 .flex_1()
                 .text_size(px(11.0))
                 .text_color(theme.dim)
-                .child(if app.model.prefs.mask_brush_erase { "Erase" } else { "Add" }),
+                .child(if app.model.prefs.mask_brush_erase {
+                    "Erase"
+                } else {
+                    "Add"
+                }),
         )
         .into_any_element();
     out.push(brush_row);
-    out.push(mask_slider(app, MASK_BRUSH_ROW, "Brush size", selected.as_ref(), theme, window, cx));
+    out.push(mask_slider(
+        app,
+        MASK_BRUSH_ROW,
+        "Brush size",
+        selected.as_ref(),
+        theme,
+        window,
+        cx,
+    ));
 
     out.push(mask_heading("Overlay", false, theme, window));
     out.push(
@@ -3112,7 +3402,15 @@ fn render_masks_panel(
             )
             .into_any_element(),
     );
-    out.push(mask_slider(app, MASK_OPACITY_ROW, "Opacity", selected.as_ref(), theme, window, cx));
+    out.push(mask_slider(
+        app,
+        MASK_OPACITY_ROW,
+        "Opacity",
+        selected.as_ref(),
+        theme,
+        window,
+        cx,
+    ));
 
     out.push(mask_heading("Repair", false, theme, window));
     out.push(
@@ -3124,9 +3422,16 @@ fn render_masks_panel(
             .gap(px(6.0))
             .child(render_outlined_button(
                 "mask-erase-object",
-                if app.erase.running { "Erasing…" } else { "Erase" },
+                if app.erase.running {
+                    "Erasing…"
+                } else {
+                    "Erase"
+                },
                 has_image && selected.as_ref().is_some_and(|l| l.has_image()) && !app.erase.running,
-                Some("Fills the painted area with AI inpainting. Needs the optional Retouch engine.".into()),
+                Some(
+                    "Fills the painted area with AI inpainting. Needs the optional Retouch engine."
+                        .into(),
+                ),
                 theme,
                 cx,
                 |this, _window, cx| crate::erase::begin(this, cx),
@@ -3135,7 +3440,9 @@ fn render_masks_panel(
                 "mask-heal",
                 "Heal",
                 has_image && selected.as_ref().is_some_and(|l| l.has_image()),
-                Some("Finds a clean nearby source and blends its tone into the painted spot.".into()),
+                Some(
+                    "Finds a clean nearby source and blends its tone into the painted spot.".into(),
+                ),
                 theme,
                 cx,
                 |this, _window, cx| heal_selected_mask(this, true, cx),
@@ -3160,7 +3467,11 @@ fn render_masks_panel(
                 .font(theme.ui_font(FontWeight::NORMAL))
                 .text_size(px(11.0))
                 .line_height(px(15.0))
-                .text_color(if app.erase.running { theme.accent } else { theme.dim })
+                .text_color(if app.erase.running {
+                    theme.accent
+                } else {
+                    theme.dim
+                })
                 .child(status.clone())
                 .into_any_element(),
         );
@@ -3169,19 +3480,65 @@ fn render_masks_panel(
     if selected.is_some() {
         out.push(mask_heading("Edge", false, theme, window));
         for field in MaskField::EDGE {
-            let index = MaskField::ALL.iter().position(|it| *it == field).unwrap_or(0);
-            out.push(mask_slider(app, MASK_FIELD_ROW + index as RowId, field.title(), selected.as_ref(), theme, window, cx));
+            let index = MaskField::ALL
+                .iter()
+                .position(|it| *it == field)
+                .unwrap_or(0);
+            out.push(mask_slider(
+                app,
+                MASK_FIELD_ROW + index as RowId,
+                field.title(),
+                selected.as_ref(),
+                theme,
+                window,
+                cx,
+            ));
         }
         out.push(mask_heading("Range", false, theme, window));
         out.push(mask_range_bar(app, theme, window, 0, cx));
-        out.push(mask_slider(app, MASK_RANGE_ROW, RangeParam::LuminanceSoftness.title(), selected.as_ref(), theme, window, cx));
+        out.push(mask_slider(
+            app,
+            MASK_RANGE_ROW,
+            RangeParam::LuminanceSoftness.title(),
+            selected.as_ref(),
+            theme,
+            window,
+            cx,
+        ));
         out.push(mask_range_bar(app, theme, window, 1, cx));
-        out.push(mask_slider(app, MASK_RANGE_ROW + 1, RangeParam::HueSoftness.title(), selected.as_ref(), theme, window, cx));
-        out.push(mask_slider(app, MASK_RANGE_ROW + 2, RangeParam::MinChroma.title(), selected.as_ref(), theme, window, cx));
+        out.push(mask_slider(
+            app,
+            MASK_RANGE_ROW + 1,
+            RangeParam::HueSoftness.title(),
+            selected.as_ref(),
+            theme,
+            window,
+            cx,
+        ));
+        out.push(mask_slider(
+            app,
+            MASK_RANGE_ROW + 2,
+            RangeParam::MinChroma.title(),
+            selected.as_ref(),
+            theme,
+            window,
+            cx,
+        ));
         out.push(mask_heading("Adjustments", false, theme, window));
         for field in MaskField::ADJUST {
-            let index = MaskField::ALL.iter().position(|it| *it == field).unwrap_or(0);
-            out.push(mask_slider(app, MASK_FIELD_ROW + index as RowId, field.title(), selected.as_ref(), theme, window, cx));
+            let index = MaskField::ALL
+                .iter()
+                .position(|it| *it == field)
+                .unwrap_or(0);
+            out.push(mask_slider(
+                app,
+                MASK_FIELD_ROW + index as RowId,
+                field.title(),
+                selected.as_ref(),
+                theme,
+                window,
+                cx,
+            ));
         }
     } else {
         out.push(
@@ -3252,9 +3609,17 @@ fn range_weight(kind: u8, value: f32, low: f32, high: f32, soft: f32) -> f32 {
     } else if low <= 0.0 && high >= 360.0 {
         1.0
     } else {
-        let width = if high >= low { high - low } else { 360.0 - low + high };
+        let width = if high >= low {
+            high - low
+        } else {
+            360.0 - low + high
+        };
         let offset = (value - low).rem_euclid(360.0);
-        let distance = if offset <= width { 0.0 } else { (offset - width).min(360.0 - offset) };
+        let distance = if offset <= width {
+            0.0
+        } else {
+            (offset - width).min(360.0 - offset)
+        };
         1.0 - smooth_range(0.0, soft.max(0.01), distance)
     }
 }
@@ -3266,14 +3631,20 @@ fn range_span(kind: u8) -> f32 {
 fn range_values(app: &NegsApp, kind: u8) -> Option<(f32, f32, f32)> {
     let layer = app.model.selected_mask()?;
     if kind == 0 {
-        Some((layer.luminance_range[0], layer.luminance_range[1], layer.luminance_softness))
+        Some((
+            layer.luminance_range[0],
+            layer.luminance_range[1],
+            layer.luminance_softness,
+        ))
     } else {
         Some((layer.hue_range[0], layer.hue_range[1], layer.hue_softness))
     }
 }
 
 fn apply_range(app: &mut NegsApp, kind: u8, low: f32, high: f32, action: &'static str) {
-    let Some(layer) = app.model.selected_mask() else { return };
+    let Some(layer) = app.model.selected_mask() else {
+        return;
+    };
     let (mut luma, mut hue) = (layer.luminance_range, layer.hue_range);
     if kind == 0 {
         let low = low.clamp(0.0, 1.0);
@@ -3290,16 +3661,41 @@ fn mask_range_value_at(bounds: Bounds<Pixels>, kind: u8, x: f32) -> f32 {
     (((x - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0)) * range_span(kind)
 }
 
-fn mask_range_down(app: &mut NegsApp, kind: u8, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<NegsApp>) {
+fn mask_range_down(
+    app: &mut NegsApp,
+    kind: u8,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     cx.stop_propagation();
     app.inspector.close_popovers();
     window.focus(&app.inspector.mask_range_focus, cx);
-    let Some((low, high, _)) = range_values(app, kind) else { return };
+    let Some((low, high, _)) = range_values(app, kind) else {
+        return;
+    };
     let bounds = mask_range_kind_bounds(&app.inspector, kind);
     if event.click_count >= 2 {
-        let (luma, hue) = if kind == 0 { ([0.0, 1.0], app.model.selected_mask().map(|l| l.hue_range).unwrap_or([0.0, 360.0])) } else { (app.model.selected_mask().map(|l| l.luminance_range).unwrap_or([0.0, 1.0]), [0.0, 360.0]) };
+        let (luma, hue) = if kind == 0 {
+            (
+                [0.0, 1.0],
+                app.model
+                    .selected_mask()
+                    .map(|l| l.hue_range)
+                    .unwrap_or([0.0, 360.0]),
+            )
+        } else {
+            (
+                app.model
+                    .selected_mask()
+                    .map(|l| l.luminance_range)
+                    .unwrap_or([0.0, 1.0]),
+                [0.0, 360.0],
+            )
+        };
         if let Some(layer) = app.model.selected_mask() {
-            app.model.set_mask_range(&layer.id, luma, hue, "Reset Mask Range");
+            app.model
+                .set_mask_range(&layer.id, luma, hue, "Reset Mask Range");
             app.after_model_update(cx);
             cx.notify();
         }
@@ -3314,26 +3710,50 @@ fn mask_range_down(app: &mut NegsApp, kind: u8, event: &MouseDownEvent, window: 
     let value = mask_range_value_at(bounds, kind, cursor);
     let near_low = (cursor - lx).abs();
     let near_high = (cursor - hx).abs();
-    let inside = if kind == 0 { cursor >= lx && cursor <= hx } else if high >= low { cursor >= lx && cursor <= hx } else { cursor >= lx || cursor <= hx };
+    let inside = if kind == 0 {
+        cursor >= lx && cursor <= hx
+    } else if high >= low {
+        cursor >= lx && cursor <= hx
+    } else {
+        cursor >= lx || cursor <= hx
+    };
     let part = if near_low <= 8.0 && near_low <= near_high {
         0
     } else if near_high <= 8.0 {
         1
-    } else if inside && !(kind == 0 && low <= 0.0 && high >= 1.0) && !(kind == 1 && low <= 0.0 && high >= 360.0) {
+    } else if inside
+        && !(kind == 0 && low <= 0.0 && high >= 1.0)
+        && !(kind == 1 && low <= 0.0 && high >= 360.0)
+    {
         2
     } else if (value - low).abs() <= (value - high).abs() {
         0
     } else {
         1
     };
-    app.inspector.mask_range_drag = Some(MaskRangeDrag { kind, part, press_x: cursor, start_low: low, start_high: high });
-    app.inspector.mask_range_focus_part = Some((kind, if part == 0 || (part == 2 && near_low <= near_high) { 0 } else { 1 }));
+    app.inspector.mask_range_drag = Some(MaskRangeDrag {
+        kind,
+        part,
+        press_x: cursor,
+        start_low: low,
+        start_high: high,
+    });
+    app.inspector.mask_range_focus_part = Some((
+        kind,
+        if part == 0 || (part == 2 && near_low <= near_high) {
+            0
+        } else {
+            1
+        },
+    ));
     app.model.begin_interaction();
     cx.notify();
 }
 
 fn mask_range_move(app: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<NegsApp>) {
-    let Some(drag) = app.inspector.mask_range_drag else { return };
+    let Some(drag) = app.inspector.mask_range_drag else {
+        return;
+    };
     if event.pressed_button.is_none() {
         return;
     }
@@ -3345,8 +3765,14 @@ fn mask_range_move(app: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<N
     let (low, high) = if kind == 0 {
         let gap = 0.01;
         match drag.part {
-            0 => ((drag.start_low + delta).clamp(0.0, drag.start_high - gap), drag.start_high),
-            1 => (drag.start_low, (drag.start_high + delta).clamp(drag.start_low + gap, 1.0)),
+            0 => (
+                (drag.start_low + delta).clamp(0.0, drag.start_high - gap),
+                drag.start_high,
+            ),
+            1 => (
+                drag.start_low,
+                (drag.start_high + delta).clamp(drag.start_low + gap, 1.0),
+            ),
             _ => {
                 let shift = delta.clamp(-drag.start_low, 1.0 - drag.start_high);
                 (drag.start_low + shift, drag.start_high + shift)
@@ -3358,7 +3784,10 @@ fn mask_range_move(app: &mut NegsApp, event: &MouseMoveEvent, cx: &mut Context<N
             1 => (drag.start_low, (drag.start_high + delta).clamp(0.0, 360.0)),
             _ => {
                 if drag.start_low > drag.start_high {
-                    (((drag.start_low + delta).rem_euclid(360.0)), ((drag.start_high + delta).rem_euclid(360.0)))
+                    (
+                        ((drag.start_low + delta).rem_euclid(360.0)),
+                        ((drag.start_high + delta).rem_euclid(360.0)),
+                    )
                 } else {
                     let shift = delta.clamp(-drag.start_low, 360.0 - drag.start_high);
                     (drag.start_low + shift, drag.start_high + shift)
@@ -3379,7 +3808,9 @@ fn mask_range_up(app: &mut NegsApp, cx: &mut Context<NegsApp>) {
 }
 
 fn mask_range_step(app: &mut NegsApp, kind: u8, part: u8, steps: f32, cx: &mut Context<NegsApp>) {
-    let Some((low, high, _)) = range_values(app, kind) else { return };
+    let Some((low, high, _)) = range_values(app, kind) else {
+        return;
+    };
     let span = range_span(kind);
     let (low, high) = if kind == 0 {
         match part {
@@ -3394,7 +3825,10 @@ fn mask_range_step(app: &mut NegsApp, kind: u8, part: u8, steps: f32, cx: &mut C
         match part {
             0 => (((low + steps).rem_euclid(span)), high),
             1 => (low, ((high + steps).rem_euclid(span))),
-            _ => (((low + steps).rem_euclid(span)), ((high + steps).rem_euclid(span))),
+            _ => (
+                ((low + steps).rem_euclid(span)),
+                ((high + steps).rem_euclid(span)),
+            ),
         }
     };
     app.model.begin_interaction();
@@ -3405,7 +3839,9 @@ fn mask_range_step(app: &mut NegsApp, kind: u8, part: u8, steps: f32, cx: &mut C
 }
 
 fn mask_range_keys(app: &mut NegsApp, event: &KeyDownEvent, cx: &mut Context<NegsApp>) {
-    let Some((kind, part)) = app.inspector.mask_range_focus_part else { return };
+    let Some((kind, part)) = app.inspector.mask_range_focus_part else {
+        return;
+    };
     let key = event.keystroke.key.as_str();
     let dir = match key {
         "left" => -1.0,
@@ -3413,7 +3849,11 @@ fn mask_range_keys(app: &mut NegsApp, event: &KeyDownEvent, cx: &mut Context<Neg
         _ => return,
     };
     cx.stop_propagation();
-    let fine = if event.keystroke.modifiers.shift { 0.1 } else { 1.0 };
+    let fine = if event.keystroke.modifiers.shift {
+        0.1
+    } else {
+        1.0
+    };
     let step = if kind == 0 { 0.01 } else { 1.0 } * dir * fine;
     mask_range_step(app, kind, part, step, cx);
 }
@@ -3428,27 +3868,42 @@ fn mask_range_scroll(app: &mut NegsApp, kind: u8, event: &ScrollEvent, cx: &mut 
     }
     cx.stop_propagation();
     let bounds = mask_range_kind_bounds(&app.inspector, kind);
-    let Some((low, high, _)) = range_values(app, kind) else { return };
+    let Some((low, high, _)) = range_values(app, kind) else {
+        return;
+    };
     let span = range_span(kind);
     let width = f32::from(bounds.size.width).max(1.0);
     let lx = f32::from(bounds.origin.x) + (low / span).clamp(0.0, 1.0) * width;
     let hx = f32::from(bounds.origin.x) + (high / span).clamp(0.0, 1.0) * width;
     let cursor = f32::from(event.position.x);
-    let part = if (cursor - lx).abs() <= (cursor - hx).abs() { 0 } else { 1 };
+    let part = if (cursor - lx).abs() <= (cursor - hx).abs() {
+        0
+    } else {
+        1
+    };
     let fine = if event.modifiers.shift { 0.1 } else { 1.0 };
     let step = if kind == 0 { 0.01 } else { 1.0 } * dy.signum() * fine;
     app.inspector.mask_range_focus_part = Some((kind, part));
     mask_range_step(app, kind, part, step, cx);
 }
 
-fn mask_range_field_key(app: &mut NegsApp, event: &KeyDownEvent, which: usize, window: &mut Window, cx: &mut Context<NegsApp>) {
+fn mask_range_field_key(
+    app: &mut NegsApp,
+    event: &KeyDownEvent,
+    which: usize,
+    window: &mut Window,
+    cx: &mut Context<NegsApp>,
+) {
     let outcome = {
         let mut fields = app.inspector.mask_range_fields.borrow_mut();
         fields[which].handle_key_event(event, cx)
     };
     match outcome {
         TextInputOutcome::Commit(_) | TextInputOutcome::Changed => {
-            let text = app.inspector.mask_range_fields.borrow()[which].text().trim().to_string();
+            let text = app.inspector.mask_range_fields.borrow()[which]
+                .text()
+                .trim()
+                .to_string();
             if let Ok(number) = text.parse::<f32>() {
                 let kind = if which < 2 { 0u8 } else { 1u8 };
                 let high = which % 2 == 1;
@@ -3457,12 +3912,21 @@ fn mask_range_field_key(app: &mut NegsApp, event: &KeyDownEvent, which: usize, w
                     let mut hue = layer.hue_range;
                     if kind == 0 {
                         let value = (number / 100.0).clamp(0.0, 1.0);
-                        if high { luma[1] = value.max(luma[0]); } else { luma[0] = value.min(luma[1]); }
+                        if high {
+                            luma[1] = value.max(luma[0]);
+                        } else {
+                            luma[0] = value.min(luma[1]);
+                        }
                     } else {
                         let value = number.clamp(0.0, 360.0);
-                        if high { hue[1] = value; } else { hue[0] = value; }
+                        if high {
+                            hue[1] = value;
+                        } else {
+                            hue[0] = value;
+                        }
                     }
-                    app.model.set_mask_range(&layer.id, luma, hue, "Adjust Mask Range");
+                    app.model
+                        .set_mask_range(&layer.id, luma, hue, "Adjust Mask Range");
                     app.after_model_update(cx);
                 }
             }
@@ -3493,17 +3957,35 @@ fn mask_range_bar(
         return div().into_any_element();
     };
     let (low, high, soft, title) = if kind == 0 {
-        (layer.luminance_range[0], layer.luminance_range[1], layer.luminance_softness, "Luminance Range")
+        (
+            layer.luminance_range[0],
+            layer.luminance_range[1],
+            layer.luminance_softness,
+            "Luminance Range",
+        )
     } else {
-        (layer.hue_range[0], layer.hue_range[1], layer.hue_softness, "Hue Range")
+        (
+            layer.hue_range[0],
+            layer.hue_range[1],
+            layer.hue_softness,
+            "Hue Range",
+        )
     };
     let span = range_span(kind);
     let low_f = (low / span).clamp(0.0, 1.0);
     let high_f = (high / span).clamp(0.0, 1.0);
     let wraps = kind == 1 && low > high;
     let texts = [
-        if kind == 0 { format!("{:.1}", layer.luminance_range[0] * 100.0) } else { format!("{:.1}", layer.hue_range[0]) },
-        if kind == 0 { format!("{:.1}", layer.luminance_range[1] * 100.0) } else { format!("{:.1}", layer.hue_range[1]) },
+        if kind == 0 {
+            format!("{:.1}", layer.luminance_range[0] * 100.0)
+        } else {
+            format!("{:.1}", layer.hue_range[0])
+        },
+        if kind == 0 {
+            format!("{:.1}", layer.luminance_range[1] * 100.0)
+        } else {
+            format!("{:.1}", layer.hue_range[1])
+        },
     ];
     let base = if kind == 0 { 0 } else { 2 };
     // Keep the numeric fields in step with the mask unless one has focus.
@@ -3526,20 +4008,31 @@ fn mask_range_bar(
         render_text_input(
             SharedString::from(format!("mask-range-field-{index}")),
             &state[index],
-            TextInputStyle { width: 54.0, height: 22.0, font_size: 10.5, ..Default::default() },
+            TextInputStyle {
+                width: 54.0,
+                height: 22.0,
+                font_size: 10.5,
+                ..Default::default()
+            },
             theme,
             window,
             cx,
             move |this, event, window, cx| mask_range_field_key(this, event, index, window, cx),
             move |this, window, cx| {
-                this.inspector.mask_range_fields.borrow()[index].focus_handle.focus(window, cx);
+                this.inspector.mask_range_fields.borrow()[index]
+                    .focus_handle
+                    .focus(window, cx);
             },
         )
     };
     let low_field = field(base);
     let high_field = field(base + 1);
     let entity = cx.entity().clone();
-    let store = if kind == 0 { app.inspector.mask_luma_bounds.clone() } else { app.inspector.mask_hue_bounds.clone() };
+    let store = if kind == 0 {
+        app.inspector.mask_luma_bounds.clone()
+    } else {
+        app.inspector.mask_hue_bounds.clone()
+    };
     let (accent, panel) = (theme.accent, theme.panel);
     let bar = canvas(
         move |bounds: Bounds<Pixels>, _window, cx: &mut gpui::App| {
@@ -3573,14 +4066,20 @@ fn mask_range_bar(
                     gpui::rgb((r << 16) | (g << 8) | b)
                 };
                 window.paint_quad(fill(
-                    Bounds { origin: point(px(seg_x), px(cy - track_h * 0.5)), size: size(px(seg_w), px(track_h)) },
+                    Bounds {
+                        origin: point(px(seg_x), px(cy - track_h * 0.5)),
+                        size: size(px(seg_w), px(track_h)),
+                    },
                     color,
                 ));
                 let value = t * span;
                 let weight = range_weight(kind, value, low, high, soft);
                 if weight < 0.999 {
                     window.paint_quad(fill(
-                        Bounds { origin: point(px(seg_x), px(cy - track_h * 0.5)), size: size(px(seg_w), px(track_h)) },
+                        Bounds {
+                            origin: point(px(seg_x), px(cy - track_h * 0.5)),
+                            size: size(px(seg_w), px(track_h)),
+                        },
                         gpui::rgb(0x000000).alpha((1.0 - weight) * 0.62),
                     ));
                 }
@@ -3591,12 +4090,33 @@ fn mask_range_bar(
                 if width <= 0.0 {
                     return;
                 }
-                let bounds = Bounds { origin: point(px(x), px(cy - track_h * 0.5 - 1.0)), size: size(px(width), px(track_h + 2.0)) };
+                let bounds = Bounds {
+                    origin: point(px(x), px(cy - track_h * 0.5 - 1.0)),
+                    size: size(px(width), px(track_h + 2.0)),
+                };
                 for edge in [
-                    Bounds { origin: bounds.origin, size: size(bounds.size.width, px(1.0)) },
-                    Bounds { origin: point(bounds.origin.x, bounds.origin.y + bounds.size.height - px(1.0)), size: size(bounds.size.width, px(1.0)) },
-                    Bounds { origin: bounds.origin, size: size(px(1.0), bounds.size.height) },
-                    Bounds { origin: point(bounds.origin.x + bounds.size.width - px(1.0), bounds.origin.y), size: size(px(1.0), bounds.size.height) },
+                    Bounds {
+                        origin: bounds.origin,
+                        size: size(bounds.size.width, px(1.0)),
+                    },
+                    Bounds {
+                        origin: point(
+                            bounds.origin.x,
+                            bounds.origin.y + bounds.size.height - px(1.0),
+                        ),
+                        size: size(bounds.size.width, px(1.0)),
+                    },
+                    Bounds {
+                        origin: bounds.origin,
+                        size: size(px(1.0), bounds.size.height),
+                    },
+                    Bounds {
+                        origin: point(
+                            bounds.origin.x + bounds.size.width - px(1.0),
+                            bounds.origin.y,
+                        ),
+                        size: size(px(1.0), bounds.size.height),
+                    },
                 ] {
                     window.paint_quad(fill(edge, accent));
                 }
@@ -3611,7 +4131,10 @@ fn mask_range_bar(
                 let half = 3.0f32;
                 let handle_h = track_h + 8.0;
                 window.paint_quad(quad(
-                    Bounds { origin: point(px(x - half), px(cy - handle_h * 0.5)), size: size(px(half * 2.0), px(handle_h)) },
+                    Bounds {
+                        origin: point(px(x - half), px(cy - handle_h * 0.5)),
+                        size: size(px(half * 2.0), px(handle_h)),
+                    },
                     Corners::all(px(2.0)),
                     panel,
                     Edges::all(px(1.0)),
@@ -3635,16 +4158,29 @@ fn mask_range_bar(
                 .items_center()
                 .justify_between()
                 .gap(px(4.0))
-                .child(div().font(theme.ui_font(FontWeight::NORMAL)).text_size(px(11.5)).text_color(theme.label).child(title))
+                .child(
+                    div()
+                        .font(theme.ui_font(FontWeight::NORMAL))
+                        .text_size(px(11.5))
+                        .text_color(theme.label)
+                        .child(title),
+                )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(3.0))
                         .child(low_field)
-                        .child(div().text_size(px(10.0)).text_color(theme.dim).child(if kind == 0 { "–" } else { "°–" }))
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.dim)
+                                .child(if kind == 0 { "–" } else { "°–" }),
+                        )
                         .child(high_field)
-                        .when(kind == 1, |d| d.child(div().text_size(px(10.0)).text_color(theme.dim).child("°"))),
+                        .when(kind == 1, |d| {
+                            d.child(div().text_size(px(10.0)).text_color(theme.dim).child("°"))
+                        }),
                 ),
         )
         .child(
@@ -3655,14 +4191,25 @@ fn mask_range_bar(
                 .w_full()
                 .h(px(26.0))
                 .cursor_pointer()
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| mask_range_keys(this, event, cx)))
-                .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| mask_range_scroll(this, kind, event, cx)))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                    mask_range_keys(this, event, cx)
+                }))
+                .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+                    mask_range_scroll(this, kind, event, cx)
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| mask_range_down(this, kind, event, window, cx)),
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        mask_range_down(this, kind, event, window, cx)
+                    }),
                 )
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| mask_range_move(this, event, cx)))
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _event: &MouseUpEvent, _window, cx| mask_range_up(this, cx)))
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                    mask_range_move(this, event, cx)
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseUpEvent, _window, cx| mask_range_up(this, cx)),
+                )
                 .child(bar.absolute().inset_0()),
         )
         .into_any_element()
@@ -3685,14 +4232,24 @@ fn hue_to_rgb(hue: f32) -> (u32, u32, u32) {
 }
 
 fn heal_selected_mask(app: &mut NegsApp, heal: bool, cx: &mut Context<NegsApp>) {
-    let Some(layer) = app.model.selected_mask().filter(|layer| layer.has_image()) else { return };
-    let Some(picture) = app.model.image.clone() else { return };
+    let Some(layer) = app.model.selected_mask().filter(|layer| layer.has_image()) else {
+        return;
+    };
+    let Some(picture) = app.model.image.clone() else {
+        return;
+    };
     let Some(rgb) = picture.rgb() else {
-        let _ = app.ask(crate::alert::Alert::error("The preview pixels are not available."), cx);
+        let _ = app.ask(
+            crate::alert::Alert::error("The preview pixels are not available."),
+            cx,
+        );
         return;
     };
     if !app.model.heal_mask(&layer.id, &rgb, heal) {
-        let _ = app.ask(crate::alert::Alert::error("Could not find a matching source area for this spot."), cx);
+        let _ = app.ask(
+            crate::alert::Alert::error("Could not find a matching source area for this spot."),
+            cx,
+        );
     }
     app.after_model_update(cx);
     cx.notify();
@@ -3739,7 +4296,11 @@ fn render_white_balance_pad(
             .into_any_element()
     };
     let top = labels("COOL", format!("{kelvin:.0} K"), "WARM");
-    let bottom = labels("GREEN", format!("Tint {:.0}", white_balance_tint(tint)), "MAGENTA");
+    let bottom = labels(
+        "GREEN",
+        format!("Tint {:.0}", white_balance_tint(tint)),
+        "MAGENTA",
+    );
     let reset = render_word_button(
         "wb-pad-reset",
         "Reset",
@@ -3868,8 +4429,15 @@ fn retouch_row(row_id: RowId) -> bool {
     crate::retouch::RetouchSlider::from_id(row_id).is_some()
 }
 
-fn apply_retouch_row(app: &mut NegsApp, row_id: RowId, action: RowAction, cx: &mut Context<NegsApp>) {
-    let Some(slider) = crate::retouch::RetouchSlider::from_id(row_id) else { return };
+fn apply_retouch_row(
+    app: &mut NegsApp,
+    row_id: RowId,
+    action: RowAction,
+    cx: &mut Context<NegsApp>,
+) {
+    let Some(slider) = crate::retouch::RetouchSlider::from_id(row_id) else {
+        return;
+    };
     let (low, high, step) = slider.range();
     let value = match action {
         RowAction::Set(value) => value.clamp(low, high),
@@ -3919,7 +4487,11 @@ fn retouch_slider(
         ..Default::default()
     };
     let row_id = row.id;
-    let dragging = app.inspector.active_slider_drag.as_ref().is_some_and(|drag| drag.row_id == row_id);
+    let dragging = app
+        .inspector
+        .active_slider_drag
+        .as_ref()
+        .is_some_and(|drag| drag.row_id == row_id);
     let hovered = app.inspector.hovered_slider == Some(row_id);
     render_ink_slider(
         &row,
@@ -3935,7 +4507,9 @@ fn retouch_slider(
             on_track_down: Box::new(|this, id, sv, event, win, cx| {
                 handle_slider_track_down(this, id, sv, event, win, cx)
             }),
-            on_action: Box::new(|this, id, action, win, cx| dispatch_row(this, id, action, win, cx)),
+            on_action: Box::new(|this, id, action, win, cx| {
+                dispatch_row(this, id, action, win, cx)
+            }),
             on_begin_edit: Box::new(|this, id, initial, win, cx| {
                 begin_slider_edit(this, id, initial, win, cx)
             }),
@@ -4005,7 +4579,13 @@ fn render_retouch_panel(
             )
             .into_any_element(),
     );
-    let mut actions = div().w_full().px(px(GUTTER)).pb(px(8.0)).flex().flex_wrap().gap(px(6.0));
+    let mut actions = div()
+        .w_full()
+        .px(px(GUTTER))
+        .pb(px(8.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(6.0));
     if !installed {
         actions = actions.child(render_outlined_button(
             "retouch-setup",
@@ -4039,7 +4619,11 @@ fn render_retouch_panel(
         ));
         actions = actions.child(render_word_button(
             "retouch-check",
-            if app.retouch.check { "Normal view" } else { "Check skin" },
+            if app.retouch.check {
+                "Normal view"
+            } else {
+                "Check skin"
+            },
             12.5,
             true,
             Some("Shows an inverted grey view that makes uneven skin tone easier to see.".into()),
@@ -4060,7 +4644,8 @@ fn render_retouch_panel(
             cx,
             |this, _window, cx| {
                 this.retouch.look.reset();
-                this.retouch.persist_undoable(&mut this.model, "Reset Retouch");
+                this.retouch
+                    .persist_undoable(&mut this.model, "Reset Retouch");
                 crate::retouch::render(this, cx);
             },
         ));
@@ -4080,7 +4665,13 @@ fn render_retouch_panel(
     }
     out.push(actions.into_any_element());
     out.push(mask_heading("Pro presets", true, theme, window));
-    let mut presets = div().w_full().px(px(GUTTER)).pb(px(6.0)).flex().flex_wrap().gap(px(6.0));
+    let mut presets = div()
+        .w_full()
+        .px(px(GUTTER))
+        .pb(px(6.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(6.0));
     for preset in crate::retouch::RetouchPreset::ALL {
         presets = presets.child(render_outlined_button(
             format!("retouch-preset-{}", preset.key()),
@@ -4091,7 +4682,8 @@ fn render_retouch_panel(
             cx,
             move |this, _window, cx| {
                 this.retouch.look.apply_preset(preset);
-                this.retouch.persist_undoable(&mut this.model, "Retouch Preset");
+                this.retouch
+                    .persist_undoable(&mut this.model, "Retouch Preset");
                 crate::retouch::render(this, cx);
                 cx.notify();
             },
@@ -4146,7 +4738,9 @@ fn render_retouch_panel(
                     this.inspector.close_popovers();
                     this.model.prefs.choose_tab("Masks");
                     this.model.prefs.save();
-                    this.inspector.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+                    this.inspector
+                        .scroll_handle
+                        .set_offset(point(px(0.0), px(0.0)));
                     this.model.dirty |= dirty::STRUCTURE;
                     this.after_model_update(cx);
                     cx.notify();
@@ -4233,7 +4827,10 @@ mod tests {
         assert!(!group_is_ruled(Some(Kind::Footer(
             "Your negative is read through the film's curves and base."
         ))));
-        assert!(group_is_ruled(Some(Kind::Toggle("Scan film directly", "io.scan_film"))));
+        assert!(group_is_ruled(Some(Kind::Toggle(
+            "Scan film directly",
+            "io.scan_film"
+        ))));
         assert!(group_is_ruled(Some(Kind::Group {
             title: "Grain",
             enable: Some("film_render.grain.active")
@@ -4653,16 +5250,39 @@ mod tests {
         let view = inspector_view::build(&facts, &ui);
         let drawn = drawn_rows(&m, &view);
         let first = drawn.first().copied().expect("Light draws rows");
-        assert_eq!(view.rows[first].kind, Some(Kind::Section(last)), "the saved section leads");
+        assert_eq!(
+            view.rows[first].kind,
+            Some(Kind::Section(last)),
+            "the saved section leads"
+        );
         let mut sorted = drawn.clone();
         sorted.sort_unstable();
-        let shown: Vec<RowId> = view.rows.iter().filter(|r| r.visible).map(|r| r.id).collect();
+        let shown: Vec<RowId> = view
+            .rows
+            .iter()
+            .filter(|r| r.visible)
+            .map(|r| r.id)
+            .collect();
         assert_eq!(sorted, shown, "every visible row draws once");
         for id in drawn {
-            assert_eq!(schema::rows()[id].tab, Tab::Light, "only the tab's rows draw");
+            assert_eq!(
+                schema::rows()[id].tab,
+                Tab::Light,
+                "only the tab's rows draw"
+            );
         }
 
         m.prefs.inspector_tab_order = "Export,Film".into();
-        assert_eq!(drawn_tabs(&m), [Tab::Export, Tab::Film, Tab::Light, Tab::Color, Tab::Masks, Tab::Retouch]);
+        assert_eq!(
+            drawn_tabs(&m),
+            [
+                Tab::Export,
+                Tab::Film,
+                Tab::Light,
+                Tab::Color,
+                Tab::Masks,
+                Tab::Retouch
+            ]
+        );
     }
 }

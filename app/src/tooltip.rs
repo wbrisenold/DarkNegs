@@ -5,7 +5,10 @@
 
 use std::cell::Cell;
 
-use gpui::{AnyView, App, AppContext, Context, Hsla, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::FluentBuilder, px};
+use gpui::{
+    AnyView, App, AppContext, Context, Hsla, IntoElement, ParentElement, Render, SharedString,
+    Styled, Window, div, prelude::FluentBuilder, px,
+};
 
 use crate::theme_gpui::GpuiTheme;
 
@@ -47,11 +50,30 @@ impl Render for Tip {
 }
 
 /// A builder for `.tooltip(…)` showing `text` in `theme`'s colours.
-pub fn tip(text: impl Into<SharedString>, theme: &GpuiTheme) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub fn tip(
+    text: impl Into<SharedString>,
+    theme: &GpuiTheme,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    let (ground, line, ink, family) = (theme.panel, theme.line, theme.label, theme.ui_family.clone());
+    let (ground, line, ink, family) = (
+        theme.panel,
+        theme.line,
+        theme.label,
+        theme.ui_family.clone(),
+    );
     move |_window, cx| {
-        let text = if QUIET.with(|q| q.get()) { SharedString::default() } else { text.clone() };
-        cx.new(|_| Tip { text, ground, line, ink, family: family.clone() }).into()
+        let text = if QUIET.with(|q| q.get()) {
+            SharedString::default()
+        } else {
+            text.clone()
+        };
+        cx.new(|_| Tip {
+            text,
+            ground,
+            line,
+            ink,
+            family: family.clone(),
+        })
+        .into()
     }
 }

@@ -215,7 +215,8 @@ pub fn thread_cpu() -> Option<f64> {
         }
         const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
         let mut t = Timespec { sec: 0, nsec: 0 };
-        (unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0).then(|| t.sec as f64 + t.nsec as f64 * 1e-9)
+        (unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0)
+            .then(|| t.sec as f64 + t.nsec as f64 * 1e-9)
     }
 }
 
@@ -229,7 +230,11 @@ impl Bench {
         use Step::*;
         if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "hold") {
             // The window idle for 20 s, for checks from outside (hit tests).
-            return Some(Bench::with_steps(out, shots, vec![WaitLoaded, WaitDeveloped, Hold(20_000), Write]));
+            return Some(Bench::with_steps(
+                out,
+                shots,
+                vec![WaitLoaded, WaitDeveloped, Hold(20_000), Write],
+            ));
         }
         if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "look") {
             // The look-parity states in every theme (`NEGS_BENCH_THEMES`,
@@ -238,49 +243,134 @@ impl Bench {
             use negs_app::compare::Layout;
             use negs_app::model::Pane;
             let themes: Vec<ThemeName> = match std::env::var("NEGS_BENCH_THEMES") {
-                Ok(list) => list.split(',').filter_map(|k| ThemeName::parse(k.trim())).collect(),
+                Ok(list) => list
+                    .split(',')
+                    .filter_map(|k| ThemeName::parse(k.trim()))
+                    .collect(),
                 Err(_) => ThemeName::ALL.to_vec(),
             };
-            let only: Option<Vec<String>> = std::env::var("NEGS_BENCH_STATES").ok().map(|l| l.split(',').map(|s| s.trim().to_string()).collect());
+            let only: Option<Vec<String>> = std::env::var("NEGS_BENCH_STATES")
+                .ok()
+                .map(|l| l.split(',').map(|s| s.trim().to_string()).collect());
             let want = |state: &str| only.as_ref().is_none_or(|o| o.iter().any(|s| s == state));
             let mut steps = vec![WaitLoaded, WaitDeveloped, WaitThumbs(30.0), Hold(400)];
             for theme in themes {
                 let key = theme.key();
-                let name = |state: &str| -> &'static str { Box::leak(format!("{state}-{key}").into_boxed_str()) };
+                let name = |state: &str| -> &'static str {
+                    Box::leak(format!("{state}-{key}").into_boxed_str())
+                };
                 steps.extend([Theme(theme), Hold(400)]);
                 if want("photo") {
                     steps.extend([Shot(name("photo"))]);
                 }
                 if want("tray-film") {
-                    steps.extend([Tray(Some(false)), WaitThumbs(20.0), Hold(800), Shot(name("tray-film")), Tray(None), Hold(200)]);
+                    steps.extend([
+                        Tray(Some(false)),
+                        WaitThumbs(20.0),
+                        Hold(800),
+                        Shot(name("tray-film")),
+                        Tray(None),
+                        Hold(200),
+                    ]);
                 }
                 if want("tray-paper") {
-                    steps.extend([Tray(Some(true)), WaitThumbs(20.0), Hold(800), Shot(name("tray-paper")), Tray(None), Hold(200)]);
+                    steps.extend([
+                        Tray(Some(true)),
+                        WaitThumbs(20.0),
+                        Hold(800),
+                        Shot(name("tray-paper")),
+                        Tray(None),
+                        Hold(200),
+                    ]);
                 }
                 if want("presets") {
-                    steps.extend([Pane(Pane::Presets), WaitThumbs(20.0), Hold(600), Shot(name("presets")), ApplyPreset(1), WaitDeveloped, Hold(600), Shot(name("presets-applied")), Pane(Pane::Adjustments), Hold(200)]);
+                    steps.extend([
+                        Pane(Pane::Presets),
+                        WaitThumbs(20.0),
+                        Hold(600),
+                        Shot(name("presets")),
+                        ApplyPreset(1),
+                        WaitDeveloped,
+                        Hold(600),
+                        Shot(name("presets-applied")),
+                        Pane(Pane::Adjustments),
+                        Hold(200),
+                    ]);
                 }
                 if want("grid") {
-                    steps.extend([OpenGrid(None), WaitFlight, Select, WaitThumbs(20.0), Hold(500), Shot(name("grid")), CloseGrid(None), WaitFlight, Hold(300)]);
+                    steps.extend([
+                        OpenGrid(None),
+                        WaitFlight,
+                        Select,
+                        WaitThumbs(20.0),
+                        Hold(500),
+                        Shot(name("grid")),
+                        CloseGrid(None),
+                        WaitFlight,
+                        Hold(300),
+                    ]);
                 }
                 if want("compare") {
-                    steps.extend([Compare(Some((false, Layout::SideBySide))), Hold(2500), Shot(name("compare")), Compare(None), Compare(Some((false, Layout::Slider))), Hold(1500), Shot(name("compare-slider")), Compare(None), Hold(300)]);
+                    steps.extend([
+                        Compare(Some((false, Layout::SideBySide))),
+                        Hold(2500),
+                        Shot(name("compare")),
+                        Compare(None),
+                        Compare(Some((false, Layout::Slider))),
+                        Hold(1500),
+                        Shot(name("compare-slider")),
+                        Compare(None),
+                        Hold(300),
+                    ]);
                 }
                 if want("crop") {
-                    steps.extend([Crop(None), Hold(800), Shot(name("crop")), Crop(Some(false)), WaitDeveloped, Hold(200)]);
+                    steps.extend([
+                        Crop(None),
+                        Hold(800),
+                        Shot(name("crop")),
+                        Crop(Some(false)),
+                        WaitDeveloped,
+                        Hold(200),
+                    ]);
                 }
                 if want("states") {
-                    steps.extend([Small(1), Hold(400), Shot(name("updating")), Small(0), Small(2), Hold(400), Shot(name("failed")), Small(0), WaitDeveloped, Small(3), Hold(500), Shot(name("empty")), Small(0), Hold(400)]);
+                    steps.extend([
+                        Small(1),
+                        Hold(400),
+                        Shot(name("updating")),
+                        Small(0),
+                        Small(2),
+                        Hold(400),
+                        Shot(name("failed")),
+                        Small(0),
+                        WaitDeveloped,
+                        Small(3),
+                        Hold(500),
+                        Shot(name("empty")),
+                        Small(0),
+                        Hold(400),
+                    ]);
                 }
                 if want("settings") {
                     use crate::settings_window::Tab;
-                    for (tab, t) in [(Tab::Photographs, "settings-photographs"), (Tab::Speed, "settings-speed"), (Tab::Upkeep, "settings-upkeep"), (Tab::Look, "settings-look")] {
+                    for (tab, t) in [
+                        (Tab::Photographs, "settings-photographs"),
+                        (Tab::Speed, "settings-speed"),
+                        (Tab::Upkeep, "settings-upkeep"),
+                        (Tab::Look, "settings-look"),
+                    ] {
                         steps.extend([Settings(Some(tab)), Hold(700), Shot(name(t))]);
                     }
                     steps.extend([Settings(Some(Tab::Photographs)), Settings(None), Hold(400)]);
                 }
                 if want("export") {
-                    steps.extend([Card(true), Hold(500), Shot(name("export-card")), Card(false), Hold(200)]);
+                    steps.extend([
+                        Card(true),
+                        Hold(500),
+                        Shot(name("export-card")),
+                        Card(false),
+                        Hold(200),
+                    ]);
                 }
             }
             steps.extend([Theme(ThemeName::Darkroom), Hold(200), Write]);
@@ -294,14 +384,40 @@ impl Bench {
             // the in-window menu bar's Photo › Rating open.
             use crate::settings_window::Tab;
             let mut steps = vec![WaitLoaded, WaitDeveloped, Hold(400)];
-            for (tab, name) in [(Tab::Photographs, "settings-photographs"), (Tab::Speed, "settings-speed"), (Tab::Upkeep, "settings-upkeep"), (Tab::Look, "settings-look")] {
+            for (tab, name) in [
+                (Tab::Photographs, "settings-photographs"),
+                (Tab::Speed, "settings-speed"),
+                (Tab::Upkeep, "settings-upkeep"),
+                (Tab::Look, "settings-look"),
+            ] {
                 steps.extend([Settings(Some(tab)), Hold(700), Shot(name)]);
             }
-            steps.extend([Theme(ThemeName::LightTable), Hold(500), Shot("settings-look-light-table"), Theme(ThemeName::PlainDark), Hold(500), Shot("settings-look-plain-dark"), Theme(ThemeName::Darkroom)]);
+            steps.extend([
+                Theme(ThemeName::LightTable),
+                Hold(500),
+                Shot("settings-look-light-table"),
+                Theme(ThemeName::PlainDark),
+                Hold(500),
+                Shot("settings-look-plain-dark"),
+                Theme(ThemeName::Darkroom),
+            ]);
             steps.extend([Settings(Some(Tab::Photographs)), Settings(None), Hold(400)]);
             // With the tiles off, the film's name opens the stock menu.
-            steps.extend([StockMenu(true), Hold(500), Shot("stock-menu-tiles-off"), StockMenu(false)]);
-            steps.extend([MenuBar(Some(("Photo", Some(2)))), Hold(500), Shot("menu-photo-rating"), MenuBar(Some(("File", None))), Hold(400), Shot("menu-file"), MenuBar(None)]);
+            steps.extend([
+                StockMenu(true),
+                Hold(500),
+                Shot("stock-menu-tiles-off"),
+                StockMenu(false),
+            ]);
+            steps.extend([
+                MenuBar(Some(("Photo", Some(2)))),
+                Hold(500),
+                Shot("menu-photo-rating"),
+                MenuBar(Some(("File", None))),
+                Hold(400),
+                Shot("menu-file"),
+                MenuBar(None),
+            ]);
             steps.push(Write);
             return Some(Bench::with_steps(out, shots, steps));
         }
@@ -312,20 +428,80 @@ impl Bench {
             let side = std::env::var("NEGS_BENCH_SIDE").unwrap_or_default();
             let mut steps = vec![WaitLoaded, WaitDeveloped, Report(6)];
             match side.as_str() {
-                "mac1" => steps.extend([OpenItem(0), WaitDeveloped, Num(EV, 0.7), CropSquare, OpenItem(1), WaitDeveloped, Key(LibraryKey::Rate(3)), OpenItem(2), WaitDeveloped, Key(LibraryKey::Pick)]),
-                "pc" => steps.extend([OpenItem(3), WaitDeveloped, Key(LibraryKey::Rate(5)), OpenItem(4), WaitDeveloped, Num(EV, -0.3), Key(LibraryKey::Reject)]),
+                "mac1" => steps.extend([
+                    OpenItem(0),
+                    WaitDeveloped,
+                    Num(EV, 0.7),
+                    CropSquare,
+                    OpenItem(1),
+                    WaitDeveloped,
+                    Key(LibraryKey::Rate(3)),
+                    OpenItem(2),
+                    WaitDeveloped,
+                    Key(LibraryKey::Pick),
+                ]),
+                "pc" => steps.extend([
+                    OpenItem(3),
+                    WaitDeveloped,
+                    Key(LibraryKey::Rate(5)),
+                    OpenItem(4),
+                    WaitDeveloped,
+                    Num(EV, -0.3),
+                    Key(LibraryKey::Reject),
+                ]),
                 _ => {}
             }
-            steps.extend([SaveLibrary, OpenItem(0), WaitDeveloped, Report(6), OpenItem(4), WaitDeveloped, Report(6), Write]);
+            steps.extend([
+                SaveLibrary,
+                OpenItem(0),
+                WaitDeveloped,
+                Report(6),
+                OpenItem(4),
+                WaitDeveloped,
+                Report(6),
+                Write,
+            ]);
             return Some(Bench::with_steps(out, shots, steps));
         }
         if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "export") {
             // The export card, single and batch, then a real export of the
             // open photograph with grain and glare off (pixel compares).
-            let mut steps = vec![WaitLoaded, WaitDeveloped, Param("film_render.grain.active", false), Param("print_render.glare.active", false), WaitDeveloped, SaveLibrary, Hold(400)];
+            let mut steps = vec![
+                WaitLoaded,
+                WaitDeveloped,
+                Param("film_render.grain.active", false),
+                Param("print_render.glare.active", false),
+                WaitDeveloped,
+                SaveLibrary,
+                Hold(400),
+            ];
             steps.extend([Card(true), Hold(500), Shot("export-card"), Card(false)]);
-            steps.extend([Theme(ThemeName::LightTable), Card(true), Hold(400), Shot("export-card-light-table"), Card(false), Theme(ThemeName::PlainDark), Card(true), Hold(400), Shot("export-card-plain-dark"), Card(false), Theme(ThemeName::Darkroom)]);
-            steps.extend([OpenGrid(None), WaitFlight, Select, Hold(300), Card(true), Hold(500), Shot("export-card-batch"), Card(false), CloseGrid(None), WaitFlight, Hold(300)]);
+            steps.extend([
+                Theme(ThemeName::LightTable),
+                Card(true),
+                Hold(400),
+                Shot("export-card-light-table"),
+                Card(false),
+                Theme(ThemeName::PlainDark),
+                Card(true),
+                Hold(400),
+                Shot("export-card-plain-dark"),
+                Card(false),
+                Theme(ThemeName::Darkroom),
+            ]);
+            steps.extend([
+                OpenGrid(None),
+                WaitFlight,
+                Select,
+                Hold(300),
+                Card(true),
+                Hold(500),
+                Shot("export-card-batch"),
+                Card(false),
+                CloseGrid(None),
+                WaitFlight,
+                Hold(300),
+            ]);
             steps.extend([ExportHere, Hold(300), Write]);
             if shots.is_none() {
                 steps.retain(|s| !matches!(s, Shot(_)));
@@ -334,17 +510,98 @@ impl Bench {
         }
         if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "print") {
             let mut steps = vec![WaitLoaded, WaitDeveloped, Hold(600), Shot("print-darkroom")];
-            steps.extend([Theme(ThemeName::LightTable), Hold(400), Shot("print-light-table"), Theme(ThemeName::PlainDark), Hold(400), Shot("print-plain-dark")]);
-            steps.extend([Theme(ThemeName::Darkroom), Sheet("black"), BlackBorder(true), WaitDeveloped, Hold(600), Shot("print-black-border-on-black")]);
-            steps.extend([BlackBorder(false), Sheet(""), WaitDeveloped, Crop(None), Hold(800), Shot("crop"), Straighten(4.5), Hold(800), Shot("crop-straighten"), Crop(Some(false)), WaitDeveloped]);
-            steps.extend([ImageOnly(true), Hold(500), Shot("image-only"), ImageOnly(false), UpsideDown(true), Hold(500), Shot("upside-down"), UpsideDown(false), Hold(200)]);
+            steps.extend([
+                Theme(ThemeName::LightTable),
+                Hold(400),
+                Shot("print-light-table"),
+                Theme(ThemeName::PlainDark),
+                Hold(400),
+                Shot("print-plain-dark"),
+            ]);
+            steps.extend([
+                Theme(ThemeName::Darkroom),
+                Sheet("black"),
+                BlackBorder(true),
+                WaitDeveloped,
+                Hold(600),
+                Shot("print-black-border-on-black"),
+            ]);
+            steps.extend([
+                BlackBorder(false),
+                Sheet(""),
+                WaitDeveloped,
+                Crop(None),
+                Hold(800),
+                Shot("crop"),
+                Straighten(4.5),
+                Hold(800),
+                Shot("crop-straighten"),
+                Crop(Some(false)),
+                WaitDeveloped,
+            ]);
+            steps.extend([
+                ImageOnly(true),
+                Hold(500),
+                Shot("image-only"),
+                ImageOnly(false),
+                UpsideDown(true),
+                Hold(500),
+                Shot("upside-down"),
+                UpsideDown(false),
+                Hold(200),
+            ]);
             use negs_app::compare::Layout;
-            steps.extend([Compare(Some((false, Layout::SideBySide))), Hold(2500), Shot("compare-side-by-side"), Compare(None), Compare(Some((false, Layout::Slider))), Hold(1500), Shot("compare-slider")]);
-            steps.extend([ZoomActual(true), Hold(1500), Shot("compare-slider-100"), ZoomActual(false), Compare(None), Compare(Some((true, Layout::SideBySide))), Hold(3000), Shot("compare-original"), Compare(None), Hold(300)]);
+            steps.extend([
+                Compare(Some((false, Layout::SideBySide))),
+                Hold(2500),
+                Shot("compare-side-by-side"),
+                Compare(None),
+                Compare(Some((false, Layout::Slider))),
+                Hold(1500),
+                Shot("compare-slider"),
+            ]);
+            steps.extend([
+                ZoomActual(true),
+                Hold(1500),
+                Shot("compare-slider-100"),
+                ZoomActual(false),
+                Compare(None),
+                Compare(Some((true, Layout::SideBySide))),
+                Hold(3000),
+                Shot("compare-original"),
+                Compare(None),
+                Hold(300),
+            ]);
             // Crop and Compare in the other two themes the gate asks for.
-            for (theme, crop, compare) in [(ThemeName::LightTable, "crop-light-table", "compare-light-table"), (ThemeName::PlainDark, "crop-plain-dark", "compare-plain-dark")] {
-                steps.extend([Theme(theme), Hold(300), Crop(None), Straighten(4.5), Hold(800), Shot(crop), Crop(Some(false)), WaitDeveloped]);
-                steps.extend([Compare(Some((false, Layout::SideBySide))), Hold(2500), Shot(compare), Compare(None), Hold(300)]);
+            for (theme, crop, compare) in [
+                (
+                    ThemeName::LightTable,
+                    "crop-light-table",
+                    "compare-light-table",
+                ),
+                (
+                    ThemeName::PlainDark,
+                    "crop-plain-dark",
+                    "compare-plain-dark",
+                ),
+            ] {
+                steps.extend([
+                    Theme(theme),
+                    Hold(300),
+                    Crop(None),
+                    Straighten(4.5),
+                    Hold(800),
+                    Shot(crop),
+                    Crop(Some(false)),
+                    WaitDeveloped,
+                ]);
+                steps.extend([
+                    Compare(Some((false, Layout::SideBySide))),
+                    Hold(2500),
+                    Shot(compare),
+                    Compare(None),
+                    Hold(300),
+                ]);
             }
             steps.extend([Theme(ThemeName::Darkroom), Hold(300), Write]);
             if shots.is_none() {
@@ -355,11 +612,33 @@ impl Bench {
         if std::env::var("NEGS_BENCH_TOUR").is_ok_and(|t| t == "large") {
             // Nothing waits for thumbnails: the point is how the window does
             // while they're coming. Nothing is marked either.
-            let mut steps = vec![WaitLoaded, Hold(1000), Idle(10.0, "large_idle"), StripFling(4.0, "large_strip"), CentreStrip, Hold(300)];
+            let mut steps = vec![
+                WaitLoaded,
+                Hold(1000),
+                Idle(10.0, "large_idle"),
+                StripFling(4.0, "large_strip"),
+                CentreStrip,
+                Hold(300),
+            ];
             // The first opening (unmeasured) lays the grid out; a measured
             // fling, then a measured fold and opening.
-            steps.extend([OpenGrid(None), WaitFlight, Hold(300), GridFling(6.0, "large_grid"), CloseGrid(Some("large_flight_fold")), WaitFlight, Hold(300)]);
-            steps.extend([OpenGrid(Some("large_flight_open")), WaitFlight, Hold(300), CloseGrid(None), WaitFlight, Hold(300)]);
+            steps.extend([
+                OpenGrid(None),
+                WaitFlight,
+                Hold(300),
+                GridFling(6.0, "large_grid"),
+                CloseGrid(Some("large_flight_fold")),
+                WaitFlight,
+                Hold(300),
+            ]);
+            steps.extend([
+                OpenGrid(Some("large_flight_open")),
+                WaitFlight,
+                Hold(300),
+                CloseGrid(None),
+                WaitFlight,
+                Hold(300),
+            ]);
             steps.push(Measure(Some("large_open")));
             for n in [1, 2, 3] {
                 steps.extend([OpenItem(n), WaitDeveloped]);
@@ -367,17 +646,83 @@ impl Bench {
             steps.extend([Measure(None), Idle(10.0, "large_idle_after"), Write]);
             return Some(Bench::with_steps(out, shots, steps));
         }
-        let mut steps = vec![WaitLoaded, WaitThumbs(150.0), Mark, Hold(400), Shot("strip"), StripFling(4.0, "strip"), CentreStrip, Hold(300)];
+        let mut steps = vec![
+            WaitLoaded,
+            WaitThumbs(150.0),
+            Mark,
+            Hold(400),
+            Shot("strip"),
+            StripFling(4.0, "strip"),
+            CentreStrip,
+            Hold(300),
+        ];
         // A first opening to warm the grid's thumbnails, then settle.
-        steps.extend([OpenGrid(None), WaitFlight, WaitThumbs(150.0), CloseGrid(None), WaitFlight, Hold(500)]);
+        steps.extend([
+            OpenGrid(None),
+            WaitFlight,
+            WaitThumbs(150.0),
+            CloseGrid(None),
+            WaitFlight,
+            Hold(500),
+        ]);
         for _ in 0..5 {
-            steps.extend([OpenGrid(Some("flight_open")), WaitFlight, Hold(250), CloseGrid(Some("flight_fold")), WaitFlight, Hold(250)]);
+            steps.extend([
+                OpenGrid(Some("flight_open")),
+                WaitFlight,
+                Hold(250),
+                CloseGrid(Some("flight_fold")),
+                WaitFlight,
+                Hold(250),
+            ]);
         }
-        steps.extend([OpenGrid(None), WaitFlight, Select, Hold(400), Shot("grid"), GridFling(6.0, "grid"), Hold(300)]);
-        steps.extend([Filtered(true), Hold(400), Shot("grid-filtered"), Filtered(false), Hold(200)]);
-        steps.extend([Theme(ThemeName::ContactSheet), Hold(400), Shot("grid-contact-sheet"), Theme(ThemeName::LightTable), Hold(400), Shot("grid-light-table")]);
-        steps.extend([Theme(ThemeName::Darkroom), Hold(300), CloseGrid(None), Freeze(0.45), Hold(300), Shot("fold-midflight"), Unfreeze, WaitFlight, Hold(300)]);
-        steps.extend([OpenGrid(None), Freeze(0.4), Hold(300), Shot("open-midflight"), Unfreeze, WaitFlight, Hold(200), CloseGrid(None), WaitFlight, Hold(300), Write]);
+        steps.extend([
+            OpenGrid(None),
+            WaitFlight,
+            Select,
+            Hold(400),
+            Shot("grid"),
+            GridFling(6.0, "grid"),
+            Hold(300),
+        ]);
+        steps.extend([
+            Filtered(true),
+            Hold(400),
+            Shot("grid-filtered"),
+            Filtered(false),
+            Hold(200),
+        ]);
+        steps.extend([
+            Theme(ThemeName::ContactSheet),
+            Hold(400),
+            Shot("grid-contact-sheet"),
+            Theme(ThemeName::LightTable),
+            Hold(400),
+            Shot("grid-light-table"),
+        ]);
+        steps.extend([
+            Theme(ThemeName::Darkroom),
+            Hold(300),
+            CloseGrid(None),
+            Freeze(0.45),
+            Hold(300),
+            Shot("fold-midflight"),
+            Unfreeze,
+            WaitFlight,
+            Hold(300),
+        ]);
+        steps.extend([
+            OpenGrid(None),
+            Freeze(0.4),
+            Hold(300),
+            Shot("open-midflight"),
+            Unfreeze,
+            WaitFlight,
+            Hold(200),
+            CloseGrid(None),
+            WaitFlight,
+            Hold(300),
+            Write,
+        ]);
         if shots.is_none() {
             steps.retain(|s| !matches!(s, Shot(_)));
         }
@@ -415,7 +760,10 @@ impl Bench {
     pub fn frame_start(&mut self) {
         let now = Instant::now();
         if let (Some(phase), Some(last)) = (self.phase, self.last_frame) {
-            self.intervals.entry(phase).or_default().push((now - last).as_secs_f64() * 1000.0);
+            self.intervals
+                .entry(phase)
+                .or_default()
+                .push((now - last).as_secs_f64() * 1000.0);
         }
         self.last_frame = self.phase.map(|_| now);
         self.frame_started = Some(now);
@@ -424,7 +772,10 @@ impl Bench {
     /// The render pass is built.
     pub fn frame_end(&mut self) {
         if let (Some(phase), Some(start)) = (self.phase, self.frame_started.take()) {
-            self.builds.entry(phase).or_default().push(start.elapsed().as_secs_f64() * 1000.0);
+            self.builds
+                .entry(phase)
+                .or_default()
+                .push(start.elapsed().as_secs_f64() * 1000.0);
         }
     }
 
@@ -469,25 +820,44 @@ impl Bench {
             self.step_started = Instant::now();
         }
         let in_step = self.step_started.elapsed();
-        let Some(step) = self.steps.get(self.at).cloned() else { return };
+        let Some(step) = self.steps.get(self.at).cloned() else {
+            return;
+        };
         if !matches!(step, Step::Idle(..)) {
             window.request_animation_frame();
         }
         if self.step_frames % 120 == 1 {
             eprintln!(
                 "bench: step {} {:?} frame {} library {} source {} first_render {} failed {} strip {} outstanding {} in_grid {}",
-                self.at, step, self.step_frames, app.model.shelf.library.is_some(), app.model.source.is_some(), app.model.first_render_shown,
-                app.model.render_failed, app.strip.cells.len(), app.thumbs.outstanding(), app.model.shelf.in_grid
+                self.at,
+                step,
+                self.step_frames,
+                app.model.shelf.library.is_some(),
+                app.model.source.is_some(),
+                app.model.first_render_shown,
+                app.model.render_failed,
+                app.strip.cells.len(),
+                app.thumbs.outstanding(),
+                app.model.shelf.in_grid
             );
         }
         if self.started.elapsed() > Duration::from_secs(600) {
-            self.notes.push(format!("timed out at step {} ({step:?})", self.at));
+            self.notes
+                .push(format!("timed out at step {} ({step:?})", self.at));
             return self.write(app, cx);
         }
         match step {
             Step::WaitLoaded => {
-                if app.model.shelf.library.is_some() && app.model.source.is_some() && (app.model.first_render_shown || app.model.render_failed) && !app.strip.cells.is_empty() {
-                    self.notes.push(format!("loaded in {:.1} s, {} photographs", self.started.elapsed().as_secs_f64(), app.strip.cells.len()));
+                if app.model.shelf.library.is_some()
+                    && app.model.source.is_some()
+                    && (app.model.first_render_shown || app.model.render_failed)
+                    && !app.strip.cells.is_empty()
+                {
+                    self.notes.push(format!(
+                        "loaded in {:.1} s, {} photographs",
+                        self.started.elapsed().as_secs_f64(),
+                        app.strip.cells.len()
+                    ));
                     self.next();
                 }
             }
@@ -498,9 +868,15 @@ impl Bench {
                     (false, _) => self.quiet_since = None,
                     _ => {}
                 }
-                let settled = self.quiet_since.is_some_and(|t| t.elapsed() > Duration::from_secs(1));
+                let settled = self
+                    .quiet_since
+                    .is_some_and(|t| t.elapsed() > Duration::from_secs(1));
                 if settled || in_step.as_secs_f64() > max {
-                    self.notes.push(format!("thumbnails {} after {:.1} s", if settled { "settled" } else { "still coming" }, in_step.as_secs_f64()));
+                    self.notes.push(format!(
+                        "thumbnails {} after {:.1} s",
+                        if settled { "settled" } else { "still coming" },
+                        in_step.as_secs_f64()
+                    ));
                     self.next();
                 }
             }
@@ -526,7 +902,9 @@ impl Bench {
                 self.next();
             }
             Step::Shot(name) => {
-                let Some(dir) = self.shots.clone() else { return self.next() };
+                let Some(dir) = self.shots.clone() else {
+                    return self.next();
+                };
                 // A few frames on screen first.
                 if self.step_frames == 4 {
                     let _ = std::fs::write(dir.join(format!("{name}.ready")), b"");
@@ -547,7 +925,11 @@ impl Bench {
                 // Back and forth over the row at 2400 DIP/s.
                 let span = (app.strip.layout.width - app.strip.visible_width()).max(1.0);
                 let travel = (2400.0 * t) % (2.0 * span);
-                let x = if travel < span { travel } else { 2.0 * span - travel };
+                let x = if travel < span {
+                    travel
+                } else {
+                    2.0 * span - travel
+                };
                 app.strip.set_scroll(x);
                 crate::strip::request_now(app);
                 if t >= secs {
@@ -648,7 +1030,12 @@ impl Bench {
                 }
             }
             Step::WaitDeveloped => {
-                if (app.model.image.is_some() && app.model.badge().is_none() && in_step > Duration::from_millis(300)) || app.model.render_failed || in_step > Duration::from_secs(60) {
+                if (app.model.image.is_some()
+                    && app.model.badge().is_none()
+                    && in_step > Duration::from_millis(300))
+                    || app.model.render_failed
+                    || in_step > Duration::from_secs(60)
+                {
                     self.next();
                 }
             }
@@ -701,7 +1088,11 @@ impl Bench {
                     Some((false, layout)) => {
                         let items = app.model.shown_items();
                         if let (Some(a), Some(b)) = (items.first(), items.get(1)) {
-                            app.model.compare(a.clone(), b.clone(), negs_app::compare::Origin::Photo);
+                            app.model.compare(
+                                a.clone(),
+                                b.clone(),
+                                negs_app::compare::Origin::Photo,
+                            );
                             app.model.set_compare_layout(layout);
                         }
                     }
@@ -738,17 +1129,37 @@ impl Bench {
                     match std::env::var_os("NEGS_BENCH_EXPORT_DIR") {
                         Some(dir) => {
                             let choices = crate::export_card::Choices::from_prefs(&app.model.prefs);
-                            let path = std::path::PathBuf::from(dir).join(app.model.default_name(choices.format));
-                            self.notes.push(format!("export {} with {:?}", path.display(), choices.engine));
+                            let path = std::path::PathBuf::from(dir)
+                                .join(app.model.default_name(choices.format));
+                            self.notes.push(format!(
+                                "export {} with {:?}",
+                                path.display(),
+                                choices.engine
+                            ));
                             self.export_started = Some(Instant::now());
-                            app.model.export(path, choices.engine, choices.size(), choices.settings());
+                            app.model.export(
+                                path,
+                                choices.engine,
+                                choices.size(),
+                                choices.settings(),
+                            );
                             app.after_model_update(cx);
                         }
-                        None => self.notes.push("ExportHere: NEGS_BENCH_EXPORT_DIR unset".into()),
+                        None => self
+                            .notes
+                            .push("ExportHere: NEGS_BENCH_EXPORT_DIR unset".into()),
                     }
-                } else if (!app.model.exporting && !app.model.saving && in_step > Duration::from_millis(500)) || in_step > Duration::from_secs(600) {
+                } else if (!app.model.exporting
+                    && !app.model.saving
+                    && in_step > Duration::from_millis(500))
+                    || in_step > Duration::from_secs(600)
+                {
                     if let Some(started) = self.export_started.take() {
-                        self.notes.push(format!("export ended after {:.1} s: {}", started.elapsed().as_secs_f64(), app.model.status));
+                        self.notes.push(format!(
+                            "export ended after {:.1} s: {}",
+                            started.elapsed().as_secs_f64(),
+                            app.model.status
+                        ));
                     }
                     self.next();
                 }
@@ -784,13 +1195,29 @@ impl Bench {
                 let open = app.model.library_item();
                 let items = app.model.shown_items();
                 for item in items.iter().take(n) {
-                    let name = item.photo.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    let Some(library) = app.model.shelf.library.as_ref() else { break };
+                    let name = item
+                        .photo
+                        .file_name()
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let Some(library) = app.model.shelf.library.as_ref() else {
+                        break;
+                    };
                     let summary = library.summary(item);
-                    let mut line = format!("{name}: rating {} flag {:?} edited {}", summary.rating, summary.flag, summary.edited);
+                    let mut line = format!(
+                        "{name}: rating {} flag {:?} edited {}",
+                        summary.rating, summary.flag, summary.edited
+                    );
                     if open.as_ref() == Some(item) {
                         let c = app.model.state.crop;
-                        line += &format!(" (open: ev {} crop {:.3},{:.3} {:.3}×{:.3})", app.model.value("camera.exposure_compensation_ev"), c.rect.x, c.rect.y, c.rect.width, c.rect.height);
+                        line += &format!(
+                            " (open: ev {} crop {:.3},{:.3} {:.3}×{:.3})",
+                            app.model.value("camera.exposure_compensation_ev"),
+                            c.rect.x,
+                            c.rect.y,
+                            c.rect.width,
+                            c.rect.height
+                        );
                     }
                     self.notes.push(line);
                 }
@@ -832,7 +1259,8 @@ impl Bench {
                     1 => m.shows_activity = true,
                     2 => {
                         m.render_failed = true;
-                        m.develop_error = Some("The RAW file couldn’t be read: it ends early.".to_string());
+                        m.develop_error =
+                            Some("The RAW file couldn’t be read: it ends early.".to_string());
                     }
                     3 => self.hidden_source = m.source.take(),
                     _ => {
@@ -867,7 +1295,12 @@ impl Bench {
             Step::StockMenu(open) => {
                 if open {
                     app.model.set_previews(false);
-                    app.open_stock_menu(false, false, gpui::point(gpui::px(320.0), gpui::px(120.0)), cx);
+                    app.open_stock_menu(
+                        false,
+                        false,
+                        gpui::point(gpui::px(320.0), gpui::px(120.0)),
+                        cx,
+                    );
                 } else {
                     app.close_menu();
                     app.model.set_previews(true);
@@ -878,8 +1311,16 @@ impl Bench {
             }
             Step::MenuBar(open) => {
                 app.menu_bar = open.and_then(|(title, sub)| {
-                    let menu = cx.get_menus()?.iter().position(|m| crate::menu_bar::plain(m.name.as_ref()).0 == title)?;
-                    Some(crate::menu_bar::Open { menu, sub, hot: sub, ..crate::menu_bar::Open::mouse(menu) })
+                    let menu = cx
+                        .get_menus()?
+                        .iter()
+                        .position(|m| crate::menu_bar::plain(m.name.as_ref()).0 == title)?;
+                    Some(crate::menu_bar::Open {
+                        menu,
+                        sub,
+                        hot: sub,
+                        ..crate::menu_bar::Open::mouse(menu)
+                    })
                 });
                 cx.notify();
                 self.next();
@@ -921,8 +1362,12 @@ impl Bench {
                 "sync_ms": summary(&mut wall),
                 "sync_cpu_ms": summary(&mut on_cpu),
             });
-            let entry = phases.entry(phase.to_string()).or_insert_with(|| serde_json::json!({}));
-            if let (Some(entry), serde_json::Value::Object(counted)) = (entry.as_object_mut(), counted) {
+            let entry = phases
+                .entry(phase.to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if let (Some(entry), serde_json::Value::Object(counted)) =
+                (entry.as_object_mut(), counted)
+            {
                 entry.extend(counted);
             }
         }
@@ -941,7 +1386,10 @@ impl Bench {
             "notes": self.notes,
             "phases": phases,
         });
-        let _ = std::fs::write(&self.out, serde_json::to_string_pretty(&report).unwrap_or_default());
+        let _ = std::fs::write(
+            &self.out,
+            serde_json::to_string_pretty(&report).unwrap_or_default(),
+        );
         self.at = self.steps.len();
         app.shutdown_cleanly();
         cx.quit();
@@ -950,7 +1398,12 @@ impl Bench {
 
 fn summary(values: &mut [f64]) -> serde_json::Value {
     values.sort_by(f64::total_cmp);
-    let at = |q: f64| values.get(((values.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(0.0);
+    let at = |q: f64| {
+        values
+            .get(((values.len() as f64 - 1.0) * q).round() as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
     serde_json::json!({"median": at(0.5), "p95": at(0.95), "p99": at(0.99), "max": at(1.0)})
 }
 
@@ -965,11 +1418,19 @@ fn flung(t: f64, max: f64) -> f64 {
     for fling in 0..8 {
         let dt = (t - start).clamp(0.0, FLING);
         let d = distance(dt);
-        let next = if fling < 4 { (y + d).min(max) } else { (y - d).max(0.0) };
+        let next = if fling < 4 {
+            (y + d).min(max)
+        } else {
+            (y - d).max(0.0)
+        };
         if t < start + FLING {
             return next;
         }
-        y = if fling < 4 { (y + distance(FLING)).min(max) } else { (y - distance(FLING)).max(0.0) };
+        y = if fling < 4 {
+            (y + distance(FLING)).min(max)
+        } else {
+            (y - distance(FLING)).max(0.0)
+        };
         start += FLING;
     }
     y
@@ -992,7 +1453,9 @@ fn mark(app: &mut NegsApp) {
     let advance = app.model.prefs.library.advance_after_rating;
     app.model.prefs.library.advance_after_rating = false;
     for (index, keys) in marks {
-        let Some(item) = items.get(index) else { continue };
+        let Some(item) = items.get(index) else {
+            continue;
+        };
         app.model.shelf.selection.select(item);
         for key in keys {
             app.model.library_key(*key);
