@@ -189,6 +189,8 @@ struct FileChange {
     photo: PathBuf,
     before: Option<Vec<u8>>,
     after: Option<Vec<u8>>,
+    before_backup: Option<Vec<u8>>,
+    after_backup: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug)]
@@ -229,26 +231,29 @@ fn signature(path: &Path) -> Option<(PathBuf, u64, i64)> {
 /// Keeps each sidecar's bytes before an action first touches it.
 #[derive(Default)]
 struct Recorder {
-    before: Vec<(PathBuf, Option<Vec<u8>>)>,
+    before: Vec<(PathBuf, Option<Vec<u8>>, Option<Vec<u8>>)>,
 }
 
 impl Recorder {
     fn touch(&mut self, photo: &Path) {
-        if !self.before.iter().any(|(p, _)| p == photo) {
-            self.before.push((photo.to_path_buf(), sidecar::read_bytes(photo).ok().flatten()));
+        if !self.before.iter().any(|(p, _, _)| p == photo) {
+            self.before.push((
+                photo.to_path_buf(),
+                sidecar::read_bytes(photo).ok().flatten(),
+                std::fs::read(sidecar::backup_path(photo)).ok(),
+            ));
         }
     }
 
     fn photos(&self) -> Vec<PathBuf> {
-        self.before.iter().map(|(p, _)| p.clone()).collect()
+        self.before.iter().map(|(p, _, _)| p.clone()).collect()
     }
 
     fn finish(self) -> Vec<FileChange> {
-        self.before
-            .into_iter()
-            .filter_map(|(photo, before)| {
+        self.before.into_iter().filter_map(|(photo, before, before_backup)| {
                 let after = sidecar::read_bytes(&photo).ok().flatten();
-                (before != after).then_some(FileChange { photo, before, after })
+                let after_backup = std::fs::read(sidecar::backup_path(&photo)).ok();
+                (before != after || before_backup != after_backup).then_some(FileChange { photo, before, after, before_backup, after_backup })
             })
             .collect()
     }
@@ -1752,9 +1757,11 @@ impl Library {
                 let mut restored: HashSet<PathBuf> = HashSet::new();
                 // A file still as the step left it goes back byte for byte.
                 for change in &step.files {
-                    if sidecar::read_bytes(&change.photo).ok().flatten() == change.after {
+                    if sidecar::read_bytes(&change.photo).ok().flatten() == change.after
+                        && std::fs::read(sidecar::backup_path(&change.photo)).ok() == change.after_backup
+                    {
                         recorder.touch(&change.photo);
-                        if sidecar::write_bytes(&change.photo, change.before.as_deref()).is_ok() {
+                        if restore_file_change(change).is_ok() {
                             restored.insert(change.photo.clone());
                         }
                     }
@@ -1842,7 +1849,7 @@ impl Library {
                 continue;
             }
             recorder.touch(&change.photo);
-            if let Err(e) = sidecar::write_bytes(&change.photo, change.before.as_deref()) {
+            if let Err(e) = restore_file_change(change) {
                 outcome.error.get_or_insert(format!("Edits to “{}” couldn’t be put back: {e}", file_name(&change.photo)));
             }
             self.reload(&change.photo);
@@ -1862,6 +1869,18 @@ impl Library {
             }
         }
         recorder.finish()
+    }
+}
+
+fn restore_file_change(change: &FileChange) -> std::io::Result<()> {
+    sidecar::write_bytes(&change.photo, change.before.as_deref())?;
+    let backup = sidecar::backup_path(&change.photo);
+    match &change.before_backup {
+        Some(bytes) => std::fs::write(backup, bytes),
+        None => match std::fs::remove_file(backup) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        },
     }
 }
 
