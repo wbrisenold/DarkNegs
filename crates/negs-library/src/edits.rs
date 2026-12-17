@@ -555,10 +555,11 @@ impl EditDefaults {
         if !factor.is_null() {
             restored.params.set_at(IMAGE_SIZE_FACTOR_PATH, factor.clone());
         }
-        // The inspector no longer edits Post tone or colour.
+        // Keep current Post defaults while restoring every known Post edit.
         let post = self.params.get("post");
-        if !post.is_null() {
-            restored.params.set_at("post", post.clone());
+        let saved_post = saved.params.get("post");
+        if !post.is_null() && !saved_post.is_null() {
+            restored.params.set_at("post", post.restoring(saved_post, &[]));
         }
         restored
     }
@@ -735,5 +736,19 @@ mod tests {
         assert_eq!(saved.state.params.at("post.film_expand.blacks"), &Json::Number(-6.5));
         assert_eq!(saved.state.params.at("post.film_expand.whites"), &Json::Number(64.0));
         assert_eq!(saved.state.params.at("post.film_expand.enabled"), &Json::Bool(true));
+    }
+
+    #[test]
+    fn restored_expand_settings_survive_library_defaults() {
+        let mut defaults = EditDefaults::for_table(&table());
+        defaults.params.set_at("post", Json::parse(br#"{"film_expand":{"enabled":false,"blacks":0,"whites":30,"mode":"mono"},"skin_shaper":{"global_sat":0,"global_dens":0}}"#).unwrap());
+        let saved = rich(r#"{"post":{"film_expand":{"enabled":true,"blacks":-6.5,"whites":64.0,"mode":"color"},"skin_shaper":{"global_sat":0.4,"global_dens":-0.2}}}"#);
+        let restored = defaults.restored(&saved);
+        assert_eq!(restored.params.at("post.film_expand.enabled"), &Json::Bool(true));
+        assert_eq!(restored.params.at("post.film_expand.blacks"), &Json::Number(-6.5));
+        assert_eq!(restored.params.at("post.film_expand.whites"), &Json::Number(64.0));
+        assert_eq!(restored.params.at("post.film_expand.mode"), &Json::String("color".into()));
+        assert_eq!(restored.params.at("post.skin_shaper.global_sat"), &Json::Number(0.4));
+        assert_eq!(restored.params.at("post.skin_shaper.global_dens"), &Json::Number(-0.2));
     }
 }
