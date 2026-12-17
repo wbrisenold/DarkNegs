@@ -555,12 +555,6 @@ impl EditDefaults {
         if !factor.is_null() {
             restored.params.set_at(IMAGE_SIZE_FACTOR_PATH, factor.clone());
         }
-        // Keep current Post defaults while restoring every known Post edit.
-        let post = self.params.get("post");
-        let saved_post = saved.params.get("post");
-        if !post.is_null() && !saved_post.is_null() {
-            restored.params.set_at("post", post.restoring(saved_post, &[]));
-        }
         restored
     }
 
