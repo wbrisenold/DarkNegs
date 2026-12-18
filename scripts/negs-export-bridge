@@ -4,6 +4,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 worker=${NEGS_EXPORT_WORKER_BINARY:-$root/target/release/spektrafilm}
+[[ -x "$worker" ]] || worker="$root/spektrafilm-worker"
 job=$(mktemp -d "${TMPDIR:-/tmp}/negs-export-bridge.XXXXXX")
 trap 'rm -rf "$job"' EXIT
 
