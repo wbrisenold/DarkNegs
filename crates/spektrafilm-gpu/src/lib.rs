@@ -298,6 +298,8 @@ pub trait PendingFilmChain {
 pub enum ChainOutput {
     /// The scan itself, as `try_run_film_chain` returns it.
     Scan,
+    /// Linear scan passed through custom output LUT before f32 readback.
+    ScanLut(Arc<ScanLut>),
     /// sRGB display bytes, as `preview::display_rgba` makes them from an
     /// sRGB scan: clipped, adjusted by `post` if any, encoded unless
     /// `encoded` says the scan is, and rounded to 8 bits.
@@ -312,6 +314,15 @@ pub enum ChainOutput {
     },
     /// Tiled export pass 1: sum grain USM masses over valid tile interior.
     GrainUsmSums { crop_x: u32, crop_y: u32, crop_w: u32, crop_h: u32 },
+}
+
+/// Linear output LUT, tetrahedrally sampled by resident GPU chain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScanLut {
+    pub size: u32,
+    pub rgba: Vec<[f32; 4]>,
+    pub input_to_rec709: [[f32; 3]; 3],
+    pub rec709_to_output: [[f32; 3]; 3],
 }
 
 /// Post adjustments for the display pass, as

@@ -68,6 +68,39 @@ pub fn apply(image: &mut ImageBuf, output_color_space: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// Compile Referent + AgX into LUT sampled by resident GPU export chain.
+pub(crate) fn gpu_scan_lut(output_color_space: &str) -> Result<spektrafilm_gpu::ScanLut, String> {
+    const SIZE: usize = 65;
+    let lut = match resolve_lut_path() {
+        Some(path) => load_cube(&path)?,
+        None => embedded_lut()?,
+    };
+    let to_e_gamut = crate::agx_blender::TO_E_GAMUT;
+    let from_e_gamut = colorspace::mat3_inverse(&to_e_gamut);
+    let log2_min = crate::agx_blender::LOG2_MIN;
+    let log2_span = crate::agx_blender::LOG2_MAX - log2_min;
+    let mut data = Vec::with_capacity(SIZE * SIZE * SIZE * 4);
+    for b in 0..SIZE {
+        for g in 0..SIZE {
+            for r in 0..SIZE {
+                let allocated = [r, g, b].map(|n| n as f64 / (SIZE - 1) as f64);
+                let e_gamut = allocated.map(|v| 2.0f64.powf(log2_min + v * log2_span));
+                let linear_rec709 = colorspace::mat3_vec_f64(&from_e_gamut, e_gamut);
+                let rendered = transform_rec709(&lut, linear_rec709);
+                data.push([rendered[0] as f32, rendered[1] as f32, rendered[2] as f32, 0.0]);
+            }
+        }
+    }
+    let srgb = RgbColourspace::output("sRGB");
+    let output = RgbColourspace::output(output_color_space);
+    Ok(spektrafilm_gpu::ScanLut {
+        size: SIZE as u32,
+        rgba: data,
+        input_to_rec709: colorspace::mat_f32(colorspace::icc_rgb_to_rgb(output, srgb)),
+        rec709_to_output: colorspace::mat_f32(colorspace::icc_rgb_to_rgb(srgb, output)),
+    })
+}
+
 /// [`apply`] with an already-loaded table, so the pixel path can be tested
 /// without an installed LUT.
 fn apply_with_lut(image: &mut ImageBuf, output_color_space: &str, lut: &Lut3d) {
@@ -79,15 +112,19 @@ fn apply_with_lut(image: &mut ImageBuf, output_color_space: &str, lut: &Lut3d) {
     image.data.par_chunks_exact_mut(3).for_each(|px| {
         let linear_rec709 =
             colorspace::mat3_vec_f64(&into_rec709, [to_f64(px[0]), to_f64(px[1]), to_f64(px[2])]);
-        let out = transplant(
-            referent_linear(lut, linear_rec709),
-            crate::agx_blender::tone(linear_rec709),
-        );
+        let out = transform_rec709(lut, linear_rec709);
         let display = colorspace::mat3_vec_f64(&from_rec709, out);
         for channel in 0..3 {
             px[channel] = from_f64(display[channel]);
         }
     });
+}
+
+fn transform_rec709(lut: &Lut3d, linear_rec709: [f64; 3]) -> [f64; 3] {
+    transplant(
+        referent_linear(lut, linear_rec709),
+        crate::agx_blender::tone(linear_rec709),
+    )
 }
 
 /// Locate the installed `LogC3` Referent LUT: `NEGS_REFERENT_LUT`, then a LUT
@@ -596,5 +633,36 @@ mod tests {
         assert!((logc3_encode_ei800(0.18) - 0.391_006_8).abs() < 1.0e-4);
         assert!((logc3_encode_ei800(0.0) - 0.092_809).abs() < 1.0e-6);
         assert!((logc3_encode_ei800(1.0) - 0.570_673).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn gpu_scan_lut_tracks_referent_agx_transform() {
+        let compiled = gpu_scan_lut("sRGB").expect("GPU LUT");
+        let lut = Lut3d::from_triplets(
+            compiled.size as usize,
+            compiled.rgba.iter().flat_map(|rgba| rgba[..3].iter().copied()).collect(),
+        );
+        let reference = resolve_lut_path().map_or_else(|| embedded_lut(), |path| load_cube(&path)).unwrap();
+        let mut worst = 0.0f64;
+        for i in 0..128 {
+            let x = f64::from(i);
+            let rgb = [
+                ((x * 0.754_877_666).fract() * 12.0).max(1e-4),
+                ((x * 0.569_840_296 + 0.23).fract() * 12.0).max(1e-4),
+                ((x * 0.438_579_021 + 0.61).fract() * 12.0).max(1e-4),
+            ];
+            let e_gamut = colorspace::mat3_vec_f64(&crate::agx_blender::TO_E_GAMUT, rgb);
+            let allocated = e_gamut.map(|v| {
+                ((v.max(1e-10).log2() - crate::agx_blender::LOG2_MIN)
+                    / (crate::agx_blender::LOG2_MAX - crate::agx_blender::LOG2_MIN))
+                    .clamp(0.0, 1.0)
+            });
+            let approx = lut.sample(allocated);
+            let expected = transform_rec709(&reference, rgb);
+            for c in 0..3 {
+                worst = worst.max((approx[c] - expected[c]).abs());
+            }
+        }
+        assert!(worst < 0.01, "GPU LUT approximation max error {worst}");
     }
 }

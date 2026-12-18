@@ -99,6 +99,7 @@ fn tiled_export_matches_whole_frame_byte_for_byte_on_gpu() {
 
     let mut params = RuntimeParams::default();
     params.io.apply_input_colour(&InputColour::raw("rawler"));
+    params.io.render_look = Some(spektrafilm_core::params::RenderLook::BlenderAgxBase);
     params.settings.serial_grain = false;
     // Keep halation & DIR off so no 150px-sigma IIR seg_len rounding masks grain/USM/glare/unsharp/Prep/Post parity.
     params.film_render.halation.active = false;
@@ -154,6 +155,44 @@ fn tiled_export_matches_whole_frame_byte_for_byte_on_gpu() {
             "CPU fallback: tiled grain differs from whole-frame grain; max_u8_diff={max_d} across {diff_px} pixels"
         );
     }
+}
+
+#[test]
+fn tiled_referent_gpu_lut_matches_whole_frame_output() {
+    let backend = spektrafilm_gpu::select_backend();
+    if !backend.is_gpu() {
+        eprintln!("GPU unavailable; Referent resident LUT comparison skipped");
+        return;
+    }
+    let data = data_dir();
+    let img = synthetic_scene(640, 440);
+    let mut params = RuntimeParams::default();
+    params.io.apply_input_colour(&InputColour::raw("rawler"));
+    params.io.render_look = Some(spektrafilm_core::params::RenderLook::ReferentAgx);
+    params.film_render.halation.active = false;
+    params.film_render.dir_couplers.active = false;
+    params.film_render.grain.active = false;
+    params.film_render.glare.active = false;
+    params.print_render.glare.active = false;
+    params.scanner.unsharp_mask = [0.0, 0.0];
+    let film = profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+    let paper = profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+    let pipeline = Pipeline::new_with_spectral(film, paper, params, &data).unwrap();
+    let post = PostParams::default();
+    let whole = whole_frame_rgb8(&img, &pipeline, &post, backend.as_ref());
+    let source = ExportSource::from_image(img);
+    let (_, _, tiled, report) = export_tiled_rgb8(
+        &source,
+        &pipeline,
+        &post,
+        backend.as_ref(),
+        90_000,
+        DEFAULT_MAX_TILE_HALO,
+    )
+    .unwrap();
+    assert!(report.total_tiles > 1);
+    let (max_d, diff_px) = max_diff(&whole, &tiled);
+    assert!(max_d <= 3, "Referent GPU LUT drift: max={max_d}, pixels={diff_px}");
 }
 
 #[test]

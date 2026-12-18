@@ -342,8 +342,8 @@ impl Pipeline {
         pipeline
     }
 
-    /// Apply custom look, encode output, then apply post edits.
-    pub(crate) fn finish_custom_output(&self, mut scan: ImageBuf) -> ImageBuf {
+    /// Apply custom look and silver retention. Export caller applies post edits once.
+    pub(crate) fn apply_custom_output_transform(&self, mut scan: ImageBuf) -> ImageBuf {
         let io = &self.params.io;
         match io.effective_render_look() {
             crate::params::RenderLook::BlenderAgxBase => {
@@ -359,7 +359,14 @@ impl Pipeline {
             }
             _ => {}
         }
-        self.apply_post(scan)
+        self.apply_silver_retention(&mut scan);
+        scan
+    }
+
+    pub(crate) fn finish_gpu_custom_output(&self, mut scan: ImageBuf) -> ImageBuf {
+        stages::scanning::encode_output(&mut scan, &self.params.io.output_color_space);
+        self.apply_silver_retention(&mut scan);
+        scan
     }
 
     /// Finish resident output before custom look and post edits.
@@ -2410,6 +2417,43 @@ impl Pipeline {
 mod tests {
     use super::*;
     use spektrafilm_math::precision::srgb_encode;
+
+    #[test]
+    fn custom_output_transform_leaves_post_edits_for_export_caller() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let film = crate::profile::load_profile_by_name(&data, "kodak_portra_400").unwrap();
+        let print = crate::profile::load_profile_by_name(&data, "kodak_portra_endura").unwrap();
+        let mut params = RuntimeParams::default();
+        params.io.render_look = Some(crate::params::RenderLook::BlenderAgxBase);
+        params.film_render.silver_retention = 0.7;
+        params.post.saturation = -70.0;
+        let pipeline = Pipeline::new(film, print, params);
+        let scan = ImageBuf::from_data(
+            2,
+            1,
+            vec![
+                from_f64(0.2),
+                from_f64(0.4),
+                from_f64(0.7),
+                from_f64(0.6),
+                from_f64(0.3),
+                from_f64(0.1),
+            ],
+        );
+
+        let mut expected = scan.clone();
+        crate::agx_blender::apply(&mut expected, "sRGB", crate::params::AgxLook::None);
+        stages::scanning::encode_output(&mut expected, "sRGB");
+        pipeline.apply_silver_retention(&mut expected);
+        let transformed = pipeline.apply_custom_output_transform(scan);
+        assert_eq!(transformed.data, expected.data);
+        let mut expected_post = expected;
+        let mut actual_post = transformed;
+        let post = crate::post::PostProcess::new(&pipeline.params.post, true, "sRGB");
+        post.apply(&mut expected_post);
+        post.apply(&mut actual_post);
+        assert_eq!(actual_post.data, expected_post.data);
+    }
 
     /// Clipping the encoded scan gives what clipping before encoding gave,
     /// bit for bit, so integer exports don't change with the unclipped scan.

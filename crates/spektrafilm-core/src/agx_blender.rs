@@ -33,12 +33,12 @@ use std::sync::OnceLock;
 use crate::lut::Lut3d;
 use crate::params::AgxLook;
 
-const LOG2_MIN: f64 = -12.47393;
-const LOG2_MAX: f64 = 12.5260688117;
+pub(crate) const LOG2_MIN: f64 = -12.47393;
+pub(crate) const LOG2_MAX: f64 = 12.5260688117;
 
 /// Linear Rec.709 to Linear `FilmLight` E-Gamut: the two matrices in Blender's
 /// `AgX Base Rec.1886` view transform, multiplied and rounded to f64.
-const TO_E_GAMUT: [[f64; 3]; 3] = [
+pub(crate) const TO_E_GAMUT: [[f64; 3]; 3] = [
     [0.559463064919659, 0.30477582028409733, 0.1358129409288712],
     [0.0762332697583705, 0.787952455290544, 0.13577485341553902],
     [0.06553751347742068, 0.16454273821484988, 0.7697415798719154],

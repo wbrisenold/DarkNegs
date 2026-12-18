@@ -1458,7 +1458,8 @@ impl WgpuBackend {
             || (film_side && p.diffusion.is_some()) || (!p.scan_film && p.enlarger_diffusion.is_some())) };
         // Ping-pong image buffers (each holds H*W*3 f32 values), the last
         // render's in browsers (see `ImagePool`).
-        let minimum_bytes = img_bytes as u64 * (2 + scratch_count as u64);
+        let custom_scan = matches!(&output, crate::ChainOutput::ScanLut(_));
+        let minimum_bytes = img_bytes as u64 * (2 + scratch_count as u64 + u64::from(custom_scan));
         let mut images = self
             .image_pool
             .take((image.width, image.height), minimum_bytes);
@@ -1530,6 +1531,7 @@ impl WgpuBackend {
         } else {
             make_img_buf("img_b")
         };
+        let custom_scan_buf = custom_scan.then(|| make_img_buf("custom_scan"));
 
         // Static (LUT) buffers — uploaded once.
         let mk_storage = |label: &str, bytes: &[u8]| {
@@ -2080,7 +2082,7 @@ impl WgpuBackend {
         // Readback buffer (for the final image only) — only needed when we
         // can't map buf_b directly. Skipping it on the mappable path also
         // avoids allocating a second full-image buffer per frame.
-        let readback = (!mappable && output == crate::ChainOutput::Scan).then(|| {
+        let readback = ((!mappable && output == crate::ChainOutput::Scan) || custom_scan).then(|| {
             images.buffer(
                 &self.device,
                 "readback",
@@ -2500,7 +2502,15 @@ impl WgpuBackend {
         // Zero-copy path: when buf_b is mappable, skip the blit and map it
         // directly below. Otherwise stage it into the MAP_READ readback buffer.
         if let Some(rb) = readback.as_ref() {
-            encoder.copy_buffer_to_buffer(&buf_b, 0, rb, 0, img_bytes as u64);
+            let source = if let (crate::ChainOutput::ScanLut(lut), Some(custom_scan_buf)) =
+                (&output, custom_scan_buf.as_ref())
+            {
+                self.encode_scan_lut(&mut encoder, &buf_b, custom_scan_buf, n_pixels, lut);
+                custom_scan_buf
+            } else {
+                &buf_b
+            };
+            encoder.copy_buffer_to_buffer(source, 0, rb, 0, img_bytes as u64);
         }
         // Display output: drawn on the canvas, or made into bytes and read
         // back. Without a canvas, a present reads the bytes back instead.
@@ -2578,7 +2588,7 @@ impl WgpuBackend {
                 }
                 Some(sums_rb)
             }
-            crate::ChainOutput::Scan => None,
+            crate::ChainOutput::Scan | crate::ChainOutput::ScanLut(_) => None,
         };
         // Everything since function entry: CPU-side param prep, buffer
         // creation/uploads, and command encoding.
@@ -2701,6 +2711,67 @@ impl WgpuBackend {
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("display_rgba8"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&pipe.pipeline);
+        pass.set_bind_group(0, &bg, &[]);
+        dispatch_linear(&mut pass, n_pixels, pipe.workgroup_size);
+    }
+
+    fn encode_scan_lut(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        rgb: &wgpu::Buffer,
+        output: &wgpu::Buffer,
+        n_pixels: u32,
+        lut: &crate::ScanLut,
+    ) {
+        #[repr(C)]
+        #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+        struct Params {
+            n_pixels: u32,
+            size: u32,
+            _pad: [u32; 2],
+            input_to_rec709: [[f32; 4]; 3],
+            rec709_to_output: [[f32; 4]; 3],
+        }
+        let pipe = self.cached_pipeline(
+            include_str!("../../spektrafilm-shaders/wgsl/scan_lut.wgsl"),
+            &[
+                wgpu::BufferBindingType::Uniform,
+                wgpu::BufferBindingType::Storage { read_only: true },
+                wgpu::BufferBindingType::Storage { read_only: false },
+                wgpu::BufferBindingType::Storage { read_only: true },
+            ],
+        );
+        let params = self.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("scan_lut_params"),
+            contents: bytemuck::bytes_of(&Params {
+                n_pixels,
+                size: lut.size,
+                _pad: [0; 2],
+                input_to_rec709: lut.input_to_rec709.map(|r| [r[0], r[1], r[2], 0.0]),
+                rec709_to_output: lut.rec709_to_output.map(|r| [r[0], r[1], r[2], 0.0]),
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let table = self.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("scan_lut_table"),
+            contents: bytemuck::cast_slice(&lut.rgba),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_scan_lut"),
+            layout: &pipe.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: rgb.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: output.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: table.as_entire_binding() },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("scan_lut"),
             timestamp_writes: None,
         });
         pass.set_pipeline(&pipe.pipeline);
@@ -4114,7 +4185,7 @@ impl FilmChainReadback {
         let gpu_wait_ms = self.t_start.elapsed().as_secs_f32() * 1000.0 - self.cpu_setup_ms;
         let data = buffer.slice(..).get_mapped_range();
         let out = match self.output {
-            crate::ChainOutput::Scan => {
+            crate::ChainOutput::Scan | crate::ChainOutput::ScanLut(_) => {
                 let out_f32: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
                 crate::ChainResult::Scan(ImageBuf::from_data(
                     width,

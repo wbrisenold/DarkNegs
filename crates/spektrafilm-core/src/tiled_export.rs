@@ -26,7 +26,7 @@
 //!   resizing, output color-space conversion, 8/16-bit JPEG/PNG/TIFF, EXIF,
 //!   and ICC profiles.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -632,6 +632,7 @@ enum TileSlot {
     Gpu {
         tpipe: Pipeline,
         finish_look: Option<Pipeline>,
+        gpu_custom_output: bool,
         pending: Box<dyn PendingFilmChain>,
     },
 }
@@ -714,6 +715,19 @@ fn run_tiled_tiles(
     mut consume: impl FnMut(TileSpec, TileOutcome) -> Result<()>,
 ) -> Result<()> {
     let total = grid.total();
+    let gpu_custom_lut = if backend.is_gpu()
+        && pipeline.params.io.effective_render_look() == crate::params::RenderLook::ReferentAgx
+    {
+        match crate::referent::gpu_scan_lut(&pipeline.params.io.output_color_space) {
+            Ok(lut) => Some(Arc::new(lut)),
+            Err(reason) => {
+                tracing::warn!(%reason, "Referent GPU LUT unavailable; using existing output transform");
+                None
+            }
+        }
+    } else {
+        None
+    };
     if !backend.is_gpu() || !backend.is_healthy() {
         for idx in 0..total {
             let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
@@ -733,16 +747,25 @@ fn run_tiled_tiles(
                 if !matches!(kind, TileOutputKind::Sums { .. }) {
                     let render_pipe = tpipe;
                     let tpipe = render_pipe.with_linear_custom_output();
+                    let gpu_custom_output = gpu_custom_lut.is_some()
+                        && render_pipe.params.io.effective_render_look()
+                            == crate::params::RenderLook::ReferentAgx;
+                    let output = if gpu_custom_output {
+                        ChainOutput::ScanLut(Arc::clone(gpu_custom_lut.as_ref().expect("checked above")))
+                    } else {
+                        ChainOutput::Scan
+                    };
                     let pending = tpipe.submit_resident(
                         &tile_buf,
                         None,
                         backend,
-                        ChainOutput::Scan,
+                        output,
                         Box::new(|| {}),
                     ).ok_or_else(|| anyhow::anyhow!("GPU AgX tile {} submission rejected", tile.index))?;
                     return Ok(TileSlot::Gpu {
                         tpipe,
                         finish_look: Some(render_pipe),
+                        gpu_custom_output,
                         pending,
                     });
                 }
@@ -750,17 +773,21 @@ fn run_tiled_tiles(
             if backend.is_healthy()
                 && let Some(pending) = tpipe.submit_resident(&tile_buf, None, backend, kind.chain_output(), Box::new(|| {}))
             {
-                return Ok(TileSlot::Gpu { tpipe, finish_look: None, pending });
+                return Ok(TileSlot::Gpu { tpipe, finish_look: None, gpu_custom_output: false, pending });
             }
             Err(anyhow::anyhow!("GPU tile {idx} submission rejected"))
         },
         |idx, slot| match slot {
-            TileSlot::Gpu { tpipe, finish_look, pending } => {
+            TileSlot::Gpu { tpipe, finish_look, gpu_custom_output, pending } => {
                 if let Some(render_pipe) = finish_look {
                     return tpipe
                         .try_finish_submitted_scan(pending, backend)
                         .map(|scan| TileOutcome::Scan {
-                            scan: render_pipe.finish_custom_output(scan),
+                            scan: if gpu_custom_output {
+                                render_pipe.finish_gpu_custom_output(scan)
+                            } else {
+                                render_pipe.apply_custom_output_transform(scan)
+                            },
                             backend: backend.name().to_owned(),
                         })
                         .map_err(|reason| anyhow::anyhow!("GPU tile {idx} completion failed: {reason}"));
