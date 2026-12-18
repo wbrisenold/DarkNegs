@@ -6,8 +6,8 @@ Every Cargo incremental cache under target/ is disposable, one per target dir
 and profile, so the app build's caches (--target-dir target/macos-app) count
 too. Other worktrees, release packages, RAW inputs, source, logs and
 measurements are left alone. --debug also removes the Cargo development build.
---build-caches removes the local packaged-app cache, Intel Cargo test cache,
-and Cargo development build while preserving target/release and dist/.
+--build-caches removes local packaging tools and build caches while preserving
+release binaries and dist/.
 --sweep [DAYS] also runs cargo-sweep on target/, deleting Cargo artifacts that no
 build has used for DAYS days (default 1). Cargo keeps every stale copy otherwise.
 """
@@ -59,7 +59,13 @@ def candidates(root, debug=False, build_caches=False):
             target / "macos-stats",
             target / "x86_64-apple-darwin",
             target / "debug",
+            root / ".cache" / "appimagetool-x86_64.AppImage",
         ]
+        paths.extend(
+            cache
+            for cache in incremental_caches(target)
+            if not any(cache == path or path in cache.parents for path in paths)
+        )
         return sorted(p for p in paths if safe_path(root, p) and p.exists())
     if debug:
         paths = [target / "debug"]
@@ -135,7 +141,7 @@ def main(argv=None):
     parser.add_argument(
         "--build-caches",
         action="store_true",
-        help="remove local app, Intel test, and debug caches; preserve target/release and dist/",
+        help="remove local packaging tools and build caches; preserve release binaries and dist/",
     )
     parser.add_argument(
         "--sweep",

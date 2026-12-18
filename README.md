@@ -29,7 +29,7 @@ On top of the shared Negs film engine and editor, this fork adds:
 Photo wall of the built Linux app (`app/target/release/Negs`), captured in an
 isolated headless Sway session with the repository sample photographs. Click a
 tile to open the full-size image. The capture record is in
-[docs/audits/2026-12-17-readme-gallery-sway.md](docs/audits/2026-12-17-readme-gallery-sway.md).
+[docs/audit/2026-12-18-readme-gallery-refresh.md](docs/audit/2026-12-18-readme-gallery-refresh.md).
 
 [Jump to Library](#library-and-culling) · [Film, print and colour](#film-print-and-colour) · [Masks and retouch](#masks-and-retouch) · [Finishing](#finishing-crop-versions-history-presets) · [Export Studio](#export-studio-and-save-preview) · [Settings](#settings)
 
@@ -46,7 +46,7 @@ tile to open the full-size image. The capture record is in
 
 | | | |
 | :---: | :---: | :---: |
-| <a href="docs/screenshots/readme/develop-light.jpg"><img src="docs/screenshots/readme/develop-light.jpg" width="255" alt="Light tab with brightness, tone, AgX Look, detail, silver retention and Film Expand controls"></a> | <a href="docs/screenshots/readme/develop-colour.jpg"><img src="docs/screenshots/readme/develop-colour.jpg" width="255" alt="Colour tab with Color Boost, Saturation, Skin Shaper and Elastic Colour controls"></a> | <a href="docs/screenshots/readme/develop-output-look.jpg"><img src="docs/screenshots/readme/develop-output-look.jpg" width="255" alt="Output Transform menu with Original Tone, AgX Blender Base and AgX Referent Hue"></a> |
+| <a href="docs/screenshots/readme/develop-light.jpg"><img src="docs/screenshots/readme/develop-light.jpg" width="255" alt="Light tab with brightness, tone, AgX Look, detail, silver retention and Film Expand controls"></a> | <a href="docs/screenshots/readme/develop-colour.jpg"><img src="docs/screenshots/readme/develop-colour.jpg" width="255" alt="Colour tab with Color Boost, Saturation, Skin Shaper and Elastic Colour controls"></a> | <a href="docs/screenshots/readme/develop-output-look.jpg"><img src="docs/screenshots/readme/develop-output-look.jpg" width="255" alt="Output look menu with Original Tone, AgX Blender Base and AgX Referent Hue over Morning Coast sample"></a> |
 | **Light tab**<br>Brightness, tone with AgX Look, detail, silver retention and Film Expand | **Colour tab**<br>Color Boost, Saturation, Skin Shaper and Elastic Colour | **Output Transform**<br>Original Tone, AgX · Blender Base and AgX · Referent Hue |
 | <a href="docs/screenshots/readme/develop-film.jpg"><img src="docs/screenshots/readme/develop-film.jpg" width="255" alt="Film tab with film exposure, format, curves, grain, halation, DIR couplers and print controls"></a> | <a href="docs/screenshots/readme/develop-film-stocks.jpg"><img src="docs/screenshots/readme/develop-film-stocks.jpg" width="255" alt="Film stock menu listing Kodak, Fujifilm, CineStill, Harman, Lomography and Agfa stocks"></a> | <a href="docs/screenshots/readme/develop-paper-stocks.jpg"><img src="docs/screenshots/readme/develop-paper-stocks.jpg" width="255" alt="Paper stock menu listing colour papers, motion picture print films and black-and-white papers"></a> |
 | **Film tab**<br>Film exposure, format, curves, grain, halation, DIR couplers and print controls | **Film stocks**<br>Kodak, Fujifilm, CineStill, Harman, Lomography, Agfa and more | **Paper stocks**<br>Colour papers, motion picture print films and black-and-white papers |
@@ -73,10 +73,10 @@ tile to open the full-size image. The capture record is in
 
 | | | |
 | :---: | :---: | :---: |
-| <a href="docs/screenshots/readme/export-photos.jpg"><img src="docs/screenshots/readme/export-photos.jpg" width="255" alt="Export Studio Photos step with export queue and exact-frame preview"></a> | <a href="docs/screenshots/readme/export-format.jpg"><img src="docs/screenshots/readme/export-format.jpg" width="255" alt="Export Studio Format step with file format, engine, social frame tiles, resize, bit depth, colour space and naming"></a> | <a href="docs/screenshots/readme/export-social-square.jpg"><img src="docs/screenshots/readme/export-social-square.jpg" width="255" alt="Export Studio Format with Square social frame selected and square preview"></a> |
+| <a href="docs/screenshots/readme/export-photos.jpg"><img src="docs/screenshots/readme/export-photos.jpg" width="255" alt="Export Studio Photos step with export queue and exact-frame preview"></a> | <a href="docs/screenshots/readme/export-format.jpg"><img src="docs/screenshots/readme/export-format.jpg" width="255" alt="Export Studio Format step with PNG, JPEG and TIFF, Fast GPU and Reference engines, social frames, resize, bit depth and colour space"></a> | <a href="docs/screenshots/readme/export-social-square.jpg"><img src="docs/screenshots/readme/export-social-square.jpg" width="255" alt="Export Studio Format with Square social frame selected and square preview"></a> |
 | **Photos step**<br>Export queue with the current photograph and exact-frame preview | **Format step**<br>PNG, JPEG and TIFF; engine; nine social frame tiles; resize, bit depth, colour space, naming and collision rule | **Social frame**<br>Square selected: preview crops to fill; social formats write 8-bit sRGB |
-| <a href="docs/screenshots/readme/export-destination.jpg"><img src="docs/screenshots/readme/export-destination.jpg" width="255" alt="Export destination step with folder path, output file list and Export button"></a> | <a href="docs/screenshots/readme/export-done.jpg"><img src="docs/screenshots/readme/export-done.jpg" width="255" alt="Export complete card showing 2 of 2 files exported with per-file and total timings"></a> | <a href="docs/screenshots/readme/save-preview.jpg"><img src="docs/screenshots/readme/save-preview.jpg" width="255" alt="Save Preview card with exact frame preview, folder, file name and grouped format controls"></a> |
-| **Destination**<br>Folder, output file list and batch export | **Done**<br>Exported 2 of 2 with per-file and total timings | **Save Preview**<br>Same grouped format renderer with preview, folder, file name and Save |
+| <a href="docs/screenshots/readme/export-destination.jpg"><img src="docs/screenshots/readme/export-destination.jpg" width="255" alt="Export destination step with folder path, output file list and Export button"></a> | <a href="docs/screenshots/readme/export-done.jpg"><img src="docs/screenshots/readme/export-done.jpg" width="255" alt="Shared export progress dialog showing one Morning Coast photograph exported in 2.0 seconds"></a> | <a href="docs/screenshots/readme/save-preview.jpg"><img src="docs/screenshots/readme/save-preview.jpg" width="255" alt="Save Preview card with exact frame preview, folder, file name and grouped format controls"></a> |
+| **Destination**<br>Folder, output file list and batch export | **Done**<br>Shared progress card with per-file and total timings | **Save Preview**<br>Same grouped format renderer with preview, folder, file name and Save |
 
 ### Settings
 
@@ -142,10 +142,17 @@ Run the built app:
 ./bin/tpl run
 ```
 
-The binary is `app/target/release/Negs`. Run it from the checkout; the only
-packaging here is the Arch PKGBUILD in [`packaging/arch/`](packaging/arch/). The
-app needs a working Linux graphics stack. `./bin/tpl doctor` reports the local
-tools and build environment.
+Run the app through the canonical launcher:
+
+```sh
+./bin/negs
+```
+
+Do not launch `app/target/release/Negs` directly: it needs checkout data, the
+GPU export bridge, and profile environment supplied by `bin/negs`. The only
+packaging here is the Arch PKGBUILD in [`packaging/arch/`](packaging/arch/).
+The app needs a working Linux graphics stack. `./bin/tpl doctor` reports the
+local tools and build environment.
 
 Check the repository structure:
 

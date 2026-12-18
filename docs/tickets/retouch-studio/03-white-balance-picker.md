@@ -26,6 +26,10 @@ film and the scan never bias the result.
 
 ## Acceptance
 
+- RAW temperature and tint use CAT16 chromatic adaptation by default on
+  scene-linear camera data before film rendering; preview, picker sampling,
+  and export use same method.
+
 - A grey card click balances the photograph on it.
 - The pad shows Custom with the found Kelvin and tint.
 - Undo returns the previous balance in one step.

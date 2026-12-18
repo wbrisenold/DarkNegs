@@ -629,8 +629,11 @@ enum TileOutcome {
 }
 
 enum TileSlot {
-    Gpu { tpipe: Pipeline, pending: Box<dyn PendingFilmChain>, kind: TileOutputKind },
-    Ready(TileOutcome),
+    Gpu {
+        tpipe: Pipeline,
+        finish_look: Option<Pipeline>,
+        pending: Box<dyn PendingFilmChain>,
+    },
 }
 
 /// Run tiles with a bounded window in flight, finishing and copying in order.
@@ -726,26 +729,54 @@ fn run_tiled_tiles(
         |idx| {
             let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
             let kind = output_kind(&tpipe, &tile);
+            if tpipe.params.io.effective_render_look().replaces_output_transform() {
+                if !matches!(kind, TileOutputKind::Sums { .. }) {
+                    let render_pipe = tpipe;
+                    let tpipe = render_pipe.with_linear_custom_output();
+                    let pending = tpipe.submit_resident(
+                        &tile_buf,
+                        None,
+                        backend,
+                        ChainOutput::Scan,
+                        Box::new(|| {}),
+                    ).ok_or_else(|| anyhow::anyhow!("GPU AgX tile {} submission rejected", tile.index))?;
+                    return Ok(TileSlot::Gpu {
+                        tpipe,
+                        finish_look: Some(render_pipe),
+                        pending,
+                    });
+                }
+            }
             if backend.is_healthy()
                 && let Some(pending) = tpipe.submit_resident(&tile_buf, None, backend, kind.chain_output(), Box::new(|| {}))
             {
-                return Ok(TileSlot::Gpu { tpipe, pending, kind });
+                return Ok(TileSlot::Gpu { tpipe, finish_look: None, pending });
             }
             Err(anyhow::anyhow!("GPU tile {idx} submission rejected"))
         },
         |idx, slot| match slot {
-            TileSlot::Ready(outcome) => Ok(outcome),
-            TileSlot::Gpu { tpipe, pending, kind } => match tpipe.try_finish_submitted(pending, backend) {
-                Ok(ChainResult::Rgba8 { width, rgba, .. }) => Ok(TileOutcome::Rgba8 {
-                    width: width as usize,
-                    rgba,
-                    backend: backend.name().to_owned(),
-                }),
-                Ok(ChainResult::Scan(scan)) => Ok(TileOutcome::Scan { scan, backend: backend.name().to_owned() }),
-                Ok(ChainResult::GrainUsmSums(sums)) => Ok(TileOutcome::Sums(sums)),
-                Ok(ChainResult::Presented { .. }) => Err(anyhow::anyhow!("GPU tile {idx} returned display-only output")),
-                Err(reason) => Err(anyhow::anyhow!("GPU tile {idx} completion failed: {reason}")),
-            },
+            TileSlot::Gpu { tpipe, finish_look, pending } => {
+                if let Some(render_pipe) = finish_look {
+                    return tpipe
+                        .try_finish_submitted_scan(pending, backend)
+                        .map(|scan| TileOutcome::Scan {
+                            scan: render_pipe.finish_custom_output(scan),
+                            backend: backend.name().to_owned(),
+                        })
+                        .map_err(|reason| anyhow::anyhow!("GPU tile {idx} completion failed: {reason}"));
+                }
+                match tpipe.try_finish_submitted(pending, backend) {
+                    Ok(ChainResult::Rgba8 { width, rgba, .. }) => Ok(TileOutcome::Rgba8 {
+                        width: width as usize,
+                        rgba,
+                        backend: backend.name().to_owned(),
+                    }),
+                    Ok(ChainResult::Scan(scan)) => Ok(TileOutcome::Scan { scan, backend: backend.name().to_owned() }),
+                    Ok(ChainResult::GrainUsmSums(sums)) => Ok(TileOutcome::Sums(sums)),
+                    Ok(ChainResult::Presented { .. }) => Err(anyhow::anyhow!("GPU tile {idx} returned display-only output")),
+                    Err(reason) => Err(anyhow::anyhow!("GPU tile {idx} completion failed: {reason}")),
+                }
+            }
         },
         |idx, outcome| consume(grid.tile(idx), outcome),
     )

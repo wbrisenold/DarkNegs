@@ -19,6 +19,7 @@ class StorageCleanupTests(unittest.TestCase):
         self.addCleanup(self.root_patch.stop)
         self.disposable = [
             "target/debug/incremental/session/cache",
+            "target/custom-target/build/incremental/session/cache",
             "target/macos-app/x86_64-apple-darwin/intel-debug/incremental/session/cache",
             "target/macos-app/deep/build/x86_64-apple-darwin/intel-debug/incremental/session/cache",
             "target/macos-app/promotion.abc/Negs.app/Contents/MacOS/NegsApp",
@@ -92,6 +93,18 @@ class StorageCleanupTests(unittest.TestCase):
         self.cleanup("--apply", "--debug")
         self.assertFalse((self.root / "target/debug").exists())
         self.assertTrue((self.root / "target/release/helper").is_file())
+
+    def test_build_cache_removal_includes_appimagetool_and_debug_tree(self):
+        tool = self.write(".cache/appimagetool-x86_64.AppImage")
+        incremental = self.write(
+            "target/custom-target/build/incremental/session/cache"
+        )
+        self.cleanup("--apply", "--build-caches")
+        self.assertFalse(tool.exists())
+        self.assertFalse((self.root / "target/debug").exists())
+        self.assertFalse(incremental.exists())
+        self.assertTrue((self.root / "target/release/helper").is_file())
+        self.assertTrue((self.root / "dist/releases/app.zip").is_file())
 
     def test_symlinked_candidates_and_children_do_not_delete_external_files(self):
         outside = Path(self.temp.name) / "outside"

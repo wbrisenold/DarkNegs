@@ -24,7 +24,7 @@ export XDG_DATA_HOME="$session/data"
 export XDG_STATE_HOME="$session/state"
 export WLR_RENDERER=gles2
 
-"$hgui" start -r 1280x800 -- "$root/app/target/release/Negs" "$raw_input"
+"$hgui" start -r 1280x800 -- "$root/bin/negs" "$raw_input"
 "$hgui" status >/dev/null
 "$hgui" shot "$session/out/startup.png"
 test -s "$session/out/startup.png" || { echo "UI gate failed: empty screenshot" >&2; exit 1; }

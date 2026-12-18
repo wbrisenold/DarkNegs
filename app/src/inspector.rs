@@ -4356,6 +4356,14 @@ fn render_white_balance_pad(
                         .child(reset),
                 ),
         )
+        .child(
+            div()
+                .flex()
+                .gap(px(5.0))
+                .child(render_wb_preset_button(app, theme, cx, "wb-as-shot", "As Shot", "as_shot"))
+                .child(render_wb_preset_button(app, theme, cx, "wb-daylight", "Daylight", "daylight"))
+                .child(render_wb_preset_button(app, theme, cx, "wb-tungsten", "Tungsten", "tungsten")),
+        )
         .child(top)
         .child(
             crate::widgets::wb_pad::render(
@@ -4416,6 +4424,30 @@ fn render_white_balance_pad(
             )
         })
         .into_any_element()
+}
+
+fn render_wb_preset_button(
+    app: &NegsApp,
+    theme: &GpuiTheme,
+    cx: &mut Context<NegsApp>,
+    id: &'static str,
+    label: &'static str,
+    mode: &'static str,
+) -> impl IntoElement {
+    let active = app.model.value("io.raw_white_balance.mode") == &serde_json::Value::String(mode.into());
+    render_outlined_button(
+        id,
+        if active { format!("✓ {label}") } else { label.into() },
+        true,
+        Some(format!("Use {label} RAW white balance.").into()),
+        theme,
+        cx,
+        move |this, _window, cx| {
+            this.model.set_white_balance_preset(mode, label);
+            this.after_model_update(cx);
+            cx.notify();
+        },
+    )
 }
 
 /// The tint as the pad's signed amount.
@@ -4635,21 +4667,6 @@ fn render_retouch_panel(
             },
         ));
         actions = actions.child(render_word_button(
-            "retouch-reset",
-            "Reset",
-            12.5,
-            !app.retouch.running,
-            Some("Puts every retouch slider back to its default.".into()),
-            theme,
-            cx,
-            |this, _window, cx| {
-                this.retouch.look.reset();
-                this.retouch
-                    .persist_undoable(&mut this.model, "Reset Retouch");
-                crate::retouch::render(this, cx);
-            },
-        ));
-        actions = actions.child(render_word_button(
             "retouch-close",
             "Close preview",
             12.5,
@@ -4663,6 +4680,22 @@ fn render_retouch_panel(
             },
         ));
     }
+    // Reset stays available without external engine or preview.
+    actions = actions.child(render_word_button(
+        "retouch-reset",
+        "Reset",
+        12.5,
+        !app.retouch.running,
+        Some("Clears Retouch edits in Negs.".into()),
+        theme,
+        cx,
+        |this, _window, cx| {
+            this.retouch.look.reset();
+            this.retouch.close();
+            this.retouch.persist_undoable(&mut this.model, "Reset Retouch");
+            crate::retouch::render(this, cx);
+        },
+    ));
     out.push(actions.into_any_element());
     out.push(mask_heading("Pro presets", true, theme, window));
     let mut presets = div()

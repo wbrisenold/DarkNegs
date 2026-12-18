@@ -14,7 +14,7 @@ Host-native command surface for the Linux app.
   build          warm GPUI app build (scripts/warm_app_build.sh)
   build-clean    refused: local clean builds are disabled
   build-release  refused: local release builds are disabled
-  run            open app/target/release/Negs
+  run            open app through canonical ./bin/negs launcher
   open           same as run
   test           not run locally; CI runs the app and shared-crate tests
   lint           not run locally; clippy runs in CI
@@ -48,11 +48,11 @@ case "$command" in
     exit 1
     ;;
   run|open)
-    if [ ! -x "$root/app/target/release/Negs" ]; then
-      say "missing app/target/release/Negs; run ./bin/tpl build"
+    if [ ! -x "$root/bin/negs" ]; then
+      say "missing canonical bin/negs launcher"
       exit 1
     fi
-    exec "$root/app/target/release/Negs" "$@"
+    exec "$root/bin/negs" "$@"
     ;;
   test)
     say "not run locally: app and shared-crate tests run in CI"

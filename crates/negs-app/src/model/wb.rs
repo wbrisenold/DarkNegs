@@ -33,6 +33,13 @@ impl Model {
         );
     }
 
+    /// Selects camera WB preset, one undo step.
+    pub fn set_white_balance_preset(&mut self, mode: &'static str, label: &'static str) {
+        let mut next = self.state.clone();
+        self.set_in(&mut next, "io.raw_white_balance.mode", json!(mode));
+        self.apply(next, label);
+    }
+
     /// Sets custom Kelvin and tint, one undo step.
     fn set_white_balance(&mut self, temperature: f64, tint: f64, label: &'static str) {
         let kelvin = snap(temperature, 1667.0, 25000.0, 1.0);

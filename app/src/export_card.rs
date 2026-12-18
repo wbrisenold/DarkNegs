@@ -815,13 +815,24 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
             app.export_preview_path = None;
             app.export_destination = Some(path.clone());
             if job == Job::Export {
-                if let Some(reason) = app.model.export_refusal() {
+                if let Some(reason) = app.model.batch_refusal() {
                     app.model.refuse(reason);
                 } else {
                     app.progress_open = true;
                     app.model.batch_popover_shown = true;
-                    app.model
-                        .export(path, choices.engine, choices.size(), choices.settings());
+                    let targets = app.model.export_targets();
+                    if targets.len() == 1 {
+                        // Single export uses same journal and progress surface as batch export.
+                        let named = path.file_name().map(|name| name.to_string_lossy().into_owned());
+                        app.model.export_batch(
+                            targets,
+                            folder,
+                            choices.batch_options(app.model.prefs.low_memory_export, app.model.prefs.fast_grain),
+                            named,
+                        );
+                    } else {
+                        app.model.refuse("Select one photograph to export.");
+                    }
                 }
             } else if let Some(reason) = app.model.save_refusal() {
                 app.model.refuse(reason);

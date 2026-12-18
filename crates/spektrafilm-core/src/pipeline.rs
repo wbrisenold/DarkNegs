@@ -332,6 +332,48 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+    /// Clone pipeline for linear GPU pass.
+    pub(crate) fn with_linear_custom_output(&self) -> Self {
+        let mut pipeline = self.clone();
+        pipeline.params.io.render_look = Some(crate::params::RenderLook::Off);
+        pipeline.params.io.output_cctf_encoding = false;
+        pipeline.params.io.output_gamut_compress.algorithm = "off".into();
+        pipeline.output_gamut = crate::gamut_compression::OutputGamutCompress::identity();
+        pipeline
+    }
+
+    /// Apply custom look, encode output, then apply post edits.
+    pub(crate) fn finish_custom_output(&self, mut scan: ImageBuf) -> ImageBuf {
+        let io = &self.params.io;
+        match io.effective_render_look() {
+            crate::params::RenderLook::BlenderAgxBase => {
+                crate::agx_blender::apply(&mut scan, &io.output_color_space, io.blender_agx_look);
+                stages::scanning::encode_output(&mut scan, &io.output_color_space);
+            }
+            crate::params::RenderLook::ReferentAgx => {
+                if let Err(reason) = crate::referent::apply(&mut scan, &io.output_color_space) {
+                    tracing::warn!(%reason, "Referent LUT unavailable; using Blender AgX Base");
+                    crate::agx_blender::apply(&mut scan, &io.output_color_space, crate::params::AgxLook::None);
+                }
+                stages::scanning::encode_output(&mut scan, &io.output_color_space);
+            }
+            _ => {}
+        }
+        self.apply_post(scan)
+    }
+
+    /// Finish resident output before custom look and post edits.
+    pub(crate) fn try_finish_submitted_scan(
+        &self,
+        pending: Box<dyn spektrafilm_gpu::PendingFilmChain>,
+        backend: &dyn ComputeBackend,
+    ) -> Result<ImageBuf, String> {
+        match pending.try_finish()? {
+            spektrafilm_gpu::ChainResult::Scan(out) => Ok(self.finish_resident(out, backend)),
+            _ => Err("GPU tile returned non-scan output".into()),
+        }
+    }
+
     /// Accessor for the pre-computed TC LUT (used by parity tests).
     pub fn tc_lut(&self) -> Option<&TcLut> {
         self.tc_lut.as_ref()
@@ -1662,7 +1704,7 @@ impl Pipeline {
         }
         let run =
             |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
-        let out = self.borrowed_resident(image, None, self.film_cache.is_some(), backend, run)?;
+        let out = self.borrowed_resident(image, None, self.film_cache.is_some(), false, backend, run)?;
         let out = self.finish_resident(out, backend);
         Some(self.apply_post(out))
     }
@@ -1681,13 +1723,14 @@ impl Pipeline {
         output: spektrafilm_gpu::ChainOutput,
         on_mapped: Box<dyn FnOnce() + Send>,
     ) -> Option<Box<dyn spektrafilm_gpu::PendingFilmChain>> {
-        if self.params.io.effective_render_look().replaces_output_transform() {
+        let grain_sums = matches!(&output, spektrafilm_gpu::ChainOutput::GrainUsmSums { .. });
+        if self.params.io.effective_render_look().replaces_output_transform() && !grain_sums {
             return None;
         }
         let submit = |params: &spektrafilm_gpu::FilmChainParams<'_>| {
             backend.submit_film_chain(params, output, on_mapped)
         };
-        self.borrowed_resident(image, image_key, self.film_cache.is_some(), backend, submit)
+        self.borrowed_resident(image, image_key, self.film_cache.is_some(), grain_sums, backend, submit)
     }
 
     /// The finished chain: a scan finished as `process_resident_borrowed`
@@ -1763,6 +1806,7 @@ impl Pipeline {
         image: &ImageBuf,
         image_key: Option<u64>,
         film_cache: bool,
+        grain_sums: bool,
         backend: &dyn ComputeBackend,
         run: impl FnOnce(&spektrafilm_gpu::FilmChainParams<'_>) -> Option<T>,
     ) -> Option<T> {
@@ -1772,7 +1816,7 @@ impl Pipeline {
         }
         let io = &self.params.io;
         let look = io.effective_render_look();
-        if look.replaces_output_transform() {
+        if look.replaces_output_transform() && !grain_sums {
             return None;
         }
         if io.photo_long_side_px.is_some() || (io.upscale_factor - 1.0).abs() >= 1e-6 {

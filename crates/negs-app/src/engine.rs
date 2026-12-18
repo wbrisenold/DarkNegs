@@ -68,9 +68,6 @@ impl EnginePaths {
             }
             let mut candidates = vec![exe_dir.join(name)];
             for root in &roots {
-                if executable && name == FAST_EXPORTER_EXE {
-                    candidates.push(root.join("scripts").join("negs-export-bridge"));
-                }
                 candidates.push(if executable { root.join("target").join("release").join(name) } else { root.join(name) });
             }
             candidates.into_iter().find(|p| p.exists()).ok_or_else(|| {
@@ -771,9 +768,8 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
         let mut child = command.spawn().with_context(|| format!("Could not start {}", request.executable.display()))?;
         Job::get().assign(&child);
         *lock(&handle.child) = Some(child.id());
-        // A GPU reset can leave the exporter waiting forever; bound it.
-        // A tiled CPU export of a large frame can pass 15 minutes.
-        let limit = if request.engine == ExportEngine::Fast { 120 } else if request.tiled { 1800 } else { 900 };
+        // A GPU reset can leave exporter waiting forever; bound it. Large tiled GPU exports can pass 15 minutes.
+        let limit = if request.tiled { 1800 } else if request.engine == ExportEngine::Fast { 120 } else { 900 };
         let status = wait_for_export(&mut child, handle, started, limit)?;
         if handle.cancelled() {
             return Err(Cancelled.into());

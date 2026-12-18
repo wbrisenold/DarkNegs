@@ -14,8 +14,14 @@ fi
 
 export NEGS_PROFILE_DIR="$profile"
 export NEGS_ALLOW_MULTIPLE=1
+export WLR_RENDERER=${WLR_RENDERER:-gles2}
+export XDG_CONFIG_HOME="$profile/config"
+export XDG_CACHE_HOME="$profile/cache"
+export XDG_DATA_HOME="$profile/data"
+export XDG_STATE_HOME="$profile/state"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 export SPEKTRAFILM_ROOT="$root"
-export SPEKTRAFILM_F32_CLI="$root/scripts/negs-export-bridge"
+export SPEKTRAFILM_F32_CLI="$root/target/release/spektrafilm"
 export SPEKTRAFILM_BACKEND=wgpu
 export SPEKTRAFILM_REQUIRE_GPU=1
 
