@@ -16,12 +16,13 @@ if [[ -e "$out" ]]; then
   exit 1
 fi
 mkdir -p "$out/data"
-cp "$root/app/target/release/Negs" "$out/Negs.bin"
+cp "$root/app/target/release/Negs" "$out/Negs.runtime"
 cp "$root/target/release/spektrafilm-native" "$out/spektrafilm-native"
 cp "$root/target/release/spektrafilm" "$out/spektrafilm-worker"
 cp -a "$root/data/." "$out/data/"
 cp "$root/scripts/negs-export-bridge" "$out/spektrafilm"
 gcc -O2 -Wall -Wextra "$root/scripts/negs_bundle_launcher.c" -o "$out/Negs"
+cp "$out/Negs" "$out/Negs.bin"
 cat >"$out/launch-negs.sh" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -33,5 +34,5 @@ if [[ -z "$raw" ]]; then raw=$(find "${HOME}/Pictures/PIC Imports" -maxdepth 2 -
 export NEGS_PROFILE_DIR="$profile" NEGS_ALLOW_MULTIPLE=1 SPEKTRAFILM_ROOT="$root" SPEKTRAFILM_F32_CLI="$root/spektrafilm" SPEKTRAFILM_BACKEND=wgpu SPEKTRAFILM_REQUIRE_GPU=1
 exec "$root/Negs.bin" ${raw:+"$raw"}
 LAUNCHER
-chmod +x "$out/Negs" "$out/launch-negs.sh" "$out/Negs.bin" "$out/spektrafilm-native" "$out/spektrafilm-worker" "$out/spektrafilm"
+chmod +x "$out/Negs" "$out/launch-negs.sh" "$out/Negs.bin" "$out/Negs.runtime" "$out/spektrafilm-native" "$out/spektrafilm-worker" "$out/spektrafilm"
 echo "packaged $out"
