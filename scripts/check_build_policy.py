@@ -21,5 +21,7 @@ if "check_runtime_freshness.py" not in warm:
     raise SystemExit("build policy regression: runtime freshness gate missing")
 if "check_launch_artifacts.py" not in warm:
     raise SystemExit("build policy regression: launch artifact gate missing")
+if "launcher_contract.sh" not in warm:
+    raise SystemExit("build policy regression: launcher contract gate missing")
 
 print("build policy: serialized, one Cargo worker")
