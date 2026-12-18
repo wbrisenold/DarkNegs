@@ -50,7 +50,4 @@ chmod +x "$appdir/AppRun" "$appdir/usr/bin/Negs" "$appdir/usr/bin/Negs.bin" "$ap
 chmod -R a+rX "$appdir"
 mkdir -p "$(dirname "$out")"
 "$tool" "$appdir" "$out"
-if [[ "$out" != "$root/bin/Negs-x86_64.AppImage" ]]; then
-  cp --preserve=mode,timestamps "$out" "$root/bin/Negs-x86_64.AppImage"
-fi
 echo "built $out"
