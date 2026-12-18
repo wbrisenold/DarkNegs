@@ -13,6 +13,7 @@ if [[ -z "$raw" ]]; then
 fi
 
 export NEGS_PROFILE_DIR="$profile"
+export NEGS_ALLOW_MULTIPLE=1
 export SPEKTRAFILM_ROOT="$root"
 export SPEKTRAFILM_F32_CLI="$root/scripts/negs-export-bridge"
 export SPEKTRAFILM_BACKEND=wgpu
