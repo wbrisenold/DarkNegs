@@ -19,6 +19,8 @@ card="$root/app/src/export_card.rs"
 grep -q 'Record request before deferred match' "$card"
 grep -q 'app.progress_open = true;' "$card"
 main="$root/app/src/main.rs"
+shell="$root/app/src/export_card/shell.rs"
 grep -q 'self.progress_open && self.model.batch.is_none() && !self.model.export_pending()' "$main"
+grep -q '.max_h(gpui::relative(1.0))' "$shell"
 
 printf 'export pipeline contract passed\n'
