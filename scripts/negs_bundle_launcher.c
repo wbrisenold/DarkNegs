@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
     setenv("SPEKTRAFILM_BACKEND", "wgpu", 1);
     setenv("SPEKTRAFILM_REQUIRE_GPU", "1", 1);
     char app[PATH_MAX];
-    if (snprintf(app, sizeof(app), "%s/Negs.runtime", self) >= (int)sizeof(app)) return 127;
+    if (snprintf(app, sizeof(app), "%s/Negs.core", self) >= (int)sizeof(app)) return 127;
     argv[0] = app;
     execv(app, argv);
     perror(app);

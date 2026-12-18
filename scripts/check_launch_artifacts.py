@@ -21,7 +21,7 @@ if all(artifact.is_file() for artifact in artifacts):
     hashes = {sha256(artifact.read_bytes()).hexdigest() for artifact in artifacts}
     if len(hashes) != 1:
         failures.append("dist and bin AppImages differ")
-for name in ("Negs", "Negs.bin", "Negs.runtime", "spektrafilm-native", "spektrafilm-worker", "spektrafilm"):
+for name in ("Negs", "Negs.bin", "Negs.runtime", "Negs.core", "spektrafilm-native", "spektrafilm-worker", "spektrafilm"):
     path = direct / name
     if not path.is_file() or not path.stat().st_mode & 0o111:
         failures.append(f"missing direct bundle file: {path.relative_to(ROOT)}")
