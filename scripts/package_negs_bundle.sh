@@ -14,10 +14,7 @@ cp "$root/target/release/spektrafilm-native" "$out/spektrafilm-native"
 cp "$root/target/release/spektrafilm" "$out/spektrafilm-worker"
 cp -a "$root/data/." "$out/data/"
 cp "$root/scripts/negs-export-bridge" "$out/spektrafilm"
-cat >"$out/Negs" <<'LAUNCHER'
-#!/usr/bin/env bash
-exec "$(dirname "$0")/launch-negs.sh" "$@"
-LAUNCHER
+gcc -O2 -Wall -Wextra "$root/scripts/negs_bundle_launcher.c" -o "$out/Negs"
 cat >"$out/launch-negs.sh" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
