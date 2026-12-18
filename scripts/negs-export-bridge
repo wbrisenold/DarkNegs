@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Negs Fast export bridge. Keep worker input path simple and writable.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+worker=${NEGS_EXPORT_WORKER_BINARY:-$root/target/release/spektrafilm}
+job=$(mktemp -d "${TMPDIR:-/tmp}/negs-export-bridge.XXXXXX")
+trap 'rm -rf "$job"' EXIT
+
+[[ "${1:-}" == process ]] || { echo "bridge expects spektrafilm process command" >&2; exit 2; }
+source=${2:?missing input photo}
+link="$job/input.${source##*.}"
+ln -s -- "$source" "$link"
+shift 2
+
+exec env \
+  SPEKTRAFILM_ROOT="$root" \
+  SPEKTRAFILM_BACKEND=wgpu \
+  SPEKTRAFILM_REQUIRE_GPU=1 \
+  NEGS_EXPORT_WORKER=1 \
+  "$worker" process "$link" "$@"

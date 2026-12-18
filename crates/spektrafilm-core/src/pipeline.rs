@@ -1080,10 +1080,10 @@ impl Pipeline {
         image.assert_layout();
         static CPU: spektrafilm_gpu::cpu_backend::CpuBackend = spektrafilm_gpu::cpu_backend::CpuBackend;
         let mut backend = backend;
-        if !backend.is_healthy() {
+        if !backend.is_healthy() && self.tile.is_none() {
             tracing::warn!("GPU backend is unhealthy; rendering on CPU");
             backend = &CPU;
-        } else if let Err(reason) = backend.image_capacity(image.width, image.height) {
+        } else if self.tile.is_none() && let Err(reason) = backend.image_capacity(image.width, image.height) {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
         }
@@ -1110,7 +1110,7 @@ impl Pipeline {
             self.print_exposure_factor,
             self.preflash_raw,
         );
-        if let Err(reason) = backend.image_capacity(image.width, image.height) {
+        if self.tile.is_none() && let Err(reason) = backend.image_capacity(image.width, image.height) {
             tracing::warn!(%reason, "GPU capacity exceeded; rendering on CPU");
             backend = &CPU;
             enable_fast_cpu_luts(&mut render_params, backend);
@@ -1123,7 +1123,7 @@ impl Pipeline {
         // extended resident chain, including camera/scanner lens blur,
         // highlight boost, and enlarger diffusion. Backends that do not
         // implement the resident chain return `None` and fall through.
-        if self.tc_lut.is_some() && !custom_output {
+        if self.tile.is_none() && self.tc_lut.is_some() && !custom_output {
             let run =
                 |params: &spektrafilm_gpu::FilmChainParams<'_>| backend.try_run_film_chain(params);
             match self.try_gpu_resident(
@@ -1778,7 +1778,10 @@ impl Pipeline {
         if io.photo_long_side_px.is_some() || (io.upscale_factor - 1.0).abs() >= 1e-6 {
             return None;
         }
-        backend.image_capacity(image.width, image.height).ok()?;
+        if let Err(reason) = backend.image_capacity(image.width, image.height) {
+            tracing::warn!(backend = backend.name(), %reason, "GPU resident image rejected");
+            return None;
+        }
         tracing::info!(
             backend = backend.name(),
             "pipeline: borrowed resident start"
@@ -2314,11 +2317,14 @@ impl Pipeline {
             )
             .rgb_to_rgb_self,
         };
-        backend.film_chain_capacity_for(
+        if let Err(reason) = backend.film_chain_capacity_for(
             params.image.width,
             params.image.height,
             params.film_chain_effects(),
-        )?;
+        ) {
+            tracing::warn!(backend = backend.name(), %reason, "GPU resident film chain rejected");
+            return Err(reason);
+        }
         Ok(run(&params))
     }
 

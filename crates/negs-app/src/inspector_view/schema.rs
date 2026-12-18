@@ -293,11 +293,11 @@ fn build_rows() -> Vec<Row> {
         rows[row].scene = false;
     }
     // Mac's Expand remaps the black and white points after the film look.
-    add(&mut rows, Kind::Section("Expand"), prep, None, When::Always);
-    add(&mut rows, Kind::Toggle("Enable Expand", "post.film_expand.enabled"), prep, None, When::Always);
-    add(&mut rows, Kind::Slider(state::EXPAND_BLACKS), prep, None, When::Always);
-    add(&mut rows, Kind::Slider(state::EXPAND_WHITES), prep, None, When::Always);
-    add(&mut rows, Kind::Choice("Color Mode", "post.film_expand.mode", state::EXPAND_MODES), prep, None, When::Always);
+    let expand = add(&mut rows, Kind::Group { title: "Expand", enable: None }, prep, None, When::Always);
+    add(&mut rows, Kind::Toggle("Enable Expand", "post.film_expand.enabled"), prep, Some(expand), When::Always);
+    add(&mut rows, Kind::Slider(state::EXPAND_BLACKS), prep, Some(expand), When::Always);
+    add(&mut rows, Kind::Slider(state::EXPAND_WHITES), prep, Some(expand), When::Always);
+    add(&mut rows, Kind::Choice("Color Mode", "post.film_expand.mode", state::EXPAND_MODES), prep, Some(expand), When::Always);
     // How the file is read; set once per photograph.
     add(&mut rows, Kind::Section("Lens"), prep, None, When::LensCorrection);
     add(&mut rows, Kind::Toggle("Lens corrections", state::LENS_CORRECTION), prep, None, When::LensCorrection);
@@ -314,13 +314,13 @@ fn build_rows() -> Vec<Row> {
         add(&mut rows, Kind::Slider(*slider), Tab::Color, None, When::Always);
     }
     for (title, controls) in [("Skin Shaper", state::SKIN_SHAPER), ("Elastic Colour", state::ELASTIC_COLOR)] {
-        add(&mut rows, Kind::Section(title), Tab::Color, None, When::Always);
+        let group = add(&mut rows, Kind::Group { title, enable: None }, Tab::Color, None, When::Always);
         for control in controls {
             let kind = match *control {
                 Adjustment::Toggle { title, path } => Kind::Toggle(title, path),
                 slider => Kind::Slider(slider),
             };
-            add(&mut rows, kind, Tab::Color, None, When::Always);
+            add(&mut rows, kind, Tab::Color, Some(group), When::Always);
         }
     }
     add(&mut rows, Kind::Section("Hue Shaper"), Tab::Color, None, When::Always);

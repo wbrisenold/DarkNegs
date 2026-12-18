@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Only local build allowed: the smallest tree that runs the app on this host.
-# Builds release app binary and engine helper, nothing else; skips either when
+# Only local build allowed: smallest tree that runs app on this host.
+# Builds release app, GPU helper, and Fast exporter; skips each when
 # fresh, so a warm tree costs one mtime check. Everything else waits for CI.
 # See AGENTS.md "Local warm build gate".
 set -euo pipefail
@@ -22,6 +22,7 @@ pin="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' app/rust-toolchain.toml 2>/dev
 
 app_bin="app/target/release/Negs"
 helper_bin="target/release/spektrafilm-native"
+exporter_bin="target/release/spektrafilm"
 
 usage() {
     cat >&2 <<'USAGE'
@@ -68,6 +69,7 @@ newer_source() {
 
 app_reason="$(newer_source "$app_bin" app)"
 helper_reason="$(newer_source "$helper_bin" helper)"
+exporter_reason="$(newer_source "$exporter_bin" helper)"
 
 report() {
     local name="$1" path="$2" reason="$3"
@@ -82,13 +84,14 @@ report() {
 
 report app "$app_bin" "$app_reason"
 report helper "$helper_bin" "$helper_reason"
+report exporter "$exporter_bin" "$exporter_reason"
 
 if [[ $check_only == 1 ]]; then
-    [[ -z "$app_reason" && -z "$helper_reason" ]] && exit 0
+    [[ -z "$app_reason" && -z "$helper_reason" && -z "$exporter_reason" ]] && exit 0
     exit 3
 fi
 
-[[ -z "$app_reason" && -z "$helper_reason" ]] && {
+[[ -z "$app_reason" && -z "$helper_reason" && -z "$exporter_reason" ]] && {
     echo "warm; nothing built"
     exit 0
 }
@@ -103,8 +106,13 @@ if [[ -n "$helper_reason" ]]; then
     echo "== helper: cargo build --release -p spektrafilm-native =="
     cargo build --release -p spektrafilm-native
 fi
+if [[ -n "$exporter_reason" ]]; then
+    echo "== exporter: cargo build --release -p spektrafilm-cli --bin spektrafilm =="
+    cargo build --release -p spektrafilm-cli --bin spektrafilm
+fi
 if [[ -n "$app_reason" ]]; then
     echo "== app: cargo build --release --bin Negs =="
     cargo build --release --bin Negs --manifest-path app/Cargo.toml
 fi
+python3 scripts/check_runtime_freshness.py
 echo "warm in $((SECONDS - started))s"

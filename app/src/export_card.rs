@@ -818,6 +818,8 @@ pub fn confirm(app: &mut NegsApp, window: &mut Window, cx: &mut Context<NegsApp>
                 if let Some(reason) = app.model.export_refusal() {
                     app.model.refuse(reason);
                 } else {
+                    app.progress_open = true;
+                    app.model.batch_popover_shown = true;
                     app.model
                         .export(path, choices.engine, choices.size(), choices.settings());
                 }
@@ -888,10 +890,9 @@ fn close_for_batch(app: &mut NegsApp, job: &Job, choices: &Choices, folder: Path
 
 /// Opens the batch progress panel once a batch exists.
 fn show_batch_progress(app: &mut NegsApp) {
-    if app.model.batch.is_some() {
-        app.progress_open = true;
-        app.model.batch_popover_shown = true;
-    }
+    // Record request before deferred match can create batch.
+    app.progress_open = true;
+    app.model.batch_popover_shown = true;
 }
 
 /// A path no file has: `name_1.ext`, `name_2.ext`, …… The save dialog asked

@@ -68,6 +68,9 @@ impl EnginePaths {
             }
             let mut candidates = vec![exe_dir.join(name)];
             for root in &roots {
+                if executable && name == FAST_EXPORTER_EXE {
+                    candidates.push(root.join("scripts").join("negs-export-bridge"));
+                }
                 candidates.push(if executable { root.join("target").join("release").join(name) } else { root.join(name) });
             }
             candidates.into_iter().find(|p| p.exists()).ok_or_else(|| {
@@ -440,8 +443,7 @@ impl Worker {
             .stderr(Stdio::from(log));
         #[cfg(target_os = "linux")]
         cmd.env("SPEKTRAFILM_BACKEND", "wgpu")
-            .env("SPEKTRAFILM_REQUIRE_GPU", "1")
-            .env("MESA_VK_DEVICE_SELECT", "1002:67ef");
+            .env("SPEKTRAFILM_REQUIRE_GPU", "1");
         if self.background {
             platform::configure_command_below_normal(&mut cmd);
         } else {
@@ -694,9 +696,16 @@ fn export_command(request: &ExportRequest, params: &Path, staging: &Path, log: &
     command.args(&request.save_arguments);
     command
         .env("SPEKTRAFILM_BACKEND", request.engine.backend())
+        .env("SPEKTRAFILM_ROOT", request.data.parent().unwrap_or(request.data.as_path()))
+        .env("NEGS_EXPORT_WORKER", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log.try_clone()?));
+    #[cfg(target_os = "linux")]
+    if request.engine == ExportEngine::Fast {
+        // Fast export must use WGPU; never hide GPU failure behind CPU.
+        command.arg("--timings").env("SPEKTRAFILM_REQUIRE_GPU", "1");
+    }
     Ok(command)
 }
 
@@ -764,7 +773,7 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
         *lock(&handle.child) = Some(child.id());
         // A GPU reset can leave the exporter waiting forever; bound it.
         // A tiled CPU export of a large frame can pass 15 minutes.
-        let limit = if request.tiled { 1800 } else { 900 };
+        let limit = if request.engine == ExportEngine::Fast { 120 } else if request.tiled { 1800 } else { 900 };
         let status = wait_for_export(&mut child, handle, started, limit)?;
         if handle.cancelled() {
             return Err(Cancelled.into());
@@ -787,6 +796,9 @@ pub fn run_export(request: &ExportRequest, handle: &ExportHandle) -> Result<Expo
             bail!("Export failed.{hint}\n{tail}");
         }
         let gpu = ExportEngine::ran_on_gpu_log(&diagnostic);
+        if request.engine == ExportEngine::Fast && !gpu {
+            bail!("Fast export did not use GPU; destination was not written.\n{diagnostic}");
+        }
         // Exit code 0 is not proof: a driver reset during the render can
         // still leave an image of unknown validity.
         if request.engine == ExportEngine::Fast && gpu && crate::host::display_reset_since(started) {
@@ -874,6 +886,11 @@ mod tests {
             .map(|(key, value)| (key.to_string_lossy().into_owned(), value.map(|v| v.to_string_lossy().into_owned())))
             .collect();
         assert!(envs.contains(&("SPEKTRAFILM_BACKEND".into(), Some(ExportEngine::Fast.backend().into()))));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(envs.contains(&("SPEKTRAFILM_REQUIRE_GPU".into(), Some("1".into()))));
+            assert!(!envs.iter().any(|(key, _)| key == "MESA_VK_DEVICE_SELECT"));
+        }
         let _ = std::fs::remove_file(&log);
     }
 

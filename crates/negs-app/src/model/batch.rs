@@ -394,6 +394,8 @@ impl Model {
             self.mark(dirty::ERROR);
             return false;
         }
+        // New run owns progress panel, including repeat export after prior run.
+        self.batch_popover_shown = true;
         self.batch = Some(Run { journal, current: None, running: false, cancelled: false, current_started: None });
         self.launch_batch();
         true

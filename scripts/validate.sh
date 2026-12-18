@@ -31,7 +31,7 @@ for path in AGENTS.md CLAUDE.md docs/engineering/template-layer.md \
   tests/tmux-agent.sh evals/scenarios/bug-fix/check.sh evals/judge-prompt.md \
   scripts/handoff.sh scripts/ledger.sh scripts/code-map.sh tests/continuity.sh tests/preview_pipeline.sh tests/export_pipeline.sh \
   docs/agents/code-map.md \
-  bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh; do
+  bin/tpl scripts/validate.sh scripts/headless_ui_gate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh scripts/ralph.sh; do
   [ -e "$path" ] || { missing=1; printf '     missing %s\n' "$path"; }
 done
 if [ "$missing" -eq 0 ]; then ok "C01 required files"; else bad "C01 required files"; fi
@@ -81,7 +81,7 @@ fi
 # C07 executable bits
 notexec=0
 for path in bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh \
-  scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh \
+  scripts/ralph.sh scripts/headless_ui_gate.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh \
   scripts/agent-eval.sh scripts/tmux-agent.sh scripts/handoff.sh scripts/ledger.sh \
   scripts/code-map.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh \
   tests/tmux-agent.sh tests/continuity.sh evals/scenarios/bug-fix/check.sh; do
@@ -92,7 +92,7 @@ if [ "$notexec" -eq 0 ]; then ok "C07 executable bits"; else bad "C07 executable
 # C08 shell syntax
 shellbad=0
 for path in bin/tpl scripts/validate.sh scripts/rtk.sh scripts/status.sh scripts/doctor.sh \
-  scripts/ralph.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh \
+  scripts/ralph.sh scripts/headless_ui_gate.sh scripts/checkpoint.sh scripts/agent-role.sh scripts/agent-capabilities.sh \
   scripts/agent-eval.sh scripts/tmux-agent.sh scripts/handoff.sh scripts/ledger.sh \
   scripts/code-map.sh tests/checkpoint.sh tests/agent-role.sh tests/agent-eval.sh \
   tests/tmux-agent.sh tests/continuity.sh evals/scenarios/bug-fix/check.sh; do

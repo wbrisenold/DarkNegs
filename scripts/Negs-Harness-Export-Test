@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Third config: isolated GPU export bridge. Writes output only after success.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+raw=${1:?usage: Negs-Harness-Export-Test INPUT.CR3 OUTPUT.png}
+destination=${2:?usage: Negs-Harness-Export-Test INPUT.CR3 OUTPUT.png}
+job=${NEGS_HARNESS_EXPORT_DIR:-${TMPDIR:-/tmp}/negs-harness-export}
+mkdir -p "$job"
+staging="$job/result.$$.png"
+trap 'rm -f -- "$staging"' EXIT
+
+SPEKTRAFILM_BACKEND=wgpu \
+SPEKTRAFILM_REQUIRE_GPU=1 \
+  "$root/target/release/spektrafilm" process "$raw" \
+    --output "$staging" \
+    --film kodak_gold_200 \
+    --paper kodak_endura_premier \
+    --color-space sRGB \
+    --bit-depth 8 \
+    --tiled \
+    --timings \
+    --data-dir "$root/data"
+
+test -s "$staging"
+mkdir -p "$(dirname "$destination")"
+mv -f -- "$staging" "$destination"
+echo "exported $destination"

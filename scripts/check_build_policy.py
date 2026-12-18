@@ -12,7 +12,12 @@ if "jobs = 1" not in config:
     raise SystemExit("build policy regression: .cargo/config.toml must set jobs = 1")
 if "Builds are strictly serialized" not in agents:
     raise SystemExit("build policy regression: AGENTS.md must require serialized builds")
-if "flock -n 9" not in (ROOT / "scripts/warm_app_build.sh").read_text(encoding="utf-8"):
+warm = (ROOT / "scripts/warm_app_build.sh").read_text(encoding="utf-8")
+if "flock -n 9" not in warm:
     raise SystemExit("build policy regression: warm build lock missing")
+if 'exporter_bin="target/release/spektrafilm"' not in warm:
+    raise SystemExit("build policy regression: Fast exporter missing from warm build")
+if "check_runtime_freshness.py" not in warm:
+    raise SystemExit("build policy regression: runtime freshness gate missing")
 
 print("build policy: serialized, one Cargo worker")

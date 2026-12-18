@@ -19,8 +19,34 @@
   [`tidynest/headless-wayland-harness`](https://github.com/tidynest/headless-wayland-harness)
   and its virtual pointer and keyboard input. Launch the built Linux app inside
   the harness and test the changed screen: drive clicks, keys and drags, take
-  screenshots, and check the expected result. Never use the host desktop for UI
-  tests. Record the commands and results in the ticket or audit.
+  screenshots, and check the expected result. This is `hgui` verification:
+  reproducible Wayland display, clean temporary profile/cache, writable export
+  folder, and controlled environment. Record commands and results in ticket or
+  audit.
+- Also run host verification for app/export changes. This is separate from
+  `hgui`: launch same fresh `app/target/release/Negs`, same
+  `target/release/spektrafilm`, same WGPU environment, same real RAW input,
+  writable export folder, and fresh profile; run from host desktop only after
+  isolated gate passes. Drive host app with CUA/Desktop Commander input and
+  screenshots, not blind process launch. Record host display, launcher/path,
+  environment, exact error or output, and timing. Never treat host pass as
+  replacement for hgui pass; never treat hgui pass as proof host
+  launcher/display works.
+- Local host CUA uses `ydotool` for pointer input, `wtype` for keyboard input,
+  and `grim` for screenshots. Run [`scripts/host_ui_gate.sh`](scripts/host_ui_gate.sh)
+  after installing these tools and granting `ydotool` access to `/dev/uinput`.
+  Host gate failure from missing input permission is unverified, not a pass.
+- Host and hgui must use same production binaries and worker path. Fix code or
+  launch environment so host matches hgui; do not add host-only fallback,
+  alternate renderer, or bridge that changes export settings. Host tests must
+  not use user profile or overwrite user photos.
+- `scripts/Negs-GPU-Test` may set `SPEKTRAFILM_F32_CLI` to
+  `scripts/negs-export-bridge`. This bridge only normalizes input path and
+  worker environment; it does not change Negs export arguments or use hgui as
+  an exporter. Progress and open-folder state remain owned by Negs.
+- Use local RAW fixture folder `~/Pictures/PIC Imports` for app and export harness
+  tests when available. Select real camera RAW (CR3, CR2, NEF, ARW or DNG); do not
+  substitute `docs/card.jpg` for RAW behavior. Never copy user RAW files into Git.
 - For every visible UI update, capture fresh README-quality screenshots from the
   isolated harness and keep them with the README assets when they document the
   current UI. Never capture README screenshots from host desktop.
@@ -43,8 +69,10 @@
 ## Always-on working skills
 
 - Read a skill's `SKILL.md` in full before applying it; follow only what that file says. Unavailable: say so, don't claim it.
-- Load Ponytail (`.agents/skills/ponytail/SKILL.md`) for the smallest possible change; Caveman (`.agents/skills/caveman/SKILL.md`) when the user asks for brevity or fewer tokens. Other tasks get plain prose and the complete fix.
+- Load Ponytail (`.agents/skills/ponytail/SKILL.md`) for every coding task: smallest complete change, caller/test coverage, and explicit skipped checks. Load Caveman (`.agents/skills/caveman/SKILL.md`) for every agent response; keep communication terse while preserving technical substance.
+- Use swarm subagents for broad audits and independent investigations. Keep subagent work read-only unless write scopes are disjoint; serialize source edits and builds.
 - Editing agent guidance or skills: run `cclint` on the changed file (`~/.local/bin/cclint`; from source `go install github.com/dotcommander/cclint@latest`). Skills live in `.agents/skills/<name>/SKILL.md`, reference docs in `docs/agents/`, so both need an explicit type: `cclint --type skill <SKILL.md>` and `cclint --type context <doc.md>`. A bare `cclint` reaches only the root context file here. Its `--type agent` schema does not apply to `.agents/roles/`; those model-neutral prompts use `scripts/check-roles.py` and `./bin/tpl role check`.
+- Rust changes also pass BeautifulRust gate: `cargo clippy --all-targets --all-features -- -D warnings`, through serialized build policy.
 
 ## Code comments
 
@@ -126,7 +154,7 @@
 
 ## Local warm build gate
 
-- This is the first build step on Linux, before any GitHub failure work. Linux checkouts build the GPUI app through `scripts/warm_app_build.sh` only: release app binary plus `spektrafilm-native`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
+- This is the first build step on Linux, before any GitHub failure work. Linux checkouts build the GPUI app through `scripts/warm_app_build.sh` only: release app binary, `spektrafilm-native`, and Fast exporter `spektrafilm`, nothing else. It skips whichever binary is newer than its sources, so a warm tree costs one check. `--check` reports staleness without building.
 - `scripts/warm_build_gate.py` is a PreToolUse hook that blocks every other `cargo build`, `check`, `clippy`, `test`, `run`, `bench`, `fix`, `doc`, `install` and `package`, and passes all other commands. Registered as a standing tool rule, so it holds in every session.
 - Keep the warm build limited to its configured packages and release profile.
 
@@ -134,6 +162,7 @@
 
 - Build the Linux GPUI app first: `./bin/tpl build`, then `./bin/tpl check`. Push `main` to `origin` after both pass; CI then runs Python lint and format, Rust clippy, regression tests and the Intel package gate. CI does not run UI checks.
 - A green local build or CI app build proves compilation and packaging, not behaviour. The isolated Sway screen check covers the screen.
+- `./bin/tpl ui-check` is hard UI gate for app changes. It must pass in isolated Sway before handoff; host-desktop checks do not count.
 - Read [`docs/development.md`](docs/development.md) for the Linux build path and local UI test setup. UI testing is local only and mandatory; a build is not a screen pass.
 - Run only focused checks required by the task or repository instructions.
 

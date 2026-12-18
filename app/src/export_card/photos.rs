@@ -898,7 +898,15 @@ pub(super) fn progress(
     cx: &mut Context<NegsApp>,
 ) -> AnyElement {
     let Some(run) = app.model.batch.as_ref() else {
-        return div().into_any_element();
+        return div()
+            .id("progress-panel-pending")
+            .bg(theme.panel)
+            .border_1()
+            .border_color(theme.line)
+            .p(px(16.0))
+            .text_color(theme.paper)
+            .child("Preparing export…")
+            .into_any_element();
     };
     let (paper, label, dim, accent, track) = (
         theme.paper,
@@ -1007,6 +1015,17 @@ pub(super) fn progress(
         });
     let mut list = div().flex().flex_col().gap(px(4.0)).pt(px(12.0));
     for (index, item) in run.journal.items.iter().enumerate() {
+        let active = run.running && run.current == Some(index);
+        let (status_label, status_colour) = if active {
+            ("Exporting", accent)
+        } else {
+            match item.status {
+                negs_app::batch::Status::Done => ("Done", label),
+                negs_app::batch::Status::Failed => ("Failed", theme.warn),
+                negs_app::batch::Status::Skipped => ("Skipped", dim),
+                negs_app::batch::Status::Waiting => ("Queued", dim),
+            }
+        };
         let (text, colour) = match item.status {
             negs_app::batch::Status::Done => (
                 item.seconds
@@ -1048,6 +1067,13 @@ pub(super) fn progress(
                         .text_color(label)
                         .map(crate::theme_gpui::one_line)
                         .child(item.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.0))
+                        .text_color(status_colour)
+                        .child(status_label),
                 )
                 .child(
                     div()

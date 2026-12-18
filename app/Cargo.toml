@@ -21,10 +21,9 @@ name = "negs-iced-spike"
 path = "src/iced_spike.rs"
 
 [features]
-default = []
+default = ["onnx"]
 # In-process ONNX Runtime for Masks › Subject and Depth. Off, the app falls
-# back to `python3` with its `onnxruntime` package. Not default: Linux packages
-# may not carry the prebuilt runtime.
+# back to `python3` with its `onnxruntime` package when explicitly disabled.
 onnx = ["dep:ort"]
 
 [dependencies]

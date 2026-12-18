@@ -14,7 +14,7 @@ use negs_app::masks::{MaskSource, Provider};
 
 /// Built once: ONNX Runtime is process-wide, so only the session changes per
 /// inference. A failed build is remembered, not retried.
-static ENVIRONMENT: OnceLock<Result<ort::Environment, String>> = OnceLock::new();
+static ENVIRONMENT: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
 
 const CANCELLED: &str = "Mask inference cancelled.";
 
@@ -26,7 +26,7 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn environment() -> Result<&'static ort::Environment, String> {
+fn environment() -> Result<&'static ort::environment::Environment, String> {
     ENVIRONMENT
         .get_or_init(|| {
             ort::init()
@@ -434,7 +434,7 @@ pub fn infer_prompted(
             .try_extract_tensor::<f32>()
             .map_err(|error| format!("SAM output {name}: {error}"))?;
         Ok((
-            shape.iter().map(|value| value.max(0) as usize).collect(),
+            shape.iter().map(|value| (*value).max(0) as usize).collect(),
             data.to_vec(),
         ))
     };

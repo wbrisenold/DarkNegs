@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Host GPU test launcher. Keeps normal Negs path untouched.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+scratch=${NEGS_GPU_TEST_DIR:-${TMPDIR:-/tmp}/negs-gpu-test}
+mkdir -p "$scratch/profile"
+
+export SPEKTRAFILM_ROOT="$root"
+export SPEKTRAFILM_BACKEND=wgpu
+export SPEKTRAFILM_REQUIRE_GPU=1
+export SPEKTRAFILM_F32_CLI="$root/scripts/negs-export-bridge"
+export NEGS_PROFILE_DIR="$scratch/profile"
+export NEGS_ALLOW_MULTIPLE=1
+
+exec "$root/app/target/release/Negs" "$@"

@@ -108,7 +108,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             format: OutputFormat::Jpeg.key().into(),
-            engine: ExportEngine::Reference.key().into(),
+            engine: ExportEngine::Fast.key().into(),
             edge: Edge::Full.key().into(),
             pixels: ExportSize::FULL.pixels,
             bit_depth: 8,

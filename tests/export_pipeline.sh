@@ -11,4 +11,14 @@ grep -q 'let staging = engine::staging_path(&destination);' "$model"
 grep -q 'Fast export may save current preview' "$model"
 grep -q 'render_at_export_size' "$model"
 
+tiled="$root/crates/spektrafilm-core/src/tiled_export.rs"
+grep -q 'Keep GPU scan until export quantisation' "$tiled"
+grep -q '&|_, _| TileOutputKind::Scan' "$tiled"
+
+card="$root/app/src/export_card.rs"
+grep -q 'Record request before deferred match' "$card"
+grep -q 'app.progress_open = true;' "$card"
+main="$root/app/src/main.rs"
+grep -q 'self.progress_open && self.model.batch.is_none() && !self.model.export_pending()' "$main"
+
 printf 'export pipeline contract passed\n'

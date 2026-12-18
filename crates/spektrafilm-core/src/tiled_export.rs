@@ -68,7 +68,8 @@ pub const COMPACT_RAW_MIN_PIXELS: usize = 8_000_000;
 
 /// Default padded tile pixels for GPU tiled export (~2.4 MP → ~29 MiB/buffer;
 /// two ~115 MiB working sets live while tile window overlaps).
-pub const DEFAULT_GPU_TILE_PIXELS: u64 = 2_400_000;
+// Polaris11 has 3 GiB shared budget; spectral chain needs working buffers beyond pixels.
+pub const DEFAULT_GPU_TILE_PIXELS: u64 = 250_000;
 
 /// Conservative tile pixel count for low-RAM (<5 GiB) GPUs / WebGPU workers.
 pub const COMPACT_GPU_TILE_PIXELS: u64 = 1_800_000;
@@ -695,7 +696,7 @@ fn cpu_tile_outcome(tpipe: &Pipeline, tile_buf: ImageBuf, tile: &TileSpec, kind:
     }
 }
 
-/// Overlap tiled GPU work across every tile branch; CPU fallback stays exact.
+/// Overlap tiled GPU work across every tile branch.
 #[expect(clippy::too_many_arguments, reason = "kernel takes its full reference parameter set")]
 fn run_tiled_tiles(
     source: &ExportSource,
@@ -705,12 +706,12 @@ fn run_tiled_tiles(
     ae_ev: f64,
     grain_usm_sums: Option<[f32; 6]>,
     backend: &dyn ComputeBackend,
-    slide_scan: bool,
+    _slide_scan: bool,
     output_kind: &dyn Fn(&Pipeline, &TileSpec) -> TileOutputKind,
     mut consume: impl FnMut(TileSpec, TileOutcome) -> Result<()>,
 ) -> Result<()> {
     let total = grid.total();
-    if slide_scan || !backend.is_gpu() || !backend.is_healthy() {
+    if !backend.is_gpu() || !backend.is_healthy() {
         for idx in 0..total {
             let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
             let kind = output_kind(&tpipe, &tile);
@@ -730,8 +731,7 @@ fn run_tiled_tiles(
             {
                 return Ok(TileSlot::Gpu { tpipe, pending, kind });
             }
-            let outcome = cpu_tile_outcome(&tpipe, tile_buf, &tile, kind);
-            Ok(TileSlot::Ready(outcome))
+            Err(anyhow::anyhow!("GPU tile {idx} submission rejected"))
         },
         |idx, slot| match slot {
             TileSlot::Ready(outcome) => Ok(outcome),
@@ -743,10 +743,8 @@ fn run_tiled_tiles(
                 }),
                 Ok(ChainResult::Scan(scan)) => Ok(TileOutcome::Scan { scan, backend: backend.name().to_owned() }),
                 Ok(ChainResult::GrainUsmSums(sums)) => Ok(TileOutcome::Sums(sums)),
-                Ok(ChainResult::Presented { .. }) | Err(_) => {
-                    let (tile, tile_buf, tpipe) = prepare_tile(source, grid, pipeline, tiled_prep, ae_ev, grain_usm_sums, idx)?;
-                    Ok(cpu_tile_outcome(&tpipe, tile_buf, &tile, kind))
-                }
+                Ok(ChainResult::Presented { .. }) => Err(anyhow::anyhow!("GPU tile {idx} returned display-only output")),
+                Err(reason) => Err(anyhow::anyhow!("GPU tile {idx} completion failed: {reason}")),
             },
         },
         |idx, outcome| consume(grid.tile(idx), outcome),
@@ -1237,13 +1235,9 @@ pub fn export_tiled_to_file(
             grain_usm_sums,
             backend,
             slide_scan,
-            &|tpipe, _tile| {
-                if !slide_scan && post_cpu.is_none() && tpipe.display_on_gpu(backend) {
-                    TileOutputKind::Rgba8 { encoded: encoding.encoded }
-                } else {
-                    TileOutputKind::Scan
-                }
-            },
+            // Keep GPU scan until export quantisation. Display RGBA is preview
+            // output; using it here bakes preview quantisation into JPEGs.
+            &|_, _| TileOutputKind::Scan,
             |tile, outcome| {
                 match outcome {
                     TileOutcome::Rgba8 { width, rgba, backend: ub } => {

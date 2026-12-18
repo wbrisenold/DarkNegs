@@ -831,7 +831,7 @@ impl NegsApp {
         {
             self.pass.stage = PassStage::Deliver;
         }
-        if self.progress_open && self.model.batch.is_none() {
+        if self.progress_open && self.model.batch.is_none() && !self.model.export_pending() && !self.model.exporting {
             self.progress_open = false;
         }
         // A finished frame: the last one after an export, or each one while
@@ -1725,7 +1725,7 @@ impl gpui::Render for NegsApp {
         let menu_el = library_menu::render_menu(self, window, cx);
         let card_el = export_card::render(self, window, cx);
         let pass_offset = if self.pass.on { pass_bar::PASS_HEIGHT } else { 0.0 };
-        let progress_el = if self.progress_open && self.model.batch.is_some() {
+        let progress_el = if self.progress_open && (self.model.batch.is_some() || self.model.export_pending() || self.model.exporting) {
             let theme = self.theme.clone();
             Some(
                 div()

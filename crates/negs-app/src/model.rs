@@ -5296,6 +5296,8 @@ impl Model {
             && save.space_name() == self.rendered_space
             && self.can_save()
             && self.render_at_export_size
+            // RAW export must use full-resolution tiled worker, not preview helper.
+            && !self.is_raw
             && !crate::masks::has_erase_strokes(&self.state.params)
     }
 
@@ -5379,7 +5381,14 @@ impl Model {
             save.bit_depth = 8;
         }
         let crop = self.state.crop.cropped().then_some(self.state.crop);
-        let tiled = engine_choice.tiles(self.source_size.0 as u64 * self.source_size.1 as u64);
+        // Unknown source size means RAW metadata is still loading. Keep Fast
+        // export tiled; full-frame GPU allocation can fail before metadata settles.
+        let source_pixels = if self.source_size.0 == 0 || self.source_size.1 == 0 {
+            u64::MAX
+        } else {
+            self.source_size.0 as u64 * self.source_size.1 as u64
+        };
+        let tiled = engine_choice.tiles(source_pixels);
         Ok(ExportRequest {
             executable,
             engine: engine_choice,
