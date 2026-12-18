@@ -2,9 +2,11 @@
 # Negs Fast export bridge. Keep worker input path simple and writable.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+script_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+root=${NEGS_BUNDLE_ROOT:-$script_root}
 worker=${NEGS_EXPORT_WORKER_BINARY:-$root/target/release/spektrafilm}
 [[ -x "$worker" ]] || worker="$root/spektrafilm-worker"
+[[ -x "$worker" ]] || worker="$root/usr/bin/spektrafilm-worker"
 job=$(mktemp -d "${TMPDIR:-/tmp}/negs-export-bridge.XXXXXX")
 trap 'rm -rf "$job"' EXIT
 
@@ -16,6 +18,7 @@ shift 2
 
 exec env \
   SPEKTRAFILM_ROOT="$root" \
+  SPEKTRAFILM_DATA_DIR="${SPEKTRAFILM_DATA_DIR:-$root/data}" \
   SPEKTRAFILM_BACKEND=wgpu \
   SPEKTRAFILM_REQUIRE_GPU=1 \
   NEGS_EXPORT_WORKER=1 \

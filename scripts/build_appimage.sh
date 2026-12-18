@@ -23,9 +23,12 @@ cat >"$appdir/usr/bin/Negs" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bundle_root=$(cd "$root/../.." && pwd)
 export NEGS_PROFILE_DIR="${NEGS_PROFILE_DIR:-${TMPDIR:-/tmp}/negs-appimage-profile}"
 export NEGS_ALLOW_MULTIPLE=1
-export SPEKTRAFILM_ROOT="$(cd "$root/../.." && pwd)"
+export NEGS_BUNDLE_ROOT="$bundle_root"
+export SPEKTRAFILM_ROOT="$bundle_root"
+export SPEKTRAFILM_DATA_DIR="$bundle_root/data"
 export SPEKTRAFILM_F32_CLI="$root/spektrafilm"
 export SPEKTRAFILM_BACKEND=wgpu
 export SPEKTRAFILM_REQUIRE_GPU=1
