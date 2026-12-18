@@ -4,6 +4,13 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 out=${1:-$HOME/Downloads/Negs-app}
+replace=${2:-}
+if [[ "$replace" == --replace ]]; then
+  case "$out" in
+    */bin/Negs-direct|*/bin/Negs-direct/) rm -rf -- "$out" ;;
+    *) echo "refusing replace outside bin/Negs-direct: $out" >&2; exit 2 ;;
+  esac
+fi
 if [[ -e "$out" ]]; then
   echo "refusing existing bundle: $out" >&2
   exit 1

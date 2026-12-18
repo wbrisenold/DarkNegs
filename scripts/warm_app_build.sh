@@ -118,6 +118,8 @@ python3 scripts/check_runtime_freshness.py
 if [[ -n "$app_reason" ]]; then
     echo "== AppImage: refresh canonical dist and bin artifacts =="
     scripts/build_appimage.sh "$repo_root/dist/Negs-x86_64.AppImage"
+    echo "== direct bundle: refresh canonical bin/Negs-direct =="
+    scripts/package_negs_bundle.sh "$repo_root/bin/Negs-direct" --replace
 fi
 python3 scripts/check_launch_artifacts.py
 echo "warm in $((SECONDS - started))s"
