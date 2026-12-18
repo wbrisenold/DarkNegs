@@ -115,4 +115,9 @@ if [[ -n "$app_reason" ]]; then
     cargo build --release --bin Negs --manifest-path app/Cargo.toml
 fi
 python3 scripts/check_runtime_freshness.py
+if [[ -n "$app_reason" ]]; then
+    echo "== AppImage: refresh canonical dist and bin artifacts =="
+    scripts/build_appimage.sh "$repo_root/dist/Negs-x86_64.AppImage"
+fi
+python3 scripts/check_launch_artifacts.py
 echo "warm in $((SECONDS - started))s"

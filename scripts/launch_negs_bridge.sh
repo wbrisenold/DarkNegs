@@ -3,6 +3,8 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+appimage="$root/bin/Negs-x86_64.AppImage"
+[[ -x "$appimage" ]] || appimage="$root/dist/Negs-x86_64.AppImage"
 profile=${NEGS_PROFILE_DIR:-${TMPDIR:-/tmp}/negs-user-profile}
 mkdir -p "$profile"
 raw=${1:-}
@@ -19,4 +21,7 @@ export SPEKTRAFILM_F32_CLI="$root/scripts/negs-export-bridge"
 export SPEKTRAFILM_BACKEND=wgpu
 export SPEKTRAFILM_REQUIRE_GPU=1
 
+if [[ -x "$appimage" ]]; then
+  exec "$appimage" ${raw:+"$raw"}
+fi
 exec "$root/app/target/release/Negs" ${raw:+"$raw"}
