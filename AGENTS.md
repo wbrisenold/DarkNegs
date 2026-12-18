@@ -150,6 +150,9 @@
 - Build the Linux app with `./bin/tpl build`, then test
   `app/target/release/Negs` in the isolated headless Sway harness for every app
   change.
+- Canonical user launch is `./bin/negs`; it supplies repo root, bridge, GPU
+  environment and profile. Never use raw `app/target/release/Negs` as user
+  launcher; that artifact needs launch context supplied by `bin/negs`.
 - `.githooks/pre-push` is a no-op locally. Build locally first; if CI fails after that, fix on `main` and push again.
 
 ## Local warm build gate
