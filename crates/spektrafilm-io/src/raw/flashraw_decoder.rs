@@ -5,7 +5,7 @@
 //! so the film model still sees sensor noise. Its lens handling is opcode-based
 //! (shading), never geometric, so lens corrections are reported unsupported.
 //!
-//! `FlashRaw` reads the full frame and uses HalfSize demosaic when requested
+//! `FlashRaw` reads full frame and uses `HalfSize` demosaic when requested
 //! (scale <= 0.5 or limit*2 <= long side), then resizes if needed. A reduced
 //! read asks for 2x2 binning, which decodes no slower than full frame and
 //! yields half resolution for editor previews.
@@ -100,7 +100,9 @@ fn develop(
         bail!("FlashRaw returned non-finite RGB values");
     }
     let highlight_range_pixels = pixels
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|pixel| pixel.iter().any(|value| *value >= HIGHLIGHT_RANGE_CEILING))
         .count();
     let mut rgb = pixels.to_vec();

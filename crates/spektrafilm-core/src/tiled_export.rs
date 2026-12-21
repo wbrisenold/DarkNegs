@@ -26,7 +26,7 @@
 //!   and ICC profiles.
 
 use std::path::Path;
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 use anyhow::{Context, Result, ensure};
 use image::ImageDecoder;
@@ -326,16 +326,16 @@ fn decode_raster_path_compact(
         image::ImageFormat::Png => {
             info.png = open()
                 .ok()
-                .and_then(spektrafilm_io::colour::tags::png_chunks)
+                .and_then(spektrafilm_io::colour::tags::png_chunks);
         }
         image::ImageFormat::Jpeg => {
             info.cmyk |= open()
                 .ok()
                 .and_then(spektrafilm_io::colour::tags::jpeg_components)
-                == Some(4)
+                == Some(4);
         }
         image::ImageFormat::Tiff if info.icc.is_none() => {
-            info.icc = open().ok().and_then(spektrafilm_io::colour::tags::tiff_icc)
+            info.icc = open().ok().and_then(spektrafilm_io::colour::tags::tiff_icc);
         }
         _ => {}
     }
@@ -863,8 +863,7 @@ fn run_tiled_tiles(
                 .io
                 .effective_render_look()
                 .replaces_output_transform()
-            {
-                if !matches!(kind, TileOutputKind::Sums { .. }) {
+                && !matches!(kind, TileOutputKind::Sums { .. }) {
                     let render_pipe = tpipe;
                     let tpipe = render_pipe.with_linear_custom_output();
                     // Keep Referent exact: apply CPU LUT after WGPU scan readback.
@@ -882,7 +881,6 @@ fn run_tiled_tiles(
                         pending,
                     });
                 }
-            }
             if backend.is_healthy()
                 && let Some(pending) = tpipe.submit_resident(
                     &tile_buf,

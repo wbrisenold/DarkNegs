@@ -1,5 +1,5 @@
 use crate::image::ImageBuf;
-use crate::precision::{Scalar, ZERO, from_f32, from_f64};
+use crate::precision::{Scalar, ZERO, from_f32, from_f64, to_f64};
 use rayon::prelude::*;
 
 /// Separable Gaussian blur on an `ImageBuf`.
@@ -201,7 +201,7 @@ fn iir_blur_1d(
     // bias even a constant image (notably the wide DIR tail), and native/WASM
     // libm rounding amplified into visible differences. Buffers stay in Scalar
     // precision.
-    let sigma = f64::from(sigma);
+    let sigma = to_f64(sigma);
     let q = if sigma >= 2.5 {
         0.98711 * sigma - 0.96330
     } else {
@@ -270,23 +270,23 @@ fn iir_filter_row(src: &[Scalar], dst: &mut [Scalar], a: f64, b1: f64, b2: f64, 
     // directions (not n-3..0). Old Rust code zeroed state and skipped the last
     // three backward positions, a small visible edge bias vs Python at every
     // halation σ.
-    let x0 = f64::from(src[0]);
+    let x0 = to_f64(src[0]);
     let mut w1 = x0;
     let mut w2 = x0;
     let mut w3 = x0;
     for j in 0..n {
-        let w = a * f64::from(src[j]) + b1 * w1 + b2 * w2 + b3 * w3;
+        let w = a * to_f64(src[j]) + b1 * w1 + b2 * w2 + b3 * w3;
         dst[j] = from_f64(w);
         w3 = w2;
         w2 = w1;
         w1 = w;
     }
-    let xn = f64::from(dst[n - 1]);
+    let xn = to_f64(dst[n - 1]);
     w1 = xn;
     w2 = xn;
     w3 = xn;
     for j in (0..n).rev() {
-        let w = a * f64::from(dst[j]) + b1 * w1 + b2 * w2 + b3 * w3;
+        let w = a * to_f64(dst[j]) + b1 * w1 + b2 * w2 + b3 * w3;
         dst[j] = from_f64(w);
         w3 = w2;
         w2 = w1;

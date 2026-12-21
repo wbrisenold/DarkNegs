@@ -45,7 +45,6 @@
     clippy::too_many_lines,
     clippy::trivially_copy_pass_by_ref,
     clippy::unnecessary_wraps,
-    clippy::verbose_bit_mask,
     reason = "codec and geometry helpers follow ported reference shapes and lowercase format suffixes"
 )]
 

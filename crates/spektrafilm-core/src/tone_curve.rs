@@ -52,7 +52,7 @@ pub struct ToneCurve {
 fn triples(image: &ImageBuf, scale: f64) -> Vec<[f64; 3]> {
     image
         .pixels()
-        .map(|p| [0, 1, 2].map(|c| f64::from(p[c]) * scale))
+        .map(|p| [0, 1, 2].map(|c| p[c] * scale))
         .collect()
 }
 
@@ -82,7 +82,7 @@ pub fn tone_curve(pipeline: &Pipeline, count: usize) -> ToneCurve {
 /// as stops, before the exposure scale.
 pub fn raw_stops(raw: &ImageBuf) -> Vec<[f32; 3]> {
     raw.pixels()
-        .map(|p| [0, 1, 2].map(|c| (f64::from(p[c]).max(1e-10).log2()) as f32))
+        .map(|p| [0, 1, 2].map(|c| (p[c].max(1e-10).log2()) as f32))
         .collect()
 }
 

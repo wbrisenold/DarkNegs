@@ -5,7 +5,6 @@
 ///
 /// The calibration chain (Hanatos2025 tc/b, CAT02 adaptation, exposure factor)
 /// always uses f64 regardless of this flag.
-
 #[cfg(feature = "precision-f64")]
 pub type Scalar = f64;
 #[cfg(not(feature = "precision-f64"))]
@@ -19,6 +18,13 @@ pub fn from_f64(v: f64) -> Scalar {
 
 /// Convert Scalar to f64 (no-op in f64 mode, promotion in f32 mode).
 #[inline]
+#[cfg(feature = "precision-f64")]
+pub fn to_f64(v: Scalar) -> f64 {
+    v
+}
+
+#[inline]
+#[cfg(not(feature = "precision-f64"))]
 pub fn to_f64(v: Scalar) -> f64 {
     f64::from(v)
 }

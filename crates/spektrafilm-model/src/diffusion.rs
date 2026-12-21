@@ -2,7 +2,7 @@
 
 use spektrafilm_gpu::ComputeBackend;
 use spektrafilm_math::image::ImageBuf;
-use spektrafilm_math::precision::{Scalar, ZERO, from_f32, from_f64};
+use spektrafilm_math::precision::{Scalar, ZERO, from_f32, from_f64, to_f64};
 
 /// Apply unsharp mask. `backend` provides the Gaussian blur (CPU rayon or
 /// wgpu compute shader).
@@ -603,7 +603,7 @@ pub fn apply_diffusion_filter_um(
     let mut out = ImageBuf::new(image.width, image.height);
     for (c, kernel) in psf.iter().enumerate() {
         let chan_s = image.extract_channel(c);
-        let chan: Vec<f64> = chan_s.iter().map(|&v| f64::from(v)).collect();
+        let chan: Vec<f64> = chan_s.iter().map(|&v| to_f64(v)).collect();
         let blurred = convolve2d_reflect(&chan, h, w, kernel, k);
         let mixed: Vec<Scalar> = (0..h * w)
             .map(|i| from_f64((1.0 - p_s) * chan[i] + p_s * blurred[i]))
@@ -707,7 +707,7 @@ pub fn boost_highlights(
     let max_raw = image
         .data
         .iter()
-        .map(|&v| f64::from(v))
+        .map(|&v| to_f64(v))
         .fold(f64::NEG_INFINITY, f64::max);
     if max_raw == 0.0 {
         return ImageBuf::new(image.width, image.height);
@@ -728,7 +728,7 @@ pub fn boost_highlights(
 
     let mut out = image.clone();
     out.data.par_iter_mut().for_each(|v| {
-        let xv = f64::from(*v);
+        let xv = to_f64(*v);
         let nv = if xv <= raw_x0 {
             xv
         } else {
@@ -757,9 +757,9 @@ fn downsample_area(img: &ImageBuf, d: usize) -> ImageBuf {
                 for yy in (sy * d)..((sy + 1) * d).min(h) {
                     for xx in (sx * d)..((sx + 1) * d).min(w) {
                         let i = (yy * w + xx) * 3;
-                        acc[0] += f64::from(img.data[i]);
-                        acc[1] += f64::from(img.data[i + 1]);
-                        acc[2] += f64::from(img.data[i + 2]);
+                        acc[0] += to_f64(img.data[i]);
+                        acc[1] += to_f64(img.data[i + 1]);
+                        acc[2] += to_f64(img.data[i + 2]);
                         cnt += 1.0;
                     }
                 }
@@ -956,9 +956,9 @@ pub fn apply_diffusion_filter_blur(
         acc.par_chunks_mut(3)
             .zip(blur.data.par_chunks(3))
             .for_each(|(a, b)| {
-                a[0] += cf[0] * f64::from(b[0]);
-                a[1] += cf[1] * f64::from(b[1]);
-                a[2] += cf[2] * f64::from(b[2]);
+                a[0] += cf[0] * to_f64(b[0]);
+                a[1] += cf[1] * to_f64(b[1]);
+                a[2] += cf[2] * to_f64(b[2]);
             });
     }
 
@@ -976,7 +976,7 @@ pub fn apply_diffusion_filter_blur(
         .zip(image.data.par_iter())
         .zip(scattered.par_iter())
         .for_each(|((o, &orig), &s)| {
-            *o = from_f64((1.0 - p_s) * f64::from(orig) + p_s * s);
+            *o = from_f64((1.0 - p_s) * to_f64(orig) + p_s * s);
         });
     out
 }

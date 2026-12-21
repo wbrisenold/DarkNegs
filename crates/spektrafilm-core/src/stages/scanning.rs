@@ -152,9 +152,9 @@ fn scan_spectral_log_xyz(
                     data_min,
                     inv,
                 } => {
-                    let r = (f64::from(dst[0]) - data_min[0]) * inv[0];
-                    let g = (f64::from(dst[1]) - data_min[1]) * inv[1];
-                    let b = (f64::from(dst[2]) - data_min[2]) * inv[2];
+                    let r = (dst[0] - data_min[0]) * inv[0];
+                    let g = (dst[1] - data_min[1]) * inv[1];
+                    let b = (dst[2] - data_min[2]) * inv[2];
                     tetrahedral_interp(table, *steps, r, g, b)
                 }
             };
@@ -429,7 +429,7 @@ pub(crate) fn scan_tiled(
     // XYZ→RGB and glare, before blur/unsharp. No-op when inactive.
     if gamut.is_active() {
         rgb.data.par_chunks_exact_mut(3).for_each(|px| {
-            let out = gamut.compress([f64::from(px[0]), f64::from(px[1]), f64::from(px[2])]);
+            let out = gamut.compress([px[0], px[1], px[2]]);
             px[0] = from_f64(out[0]);
             px[1] = from_f64(out[1]);
             px[2] = from_f64(out[2]);
@@ -486,11 +486,11 @@ pub fn encode_output(rgb: &mut ImageBuf, output_color_space: &str) {
     let output = RgbColourspace::output(output_color_space);
     let m = output.rgb_to_rgb_self;
     let cctf = output.cctf;
-    let encode = |v: f64| from_f64(cctf.encode(f64::from(from_f64(v))));
+    let encode = |v: f64| from_f64(cctf.encode(from_f64(v)));
     rgb.data.par_chunks_exact_mut(3).for_each(|px| {
-        let r = f64::from(px[0]);
-        let g = f64::from(px[1]);
-        let b = f64::from(px[2]);
+        let r = px[0];
+        let g = px[1];
+        let b = px[2];
         px[0] = encode(m[0][0] * r + m[0][1] * g + m[0][2] * b);
         px[1] = encode(m[1][0] * r + m[1][1] * g + m[1][2] * b);
         px[2] = encode(m[2][0] * r + m[2][1] * g + m[2][2] * b);
@@ -532,7 +532,7 @@ pub fn convert_output(rgb: &mut ImageBuf, from: &str, to: &str, encoded: bool) {
     let (decode, encode) = (from.cctf, to.cctf);
     rgb.data.par_chunks_exact_mut(3).for_each(|px| {
         let lin = [0, 1, 2].map(|i| {
-            let v = f64::from(px[i]);
+            let v = px[i];
             if encoded {
                 decode.decode(v.clamp(0.0, 1.0))
             } else {

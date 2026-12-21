@@ -95,7 +95,7 @@ pub fn clip_to_display(image: &mut ImageBuf, encoded: bool) {
 /// bisect the Python ↔ Rust drift one stage at a time without
 /// modifying call sites. Silent no-op when the env var is unset.
 pub(crate) fn dump_if_env(var: &str, image: &ImageBuf) {
-    dump_values_if_env(var, || image.data.iter().map(|&v| f64::from(v)).collect());
+    dump_values_if_env(var, || image.data.clone());
 }
 
 /// Like [`dump_if_env`] for any values; `values` only runs when `$var` is set.
@@ -363,7 +363,7 @@ impl Pipeline {
                 }
                 stages::scanning::encode_output(&mut scan, &io.output_color_space);
             }
-            _ => {}
+            crate::params::RenderLook::Off => {}
         }
         self.apply_silver_retention(&mut scan);
         scan
@@ -1110,7 +1110,7 @@ impl Pipeline {
             // scanned sRGB signal through linear light to that exact working
             // transfer before applying the recovered formula.
             let linear = [0, 1, 2].map(|i| {
-                let v = f64::from(px[i]);
+                let v = px[i];
                 if encoded { srgb.decode(v) } else { v }
             });
             let display = linear.map(|v| v.max(0.0).powf(1.0 / 2.4));

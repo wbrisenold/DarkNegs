@@ -333,7 +333,7 @@ fn sanitize_spectral_inputs(
 #[cfg(all(feature = "wgpu-backend", feature = "precision-f64"))]
 #[inline]
 fn f32_to_scalars(v: Vec<f32>) -> Vec<spektrafilm_math::precision::Scalar> {
-    v.into_iter().map(|x| x as f64).collect()
+    v.into_iter().map(f64::from).collect()
 }
 
 #[cfg(feature = "wgpu-backend")]
@@ -8029,7 +8029,7 @@ fn build_gamut_state(
             u4_controls: u4.map_or([0.0, 0.8, 1.4, 0.0], |u| {
                 [u.amount, u.threshold, u.reach, 0.0]
             }),
-            u4_flags: u4.map_or([0; 4], |u| [u.working_space, u.show_affected as u32, 0, 0]),
+            u4_flags: u4.map_or([0; 4], |u| [u.working_space, u32::from(u.show_affected), 0, 0]),
             output2working: u4_rows(u4.map_or([[0.0; 3]; 3], |u| u.output_to_working)),
             working2output: u4_rows(u4.map_or([[0.0; 3]; 3], |u| u.working_to_output)),
         }),
@@ -10199,7 +10199,7 @@ mod grain_tests {
             &ImageBuf::from_data(width, height, f32_to_scalars(data)),
             &gp,
         );
-        let out: Vec<f32> = out.data;
+        let out: Vec<f32> = out.data.into_iter().map(spektrafilm_math::precision::to_f32).collect();
 
         for c in 0..3 {
             let d_in = f64::from(density[c] + density_min[c]);

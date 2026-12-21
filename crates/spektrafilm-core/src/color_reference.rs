@@ -389,7 +389,7 @@ fn develop_single(
     );
     let out = fast_interp_image_f64(&img, &scaled, density_curves);
     let p = out.get(0, 0);
-    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
+    [p[0], p[1], p[2]]
 }
 
 /// Print sensitivity: `nan_to_num(10^log_sensitivity)`, matching the

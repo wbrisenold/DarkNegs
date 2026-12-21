@@ -542,7 +542,7 @@ pub fn midgray_raw_hanatos(
         true,
     );
     let p = raw.get(0, 0);
-    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
+    [p[0], p[1], p[2]]
 }
 
 /// Midgray spectral density through the film, from the midgray sensor raw.

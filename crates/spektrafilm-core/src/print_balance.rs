@@ -70,7 +70,7 @@ pub fn solve_neutral_filter_shifts(
         let mut mean = [0.0f64; 3];
         for px in rgb.data.as_chunks::<3>().0 {
             for c in 0..3 {
-                mean[c] += f64::from(px[c]);
+                mean[c] += px[c];
             }
         }
         let n = (rgb.data.len() / 3) as f64;

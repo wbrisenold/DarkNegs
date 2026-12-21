@@ -4,7 +4,7 @@
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use spektrafilm_math::image::ImageBuf;
+use spektrafilm_math::{image::ImageBuf, precision::to_f64};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,9 +481,9 @@ pub fn estimate_itcwb_with_method(
     let mut samples = Vec::with_capacity(256);
     for pixel in image.data.as_chunks::<3>().0.iter().step_by(stride / 3) {
         let rgb = [
-            f64::from(pixel[0]),
-            f64::from(pixel[1]),
-            f64::from(pixel[2]),
+            to_f64(pixel[0]),
+            to_f64(pixel[1]),
+            to_f64(pixel[2]),
         ];
         let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         if !y.is_finite() || !(0.015..0.95).contains(&y) {

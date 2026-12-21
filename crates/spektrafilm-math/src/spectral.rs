@@ -1482,7 +1482,7 @@ pub fn rgb_to_tc_b(
     let dst_white = illuminant_xyz_f64(ref_illuminant);
 
     // Step 1: RGB → XYZ (in colorspace's native white) — f64 throughout
-    let rgb64 = [f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2])];
+    let rgb64 = [crate::precision::to_f64(rgb[0]), crate::precision::to_f64(rgb[1]), crate::precision::to_f64(rgb[2])];
     let xyz_native = [
         rgb_to_xyz[0][0] * rgb64[0] + rgb_to_xyz[0][1] * rgb64[1] + rgb_to_xyz[0][2] * rgb64[2],
         rgb_to_xyz[1][0] * rgb64[0] + rgb_to_xyz[1][1] * rgb64[1] + rgb_to_xyz[1][2] * rgb64[2],
@@ -1536,9 +1536,9 @@ pub fn hanatos2025_rgb_to_raw_with_matrix(
         .par_chunks_exact_mut(3)
         .zip(image.data.par_chunks_exact(3))
         .for_each(|(out, px)| {
-            let r = f64::from(px[0]);
-            let g = f64::from(px[1]);
-            let b_in = f64::from(px[2]);
+            let r = crate::precision::to_f64(px[0]);
+            let g = crate::precision::to_f64(px[1]);
+            let b_in = crate::precision::to_f64(px[2]);
             // RGB → adapted XYZ
             let xyz0 = rgb_to_adapted_xyz[0][0] * r
                 + rgb_to_adapted_xyz[0][1] * g
@@ -1613,9 +1613,9 @@ pub fn hanatos2025_rgb_to_raw_prepared(
         .par_chunks_exact_mut(3)
         .zip(image.data.par_chunks_exact(3))
         .for_each(|(out, px)| {
-            let r = f64::from(px[0]);
-            let g = f64::from(px[1]);
-            let b_in = f64::from(px[2]);
+            let r = crate::precision::to_f64(px[0]);
+            let g = crate::precision::to_f64(px[1]);
+            let b_in = crate::precision::to_f64(px[2]);
             let xyz_native = [
                 rgb_to_xyz[0][0] * r + rgb_to_xyz[0][1] * g + rgb_to_xyz[0][2] * b_in,
                 rgb_to_xyz[1][0] * r + rgb_to_xyz[1][1] * g + rgb_to_xyz[1][2] * b_in,

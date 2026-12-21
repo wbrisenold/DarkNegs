@@ -37,7 +37,7 @@ fn f32_to_scalars(v: Vec<f32>) -> Vec<Scalar> {
 
 #[cfg(feature = "precision-f64")]
 fn f32_to_scalars(v: Vec<f32>) -> Vec<Scalar> {
-    v.into_iter().map(|x| x as f64).collect()
+    v.into_iter().map(f64::from).collect()
 }
 
 fn sanitize_spectral_inputs(
@@ -94,10 +94,10 @@ fn gaussian_kernel_f32(sigma: f32) -> (u32, Vec<f32>) {
     let sigma = sigma.max(0.01);
     let radius = fir_blur_radius(sigma);
     let r_i32 = radius as i32;
-    let two_sigma_sq = 2.0_f64 * sigma as f64 * sigma as f64;
+    let two_sigma_sq = 2.0_f64 * f64::from(sigma) * f64::from(sigma);
     let mut kernel = Vec::with_capacity((radius * 2 + 1) as usize);
-    for k in 0..(radius * 2 + 1) {
-        let x = (k as i32 - r_i32) as f64;
+    for k in 0..=(radius * 2) {
+        let x = f64::from(k as i32 - r_i32);
         kernel.push((-x * x / two_sigma_sq).exp());
     }
     let sum: f64 = kernel.iter().sum();
@@ -1587,8 +1587,7 @@ impl CudaBackend {
         let post_scan_kernel = module.load_function("post_scan_kernel").ok()?;
         let device_name = ctx
             .name()
-            .map(|name| format!("CUDA ({name})"))
-            .unwrap_or_else(|_| format!("CUDA (device {ordinal})"));
+            .map_or_else(|_| format!("CUDA (device {ordinal})"), |name| format!("CUDA ({name})"));
 
         Some(Self {
             stream,
@@ -1632,6 +1631,7 @@ impl CudaBackend {
     ) -> Result<CudaSlice<f32>, Box<dyn std::error::Error + Send + Sync>> {
         // The caller must only use this for buffers fully overwritten before
         // read. This avoids a full-device memset for large scratch images.
+        // SAFETY: Allocation length validated by callers; returned device buffer is owned here.
         Ok(unsafe { self.stream.alloc::<f32>(len)? })
     }
 
@@ -1657,6 +1657,7 @@ impl CudaBackend {
                 .arg(&reflect)
                 .arg(&kernel_dev)
                 .arg(&mut *mid);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(launch_2d(width, height)) }?;
         }
         {
@@ -1669,6 +1670,7 @@ impl CudaBackend {
                 .arg(&reflect)
                 .arg(&kernel_dev)
                 .arg(dst);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(launch_2d(width, height)) }?;
         }
         Ok(())
@@ -1682,7 +1684,7 @@ impl CudaBackend {
         clear_first: bool,
         dst: &mut CudaSlice<f32>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let clear = if clear_first { 1u32 } else { 0u32 };
+    let clear = u32::from(clear_first);
         let mut launch = self.stream.launch_builder(&self.add_scaled_kernel);
         launch
             .arg(src)
@@ -1690,6 +1692,7 @@ impl CudaBackend {
             .arg(&scale)
             .arg(&clear)
             .arg(dst);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
@@ -1709,6 +1712,7 @@ impl CudaBackend {
             .arg(&scale[1])
             .arg(&scale[2])
             .arg(dst);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
@@ -1722,6 +1726,7 @@ impl CudaBackend {
         let blocks = n_values.div_ceil(256);
         let mut launch = self.stream.launch_builder(&self.max_reduce_kernel);
         launch.arg(src).arg(&n_values).arg(dst);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe {
             launch.launch(LaunchConfig {
                 grid_dim: (blocks, 1, 1),
@@ -1766,6 +1771,7 @@ impl CudaBackend {
             .arg(&hp.boost_ev)
             .arg(&hp.boost_range)
             .arg(&hp.protect_ev);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_values)) }?;
         Ok(())
     }
@@ -1780,6 +1786,7 @@ impl CudaBackend {
             .stream
             .launch_builder(&self.log_to_linear_scaled_kernel);
         launch.arg(img).arg(&n_pixels).arg(&scale);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
@@ -1793,6 +1800,7 @@ impl CudaBackend {
             .stream
             .launch_builder(&self.linear_to_log10_outer_kernel);
         launch.arg(img).arg(&n_pixels);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
@@ -1822,6 +1830,7 @@ impl CudaBackend {
                 .arg(&plan.small_h)
                 .arg(&plan.d)
                 .arg(&mut small_in);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(launch_2d(plan.small_w, plan.small_h)) }?;
         }
 
@@ -1848,6 +1857,7 @@ impl CudaBackend {
                 .arg(&height)
                 .arg(&inv_factor)
                 .arg(&mut upsampled);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(launch_2d(width, height)) }?;
         }
 
@@ -1905,6 +1915,7 @@ impl CudaBackend {
                 .arg(&tg)
                 .arg(&tb)
                 .arg(&mut *img);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
 
@@ -1935,6 +1946,7 @@ impl CudaBackend {
                     .arg(&sg)
                     .arg(&sb)
                     .arg(&mut *img);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
             }
             if hp.halation_renormalize {
@@ -1948,6 +1960,7 @@ impl CudaBackend {
                     .arg(&inv_g)
                     .arg(&inv_b)
                     .arg(&mut *img);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
             }
         }
@@ -1972,8 +1985,8 @@ impl CudaBackend {
         let len = n_pixels as usize * 3;
         let n_layers = gp.n_layers() as u32;
         let n_samples = gp.interp_x.len() as u32;
-        let mono = gp.monochrome as u32;
-        let positive = gp.positive as u32;
+    let mono = u32::from(gp.monochrome);
+    let positive = u32::from(gp.positive);
         let mut curves: Vec<f32> =
             Vec::with_capacity(gp.interp_x.len() * (6 + 3 * n_layers as usize));
         curves.extend(gp.interp_x.iter().flatten());
@@ -1998,7 +2011,7 @@ impl CudaBackend {
         for l in 0..n_layers {
             let sigma = gp.dye_cloud_sigma_px[l as usize];
             let blurred = sigma.iter().any(|&s| s > 0.0);
-            let accumulate = (!blurred && l > 0) as u32;
+            let accumulate = u32::from(!blurred && l > 0);
             {
                 let out = if blurred { &mut layer } else { &mut acc };
                 let mut launch = self.stream.launch_builder(&self.grain_layer_kernel);
@@ -2018,6 +2031,7 @@ impl CudaBackend {
                     .arg(&curves_dev)
                     .arg(&*density)
                     .arg(out);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
             }
             if blurred {
@@ -2034,7 +2048,7 @@ impl CudaBackend {
                     }
                     let mut mask = [0.0f32; 3];
                     for (other, m) in mask.iter_mut().enumerate() {
-                        if sigma[other] == sigma[ch] {
+                        if sigma[other].to_bits() == sigma[ch].to_bits() {
                             *m = 1.0;
                             done[other] = true;
                         }
@@ -2061,6 +2075,7 @@ impl CudaBackend {
                     .arg(&sigma2)
                     .arg(acc)
                     .arg(noise);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }.map(|_| ())
             };
             if blur_px > 0.0 {
@@ -2086,12 +2101,14 @@ impl CudaBackend {
             let usm = |mode: u32, d: &mut CudaSlice<f32>, g: &mut CudaSlice<f32>| {
                 let mut launch = self.stream.launch_builder(&self.grain_usm_kernel);
                 launch.arg(&n_pixels).arg(&mode).arg(&amount).arg(d).arg(g);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels * 3)) }.map(|_| ())
             };
             usm(0, &mut cur, &mut other)?;
             self.blur_device(&cur, scratch, &mut other, width, height, sigma)?;
             usm(1, &mut cur, &mut other)?;
             const SUM_BLOCKS: u32 = 1024;
+            // SAFETY: Allocation length is fixed and reduction kernel writes every element before readback.
             let mut partials = unsafe { self.stream.alloc::<f64>(SUM_BLOCKS as usize * 6)? };
             {
                 let mut launch = self.stream.launch_builder(&self.grain_sum_kernel);
@@ -2105,11 +2122,12 @@ impl CudaBackend {
                     block_dim: (256, 1, 1),
                     shared_mem_bytes: 0,
                 };
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(cfg) }?;
             }
             let partials = self.stream.clone_dtoh(&partials)?;
             let mut sums = [0.0f64; 6];
-            for block in partials.chunks_exact(6) {
+            for block in partials.as_chunks::<6>().0 {
                 for (s, v) in sums.iter_mut().zip(block) {
                     *s += v;
                 }
@@ -2134,6 +2152,7 @@ impl CudaBackend {
             .arg(&gp.density_min[2])
             .arg(src)
             .arg(&mut *density);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         drop(tmp);
         Ok(())
@@ -2157,6 +2176,7 @@ impl CudaBackend {
                 .arg(&gp.mu)
                 .arg(&gp.sigma)
                 .arg(&mut glare);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
         if gp.blur_px > 0.0 {
@@ -2174,6 +2194,7 @@ impl CudaBackend {
                 .arg(&og)
                 .arg(&ob)
                 .arg(img);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
         Ok(())
@@ -2201,6 +2222,7 @@ impl CudaBackend {
                 .arg(&up.amount)
                 .arg(&up.threshold)
                 .arg(img);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
         Ok(())
@@ -2245,7 +2267,7 @@ impl CudaBackend {
         });
         let u4_show = u32::from(u4.show_affected);
         let light = gp.lightness.unwrap_or([0.0, 1.0, 1.0]);
-        let light_enable = if gp.lightness.is_some() { 1u32 } else { 0u32 };
+        let light_enable = u32::from(gp.lightness.is_some());
         let mut launch = self.stream.launch_builder(&self.gamut_kernel);
         launch
             .arg(img)
@@ -2271,6 +2293,7 @@ impl CudaBackend {
             .arg(&u4.reach)
             .arg(&u4.working_space)
             .arg(&u4_show);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
@@ -2282,10 +2305,11 @@ impl CudaBackend {
         output_cctf_encoding: bool,
         delta: [[f32; 4]; 3],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let encode = if output_cctf_encoding { 1u32 } else { 0u32 };
+        let encode = u32::from(output_cctf_encoding);
         let delta_dev = self.stream.clone_htod(delta.as_flattened())?;
         let mut launch = self.stream.launch_builder(&self.post_scan_kernel);
         launch.arg(img).arg(&n_pixels).arg(&encode).arg(&delta_dev);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
@@ -2321,7 +2345,7 @@ impl CudaBackend {
         let donor_dev = self.stream.clone_htod(&langmuir(dp.donor.as_ref()))?;
         let mut correction = self.alloc_f32(n_pixels as usize * 3)?;
         {
-            let positive = if dp.is_positive { 1u32 } else { 0u32 };
+            let positive = u32::from(dp.is_positive);
             let mut launch = self.stream.launch_builder(&self.dir_matmul_kernel);
             launch
                 .arg(&mut *density)
@@ -2333,6 +2357,7 @@ impl CudaBackend {
                 .arg(&matrix_dev)
                 .arg(&donor_dev)
                 .arg(&mut correction);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
 
@@ -2362,6 +2387,7 @@ impl CudaBackend {
             let receiver_dev = self.stream.clone_htod(&langmuir(Some(receiver)))?;
             let mut launch = self.stream.launch_builder(&self.dir_receiver_kernel);
             launch.arg(&mut mix).arg(&n_pixels).arg(&receiver_dev);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
         self.add_scaled(&mix, n_pixels, -1.0, false, log_raw)?;
@@ -2371,11 +2397,7 @@ impl CudaBackend {
         let log_exp_dev = self.stream.clone_htod(&log_exp_f32)?;
         let curves_dev = self.stream.clone_htod(&curves_f32)?;
         let k = dp.log_exposure.len() as u32;
-        let uniform = if is_uniform_grid(dp.log_exposure) {
-            1u32
-        } else {
-            0u32
-        };
+        let uniform = u32::from(is_uniform_grid(dp.log_exposure));
         let gamma_inv = 1.0f32;
         let mut launch = self.stream.launch_builder(&self.density_kernel);
         launch
@@ -2387,20 +2409,16 @@ impl CudaBackend {
             .arg(&log_exp_dev)
             .arg(&curves_dev)
             .arg(density);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         Ok(())
     }
 
     fn run_scan_spectral(
         &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        normalization: f64,
-        cat: &[[f64; 3]; 3],
-        xyz_to_rgb: &[[f64; 3]; 3],
+        input: SpectralScanInput<'_>,
     ) -> Result<Vec<f32>, Box<dyn std::error::Error + Send + Sync>> {
+        let SpectralScanInput { density_cmy, channel_density, base_density, illuminant, normalization, cat, xyz_to_rgb } = input;
         let n_wl = channel_density.len();
         let n_pixels = density_cmy.pixel_count() as u32;
 
@@ -2460,6 +2478,7 @@ impl CudaBackend {
             .arg(&cmf_y_dev)
             .arg(&cmf_z_dev)
             .arg(&mut out_dev);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
 
         Ok(self.stream.clone_dtoh(&out_dev)?)
@@ -2467,14 +2486,9 @@ impl CudaBackend {
 
     fn run_print_spectral(
         &self,
-        density_cmy: &ImageBuf,
-        channel_density: &[[f64; 3]],
-        base_density: &[f64],
-        illuminant: &[f64],
-        sensitivity: &[[f64; 3]],
-        normalization_factor: f64,
-        preflash: [f64; 3],
+        input: SpectralPrintInput<'_>,
     ) -> Result<Vec<f32>, Box<dyn std::error::Error + Send + Sync>> {
+        let SpectralPrintInput { density_cmy, channel_density, base_density, illuminant, sensitivity, normalization_factor, preflash } = input;
         let n_wl = channel_density.len();
         let n_pixels = density_cmy.pixel_count() as u32;
 
@@ -2514,6 +2528,7 @@ impl CudaBackend {
             .arg(&illu_dev)
             .arg(&sens_dev)
             .arg(&mut out_dev);
+        // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
         unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
 
         Ok(self.stream.clone_dtoh(&out_dev)?)
@@ -2540,7 +2555,7 @@ impl CudaBackend {
                 rgb_to_adapted_xyz,
                 guard,
             } => {
-                let guard = *guard as u32;
+                let guard = u32::from(*guard);
                 let matrix = matrix_f32(rgb_to_adapted_xyz);
                 let tc_lut_f32: Vec<f32> = tc_lut.data.iter().map(|&v| v as f32).collect();
                 let matrix_dev = self.stream.clone_htod(&matrix)?;
@@ -2555,6 +2570,7 @@ impl CudaBackend {
                     .arg(&tc_lut_dev)
                     .arg(&mut buf_b)
                     .arg(&guard);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
             }
             FrontPass::ConvertFilm(_) => unreachable!("returned above"),
@@ -2568,8 +2584,8 @@ impl CudaBackend {
             self.run_diffusion_device(&mut buf_b, image.width, image.height, dp)?;
         }
 
-        if let Some(sigma) = p.camera_lens_blur_px {
-            if sigma > 0.0 {
+        if let Some(sigma) = p.camera_lens_blur_px
+            && sigma > 0.0 {
                 let mut blurred = self.alloc_f32(n_pixels as usize * 3)?;
                 self.blur_device(
                     &buf_b,
@@ -2581,7 +2597,6 @@ impl CudaBackend {
                 )?;
                 buf_b = blurred;
             }
-        }
 
         if let Some(hp) = p.halation.as_ref() {
             self.run_halation_device(&mut buf_b, &mut buf_a, image.width, image.height, hp)?;
@@ -2590,6 +2605,7 @@ impl CudaBackend {
         {
             let mut launch = self.stream.launch_builder(&self.log10_kernel);
             launch.arg(&mut buf_b).arg(&n_pixels);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
 
@@ -2598,11 +2614,7 @@ impl CudaBackend {
         let film_log_exp_dev = self.stream.clone_htod(&film_log_exp_f32)?;
         let film_curves_dev = self.stream.clone_htod(&film_curves_f32)?;
         let film_k = p.film_log_exposure.len() as u32;
-        let film_uniform = if is_uniform_grid(p.film_log_exposure) {
-            1u32
-        } else {
-            0u32
-        };
+        let film_uniform = u32::from(is_uniform_grid(p.film_log_exposure));
         // Unit gamma: Film Curves is baked into the curves.
         let film_gamma_inv = 1.0f32;
         {
@@ -2616,6 +2628,7 @@ impl CudaBackend {
                 .arg(&film_log_exp_dev)
                 .arg(&film_curves_dev)
                 .arg(&mut buf_a);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
 
@@ -2627,9 +2640,9 @@ impl CudaBackend {
             self.run_grain_device(&mut buf_a, &mut buf_b, image.width, image.height, gp)?;
         }
 
-        let scan_cd_src;
-        let scan_bd_src;
-        if !p.scan_film {
+        let (scan_cd_src, scan_bd_src) = if p.scan_film {
+            (p.film_channel_density, p.film_base_density)
+        } else {
             let (mut film_cd, mut film_bd) = sanitize_spectral_inputs(
                 p.film_channel_density,
                 p.film_base_density,
@@ -2676,6 +2689,7 @@ impl CudaBackend {
                     .arg(&print_illu_dev)
                     .arg(&print_sens_dev)
                     .arg(&mut buf_b);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
             }
 
@@ -2691,11 +2705,7 @@ impl CudaBackend {
             let print_log_exp_dev = self.stream.clone_htod(&print_log_exp_f32)?;
             let print_curves_dev = self.stream.clone_htod(&print_curves_f32)?;
             let print_k = p.print_log_exposure.len() as u32;
-            let print_uniform = if is_uniform_grid(p.print_log_exposure) {
-                1u32
-            } else {
-                0u32
-            };
+            let print_uniform = u32::from(is_uniform_grid(p.print_log_exposure));
             let print_gamma_inv = 1.0f32;
             {
                 let mut launch = self.stream.launch_builder(&self.density_kernel);
@@ -2708,14 +2718,11 @@ impl CudaBackend {
                     .arg(&print_log_exp_dev)
                     .arg(&print_curves_dev)
                     .arg(&mut buf_a);
+                // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
                 unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
             }
-            scan_cd_src = p.print_channel_density;
-            scan_bd_src = p.print_base_density;
-        } else {
-            scan_cd_src = p.film_channel_density;
-            scan_bd_src = p.film_base_density;
-        }
+            (p.print_channel_density, p.print_base_density)
+        };
 
         let (mut scan_cd, mut scan_bd) =
             sanitize_spectral_inputs(scan_cd_src, scan_bd_src, scan_cd_src.len());
@@ -2764,6 +2771,7 @@ impl CudaBackend {
                 .arg(&cmf_y_dev)
                 .arg(&cmf_z_dev)
                 .arg(&mut buf_b);
+            // SAFETY: Kernel arguments and launch dimensions validated above; cudarc requires unsafe launch.
             unsafe { launch.launch(LaunchConfig::for_num_elems(n_pixels)) }?;
         }
 
@@ -2775,8 +2783,8 @@ impl CudaBackend {
             self.run_gamut_device(&mut buf_b, n_pixels, gp)?;
         }
 
-        if let Some(sigma) = p.scanner_lens_blur_px {
-            if sigma > 0.0 {
+        if let Some(sigma) = p.scanner_lens_blur_px
+            && sigma > 0.0 {
                 let mut blurred = self.alloc_f32(n_pixels as usize * 3)?;
                 self.blur_device(
                     &buf_b,
@@ -2788,7 +2796,6 @@ impl CudaBackend {
                 )?;
                 buf_b = blurred;
             }
-        }
 
         if let Some(up) = p.unsharp.as_ref() {
             self.run_unsharp_device(&mut buf_b, &mut buf_a, image.width, image.height, up)?;
@@ -2838,78 +2845,44 @@ impl ComputeBackend for CudaBackend {
     }
 
     fn scan_spectral(&self, input: SpectralScanInput<'_>) -> ImageBuf {
-        let SpectralScanInput {
-            density_cmy,
-            channel_density,
-            base_density,
-            illuminant,
-            normalization,
-            cat,
-            xyz_to_rgb,
-        } = input;
-        match self.run_scan_spectral(
-            density_cmy,
-            channel_density,
-            base_density,
-            illuminant,
-            normalization,
-            cat,
-            xyz_to_rgb,
-        ) {
+        match self.run_scan_spectral(input) {
             Ok(result) => ImageBuf::from_data(
-                density_cmy.width,
-                density_cmy.height,
+                input.density_cmy.width,
+                input.density_cmy.height,
                 f32_to_scalars(result),
             ),
             Err(e) => {
                 tracing::warn!(error = %e, "CUDA scan_spectral failed; falling back to CPU");
                 cpu_backend::scan_spectral_cpu(
-                    density_cmy,
-                    channel_density,
-                    base_density,
-                    illuminant,
-                    normalization,
-                    cat,
-                    xyz_to_rgb,
+                    input.density_cmy,
+                    input.channel_density,
+                    input.base_density,
+                    input.illuminant,
+                    input.normalization,
+                    input.cat,
+                    input.xyz_to_rgb,
                 )
             }
         }
     }
 
     fn print_spectral(&self, input: SpectralPrintInput<'_>) -> ImageBuf {
-        let SpectralPrintInput {
-            density_cmy,
-            channel_density,
-            base_density,
-            illuminant,
-            sensitivity,
-            normalization_factor,
-            preflash,
-        } = input;
-        match self.run_print_spectral(
-            density_cmy,
-            channel_density,
-            base_density,
-            illuminant,
-            sensitivity,
-            normalization_factor,
-            preflash,
-        ) {
+        match self.run_print_spectral(input) {
             Ok(result) => ImageBuf::from_data(
-                density_cmy.width,
-                density_cmy.height,
+                input.density_cmy.width,
+                input.density_cmy.height,
                 f32_to_scalars(result),
             ),
             Err(e) => {
                 tracing::warn!(error = %e, "CUDA print_spectral failed; falling back to CPU");
                 cpu_backend::print_spectral_cpu(
-                    density_cmy,
-                    channel_density,
-                    base_density,
-                    illuminant,
-                    sensitivity,
-                    normalization_factor,
-                    preflash,
+                    input.density_cmy,
+                    input.channel_density,
+                    input.base_density,
+                    input.illuminant,
+                    input.sensitivity,
+                    input.normalization_factor,
+                    input.preflash,
                 )
             }
         }

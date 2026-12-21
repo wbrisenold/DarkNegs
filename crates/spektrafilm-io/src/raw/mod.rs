@@ -114,7 +114,7 @@ pub trait RawDecoder: Send + Sync {
 
 pub struct RawImage {
     pub image: ImageBuf,
-    /// FlashRaw applied native linear highlight reconstruction during decode.
+    /// `FlashRaw` applied native linear highlight reconstruction during decode.
     pub native_highlight_reconstruction: bool,
     /// Post-reconstruction linear-RGB pixels with any channel at or above 1.0.
     pub highlight_range_pixels: usize,

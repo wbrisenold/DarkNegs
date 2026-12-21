@@ -75,7 +75,7 @@ fn print_spectral_via_lut(
     // Convert Scalar storage to f64 — no-op cast in precision-f64 mode,
     // a widening in f32 mode. The interpolation runs in f64 regardless to
     // match Python's f64 LUT type.
-    let lut_f64: Vec<f64> = lut_image.data.iter().map(|&v| f64::from(v)).collect();
+    let lut_f64: Vec<f64> = lut_image.data.iter().map(|&v| spektrafilm_math::precision::to_f64(v)).collect();
     apply_lut(cmy_film, &lut_f64, steps, data_min, data_max)
 }
 
@@ -98,9 +98,9 @@ fn apply_lut(
     ];
     let mut out = image;
     out.data.par_chunks_exact_mut(3).for_each(|dst| {
-        let r = (f64::from(dst[0]) - data_min[0]) * inv[0];
-        let g = (f64::from(dst[1]) - data_min[1]) * inv[1];
-        let b = (f64::from(dst[2]) - data_min[2]) * inv[2];
+        let r = (spektrafilm_math::precision::to_f64(dst[0]) - data_min[0]) * inv[0];
+        let g = (spektrafilm_math::precision::to_f64(dst[1]) - data_min[1]) * inv[1];
+        let b = (spektrafilm_math::precision::to_f64(dst[2]) - data_min[2]) * inv[2];
         let v = tetrahedral_interp(lut, steps, r, g, b);
         dst[0] = from_f64(v[0]);
         dst[1] = from_f64(v[1]);
@@ -256,7 +256,7 @@ pub fn expose_calibrated(
     if edf.active {
         let mut lin = log_raw_print;
         lin.data.par_chunks_mut(BLOCK).for_each(|chunk| {
-            let mut tmp: Vec<f64> = chunk.iter().map(|&v| f64::from(v)).collect();
+            let mut tmp: Vec<f64> = chunk.iter().map(|&v| spektrafilm_math::precision::to_f64(v)).collect();
             spektrafilm_math::vforce::exp10_inplace(&mut tmp);
             for (out, &raw) in chunk.iter_mut().zip(tmp.iter()) {
                 *out = spektrafilm_math::precision::from_f64(raw * print_exposure * bw);
@@ -279,14 +279,14 @@ pub fn expose_calibrated(
             spektrafilm_model::diffusion::apply_diffusion_filter_um(&lin, &dm, f64::from(pix_um))
         };
         lin.data.par_iter_mut().for_each(|v| {
-            let x = f64::from(*v);
+            let x = spektrafilm_math::precision::to_f64(*v);
             *v = spektrafilm_math::precision::from_f64((x.max(0.0) + 1e-10).log10());
         });
         return lin;
     }
 
     log_raw_print.data.par_chunks_mut(BLOCK).for_each(|chunk| {
-        let mut tmp: Vec<f64> = chunk.iter().map(|&v| f64::from(v)).collect();
+        let mut tmp: Vec<f64> = chunk.iter().map(|&v| spektrafilm_math::precision::to_f64(v)).collect();
         spektrafilm_math::vforce::exp10_inplace(&mut tmp);
         for (out, &raw) in chunk.iter_mut().zip(tmp.iter()) {
             let v = raw * print_exposure * bw;
@@ -458,7 +458,7 @@ fn compute_midgray_film_density(cmy_film: &ImageBuf) -> [f64; 3] {
             let weight = f64::from((-(nx * nx + ny * ny) / (2.0 * sigma * sigma)).exp());
             let px = cmy_film.get(x as u32, y as u32);
             for c in 0..3 {
-                ws[c] += f64::from(px[c]) * weight;
+                ws[c] += spektrafilm_math::precision::to_f64(px[c]) * weight;
             }
             wt += weight;
         }

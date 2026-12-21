@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 use spektrafilm_math::image::ImageBuf;
-use spektrafilm_math::precision::{Scalar, from_f32, from_f64, to_f32};
+use spektrafilm_math::precision::{Scalar, from_f32, from_f64, to_f32, to_f64};
 use spektrafilm_math::spectral;
 
 use crate::{ComputeBackend, Lut3D};
@@ -297,7 +297,7 @@ pub fn scan_log_xyz_cpu(
     let has_base = !base_density.is_empty() && base_density.len() >= n_wl;
     let n_pix = (density_cmy.width as usize) * (density_cmy.height as usize);
 
-    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| f64::from(v)).collect();
+    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| to_f64(v)).collect();
     let cd_flat: Vec<f64> = channel_density[..n_wl]
         .iter()
         .flat_map(|r| [r[0], r[1], r[2]])
@@ -368,7 +368,7 @@ pub fn scan_spectral_cpu(
     // accumulate ~5e-6 of drift after the 81-wavelength reduction. The
     // spectral integration is tiled (see `spectral_to_proj_tiled`) so the
     // intermediate stays bounded at high resolution.
-    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| f64::from(v)).collect();
+    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| to_f64(v)).collect();
     let cd_flat: Vec<f64> = channel_density[..n_wl]
         .iter()
         .flat_map(|r| [r[0], r[1], r[2]])
@@ -470,7 +470,7 @@ pub fn print_spectral_cpu(
     // density_cmy stored as Scalar (interleaved RGB). Promote to f64
     // directly — `to_f32(v) as f64` quietly round-trips through f32
     // even with Scalar=f64 and was the seed of ~1e-9 print drift.
-    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| f64::from(v)).collect();
+    let density_f64: Vec<f64> = density_cmy.data.par_iter().map(|&v| to_f64(v)).collect();
 
     // channel_density: Vec<[f64; 3]> is already row-major [n_wl × 3].
     // For the GEMM density_cmy @ channel_density.T we pass TransB so BLAS
